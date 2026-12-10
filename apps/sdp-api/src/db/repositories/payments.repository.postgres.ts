@@ -19,7 +19,7 @@ import type { PaymentTransactionKind } from "@sdp/types/unified-transactions";
 import { tokenFilterAliases } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import type { DatabaseExecutor } from "@/db/client";
-import { buildInClause, escapeLikePattern } from "@/db/postgres-utils";
+import { appendStoredTimestampRange, buildInClause, escapeLikePattern } from "@/db/postgres-utils";
 import { moneyPrincipalSchema } from "@/lib/money-principal";
 import { assertTenantClaim, type TenantScope, TenantScopeViolationError } from "@/lib/tenant-scope";
 import { STATE_COLUMNS, stateValues } from "./custody-proposal-lifecycle";
@@ -187,14 +187,12 @@ function buildTransferListWhere(params: ListTransfersInput): {
   addEquals("pt.provider", params.provider);
   addEquals("pt.provider_reference", params.providerReference);
 
-  if (params.createdAtFrom) {
-    clauses.push("pt.created_at >= ?");
-    values.push(params.createdAtFrom);
-  }
-  if (params.createdAtTo) {
-    clauses.push("pt.created_at <= ?");
-    values.push(params.createdAtTo);
-  }
+  appendStoredTimestampRange(
+    "pt.created_at",
+    { from: params.createdAtFrom, to: params.createdAtTo },
+    clauses,
+    values
+  );
 
   return { whereClause: clauses.join(" AND "), values };
 }

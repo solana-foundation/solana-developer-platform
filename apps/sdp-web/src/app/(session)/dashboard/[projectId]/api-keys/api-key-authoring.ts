@@ -20,6 +20,7 @@ export type ApiKeyAuthoringStep = (typeof API_KEY_AUTHORING_STEPS)[number];
 
 export interface ApiKeyAuthoringDraft {
   name: string;
+  /** The expiry instant in UTC, or empty when the key has no scheduled expiry. */
   expiresAt: string;
   walletScope: ApiKeyWalletScope;
   /** Custody wallet ids (`custody_wallets.id`) a selected key may sign with. */

@@ -21,6 +21,25 @@ describe("fetchApiKey", () => {
     expect(paths).toEqual(["/v1/api-keys/key%2F1"]);
   });
 
+  it("normalizes timestamps from an older API revision", async () => {
+    const { client } = sdpApiClientAnswering(() =>
+      Response.json({
+        data: {
+          ...KEY,
+          createdAt: "2026-11-01 06:30:45",
+          lastUsedAt: "2026-11-01T06:42:00Z",
+          expiresAt: "2027-01-15T05:30:00-05:00",
+        },
+      })
+    );
+
+    await expect(fetchApiKey(client, "key/1")).resolves.toEqual({
+      ...KEY,
+      createdAt: "2026-11-01T06:30:45.000Z",
+      lastUsedAt: "2026-11-01T06:42:00.000Z",
+    });
+  });
+
   it("answers null for a key the Project does not have", async () => {
     const { client } = sdpApiClientAnswering(() => new Response(null, { status: 404 }));
 

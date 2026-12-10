@@ -4,6 +4,7 @@ import type {
   PaymentTransferStatus,
   PaymentTransferSummary,
 } from "@sdp/types/payments";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import type { StatusTone } from "@sdp/ui/status-text";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
@@ -169,7 +170,7 @@ export function formatElapsedShort(
   now: number = Date.now()
 ): string | null {
   if (!iso) return null;
-  const time = new Date(iso).getTime();
+  const time = parseStoredTimestamp(iso);
   if (Number.isNaN(time)) return null;
   const elapsed = now - time;
   if (elapsed < 0 || elapsed >= 7 * 86_400_000) {
@@ -265,56 +266,4 @@ export function summarizeBatch(
         tone: "attention",
       };
   }
-}
-
-/**
- * A list's created-at cell: "Aug 22, 2026, 10:18 AM". The zone is always passed: left to the
- * environment, the server formats in its own and the browser in the viewer's, and a page the
- * server rendered fails to hydrate.
- *
- * @param iso - ISO timestamp.
- * @param locale - Formatting locale.
- * @param timeZone - The viewer's zone, from `useTimeZone` or `getRequestTimeZone`.
- * @returns The formatted date and time, or null for a missing or invalid timestamp.
- */
-export function formatDateTime(
-  iso: string | null | undefined,
-  locale: string,
-  timeZone: string
-): string | null {
-  if (!iso) return null;
-  const time = new Date(iso).getTime();
-  if (Number.isNaN(time)) return null;
-  return new Intl.DateTimeFormat(locale, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone,
-  }).format(time);
-}
-
-/**
- * A list's date-only cell: "Aug 5, 2026", the day it was in the viewer's zone.
- *
- * @param iso - ISO timestamp.
- * @param locale - Formatting locale.
- * @param timeZone - The viewer's zone, from `useTimeZone` or `getRequestTimeZone`.
- * @returns The formatted date, or null for a missing or invalid timestamp.
- */
-export function formatDate(
-  iso: string | null | undefined,
-  locale: string,
-  timeZone: string
-): string | null {
-  if (!iso) return null;
-  const time = new Date(iso).getTime();
-  if (Number.isNaN(time)) return null;
-  return new Intl.DateTimeFormat(locale, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone,
-  }).format(time);
 }

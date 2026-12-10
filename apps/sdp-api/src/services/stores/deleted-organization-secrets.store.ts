@@ -94,7 +94,7 @@ const AWAITS_CUSTODY_WORK = `(
 // the previous image deleted during that rollout falls back to its last
 // update, which the deletion set.
 const WAITING_MS = `floor(extract(epoch FROM
-  clock_timestamp() - COALESCE(o.deleted_at, o.updated_at)::timestamptz) * 1000)`;
+  clock_timestamp() - sdp_parse_timestamp(COALESCE(o.deleted_at, o.updated_at))) * 1000)`;
 
 export interface DeletedOrganizationProposal {
   id: string;

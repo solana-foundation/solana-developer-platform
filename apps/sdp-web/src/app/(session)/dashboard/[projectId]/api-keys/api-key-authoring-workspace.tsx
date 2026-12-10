@@ -1,7 +1,9 @@
 "use client";
 
-import type { Action } from "@sdp/types/actions";
+import { ACTIONS, type Action } from "@sdp/types/actions";
+import { API_KEY_WALLET_SCOPES } from "@sdp/types/api-keys";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
+import { utcTimestampSchema } from "@sdp/types/timestamps";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { Label } from "@sdp/ui/label";
@@ -9,13 +11,21 @@ import { CircleCheck, FileText, Globe, KeyRound, Layers, Wallet } from "lucide-r
 import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
+import { z } from "zod";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
-import { useTranslations } from "@/i18n/provider";
+import { useLocale, useTranslations } from "@/i18n/provider";
+import { useTimeZone } from "@/i18n/time-zone";
 import { invalidateQuickStartStatus } from "@/lib/dashboard-quick-start";
+import {
+  dateTimePickerValue,
+  formatDateTimeWithZone,
+  parseBrowserDateTimePickerValue,
+} from "@/lib/date-format";
 import { parseAllowedIps } from "@/lib/ip-allowlist-input";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useOutcomeUnknownNotice } from "@/lib/use-outcome-unknown";
 import { useStepFade } from "@/lib/use-step-fade";
+import { useZodForm } from "@/lib/use-zod-form";
 import {
   API_KEY_AUTHORING_STEPS,
   type ApiKeyAuthoringDraft,
@@ -37,6 +47,35 @@ import { walletDisplayName } from "./api-key-presentation";
 import { API_KEYS_PAGE_PATH, fetchApiKeyWalletsClient } from "./api-keys.data";
 import { apiKeysQueryKeys, evictApiKeys } from "./api-keys-query-key";
 import { GeneratedApiKeyModal } from "./generated-key-modal";
+
+const apiKeyFormSchema = z.object({
+  name: z.string(),
+  expiresAt: z.union([z.literal(""), utcTimestampSchema]),
+  expiryWallTime: z.string().nullable(),
+  walletScope: z.enum(API_KEY_WALLET_SCOPES),
+  selectedWalletIds: z.array(z.string()),
+  grants: z.array(z.enum(ACTIONS)),
+  allowedIps: z.string(),
+});
+
+function apiKeyAuthoringStepSchema(
+  step: ApiKeyAuthoringStep,
+  t: ReturnType<typeof useTranslations>
+) {
+  return apiKeyFormSchema.transform(({ expiryWallTime, ...draft }, ctx) => {
+    if (step !== "details" || expiryWallTime === null) return draft;
+    if (expiryWallTime === "") return { ...draft, expiresAt: "" };
+
+    const expiresAt = parseBrowserDateTimePickerValue(expiryWallTime);
+    if (expiresAt !== null) return { ...draft, expiresAt };
+    ctx.addIssue({
+      code: "custom",
+      path: ["expiryWallTime"],
+      message: t("DashboardCustody.invalidExpirationDate"),
+    });
+    return z.NEVER;
+  });
+}
 
 type SubmitStage =
   | { kind: "editing" }
@@ -146,10 +185,16 @@ function WizardProgress({ currentStep }: { currentStep: ApiKeyAuthoringStep }) {
 function DetailsStep({
   draft,
   environment,
+  expiryInput,
+  expiryError,
+  onExpiryChange,
   update,
 }: {
   draft: ApiKeyAuthoringDraft;
   environment: string;
+  expiryInput: string;
+  expiryError: string | undefined;
+  onExpiryChange: (value: string) => void;
   update: (patch: Partial<ApiKeyAuthoringDraft>) => void;
 }) {
   const t = useTranslations();
@@ -178,10 +223,7 @@ function DetailsStep({
                 {environment}
               </div>
             </div>
-            <ApiKeyExpiryField
-              value={draft.expiresAt}
-              onChange={(expiresAt) => update({ expiresAt })}
-            />
+            <ApiKeyExpiryField value={expiryInput} error={expiryError} onChange={onExpiryChange} />
           </div>
         </WorkSection>
         <WorkSection
@@ -287,6 +329,8 @@ function ReviewStep({
   wallets: PaymentsDashboardWallet[];
 }) {
   const t = useTranslations();
+  const locale = useLocale();
+  const timeZone = useTimeZone();
   const selectedWallets = wallets.filter((wallet) => draft.selectedWalletIds.includes(wallet.id));
 
   return (
@@ -302,7 +346,10 @@ function ReviewStep({
           <ReviewLine label={t("DashboardCustody.name")} value={draft.name} />
           <ReviewLine
             label={t("DashboardCustody.expirationOptional")}
-            value={draft.expiresAt || t("DashboardCustody.none")}
+            value={
+              formatDateTimeWithZone(locale, timeZone, draft.expiresAt) ??
+              t("DashboardCustody.none")
+            }
           />
           <ReviewLine
             label={t("DashboardCustody.apiKeyAllowedIps")}
@@ -423,6 +470,7 @@ export function ApiKeyAuthoringWorkspace({
   offeredActions,
 }: ApiKeyAuthoringWorkspaceProps) {
   const t = useTranslations();
+  const timeZone = useTimeZone();
   const router = useRouter();
   const href = useProjectHref();
   const { mutate } = useSWRConfig();
@@ -432,7 +480,11 @@ export function ApiKeyAuthoringWorkspace({
   const notice = useOutcomeUnknownNotice(apiKeysQueryKeys.isApiKeysKey);
   const { sdpEnvironment, selectedProjectId } = useDashboardWorkspace();
   const [currentStep, setCurrentStep] = useState<ApiKeyAuthoringStep>("details");
-  const [draft, setDraft] = useState(createApiKeyAuthoringDraft);
+  const form = useZodForm(apiKeyAuthoringStepSchema(currentStep, t), {
+    ...createApiKeyAuthoringDraft(),
+    expiryWallTime: null,
+  });
+  const draft = form.values;
   // A new key's wallet scope follows its grants until the person picks one:
   // an execute grant starts it on Selected wallets (HOO-2099).
   const [walletScopeChosen, setWalletScopeChosen] = useState(false);
@@ -454,12 +506,11 @@ export function ApiKeyAuthoringWorkspace({
     if ("walletScope" in patch) {
       setWalletScopeChosen(true);
     }
-    setDraft((current) => {
-      const next = { ...current, ...patch };
-      return patch.grants !== undefined && !walletScopeChosen && !("walletScope" in patch)
-        ? { ...next, walletScope: defaultWalletScopeForGrants(patch.grants) }
-        : next;
-    });
+    form.setFields(
+      patch.grants !== undefined && !walletScopeChosen && !("walletScope" in patch)
+        ? { ...patch, walletScope: defaultWalletScopeForGrants(patch.grants) }
+        : patch
+    );
   };
 
   const keyHref = (keyId: string) => href(`${API_KEYS_PAGE_PATH}/${encodeURIComponent(keyId)}`);
@@ -486,9 +537,9 @@ export function ApiKeyAuthoringWorkspace({
     }
   };
 
-  const submit = async () => {
+  const submit = async (validatedDraft: ApiKeyAuthoringDraft) => {
     setStage({ kind: "submitting" });
-    const created = await createApiKey(draft);
+    const created = await createApiKey(validatedDraft);
     setStage(
       created.ok ? { kind: "showingSecret", apiKey: created.value } : failedStage(created.failure)
     );
@@ -505,11 +556,16 @@ export function ApiKeyAuthoringWorkspace({
 
   const handlePrimary = () => {
     if (!canContinue || isPending) return;
+    const result = form.validate();
+    if (!result.ok) return;
+    if (currentStep === "details" && draft.expiryWallTime !== null) {
+      form.setFields({ expiresAt: result.data.expiresAt, expiryWallTime: null });
+    }
     if (currentStep !== "review") {
       setCurrentStep(API_KEY_AUTHORING_STEPS[currentStepIndex + 1]);
       return;
     }
-    void submit();
+    void submit(result.data);
   };
 
   const handleBack = () => {
@@ -531,7 +587,14 @@ export function ApiKeyAuthoringWorkspace({
         <div className="mx-auto grid w-full max-w-6xl gap-8 pb-8 lg:grid-cols-[minmax(0,1fr)_360px]">
           <div ref={stepRef} className="min-w-0">
             {currentStep === "details" ? (
-              <DetailsStep draft={draft} environment={environment} update={update} />
+              <DetailsStep
+                draft={draft}
+                environment={environment}
+                expiryInput={draft.expiryWallTime ?? dateTimePickerValue(draft.expiresAt, timeZone)}
+                expiryError={form.errors.expiryWallTime}
+                onExpiryChange={(value) => form.setField("expiryWallTime", value)}
+                update={update}
+              />
             ) : null}
             {currentStep === "permissions" ? (
               <PermissionsStep

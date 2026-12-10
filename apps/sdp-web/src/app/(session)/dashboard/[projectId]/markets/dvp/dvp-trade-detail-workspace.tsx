@@ -778,8 +778,8 @@ function OnChainDetails({ cluster, trade }: { cluster: SolanaCluster; trade: Dvp
  * A moment written out in full for one zone, with the zone's name split off so
  * two zones can be laid out as aligned columns.
  */
-function formatZoned(date: Date, timeZone: string | undefined): { when: string; zone: string } {
-  const parts = new Intl.DateTimeFormat(undefined, {
+function formatZoned(date: Date, locale: string, timeZone: string): { when: string; zone: string } {
+  const parts = new Intl.DateTimeFormat(locale, {
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -834,12 +834,15 @@ function TimestampFact({
         </TooltipTrigger>
         <TooltipContent className="text-xs tabular-nums" side="bottom">
           <span className="grid grid-cols-[auto_auto] gap-x-4 gap-y-0.5">
-            {[formatZoned(date, undefined), formatZoned(date, "UTC")].map((zoned) => (
-              <Fragment key={zoned.zone}>
-                <span>{zoned.when}</span>
-                <span className="text-right text-tertiary">{zoned.zone}</span>
-              </Fragment>
-            ))}
+            {[...new Set([timeZone, "UTC"])].map((zone) => {
+              const zoned = formatZoned(date, locale, zone);
+              return (
+                <Fragment key={zone}>
+                  <span>{zoned.when}</span>
+                  <span className="text-right text-tertiary">{zoned.zone}</span>
+                </Fragment>
+              );
+            })}
           </span>
         </TooltipContent>
       </Tooltip>

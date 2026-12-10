@@ -11,17 +11,14 @@ import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableRow } from "@solana/design-system/table";
 import { ArrowUpRightIcon } from "lucide-react";
 import { shortenAddress } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
-import {
-  formatDate,
-  formatDateTime,
-  formatDecimalAmount,
-} from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
+import { formatDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import { PAYMENTS_TABLE_CELL } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
 import { PaymentsTableHeader } from "@/app/(session)/dashboard/[projectId]/payments/payments-table-header";
 import { WalletMetadataCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
+import { formatDate, formatDateTime } from "@/lib/date-format";
 import { explorerTxUrl } from "@/lib/explorer";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
 
@@ -116,11 +113,11 @@ export function RecurringPaymentRunHistory({
             // Rows grow with a reason, every cell on the first line's baseline.
             <TableRow key={attempt.id} className="[--table-cell-padding-y:10px] [&>td]:align-top">
               <TableCell className={cn(PAYMENTS_TABLE_CELL, "text-primary tabular-nums")}>
-                {formatDate(attempt.dueAt, locale, timeZone)}
+                {formatDate(locale, timeZone, attempt.dueAt)}
               </TableCell>
               <TableCell className={cn(PAYMENTS_TABLE_CELL, "text-secondary tabular-nums")}>
                 {attempt.attemptedAt ? (
-                  formatDateTime(attempt.attemptedAt, locale, timeZone)
+                  formatDateTime(locale, timeZone, attempt.attemptedAt)
                 ) : (
                   <span className="text-tertiary">
                     {t("DashboardPayments.recurring.notAttempted")}

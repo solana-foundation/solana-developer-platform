@@ -276,6 +276,78 @@ describe("PaymentRequestsRepository (postgres)", () => {
       expect(await listed("expired")).toEqual({ ids: [lapsed.id], total: 1 });
       expect(await listed("canceled")).toEqual({ ids: [canceled.id], total: 1 });
     });
+
+    it("keeps lists usable when one legacy expiry is invalid", async () => {
+      const noExpiry = await repo.createPaymentRequest(createInput({ expiresAt: null }));
+      const legacy = await repo.createPaymentRequest(createInput({ expiresAt: PAST }));
+      const malformed = await repo.createPaymentRequest(createInput({}));
+      const badExpiry = "2026-02-31T12:00:00Z";
+      await setPaymentRequestColumns(env, legacy.id, { expires_at: "2000-01-02 03:04:05" });
+      await setPaymentRequestColumns(env, malformed.id, { expires_at: badExpiry });
+
+      const list = (status?: "awaiting_payment" | "expired") =>
+        repo.listPaymentRequests({
+          organizationId: TEST_ORG.id,
+          projectId: TEST_PROJECT_ID,
+          status,
+          limit: 50,
+          offset: 0,
+        });
+
+      const all = await list();
+      expect(all.total).toBe(3);
+      expect(all.rows).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: malformed.id, status: "expired", expires_at: null }),
+          expect.objectContaining({ id: legacy.id, expires_at: "2000-01-02T03:04:05.000Z" }),
+          expect.objectContaining({
+            id: noExpiry.id,
+            status: "awaiting_payment",
+            expires_at: null,
+          }),
+        ])
+      );
+      const open = await list("awaiting_payment");
+      expect(open.total).toBe(1);
+      expect(open.rows.map((row) => row.id)).toEqual([noExpiry.id]);
+      const expired = await list("expired");
+      expect(expired.total).toBe(2);
+      expect(expired.rows.map((row) => row.id).sort()).toEqual([malformed.id, legacy.id].sort());
+
+      await expect(repo.getPaymentRequestByPublicToken(malformed.public_token)).rejects.toThrow();
+      expect(
+        await getDb(env).queryOne("SELECT expires_at FROM payment_requests WHERE id = ?", [
+          malformed.id,
+        ])
+      ).toEqual({ expires_at: badExpiry });
+    });
+
+    it("expires a UTC value without fractional seconds at the current second", async () => {
+      const request = await repo.createPaymentRequest(createInput({}));
+
+      await getDb(env).transaction(async (tx) => {
+        // The previous API accepted UTC expiries without milliseconds. Use the same
+        // transaction clock for stamping and reading so both values share the second.
+        await tx.execute(
+          `UPDATE payment_requests
+              SET expires_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+            WHERE id = ?`,
+          [request.id]
+        );
+
+        const { rows } = await createPostgresPaymentRequestsRepository(
+          asTransactionalClient(tx)
+        ).listPaymentRequests({
+          organizationId: TEST_ORG.id,
+          projectId: TEST_PROJECT_ID,
+          status: "expired",
+          limit: 50,
+          offset: 0,
+        });
+
+        expect(rows.map((row) => row.id)).toEqual([request.id]);
+      });
+    });
   });
 
   describe("status transitions", () => {
@@ -804,15 +876,33 @@ describe("PaymentRequestsRepository (postgres)", () => {
       );
       await repo.createPaymentRequest(createInput({ token: SOL_MINT, expiresAt: null }));
       await claimWindow(live.id, "1000");
-      await claimWindow(lapsedClaim.id, "10");
+      // The local clock text sorts before now, but this instant is one hour ahead.
+      await setPaymentRequestColumns(env, live.id, {
+        expires_at: ago(7 * 60 * MINUTE).replace("Z", "-08:00"),
+      });
 
-      const rows = await createSystemPaymentRequestsRepository(env).listHotPaymentRequests({
-        environment: "sandbox",
+      const systemRepo = createSystemPaymentRequestsRepository(env);
+      await expect(
+        systemRepo.hasHotPaymentRequests({
+          environment: "sandbox",
+          custodyWalletId: TEST_CUSTODY_WALLET_ID,
+        })
+      ).resolves.toBe(true);
+      await claimWindow(lapsedClaim.id, "10");
+      const query = {
+        environment: "sandbox" as const,
         minLastValidBlockHeight: 500n,
         limit: 10,
+      };
+      const rows = await systemRepo.listHotPaymentRequests({
+        ...query,
+        custodyWalletId: TEST_CUSTODY_WALLET_ID,
       });
 
       expect(rows.map((row) => row.id)).toEqual([live.id]);
+      await expect(
+        systemRepo.listHotPaymentRequests({ ...query, custodyWalletId: live.wallet_id })
+      ).resolves.toEqual([]);
     });
 
     it("probes for an open sponsored window in one environment only", async () => {
@@ -1170,6 +1260,36 @@ describe("PaymentRequestsRepository (postgres)", () => {
         });
 
         expect((await listLateCheck()).map((row) => row.id)).toEqual([unresolved.id]);
+      });
+
+      it("isolates unreadable expiries and still checks valid cancellation cutoffs", async () => {
+        const malformed = "2026-02-31T12:00:00Z";
+        const expired = await closedRequest({ expires_at: ago(DAY) });
+        await closedRequest({
+          expires_at: malformed,
+          signature_scan_stuck_signature: "unresolved_signature",
+          signature_scan_stuck_since: ago(DAY),
+        });
+        const canceled = await closedRequest({
+          status: "canceled",
+          canceled_by_user_id: TEST_USER.id,
+          canceled_at: ago(DAY),
+          expires_at: malformed,
+        });
+        await closedRequest({
+          status: "canceled",
+          canceled_by_user_id: TEST_USER.id,
+          canceled_at: malformed,
+          signature_scan_stuck_signature: "invalid_cutoff_signature",
+          signature_scan_stuck_since: ago(DAY),
+        });
+
+        const rows = await listLateCheck();
+        expect(rows.map((row) => row.id).sort()).toEqual([canceled.id, expired.id].sort());
+        expect(rows.find((row) => row.id === canceled.id)).toMatchObject({
+          status: "canceled",
+          expires_at: null,
+        });
       });
 
       it("lists canceled requests by when they were canceled, not when they expire", async () => {

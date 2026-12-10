@@ -16,6 +16,7 @@ import {
   SDP_ENVIRONMENTS,
 } from "@sdp/types/api-keys";
 import type { OrganizationRole } from "@sdp/types/roles";
+import { normalizeNullableStoredTimestamp, normalizeStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
 import type { DatabaseExecutor } from "@/db/client";
 import { parseOptionalPostgresJson } from "@/db/postgres-utils";
@@ -222,7 +223,7 @@ export async function listActiveApiKeysCreatedBy(
          JOIN projects p ON p.id = ak.project_id
         WHERE ak.organization_id = ?
           AND ak.created_by = ?
-        ORDER BY ak.created_at DESC`
+        ORDER BY sdp_parse_timestamp(ak.created_at) DESC, ak.id DESC`
     )
     .bind(params.organizationId, params.createdByUserId)
     .all<Record<string, unknown>>();
@@ -238,7 +239,7 @@ export async function listActiveApiKeysCreatedBy(
       projectId: row.project_id,
       projectName: row.project_name,
       environment: row.environment,
-      createdAt: row.created_at,
+      createdAt: normalizeStoredTimestamp(row.created_at),
     }));
 }
 
@@ -284,7 +285,7 @@ export class ApiKeyService {
          WHERE ak.organization_id = ?
            AND ak.project_id = ?
            AND NOT (ak.status = ANY(?::text[]))
-         ORDER BY ak.created_at DESC`
+         ORDER BY sdp_parse_timestamp(ak.created_at) DESC, ak.id DESC`
       )
       .bind(this.scope.organizationId, this.scope.projectId, API_KEY_ENDED_STATUSES)
       .all<ApiKeyListRow>();
@@ -350,6 +351,7 @@ export class ApiKeyService {
     }
 
     const keyId = `key_${crypto.randomUUID()}`;
+    const expiresAt = input.expiresAt ?? null;
     const { key, publicId, secret, prefix } = createApiKeyMaterial();
     const keyHash = await hashApiKey(secret, input.pepper);
 
@@ -384,7 +386,7 @@ export class ApiKeyService {
           normalizeGrants(input.grants),
           input.allowedIps ? JSON.stringify(input.allowedIps) : null,
           input.walletScope.scope,
-          input.expiresAt ?? null
+          expiresAt
         )
         .run();
     } catch (error) {
@@ -413,7 +415,7 @@ export class ApiKeyService {
       keyPrefix: prefix,
       grants: normalizeGrants(input.grants),
       environment: project.environment,
-      expiresAt: input.expiresAt ?? null,
+      expiresAt,
       createdAt: new Date().toISOString(),
       keyHash,
     };
@@ -644,7 +646,7 @@ export class ApiKeyService {
         target.allowed_ips,
         target.wallet_scope,
         keyId,
-        target.expires_at,
+        normalizeNullableStoredTimestamp(target.expires_at),
       ]
     );
 
@@ -677,7 +679,7 @@ export class ApiKeyService {
         keyPrefix: newPrefix,
         grants,
         environment: target.environment,
-        expiresAt: target.expires_at,
+        expiresAt: normalizeNullableStoredTimestamp(target.expires_at),
         createdAt: new Date(now).toISOString(),
       },
       previousKey: {
@@ -753,9 +755,9 @@ export class ApiKeyService {
       status: row.status,
       walletScope: row.wallet_scope,
       walletIds: walletIdsSchema.parse(row.wallet_ids),
-      lastUsedAt: row.last_used_at,
-      expiresAt: row.expires_at,
-      createdAt: row.created_at,
+      lastUsedAt: normalizeNullableStoredTimestamp(row.last_used_at),
+      expiresAt: normalizeNullableStoredTimestamp(row.expires_at),
+      createdAt: normalizeStoredTimestamp(row.created_at),
     };
   }
 }

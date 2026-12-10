@@ -1,3 +1,4 @@
+import { offsetTimestampSchema } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { paymentAmountSchema, solanaAddressSchema } from "@/routes/payments/schemas";
 
@@ -5,7 +6,7 @@ export const createPaymentRequestSchema = z.object({
   walletId: z.string().min(1),
   token: solanaAddressSchema("token"),
   amount: paymentAmountSchema,
-  expiresAt: z.iso.datetime().nullable().default(null),
+  expiresAt: offsetTimestampSchema.nullable().default(null),
 });
 
 export const listPaymentRequestsQuerySchema = z.object({

@@ -10,8 +10,6 @@ import { TokenDisabledActionTooltip } from "@/app/(session)/dashboard/[projectId
 import type { PermissionRowId } from "@/app/(session)/dashboard/[projectId]/issuance/[tokenId]/token-management-workspace.types";
 import { deployNetworkName } from "@/app/(session)/dashboard/[projectId]/issuance/[tokenId]/token-management-workspace.utils";
 import {
-  formatTokenDay,
-  formatTokenMoment,
   isOnChain,
   TOKEN_LIFECYCLE_BAND,
   TOKEN_LIFECYCLE_LABEL,
@@ -31,6 +29,7 @@ import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
+import { formatDate, formatDateTimeParts } from "@/lib/date-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import {
   activityActorType,
@@ -522,11 +521,11 @@ function IdentityBlock({
           </RecordRow>
           {onChain && token.deployedAt ? (
             <RecordRow label={t("DashboardIssuance.newDesign.overview.deployed")}>
-              {formatTokenDay(token.deployedAt, locale, timeZone)}
+              {formatDate(locale, timeZone, token.deployedAt)}
             </RecordRow>
           ) : (
             <RecordRow label={t("DashboardIssuance.newDesign.overview.created")}>
-              {formatTokenDay(token.createdAt, locale, timeZone)}
+              {formatDate(locale, timeZone, token.createdAt)}
             </RecordRow>
           )}
         </dl>
@@ -563,7 +562,7 @@ function RecentActivity({ tokenId, onViewAll }: { tokenId: string; onViewAll: ()
         <ul className="flex flex-col">
           {events.map((event) => {
             const status = activityStatus(event.status, t);
-            const moment = formatTokenMoment(event.createdAt, locale, timeZone);
+            const moment = formatDateTimeParts(locale, timeZone, event.createdAt);
             return (
               <li
                 key={event.id}

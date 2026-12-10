@@ -25,7 +25,6 @@ import {
   shortenAddress,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import type { PaymentsIssuedTokenSymbol } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
-import { formatDate } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import {
   PAYMENTS_TABLE_CELL,
   PAYMENTS_TABLE_HEAD,
@@ -35,6 +34,7 @@ import { ReadOnlyEmptyNote } from "@/components/read-only-empty-note";
 import { useCanWrite } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
+import { formatDate } from "@/lib/date-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import {
   RECURRING_LIST_DEFAULT_PAGE_SIZE,
@@ -375,7 +375,7 @@ function RecurringPaymentRow({
         )}
       >
         {recurringPayment.nextCollectionDueAt
-          ? formatDate(recurringPayment.nextCollectionDueAt, locale, timeZone)
+          ? formatDate(locale, timeZone, recurringPayment.nextCollectionDueAt)
           : t("DashboardPayments.recurring.notScheduled")}
       </TableCell>
       {/* A schedule has no stop date yet: it runs until it is paused or canceled. */}

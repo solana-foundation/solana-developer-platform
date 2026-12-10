@@ -151,7 +151,7 @@ describe("durable operations repository", () => {
     expect(await age()).toBe(0);
     const requested = await repository().claimAction(scope, claim.operation.id, claim.operation);
     await getDb(env).execute(
-      "UPDATE operation_attempts SET execution_requested_at = (now() - interval '3 minutes')::text WHERE operation_id = ?",
+      "UPDATE operation_attempts SET execution_requested_at = sdp_format_timestamp(now() - interval '3 minutes') WHERE operation_id = ?",
       [claim.operation.id]
     );
     await repository().requestExecution(scope, requested);
@@ -806,7 +806,7 @@ describe("durable operations repository", () => {
       const claim = await createClaim();
       // Seed its first acceptance in the past; accepted execution identity is immutable.
       await getDb(env).execute(
-        "UPDATE operation_attempts SET execution_requested_at = (now() - (?::int * interval '1 minute'))::text WHERE operation_id = ?",
+        "UPDATE operation_attempts SET execution_requested_at = sdp_format_timestamp(now() - (?::int * interval '1 minute')) WHERE operation_id = ?",
         [age, claim.operation.id]
       );
       await repository().requestExecution(scope, claim);
@@ -1023,7 +1023,7 @@ describe("durable operations repository", () => {
     }
     const old = await createClaim({ requestKey: "aged-after-hot-window" });
     await getDb(env).execute(
-      "UPDATE operation_attempts SET execution_requested_at = (now() - interval '3 minutes')::text WHERE operation_id = ?",
+      "UPDATE operation_attempts SET execution_requested_at = sdp_format_timestamp(now() - interval '3 minutes') WHERE operation_id = ?",
       [old.operation.id]
     );
     await repository().requestExecution(scope, old);
@@ -1067,7 +1067,7 @@ describe("durable operations repository", () => {
     expect(recent?.seconds).toBeLessThanOrEqual(2);
     const oldClaim = await createClaim({ requestKey: "old-accepted" });
     await getDb(env).execute(
-      "UPDATE operation_attempts SET execution_requested_at = (now() - interval '3 minutes')::text WHERE operation_id = ?",
+      "UPDATE operation_attempts SET execution_requested_at = sdp_format_timestamp(now() - interval '3 minutes') WHERE operation_id = ?",
       [oldClaim.operation.id]
     );
     await repository().requestExecution(scope, oldClaim);

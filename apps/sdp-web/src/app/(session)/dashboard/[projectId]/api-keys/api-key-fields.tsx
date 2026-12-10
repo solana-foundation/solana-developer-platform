@@ -40,11 +40,13 @@ export function ApiKeyNameField({
 export function ApiKeyExpiryField({
   value,
   onChange,
+  error,
   hideLabel = false,
   className,
 }: {
   value: string;
   onChange: (expiresAt: string) => void;
+  error?: string;
   hideLabel?: boolean;
   className?: string;
 }) {
@@ -58,8 +60,15 @@ export function ApiKeyExpiryField({
         id="api-key-expiration"
         className={hideLabel ? undefined : "mt-2"}
         value={value}
-        onChange={onChange}
+        onChange={(nextValue) => {
+          if (nextValue !== value) onChange(nextValue);
+        }}
       />
+      {error ? (
+        <p role="alert" className="mt-2 text-sm text-error">
+          {error}
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -1745,7 +1745,7 @@ export async function syncProviderAccessFromClerk(
     await tx
       .prepare(
         `UPDATE organizations
-         SET tier = ?, settings = ?, updated_at = sdp_datetime_now()
+         SET tier = ?, settings = ?, updated_at = sdp_iso_now()
          WHERE id = ?`
       )
       .bind(clerkMetadata.tier, toStoredOrganizationSettings(persisted), params.organizationId)

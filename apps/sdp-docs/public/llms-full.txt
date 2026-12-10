@@ -15677,6 +15677,8 @@ Source: https://platform.solana.com/docs/reference/api/payments/list-unified-tra
 
 Requires `transactions.read`. Every row also needs the `read` action of the module it comes from (which its `manage` or `execute` includes): a Payments row needs `transfers.read` for a transfer or deposit, `transfer_batches.read` for a batch item, `recurring.read` for a recurring collection, `payment_requests.read` for a payment request's fulfilment, and `onramp.read` or `offramp.read` for a ramp transfer; every other module's rows need that module's `read`. Rows the caller cannot read are left out. Requesting a module, or a Payments `kind`, without its action returns `403` `INSUFFICIENT_PERMISSIONS` naming it.
 
+`createdAtFrom` and `createdAtTo` are inclusive. Include `Z` or an explicit UTC offset, such as `2026-12-01T08:00:00-05:00`. Responses use UTC with milliseconds.
+
 `search` matches transaction id, module id, or signature as a prefix, not a substring. The endpoint is metered (60/min per credential, 240/min per organization); exceeding the quota returns `429`, and `503` indicates the quota backend was unavailable.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transactions.read` action.
@@ -15701,7 +15703,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
 - **`createdAtFrom`** · `string` · format `date-time`
 
+  Inclusive lower timestamp bound.
+
 - **`createdAtTo`** · `string` · format `date-time`
+
+  Inclusive upper timestamp bound.
 
 - **`cursor`** · `string`
 
@@ -15741,7 +15747,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
         - **`signature`** · `string | null` · required
 
-        - **`createdAt`** · `string` · required
+        - **`createdAt`** · `string` · required · format `date-time`
 
         - **`module`** · `string` · required · always `payments`
 
@@ -15773,7 +15779,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
         - **`signature`** · `string | null` · required
 
-        - **`createdAt`** · `string` · required
+        - **`createdAt`** · `string` · required · format `date-time`
 
         - **`module`** · `string` · required · always `earn`
 
@@ -15805,7 +15811,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
         - **`signature`** · `string | null` · required
 
-        - **`createdAt`** · `string` · required
+        - **`createdAt`** · `string` · required · format `date-time`
 
         - **`module`** · `string` · required · always `dvp`
 
@@ -15837,7 +15843,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
         - **`signature`** · `string | null` · required
 
-        - **`createdAt`** · `string` · required
+        - **`createdAt`** · `string` · required · format `date-time`
 
         - **`module`** · `string` · required · always `private_channels`
 
@@ -15869,7 +15875,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
         - **`signature`** · `string | null` · required
 
-        - **`createdAt`** · `string` · required
+        - **`createdAt`** · `string` · required · format `date-time`
 
         - **`module`** · `string` · required · always `issuance`
 
@@ -15901,7 +15907,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
         - **`signature`** · `string | null` · required
 
-        - **`createdAt`** · `string` · required
+        - **`createdAt`** · `string` · required · format `date-time`
 
         - **`module`** · `string` · required · always `rings`
 
@@ -15998,7 +16004,7 @@ r = requests.get("https://sdp-api.solana.com/v1/transactions",
         "amount": "example",
         "counterpartyId": "counterparty_example",
         "signature": "example",
-        "createdAt": "example",
+        "createdAt": "2026-01-01T00:00:00.000Z",
         "module": "payments",
         "kind": "pay",
         "moduleStatus": "pending"
@@ -23586,7 +23592,7 @@ Create payment request payload.
 
 - **`expiresAt`** · `string | null` · format `date-time` · default `null` · example `2026-12-01T00:00:00.000Z`
 
-  When the request stops accepting payment, as an ISO 8601 timestamp. Null or omitted: it never expires.
+  When the request stops accepting payment. Send a timestamp with Z or an explicit UTC offset. SDP returns it in UTC with milliseconds. Null or omitted means the request never expires.
 
 ## Responses
 
@@ -23634,7 +23640,7 @@ Create payment request payload.
 
     - **`expiresAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-      Expiry, if any.
+      Expiry, if any. In list responses, an unreadable stored expiry returns null and an otherwise awaiting request appears as expired.
 
     - **`fulfilledByTransferId`** · `string | null` · required
 
@@ -23935,7 +23941,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
       - **`expiresAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Expiry, if any.
+        Expiry, if any. In list responses, an unreadable stored expiry returns null and an otherwise awaiting request appears as expired.
 
       - **`fulfilledByTransferId`** · `string | null` · required
 
@@ -24191,7 +24197,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
     - **`expiresAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-      Expiry, if any.
+      Expiry, if any. In list responses, an unreadable stored expiry returns null and an otherwise awaiting request appears as expired.
 
     - **`fulfilledByTransferId`** · `string | null` · required
 
@@ -24588,7 +24594,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
     - **`expiresAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-      Expiry, if any.
+      Expiry, if any. In list responses, an unreadable stored expiry returns null and an otherwise awaiting request appears as expired.
 
     - **`fulfilledByTransferId`** · `string | null` · required
 
@@ -41586,6 +41592,14 @@ To accept a payment, the payer sends tokens to one of your custody wallets and y
 In the dashboard, open **Payments** > **Requests**, click **New**, and set the amount, token, destination wallet and when the link expires. You get a link and a Solana Pay QR code that anyone can pay, and SDP pays the network fee for the payer's transaction. Each request gets its own Solana Pay reference, which SDP watches to see when the request is paid.
 
 When a request is paid, SDP records an inbound `finalized` transfer with `kind: request_deposit`, which `GET /v1/payments/transfers?direction=inbound` returns. Create one in the dashboard or with `POST /v1/payments/requests`, and cancel it with `POST /v1/payments/requests/{paymentRequestId}/cancel`.
+
+When creating a link through the API, give `expiresAt` an explicit time zone,
+such as `2026-12-31T17:00:00-05:00`. SDP returns the same instant in UTC as
+`2026-12-31T22:00:00.000Z`. Omit `expiresAt` or send `null` for a link that
+never expires.
+
+If SDP cannot read a request's stored expiry, the request list shows the expiry
+as `null`. A request that was awaiting payment appears as expired in the list.
 
 ## Share a wallet address
 

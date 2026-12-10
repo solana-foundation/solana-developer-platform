@@ -8,6 +8,8 @@ import { Input } from "@sdp/ui/input";
 import { type ReactNode, useId, useState } from "react";
 import { RecordSection } from "@/app/(session)/dashboard/[projectId]/payments/payments-record";
 import { useTranslations } from "@/i18n/provider";
+import { useTimeZone } from "@/i18n/time-zone";
+import { dateTimePickerValue, parseBrowserDateTimePickerValue } from "@/lib/date-format";
 import { invalidAllowedIps } from "@/lib/ip-allowlist-input";
 import {
   ApiKeyAllowedIpsField,
@@ -28,14 +30,6 @@ type EditorProps = {
 };
 
 type SectionFormProps = EditorProps & { title: string };
-
-function toLocalDateTime(value: string | null): string {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
-  return local.toISOString().slice(0, 16);
-}
 
 function FormError({ stage }: { stage: SectionFormStage }) {
   switch (stage.kind) {
@@ -158,7 +152,11 @@ export function ApiKeyExpiryEditor({
   onSave,
   onCancel,
 }: EditorProps & { label: string }) {
-  const [expiresAt, setExpiresAt] = useState(() => toLocalDateTime(apiKey.expiresAt));
+  const t = useTranslations();
+  const timeZone = useTimeZone();
+  const [expiryWallTime, setExpiryWallTime] = useState<string | null>(null);
+  const [expiryError, setExpiryError] = useState<string>();
+  const previousExpiry = apiKey.expiresAt ?? "";
   return (
     <div
       data-slot="record-row"
@@ -170,6 +168,14 @@ export function ApiKeyExpiryEditor({
           className="flex flex-col items-end gap-1"
           onSubmit={(event) => {
             event.preventDefault();
+            // Keep the original precision and offset choice when the picker is untouched.
+            const expiresAt = expiryWallTime
+              ? parseBrowserDateTimePickerValue(expiryWallTime)
+              : (expiryWallTime ?? previousExpiry);
+            if (expiresAt === null) {
+              setExpiryError(t("DashboardCustody.invalidExpirationDate"));
+              return;
+            }
             onSave({ section: "expiry", expiresAt });
           }}
         >
@@ -177,8 +183,12 @@ export function ApiKeyExpiryEditor({
             <ApiKeyExpiryField
               hideLabel
               className="w-56 max-w-full"
-              value={expiresAt}
-              onChange={setExpiresAt}
+              value={expiryWallTime ?? dateTimePickerValue(previousExpiry, timeZone)}
+              error={expiryError}
+              onChange={(value) => {
+                setExpiryWallTime(value);
+                setExpiryError(undefined);
+              }}
             />
             <FormActions stage={stage} canSave onCancel={onCancel} />
           </div>

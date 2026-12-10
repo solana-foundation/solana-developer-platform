@@ -56,13 +56,13 @@ describe("createApiKey", () => {
     ]);
   });
 
-  it("sends a set allowlist and expiry", async () => {
+  it("sends a set allowlist and normalizes the expiry offset to UTC", async () => {
     const fetchMock = stubDashboardFetch(() => dashboardDataResponse(201, { apiKey: ISSUED_KEY }));
 
     await createApiKey(
       draft({
         allowedIps: "203.0.113.10\n198.51.100.0/24",
-        expiresAt: "2027-01-15T10:30:00.000Z",
+        expiresAt: "2027-01-15T05:30:00-05:00",
       })
     );
 
@@ -75,6 +75,15 @@ describe("createApiKey", () => {
         allowedIps: ["203.0.113.10", "198.51.100.0/24"],
       },
     ]);
+  });
+
+  it("refuses an expiry without an offset without sending anything", async () => {
+    const fetchMock = stubDashboardFetch(() => dashboardDataResponse(201, { apiKey: ISSUED_KEY }));
+
+    const result = await createApiKey(draft({ expiresAt: "2027-01-15T10:30:00" }));
+
+    expect(result).toEqual({ ok: false, failure: { kind: "invalidExpiration" } });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -133,14 +142,17 @@ describe("updateApiKey", () => {
     ]);
   });
 
-  it("refuses an unreadable expiry without sending anything", async () => {
-    const fetchMock = stubDashboardFetch(() => dashboardDataResponse(200, { success: true }));
+  it.each(["not a date", "2027-01-15T10:30:00"])(
+    "refuses an invalid expiry (%s) without sending anything",
+    async (expiresAt) => {
+      const fetchMock = stubDashboardFetch(() => dashboardDataResponse(200, { success: true }));
 
-    const result = await updateApiKey("key_1", { section: "expiry", expiresAt: "not a date" });
+      const result = await updateApiKey("key_1", { section: "expiry", expiresAt });
 
-    expect(result).toEqual({ ok: false, failure: { kind: "invalidExpiration" } });
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
+      expect(result).toEqual({ ok: false, failure: { kind: "invalidExpiration" } });
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  );
 });
 
 describe("revokeApiKey", () => {

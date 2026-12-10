@@ -16,6 +16,7 @@ import {
 import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
 import { EnglishI18n } from "@/test/i18n";
 import { required } from "@/test/required";
+import { stubResizeObserver } from "@/test/resize-observer";
 import { FreshSWRCache } from "@/test/swr";
 import { syntheticWalletAddress } from "@/test/wallets";
 import { everythingGrants, grantableActionsInChannel } from "./api-key-authoring";
@@ -94,6 +95,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.useRealTimers();
 });
 
 describe("ApiKeyAuthoringWorkspace permissions", () => {
@@ -158,6 +161,42 @@ describe("ApiKeyAuthoringWorkspace permissions", () => {
 });
 
 describe("ApiKeyAuthoringWorkspace saving", () => {
+  it("shows a picked expiry in the viewer's time zone and sends it in UTC", async () => {
+    vi.stubEnv("TZ", "America/Toronto");
+    vi.setSystemTime(new Date("2026-03-01T12:00:00.000Z"));
+    stubResizeObserver();
+    const fetchMock = answerWalletsAnd(() =>
+      dashboardDataResponse(201, {
+        apiKey: { id: "key_new", name: "Partner backend", key: NEW_KEY_SECRET, keyPrefix: "sf_t" },
+      })
+    );
+    const user = userEvent.setup();
+    render(<ApiKeyAuthoringWorkspace initialWallets={WALLETS} offeredActions={STABLE_ACTIONS} />, {
+      wrapper: Providers,
+    });
+
+    await user.type(screen.getByLabelText("Name"), "Partner backend");
+    await user.click(screen.getByLabelText("Expiration (optional)"));
+    await user.click(screen.getByRole("button", { name: /March 8th, 2026/ }));
+    await user.click(screen.getByRole("combobox", { name: "Time Hours" }));
+    await user.click(screen.getByRole("option", { name: "03" }));
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("checkbox", { name: "Execute on Transfers" }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+
+    expect(screen.getByText(/Mar 08, 2026.*03:00 AM EDT/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+
+    expect(await screen.findByDisplayValue(NEW_KEY_SECRET)).toBeTruthy();
+    expect(sentDashboardWrites(fetchMock)).toEqual([
+      expect.objectContaining({
+        body: expect.objectContaining({ expiresAt: "2026-03-08T07:00:00.000Z" }),
+      }),
+    ]);
+  });
+
   it("creates the key on the wallets picked, shows its secret once, and Done opens the new key", async () => {
     const fetchMock = answerWalletsAnd(() =>
       dashboardDataResponse(201, {

@@ -7,6 +7,7 @@ import type { EarnJurisdictionOverride } from "./organization-entitlements";
 import type { OrganizationProviderOverrides } from "./provider-access";
 import type { SdpPreviewableModule } from "./release-channels";
 import type { OrganizationRole } from "./roles";
+import { parseStoredTimestamp } from "./timestamps";
 
 /** The longest name an organization may take, at creation or rename; the API trims it first. */
 export const ORGANIZATION_NAME_MAX_LENGTH = 100;
@@ -110,7 +111,8 @@ export function invitationHasExpired(
 ): boolean {
   return (
     invitation.status === "expired" ||
-    (invitation.status === "pending" && new Date(invitation.expiresAt) <= now)
+    (invitation.status === "pending" &&
+      !(parseStoredTimestamp(invitation.expiresAt) > now.getTime()))
   );
 }
 

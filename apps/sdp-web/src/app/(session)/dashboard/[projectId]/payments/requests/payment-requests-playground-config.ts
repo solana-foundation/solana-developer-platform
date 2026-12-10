@@ -88,7 +88,7 @@ export function buildPaymentRequestsPlaygroundEndpointConfigs(
         {
           key: "expiresAt",
           label: "expiresAt",
-          placeholder: "2026-07-01T00:00:00.000Z",
+          placeholder: "2026-07-01T09:00:00-04:00",
         },
       ],
       expectedResponse: exampleCreatedRequest,

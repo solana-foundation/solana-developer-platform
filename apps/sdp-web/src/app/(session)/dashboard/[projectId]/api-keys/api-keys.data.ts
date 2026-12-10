@@ -1,14 +1,20 @@
 import { isAction } from "@sdp/types/actions";
 import { API_KEY_STATUSES, API_KEY_WALLET_SCOPES, SDP_ENVIRONMENTS } from "@sdp/types/api-keys";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { paymentsWalletsResponseSchema } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
 import { dashboardFetch } from "@/lib/dashboard-fetch";
 import type { SdpApiClient } from "@/lib/sdp-api";
 
-const timestampSchema = z
-  .string()
-  .refine((value) => !Number.isNaN(new Date(value).getTime()), "Unreadable timestamp");
+const timestampSchema = z.string().transform((value, ctx) => {
+  const timestampMs = parseStoredTimestamp(value);
+  if (Number.isNaN(timestampMs)) {
+    ctx.addIssue({ code: "custom", message: "Unreadable timestamp" });
+    return z.NEVER;
+  }
+  return new Date(timestampMs).toISOString();
+});
 
 const apiKeyListItemSchema = z.object({
   id: z.string(),

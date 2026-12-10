@@ -53,7 +53,7 @@ export function parseStoredDraft(value: unknown): StoredDraft {
 
 const storedLocalDraftSchema = z.object({
   id: z.string(),
-  savedAt: z.string(),
+  savedAtMs: z.number().int(),
   /** The step it was left on, 0-based. */
   step: z.number(),
   access: z.enum(["blocklist", "allowlist", "off"]),
@@ -77,7 +77,7 @@ const parsed = new Map<string, { raw: string | null; drafts: readonly LocalDraft
  */
 export function localDraftsKey(scope: DashboardCacheScope, projectId: string | null) {
   if (!projectId || !scope.orgId) return null;
-  return `sdp:issuance-local-drafts:v1:${getDashboardCacheScopeKey(scope, { projectId })}`;
+  return `sdp:issuance-local-drafts:v2:${getDashboardCacheScopeKey(scope, { projectId })}`;
 }
 
 function parseDrafts(raw: string | null): readonly LocalDraft[] {
@@ -116,8 +116,11 @@ export function readLocalDrafts(key: string): readonly LocalDraft[] {
 
 function writeDrafts(key: string, next: readonly LocalDraft[]) {
   try {
-    if (next.length === 0) window.localStorage.removeItem(key);
-    else window.localStorage.setItem(key, JSON.stringify(next));
+    if (next.length === 0) {
+      window.localStorage.removeItem(key);
+    } else {
+      window.localStorage.setItem(key, JSON.stringify(next));
+    }
     memory.delete(key);
   } catch {
     // Still kept for this session when browser storage is unavailable.

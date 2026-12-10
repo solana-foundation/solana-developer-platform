@@ -321,7 +321,7 @@ async function activateOrganization(
       .run();
     await tx
       .prepare(
-        `UPDATE organizations SET status = 'active', updated_at = sdp_datetime_now()
+        `UPDATE organizations SET status = 'active', updated_at = sdp_iso_now()
           WHERE id = ? AND status = 'provisioning'`
       )
       .bind(params.organizationId)

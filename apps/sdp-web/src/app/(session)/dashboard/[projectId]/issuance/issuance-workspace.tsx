@@ -23,6 +23,7 @@ import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
+import { formatDate } from "@/lib/date-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import type {
   IssuanceDateFilter,
@@ -34,7 +35,6 @@ import { IssuanceListRowsSkeleton } from "./issuance-route-skeletons";
 import { getTokenTypeLabel, type IssuanceTokenView } from "./issuance-token-fields";
 import {
   type DeployAttemptStatus,
-  formatTokenDay,
   TOKEN_LIFECYCLE_LABEL,
   TOKEN_LIFECYCLE_TONE,
   tokenLifecycle,
@@ -532,7 +532,7 @@ function IssuanceTokenRow({
           )}
         </span>
         <span className="text-body text-primary tabular-nums">
-          {formatTokenDay(deployed ? token.deployedAt : token.createdAt, locale, timeZone) ?? "—"}
+          {formatDate(locale, timeZone, deployed ? token.deployedAt : token.createdAt) ?? "—"}
         </span>
       </span>
     </Link>

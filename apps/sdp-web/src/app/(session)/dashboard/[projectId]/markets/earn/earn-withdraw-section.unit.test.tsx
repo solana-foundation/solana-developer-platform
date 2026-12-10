@@ -579,11 +579,12 @@ describe("Earn withdraw retries", () => {
     renderWithdraw({ source: "intermediate", initialPosition: intermediatePosition("10") });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Max" })));
     await act(async () => fireEvent.submit(withdrawForm()));
-    const stored = sessionStorage.getItem("sdp:earn:core-actions:v1");
+    const claimsKey = "sdp:idempotency-claims:v2:sdp:earn:core-actions:v1";
+    const stored = sessionStorage.getItem(claimsKey);
     expect(stored).not.toBeNull();
     const entries = JSON.parse(stored ?? "[]") as Array<{ id: string; value: string }>;
     for (const entry of entries) entry.value = "corrupted";
-    sessionStorage.setItem("sdp:earn:core-actions:v1", JSON.stringify(entries));
+    sessionStorage.setItem(claimsKey, JSON.stringify(entries));
     await act(async () => fireEvent.submit(withdrawForm()));
     expect(mocks.withdraw).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/saved preparation is unavailable/)).toBeDefined();

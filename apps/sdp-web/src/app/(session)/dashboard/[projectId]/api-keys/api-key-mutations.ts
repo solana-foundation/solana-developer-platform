@@ -1,5 +1,6 @@
 import type { Action } from "@sdp/types/actions";
 import type { ApiKeyWalletScope } from "@sdp/types/api-keys";
+import { timestampInputSchema } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { type DashboardFetchResult, dashboardFetch } from "@/lib/dashboard-fetch";
 import { type ApiAnswer, fetchResultAnswer, isOutcomeUnknownAnswer } from "@/lib/idempotency";
@@ -76,9 +77,8 @@ function answer<S extends z.ZodType, T>(
 
 function parseOptionalExpiration(value: string): string | null | "invalid" {
   if (!value.trim()) return null;
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return "invalid";
-  return parsed.toISOString();
+  const parsed = timestampInputSchema.safeParse(value);
+  return parsed.success ? parsed.data : "invalid";
 }
 
 export async function createApiKey(

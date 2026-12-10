@@ -344,6 +344,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
@@ -701,6 +702,7 @@ describe("EarnStrategyRecord", () => {
   });
 
   it("lists a request whose shares came back, without opening anything", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
     mocks.operations = [
       waitingRequest({
         status: "cancelled",
@@ -719,7 +721,7 @@ describe("EarnStrategyRecord", () => {
     const returned = request("returned");
     expect(returned.textContent).toContain("Shares returned");
     expect(returned.textContent).toContain(
-      "Back in the position from Treasury. Requested Nov 12, 2026."
+      "Back in the position from Treasury. Requested Nov 11, 2026."
     );
     expect(within(returned).queryByRole("button")).toBeNull();
   });

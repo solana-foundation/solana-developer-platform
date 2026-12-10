@@ -1,4 +1,5 @@
 import type { ApiKeyStatus } from "@sdp/types/api-keys";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 
 export function isRotationDeadlineReached(
   rotationDeadline: string | null | undefined,
@@ -8,7 +9,7 @@ export function isRotationDeadlineReached(
     return false;
   }
 
-  const deadline = Date.parse(rotationDeadline);
+  const deadline = parseStoredTimestamp(rotationDeadline);
   // Rotation deadlines are generated internally as ISO timestamps. Fail closed
   // if persisted data is malformed rather than silently keeping the key active.
   return !Number.isFinite(deadline) || deadline <= now;
@@ -39,7 +40,7 @@ export function apiKeyRowRefusal(
   }
   if (row.expires_at !== null) {
     // Like the rotation deadline below: a malformed expiry fails closed.
-    const expiresAt = Date.parse(row.expires_at);
+    const expiresAt = parseStoredTimestamp(row.expires_at);
     if (!Number.isFinite(expiresAt) || expiresAt < now) {
       return "expired";
     }

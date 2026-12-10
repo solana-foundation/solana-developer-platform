@@ -14,7 +14,6 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import type { PaymentsIssuedTokenSymbol } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
 import {
-  formatDateTime,
   formatDecimalAmount,
   saleFiatLabel,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
@@ -33,6 +32,7 @@ import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspac
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
+import { formatDateTime } from "@/lib/date-format";
 import { explorerTxUrl } from "@/lib/explorer";
 import { PAYMENT_REQUESTS_HREF } from "@/lib/payments-routes";
 import { getRampProviderLabel } from "@/lib/ramps";
@@ -419,11 +419,11 @@ function ProofSection({
               : t("DashboardPayments.transactionDetail.devnet")}
           </RecordRow>
           <RecordRow label={t("DashboardPayments.transactions.created")}>
-            {formatDateTime(transaction.createdAt, locale, timeZone) ?? transaction.createdAt}
+            {formatDateTime(locale, timeZone, transaction.createdAt) ?? transaction.createdAt}
           </RecordRow>
           {updatedAt ? (
             <RecordRow label={t("DashboardPayments.transactionDetail.updated")}>
-              {formatDateTime(updatedAt, locale, timeZone) ?? updatedAt}
+              {formatDateTime(locale, timeZone, updatedAt) ?? updatedAt}
             </RecordRow>
           ) : null}
         </RecordList>

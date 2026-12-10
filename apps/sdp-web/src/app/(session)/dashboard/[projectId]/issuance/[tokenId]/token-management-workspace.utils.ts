@@ -5,7 +5,6 @@ import {
   type AccessControlMode,
   getTokenAccessControlMode,
 } from "@/app/(session)/dashboard/[projectId]/issuance/access-control.utils";
-import type { AppLocale } from "@/i18n/config";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
 import { dashboardFetch } from "@/lib/dashboard-fetch";
@@ -186,29 +185,6 @@ export function createInitialAllowlistForm(): AllowlistFormState {
     address: "",
     label: "",
   };
-}
-
-function parseActivityDate(value: string): Date {
-  // Legacy audit rows are SQL UTC timestamps without an explicit timezone.
-  const isSqlUtc = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(value);
-  return new Date(isSqlUtc ? `${value.replace(" ", "T")}Z` : value);
-}
-
-export function formatDate(value: string | null | undefined, locale: AppLocale): string {
-  if (!value) {
-    return "—";
-  }
-
-  const date = parseActivityDate(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-
-  return date.toLocaleString(locale, {
-    month: "short",
-    day: "2-digit",
-    year: "numeric",
-  });
 }
 
 export function asOptionalString(value: string): string | undefined {

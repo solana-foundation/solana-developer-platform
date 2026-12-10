@@ -74,6 +74,13 @@ const header = () => screen.getByRole("banner");
 const button = (name: string) => screen.getByRole("button", { name });
 const nameField = () => within(header()).getByRole("textbox", { name: "Name" });
 
+async function setExpiryHour(user: ReturnType<typeof userEvent.setup>, hour: string) {
+  await user.click(screen.getByLabelText("Expiration (optional)"));
+  await user.click(await screen.findByRole("combobox", { name: "Time Hours" }));
+  await user.click(await screen.findByRole("option", { name: hour }));
+  await user.click(button("Done"));
+}
+
 function switchTab(search: string) {
   setWindowPathname(`/${search}`);
   act(() => {
@@ -93,6 +100,7 @@ afterEach(() => {
   cleanup();
   restoreWindowLocation();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -162,6 +170,47 @@ describe("ApiKeyDetailWorkspace in-place editing", () => {
     expect(sentDashboardWrites(fetchMock).map(({ method, body }) => ({ method, body }))).toEqual([
       { method: "PATCH", body: { expiresAt: null } },
     ]);
+  });
+
+  it("preserves the full instant in the second hour of a DST fold when unchanged", async () => {
+    vi.stubEnv("TZ", "America/Toronto");
+    const expiresAt = "2026-11-01T06:30:45.123Z";
+    const dated = testApiKey({ expiresAt });
+    const fetchMock = serveKey(dated, () => dashboardDataResponse(200, { success: true }), dated);
+    const user = renderKey(dated);
+
+    await user.click(button("Change expiry"));
+    await user.click(screen.getByLabelText("Expiration (optional)"));
+    await user.click(button("Done"));
+    await user.click(button("Save"));
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).toBeNull());
+    expect(sentDashboardWrites(fetchMock).map(({ body }) => body)).toEqual([{ expiresAt }]);
+  });
+
+  it("rejects a DST gap and sends the corrected local expiry in UTC", async () => {
+    vi.stubEnv("TZ", "America/Toronto");
+    const dated = testApiKey({ expiresAt: "2026-03-08T06:30:45.123Z" });
+    const expiresAt = "2026-03-08T07:30:00.000Z";
+    const fetchMock = serveKey(
+      dated,
+      () => dashboardDataResponse(200, { success: true }),
+      testApiKey({ expiresAt })
+    );
+    const user = renderKey(dated);
+
+    await user.click(button("Change expiry"));
+    await setExpiryHour(user, "02");
+    await user.click(button("Save"));
+    expect(screen.getByRole("alert").textContent).toBe("Invalid expiration date.");
+    expect(sentDashboardWrites(fetchMock)).toEqual([]);
+
+    await setExpiryHour(user, "03");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.click(button("Save"));
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).toBeNull());
+    expect(sentDashboardWrites(fetchMock).map(({ body }) => body)).toEqual([{ expiresAt }]);
   });
 
   it("opens the access picker from its Edit, holding the other edits until Cancel", async () => {

@@ -1,5 +1,6 @@
 "use client";
 
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, ListChecks, MinusIcon } from "lucide-react";
@@ -12,6 +13,7 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-record";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { useTimeZone } from "@/i18n/time-zone";
 import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import {
   countSettledQuickStartSteps,
@@ -24,6 +26,7 @@ import {
   setQuickStartCollapsed,
   skipQuickStartStep,
 } from "@/lib/dashboard-quick-start";
+import { dateTimePickerValue } from "@/lib/date-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useQuickStart } from "./use-quick-start";
 
@@ -52,7 +55,7 @@ const RELATIVE_UNITS = [
 ] as const;
 
 function formatSince(iso: string, locale: string, now: number, style: "long" | "narrow"): string {
-  const elapsed = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
+  const elapsed = Math.max(0, Math.round((now - parseStoredTimestamp(iso)) / 1000));
   const { unit, seconds } =
     [...RELATIVE_UNITS].reverse().find((candidate) => elapsed >= candidate.seconds) ??
     RELATIVE_UNITS[0];
@@ -63,13 +66,12 @@ function formatSince(iso: string, locale: string, now: number, style: "long" | "
 }
 
 /** "today", "yesterday", "3 days ago": a skip is remembered by the day, not the second. */
-function formatSinceDay(iso: string, locale: string, now: number): string {
-  const startOfDay = (time: number) => {
-    const date = new Date(time);
-    date.setHours(0, 0, 0, 0);
-    return date.getTime();
+function formatSinceDay(timeMs: number, locale: string, timeZone: string, now: number): string {
+  const dayInZone = (time: number) => {
+    const day = dateTimePickerValue(time, timeZone).slice(0, 10);
+    return Date.parse(`${day}T00:00:00Z`);
   };
-  const days = Math.round((startOfDay(now) - startOfDay(Date.parse(iso))) / 86_400_000);
+  const days = (dayInZone(now) - dayInZone(timeMs)) / 86_400_000;
   return new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(-Math.max(0, days), "day");
 }
 
@@ -95,10 +97,11 @@ function stepCopy(
     now: number;
     status: QuickStartStatus;
     storageKey: string;
-    skippedAt: string | undefined;
+    skippedAtMs: number | undefined;
+    timeZone: string;
   }
 ): StepCopy {
-  const { t, locale, now, status, storageKey, skippedAt } = context;
+  const { t, locale, now, status, storageKey, skippedAtMs, timeZone } = context;
   if (step.id === "custody") {
     const connect = {
       label: t("Shared.quickStart.custodyCreate"),
@@ -119,8 +122,8 @@ function stepCopy(
         ],
       };
     }
-    if (step.state === "skipped" && skippedAt) {
-      const when = formatSinceDay(skippedAt, locale, now);
+    if (step.state === "skipped" && skippedAtMs !== undefined) {
+      const when = formatSinceDay(skippedAtMs, locale, timeZone, now);
       return {
         title,
         href: connect.href,
@@ -181,6 +184,7 @@ function stepCopy(
 function useStepCopies(quickStart: ReturnType<typeof useQuickStart>): StepCopy[] {
   const t = useTranslations();
   const locale = useLocale();
+  const timeZone = useTimeZone();
   const now = useNow(15_000);
   const projectHref = useProjectHref();
   const { status, storageKey, prefs, steps } = quickStart;
@@ -193,7 +197,8 @@ function useStepCopies(quickStart: ReturnType<typeof useQuickStart>): StepCopy[]
         now,
         status,
         storageKey,
-        skippedAt: prefs.skipped.custody,
+        skippedAtMs: prefs.skippedAtMs.custody,
+        timeZone,
       })
     )
     .map((copy) => ({

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import type { KVPutOptions, KVStore } from "@/runtime/kv";
 import { rootLogger } from "@/runtime/logger";
 import { createRefreshingCache } from "./refreshing-cache";
@@ -6,6 +7,7 @@ import { createRefreshingCache } from "./refreshing-cache";
 const MINUTE = 60_000;
 const OPTIONS = {
   key: "test:value:v1",
+  valueSchema: z.number(),
   freshForMs: 60 * MINUTE,
   servableForMs: 120 * MINUTE,
   retryAfterMs: 5 * MINUTE,
@@ -149,8 +151,26 @@ describe("createRefreshingCache", () => {
     const secondLoad = vi.fn(async () => 2);
 
     await expect(first.read({ waitUntil, kv, load: firstLoad })).resolves.toBe(1);
+    expect(await kv.get(OPTIONS.key, "json")).toEqual({
+      value: 1,
+      storedAtMs: Date.now(),
+    });
     await expect(second.read({ waitUntil, kv, load: secondLoad })).resolves.toBe(1);
     expect(secondLoad).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["legacy timestamp", () => ({ value: 1, storedAt: Date.now() })],
+    ["malformed timestamp", () => ({ value: 1, storedAtMs: "invalid" })],
+    ["malformed value", () => ({ value: "invalid", storedAtMs: Date.now() })],
+  ])("reads the source when the shared entry has a %s", async (_field, entry) => {
+    const kv = sharedStore();
+    await kv.put(OPTIONS.key, JSON.stringify(entry()));
+    const cache = createRefreshingCache(OPTIONS);
+    const load = vi.fn(async () => 2);
+
+    await expect(cache.read({ waitUntil, kv, load })).resolves.toBe(2);
+    expect(load).toHaveBeenCalledOnce();
   });
 
   it("has a cold instance wait for the claimer's copy instead of reading the source too", async () => {

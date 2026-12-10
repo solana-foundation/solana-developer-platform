@@ -1,8 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   activityKind,
-  formatDate,
-  formatDateTime,
   formatDecimalAmount,
   formatElapsedShort,
   formatSignedAmount,
@@ -61,33 +59,6 @@ describe("formatElapsedShort", () => {
   it("returns null for a missing or invalid timestamp", () => {
     expect(formatElapsedShort(undefined, "en-US", "UTC")).toBeNull();
     expect(formatElapsedShort("not a date", "en-US", "UTC")).toBeNull();
-  });
-});
-
-describe("formatDateTime and formatDate", () => {
-  // An environment zone that is neither the server's nor the viewer's, so a format that falls
-  // back to it reads as neither.
-  beforeEach(() => {
-    vi.stubEnv("TZ", "Asia/Tokyo");
-  });
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
-
-  it("formats in the zone it is given, not the environment's", () => {
-    expect(formatDateTime("2026-11-04T22:14:00Z", "en-US", "UTC")).toMatch(
-      /^Nov 4, 2026, 10:14\sPM$/
-    );
-    expect(formatDateTime("2026-11-04T22:14:00Z", "en-US", "America/Chicago")).toMatch(
-      /^Nov 4, 2026, 4:14\sPM$/
-    );
-    expect(formatDate("2026-11-05T03:00:00Z", "en-US", "America/Chicago")).toBe("Nov 4, 2026");
-    expect(formatDate("2026-11-05T03:00:00Z", "en-US", "UTC")).toBe("Nov 5, 2026");
-  });
-
-  it("returns null for a missing or invalid timestamp", () => {
-    expect(formatDateTime(null, "en-US", "UTC")).toBeNull();
-    expect(formatDate("not a date", "en-US", "UTC")).toBeNull();
   });
 });
 
