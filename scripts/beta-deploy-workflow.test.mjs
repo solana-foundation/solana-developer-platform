@@ -132,6 +132,7 @@ test("the beta workflow runs the beta steps in order", () => {
       "Log in to GHCR",
       "Verify and promote merge image",
       "Resolve immutable deploy image",
+      "Wait until Safe Proxy serves the commit this deploy needs",
       "Refuse a breaking migration until beta serves its parent",
       "Run beta database migrations",
       "Deploy beta service",
@@ -152,8 +153,12 @@ test("the beta workflow runs the beta steps in order", () => {
     ["Verify and promote merge image", "steps.ghcr.outcome == 'success'"],
     ["Resolve immutable deploy image", "steps.promote.outcome == 'success'"],
     [
-      "Refuse a breaking migration until beta serves its parent",
+      "Wait until Safe Proxy serves the commit this deploy needs",
       "steps.image.outcome == 'success'",
+    ],
+    [
+      "Refuse a breaking migration until beta serves its parent",
+      "steps.safe_proxy.outcome == 'success'",
     ],
     ["Run beta database migrations", "steps.breaking.outcome == 'success'"],
     ["Deploy beta service", "steps.migrate.outcome == 'success'"],

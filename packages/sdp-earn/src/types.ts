@@ -10,6 +10,8 @@ import type {
   EarnVaultPositionIntermediate,
 } from "@sdp/types/earn";
 import type { EarnVaultComposition } from "@sdp/types/earn-composition";
+import type { EarnDepositEligibilityOnboarding } from "@sdp/types/earn-core";
+import type { EarnDepositEligibility } from "@sdp/types/earn-deposit-eligibility";
 import type {
   EarnProviderRedemptionMode,
   EarnProviderSettlementObservation,
@@ -999,12 +1001,6 @@ export interface EarnDepositEligibilityInput {
   owner: string;
 }
 
-export interface EarnDepositEligibility {
-  eligible: boolean;
-  /** The provider's stated reason when ineligible — customer-renderable prose. */
-  reason?: string;
-}
-
 /**
  * Optional capability: a provider-side eligibility check that must pass before
  * money moves IN.
@@ -1025,6 +1021,13 @@ export interface EarnDepositEligibility {
  */
 export interface EarnDepositEligibilityProvider extends EarnVaultProvider {
   readonly depositEligibilityCustomerScope?: { required: true; ineligibleReason: string };
+  /**
+   * Where a wallet this gate rejected goes to get approved: the issuer's own
+   * KYC/KYB and wallet-whitelisting destination. Required, so a provider cannot
+   * gate money-in and then strand the wallets it refuses — the dashboard quotes
+   * this verbatim instead of naming the provider itself.
+   */
+  readonly depositEligibilityOnboarding: EarnDepositEligibilityOnboarding;
   checkDepositEligibility(
     ctx: EarnRuntimeContext,
     input: EarnDepositEligibilityInput

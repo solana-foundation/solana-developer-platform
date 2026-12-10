@@ -75,6 +75,11 @@ type DashboardPageConfig = {
    * page names itself, so the header is its final height from the first frame.
    */
   titleMark?: ReactNode;
+  /**
+   * Holds the place of the actions a page sets beside its title until it names itself, for a
+   * member with `capability`: on a phone they take a row of their own under the title.
+   */
+  actionPlaceholder?: { node: ReactNode; capability: keyof DashboardCapabilities };
   /** One line under a marked title saying what the page's subject is (a provider's purpose). */
   description?: string;
   /** The module whose maturity badge sits after the title (Earn's Beta), from its release maturity. */
@@ -100,8 +105,16 @@ export type DashboardHeaderActionConfig = {
 
 // The header's action is 34px from md, 2px under the shared small button; on a phone,
 // where it sits alone under the title, the design draws it 38px with 16px sides.
-const HEADER_ACTION_SIZE_CLASS =
+/** A header action's height: 34px beside the title, 38px under it on a phone. */
+export const HEADER_ACTION_SIZE_CLASS =
   "[--button-height-md:2.125rem] max-md:[--button-height-md:2.375rem] max-md:[--button-padding-x-md:1rem]";
+
+/** A header action while it reads: a button-sized block, 34px beside the title, 38px under it. */
+export function HeaderActionSkeleton() {
+  return (
+    <SkeletonBlock className="h-[2.125rem] w-24 rounded-[var(--button-radius-md)] max-md:h-[2.375rem]" />
+  );
+}
 
 /** The saved file's name, off a Content-Disposition header. */
 function attachmentFilename(header: string | null): string | null {
@@ -807,7 +820,7 @@ function getMarketsRoutePageConfig(
     };
   }
   // One page for every Earn surface: its view tabs switch Strategies, Movements, Customers and
-  // Integration in place (`?tab=`).
+  // Embed in place (`?tab=`).
   if (pathname === DASHBOARD_MARKETS_SUBNAV_HREFS.earn) {
     return {
       title: t("Shared.dashboardShell.earn"),
@@ -818,6 +831,22 @@ function getMarketsRoutePageConfig(
         tabs: EARN_TABS.map((tab) => ({ id: tab.id, label: t(tab.labelKey) })),
         hideOnMobile: false,
       },
+    };
+  }
+  // A strategy's record page names itself (and sets its token mark and actions) through
+  // DashboardPageTitle once its shelf reads; "Strategy", a mark-sized block and, for a member
+  // who can deposit or withdraw, an action-sized one hold the place.
+  if (new RegExp(`^${DASHBOARD_MARKETS_SUBNAV_HREFS.earn}/[^/]+$`).test(pathname)) {
+    return {
+      title: t("DashboardMarkets.strategyRecord.title"),
+      titlePosition: "left",
+      titleMark: <SkeletonBlock className="size-8 rounded-full" />,
+      actionPlaceholder: { node: <HeaderActionSkeleton />, capability: "canWrite" },
+      backAction: {
+        href: DASHBOARD_MARKETS_SUBNAV_HREFS.earn,
+        label: t("Shared.dashboardShell.earn"),
+      },
+      contentWidthClass: PAGE_WIDTH,
     };
   }
   if (pathname === DASHBOARD_MARKETS_SUBNAV_HREFS.dvp) {

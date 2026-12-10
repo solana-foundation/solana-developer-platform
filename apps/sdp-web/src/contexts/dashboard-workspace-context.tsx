@@ -29,10 +29,9 @@ import { type DashboardCacheScope, getDashboardCacheScopeKey } from "@/lib/dashb
 import { projectSwitchDestination } from "@/lib/dashboard-navigation-loading";
 import { projectHref } from "@/lib/dashboard-project-path";
 import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
-import { readDashboardTabFromUrl, useDashboardUrlState } from "@/lib/dashboard-url-state";
+import { useDashboardUrlState } from "@/lib/dashboard-url-state";
 import { setIdempotencyKeyScope } from "@/lib/idempotency-key-store";
 import { useDashboardPathname, useProjectId } from "@/lib/use-dashboard-project";
-import { shouldClearDashboardTabAfterPathnameChange } from "./dashboard-workspace-url-state";
 
 type IssuanceWorkspaceTab = "tokens" | "playground";
 
@@ -85,7 +84,7 @@ export function DashboardWorkspaceProvider({
   const { setActive } = useClerk();
   const router = useRouter();
   const pathname = useDashboardPathname();
-  const { replaceSearchParams, searchParams } = useDashboardUrlState();
+  const { searchParams } = useDashboardUrlState();
   const [isSidebarOpen, setSidebarOpenState] = useState(initialSidebarOpen);
   const sandboxProject = useMemo(
     () => projects.find((project) => project.slug === "default-sandbox") ?? null,
@@ -222,19 +221,6 @@ export function DashboardWorkspaceProvider({
     router,
     setActive,
   ]);
-
-  const previousPathnameRef = useRef(pathname);
-  useEffect(() => {
-    const previousPathname = previousPathnameRef.current;
-    if (previousPathname === pathname) return;
-    previousPathnameRef.current = pathname;
-    // The snapshot can still hold the previous page's tab here; acting on that stale
-    // value would wipe an explicit deep-link destination (e.g. ?tab=playground).
-    const tab = readDashboardTabFromUrl();
-    if (shouldClearDashboardTabAfterPathnameChange({ previousPathname, pathname, tab })) {
-      replaceSearchParams({ tab: null });
-    }
-  }, [pathname, replaceSearchParams]);
 
   const issuanceTab: IssuanceWorkspaceTab = useMemo(() => {
     const tab = searchParams.get("tab");

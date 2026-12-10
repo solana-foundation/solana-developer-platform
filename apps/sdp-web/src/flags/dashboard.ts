@@ -1,5 +1,5 @@
 import type { SdpReleaseChannel } from "@sdp/types/release-channels";
-import { assetProfiles, sandboxOnBeta } from "@/flags";
+import { sandboxOnBeta } from "@/flags";
 import { dvp, earn, heliusRings, issuance, markets, privateChannels } from "@/flags/modules";
 import {
   deploymentReleaseChannel,
@@ -9,7 +9,6 @@ import { isModuleOpenToSignedInOrganization } from "./organization-preview";
 import { isRampsEnabled } from "./ramps";
 
 export type DashboardFlags = {
-  assetProfiles: boolean;
   /** Compliance integrations show whenever the deployment's release channel runs the Compliance module. */
   compliance: boolean;
   custody: boolean;
@@ -41,7 +40,6 @@ export type DashboardFlags = {
  */
 export async function getDashboardFlags(): Promise<DashboardFlags> {
   const [
-    assetProfilesEnabled,
     dvpEnabled,
     earnEnabled,
     heliusRingsEnabled,
@@ -52,7 +50,6 @@ export async function getDashboardFlags(): Promise<DashboardFlags> {
     sandboxOnBetaEnabled,
     subscriptionsEnabled,
   ] = await Promise.all([
-    assetProfiles(),
     dvp(),
     earn(),
     heliusRings(),
@@ -65,7 +62,6 @@ export async function getDashboardFlags(): Promise<DashboardFlags> {
   ]);
 
   return {
-    assetProfiles: assetProfilesEnabled,
     compliance: isModuleInDeploymentReleaseChannel("compliance"),
     // Custody and Payments are `stable` and have no flag of their own: the release channel alone decides (HOO-1956).
     custody: isModuleInDeploymentReleaseChannel("custody"),

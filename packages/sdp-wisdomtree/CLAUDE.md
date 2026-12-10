@@ -97,7 +97,13 @@ layers in SDP, none redundant:
 1. **API-side pre-check** (`EarnDepositEligibilityProvider`, money-in only):
    in one authenticated Connect context, the wallet registry must report the
    sender Approved AND the products shelf must contain the requested registry
-   fund with `can_trade === true`. Preparation checks this once; the worker
+   fund with `can_trade === true`. The executing client additionally requires
+   the sender's live one-token, initialized (unfrozen) credential ATA for the
+   primary SBT mint in the fund's issuer-owned compliance config. It reads that
+   config once, then batches the SBT mint and credential ATA: two chain requests,
+   previously zero, with no cached wallet verdict. Missing/burned/frozen
+   credentials refuse; unreadable state blocks sending until it can be verified.
+   Preparation checks this once; the worker
    checks the recorded owner and fund again before broadcast after any custody
    approval delay. A negative result stops new sends while exposed signed bytes
    remain under observation; an upstream outage retries without broadcasting.

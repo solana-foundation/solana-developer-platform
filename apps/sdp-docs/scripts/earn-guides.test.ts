@@ -3,6 +3,9 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import catalog from "@sdp/api-catalog/playground-catalog";
+import { buildTypeScriptSnippet, operationSnippetRequest } from "@sdp/api-catalog/snippets";
+import { DEFAULT_SDP_API_URL } from "@sdp/types/site";
 import type { Parent, Root } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkMdx from "remark-mdx";
@@ -66,7 +69,19 @@ describe("published Earn guide sources", () => {
       const markdown = expandDocsBlocks(source, file);
       const original = readableContent(parser.parse(source.replace(frontmatter, "")));
       const rendered = readableContent(parser.parse(markdown.replace(frontmatter, "")));
-      assert.deepEqual(rendered.code, original.code, `${file}: changed code examples`);
+      if (file.endsWith("/guides/embedded-yield.mdx")) {
+        assert.deepEqual(
+          rendered.code,
+          Object.values(catalog.earnEmbed).map((operation) => ({
+            language: "typescript",
+            metadata: null,
+            value: buildTypeScriptSnippet(operationSnippetRequest(operation, DEFAULT_SDP_API_URL)),
+          })),
+          `${file}: examples differ from the Earn Embed tab's OpenAPI requests`
+        );
+      } else {
+        assert.deepEqual(rendered.code, original.code, `${file}: changed code examples`);
+      }
       const renderedText = rendered.text.join(" ");
       for (const text of original.text) {
         assert.ok(!text || renderedText.includes(text), `${file}: dropped text ${text}`);

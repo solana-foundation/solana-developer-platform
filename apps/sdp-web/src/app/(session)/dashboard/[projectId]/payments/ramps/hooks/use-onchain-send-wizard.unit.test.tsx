@@ -94,7 +94,6 @@ function wrapper({ children }: { children: ReactNode }) {
         scopeRefreshFallback={null}
         dashboardAccess={resolveDashboardAccess("admin")}
         flags={{
-          assetProfiles: false,
           compliance: false,
           custody: true,
           dvp: false,

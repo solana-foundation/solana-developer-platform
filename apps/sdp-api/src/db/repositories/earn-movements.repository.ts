@@ -31,6 +31,7 @@ import {
   readEarnRecoveryObservations,
   scheduleEarnObservations,
 } from "./earn-observation-claims";
+import { earnTitleColumnsSql, earnTitleListReadSql } from "./earn-title-overrides";
 
 /**
  * The unified Earn movement ledger (PRO-1705, migrations 0062-0065).
@@ -123,6 +124,7 @@ export interface EarnPositionRow {
   vault_address: string | null;
   share_mint: string | null;
   token_mint: string | null;
+  /** Raw provider label as stored — identical on a first execution and its replay. */
   label: string;
   created_by: string | null;
   created_at: string;
@@ -135,6 +137,17 @@ export interface EarnPositionRow {
    * It must not authorize a Kamino rent refund.
    */
   share_ata_rent_funder: string | null;
+}
+
+/**
+ * A position READ result: the raw row plus the active override's display
+ * label. Writes (position claims) return the plain row — `RETURNING *` has no
+ * display column — so every consumer that shows a label takes the readable
+ * type and never falls back to the raw field.
+ */
+export interface EarnReadablePositionRow extends EarnPositionRow {
+  /** The saved title when an override is active, the raw label otherwise. */
+  display_label: string;
 }
 
 export interface EarnMovementRow {
@@ -247,12 +260,12 @@ export interface EarnMovementsRepository {
     organizationId: string;
     environment: SdpEnvironment;
     positionIds: readonly string[];
-  }): Promise<EarnPositionRow[]>;
+  }): Promise<EarnReadablePositionRow[]>;
   getPositionById(params: {
     organizationId: string;
     environment: SdpEnvironment;
     positionId: string;
-  }): Promise<EarnPositionRow | null>;
+  }): Promise<EarnReadablePositionRow | null>;
   /** One visible holding, under the same source boundaries as the positions list. */
   getReadablePositionById(params: {
     organizationId: string;
@@ -262,7 +275,7 @@ export interface EarnMovementsRepository {
     custodyWalletIds: readonly string[];
     /** Detail reads may include a closed holding before verifying its movement floor. */
     includeClosed?: boolean;
-  }): Promise<EarnPositionRow | null>;
+  }): Promise<EarnReadablePositionRow | null>;
   /** A discovered selector can resolve to a visible holding already tracked in this scope. */
   getReadablePositionByInstrument(params: {
     organizationId: string;
@@ -273,7 +286,7 @@ export interface EarnMovementsRepository {
     tokenMint: string;
     shareMint: string;
     source: { walletId: string } | { ownerAddress: string };
-  }): Promise<EarnPositionRow | null>;
+  }): Promise<EarnReadablePositionRow | null>;
   /** Vault holdings with live movement evidence, newest first, as a keyset page. */
   listVaultPositions(params: {
     organizationId: string;
@@ -281,7 +294,7 @@ export interface EarnMovementsRepository {
     custodyWalletIds: readonly string[];
     limit: number;
     before: EarnMovementCursor | null;
-  }): Promise<{ rows: EarnPositionRow[]; hasMore: boolean }>;
+  }): Promise<{ rows: EarnReadablePositionRow[]; hasMore: boolean }>;
   /** Wallet vault claims, exact-project scoped, newest first. */
   listWalletPositions(params: {
     organizationId: string;
@@ -290,7 +303,7 @@ export interface EarnMovementsRepository {
     ownerAddress?: string;
     limit: number;
     before: EarnMovementCursor | null;
-  }): Promise<{ rows: EarnPositionRow[]; hasMore: boolean }>;
+  }): Promise<{ rows: EarnReadablePositionRow[]; hasMore: boolean }>;
   /**
    * Stamp `closed_at` on a vault position the caller has just observed EMPTY
    * on chain (live shares "0" after a finalized withdrawal). Takes the same
@@ -1040,6 +1053,16 @@ const CUSTODY_VAULT_CLAIM_VISIBILITY_SQL = `organization_id = ?
                AND custody_wallet_id = ANY (?::text[])
                AND ${VISIBLE_VAULT_POSITION_SQL}`;
 
+// Single-row reads use the scalar form; list reads join the override table
+// once instead of one lookup per row (10,001 holdings must not run 10,001
+// lookups). The joined columns are unambiguous: the override table shares no
+// column name with the position predicates below.
+const POSITION_COLUMNS_SQL = `${earnTitleColumnsSql("earn_positions")},
+  COALESCE(strategy_reference, vault_address) AS strategy_reference`;
+const POSITION_LIST_READ_SQL = earnTitleListReadSql("earn_positions");
+const POSITION_LIST_COLUMNS_SQL = `${POSITION_LIST_READ_SQL.columns},
+  COALESCE(earn_positions.strategy_reference, earn_positions.vault_address) AS strategy_reference`;
+
 export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsRepository {
   return {
     async getMovementById(params) {
@@ -1054,11 +1077,11 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
     async getPositionById(params) {
       return db
         .prepare(
-          `SELECT *, COALESCE(strategy_reference, vault_address) AS strategy_reference FROM earn_positions
+          `SELECT ${POSITION_COLUMNS_SQL} FROM earn_positions
              WHERE id = ? AND organization_id = ? AND environment = ?`
         )
         .bind(params.positionId, params.organizationId, params.environment)
-        .first<EarnPositionRow>();
+        .first<EarnReadablePositionRow>();
     },
 
     async getMovementsByIds(params) {
@@ -1078,19 +1101,19 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       if (params.positionIds.length === 0) return [];
       const rows = await db
         .prepare(
-          `SELECT *, COALESCE(strategy_reference, vault_address) AS strategy_reference
-         FROM earn_positions WHERE organization_id = ? AND environment = ?
+          `SELECT ${POSITION_LIST_COLUMNS_SQL}
+         FROM ${POSITION_LIST_READ_SQL.from} WHERE organization_id = ? AND environment = ?
            AND id = ANY(?::text[])`
         )
         .bind(params.organizationId, params.environment, params.positionIds)
-        .all<EarnPositionRow>();
+        .all<EarnReadablePositionRow>();
       return rows.results ?? [];
     },
 
     async getReadablePositionById(params) {
       return db
         .prepare(
-          `SELECT *, COALESCE(strategy_reference, vault_address) AS strategy_reference
+          `SELECT ${POSITION_COLUMNS_SQL}
              FROM earn_positions
             WHERE id = ? AND organization_id = ? AND environment = ?
               AND (custody_wallet_id = ANY (?::text[])
@@ -1106,7 +1129,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           params.projectId,
           params.includeClosed === true
         )
-        .first<EarnPositionRow>();
+        .first<EarnReadablePositionRow>();
     },
 
     async getReadablePositionByInstrument(params) {
@@ -1122,7 +1145,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           : [params.source.ownerAddress, params.projectId];
       return db
         .prepare(
-          `SELECT *, COALESCE(strategy_reference, vault_address) AS strategy_reference
+          `SELECT ${POSITION_COLUMNS_SQL}
            FROM earn_positions
           WHERE organization_id = ? AND environment = ?
             AND provider = ? AND vault_address = ? AND token_mint = ? AND share_mint = ?
@@ -1137,7 +1160,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           params.shareMint,
           ...sourceValues
         )
-        .first<EarnPositionRow>();
+        .first<EarnReadablePositionRow>();
     },
 
     async listVaultPositions(params) {
@@ -1150,7 +1173,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       const beforeValues = params.before ? [params.before.createdAt, params.before.id] : [];
       const result = await db
         .prepare(
-          `SELECT *, COALESCE(strategy_reference, vault_address) AS strategy_reference FROM earn_positions
+          `SELECT ${POSITION_LIST_COLUMNS_SQL} FROM ${POSITION_LIST_READ_SQL.from}
              WHERE ${CUSTODY_VAULT_CLAIM_VISIBILITY_SQL}
                ${beforeClause}
              ORDER BY created_at DESC, id DESC
@@ -1163,7 +1186,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           ...beforeValues,
           params.limit + 1
         )
-        .all<EarnPositionRow>();
+        .all<EarnReadablePositionRow>();
       const rows = result.results ?? [];
       return { rows: rows.slice(0, params.limit), hasMore: rows.length > params.limit };
     },
@@ -1175,7 +1198,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       const ownerValues = params.ownerAddress ? [params.ownerAddress] : [];
       const result = await db
         .prepare(
-          `SELECT *, COALESCE(strategy_reference, vault_address) AS strategy_reference FROM earn_positions
+          `SELECT ${POSITION_LIST_COLUMNS_SQL} FROM ${POSITION_LIST_READ_SQL.from}
              WHERE organization_id = ?
                AND project_id = ?
                AND environment = ?
@@ -1194,7 +1217,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           ...beforeValues,
           params.limit + 1
         )
-        .all<EarnPositionRow>();
+        .all<EarnReadablePositionRow>();
       const rows = result.results ?? [];
       return { rows: rows.slice(0, params.limit), hasMore: rows.length > params.limit };
     },
@@ -2250,13 +2273,13 @@ async function findVaultMovementByRequest(
 async function requireMovementPosition(
   db: AppDb,
   movement: EarnMovementRow
-): Promise<EarnPositionRow> {
+): Promise<EarnReadablePositionRow> {
   const position = await db
     .prepare(
-      `SELECT *, COALESCE(strategy_reference, vault_address) AS strategy_reference FROM earn_positions WHERE id = ? AND organization_id = ? AND environment = ?`
+      `SELECT ${POSITION_COLUMNS_SQL} FROM earn_positions WHERE id = ? AND organization_id = ? AND environment = ?`
     )
     .bind(movement.position_id, movement.organization_id, movement.environment)
-    .first<EarnPositionRow>();
+    .first<EarnReadablePositionRow>();
   if (!position) {
     throw new Error(
       `Earn movement ${movement.id} references missing holding ${movement.position_id}`

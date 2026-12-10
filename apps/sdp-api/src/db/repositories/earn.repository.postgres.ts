@@ -6,6 +6,7 @@ import type {
   EarnStrategySourceKind,
   EarnStrategyStatus,
 } from "@sdp/types/earn";
+import { EARN_MIN_DEPOSIT_TVL_USD } from "@sdp/types/earn-shelf";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { CLUSTER_BY_SDP_ENVIRONMENT } from "@sdp/types/well-known-tokens";
 import type { DatabaseClient as AppDb } from "@/db/client";
@@ -19,6 +20,7 @@ import type {
   UpsertEarnStrategyInput,
 } from "./earn.repository";
 import { generateEarnStrategyId } from "./earn.repository";
+import { earnTitleColumnsSql, earnTitleListReadSql } from "./earn-title-overrides";
 
 /**
  * `host_cluster` is NULLABLE in the schema on purpose (migration 0057 is the
@@ -40,6 +42,10 @@ function mapStrategyRow(row: Record<string, unknown>): EarnStrategyRow {
     provider: row.provider as string,
     provider_reference: row.provider_reference as string,
     name: row.name as string,
+    // SAFETY: Every query feeding this mapper selects the display column, so
+    // the field is required — no fallback that could copy the raw name into a
+    // display read or a display title into a write.
+    display_name: row.display_name as string,
     source_kind: row.source_kind as EarnStrategySourceKind,
     underlying_source: row.underlying_source as string | null,
     deposit_mints: row.deposit_mints as string[],
@@ -60,6 +66,12 @@ function mapStrategyRow(row: Record<string, unknown>): EarnStrategyRow {
   };
 }
 
+// Titles are curated reference data, independent of catalogue syncs. `name`
+// stays the stored provider name so an unmapped or archived override uses it
+// again; the saved title answers separately as `display_name`.
+const STRATEGY_COLUMNS_SQL = earnTitleColumnsSql("earn_strategies");
+const STRATEGY_LIST_READ_SQL = earnTitleListReadSql("earn_strategies");
+
 const NEWEST_FIRST = "created_at DESC, id DESC";
 
 /** Count and page strategies using an internal order with an id tiebreaker. */
@@ -75,7 +87,10 @@ async function selectStrategyPage(
   const [page, countRow] = await Promise.all([
     db
       .prepare(
-        `SELECT * FROM earn_strategies
+        // List reads join the override table once instead of one lookup per
+        // row. Conditions are table-qualified because the join adds columns
+        // (`provider`, `status`, ...) the bare names would collide with.
+        `SELECT ${STRATEGY_LIST_READ_SQL.columns} FROM ${STRATEGY_LIST_READ_SQL.from}
            WHERE ${where}
            ORDER BY ${ordering}
            LIMIT ? OFFSET ?`
@@ -162,18 +177,21 @@ function metricsBatchRecord(input: UpdateEarnStrategyMetricsInput) {
 }
 
 function discoveryFilters(input: ListEarnStrategiesInput) {
+  // Conditions are table-qualified: list reads LEFT JOIN the override table,
+  // whose `provider`, `provider_reference` and `host_cluster` columns would
+  // make the bare names ambiguous.
   const conditions: string[] = [];
   const bindings: unknown[] = [];
   if (input.id !== undefined) {
-    conditions.push("id = ?");
+    conditions.push("earn_strategies.id = ?");
     bindings.push(input.id);
   }
   if (input.provider !== undefined) {
-    conditions.push("provider = ?");
+    conditions.push("earn_strategies.provider = ?");
     bindings.push(input.provider);
   }
   if (input.depositMint !== undefined) {
-    conditions.push("deposit_mints @> ?::jsonb");
+    conditions.push("earn_strategies.deposit_mints @> ?::jsonb");
     bindings.push(JSON.stringify([input.depositMint]));
   }
   for (const [bound, comparison] of [
@@ -183,7 +201,8 @@ function discoveryFilters(input: ListEarnStrategiesInput) {
     if (bound === undefined) continue;
     // CASE guards the cast even when the planner reorders predicates.
     conditions.push(
-      `CASE WHEN current_apy ~ '^[0-9]+([.][0-9]+)?$' THEN current_apy::numeric END ${comparison} ?::numeric`
+      `CASE WHEN earn_strategies.current_apy ~ '^[0-9]+([.][0-9]+)?$'
+            THEN earn_strategies.current_apy::numeric END ${comparison} ?::numeric`
     );
     bindings.push(bound);
   }
@@ -205,7 +224,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
              risk_metadata, status, host_cluster, environment
            ) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?)
            ${STRATEGY_UPSERT_CONFLICT_SQL}
-           RETURNING *`
+           RETURNING ${STRATEGY_COLUMNS_SQL}`
         )
         .bind(
           id,
@@ -359,7 +378,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
 
     async getStrategyById(strategyId: string) {
       const row = await db
-        .prepare(`SELECT * FROM earn_strategies WHERE id = ?`)
+        .prepare(`SELECT ${STRATEGY_COLUMNS_SQL} FROM earn_strategies WHERE id = ?`)
         .bind(strategyId)
         .first<Record<string, unknown>>();
       return row ? mapStrategyRow(row) : null;
@@ -368,7 +387,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
     async getStrategyByReference(input) {
       const row = await db
         .prepare(
-          `SELECT * FROM earn_strategies
+          `SELECT ${STRATEGY_COLUMNS_SQL} FROM earn_strategies
             WHERE provider = ? AND provider_reference = ? AND environment = ?`
         )
         .bind(input.provider, input.providerReference, input.environment)
@@ -379,11 +398,11 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
     async listShareMintedStrategies(params) {
       const result = await db
         .prepare(
-          `SELECT * FROM earn_strategies
-             WHERE environment = ?
-               AND host_cluster = ?
-               AND share_mint IS NOT NULL
-             ORDER BY created_at ASC, id ASC`
+          `SELECT ${STRATEGY_LIST_READ_SQL.columns} FROM ${STRATEGY_LIST_READ_SQL.from}
+             WHERE earn_strategies.environment = ?
+               AND earn_strategies.host_cluster = ?
+               AND earn_strategies.share_mint IS NOT NULL
+             ORDER BY earn_strategies.created_at ASC, earn_strategies.id ASC`
         )
         .bind(params.environment, params.hostCluster)
         .all<Record<string, unknown>>();
@@ -444,7 +463,9 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
     },
 
     async listStrategies(input: ListEarnStrategiesInput): Promise<ListEarnStrategiesResult> {
-      const conditions = ["environment = ?"];
+      // Conditions are table-qualified for the override join (see
+      // selectStrategyPage).
+      const conditions = ["earn_strategies.environment = ?"];
       const bindings: unknown[] = [input.environment];
 
       const filters = discoveryFilters(input);
@@ -452,25 +473,25 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
       bindings.push(...filters.bindings);
 
       if (!input.includeInactive) {
-        conditions.push("status = 'active'");
+        conditions.push("earn_strategies.status = 'active'");
       }
       if (input.hostCluster) {
         // COALESCE mirrors mapStrategyRow's NULL rule (a pre-0057 row means the
         // environment's own cluster), so the default devnet view cannot drop a
         // legacy row the read layer would report as devnet.
-        conditions.push("COALESCE(host_cluster, ?) = ?");
+        conditions.push("COALESCE(earn_strategies.host_cluster, ?) = ?");
         bindings.push(CLUSTER_BY_SDP_ENVIRONMENT[input.environment], input.hostCluster);
       }
       if (input.sourceKind) {
-        conditions.push("source_kind = ?");
+        conditions.push("earn_strategies.source_kind = ?");
         bindings.push(input.sourceKind);
       }
       if (input.apyType) {
-        conditions.push("apy_type = ?");
+        conditions.push("earn_strategies.apy_type = ?");
         bindings.push(input.apyType);
       }
       if (input.liquidityTerm) {
-        conditions.push("liquidity_term = ?");
+        conditions.push("earn_strategies.liquidity_term = ?");
         bindings.push(input.liquidityTerm);
       }
       if (input.providers !== undefined) {
@@ -480,7 +501,9 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
           // empty — the exact inversion this filter exists to prevent.
           conditions.push("1 = 0");
         } else {
-          conditions.push(`provider IN (${input.providers.map(() => "?").join(", ")})`);
+          conditions.push(
+            `earn_strategies.provider IN (${input.providers.map(() => "?").join(", ")})`
+          );
           bindings.push(...input.providers);
         }
       }
@@ -492,12 +515,36 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
           // Matched as pairs, so one provider's reference never admits another
           // provider's row that happens to share it.
           conditions.push(
-            `(provider, provider_reference) IN (${input.shelfEntries.map(() => "(?, ?)").join(", ")})`
+            `(earn_strategies.provider, earn_strategies.provider_reference) IN (${input.shelfEntries
+              .map(() => "(?, ?)")
+              .join(", ")})`
           );
           for (const entry of input.shelfEntries) {
             bindings.push(entry.provider, entry.providerReference);
           }
         }
+      }
+
+      if (input.shelfEntries !== undefined) {
+        // Filter before counting/paging. The catalogue-only opt-in omits
+        // shelfEntries and retains these rows for holdings and exits.
+        // Mirrors hasEarnDepositTvl — the one eligibility decision, applied
+        // before paging so a page and its total agree with deposit admission.
+        // The cast is `double precision`, not `numeric`: admission reads the
+        // stored figure as a JavaScript number, and the driver rounds a stored
+        // 9999999.9999999999 up to exactly 10000000 for that parse. Floating
+        // the decimal text the same way keeps this filter from excluding a row
+        // admission admits. The JSON guard prevents malformed stored metadata
+        // from turning a discovery read into a cast error.
+        conditions.push(`(COALESCE(earn_strategies.host_cluster, ?) = 'devnet' OR
+          CASE WHEN jsonb_typeof(risk_metadata->'tvlUsd') = 'number'
+            THEN (risk_metadata->>'tvlUsd')::double precision BETWEEN ? AND ?
+            ELSE FALSE END)`);
+        bindings.push(
+          CLUSTER_BY_SDP_ENVIRONMENT[input.environment],
+          EARN_MIN_DEPOSIT_TVL_USD,
+          Number.MAX_SAFE_INTEGER
+        );
       }
 
       // The PRD ranks the shelf by deposit size (PRO-1732): TVL descending,

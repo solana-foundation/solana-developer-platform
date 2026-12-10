@@ -1430,7 +1430,7 @@ export function createPostgresPaymentsRepository(
       return rows.results.map(mapTransferRow);
     },
 
-    async listProcessingSignedSubmissions({ environment, limit }) {
+    async listProcessingSignedSubmissions({ environment, limit, custodyWalletId }) {
       if (tenantScope) {
         throw new TenantScopeViolationError(
           "PaymentsRepository.listProcessingSignedSubmissions is system-only"
@@ -1448,10 +1448,18 @@ export function createPostgresPaymentsRepository(
              AND pt.signature IS NOT NULL
              AND pt.signed_transaction IS NOT NULL
              AND pt.last_valid_block_height IS NOT NULL
+             AND (?::text IS NULL OR pt.custody_wallet_id = ?::text)
            ORDER BY pt.updated_at ASC, pt.id ASC
            LIMIT ?`
         )
-        .bind(environment, "processing", [...WALLET_TRANSFER_TYPES], limit)
+        .bind(
+          environment,
+          "processing",
+          [...WALLET_TRANSFER_TYPES],
+          custodyWalletId ?? null,
+          custodyWalletId ?? null,
+          limit
+        )
         .all<PaymentTransferProjectionRow>();
 
       return rows.results.map((row) => {
@@ -1465,7 +1473,7 @@ export function createPostgresPaymentsRepository(
       });
     },
 
-    async listConfirmedTransfersToPoll({ environment, confirmedAfter, limit }) {
+    async listConfirmedTransfersToPoll({ environment, confirmedAfter, limit, custodyWalletId }) {
       if (tenantScope) {
         throw new TenantScopeViolationError(
           "PaymentsRepository.listConfirmedTransfersToPoll is system-only"
@@ -1482,10 +1490,19 @@ export function createPostgresPaymentsRepository(
              AND pt.type IN (${buildInClause(WALLET_TRANSFER_TYPES.length)})
              AND pt.signature IS NOT NULL
              AND pt.confirmed_at > ?
+             AND (?::text IS NULL OR pt.custody_wallet_id = ?::text)
            ORDER BY pt.finalization_last_polled_at ASC NULLS FIRST, pt.id ASC
            LIMIT ?`
         )
-        .bind(environment, pollableStatus, ...WALLET_TRANSFER_TYPES, confirmedAfter, limit)
+        .bind(
+          environment,
+          pollableStatus,
+          ...WALLET_TRANSFER_TYPES,
+          confirmedAfter,
+          custodyWalletId ?? null,
+          custodyWalletId ?? null,
+          limit
+        )
         .all<PaymentTransferProjectionRow>();
 
       return rows.results.map(mapTransferRow);

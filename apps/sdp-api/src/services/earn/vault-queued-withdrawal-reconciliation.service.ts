@@ -40,6 +40,7 @@ import {
   resolveVaultParRedemptionClient,
   resolveVaultQueuedWithdrawClient,
 } from "@/services/earn/execution-registry";
+import { epochSecondsIso } from "@/services/earn/provider-lifecycle-time";
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import { broadcastVaultTransaction } from "@/services/earn/vault-execution.service";
 import {
@@ -117,15 +118,6 @@ type HistoryRpc = Pick<SolanaRpc, "getTransaction" | "getSignaturesForAddress">;
 
 function describeError(error: unknown): string {
   return (error instanceof Error ? error.message : String(error)).slice(0, 500);
-}
-
-function epochSecondsIso(value: string): string {
-  const milliseconds = Number(BigInt(value) * 1_000n);
-  const date = new Date(milliseconds);
-  if (!Number.isSafeInteger(milliseconds) || Number.isNaN(date.getTime())) {
-    throw new Error(`Provider lifecycle timestamp ${value} is outside the ISO date range`);
-  }
-  return date.toISOString();
 }
 
 function emptyStats(actions: number, requests: number): QueueReconciliationStats {

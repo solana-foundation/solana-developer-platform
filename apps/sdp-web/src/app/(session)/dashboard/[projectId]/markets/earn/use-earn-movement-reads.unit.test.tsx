@@ -1,0 +1,281 @@
+// @vitest-environment jsdom
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { SWRConfig, useSWRConfig } from "swr";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
+import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
+import { earnDashboardClient } from "@/lib/earn-dashboard-client";
+import { testEarnOperation } from "@/test/earn-operations";
+import type { EarnMovementHistoryFilter } from "./earn-movement-list";
+import { isEarnFilteredMovementKey } from "./earn-query-key";
+import { useEarnMovementHistory } from "./use-earn-movement-reads";
+
+type OperationsPage = Awaited<ReturnType<typeof earnDashboardClient.operations>>;
+
+const FILTER: EarnMovementHistoryFilter = { status: "movement", strategyId: "treasury" };
+const RESERVE: EarnMovementHistoryFilter = { ...FILTER, strategyId: "reserve" };
+
+/** The newest page: more than a page of Activity's rows, with older ones behind it. */
+const NEWEST: OperationsPage = {
+  operations: Array.from({ length: 30 }, (_, index) =>
+    testEarnOperation({ id: `deposit-${index}` })
+  ),
+  nextCursor: "older",
+};
+
+/** The last page behind it. */
+const OLDER: OperationsPage = {
+  operations: [testEarnOperation({ id: "deposit-older" })],
+  nextCursor: null,
+};
+
+/** The newest page a refresh reads once a deposit has started since. */
+const REFRESHED: OperationsPage = {
+  operations: [testEarnOperation({ id: "deposit-new" }), ...NEWEST.operations],
+  nextCursor: "older",
+};
+
+let read: MockInstance<typeof earnDashboardClient.operations>;
+
+/** The filtered history under the dashboard's SWR config, with the read stamp's refresh. */
+function renderHistory() {
+  const cache = new Map();
+  return renderHook(
+    ({ filter }: { filter: EarnMovementHistoryFilter }) => {
+      const { mutate } = useSWRConfig();
+      return {
+        history: useEarnMovementHistory(filter),
+        refresh: () => mutate(isEarnFilteredMovementKey),
+      };
+    },
+    {
+      initialProps: { filter: FILTER },
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => cache }}>{children}</SWRConfig>
+      ),
+    }
+  );
+}
+
+/** The ids a read lists, in order. */
+const idsOf = (operations: readonly { id: string }[] | undefined) =>
+  operations?.map(({ id }) => id);
+
+beforeEach(() => {
+  read = vi.spyOn(earnDashboardClient, "operations");
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe("useEarnMovementHistory paging", () => {
+  it("clears a failed Load more once a refresh reads the newest page, even unchanged", async () => {
+    read
+      .mockResolvedValueOnce(NEWEST)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(NEWEST);
+    const { result } = renderHistory();
+    await waitFor(() => expect(result.current.history.operations).toHaveLength(30));
+
+    await act(() => result.current.history.loadMore());
+    expect(result.current.history.olderFailed).toBe(true);
+
+    await act(() => result.current.refresh());
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(result.current.history.olderFailed).toBe(false);
+    expect(result.current.history.hasMore).toBe(true);
+  });
+
+  it("drops a Load more failure that lands after a refresh", async () => {
+    const older = Promise.withResolvers<OperationsPage>();
+    read
+      .mockResolvedValueOnce(NEWEST)
+      .mockReturnValueOnce(older.promise)
+      .mockResolvedValueOnce(NEWEST);
+    const { result } = renderHistory();
+    await waitFor(() => expect(result.current.history.operations).toHaveLength(30));
+
+    let loading: Promise<void> | undefined;
+    act(() => {
+      loading = result.current.history.loadMore();
+    });
+    expect(result.current.history.isLoadingMore).toBe(true);
+    await act(() => result.current.refresh());
+    expect(result.current.history.isLoadingMore).toBe(false);
+
+    await act(async () => {
+      older.reject(new Error("offline"));
+      await loading;
+    });
+    expect(result.current.history.olderFailed).toBe(false);
+    expect(result.current.history.hasMore).toBe(true);
+  });
+
+  it("drops an older page that lands after a refresh", async () => {
+    const older = Promise.withResolvers<OperationsPage>();
+    read
+      .mockResolvedValueOnce(NEWEST)
+      .mockReturnValueOnce(older.promise)
+      .mockResolvedValueOnce(NEWEST);
+    const { result } = renderHistory();
+    await waitFor(() => expect(result.current.history.operations).toHaveLength(30));
+
+    let loading: Promise<void> | undefined;
+    act(() => {
+      loading = result.current.history.loadMore();
+    });
+    await act(() => result.current.refresh());
+
+    await act(async () => {
+      older.resolve(OLDER);
+      await loading;
+    });
+    expect(result.current.history.operations).toHaveLength(30);
+    expect(result.current.history.hasMore).toBe(true);
+    expect(result.current.history.isLoadingMore).toBe(false);
+  });
+
+  it("keeps a refresh that an older page lands during", async () => {
+    const older = Promise.withResolvers<OperationsPage>();
+    const newest = Promise.withResolvers<OperationsPage>();
+    read
+      .mockResolvedValueOnce(NEWEST)
+      .mockReturnValueOnce(older.promise)
+      .mockReturnValueOnce(newest.promise);
+    const { result } = renderHistory();
+    await waitFor(() => expect(result.current.history.operations).toHaveLength(30));
+
+    let loading: Promise<void> | undefined;
+    act(() => {
+      loading = result.current.history.loadMore();
+    });
+    let refreshing: Promise<unknown> | undefined;
+    act(() => {
+      refreshing = result.current.refresh();
+    });
+    await act(async () => {
+      older.resolve(OLDER);
+      await loading;
+    });
+    await act(async () => {
+      newest.resolve(REFRESHED);
+      await refreshing;
+    });
+    expect(idsOf(result.current.history.operations)).toEqual(idsOf(REFRESHED.operations));
+    expect(result.current.history.hasMore).toBe(true);
+  });
+
+  it("holds Load more while a refresh reads the newest page", async () => {
+    const newest = Promise.withResolvers<OperationsPage>();
+    read
+      .mockResolvedValueOnce(NEWEST)
+      .mockReturnValueOnce(newest.promise)
+      .mockResolvedValueOnce(OLDER);
+    const { result } = renderHistory();
+    await waitFor(() => expect(result.current.history.operations).toHaveLength(30));
+
+    let refreshing: Promise<unknown> | undefined;
+    act(() => {
+      refreshing = result.current.refresh();
+    });
+    expect(result.current.history.isRefreshing).toBe(true);
+    await act(() => result.current.history.loadMore());
+    expect(read).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      newest.resolve(NEWEST);
+      await refreshing;
+    });
+    expect(result.current.history.isRefreshing).toBe(false);
+    await act(() => result.current.history.loadMore());
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(result.current.history.operations).toHaveLength(31);
+    expect(result.current.history.hasMore).toBe(false);
+  });
+
+  it("lets Load more go on once a refresh fails", async () => {
+    read
+      .mockResolvedValueOnce(NEWEST)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(OLDER);
+    const { result } = renderHistory();
+    await waitFor(() => expect(result.current.history.operations).toHaveLength(30));
+
+    await act(() => result.current.refresh());
+    expect(result.current.history.isRefreshing).toBe(false);
+    await act(() => result.current.history.loadMore());
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(result.current.history.operations).toHaveLength(31);
+  });
+
+  it("keeps paging a filter it returns to after paging another", async () => {
+    read
+      .mockResolvedValueOnce(NEWEST)
+      .mockResolvedValueOnce(NEWEST)
+      .mockResolvedValueOnce(OLDER)
+      .mockResolvedValueOnce(OLDER);
+    const { result, rerender } = renderHistory();
+    await waitFor(() => expect(result.current.history.operations).toHaveLength(30));
+
+    rerender({ filter: RESERVE });
+    await waitFor(() => expect(result.current.history.operations).toHaveLength(30));
+    await act(() => result.current.history.loadMore());
+    expect(result.current.history.operations).toHaveLength(31);
+
+    rerender({ filter: FILTER });
+    expect(result.current.history.operations).toHaveLength(30);
+    await act(() => result.current.history.loadMore());
+    expect(read).toHaveBeenCalledTimes(4);
+    expect(result.current.history.operations).toHaveLength(31);
+    expect(result.current.history.hasMore).toBe(false);
+  });
+
+  it("keeps a filter's older pages across a switch to another and back", async () => {
+    read
+      .mockResolvedValueOnce(NEWEST)
+      .mockResolvedValueOnce(OLDER)
+      .mockResolvedValueOnce(NEWEST)
+      .mockResolvedValueOnce(OLDER);
+    const { result, rerender } = renderHistory();
+    await waitFor(() => expect(result.current.history.operations).toHaveLength(30));
+    await act(() => result.current.history.loadMore());
+
+    rerender({ filter: RESERVE });
+    await waitFor(() => expect(result.current.history.operations).toHaveLength(30));
+    await act(() => result.current.history.loadMore());
+
+    rerender({ filter: FILTER });
+    expect(result.current.history.operations).toHaveLength(31);
+    expect(result.current.history.hasMore).toBe(false);
+    expect(read).toHaveBeenCalledTimes(4);
+  });
+
+  it("leaves the next filter's first read alone when the last one's older page lands", async () => {
+    const older = Promise.withResolvers<OperationsPage>();
+    const first = Promise.withResolvers<OperationsPage>();
+    read
+      .mockResolvedValueOnce(NEWEST)
+      .mockReturnValueOnce(older.promise)
+      .mockReturnValueOnce(first.promise);
+    const { result, rerender } = renderHistory();
+    await waitFor(() => expect(result.current.history.operations).toHaveLength(30));
+
+    let loading: Promise<void> | undefined;
+    act(() => {
+      loading = result.current.history.loadMore();
+    });
+    rerender({ filter: RESERVE });
+    await act(async () => {
+      older.resolve(OLDER);
+      await loading;
+    });
+    await act(async () => {
+      first.resolve(OLDER);
+    });
+    await waitFor(() =>
+      expect(idsOf(result.current.history.operations)).toEqual(["deposit-older"])
+    );
+    expect(result.current.history.isLoading).toBe(false);
+  });
+});

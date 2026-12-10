@@ -3,6 +3,7 @@ import {
   isMovementOperationStatus,
   isSdpProgressOperationStatus,
   isTerminalOperationStatus,
+  isUnsuccessfulOperationStatus,
   type MovementOperationStatus,
   type Operation,
 } from "@sdp/types/operations";
@@ -15,16 +16,27 @@ import { earnWithdrawalPositionIds, isWithdrawalPosition } from "./earn-withdraw
  * How a movement reads in a list: its direction joined to where it stands ("Depositing",
  * "Withdrawn"), the design's words, one per key in `DashboardEarn.movementStatus`.
  */
-type EarnMovementWord =
-  | "depositing"
-  | "deposited"
-  | "depositFailed"
-  | "withdrawing"
-  | "withdrawn"
-  | "withdrawalFailed"
-  | "sharesReturned"
-  | "recovered"
-  | "cancelled";
+export const EARN_MOVEMENT_WORDS = [
+  "depositing",
+  "deposited",
+  "depositFailed",
+  "expired",
+  "withdrawing",
+  "withdrawn",
+  "withdrawalFailed",
+  "sharesReturned",
+  "recovered",
+  "cancelled",
+] as const;
+
+/** One of a movement's words (`EARN_MOVEMENT_WORDS`). */
+export type EarnMovementWord = (typeof EARN_MOVEMENT_WORDS)[number];
+
+/**
+ * The code a failed operation carries when SDP proved its signed transaction never ran before
+ * its blockhash expired: nothing moved, so it reads Expired rather than failed.
+ */
+const TRANSACTION_EXPIRED = "TRANSACTION_EXPIRED";
 
 /** A movement's word and the tone it reads in, for its `StatusText`. */
 interface EarnMovementStatusText {
@@ -210,18 +222,50 @@ export function earnMovementHolding<
 }
 
 /**
- * A movement's word, from its kind, status and settlement outcome alone, never from which result
- * fields happen to be present. Work in flight reads Depositing or Withdrawing whether SDP or the
- * provider is moving it. A queued withdrawal the provider cancelled reads Shares returned, a
- * selected recovery that released held assets reads Recovered, and a preparation cancelled before
- * submission reads Cancelled. Each word reads in its status's tone (`EARN_OPERATION_STATUS_TONE`)
- * but Recovered, which hands back what was held rather than paying out, so it reads plain.
+ * The strategy a movement moved money in, for the row to open: a deposit's, the one SDP recorded
+ * for a withdrawal, else the strategy its position holds, matched by provider and reference as
+ * a top-up's position is (`earnTopUpPosition`). A withdrawal SDP has not recorded names no
+ * strategy, so its position is the only way to it.
+ *
+ * @param operation - The operation behind the movement.
+ * @param strategies - The shelf read.
+ * @param positions - The positions read.
+ * @returns The strategy, undefined when no read has it.
+ */
+export function earnMovementStrategy<
+  Strategy extends Pick<EarnStrategy, "id" | "provider" | "providerReference">,
+>(
+  operation: Pick<Operation, "intent" | "result">,
+  strategies: readonly Strategy[] | undefined,
+  positions: readonly Pick<EarnVaultPosition, "id" | "provider" | "providerReference">[] | undefined
+): Strategy | undefined {
+  const { intent } = operation;
+  const strategyId =
+    intent.kind === "earn.deposit" ? intent.strategyId : operation.result?.strategyId;
+  if (strategyId !== undefined) return strategies?.find(({ id }) => id === strategyId);
+  const position = positions?.find(({ id }) => isWithdrawalPosition(operation, id));
+  if (position === undefined) return undefined;
+  return strategies?.find(
+    (strategy) =>
+      strategy.provider === position.provider &&
+      strategy.providerReference === position.providerReference
+  );
+}
+
+/**
+ * A movement's word, from its kind, status, settlement outcome and error code alone, never from
+ * which result fields happen to be present. Work in flight reads Depositing or Withdrawing whether
+ * SDP or the provider is moving it. A transaction SDP proved never ran before it expired reads
+ * Expired, a queued withdrawal the provider cancelled reads Shares returned, a selected recovery
+ * that released held assets reads Recovered, and a preparation cancelled before submission reads
+ * Cancelled. Each word reads in its status's tone (`EARN_OPERATION_STATUS_TONE`) but Expired and
+ * Recovered: nothing left the wallet, or what was held came back, so they read plain.
  *
  * @param operation - The movement (`isEarnMovement`).
  * @returns Its word and tone.
  */
 export function earnMovementStatus(
-  operation: EarnMovement<Pick<Operation, "kind" | "status" | "result">>
+  operation: EarnMovement<Pick<Operation, "kind" | "status" | "result" | "error">>
 ): EarnMovementStatusText {
   const { kind } = operation;
   const deposit = kind === "earn.deposit";
@@ -249,7 +293,8 @@ export function earnMovementStatus(
       }
       break;
     case "failed":
-      word = deposit ? "depositFailed" : "withdrawalFailed";
+      if (operation.error?.code === TRANSACTION_EXPIRED) word = "expired";
+      else word = deposit ? "depositFailed" : "withdrawalFailed";
       break;
     case "cancelled":
       word = !deposit && outcome === "cancelled" ? "sharesReturned" : "cancelled";
@@ -261,6 +306,46 @@ export function earnMovementStatus(
   }
   return {
     word,
-    tone: word === "recovered" ? "neutral" : EARN_OPERATION_STATUS_TONE[operation.status],
+    tone:
+      word === "recovered" || word === "expired"
+        ? "neutral"
+        : EARN_OPERATION_STATUS_TONE[operation.status],
   };
+}
+
+/**
+ * The token amount a movement row shows: what was delivered once SDP proved it, else the token
+ * amount asked. Only a delivery counts, since a recovery's settled amount is the shares it
+ * returned. A withdrawal asked in shares or as everything has none until it delivers, so its row
+ * reads as asked (`formatIntentAmount`).
+ */
+export function movementTokenAmount(
+  operation: Pick<Operation, "intent" | "result">
+): { mint: string; value: string } | undefined {
+  const { intent, result } = operation;
+  if (result?.settledAmount && result.settlementOutcome === "delivered") {
+    return result.settledAmount;
+  }
+  if (intent.kind === "earn.deposit") return intent.amount;
+  return intent.amount.kind === "token" || intent.amount.kind === "intermediate"
+    ? intent.amount
+    : undefined;
+}
+
+/**
+ * The sign a movement row's token amount carries: where the money went (a deposit leaves the
+ * wallet, a withdrawal comes back to it) once it moved, or while it moves. A movement that moved
+ * nothing (it failed, was cancelled, or returned what was held) reads unsigned.
+ */
+export function movementAmountSign(
+  operation: Pick<Operation, "intent" | "result" | "status">
+): "−" | "+" | "" {
+  const outcome = operation.result?.settlementOutcome ?? null;
+  if (
+    isUnsuccessfulOperationStatus(operation.status) ||
+    (outcome !== null && outcome !== "delivered")
+  ) {
+    return "";
+  }
+  return operation.intent.kind === "earn.deposit" ? "−" : "+";
 }

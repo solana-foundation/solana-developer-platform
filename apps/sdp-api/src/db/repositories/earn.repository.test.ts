@@ -1,3 +1,4 @@
+import { hasEarnDepositTvl } from "@sdp/types/earn-shelf";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 
@@ -7,6 +8,10 @@ import { type SeededDefaultProjects, seedDefaultProjects } from "@/test/helpers/
 import { seedTestDatabase } from "@/test/mocks/db";
 import type { EarnRepository, EarnStrategyRow, UpsertEarnStrategyInput } from "./earn.repository";
 import { createPostgresEarnRepository } from "./earn.repository.postgres";
+import {
+  claimDiscoveredStrategyPosition,
+  createPostgresEarnMovementsRepository,
+} from "./earn-movements.repository";
 
 const TEST_PROJECT_ID = "prj_earn_repo_test";
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -101,6 +106,286 @@ describe("EarnRepository (postgres)", () => {
         .run();
     }
   }
+
+  describe("saved display titles", () => {
+    const mainnetVaults = [
+      ["BoZDRc1RDY9FzUZZ19WT4GbtTnnbXQ8AGSU5ByEw3ut5", "Steakhouse USDG High Yield"],
+      ["HDsayqAsDWy3QvANGqh2yNraqcD8Fnjgh73Mhb3WRS5E", "Steakhouse USDC"],
+      ["BEEfo7xwgK2ZP13Pxo7qqTPzAteKJmXjVWtMWcXSvbn2", "Steakhouse USDC High Yield"],
+      ["B5pjfZAiKjyUEuqB2694NHrsjcaM67uuJaWqjzTVtzR6", "Kamino Institutional Commodity Yield"],
+      ["DWSXb18xZApz29vnQpgR2m6MynCT7PznaXt7Ut7M7KaP", "RockawayX RWA USDC"],
+      ["A2wsxhA7pF4B2UKVfXocb6TAAP9ipfPJam6oMKgDE5BK", "Sentora PYUSD"],
+    ] as const;
+
+    it.each(mainnetVaults)(
+      "uses the seeded website title for %s on every catalogue read",
+      async (providerReference, title) => {
+        const input = strategyInput({
+          provider: "kamino",
+          providerReference,
+          hostCluster: "mainnet-beta",
+          environment: "production",
+          shareMint: "title-test-shares",
+          name: "Provider on-chain name",
+        });
+        const strategy = await seedStrategy(input);
+        // The write result answers the raw catalogue name; only the display
+        // column carries the saved title.
+        expect(strategy.name).toBe("Provider on-chain name");
+        expect(strategy.display_name).toBe(title);
+        expect((await repo.getStrategyById(strategy.id))?.display_name).toBe(title);
+        expect((await repo.getStrategyByReference(input))?.display_name).toBe(title);
+        const page = await repo.listStrategies({ environment: "production", limit: 10, offset: 0 });
+        expect(page.total).toBe(1);
+        expect(page.rows.map((row) => row.display_name)).toEqual([title]);
+        expect(
+          (
+            await repo.listShareMintedStrategies({
+              environment: "production",
+              hostCluster: "mainnet-beta",
+            })
+          ).map((row) => row.display_name)
+        ).toEqual([title]);
+
+        // A later bulk sync cannot replace the saved title. The original catalogue
+        // name remains stored, ready for use if the override is ever archived.
+        await repo.upsertStrategies([{ ...input, name: "Updated provider name" }]);
+        expect((await repo.getStrategyById(strategy.id))?.display_name).toBe(title);
+        expect(
+          await getDb(env)
+            .prepare("SELECT name FROM earn_strategies WHERE id = ?")
+            .bind(strategy.id)
+            .first()
+        ).toEqual({ name: "Updated provider name" });
+      }
+    );
+
+    it("keeps provider names for unmapped vaults and scopes titles by provider and cluster", async () => {
+      const [providerReference, title] = mainnetVaults[0];
+      const cases = [
+        strategyInput({
+          provider: "kamino",
+          providerReference: "unmapped-vault",
+          hostCluster: "mainnet-beta",
+          environment: "production",
+        }),
+        strategyInput({
+          provider: "veda",
+          providerReference,
+          hostCluster: "mainnet-beta",
+          environment: "production",
+        }),
+        strategyInput({ provider: "kamino", providerReference, hostCluster: "devnet" }),
+      ];
+      for (const input of cases) {
+        const row = await seedStrategy(input);
+        expect(row.name).toBe(input.name);
+        expect((await repo.getStrategyById(row.id))?.display_name).toBe(input.name);
+      }
+      // Sandbox also stores mainnet mirror rows; their cluster, not environment,
+      // selects the website title.
+      const mirror = await seedStrategy({
+        provider: "kamino",
+        providerReference,
+        hostCluster: "mainnet-beta",
+      });
+      expect(mirror.display_name).toBe(title);
+      // Match the existing legacy NULL-cluster interpretation on production.
+      const production = await seedStrategy({
+        provider: "kamino",
+        providerReference,
+        hostCluster: "mainnet-beta",
+        environment: "production",
+      });
+      await getDb(env)
+        .prepare("UPDATE earn_strategies SET host_cluster = NULL WHERE id = ?")
+        .bind(production.id)
+        .run();
+      expect((await repo.getStrategyById(production.id))?.display_name).toBe(title);
+    });
+
+    it("renames retained holdings without changing their stored labels or access scope", async () => {
+      const db = getDb(env);
+      const ledger = createPostgresEarnMovementsRepository(db);
+      const [providerReference, title] = mainnetVaults[0];
+      const fixtures = [
+        {
+          id: "title-mainnet",
+          environment: "production",
+          projectId: `${TEST_PROJECT_ID}_production`,
+          reference: providerReference,
+          expected: title,
+        },
+        {
+          id: "title-devnet",
+          environment: "sandbox",
+          projectId: TEST_PROJECT_ID,
+          reference: providerReference,
+          expected: "Stored holding label",
+        },
+        {
+          id: "title-unmapped",
+          environment: "production",
+          projectId: `${TEST_PROJECT_ID}_production`,
+          reference: "unmapped-vault",
+          expected: "Stored holding label",
+        },
+      ] as const;
+      for (const fixture of fixtures) {
+        await db
+          .prepare(`INSERT INTO earn_positions (
+          id, organization_id, project_id, environment, provider, kind,
+          owner_address, vault_address, token_mint, share_mint, label, activated_at, cost_basis_known
+        ) VALUES (?, ?, ?, ?, 'kamino', 'vault_direct', ?, ?, ?, ?, 'Stored holding label', sdp_iso_now(), FALSE)`)
+          .bind(
+            fixture.id,
+            TEST_ORG.id,
+            fixture.projectId,
+            fixture.environment,
+            _DESTINATION,
+            fixture.reference,
+            USDC_MINT,
+            "title-test-shares"
+          )
+          .run();
+        const scope = {
+          positionId: fixture.id,
+          organizationId: TEST_ORG.id,
+          environment: fixture.environment,
+        };
+        // `label` stays the raw stored value on every read; the saved title
+        // answers as `display_label`.
+        expect((await ledger.getPositionById(scope))?.label).toBe("Stored holding label");
+        expect((await ledger.getPositionById(scope))?.display_label).toBe(fixture.expected);
+        expect(
+          (await ledger.getPositionsByIds({ ...scope, positionIds: [fixture.id] }))[0]
+            ?.display_label
+        ).toBe(fixture.expected);
+        expect(
+          (
+            await ledger.getReadablePositionById({
+              ...scope,
+              projectId: fixture.projectId,
+              custodyWalletIds: [],
+            })
+          )?.display_label
+        ).toBe(fixture.expected);
+        expect(
+          (
+            await ledger.getReadablePositionByInstrument({
+              ...scope,
+              projectId: fixture.projectId,
+              provider: "kamino",
+              providerReference: fixture.reference,
+              tokenMint: USDC_MINT,
+              shareMint: "title-test-shares",
+              source: { ownerAddress: _DESTINATION },
+            })
+          )?.display_label
+        ).toBe(fixture.expected);
+        expect(
+          await ledger.getPositionById({ ...scope, organizationId: "another-org" })
+        ).toBeNull();
+      }
+      const page = await ledger.listWalletPositions({
+        organizationId: TEST_ORG.id,
+        projectId: `${TEST_PROJECT_ID}_production`,
+        environment: "production",
+        before: null,
+        limit: 10,
+      });
+      expect(page.rows.map((row) => row.display_label).sort()).toEqual(
+        [title, "Stored holding label"].sort()
+      );
+      expect(await db.prepare("SELECT DISTINCT label FROM earn_positions").all()).toMatchObject({
+        results: [{ label: "Stored holding label" }],
+      });
+    });
+
+    it("claims deposits under the stored name so archiving restores the holding label", async () => {
+      const db = getDb(env);
+      const ledger = createPostgresEarnMovementsRepository(db);
+      const [providerReference, title] = mainnetVaults[0];
+      const strategy = await seedStrategy({
+        provider: "kamino",
+        providerReference,
+        hostCluster: "mainnet-beta",
+        environment: "production",
+        shareMint: "title-test-shares",
+        name: "Provider on-chain name",
+      });
+      try {
+        // Claim metadata is written from the RAW name, as the deposit build
+        // passes `name` (the stored column) — never the display title a read
+        // answers with.
+        const claimed = await claimDiscoveredStrategyPosition(
+          {
+            organizationId: TEST_ORG.id,
+            projectId: `${TEST_PROJECT_ID}_production`,
+            environment: "production",
+            provider: "kamino",
+            strategyId: strategy.id,
+            strategyReference: providerReference,
+            tokenMint: USDC_MINT,
+            shareMint: "title-test-shares",
+            label: strategy.name,
+            source: { ownerAddress: _DESTINATION },
+          },
+          db
+        );
+        expect(claimed.label).toBe("Provider on-chain name");
+
+        // The read still displays the saved title...
+        const scope = {
+          organizationId: TEST_ORG.id,
+          environment: "production" as const,
+          positionId: claimed.id,
+        };
+        expect((await ledger.getPositionById(scope))?.display_label).toBe(title);
+
+        // ...and archiving the override restores the stored holding label
+        // instead of answering with the title a deposit had saved.
+        await db
+          .prepare(
+            "UPDATE earn_strategy_title_overrides SET status = 'archived' WHERE provider_reference = ?"
+          )
+          .bind(providerReference)
+          .run();
+        expect((await ledger.getPositionById(scope))?.display_label).toBe("Provider on-chain name");
+      } finally {
+        await db
+          .prepare(
+            "UPDATE earn_strategy_title_overrides SET status = 'active' WHERE provider_reference = ?"
+          )
+          .bind(providerReference)
+          .run();
+      }
+    });
+
+    it("uses the current provider name when an override is archived", async () => {
+      const db = getDb(env);
+      const providerReference = "archived-title-test";
+      try {
+        await db
+          .prepare(`INSERT INTO earn_strategy_title_overrides (provider, provider_reference, host_cluster, title, status)
+          VALUES ('kamino', ?, 'devnet', 'Archived website title', 'archived')`)
+          .bind(providerReference)
+          .run();
+        const row = await seedStrategy({
+          provider: "kamino",
+          providerReference,
+          name: "Current provider title",
+        });
+        expect(row.name).toBe("Current provider title");
+        expect((await repo.getStrategyById(row.id))?.name).toBe("Current provider title");
+      } finally {
+        await db
+          .prepare("DELETE FROM earn_strategy_title_overrides WHERE provider_reference = ?")
+          .bind(providerReference)
+          .run();
+      }
+    });
+  });
 
   /**
    * The five-minute metrics refresh writes through here. Its whole safety
@@ -1019,6 +1304,69 @@ describe("EarnRepository (postgres)", () => {
    * paginate a reader into empty windows.
    */
   describe("listStrategies shelf entries", () => {
+    it("applies the same mainnet TVL decision before pagination and totals, retaining catalogue-only rows", async () => {
+      const figures = [
+        undefined,
+        null,
+        0,
+        -1,
+        9_999_999.99,
+        10_000_000,
+        10_000_000.01,
+        "10000000",
+        true,
+        [],
+        {},
+        1e30,
+      ];
+      const strategies: EarnStrategyRow[] = [];
+      for (const [index, tvlUsd] of figures.entries()) {
+        strategies.push(
+          await seedStrategy({
+            provider: "kamino",
+            providerReference: `tvl-${index}`,
+            hostCluster: "mainnet-beta",
+            riskMetadata: { tvlUsd },
+          })
+        );
+      }
+      const devnet = await seedStrategy({
+        provider: "kamino",
+        providerReference: "test-vault",
+        hostCluster: "devnet",
+        riskMetadata: {},
+      });
+      strategies.push(devnet);
+      const expected = strategies.filter((row) =>
+        hasEarnDepositTvl({ hostCluster: row.host_cluster, riskMetadata: row.risk_metadata })
+      );
+      const shelfEntries = strategies.map((row) => ({
+        provider: row.provider,
+        providerReference: row.provider_reference,
+      }));
+      const ids: string[] = [];
+      for (let offset = 0; offset < expected.length; offset++) {
+        const page = await repo.listStrategies({
+          environment: "sandbox",
+          shelfEntries,
+          limit: 1,
+          offset,
+        });
+        expect(page.total).toBe(expected.length);
+        expect(page.rows).toHaveLength(1);
+        ids.push(page.rows[0].id);
+      }
+      expect(ids.sort()).toEqual(expected.map((row) => row.id).sort());
+      const catalogue = await repo.listStrategies({
+        environment: "sandbox",
+        providers: ["kamino"],
+        limit: 100,
+        offset: 0,
+      });
+      expect(catalogue.total).toBe(strategies.length);
+      expect(catalogue.rows).toHaveLength(strategies.length);
+    });
+
     it("returns only the listed pairs, in rows AND total", async () => {
       const listed = await seedStrategy({ provider: "kamino", providerReference: "kv-listed" });
       await seedStrategy({ provider: "kamino", providerReference: "kv-unlisted" });

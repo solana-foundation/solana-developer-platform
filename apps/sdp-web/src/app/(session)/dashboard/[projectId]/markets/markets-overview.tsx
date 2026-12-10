@@ -47,7 +47,7 @@ import {
   useEarnOperations,
   useLatestEarnMovementHistory,
 } from "@/lib/earn-operations";
-import { earnMovementHref, earnTabHref } from "@/lib/earn-routes";
+import { earnMovementHref, earnStrategyHref, earnTabHref } from "@/lib/earn-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import {
   earnDetailLine,
@@ -64,6 +64,8 @@ import {
   earnMovementHolding,
   earnMovementKindKey,
   earnMovementStatus,
+  movementAmountSign,
+  movementTokenAmount,
 } from "./earn/earn-movement-status";
 import { EarnNeedsYouBlock, useEarnNeedsYouItems } from "./earn/earn-needs-you-block";
 import { BalanceRefreshing, EarnSummaryStatLine } from "./earn/earn-page-blocks";
@@ -78,8 +80,6 @@ import {
   heldStrategies,
   type MarketsHeldStrategy,
   type MarketsHeroState,
-  movementAmountSign,
-  movementTokenAmount,
   recentEarnMovements,
   resolveMarketsHeroState,
 } from "./markets-overview.data";
@@ -161,10 +161,14 @@ function MarketsTiles({ tiles }: { tiles: readonly MarketsTile[] }) {
   );
 }
 
-/** A held strategy: its token, its name over its provider and rate, and what it holds. */
+/**
+ * A held strategy: its token, its name over its provider and rate, and what it holds. A shelf
+ * strategy's row opens its record.
+ */
 function HeldStrategyRow({ row }: { row: MarketsHeldStrategy }) {
   const t = useTranslations();
   const locale = useLocale();
+  const href = useProjectHref();
   const detail = earnDetailLine([
     earnProviderLabel(row.provider),
     ...(row.rate === undefined
@@ -173,11 +177,14 @@ function HeldStrategyRow({ row }: { row: MarketsHeldStrategy }) {
           t("DashboardMarkets.embeddedYield.apyFact", { apy: formatProviderApy(row.rate, locale) }),
         ]),
   ]);
-  return (
-    <li className={MARKETS_HELD_ROW}>
+  const content = (
+    <>
       <TokenMark mint={row.tokenMint} size="lg" symbol={tokenSymbol(row.tokenMint)} />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-field text-primary" title={row.name}>
+        <span
+          className="block truncate text-field text-primary group-hover/held:underline"
+          title={row.name}
+        >
           {row.name}
         </span>
         <span className="block truncate text-body text-secondary">{detail}</span>
@@ -185,6 +192,20 @@ function HeldStrategyRow({ row }: { row: MarketsHeldStrategy }) {
       <span className="shrink-0 whitespace-nowrap text-field text-primary tabular-nums">
         {formatTokenValue(row.value, row.tokenMint, locale)}
       </span>
+    </>
+  );
+  if (row.strategyId === undefined) return <li className={MARKETS_HELD_ROW}>{content}</li>;
+  return (
+    <li>
+      <Link
+        className={cn(
+          MARKETS_HELD_ROW,
+          "group/held rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-strong"
+        )}
+        href={href(earnStrategyHref(row.strategyId))}
+      >
+        {content}
+      </Link>
     </li>
   );
 }
@@ -320,7 +341,7 @@ function MarketsZero({ custody, dvp }: { custody: boolean; dvp: boolean }) {
   );
 }
 
-/** One recent movement, opening its row on Movements. */
+/** One recent movement, opening its row on Activity. */
 function RecentMovementRow({
   operation,
   positions,
@@ -390,7 +411,7 @@ function RecentMovementRow({
   );
 }
 
-/** The newest movements, each opening its Movements row, and the way to all of them. */
+/** The newest movements, each opening its Activity row, and the way to all of them. */
 function RecentMovements({
   movements,
   positions,

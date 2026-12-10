@@ -133,7 +133,7 @@ export async function isAssociatedTokenAccount(
  * (the reads discover the mints; independent, so neither waits). SDP holds tokens only in the
  * associated token account, so any other token account the owner holds is left out.
  */
-async function readOwnerAssociatedTokenAccounts(
+export async function readOwnerAssociatedTokenAccounts(
   rpc: SolanaRpc,
   owner: Address,
   options?: { minContextSlot?: bigint; abortSignal?: AbortSignal }

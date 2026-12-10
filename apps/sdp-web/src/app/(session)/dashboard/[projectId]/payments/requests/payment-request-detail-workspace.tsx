@@ -40,6 +40,7 @@ import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { transactionHref } from "@/lib/payments-routes";
+import { useProjectChanges } from "@/lib/project-changes";
 import { downloadSolanaQrCode } from "@/lib/solana-qr";
 import { useClientNow } from "@/lib/use-client-now";
 import { useProjectHref } from "@/lib/use-dashboard-project";
@@ -426,7 +427,7 @@ const PAYMENT_WATCH_INTERVAL_MS = 10_000;
  * refresh shows at once.
  */
 function useWatchedPaymentRequest(served: PaymentRequest): PaymentRequest {
-  const { data } = useSWR(
+  const { data, mutate } = useSWR(
     served.status !== "awaiting_payment" ? null : paymentsQueryKeys.paymentRequestWatch(served.id),
     ([, requestId]: readonly [string, string]) => fetchPaymentRequestFromBrowser(requestId),
     {
@@ -440,6 +441,12 @@ function useWatchedPaymentRequest(served: PaymentRequest): PaymentRequest {
       // Once the server's request closes, the key goes null and its last read must go with it.
       keepPreviousData: false,
     }
+  );
+  // The reconciler settled or closed it: read now rather than on the next poll.
+  useProjectChanges(
+    "payment_request",
+    (data ?? served).status === "awaiting_payment" ? served.id : null,
+    () => void mutate()
   );
   // A tie goes to the read: the API derives `expired` from the clock, before anything writes it.
   return data !== undefined && data.updatedAt >= served.updatedAt ? data : served;

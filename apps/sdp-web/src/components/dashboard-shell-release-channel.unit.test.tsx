@@ -236,7 +236,7 @@ describe("Earn in the shell", () => {
       const container = renderEarn({ ...dashboardFlagsAt("beta"), custody });
 
       const tabs = [...container.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent);
-      expect(tabs).toEqual(["Strategies", "Movements", "Customers", "Integration"]);
+      expect(tabs).toEqual(["Strategies", "Activity", "Customers", "Embed"]);
     }
   );
 
@@ -245,7 +245,7 @@ describe("Earn in the shell", () => {
     const flags = dashboardFlagsAt("beta");
     const view = render(shell(flags, <EarnPageCountingStrategies count={2} />));
     expect(screen.getByRole("tab", { name: "Strategies 2 need action" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Movements" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Activity" })).toBeTruthy();
 
     view.rerender(shell(flags, <EarnPageCountingStrategies count={1} />));
     expect(screen.getByRole("tab", { name: "Strategies 1 needs action" })).toBeTruthy();

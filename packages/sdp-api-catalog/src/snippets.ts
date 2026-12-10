@@ -1,3 +1,6 @@
+import { z } from "zod";
+import type { ApiOperation } from "./reference";
+
 /** The languages a refresh playground writes its call in, cURL first as the design does. */
 export const SNIPPET_LANGUAGES = ["curl", "ts", "py"] as const;
 
@@ -20,6 +23,30 @@ export interface SnippetRequest {
    * without it ignores the header, and a retry under the same key runs again.
    */
   takesIdempotencyKey: boolean;
+}
+
+/** The public reference fields needed to generate a request example. */
+export type OperationSnippetSource = Pick<ApiOperation, "request" | "takesIdempotencyKey"> & {
+  method: string;
+  auth: string;
+};
+
+const snippetAuth = z.enum(SNIPPET_AUTH_MODES);
+
+/** Resolve a public reference example against the deployment serving the integration. */
+export function operationSnippetRequest(
+  { method, request, auth, takesIdempotencyKey }: OperationSnippetSource,
+  apiBaseUrl: string
+): SnippetRequest {
+  let baseEnd = apiBaseUrl.length;
+  while (apiBaseUrl[baseEnd - 1] === "/") baseEnd -= 1;
+  return {
+    method,
+    url: `${apiBaseUrl.slice(0, baseEnd)}${request.path}`,
+    body: request.body,
+    auth: snippetAuth.parse(auth),
+    takesIdempotencyKey,
+  };
 }
 
 const API_KEY_VARIABLE = "SDP_API_KEY";
@@ -79,7 +106,8 @@ function curlSnippet({ method, url, body, auth, takesIdempotencyKey }: SnippetRe
   return takesIdempotencyKey ? `IDEMPOTENCY_KEY=$(uuidgen)\n${call}` : call;
 }
 
-function typeScriptSnippet({
+/** Generate the plain fetch example used in the docs and dashboard. */
+export function buildTypeScriptSnippet({
   method,
   url,
   body,
@@ -137,7 +165,7 @@ function pythonSnippet({ method, url, body, auth, takesIdempotencyKey }: Snippet
 export function buildSnippets(request: SnippetRequest): Record<SnippetLanguage, string> {
   return {
     curl: curlSnippet(request),
-    ts: typeScriptSnippet(request),
+    ts: buildTypeScriptSnippet(request),
     py: pythonSnippet(request),
   };
 }

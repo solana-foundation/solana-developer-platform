@@ -39,6 +39,7 @@ import { signSeededClerkMember } from "@/test/helpers/clerk-member";
 import { spyOnCustodyProposalRecovery } from "@/test/helpers/custody-runtime-targets";
 import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
+import { reuseOneFireblocksCsrKey } from "@/test/helpers/fireblocks-csr";
 import { expireIdempotencyKey } from "@/test/helpers/idempotency-records";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
@@ -127,6 +128,7 @@ async function newRegistration(projectId = PROJECT_ID) {
 }
 
 beforeEach(async () => {
+  reuseOneFireblocksCsrKey();
   testEnv.SDP_RELEASE_CHANNEL = "experimental";
   testEnv.CREDENTIAL_SECRET_STORE_BACKEND = "encrypted_db";
   await seedTestDatabase(env);

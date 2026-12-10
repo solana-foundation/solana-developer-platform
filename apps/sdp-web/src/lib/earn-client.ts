@@ -3,6 +3,7 @@ import type {
   EarnDiscoveryResponse,
   EarnPositionsResponse,
 } from "@sdp/types/earn-core";
+import { earnDepositEligibilitySchema } from "@sdp/types/earn-deposit-eligibility";
 import {
   type Operation,
   type OperationIntent,
@@ -64,6 +65,7 @@ export interface EarnOperationsQuery {
   ownerAddress?: string;
   walletId?: string;
   positionId?: string;
+  strategyId?: string;
   movementId?: string;
   limit?: number;
   cursor?: string;
@@ -148,6 +150,11 @@ export function createEarnClient(transport: EarnTransport) {
   }
 
   return {
+    async depositEligibility(query: { strategyId: string; walletId: string }) {
+      return earnDepositEligibilitySchema.parse(
+        await read(queryPath("/v1/earn/deposit-eligibility", query), { cache: "no-store" })
+      );
+    },
     async discovery(
       query: EarnDiscoveryQuery = {},
       signal?: AbortSignal

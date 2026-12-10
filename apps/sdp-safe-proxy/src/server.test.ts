@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { once } from "node:events";
+import { on, once } from "node:events";
 import { it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { IDENTITY_TOKEN_REFETCH_AFTER_SECONDS } from "@sdp/metadata-server/caller";
+import { exportJWK, generateKeyPair } from "jose";
 import type { SafeProxyProvider } from "@/endpoints/providers";
 import { channelOfferingOne, EVERY_PROVIDER_CHANNEL } from "./test/helpers/release-channels";
 
+const APP_DIR = fileURLToPath(new URL("..", import.meta.url));
 const API_CALLER = "api-k4w@sdp-test.iam.gserviceaccount.com";
 const SETTINGS = {
   K_SERVICE: "sdp-safe-proxy",
@@ -25,7 +27,7 @@ async function startupFailure(
   settings: Partial<typeof SETTINGS & { SAFE_PROXY_MAX_TOKEN_AGE_SECONDS: string }>
 ) {
   const child = spawn(process.execPath, ["--import", "tsx", "src/server.ts"], {
-    cwd: fileURLToPath(new URL("..", import.meta.url)),
+    cwd: APP_DIR,
     env: { PATH: process.env.PATH, ...SETTINGS, ...settings },
     stdio: ["ignore", "ignore", "pipe"],
     signal: AbortSignal.timeout(15_000),
@@ -81,4 +83,67 @@ it("requires the credential settings of the providers in its release channel, an
     await startupFailure({ K_SERVICE: undefined, SDP_RELEASE_CHANNEL: releaseChannel }),
     CREDENTIAL_SETTINGS[offered]
   );
+});
+
+function startupWithKeyFailures(failures: number) {
+  return spawn(
+    process.execPath,
+    ["--import", "tsx", "src/test/helpers/cloud-run-key-fetch.ts", String(failures)],
+    {
+      cwd: APP_DIR,
+      env: {
+        PATH: process.env.PATH,
+        ...SETTINGS,
+        SDP_RELEASE_CHANNEL: "stable",
+        SAFE_PROXY_MAX_TOKEN_AGE_SECONDS: String(IDENTITY_TOKEN_REFETCH_AFTER_SECONDS + 1),
+        PRIVY_APP_ID: "test",
+        PRIVY_APP_SECRET: "test",
+      },
+      stdio: ["ignore", "ignore", "pipe", "ipc"],
+    }
+  );
+}
+
+it("retries the Google key fetch and stays unready until the keys load", {
+  timeout: 10_000,
+}, async (t) => {
+  const child = startupWithKeyFailures(1);
+  t.after(() => {
+    child.kill();
+  });
+  const messages = on(child, "message", { signal: t.signal, close: ["exit"] });
+  assert.equal((await messages.next()).value?.[0], 0);
+  assert.equal((await messages.next()).value?.[0], 2_000);
+
+  const readinessUrl = `http://127.0.0.1:${SETTINGS.PORT}/health/ready`;
+  await assert.rejects(fetch(readinessUrl, { signal: t.signal }), (error: unknown) => {
+    assert.ok(error instanceof TypeError);
+    assert.match(String(error.cause), /ECONNREFUSED/);
+    return true;
+  });
+
+  const { publicKey } = await generateKeyPair("RS256");
+  child.send({ keys: [await exportJWK(publicKey)] });
+  assert.equal((await messages.next()).value?.[0], "started");
+  const ready = await fetch(readinessUrl, { signal: t.signal });
+  assert.equal(ready.status, 200);
+  assert.deepEqual(await ready.json(), {
+    status: "ok",
+    revision: SETTINGS.K_REVISION,
+    commit: SETTINGS.SDP_BUILD_SHA,
+  });
+});
+
+it("backs off between key fetches and exits after five failures", {
+  timeout: 10_000,
+}, async (t) => {
+  const child = startupWithKeyFailures(5);
+  t.after(() => {
+    child.kill();
+  });
+  const fetchTimes: unknown[] = [];
+  child.on("message", (message) => fetchTimes.push(message));
+  const [code] = await once(child, "close", { signal: t.signal });
+  assert.equal(code, 1);
+  assert.deepEqual(fetchTimes, [0, 2_000, 6_000, 14_000, 30_000]);
 });

@@ -50,6 +50,12 @@ export const operationsListQuerySchema = z
       .max(1024)
       .describe("Only this position's deposits and withdrawals.")
       .optional(),
+    strategyId: z
+      .string()
+      .min(1)
+      .max(256)
+      .describe("Only deposits into this strategy and withdrawals from its positions.")
+      .optional(),
     movementId: z
       .string()
       .min(1)

@@ -1,10 +1,11 @@
-import type { EarnVaultPosition, EarnWalletPosition } from "@sdp/types/earn";
+import type { EarnWalletPosition } from "@sdp/types/earn";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setWindowPathname } from "@/test/window-location";
 import {
   appendVaultPositionsRead,
+  type EarnCustodyPosition,
   type EarnVaultPositionsRead,
   earnVaultPositionsRefreshInterval,
   earnWalletSummaryRefreshInterval,
@@ -19,7 +20,7 @@ const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
 describe("last verified vault values", () => {
   it("retains a value through repeated partial reads without retaining unbounded history", () => {
-    const position: EarnVaultPosition = {
+    const position: EarnCustodyPosition = {
       id: "position",
       provider: "veda",
       providerReference: "vault",
@@ -32,6 +33,9 @@ describe("last verified vault values", () => {
       shares: "10",
       tokenValue: "9.98",
       feeSponsored: false,
+      costBasis: null,
+      costBasisKnown: true,
+      earned: null,
     };
     let history: readonly EarnVaultPositionsRead[] = [
       { positions: [position], startedAt: 1, landedAt: 2 },
@@ -84,7 +88,7 @@ function strategy(id: string): EarnCoreStrategy {
       observedAt: null,
       source: { provider: "kamino", providerReference: `${id}-ref` },
     },
-    capabilities: { deposit: true, withdraw: true },
+    capabilities: { deposit: true, withdraw: true, depositEligibilityOnboarding: null },
   };
 }
 
@@ -214,7 +218,7 @@ describe("fetchEarnStrategies", () => {
 function vaultPosition(
   id: string,
   provider = "kamino"
-): EarnVaultPosition & { source: { walletId: string } } {
+): EarnCustodyPosition & { source: { walletId: string } } {
   return {
     id,
     provider,
@@ -229,6 +233,9 @@ function vaultPosition(
     feeSponsored: false,
     shares: "1",
     tokenValue: "1.05",
+    costBasis: null,
+    costBasisKnown: true,
+    earned: null,
   };
 }
 
@@ -594,7 +601,7 @@ describe("wallet position reads", () => {
  * without this block the rule has zero automated coverage anywhere.
  */
 describe("earnVaultPositionsRefreshInterval", () => {
-  const position: EarnVaultPosition = {
+  const position: EarnCustodyPosition = {
     id: "position",
     provider: "kamino",
     providerReference: "vault",
@@ -607,8 +614,11 @@ describe("earnVaultPositionsRefreshInterval", () => {
     tokenValue: "10",
     shares: "10",
     feeSponsored: false,
+    costBasis: null,
+    costBasisKnown: true,
+    earned: null,
   };
-  const read = (positions: EarnVaultPosition[]) => ({ positions, startedAt: 0, landedAt: 0 });
+  const read = (positions: EarnCustodyPosition[]) => ({ positions, startedAt: 0, landedAt: 0 });
 
   it("polls live values while any position exists", () => {
     expect(earnVaultPositionsRefreshInterval(read([position]))).toBe(15_000);

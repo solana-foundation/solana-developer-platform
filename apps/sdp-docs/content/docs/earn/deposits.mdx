@@ -20,6 +20,10 @@ See [all deposit parameters](/docs/reference/api/earn/prepare-earn-deposit).
 | `slippageBps` | Optional, at the top level. `50` is 0.5%, at most `500`. Sets the share floor, `terms.minimum`, below the quote. Defaults to the strategy's `depositSlippage.defaultToleranceBps`. A strategy whose `depositSlippage` is `null` takes no floor. |
 | `feePayer` | Optional address that pays network fees and rent instead of the owner. It must also sign. |
 
+If a deposit funded in the strategy's deposit token can't fit in one Solana
+transaction, preparation returns `400 BAD_REQUEST` with `details.reason` set
+to `transaction_too_large`. If you set `feePayer`, retry without it.
+
 On mainnet you can fund an atomically settling deposit with USDC, USDG, PYUSD or
 USDT. Set `amount.mint` to the token you fund with. If it differs from the
 strategy's deposit mint, SDP puts the swap and the deposit in one transaction.
@@ -31,14 +35,27 @@ If either instruction fails on-chain, Solana rolls back both legs. The network
 can still charge its transaction fee.
 
 Use the strategy's deposit mint on devnet and for purchases that settle later.
-A funding swap for a purchase that settles later returns `400 BAD_REQUEST`
-with `details.reason` set to `swap_requires_atomic_deposit`.
+Preparation returns `400 BAD_REQUEST` for a funding swap on devnet
+(`details.reason` is `swap_requires_mainnet`) or for a purchase that settles
+later (`swap_requires_atomic_deposit`).
 
 On a production project, SDP checks the jurisdiction your organization
 declared when it requested mainnet access, at prepare and again at submit. A
 deposit it doesn't admit returns `403 FORBIDDEN` with `details.reason` set to
 `region_unavailable`. See [deposit availability](/docs/earn/strategies#pick-one-that-accepts-deposits) for the
 `details.jurisdictionReason` values.
+
+Mainnet strategies also require at least $10M in the latest stored
+provider-reported USD TVL. Missing or invalid TVL refuses new deposits.
+Preparation, submit and pre-broadcast worker admission recheck this policy.
+
+Preparation and submit refuse with `400 BAD_REQUEST` and
+`details.reason: "catalogue_only"`. An accepted deposit that later loses
+eligibility records `DEPOSIT_REFUSED`; SDP will not broadcast it and keeps
+observing any exposed signed transaction until its outcome is known.
+Devnet test vaults are exempt, and existing positions can still withdraw.
+See [minimum mainnet vault size](/docs/earn/strategies#minimum-mainnet-vault-size)
+for refresh timing.
 
 If SDP configures a rolling deposit limit for your project and funding mint,
 all API keys in the project share the allowance. Each successful preparation

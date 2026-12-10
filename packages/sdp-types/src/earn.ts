@@ -57,22 +57,17 @@ export interface EarnSwapSourceToken {
 }
 
 /**
- * The swap-source stablecoins deployed on one cluster, mint-resolved.
+ * Stablecoins available to fund an Earn deposit through Jupiter on this cluster.
  *
- * Derived from `WELL_KNOWN_TOKENS`, never hand-listed, so a token absent from
- * a cluster (USDT has no devnet mint) simply does not appear rather than
- * appearing with another cluster's address. Order follows
- * `EARN_SWAP_SOURCE_TOKEN_SYMBOLS`, which pickers may rely on.
+ * Funding swaps run on mainnet. Resolve each mint from `WELL_KNOWN_TOKENS`
+ * in `EARN_SWAP_SOURCE_TOKEN_SYMBOLS` order.
  */
 export function earnSwapSourceTokens(cluster: SolanaCluster): EarnSwapSourceToken[] {
-  const tokens: EarnSwapSourceToken[] = [];
-  for (const symbol of EARN_SWAP_SOURCE_TOKEN_SYMBOLS) {
-    const mints: { readonly [K in SolanaCluster]?: { address: string; decimals: number } } =
-      WELL_KNOWN_TOKENS[symbol].mints;
-    const mint = mints[cluster];
-    if (mint) tokens.push({ symbol, mint: mint.address, decimals: mint.decimals });
-  }
-  return tokens;
+  if (cluster !== "mainnet-beta") return [];
+  return EARN_SWAP_SOURCE_TOKEN_SYMBOLS.map((symbol) => {
+    const { address: mint, decimals } = WELL_KNOWN_TOKENS[symbol].mints[cluster];
+    return { symbol, mint, decimals };
+  });
 }
 
 /**

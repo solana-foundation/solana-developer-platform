@@ -347,7 +347,7 @@ describe("admin alert emails (HOO-2299)", () => {
           headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
           body: JSON.stringify({
             name: "ci-deployer",
-            grants: ["projects.read"],
+            grants: ["integrations.read"],
             walletScope: "all",
           }),
         },
@@ -378,7 +378,11 @@ describe("admin alert emails (HOO-2299)", () => {
         {
           method: "POST",
           headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ name: "leaked", grants: ["projects.read"], walletScope: "all" }),
+          body: JSON.stringify({
+            name: "leaked",
+            grants: ["integrations.read"],
+            walletScope: "all",
+          }),
         },
         env
       );
@@ -418,7 +422,11 @@ describe("admin alert emails (HOO-2299)", () => {
         {
           method: "POST",
           headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ name: "dev-key", grants: ["projects.read"], walletScope: "all" }),
+          body: JSON.stringify({
+            name: "dev-key",
+            grants: ["integrations.read"],
+            walletScope: "all",
+          }),
         },
         env
       );

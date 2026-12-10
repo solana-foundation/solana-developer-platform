@@ -23,6 +23,7 @@
     "walletAmount": "Amount",
     "walletValue": "Value",
     "walletNoPrice": "No price",
+    "walletShares": "shares",
     "walletNoTokensTitle": "Nothing here yet",
     "walletNoTokensBody": "Deposits appear within a block of settling.",
     "walletViewAllActivity": "View all activity",
@@ -169,6 +170,7 @@
     "unableToLoadWalletProviders": "Unable to load wallet providers",
     "unableToLoadWallets": "Unable to load wallets",
     "trackedBalancesUnavailable": "Tracked balances are unavailable right now. Showing wallet-reported balance.",
+    "balanceRefreshFailed": "Couldn't refresh balances. Showing the last read; trying again.",
     "createWallet": "Create wallet",
     "walletSearchPlaceholder": "Search by name, wallet ID, address, provider, or purpose",
     "clearWalletSearch": "Clear wallet search",
@@ -348,19 +350,11 @@
     "signerCheckFailed": "Signer check failed.",
     "signerCheckSent": "Signer check passed.",
     "memoTransactionSubmitted": "Signer verified in simulation. Nothing was sent on-chain.",
-    "viewOnSolanaExplorer": "View on Solana Explorer",
-    "requestingDevnetSol": "Requesting devnet SOL.",
-    "devnetFaucetFailed": "Devnet faucet failed.",
-    "devnetSolRequested": "{amount} devnet SOL requested.",
-    "faucetTransactionSubmitted": "Faucet transaction submitted.",
     "walletActionsFor": "Wallet actions for {wallet}",
     "proving": "Proving...",
     "proveOwnershipUnsupported": "Prove ownership (not supported)",
     "proveOwnership": "Prove ownership",
     "proveOwnershipAdminOnly": "Prove ownership (admin only)",
-    "requesting": "Requesting...",
-    "requestDevnetSol": "Request devnet SOL",
-    "requestDevnetSolAdminOnly": "Request devnet SOL (admin only)",
     "playgroundProviderField": "Provider",
     "playgroundLabelField": "Label",
     "playgroundPurposeField": "Purpose",
@@ -739,7 +733,11 @@
       },
       "projects": {
         "label": "Projects",
-        "description": "Projects and provider availability."
+        "description": "Projects."
+      },
+      "integrations": {
+        "label": "Integrations",
+        "description": "The integrations catalog and its providers."
       },
       "members": {
         "label": "Members",
@@ -880,6 +878,7 @@
     "providerPolicyCheckedAt": "Last checked {at}",
     "testFunds": {
       "open": "Get test funds",
+      "openAdminOnly": "Get test funds (admin only)",
       "title": "Get test funds",
       "description": "Devnet tokens for testing payments from this wallet. They have no monetary value.",
       "solDetail": "1 SOL · pays network fees",

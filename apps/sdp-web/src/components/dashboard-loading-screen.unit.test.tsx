@@ -12,7 +12,6 @@ vi.mock("@/contexts/dashboard-workspace-context", () => ({
 }));
 
 const FLAGS: DashboardFlags = {
-  assetProfiles: false,
   compliance: false,
   custody: false,
   dvp: false,

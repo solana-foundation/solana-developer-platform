@@ -38,7 +38,9 @@ test("auth retries keep the stage identity and fail after the final attempt", ()
   }
   assert.equal(push["timeout-minutes"], 10);
   assert.equal(steps.indexOf(push), steps.indexOf(build) + 1);
-  assert.equal(steps[steps.indexOf(push) + 1].name, "Run database migrations");
+  assert.ok(
+    steps.indexOf(push) < steps.findIndex((step) => step.name === "Run database migrations")
+  );
   assert.equal(push["continue-on-error"], undefined);
   assert.equal(push.if, undefined);
 });

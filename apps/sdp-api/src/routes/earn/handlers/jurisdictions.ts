@@ -1,6 +1,7 @@
 import { type CountryCode, isCountryCode } from "@sdp/types/countries";
 import type { EarnJurisdictionOverride } from "@sdp/types/organization-entitlements";
 import type { EarnProviderId } from "@sdp/types/provider-access";
+import { VEDA_MAINNET_VAULTS } from "@sdp/types/veda-programs";
 
 /**
  * ── EARN JURISDICTION RULES ────────────────────────────────────────────────
@@ -13,8 +14,9 @@ import type { EarnProviderId } from "@sdp/types/provider-access";
  * Money-in only (ADR 0002): positions, withdrawals and exits never read these.
  *
  * Policy (decided 2026-11-30):
- * - Rules record only what each provider's published terms say. Where terms
- *   are silent or unpublished (a curator's, a vault's), nothing is assumed.
+ * - Rules record only what each provider's published terms say, or what the
+ *   provider stated to SDP in writing for one route (a vault prospectus).
+ *   Where both are silent (a curator's, a vault's), nothing is assumed.
  * - The declared jurisdiction is one country, so a provider that bars a region
  *   of a country bars the whole country here: Crimea, Sevastopol, Donetsk,
  *   Luhansk, Kherson or Zaporizhzhia put UA on that provider's list.
@@ -41,8 +43,16 @@ export interface EarnJurisdictionRule {
   /** Open to qualified investors only; recorded, and admitted under today's policy. */
   readonly qualifiedOnly: readonly CountryCode[];
   /** The documents the lists were read from, and when. */
-  readonly sources: readonly { readonly url: string; readonly reviewedAt: string }[];
+  readonly sources: readonly EarnJurisdictionSource[];
 }
+
+/**
+ * A published document (`url`), or one a provider gave SDP directly
+ * (`document`), named without a link because it is not public.
+ */
+export type EarnJurisdictionSource =
+  | { readonly url: string; readonly reviewedAt: string }
+  | { readonly document: string; readonly reviewedAt: string };
 
 /**
  * Comprehensively sanctioned jurisdictions (US, UK and EU embargoes). Refused on
@@ -228,7 +238,8 @@ export const EARN_PROVIDER_JURISDICTION_RULES = {
     // Veda Terms of Service "Restricted Territories", which cover direct
     // protocol use. Veda publishes no vault-specific terms for USDC PRIME or
     // OUSD PRIME (rechecked 2026-11-30); OUSD's issuer (Bridge) sets no
-    // holder geography. UA: Crimea, Donetsk and Luhansk.
+    // holder geography. UA: Crimea, Donetsk and Luhansk. Both PRIME vaults
+    // also refuse the US through `EARN_STRATEGY_JURISDICTION_RULES`.
     prohibited: ["CU", "IR", "KP", "RU", "SY", "VE", "YE", "UA"],
     qualifiedOnly: [],
     sources: [
@@ -254,7 +265,19 @@ export const EARN_PROVIDER_JURISDICTION_RULES = {
  */
 export const EARN_STRATEGY_JURISDICTION_RULES: Partial<
   Record<`${EarnProviderId}:${string}`, EarnJurisdictionRule>
-> = {};
+> = Object.fromEntries(
+  VEDA_MAINNET_VAULTS.map((vault) => [
+    `veda:${vault.vaultStateAddress}`,
+    {
+      // Veda's prospectus for SDP answers "non-US" as the jurisdiction of both
+      // Liquid PRIME vaults (USDC and OUSD), so US persons and the US
+      // territories are refused, as Kamino's US bar is read (PRO-2754).
+      prohibited: US_AND_TERRITORIES,
+      qualifiedOnly: [],
+      sources: [{ document: "Veda, Vault SDP prospectus", reviewedAt: "2026-12-09" }],
+    } satisfies EarnJurisdictionRule,
+  ])
+);
 
 export type EarnJurisdictionRefusal =
   | "jurisdiction_undeclared"
