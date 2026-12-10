@@ -27,7 +27,13 @@ import {
   isSignatureOver,
   type ProviderCallRecord,
 } from "#/client";
-import { type Proposal, ProviderCallError, type SignResult, type Transfer } from "#/outcome";
+import {
+  type Proposal,
+  ProviderCallError,
+  type SignResult,
+  type Transfer,
+  UnattributedCallError,
+} from "#/outcome";
 import type {
   DestinationState,
   ProposalStatus,
@@ -351,7 +357,14 @@ const READ_PROPOSAL = {
   },
 } as const;
 const WALLET_SIGNED = signedMessage(walletSignature);
-const BROADCAST_HASH = "5VERv8NMvzbJMEkV8xnrLkEaWRtSz";
+const BROADCAST = proposalSigned(walletSignature, { txHash: "5VERv8NMvzbJMEkV8xnrLkEaWRtSz" });
+const UNSIGNED = proposalSigned(walletSignature, { signedMessages: [] });
+const SIGNED_TWICE = proposalSigned(walletSignature, {
+  signedMessages: [WALLET_SIGNED, WALLET_SIGNED],
+});
+const OTHER_VAULTS = proposalSigned(walletSignature, {
+  source: { type: "VAULT_ACCOUNT", id: "8" },
+});
 
 async function providerCallError(call: Promise<ClientAnswer>): Promise<ProviderCallError> {
   const thrown = await call.then(
@@ -390,38 +403,68 @@ describe("createCustodyClient", () => {
   });
 
   it.each([
-    ["wallet.sign", localSigned(otherKey)],
-    ["proposal.read", proposalSigned(otherBytes, {})],
+    ["wallet.sign", "local", localSigned(otherKey)],
+    ["proposal.read", "fireblocks", proposalSigned(otherBytes, {})],
   ] as const)(
-    "refuses a %s answer whose signature is not the wallet's over the transaction",
-    async (operation, answer) => {
+    "refuses a %s answer whose signature is not the wallet's over the transaction, naming %s and no conflict reason",
+    async (operation, provider, answer) => {
       const { records, hooks } = recorder(ADMITTED);
-      const { client } = answeringClient(SCENARIOS[operation].provider, hooks, [answer]);
+      const { client } = answeringClient(provider, hooks, [answer]);
 
       const error = await providerCallError(INVOKE[operation](client));
 
-      expect(error).toMatchObject({ kind: "invalid_signature", outcome: "unknown" });
+      expect(error).toMatchObject({ provider, operation, httpStatus: null, outcome: "unknown" });
+      expect(error.fault).toStrictEqual({ kind: "invalid_signature" });
       expect(records).toEqual([record(operation, { outcome: "failed", cause: error })]);
     }
   );
 
   it.each([
-    ["proposal.create", "put on chain by the provider", { txHash: BROADCAST_HASH }],
-    ["proposal.read", "put on chain by the provider", { txHash: BROADCAST_HASH }],
-    ["proposal.read", "signed with no signature", { signedMessages: [] }],
-    ["proposal.read", "signed twice", { signedMessages: [WALLET_SIGNED, WALLET_SIGNED] }],
-    ["proposal status", "put on chain by the provider", { txHash: BROADCAST_HASH }],
-    ["proposal status", "signed with no signature", { signedMessages: [] }],
-    ["proposal status", "signed twice", { signedMessages: [WALLET_SIGNED, WALLET_SIGNED] }],
-  ] as const)("refuses a %s answer %s as a conflict", async (call, _case, patch) => {
-    const { client } = answeringClient("fireblocks", recorder(ADMITTED).hooks, [
-      proposalSigned(walletSignature, patch),
-    ]);
+    ["proposal.create", "put on chain", BROADCAST, "proposal.create", "broadcast", null],
+    ["proposal.read", "put on chain", BROADCAST, "proposal.read", "broadcast", null],
+    [
+      "proposal.read",
+      "signed with no signature",
+      UNSIGNED,
+      "proposal.read",
+      "signature_count",
+      null,
+    ],
+    ["proposal.read", "signed twice", SIGNED_TWICE, "proposal.read", "signature_count", null],
+    ["proposal status", "put on chain", BROADCAST, "proposal.read", "broadcast", null],
+    [
+      "proposal status",
+      "signed with no signature",
+      UNSIGNED,
+      "proposal.read",
+      "signature_count",
+      null,
+    ],
+    ["proposal status", "signed twice", SIGNED_TWICE, "proposal.read", "signature_count", null],
+    ["proposal.read", "about another vault", OTHER_VAULTS, "proposal.read", "other_request", 200],
+    [
+      "proposal.create",
+      "of HTTP 409",
+      { status: 409, body: {} },
+      "proposal.create",
+      "provider_reported",
+      409,
+    ],
+  ] as const)(
+    "refuses a %s answer %s as a Fireblocks %s conflict over %s",
+    async (call, _case, answer, operation, reason, httpStatus) => {
+      const { client } = answeringClient("fireblocks", recorder(ADMITTED).hooks, [answer]);
 
-    const error = await providerCallError(READ_PROPOSAL[call](client));
+      const error = await providerCallError(READ_PROPOSAL[call](client));
 
-    expect(error).toMatchObject({ kind: "conflict", httpStatus: null });
-  });
+      expect(error).toMatchObject({
+        provider: "fireblocks",
+        operation,
+        fault: { kind: "conflict", reason },
+        httpStatus,
+      });
+    }
+  );
 
   it.each(["wallet.sign", "proposal.create", "transfer.create"] as const)(
     "stops a refused %s before anything reaches the provider",
@@ -553,19 +596,27 @@ describe("createCustodyClient", () => {
     expect(records).toEqual([record("wallet.sign", { outcome: "failed", cause: error })]);
   });
 
-  it("passes a provider call error from the sender through unchanged", async () => {
-    const rateLimited = new ProviderCallError("rate_limited", 429);
+  it("names the provider and operation on a failure the sender throws, keeping its fault and status", async () => {
     const { records, hooks } = recorder(ADMITTED);
     const client = createCustodyClient(
       "local",
       async () => {
-        throw rateLimited;
+        throw new UnattributedCallError({ kind: "rate_limited" }, 429);
       },
       hooks
     );
 
-    await expect(INVOKE["wallet.sign"](client)).rejects.toBe(rateLimited);
-    expect(records).toEqual([record("wallet.sign", { outcome: "failed", cause: rateLimited })]);
+    const error = await providerCallError(INVOKE["wallet.sign"](client));
+
+    expect(error).toMatchObject({
+      provider: "local",
+      operation: "wallet.sign",
+      httpStatus: 429,
+      outcome: "refused",
+      message: "Local Signer wallet.sign failed (rate_limited, HTTP 429)",
+    });
+    expect(error.fault).toStrictEqual({ kind: "rate_limited" });
+    expect(records).toEqual([record("wallet.sign", { outcome: "failed", cause: error })]);
   });
 
   it("surfaces the caller's abort as the caller's reason and stops the sender", async () => {
@@ -607,16 +658,8 @@ describe("createCustodyClient", () => {
 
   it("ends a request the provider never answers at its deadline", async () => {
     vi.useFakeTimers();
-    const signals: AbortSignal[] = [];
     const { records, hooks } = recorder(ADMITTED);
-    const client = createCustodyClient(
-      "local",
-      (_request, signal) => {
-        signals.push(signal);
-        return new Promise(() => {});
-      },
-      hooks
-    );
+    const client = createCustodyClient("local", () => new Promise(() => {}), hooks);
 
     const failure = providerCallError(INVOKE["wallet.sign"](client));
     await vi.advanceTimersByTimeAsync(9_999);
@@ -625,7 +668,6 @@ describe("createCustodyClient", () => {
     const error = await failure;
 
     expect(error).toMatchObject({ kind: "no_answer", outcome: "unknown" });
-    expect(signals.map((signal) => signal.reason)).toEqual([error]);
     expect(records).toEqual([
       { ...record("wallet.sign", { outcome: "failed", cause: error }), durationMs: 10_000 },
     ]);

@@ -1,135 +1,77 @@
-import { generateKeyPairSync } from "node:crypto";
-import { afterEach, aroundEach, describe, expect, it, vi } from "vitest";
+import { stubProviderFetch } from "@sdp/custody/testing/provider-fetch";
+import { aroundEach, describe, expect, it } from "vitest";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
+import { env } from "@/test/helpers/env";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
-import { checkByokCredential, credentialPayload, parseByokCredential } from "./byok-credential";
+import { required } from "@/test/helpers/required";
+import { fromProvider } from "@/test/helpers/safe-proxy";
+import { checkByokCredential, credentialFingerprint } from "./byok-credential";
 
-const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-const fields = {
-  apiKey: "tenant-api-key",
-  apiSecretPem: privateKey.export({ type: "pkcs1", format: "pem" }).toString(),
-  vaultAccountId: "0",
-};
 const address = syntheticAddress(1);
+const CREDENTIAL = { mode: "byok", ref: "projects/sdp-test/secrets/pcred_1/versions/1" } as const;
+const VAULT_0 = { provider: "fireblocks", vaultAccountId: "0" } as const;
 
-afterEach(() => vi.restoreAllMocks());
 aroundEach((runTest) => inSandboxScope(runTest));
 
-describe("Fireblocks BYOK credentials", () => {
-  it("parses only the stored provider's credential variant", () => {
-    expect(parseByokCredential("privy", { appId: "app", appSecret: "secret" })).toEqual({
-      provider: "privy",
-      appId: "app",
-      appSecret: "secret",
-    });
-    expect(() => parseByokCredential("unknown", { appId: "app", appSecret: "secret" })).toThrow();
-    expect(() =>
-      parseByokCredential("fireblocks", {
-        provider: "privy",
-        appId: "app",
-        appSecret: "secret",
-      })
-    ).toThrow();
-    expect(() =>
-      parseByokCredential("privy", {
-        appId: "app",
-        appSecret: "secret",
-        apiKey: fields.apiKey,
-      })
-    ).toThrow();
-    expect(() => parseByokCredential("fireblocks", { ...fields, assetId: "ETH" })).toThrow();
-  });
-
-  it("normalizes RSA PEM and pins the asset to the project environment", () => {
-    const sandbox = credentialPayload("fireblocks", fields, "sandbox");
-    expect(sandbox.assetId).toBe("SOL_TEST");
-    expect(sandbox.apiSecretPem).toContain("BEGIN PRIVATE KEY");
-    expect(credentialPayload("fireblocks", fields, "production").assetId).toBe("SOL");
-    expect(() => credentialPayload("fireblocks", fields, undefined)).toThrow();
-    expect(() =>
-      credentialPayload("fireblocks", { ...fields, apiSecretPem: "invalid" }, "sandbox")
-    ).toThrow();
-    expect(() =>
-      credentialPayload("fireblocks", { appId: "app", appSecret: "secret" }, "sandbox")
-    ).toThrow();
-    expect(() =>
-      parseByokCredential("fireblocks", { appId: "app", appSecret: "secret" })
-    ).toThrow();
-    expect(() => parseByokCredential("fireblocks", fields)).toThrow();
-  });
-
-  it("uses one authenticated keychain read without proposing or broadcasting a transaction", async () => {
-    const fetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(Response.json({ addresses: [{ address }] }));
-    const credential = parseByokCredential(
-      "fireblocks",
-      credentialPayload("fireblocks", fields, "sandbox")
-    );
-    const result = await checkByokCredential(credential);
-    expect(result).toEqual({
-      status: "success",
-      fingerprint: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
-      wallet: { walletId: "fb_0", address },
-    });
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(fetch).toHaveBeenCalledWith(
-      "https://sandbox-api.fireblocks.io/v1/vault/accounts/0/SOL_TEST/addresses_paginated",
-      expect.objectContaining({
-        method: "GET",
-        headers: expect.objectContaining({
-          "X-API-Key": fields.apiKey,
-          Authorization: expect.stringMatching(/^Bearer /),
-        }),
-      })
-    );
-  });
-
-  it("allows API-user rotation but binds continuity to the vault address, ID and asset", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
-      Response.json({ addresses: [{ address }] })
-    );
-    const auth = (overrides = {}) =>
-      parseByokCredential("fireblocks", {
-        ...credentialPayload("fireblocks", fields, "sandbox"),
-        ...overrides,
-      });
-    const first = await checkByokCredential(auth());
-    expect(first.status).toBe("success");
-    expect(await checkByokCredential(auth({ apiKey: "new-api-user" }))).toEqual(first);
-    expect(await checkByokCredential(auth({ vaultAccountId: "1" }))).not.toEqual(first);
-    expect(await checkByokCredential(auth({ assetId: "SOL" }))).not.toEqual(first);
-    vi.mocked(globalThis.fetch).mockResolvedValue(
-      Response.json({ addresses: [{ address: syntheticAddress(2) }] })
-    );
-    expect(await checkByokCredential(auth())).not.toEqual(first);
-  });
-
+describe("credentialFingerprint", () => {
   it.each([
-    [401, "failed"],
-    [403, "failed"],
-    [404, "failed"],
-    [429, "retry_unknown"],
-    [500, "retry_unknown"],
+    [
+      "the Privy app",
+      { provider: "privy", fields: { appId: " app-1 ", appSecret: "secret" } },
+      "sha256:5eb7e725e6bac43f2a906437aa7be080081de786a7d12f7b9649be47b69d6ca0",
+    ],
+    [
+      "the Fireblocks API user",
+      {
+        provider: "fireblocks",
+        fields: {
+          apiKey: " key-1 ",
+          vaultAccountId: "0",
+          signingKeyId: "fbcsr_6f1c2a9e-4b7d-4e2a-9c1d-8f3b5a7e2d10",
+        },
+      },
+      "sha256:be2974546978e3739e6d6da85c4be9f334ce32df2b9fd4b6ff1b55c0d57e9d44",
+    ],
   ] as const)(
-    "classifies HTTP %s as %s without exposing provider response bodies",
-    async (status, expected) => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValue(
-        new Response("sensitive upstream body", { status })
-      );
-      const result = await checkByokCredential(
-        parseByokCredential("fireblocks", credentialPayload("fireblocks", fields, "sandbox"))
-      );
-      expect(result).toEqual({ status: expected });
+    "names %s the submitted fields authenticate as",
+    async (_case, registration, fingerprint) => {
+      await expect(credentialFingerprint(registration)).resolves.toBe(fingerprint);
     }
   );
+});
 
-  it("keeps malformed or transient responses retryable", async () => {
-    vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("network unavailable"));
+describe("Fireblocks BYOK credentials", () => {
+  it("checks with one address read through Safe Proxy under the stored credential, proposing nothing", async () => {
+    const fetch = stubProviderFetch().mockResolvedValueOnce(
+      fromProvider({ addresses: [{ address }] })
+    );
+
+    await expect(checkByokCredential(env, CREDENTIAL, VAULT_0)).resolves.toEqual({
+      status: "success",
+      fingerprint: "sha256:2ad1fb2fecd513e00e046118b2069d8e807867ec2319342b3bf72cc20e2c18b0",
+      wallet: { walletId: "fb_0", address },
+    });
+    const sent = new Request(...required(fetch.mock.calls[0]));
+    expect(`${sent.method} ${sent.url}`).toBe(
+      "GET http://127.0.0.1:47901/fireblocks/devnet/v1/vault/accounts/0/SOL_TEST/addresses_paginated"
+    );
+    expect(sent.headers.get("sdp-credential-ref")).toBe(CREDENTIAL.ref);
+  });
+
+  it("binds continuity to the vault and its address, not the credential", async () => {
+    const answering = (answer: string) =>
+      stubProviderFetch().mockImplementation(async () =>
+        fromProvider({ addresses: [{ address: answer }] })
+      );
+    answering(address);
+    const first = await checkByokCredential(env, CREDENTIAL, VAULT_0);
+    expect(first.status).toBe("success");
+    const rotated = { mode: "byok", ref: "projects/sdp-test/secrets/pcred_2/versions/1" } as const;
+    expect(await checkByokCredential(env, rotated, VAULT_0)).toEqual(first);
     expect(
-      await checkByokCredential(
-        parseByokCredential("fireblocks", credentialPayload("fireblocks", fields, "sandbox"))
-      )
-    ).toEqual({ status: "retry_unknown" });
+      await checkByokCredential(env, CREDENTIAL, { ...VAULT_0, vaultAccountId: "1" })
+    ).not.toEqual(first);
+    answering(syntheticAddress(2));
+    expect(await checkByokCredential(env, CREDENTIAL, VAULT_0)).not.toEqual(first);
   });
 });

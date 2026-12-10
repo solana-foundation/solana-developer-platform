@@ -7,9 +7,9 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { runWithTenantDatabaseIdentity } from "@/db/identity";
-import { TEST_CUSTODY_PUBLIC_KEY } from "@/test/fixtures/custody";
-import { seedByokCustodyWallet } from "@/test/helpers/custody";
+import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { env } from "@/test/helpers/env";
+import { seedFireblocksWallet, TEST_FIREBLOCKS_INTENT } from "@/test/helpers/fireblocks-transfers";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -28,10 +28,10 @@ const seen = (phase: CustodySignOnlyPhase, providerStatus: string): ProposalStat
 });
 async function create() {
   return repo().create({
-    connectionId: "conn_sign_only",
-    walletId: "fb_0",
+    connectionId: "cconn_wallet_sign_only",
+    walletId: `fb_${TEST_FIREBLOCKS_INTENT.vaultAccountId}`,
     accountFingerprint: "account",
-    sourceAddress: TEST_CUSTODY_PUBLIC_KEY,
+    sourceAddress: TEST_SOLANA_ADDRESSES.wallet1,
     operation: "PROGRAM_CALL",
     assetId: "SOL_TEST",
     movement: "recurring.collect",
@@ -60,25 +60,10 @@ beforeEach(async () => {
     members: [],
     ids: { sandbox: scope.projectId, production: "prj_sign_only_prod" },
   });
-  await db().execute(
-    `INSERT INTO provider_credentials
-    (id, organization_id, project_id, provider, label, scope, source, storage_backend, encrypted_secret_payload, status, credential_version)
-    VALUES ('cred_sign_only', ?, ?, 'fireblocks', 'Test', 'project', 'stored', 'encrypted_db', 'not-read', 'active', 1)`,
-    [scope.organizationId, scope.projectId]
-  );
-  await db().execute(
-    `INSERT INTO custody_connections
-    (id, organization_id, project_id, provider, scope, provider_credential_id, provider_credential_scope_key, status)
-    VALUES ('conn_sign_only', ?, ?, 'fireblocks', 'project', 'cred_sign_only', ?, 'pending')`,
-    [scope.organizationId, scope.projectId, scope.projectId]
-  );
-  await seedByokCustodyWallet(db(), {
+  await seedFireblocksWallet(db(), {
     ...scope,
-    provider: "fireblocks",
-    custodyConnectionId: "conn_sign_only",
-    id: "wallet_sign_only",
-    walletId: "fb_0",
-    publicKey: TEST_CUSTODY_PUBLIC_KEY,
+    createdBy: "usr_sign_only",
+    custodyWalletId: "wallet_sign_only",
   });
 });
 afterEach(() => vi.restoreAllMocks());

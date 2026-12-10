@@ -1,9 +1,10 @@
 import type { VaultProviderErrorCode } from "@sdp/earn/types";
 import { RpcUnavailableError } from "@sdp/rpc/errors";
 import { isRpcUpstreamUnavailable, isTransientRpcError } from "@sdp/rpc/transient";
-import { badRequest, conflict, providerUnavailable } from "@/lib/errors";
+import { type AppError, badRequest, conflict, providerUnavailable } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { VaultDeadlineExceededError } from "./vault-deadline";
+import type { VaultFeeMode } from "./vault-sponsorship";
 
 /**
  * How the API answers each shared vault provider code. Exhaustive, so a code
@@ -138,4 +139,19 @@ export function rethrowVaultProviderFailure(error: unknown): never {
     throw providerUnavailable("Earn provider is temporarily unavailable. Try again.");
   }
   throw error;
+}
+
+/**
+ * The answer for an exit that cannot fit in one Solana transaction even with
+ * the compact request binding: a 400 before anything is signed, because SDP
+ * never splits an exit across transactions. The instant exit and every queued
+ * action share it, so they refuse in the same words and `details.reason`.
+ */
+export function withdrawalTooLargeRefusal(fee: VaultFeeMode): AppError {
+  return badRequest(
+    fee.kind === "caller-provided"
+      ? "This vault withdrawal cannot fit in one Solana transaction with a separate fee payer. Retry without feePayer so the owner can always exit."
+      : "This vault withdrawal cannot fit in one Solana transaction, even with a compact request binding.",
+    { reason: "transaction_too_large" }
+  );
 }

@@ -9,13 +9,14 @@ import {
   verifySignature,
 } from "@solana/kit";
 import {
+  attributeCallError,
   type CustodySignOnlyPhase,
   type CustodyTransferPhase,
   type Proposal,
   type ProposalAnswer,
-  ProviderCallError,
   type SignResult,
   type Transfer,
+  UnattributedCallError,
 } from "#/outcome";
 import type {
   CreateProposalRequest,
@@ -212,7 +213,7 @@ async function withVerifiedSignature(
     result.phase === "signed" &&
     !(await isSignatureOver(wallet.address, result.signature, transaction.messageBytes))
   ) {
-    throw new ProviderCallError("invalid_signature", null);
+    throw new UnattributedCallError({ kind: "invalid_signature" }, null);
   }
   return result;
 }
@@ -228,11 +229,11 @@ async function verifyProposalAnswer(
 ): Promise<Proposal> {
   switch (answer.phase) {
     case "submitted":
-      throw new ProviderCallError("conflict", null);
+      throw new UnattributedCallError({ kind: "conflict", reason: "broadcast" }, null);
     case "signed": {
       const signature = onlySignature(answer.signatures);
       if (!(await isSignatureOver(wallet.address, signature, transaction.messageBytes)))
-        throw new ProviderCallError("invalid_signature", null);
+        throw new UnattributedCallError({ kind: "invalid_signature" }, null);
       const { providerId, providerStatus } = answer;
       return { phase: "signed", providerId, providerStatus, signature };
     }
@@ -253,7 +254,7 @@ function verifiedProposalStatus(answer: ProposalAnswer): ProposalStatus {
   const { providerId, providerStatus } = answer;
   switch (answer.phase) {
     case "submitted":
-      throw new ProviderCallError("conflict", null);
+      throw new UnattributedCallError({ kind: "conflict", reason: "broadcast" }, null);
     case "signed":
       onlySignature(answer.signatures);
       return { providerId, phase: answer.phase, providerStatus };
@@ -272,7 +273,8 @@ function verifiedProposalStatus(answer: ProposalAnswer): ProposalStatus {
 /** A sign-only request is signed once; any other count is not an answer to trust. */
 function onlySignature(signatures: readonly SignatureBytes[]): SignatureBytes {
   const [signature, ...others] = signatures;
-  if (signature === undefined || others.length > 0) throw new ProviderCallError("conflict", null);
+  if (signature === undefined || others.length > 0)
+    throw new UnattributedCallError({ kind: "conflict", reason: "signature_count" }, null);
   return signature;
 }
 
@@ -307,7 +309,7 @@ export function createCustodyClient(
       // sender that honours its signal and one that ignores it end the request the same way.
       const deadline = new AbortController();
       const timer = setTimeout(
-        () => deadline.abort(new ProviderCallError("no_answer", null)),
+        () => deadline.abort(new UnattributedCallError({ kind: "no_answer" }, null)),
         PROVIDER_REQUEST_TIMEOUT_MS
       );
       const signal = AbortSignal.any([callSignal, deadline.signal]);
@@ -315,8 +317,8 @@ export function createCustodyClient(
         // Raced as well as signalled, so the bound holds for a sender that ignores its signal.
         return await getAbortablePromise(sender(request, signal), signal);
       } catch (cause) {
-        if (cause instanceof ProviderCallError) throw cause;
-        throw new ProviderCallError("no_answer", null, { cause });
+        if (cause instanceof UnattributedCallError) throw cause;
+        throw new UnattributedCallError({ kind: "no_answer" }, null, { cause });
       } finally {
         clearTimeout(timer);
       }
@@ -325,14 +327,19 @@ export function createCustodyClient(
     try {
       result = await getAbortablePromise(work(send), callerSignal);
     } catch (cause) {
+      // Every provider call failure leaves the client naming the provider and the operation.
+      const failure =
+        cause instanceof UnattributedCallError
+          ? attributeCallError(definition.id, operation, cause)
+          : cause;
       hooks.onCall({
         provider: definition.id,
         operation,
         durationMs: Date.now() - startedAt,
         outcome: "failed",
-        cause,
+        cause: failure,
       });
-      throw cause;
+      throw failure;
     } finally {
       ended.abort();
     }

@@ -16,7 +16,7 @@ import {
   createHeliusRingsOperationRepository,
   createHeliusRingsWalletRepository,
 } from "@/db/repositories/repository-factory";
-import { createCredentialSecretStore } from "@/services/credential-secret-store";
+import * as credentialSecretStore from "@/services/credential-secret-store";
 import { createHeliusRingsService } from "@/services/helius-rings/service";
 import { HeliusRingsConnectionStore } from "@/services/stores/helius-rings-connection.store";
 import { ProviderCredentialStore } from "@/services/stores/provider-credential.store";
@@ -38,7 +38,6 @@ import {
 
 const TEST_PROJECT_ID = "prj_hr_job_test";
 const TEST_CONNECTION_ID = "hrconn_hr_job_test";
-const TEST_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
 const tenant = { organizationId: TEST_ORG.id, projectId: TEST_PROJECT_ID };
 
 const OWNER_KEYPAIR = await createKeyPairFromPrivateKeyBytes(new Uint8Array(32).fill(61));
@@ -110,10 +109,7 @@ function pollInDevnet(dependencies: PollRingsIndexingDependencies) {
 describe("pollRingsIndexing", () => {
   beforeEach(async () => {
     await seedTestDatabase(env);
-    jobEnv = {
-      ...env,
-      CUSTODY_ENCRYPTION_KEY: TEST_ENCRYPTION_KEY,
-    };
+    jobEnv = { ...env };
     const db = getDb(env);
 
     await db
@@ -136,15 +132,22 @@ describe("pollRingsIndexing", () => {
     });
 
     const credentialId = "pcred_hr_job_test";
-    const stored = await createCredentialSecretStore(jobEnv, "encrypted_db").write({
-      orgId: TEST_ORG.id,
-      provider: "helius_rings",
-      providerCredentialId: credentialId,
-      payload: {
+    const secretRef = `projects/sdp-test/secrets/sdp-provider-credentials-${credentialId}`;
+    const stored = {
+      storageBackend: "gcp_secret_manager",
+      secretRef,
+      secretVersionRef: `${secretRef}/versions/1`,
+    } as const;
+    vi.spyOn(credentialSecretStore, "createCredentialSecretStore").mockReturnValue({
+      storageBackend: "gcp_secret_manager",
+      write: async () => stored,
+      read: async () => ({
         solanaRpcUrl: "https://solana-rpc.mock.invalid",
         indexerUrl: "https://indexer.mock.invalid",
         proverUrl: "https://prover.mock.invalid",
-      },
+      }),
+      destroyVersion: async () => {},
+      predictFirstVersionRef: () => null,
     });
     const credential = await new ProviderCredentialStore(db).insertCredential({
       id: credentialId,
@@ -155,6 +158,7 @@ describe("pollRingsIndexing", () => {
       scope: "project",
       source: "stored",
       stored,
+      credentialFingerprint: null,
       displayMetadata: {},
       version: 1,
       rotatedFromId: null,

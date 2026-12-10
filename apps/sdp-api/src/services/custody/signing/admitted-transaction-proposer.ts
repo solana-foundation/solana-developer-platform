@@ -1,3 +1,4 @@
+import { custodyClusterConfig } from "@sdp/custody/cluster-config";
 import type { CustodySignOnlyPhase, Proposal } from "@sdp/custody/outcome";
 import type { SignRequest, WalletRef } from "@sdp/custody/provider";
 import { isFireblocksNativeAsset } from "@sdp/custody/providers/fireblocks/native-asset";
@@ -85,9 +86,8 @@ function assertAccount(access: ProposalAccess, binding: OperationProposalBinding
   if (
     access.connectionId !== binding.connectionId ||
     access.accountFingerprint !== binding.accountFingerprint ||
-    !isV1BoundAccount(access.credential.provider, binding.vaultAccountId, access.wallet.walletId) ||
+    !isV1BoundAccount(access.route.provider, binding.vaultAccountId, access.wallet.walletId) ||
     access.publicKey !== binding.sourceAddress ||
-    !isFireblocksNativeAsset(access.assetId) ||
     !isFireblocksNativeAsset(binding.assetId)
   )
     throw conflict("Custody transaction proposal account changed");
@@ -135,15 +135,12 @@ function observation(proposal: Proposal, { wallet, transaction }: SignRequest) {
 }
 
 /**
- * A provider answer that is not the recorded sign-only request, shows a broadcast, or carries a
- * signature that is not the wallet's one signature over the prepared transaction is a conflict.
+ * A provider answer that is not the recorded sign-only request or shows a broadcast is a conflict;
+ * a signature that is not the wallet's one signature over the prepared transaction is a custody
+ * error. Both keep the provider's details.
  */
 function answered<T>(call: Promise<T>): Promise<T> {
-  return refuseMismatchedAnswer(
-    call,
-    ["conflict", "invalid_signature"],
-    "Provider proposal does not match its recorded transaction"
-  );
+  return refuseMismatchedAnswer(call, ["conflict", "invalid_signature"]);
 }
 
 /**
@@ -184,7 +181,7 @@ export function admittedTransactionProposer(
         connectionId: current.connectionId,
         accountFingerprint: current.accountFingerprint,
         vaultAccountId: v1VaultAccountId(current),
-        assetId: current.assetId,
+        assetId: custodyClusterConfig().fireblocks.nativeAsset,
         sourceAddress: current.publicKey,
       });
       assertAccount(current, binding);

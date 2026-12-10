@@ -18,7 +18,7 @@ import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { managedRampKeyName } from "@/services/ramps/runtime";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
-import { seedProjectApiKey, type TestApiKeyMaterial } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import { clerkHeaders } from "@/test/helpers/clerk";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
 import {
@@ -26,6 +26,7 @@ import {
   insertTestStoredProviderCredential,
   seedUnreadPrivyWallet,
   type TestCustodyConnection,
+  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { extraShelfProvider } from "@/test/helpers/earn-shelf";
@@ -61,18 +62,8 @@ const PROJECT_IDS = {
   sandbox: "prj_integrations_sandbox",
   production: "prj_integrations_production",
 } as const satisfies Record<SdpEnvironment, string>;
-const SANDBOX_API_KEY = {
-  id: "key_integrations_sandbox",
-  raw: "sk_test_integrations_sandbox",
-  prefix: "sk_test_int",
-} as const satisfies TestApiKeyMaterial;
-const FIXTURE_PROVIDER_OVERRIDES: OrganizationProviderOverrides = {
-  compliance: { range: true },
-};
+const SANDBOX_API_KEY = testApiKey("key_integrations_sandbox");
 const DEPLOYMENT_CREDENTIALS = {
-  PRIVY_APP_ID: "privy_integrations_app",
-  PRIVY_APP_SECRET: "privy_integrations_secret",
-  RANGE_API_KEY: "range_integrations_key",
   MOONPAY_SANDBOX_API_KEY: "pk_test_integrations",
   MOONPAY_SANDBOX_SECRET_KEY: "sk_test_integrations",
   MOONPAY_SANDBOX_WEBHOOK_SECRET: "wk_test_integrations",
@@ -138,17 +129,6 @@ const PRODUCTION_UNOFFERED_CUSTODY_MODES: CustodyIntegration["unavailableModes"]
   { mode: "managed", reason: "custody_mode_not_allowed" },
   { mode: "byok", reason: "custody_provider_not_in_release_channel" },
 ];
-const COMPLIANCE_INTEGRATIONS: Integration[] = [
-  { family: "compliance", provider: "range", available: true },
-  { family: "compliance", provider: "elliptic", available: false, reason: "provider_not_entitled" },
-  { family: "compliance", provider: "trm", available: false, reason: "provider_not_entitled" },
-  {
-    family: "compliance",
-    provider: "chainalysis",
-    available: false,
-    reason: "provider_not_entitled",
-  },
-];
 // Only the Earn shelf's providers: SDP offers no other, so none is listed.
 const EARN_INTEGRATIONS: Integration[] = [
   { family: "earn", provider: "veda", available: true },
@@ -169,12 +149,7 @@ const SANDBOX_INTEGRATIONS: Integrations = {
   environment: "sandbox",
   providers: [
     custody("local", [], SANDBOX_UNCONFIGURED_CUSTODY_MODES, NOT_CONNECTED),
-    custody(
-      "fireblocks",
-      ["byok"],
-      [{ mode: "managed", reason: "provider_not_configured" }],
-      NOT_CONNECTED
-    ),
+    custody("fireblocks", ["managed", "byok"], [], PROVIDED),
     custody("privy", ["managed", "byok"], [], PROVIDED),
     custody("coinbase_cdp", [], SANDBOX_UNCONFIGURED_CUSTODY_MODES, NOT_CONNECTED),
     custody("para", [], SANDBOX_UNCONFIGURED_CUSTODY_MODES, NOT_CONNECTED),
@@ -182,7 +157,6 @@ const SANDBOX_INTEGRATIONS: Integrations = {
     custody("dfns", [], SANDBOX_UNCONFIGURED_CUSTODY_MODES, NOT_CONNECTED),
     custody("ibm_haven", [], SANDBOX_UNCONFIGURED_CUSTODY_MODES, NOT_CONNECTED),
     custody("utila", [], SANDBOX_UNCONFIGURED_CUSTODY_MODES, NOT_CONNECTED),
-    ...COMPLIANCE_INTEGRATIONS,
     { family: "ramps", provider: "moonpay", available: true },
     { family: "ramps", provider: "stripe", available: true },
     ...EARN_INTEGRATIONS,
@@ -201,7 +175,6 @@ const PRODUCTION_INTEGRATIONS: Integrations = {
     custody("dfns", [], PRODUCTION_UNOFFERED_CUSTODY_MODES, NOT_CONNECTED),
     custody("ibm_haven", [], PRODUCTION_UNOFFERED_CUSTODY_MODES, NOT_CONNECTED),
     custody("utila", [], PRODUCTION_UNOFFERED_CUSTODY_MODES, NOT_CONNECTED),
-    ...COMPLIANCE_INTEGRATIONS,
     { family: "ramps", provider: "moonpay", available: false, reason: "provider_not_configured" },
     { family: "ramps", provider: "stripe", available: false, reason: "provider_not_configured" },
     ...EARN_INTEGRATIONS,
@@ -268,7 +241,8 @@ async function seedSandboxPrivyConnection(
     organizationId: ORGANIZATION_ID,
     provider: "privy",
     label: "Privy",
-    stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "not-read" },
+    stored: testSecretManagerCredential(credential.id),
+    credentialFingerprint: "sha256:integrations_sandbox",
     displayMetadata: {},
     status: "active",
     credentialVersion: 1,
@@ -284,6 +258,7 @@ async function seedSandboxPrivyConnection(
     projectId: PROJECT_IDS.sandbox,
     provider: "privy",
     credential,
+    fireblocksVaultAccountId: null,
     status,
     setupMetadata: {},
     providerAccountFingerprint: "sha256:integrations_sandbox",
@@ -311,7 +286,6 @@ async function seedFixture(): Promise<void> {
     createdBy: MEMBER.userId,
     grants: ALL_API_KEY_GRANTS,
   });
-  await setProviderOverrides(FIXTURE_PROVIDER_OVERRIDES);
   memberToken = await signSeededClerkMember(env, db, MEMBER.userId, ORGANIZATION_ID);
 }
 
@@ -436,28 +410,9 @@ describe("GET /v1/integrations", () => {
       expect(providers.filter((entry) => entry.family === "custody")).toEqual([]);
     });
 
-    // Like ramps and Earn: the public document names no compliance provider on a
-    // channel without Compliance, so the response omits them there.
-    it.each(SDP_RELEASE_CHANNEL_NAMES)(
-      "lists compliance providers in %s only when the release channel runs Compliance",
-      async (channel) => {
-        providerMaturity.moduleMaturityOverride = { module: "compliance", stage: "experimental" };
-
-        const { providers } = await readIntegrations(
-          "sandbox",
-          deploymentEnv({ SDP_RELEASE_CHANNEL: channel })
-        );
-
-        expect(providers.filter((entry) => entry.family === "compliance")).toEqual(
-          channel === "experimental" ? COMPLIANCE_INTEGRATIONS : []
-        );
-      }
-    );
-
-    // Beta and experimental both run Fireblocks BYOK; stable runs neither mode.
     it.each([
-      ["beta", ["byok"]],
-      ["experimental", ["byok"]],
+      ["beta", ["managed", "byok"]],
+      ["experimental", ["managed", "byok"]],
     ] as const)("advertises the actual Fireblocks BYOK stage in %s", async (channel, modes) => {
       await setProviderOverrides({ custody: { fireblocks: true } });
       const { providers } = await readIntegrations(
@@ -511,7 +466,6 @@ describe("GET /v1/integrations", () => {
     it("reports providers the organization is not entitled to as unavailable", async () => {
       await setProviderOverrides({
         custody: { privy: false },
-        compliance: { range: false },
         ramps: { moonpay: false },
       });
 
@@ -529,12 +483,6 @@ describe("GET /v1/integrations", () => {
         )
       );
       expect(providers).toContainEqual({
-        family: "compliance",
-        provider: "range",
-        available: false,
-        reason: "provider_not_entitled",
-      });
-      expect(providers).toContainEqual({
         family: "ramps",
         provider: "moonpay",
         available: false,
@@ -544,7 +492,6 @@ describe("GET /v1/integrations", () => {
 
     it("reports below-stable providers the release channel offers the same in a Production project as in a Sandbox one, Managed custody aside", async () => {
       custodyReleaseChannel.stageOverride = { provider: "privy", mode: "byok", stage: "beta" };
-      providerMaturity.moduleMaturityOverride = { module: "compliance", stage: "beta" };
 
       expect(await readIntegrations("production", deploymentEnv({}))).toEqual(
         PRODUCTION_INTEGRATIONS
@@ -552,12 +499,9 @@ describe("GET /v1/integrations", () => {
       expect(await readIntegrations("sandbox", deploymentEnv({}))).toEqual(SANDBOX_INTEGRATIONS);
     });
 
-    it("reports providers the deployment holds no credentials for as unavailable, except BYOK custody", async () => {
+    it("reports providers the deployment holds no credentials for as unavailable", async () => {
       extraShelfProvider.value = "upshift";
       const unconfigured = deploymentEnv({
-        PRIVY_APP_ID: undefined,
-        PRIVY_APP_SECRET: undefined,
-        RANGE_API_KEY: undefined,
         MOONPAY_SANDBOX_API_KEY: undefined,
         MOONPAY_SANDBOX_SECRET_KEY: undefined,
       });
@@ -568,20 +512,6 @@ describe("GET /v1/integrations", () => {
         UPSHIFT_SANDBOX_API_KEY: "upshift_sandbox_integrations_key",
       });
 
-      expect(providers).toContainEqual(
-        custody(
-          "privy",
-          ["byok"],
-          [{ mode: "managed", reason: "provider_not_configured" }],
-          NOT_CONNECTED
-        )
-      );
-      expect(providers).toContainEqual({
-        family: "compliance",
-        provider: "range",
-        available: false,
-        reason: "provider_not_configured",
-      });
       expect(providers).toContainEqual({
         family: "ramps",
         provider: "moonpay",
@@ -681,22 +611,6 @@ describe("GET /v1/integrations", () => {
         );
       }
     );
-
-    it("drops provided once the deployment holds no Managed credentials", async () => {
-      expect(
-        await privyIn(
-          "sandbox",
-          deploymentEnv({ PRIVY_APP_ID: undefined, PRIVY_APP_SECRET: undefined })
-        )
-      ).toEqual(
-        custody(
-          "privy",
-          ["byok"],
-          [{ mode: "managed", reason: "provider_not_configured" }],
-          NOT_CONNECTED
-        )
-      );
-    });
 
     it("drops connected from an active connection once the organization loses its entitlement", async () => {
       await seedActivePrivyConnection("sandbox");

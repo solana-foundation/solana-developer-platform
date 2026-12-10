@@ -11,28 +11,33 @@ import { normalizeForFingerprint, resolveIdempotencyReplay } from "@/lib/idempot
 import { requireEnv } from "@/lib/runtime-env";
 import { enforceMeteredQuota } from "@/middleware/metered-quota";
 import { getLogger } from "@/runtime/logger";
-import { logEvent } from "@/runtime/money-path-events";
+import { describeError, logEvent } from "@/runtime/money-path-events";
 import { type AuditIntent, AuditService } from "@/services/audit.service";
 import * as credentialSecretStore from "@/services/credential-secret-store";
 import {
-  type CredentialSecretStore,
   CredentialSecretStoreError,
   type StoredCredentialSecret,
 } from "@/services/credential-secret-store";
 import {
-  type ByokCredentialFields,
+  type ByokRegistration,
   credentialDisplayMetadata,
+  credentialFingerprint,
 } from "@/services/custody/byok-credential";
 import {
-  resolveRegistrationPayload,
+  type RegistrationContainer,
+  type RegistrationSecret,
+  registrationContainer,
+  resolveRegistrationSecret,
   retireFireblocksCsr,
+  storeRegistrationSecret,
 } from "@/services/custody/fireblocks-registration.service";
-import { assertPrivyCredentialAccepted } from "@/services/custody/privy-credential";
+import { PrivyCheckError, privyCredentialRefusal } from "@/services/custody/privy-credential";
 import {
   admitByokCustodySetup,
   refuseCustodySetup,
 } from "@/services/provider-availability.service";
 import {
+  abandonRefusedCredential,
   assertCredentialCreationSettled,
   recoverCredentialCreation,
 } from "@/services/provider-credential-creation";
@@ -41,6 +46,7 @@ import {
   type InstallationConflictReason,
   installationFactsFromConnection,
 } from "@/services/provider-credential-installation";
+import type { CustodyCredentialSetup } from "@/services/provider-setup-registry";
 import {
   type ProjectConnectionState,
   type ProviderCredentialRow,
@@ -53,13 +59,7 @@ const UNFINISHED_INSTALLATION_MESSAGE =
   "A custody installation is already in progress for this project";
 const REPLACEMENT_CONFLICT_MESSAGE = "Custody Connection cannot accept replacement credentials";
 
-interface SubmitByokCredentialInput {
-  provider: ByokCustodyProvider;
-  requestDelayMs?: number;
-  walletLabel?: string;
-  fireblocksVaultAccountIds?: string[];
-  fields: ByokCredentialFields & { credentialLabel: string; scope: "project" };
-}
+type SubmitByokCredentialInput = CustodyCredentialSetup;
 
 export interface SafeProviderCredential {
   id: string;
@@ -117,14 +117,14 @@ interface SubmissionContext {
 interface PreparedSubmission extends SubmissionContext {
   fingerprint: string;
   preflightPlan: SetupPlan;
+  registration: RegistrationSecret;
 }
 
 interface PersistedSubmission extends PreparedSubmission {
   providerCredentialId: string;
   connectionId: string;
-  secretStore: CredentialSecretStore;
   stored: StoredCredentialSecret;
-  existingSecretRef?: string;
+  container: RegistrationContainer;
 }
 
 class SetupConflict extends Error {
@@ -191,23 +191,16 @@ async function submitProviderCredentialIntent(
   if (setup.kind === "replay") {
     return setup.result;
   }
-  if ("appId" in fields) {
+  if (input.provider === "privy") {
     await enforceMeteredQuota(c, PRIVY_PREFLIGHT_QUOTA);
-    try {
-      await assertPrivyCredentialAccepted(fields);
-    } catch (error) {
-      await auditFailure(c, context.audit, context.auditBase, {
-        reason: "provider_preflight_refused",
-      });
-      throw error;
-    }
   }
 
-  await resolveRegistrationPayload(c, input.provider, fields, idempotencyKey);
+  const registration = await resolveRegistrationSecret(c, input.provider, fields, idempotencyKey);
   return persistPreparedSubmission({
     ...context,
     fingerprint,
     preflightPlan: setup.plan,
+    registration,
   });
 }
 
@@ -369,7 +362,15 @@ async function prepareSetup(
 async function persistPreparedSubmission(
   prepared: PreparedSubmission
 ): Promise<ProviderCredentialSubmissionResult> {
-  const providerCredentialId = `pcred_${crypto.randomUUID()}`;
+  const container = await registrationContainer(prepared.registration, async () =>
+    prepared.preflightPlan.kind === "replacement"
+      ? prepared.store.findGcpContainerRef(
+          prepared.organizationId,
+          prepared.preflightPlan.currentCredential.id
+        )
+      : null
+  );
+  const providerCredentialId = container.credentialId;
   const connectionId =
     prepared.preflightPlan.kind === "replacement"
       ? prepared.preflightPlan.connection.id
@@ -389,36 +390,17 @@ async function persistPreparedSubmission(
   });
 
   try {
-    const secretStore = await createSubmissionSecretStore(
-      prepared,
-      providerCredentialId,
-      connectionId
-    );
-    let existingSecretRef: string | undefined;
-    if (
-      secretStore.storageBackend === "gcp_secret_manager" &&
-      prepared.preflightPlan.kind === "replacement"
-    ) {
-      existingSecretRef =
-        (await prepared.store.findGcpContainerRef(
-          prepared.organizationId,
-          prepared.preflightPlan.currentCredential.id
-        )) ?? undefined;
-    }
     const stored =
-      secretStore.storageBackend === "gcp_secret_manager"
-        ? existingSecretRef
-          ? { storageBackend: "gcp_secret_manager" as const, secretRef: existingSecretRef }
-          : credentialSecretStore.prepareGcpCredentialSecret(prepared.c.env, providerCredentialId)
-        : await writeSubmissionSecret(prepared, providerCredentialId, connectionId, secretStore);
+      container.existingSecretRef === null
+        ? await prepareSubmissionSecret(prepared, providerCredentialId, connectionId)
+        : { storageBackend: "gcp_secret_manager" as const, secretRef: container.existingSecretRef };
 
     const transaction = await commitSubmission({
       ...prepared,
       providerCredentialId,
       connectionId,
-      secretStore,
       stored,
-      existingSecretRef,
+      container,
     });
 
     if (transaction.kind === "committed") {
@@ -477,14 +459,13 @@ async function closeSubmissionAuditIntent(
   });
 }
 
-async function createSubmissionSecretStore(
+async function prepareSubmissionSecret(
   context: SubmissionContext,
   providerCredentialId: string,
   connectionId: string
-): Promise<CredentialSecretStore> {
-  let store: CredentialSecretStore;
+): Promise<StoredCredentialSecret> {
   try {
-    store = credentialSecretStore.createCredentialSecretStore(context.c.env);
+    return credentialSecretStore.prepareGcpCredentialSecret(context.c.env, providerCredentialId);
   } catch {
     await auditFailure(context.c, context.audit, context.auditBase, {
       reason: "secret_store_configuration",
@@ -493,118 +474,159 @@ async function createSubmissionSecretStore(
     });
     throw internalError();
   }
-  return store;
 }
 
 async function writeSubmissionSecret(
-  context: SubmissionContext,
-  providerCredentialId: string,
-  connectionId: string,
-  secretStore: CredentialSecretStore,
-  existingSecretRef?: string
+  submission: PersistedSubmission
 ): Promise<StoredCredentialSecret> {
-  const { credentialLabel: _label, scope: _scope, ...fields } = context.input.fields;
+  const { secretRef } = submission.stored;
+  if (!secretRef) throw internalError();
   try {
-    return await secretStore.write({
-      orgId: context.organizationId,
-      provider: context.input.provider,
-      providerCredentialId,
-      existingSecretRef,
-      payload: await resolveRegistrationPayload(
-        context.c,
-        context.input.provider,
-        fields,
-        context.idempotencyKey
-      ),
-    });
+    const secretVersionRef = await storeRegistrationSecret(
+      submission.c.env,
+      submission.registration,
+      submission.container,
+      secretRef
+    );
+    return { storageBackend: "gcp_secret_manager", secretRef, secretVersionRef };
   } catch (error) {
-    const upstream = error instanceof CredentialSecretStoreError && error.code === "UPSTREAM_ERROR";
-    if (upstream && secretStore.storageBackend === "gcp_secret_manager") {
+    if (error instanceof CredentialSecretStoreError && error.code === "UPSTREAM_ERROR") {
       logOrphanRisk({
-        provider: context.input.provider,
-        providerCredentialId,
-        storageBackend: secretStore.storageBackend,
-        requestId: context.c.get("requestId"),
+        provider: submission.input.provider,
+        providerCredentialId: submission.providerCredentialId,
+        storageBackend: "gcp_secret_manager",
+        requestId: submission.c.get("requestId"),
         reason: "secret_write_outcome_unknown",
+        cause: error,
       });
-    }
-    if (upstream) {
       throw new SubmissionOutcomeUnknown(
         providerUnavailable("Credential storage is temporarily unavailable")
       );
     }
-    await auditFailure(context.c, context.audit, context.auditBase, {
+    if (!(error instanceof CredentialSecretStoreError) && !(error instanceof AppError)) {
+      logOrphanRisk({
+        provider: submission.input.provider,
+        providerCredentialId: submission.providerCredentialId,
+        storageBackend: "gcp_secret_manager",
+        requestId: submission.c.get("requestId"),
+        reason: "secret_write_failed",
+        cause: error,
+      });
+    }
+    await auditFailure(submission.c, submission.audit, submission.auditBase, {
       reason: "secret_store_failure",
-      resourceId: providerCredentialId,
-      connectionId,
-      storageBackend: secretStore.storageBackend,
+      resourceId: submission.providerCredentialId,
+      connectionId: submission.connectionId,
+      storageBackend: "gcp_secret_manager",
     });
     throw internalError();
+  }
+}
+
+async function submissionRefusal(
+  submission: PersistedSubmission,
+  stored: StoredCredentialSecret
+): Promise<AppError | null> {
+  switch (submission.registration.provider) {
+    case "privy":
+      if (!stored.secretVersionRef) throw internalError();
+      return privyCredentialRefusal(submission.c.env, stored.secretVersionRef);
+    case "fireblocks":
+      return null;
+    default: {
+      const unhandled: never = submission.registration;
+      throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
+    }
+  }
+}
+
+async function refuseSubmission(
+  submission: PersistedSubmission,
+  stored: StoredCredentialSecret,
+  refusal: AppError
+): Promise<never> {
+  const outcome = await abandonRefusedCredential(
+    submission.c,
+    submission.organizationId,
+    submission.providerCredentialId,
+    submission.input.provider,
+    stored
+  );
+  switch (outcome) {
+    case "abandoned":
+      await auditFailure(submission.c, submission.audit, submission.auditBase, {
+        reason: "provider_preflight_refused",
+        resourceId: submission.providerCredentialId,
+        connectionId: submission.connectionId,
+        storageBackend: "gcp_secret_manager",
+      });
+      throw refusal;
+    case "unknown":
+      throw new SubmissionOutcomeUnknown(
+        providerUnavailable("Credential creation outcome is temporarily unknown")
+      );
+    default: {
+      const unhandled: never = outcome;
+      throw new Error(`Unhandled credential refusal outcome: ${String(unhandled)}`);
+    }
   }
 }
 
 async function commitSubmission(submission: PersistedSubmission): Promise<TransactionResult> {
   let transactionResult: TransactionResult | { kind: "reserved" };
   try {
-    transactionResult = await runSubmissionTransaction(
-      submission,
-      submission.stored.storageBackend === "gcp_secret_manager" ? "reserve" : "commit"
-    );
+    transactionResult = await runSubmissionTransaction(submission, "reserve");
   } catch (error) {
     return recoverTransactionFailure(submission, error);
   }
+  if (transactionResult.kind !== "reserved") return transactionResult;
 
-  if (transactionResult.kind === "reserved") {
-    let stored: StoredCredentialSecret | undefined;
-    try {
-      stored = await writeSubmissionSecret(
-        submission,
-        submission.providerCredentialId,
-        submission.connectionId,
-        submission.secretStore,
-        submission.existingSecretRef
-      );
-      if (!stored.secretRef || !stored.secretVersionRef) throw internalError();
+  let stored: StoredCredentialSecret | undefined;
+  let refusal: AppError | null;
+  try {
+    stored = await writeSubmissionSecret(submission);
+    if (!stored.secretRef || !stored.secretVersionRef) throw internalError();
+    refusal = await submissionRefusal(submission, stored);
+    if (refusal === null) {
       const finalized = await runSubmissionTransaction({ ...submission, stored }, "finalize");
       if (finalized.kind === "reserved") throw internalError();
       return finalized;
-    } catch (error) {
-      const recovered = await recoverCredentialCreation(
-        submission.c,
-        submission.organizationId,
-        submission.providerCredentialId,
-        stored
-      );
-      if (recovered.kind === "adopted") {
-        return {
-          kind: "committed",
-          result: await resolveReplay(submission, recovered.credential, submission.fingerprint),
-        };
-      }
-      if (recovered.kind === "unknown") {
-        throw new SubmissionOutcomeUnknown(
-          providerUnavailable("Credential creation outcome is temporarily unknown")
-        );
-      }
-      if (error instanceof SubmissionOutcomeUnknown) throw error.responseError;
-      if (error instanceof SetupConflict) throw setupConflictResponse(error);
-      if (error instanceof AppError) throw error;
-      await auditFailure(submission.c, submission.audit, submission.auditBase, {
-        reason: "database_failure",
-        resourceId: submission.providerCredentialId,
-        storageBackend: "gcp_secret_manager",
-        compensationOutcome: "deferred",
-      });
-      throw internalError();
     }
+  } catch (error) {
+    const recovered = await recoverCredentialCreation(
+      submission.c,
+      submission.organizationId,
+      submission.providerCredentialId,
+      stored
+    );
+    if (recovered.kind === "adopted") {
+      return {
+        kind: "committed",
+        result: await resolveReplay(submission, recovered.credential, submission.fingerprint),
+      };
+    }
+    if (recovered.kind === "unknown") {
+      throw new SubmissionOutcomeUnknown(
+        providerUnavailable("Credential creation outcome is temporarily unknown")
+      );
+    }
+    if (error instanceof SubmissionOutcomeUnknown) throw error.responseError;
+    if (error instanceof SetupConflict) throw setupConflictResponse(error);
+    if (error instanceof AppError) throw error;
+    await auditFailure(submission.c, submission.audit, submission.auditBase, {
+      reason: error instanceof PrivyCheckError ? "provider_check_failed" : "database_failure",
+      resourceId: submission.providerCredentialId,
+      storageBackend: "gcp_secret_manager",
+      compensationOutcome: "deferred",
+    });
+    throw internalError();
   }
-
-  return transactionResult;
+  return refuseSubmission(submission, stored, refusal);
 }
 
 async function runSubmissionTransaction(
   submission: PersistedSubmission,
-  phase: "reserve" | "finalize" | "commit"
+  phase: "reserve" | "finalize"
 ): Promise<TransactionResult | { kind: "reserved" }> {
   return submission.db.transaction(async (tx) => {
     const txStore = new ProviderCredentialStore(tx);
@@ -649,7 +671,7 @@ async function runSubmissionTransaction(
             secretRef: submission.stored.secretRef ?? "",
             secretVersionRef: submission.stored.secretVersionRef ?? "",
           })
-        : await insertSubmissionCredential(txStore, submission, lockedPlan, phase === "reserve");
+        : await insertSubmissionCredential(txStore, submission, lockedPlan);
     if (!providerCredential)
       throw conflict("Credential creation was cancelled; start a new attempt");
     if (phase === "reserve") return { kind: "reserved" };
@@ -665,20 +687,20 @@ async function runSubmissionTransaction(
 async function insertSubmissionCredential(
   store: ProviderCredentialStore,
   submission: PersistedSubmission,
-  plan: SetupPlan,
-  creating: boolean
+  plan: SetupPlan
 ): Promise<ProviderCredentialRow> {
-  const fields = submission.input.fields;
+  const registration: ByokRegistration = submission.input;
   return store.insertCredential({
     id: submission.providerCredentialId,
     organizationId: submission.organizationId,
     projectId: submission.projectId,
     provider: submission.input.provider,
-    label: fields.credentialLabel,
+    label: submission.input.fields.credentialLabel,
     scope: "project",
     source: "stored",
     stored: submission.stored,
-    displayMetadata: credentialDisplayMetadata(submission.input.provider, fields),
+    displayMetadata: credentialDisplayMetadata(registration),
+    credentialFingerprint: await credentialFingerprint(registration),
     version:
       plan.kind === "replacement"
         ? await store.nextCredentialVersion(submission.organizationId, plan.currentCredential.id)
@@ -687,8 +709,8 @@ async function insertSubmissionCredential(
     idempotencyKey: submission.idempotencyKey,
     idempotencyFingerprint: submission.fingerprint,
     createdBy: submission.userId,
-    status: creating ? "creating" : "pending",
-    ownsGcpContainer: creating && !submission.existingSecretRef,
+    status: "creating",
+    ownsGcpContainer: submission.container.existingSecretRef === null,
   });
 }
 
@@ -706,9 +728,10 @@ async function persistConnection(
       provider: submission.input.provider,
       providerCredentialId: submission.providerCredentialId,
       providerCredentialScopeKey: providerCredential.scope_key,
+      fireblocksVaultAccountId: connectionVaultAccountId(submission.input),
       requestDelayMs: submission.input.requestDelayMs,
       pendingWalletLabel: submission.input.walletLabel,
-      pendingFireblocksVaultIds: submission.input.fireblocksVaultAccountIds,
+      pendingFireblocksVaultIds: selectedVaultIds(submission.input),
       createdBy: submission.userId,
     });
     return;
@@ -719,12 +742,41 @@ async function persistConnection(
     expectedProviderCredentialId: lockedPlan.currentCredential.id,
     providerCredentialId: submission.providerCredentialId,
     providerCredentialScopeKey: providerCredential.scope_key,
+    fireblocksVaultAccountId: connectionVaultAccountId(submission.input),
     requestDelayMs: submission.input.requestDelayMs,
     pendingWalletLabel: submission.input.walletLabel,
-    pendingFireblocksVaultIds: submission.input.fireblocksVaultAccountIds,
+    pendingFireblocksVaultIds: selectedVaultIds(submission.input),
   });
   if (!updated) {
     throw new SetupConflict(undefined, lockedPlan.connection.id);
+  }
+}
+
+/** The vault a Fireblocks Connection's credential is checked against; Privy names none. */
+function connectionVaultAccountId(input: SubmitByokCredentialInput): string | null {
+  switch (input.provider) {
+    case "privy":
+      return null;
+    case "fireblocks":
+      return input.fields.vaultAccountId;
+    default: {
+      const unhandled: never = input;
+      throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
+    }
+  }
+}
+
+/** The vaults a Fireblocks setup asked to bring in; Privy selects none. */
+function selectedVaultIds(input: SubmitByokCredentialInput): string[] | undefined {
+  switch (input.provider) {
+    case "privy":
+      return undefined;
+    case "fireblocks":
+      return input.fireblocksVaultAccountIds;
+    default: {
+      const unhandled: never = input;
+      throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
+    }
   }
 }
 
@@ -766,7 +818,7 @@ async function recoverTransactionFailure(
     throw new SubmissionOutcomeUnknown(internalError());
   }
 
-  // This transaction precedes every GCP write; local ciphertext needs no external undo.
+  // This transaction precedes every secret write.
   const compensationOutcome = "not_required";
 
   if (error instanceof SetupConflict) {
@@ -863,7 +915,7 @@ async function buildProviderCredentialSubmissionFingerprint(params: {
       provider: params.input.provider,
       requestDelayMs: params.input.requestDelayMs,
       walletLabel: params.input.walletLabel,
-      fireblocksVaultAccountIds: params.input.fireblocksVaultAccountIds,
+      fireblocksVaultAccountIds: selectedVaultIds(params.input),
       fields: params.input.fields,
     })
   );
@@ -1080,7 +1132,8 @@ function logOrphanRisk(params: {
   storageBackend: "gcp_secret_manager";
   providerResourceVersion?: number;
   requestId: string;
-  reason: "secret_write_outcome_unknown" | "secret_cleanup_failed";
+  reason: "secret_write_outcome_unknown" | "secret_write_failed" | "secret_cleanup_failed";
+  cause?: unknown;
 }): void {
   getLogger().error(
     {
@@ -1092,6 +1145,7 @@ function logOrphanRisk(params: {
       }),
       requestId: params.requestId,
       reason: params.reason,
+      ...(params.cause !== undefined && describeError(params.cause)),
     },
     "provider_credential_orphan_risk"
   );

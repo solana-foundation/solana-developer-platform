@@ -2,7 +2,7 @@
  * The Worker's scheduler (ADR 0011): registers every Cron Definition on node-cron.
  *
  * Cloud Run services skip registration by default, so web replicas never run cron; the
- * always-on worker service sets `DISABLE_CRON=false`. Self-hosted runtimes keep the
+ * always-on worker service sets `DISABLE_CRON=false`. Runtimes off Cloud Run keep the
  * historical enabled-by-default behavior.
  */
 
@@ -10,6 +10,7 @@ import { SDP_ENVIRONMENTS, type SdpEnvironment } from "@sdp/types/api-keys";
 import { type ScheduledTask, schedule } from "node-cron";
 import { accountPiiCron } from "@/cron/account-pii";
 import { adminAlertEmailsCron } from "@/cron/admin-alert-emails";
+import { isCronDisabled } from "@/cron/cron-process";
 import { custodyProviderPoliciesCron } from "@/cron/custody-provider-policies";
 import { deletedOrganizationSecretsCron } from "@/cron/deleted-organization-secrets";
 import { dvpTradesCron } from "@/cron/dvp-trades";
@@ -122,28 +123,6 @@ class CronSlotDeadlineExceededError extends Error {
     super(`${cron} run exceeded the ${CRON_SLOT_DEADLINE_MS / 60_000}-minute cron slot deadline`);
     this.name = "CronSlotDeadlineExceededError";
   }
-}
-
-const TRUTHY_DISABLE_CRON: ReadonlySet<string> = new Set(["true", "1"]);
-const FALSY_DISABLE_CRON: ReadonlySet<string> = new Set(["false", "0"]);
-
-// Strict whitelist so a typo (`DISABLE_CRON=treu`) fails loudly instead of
-// silently enabling cron and double-firing across replicas.
-function isCronDisabled(env: Pick<Env, "DISABLE_CRON" | "K_SERVICE">): boolean {
-  const raw = env.DISABLE_CRON;
-  if (raw === undefined) {
-    return Boolean(env.K_SERVICE);
-  }
-  const normalised = raw.trim().toLowerCase();
-  if (TRUTHY_DISABLE_CRON.has(normalised)) {
-    return true;
-  }
-  if (FALSY_DISABLE_CRON.has(normalised)) {
-    return false;
-  }
-  throw new Error(
-    `Invalid DISABLE_CRON: ${JSON.stringify(raw)} (expected 'true', 'false', '1', or '0')`
-  );
 }
 
 /**

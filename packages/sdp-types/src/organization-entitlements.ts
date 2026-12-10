@@ -27,7 +27,6 @@ export const organizationEntitlementsSchema = z.object({
   providerOverrides: z
     .object({
       custody: providerFlagsSchema.optional(),
-      compliance: providerFlagsSchema.optional(),
       ramps: providerFlagsSchema.optional(),
     })
     .optional(),

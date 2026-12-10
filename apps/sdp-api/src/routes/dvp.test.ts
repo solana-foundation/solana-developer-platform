@@ -1,4 +1,3 @@
-import { hashString } from "@sdp/payments/hash";
 import * as solanaRpc from "@sdp/rpc/solana";
 import {
   blockhash,
@@ -22,6 +21,7 @@ import * as dvpObservation from "@/services/dvp/observe-now";
 import type { SponsorshipFeePayment } from "@/services/sponsorship.service";
 import * as sponsorshipService from "@/services/sponsorship.service";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
+import { testApiKey } from "@/test/helpers/api-keys";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
@@ -42,7 +42,7 @@ vi.mock("@sdp/types/release-channels", async (importOriginal) => {
 const TEST_ORG = { id: "org_dvp_test", name: "DvP Test Org", slug: "dvp-test-org" };
 const TEST_PROJECT = { id: "prj_dvp_test", slug: "dvp-test-project" };
 const TEST_USER = { id: "usr_dvp_test", email: "dvp-test@example.com" };
-const TEST_API_KEY = { id: "key_dvp_test", raw: "sk_test_dvp_routes", prefix: "sk_test_dvp" };
+const TEST_API_KEY = testApiKey("key_dvp_test");
 
 const TEST_SEEDED_API_KEY: SeededApiKey = {
   id: TEST_API_KEY.id,
@@ -50,7 +50,6 @@ const TEST_SEEDED_API_KEY: SeededApiKey = {
   projectId: TEST_PROJECT.id,
   grants: ALL_API_KEY_GRANTS,
   environment: "sandbox",
-  rateLimitTier: "standard",
   allowedIps: null,
   status: "active",
   expiresAt: null,
@@ -70,11 +69,7 @@ const PARTY_CUSTODY_OWNER = {
   projectId: PARTY_PROJECT.id,
   provider: "local",
 } as const;
-const PARTY_API_KEY = {
-  id: "key_dvp_party",
-  raw: "sk_test_dvp_party_routes",
-  prefix: "sk_test_dvp_party",
-};
+const PARTY_API_KEY = testApiKey("key_dvp_party");
 
 const PARTY_CACHED_API_KEY: SeededApiKey = {
   id: PARTY_API_KEY.id,
@@ -82,7 +77,6 @@ const PARTY_CACHED_API_KEY: SeededApiKey = {
   projectId: PARTY_PROJECT.id,
   grants: ALL_API_KEY_GRANTS,
   environment: "sandbox",
-  rateLimitTier: "standard",
   allowedIps: null,
   status: "active",
   expiresAt: null,
@@ -93,8 +87,6 @@ const FUNDING_TRANSFER_SIGNATURE =
   "4hXTCkRzt9WyecNzV1XPgCDfGAZzQKNxLXgynz5QDuWJ5NFkqjAvuA3P73N5MtZ7e8KQLD6tPBm53RsNkUqJZiy";
 
 async function seedAuth(): Promise<void> {
-  const keyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
-  await seedApiKeyRow(env, keyHash, TEST_SEEDED_API_KEY);
   await getDb(env).batch([
     getDb(env)
       .prepare("INSERT INTO organizations (id, name, slug, tier, status) VALUES (?, ?, ?, ?, ?)")
@@ -109,25 +101,7 @@ async function seedAuth(): Promise<void> {
     members: [],
     ids: { sandbox: TEST_PROJECT.id, production: `${TEST_PROJECT.id}_production` },
   });
-  await getDb(env).batch([
-    getDb(env)
-      .prepare(
-        `INSERT INTO api_keys
-          (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .bind(
-        TEST_API_KEY.id,
-        TEST_ORG.id,
-        TEST_PROJECT.id,
-        TEST_USER.id,
-        "DvP Test Key",
-        TEST_API_KEY.prefix,
-        keyHash,
-        ALL_API_KEY_GRANTS,
-        "active"
-      ),
-  ]);
+  await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
 }
 
 function authHeaders() {
@@ -143,7 +117,6 @@ function authHeaders() {
  * whole contract of the 0089 read and the custody-lookup authorization.
  */
 async function seedPartyOrg(): Promise<void> {
-  const keyHash = await hashString(PARTY_API_KEY.raw, env.API_KEY_PEPPER);
   await getDb(env).batch([
     getDb(env)
       .prepare("INSERT INTO organizations (id, name, slug, tier, status) VALUES (?, ?, ?, ?, ?)")
@@ -155,32 +128,13 @@ async function seedPartyOrg(): Promise<void> {
     members: [],
     ids: { sandbox: PARTY_PROJECT.id, production: `${PARTY_PROJECT.id}_production` },
   });
-  await getDb(env).batch([
-    getDb(env)
-      .prepare(
-        `INSERT INTO api_keys
-          (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .bind(
-        PARTY_API_KEY.id,
-        PARTY_ORG.id,
-        PARTY_PROJECT.id,
-        TEST_USER.id,
-        "DvP Party Key",
-        PARTY_API_KEY.prefix,
-        keyHash,
-        ALL_API_KEY_GRANTS,
-        "active"
-      ),
-  ]);
   await seedManagedCustodyWallet(getDb(env), {
     ...PARTY_CUSTODY_OWNER,
     id: "cwlt_dvp_party",
     walletId: "dvp_party_wallet",
     publicKey: PARTY_A_ADDRESS,
   });
-  await seedApiKeyRow(env, keyHash, PARTY_CACHED_API_KEY);
+  await seedApiKeyRow(env, PARTY_API_KEY, PARTY_CACHED_API_KEY);
 }
 
 /** Seeds an admitted Connection holding the party address, independent of the Config. */
@@ -193,10 +147,19 @@ async function seedPartyConnectionWallet(id: string, createdAt: string) {
     db
       .prepare(`INSERT INTO provider_credentials
       (id, organization_id, project_id, provider, label, scope, source,
-       storage_backend, encrypted_secret_payload, status, credential_version, created_by)
+       storage_backend, secret_ref, secret_version_ref, credential_fingerprint, status,
+       credential_version, created_by)
       VALUES (?, ?, ?, 'privy', 'Own Privy', 'project', 'stored',
-              'encrypted_db', 'test-ciphertext', 'active', 1, ?)`)
-      .bind(credentialId, PARTY_ORG.id, PARTY_PROJECT.id, TEST_USER.id),
+              'gcp_secret_manager', ?, ?, ?, 'active', 1, ?)`)
+      .bind(
+        credentialId,
+        PARTY_ORG.id,
+        PARTY_PROJECT.id,
+        `projects/sdp-test/secrets/${credentialId}`,
+        `projects/sdp-test/secrets/${credentialId}/versions/1`,
+        `sha256:${id}`,
+        TEST_USER.id
+      ),
     db
       .prepare(`INSERT INTO custody_connections
       (id, organization_id, project_id, provider, scope, provider_credential_id,
@@ -611,34 +574,6 @@ describe("DvP routes", () => {
     expect(settlement.results).toHaveLength(0);
   });
 
-  // A rotated key stays `active` in the row; the deadline alone retires it.
-  it("refuses a key past its rotation deadline", async () => {
-    await getDb(env)
-      .prepare("UPDATE api_keys SET rotation_deadline = '2020-01-01T00:00:00.000Z' WHERE id = ?")
-      .bind(TEST_API_KEY.id)
-      .run();
-
-    const res = await app.request(
-      "/v1/dvp/trades",
-      {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify(
-          createBody({
-            partyA: { address: "5vJRzKtcp4b3Ptw9c8s3s2LrCC1cvJUY4Y3xvJXfj3Zn" },
-            partyB: { address: "7WLcnnT1nnPuHiWaVnAY3Uz8Y2SgFy2VMg2t7GAoxnpg" },
-          })
-        ),
-      },
-      env
-    );
-    // Authentication reads the key's row fresh, so it refuses before the route's own check.
-    expect(res.status).toBe(401);
-
-    const trades = await getDb(env).prepare("SELECT 1 FROM dvp_trades").all();
-    expect(trades.results).toHaveLength(0);
-  });
-
   it("rejects a ref string longer than the program's 64-byte field", async () => {
     const res = await app.request(
       "/v1/dvp/trades",
@@ -841,8 +776,7 @@ describe("DvP routes", () => {
     });
 
     it("refuses a side whose wallet the key does not list, writing no claim", async () => {
-      const keyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
-      await seedApiKeyRow(env, keyHash, {
+      await seedApiKeyRow(env, TEST_API_KEY, {
         ...TEST_SEEDED_API_KEY,
         walletScope: "selected",
         walletIds: [],
@@ -881,7 +815,7 @@ describe("DvP routes", () => {
     }
 
     async function scopeKeyToNoWallets(): Promise<void> {
-      await seedApiKeyRow(env, await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER), {
+      await seedApiKeyRow(env, TEST_API_KEY, {
         ...TEST_SEEDED_API_KEY,
         walletScope: "selected",
         walletIds: [],
@@ -962,7 +896,7 @@ describe("DvP routes", () => {
         )
         .bind(TEST_PROJECT.id, TEST_ORG.id, THIRD_WALLET.id)
         .run();
-      await seedApiKeyRow(env, await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER), {
+      await seedApiKeyRow(env, TEST_API_KEY, {
         ...TEST_SEEDED_API_KEY,
         walletScope: "selected",
         walletIds: [THIRD_WALLET.id],
@@ -1149,8 +1083,7 @@ describe("DvP routes", () => {
     });
 
     it("keeps a read-only caller's party visible without offering a funding wallet", async () => {
-      const keyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
-      await seedApiKeyRow(env, keyHash, {
+      await seedApiKeyRow(env, TEST_API_KEY, {
         ...TEST_SEEDED_API_KEY,
         grants: ["dvp.read", "wallets.read"],
       });

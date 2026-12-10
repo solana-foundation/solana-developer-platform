@@ -95,9 +95,7 @@ export const apiKeyUpdateSchema = z.strictObject({
   ...retiredApiKeyFields,
 });
 
-export const apiKeyRotateSchema = z.object({
-  gracePeriodHours: z.number().min(0).max(168).optional(), // Max 7 days
-});
+export const apiKeyRotateSchema = z.strictObject({});
 
 export const apiKeyRevokeSchema = z.strictObject({
   confirmation: z.string().trim().min(1).optional(),

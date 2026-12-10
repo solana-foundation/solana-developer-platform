@@ -1,4 +1,6 @@
+import type { Sender } from "@sdp/custody/provider";
 import { normalizePrivyWalletId } from "@sdp/custody/provider-wallet-ids";
+import { getFireblocksVault } from "@sdp/custody/providers/fireblocks/vaults";
 import { checkPrivyCredential } from "@sdp/custody/providers/privy/credential";
 import {
   findPrivyWalletByExternalId,
@@ -23,24 +25,16 @@ import {
 import { getLogger } from "@/runtime/logger";
 import { logEvent } from "@/runtime/money-path-events";
 import { type AuditIntent, AuditService } from "@/services/audit.service";
-import * as credentialSecretStore from "@/services/credential-secret-store";
 import {
-  type CredentialSecretPayload,
-  type CredentialSecretStore,
-  CredentialSecretStoreError,
-  type StoredCredentialSecret,
-} from "@/services/credential-secret-store";
-import {
-  type ByokCredentialAuthentication,
+  type ByokAccountFields,
+  byokCredentialRef,
   checkByokCredential,
-  parseByokCredential,
 } from "@/services/custody/byok-credential";
 import {
-  getPrivyProviderAccountFingerprint,
-  type PrivyCredentialAuthentication,
-} from "@/services/custody/privy-credential";
-import { getFireblocksVault } from "@/services/custody/provisioning";
-import { createWalletWithCredential } from "@/services/custody/signing/admitted-signer";
+  createWalletWithCredential,
+  providerCheckSender,
+} from "@/services/custody/signing/admitted-signer";
+import type { CustodyCredential } from "@/services/custody/signing/safe-proxy-sender";
 import {
   admitByokCustodySetup,
   type CustodySetupAdmission,
@@ -350,11 +344,7 @@ export async function completeProviderCredentialInstallation(
   let failureCode = "credential_storage_failed";
 
   try {
-    const secretStore = createPersistedSecretStore(
-      context.c.env,
-      loaded.target.credential_storage_backend
-    );
-    const credential = await readByokCredential(secretStore, context.organizationId, loaded.target);
+    const credential = installationCredential(loaded.target);
     failureCode = "completion_failed";
     const leaseToken = await acquireCompletionLease(context, loaded.target);
     if (!leaseToken) {
@@ -685,64 +675,69 @@ function installationConflict(reason?: InstallationConflictReason): AppError {
   return conflict(INSTALLATION_UNAVAILABLE_MESSAGE, reason ? { reason } : undefined);
 }
 
-function createPersistedSecretStore(
-  env: Env,
-  backend: InstallationConnectionState["credential_storage_backend"]
-): CredentialSecretStore {
-  try {
-    return credentialSecretStore.createCredentialSecretStore(env, backend);
-  } catch {
-    throw internalError();
-  }
+/**
+ * The credential reference an installation's requests go out under, and the provider account its
+ * fingerprint and checks bind to: the vault a Fireblocks Connection holds, or the Privy account
+ * fingerprint the credential row recorded at submission.
+ */
+interface InstallationCredential {
+  credential: CustodyCredential;
+  account: ByokAccountFields;
 }
 
-async function readByokCredential(
-  store: CredentialSecretStore,
-  organizationId: string,
-  row: InstallationConnectionState
-): Promise<ByokCredentialAuthentication> {
-  let payload: CredentialSecretPayload;
-  try {
-    payload = await store.read({ orgId: organizationId, stored: toStoredCredentialSecret(row) });
-  } catch (error) {
-    if (error instanceof CredentialSecretStoreError && error.code === "UPSTREAM_ERROR") {
-      throw providerUnavailable("Credential storage is temporarily unavailable");
-    }
-    throw internalError();
-  }
-
-  return parseByokCredential(row.provider, payload);
-}
-
-function toStoredCredentialSecret(row: InstallationConnectionState): StoredCredentialSecret {
-  return {
+function installationCredential(row: InstallationConnectionState): InstallationCredential {
+  const credential = byokCredentialRef({
     storageBackend: row.credential_storage_backend,
-    secretRef: row.credential_secret_ref ?? undefined,
-    secretVersionRef: row.credential_secret_version_ref ?? undefined,
-    encryptedSecretPayload: row.credential_encrypted_secret_payload ?? undefined,
-  };
+    secretVersionRef: row.credential_secret_version_ref,
+  });
+  switch (row.provider) {
+    case "fireblocks":
+      if (row.fireblocks_vault_account_id === null) throw internalError();
+      return {
+        credential,
+        account: { provider: "fireblocks", vaultAccountId: row.fireblocks_vault_account_id },
+      };
+    case "privy":
+      if (row.credential_fingerprint === null) throw internalError();
+      return {
+        credential,
+        account: {
+          provider: "privy",
+          credentialFingerprint: row.credential_fingerprint,
+        },
+      };
+    default: {
+      const unhandled: never = row.provider;
+      throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
+    }
+  }
 }
 
 async function verifySelectedFireblocksVaults(
   context: InstallationContext,
   target: InstallationConnectionState,
-  credential: Extract<ByokCredentialAuthentication, { provider: "fireblocks" }>,
+  credential: CustodyCredential,
+  account: Extract<ByokAccountFields, { provider: "fireblocks" }>,
   primaryWallet: ProvisionPrivyResult
 ): Promise<ProviderOutcome> {
   const selectedIds = getPendingFireblocksVaultIds(target.setup_metadata);
   const imported: Array<ProvisionPrivyResult & { label?: string }> = [];
   if (selectedIds) {
-    if (!selectedIds.includes(credential.vaultAccountId))
+    if (!selectedIds.includes(account.vaultAccountId))
       return { kind: "failed", code: "invalid_credentials" };
-    // Only selected vaults are read; each address is verified once by solana-keychain.
+    const sender = await providerCheckSender(context.c.env, { provider: "fireblocks", credential });
+    // Only selected vaults are read; each address is verified once.
     for (const id of selectedIds) {
       try {
-        const vault = await getFireblocksVault(credential, id);
+        const vault = await getFireblocksVault(sender, id);
         if (!vault.hasSolanaWallet) return { kind: "failed", code: "invalid_credentials" };
         const verified =
-          id === credential.vaultAccountId
+          id === account.vaultAccountId
             ? { status: "success" as const, wallet: primaryWallet }
-            : await checkByokCredential({ ...credential, vaultAccountId: id });
+            : await checkByokCredential(context.c.env, credential, {
+                ...account,
+                vaultAccountId: id,
+              });
         if (verified.status !== "success" || !verified.wallet)
           return verified.status === "failed"
             ? { kind: "failed", code: "invalid_credentials" }
@@ -777,10 +772,11 @@ async function verifySelectedFireblocksVaults(
 async function completeFireblocksInstallation(
   context: InstallationContext,
   target: InstallationConnectionState,
-  credential: Extract<ByokCredentialAuthentication, { provider: "fireblocks" }>,
+  credential: CustodyCredential,
+  account: Extract<ByokAccountFields, { provider: "fireblocks" }>,
   leaseToken: string
 ): Promise<ProviderOutcome> {
-  const checked = await checkByokCredential(credential);
+  const checked = await checkByokCredential(context.c.env, credential, account);
   if (checked.status !== "success")
     return checked.status === "failed"
       ? { kind: "failed", code: "invalid_credentials" }
@@ -790,6 +786,7 @@ async function completeFireblocksInstallation(
     context,
     target,
     credential,
+    account,
     checked.wallet
   );
   if (imported.kind !== "success") return imported;
@@ -824,22 +821,23 @@ async function completeFireblocksInstallation(
 async function executeCompletionMode(
   context: InstallationContext,
   target: InstallationConnectionState,
-  credential: ByokCredentialAuthentication,
+  { credential, account }: InstallationCredential,
   leaseToken: string,
   mode: "full" | "reconcile_only"
 ): Promise<ProviderOutcome> {
-  if (credential.provider === "fireblocks")
-    return completeFireblocksInstallation(context, target, credential, leaseToken);
+  if (account.provider === "fireblocks")
+    return completeFireblocksInstallation(context, target, credential, account, leaseToken);
   const externalId = `sdp_${target.id}`;
-  const fingerprint = await getPrivyProviderAccountFingerprint(credential.appId);
+  const fingerprint = account.credentialFingerprint;
   if (target.provider_account_fingerprint && target.provider_account_fingerprint !== fingerprint) {
     return { kind: "failed", code: "wallet_conflict" };
   }
+  const sender = await providerCheckSender(context.c.env, { provider: "privy", credential });
   if (mode === "reconcile_only") {
-    return lookupProviderWallet(externalId, credential);
+    return lookupProviderWallet(externalId, sender);
   }
 
-  const validation = await checkPrivyCredential(credential);
+  const validation = await checkPrivyCredential(sender);
   if (validation !== "success") {
     return validation === "failed"
       ? { kind: "failed", code: "invalid_credentials" }
@@ -871,11 +869,8 @@ async function executeCompletionMode(
 
   try {
     const wallet = await createWalletWithCredential(
-      {
-        provider: "privy",
-        appId: credential.appId,
-        appSecret: credential.appSecret,
-      },
+      context.c.env,
+      { provider: "privy", credential },
       {
         organizationId: context.organizationId,
         projectId: context.projectId,
@@ -892,12 +887,9 @@ async function executeCompletionMode(
   }
 }
 
-async function lookupProviderWallet(
-  externalId: string,
-  credential: PrivyCredentialAuthentication
-): Promise<ProviderOutcome> {
+async function lookupProviderWallet(externalId: string, sender: Sender): Promise<ProviderOutcome> {
   try {
-    const wallet = await findPrivyWalletByExternalId(credential, externalId);
+    const wallet = await findPrivyWalletByExternalId(sender, externalId);
     return wallet
       ? {
           kind: "success",

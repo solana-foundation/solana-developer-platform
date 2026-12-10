@@ -1,11 +1,10 @@
-import { hashString } from "@sdp/payments/hash";
 import type { OrganizationStatus } from "@sdp/types/organizations";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
-import { formatSfApiKey, generateSfApiKey } from "@/lib/api-key-format";
+import { formatSfApiKey } from "@/lib/api-key-format";
 import { TERMINAL_REFUSAL_TTL_MS } from "@/lib/api-key-refusal-cache";
 import { isRotationDeadlineReached } from "@/lib/api-key-rotation";
 import { AppError } from "@/lib/errors";
@@ -13,7 +12,6 @@ import { authMiddleware } from "@/middleware/auth";
 import { kvStoreMiddleware } from "@/middleware/kv-store";
 import { requireAction } from "@/middleware/require-action";
 import {
-  ALL_API_KEY_GRANTS,
   TEST_API_KEY,
   TEST_EXPIRED_KEY,
   TEST_REVOKED_KEY,
@@ -21,12 +19,15 @@ import {
 } from "@/test/fixtures/api-keys";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { TEST_PROJECT } from "@/test/fixtures/tokens";
+import { testApiKey } from "@/test/helpers/api-keys";
 import { ensureTestClerkIssuer } from "@/test/helpers/clerk";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { archiveProject, seedDefaultProjects } from "@/test/helpers/projects";
 import { seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
+
+const INTEGRATIONS_ROUTE = "/v1/integrations";
 
 const errorBodySchema = z.object({
   error: z.object({ code: z.string(), message: z.string() }),
@@ -36,7 +37,6 @@ import type { Env } from "@/types/env";
 
 describe("Auth Middleware", () => {
   const issuerReady = ensureTestClerkIssuer(env);
-  let validKeyHash: string;
 
   beforeEach(async () => {
     await issuerReady;
@@ -48,8 +48,6 @@ describe("Auth Middleware", () => {
       )
       .bind(TEST_ORG.id, TEST_ORG.name, TEST_ORG.slug, TEST_ORG.tier, TEST_ORG.status)
       .run();
-
-    validKeyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
   });
 
   afterEach(async () => {
@@ -59,10 +57,10 @@ describe("Auth Middleware", () => {
 
   describe("key extraction", () => {
     it("accepts Bearer token format", async () => {
-      await seedApiKeyRow(env, validKeyHash, TEST_SEEDED_API_KEY);
+      await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
 
       const res = await app.request(
-        `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
+        INTEGRATIONS_ROUTE,
         {
           headers: {
             Authorization: `Bearer ${TEST_API_KEY.raw}`,
@@ -75,10 +73,10 @@ describe("Auth Middleware", () => {
     });
 
     it("accepts raw key format", async () => {
-      await seedApiKeyRow(env, validKeyHash, TEST_SEEDED_API_KEY);
+      await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
 
       const res = await app.request(
-        `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
+        INTEGRATIONS_ROUTE,
         {
           headers: {
             Authorization: TEST_API_KEY.raw,
@@ -91,11 +89,7 @@ describe("Auth Middleware", () => {
     });
 
     it("rejects requests without Authorization header", async () => {
-      const res = await app.request(
-        `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
-        {},
-        env
-      );
+      const res = await app.request(INTEGRATIONS_ROUTE, {}, env);
 
       expect(res.status).toBe(401);
       const body = errorBodySchema.parse(await res.json());
@@ -104,7 +98,7 @@ describe("Auth Middleware", () => {
 
     it("rejects invalid Authorization header format", async () => {
       const res = await app.request(
-        `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
+        INTEGRATIONS_ROUTE,
         {
           headers: {
             Authorization: "Basic invalid",
@@ -118,27 +112,28 @@ describe("Auth Middleware", () => {
   });
 
   describe("key validation", () => {
-    it("rejects invalid key format (not sf_, sk_test or sk_live)", async () => {
+    it("refuses a key that is not an sf_ key before reading any key", async () => {
+      const prepare = vi.spyOn(getDb(env), "prepare");
+
       const res = await app.request(
-        `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
-        {
-          headers: {
-            Authorization: "Bearer invalid_key_format",
-          },
-        },
+        INTEGRATIONS_ROUTE,
+        { headers: { Authorization: "Bearer sk_test_abcdefghijklmnopqrstuvwxyz123456" } },
         env
       );
 
       expect(res.status).toBe(401);
-      const body = errorBodySchema.parse(await res.json());
-      expect(body.error.code).toBe("INVALID_API_KEY");
+      expect(errorBodySchema.parse(await res.json()).error).toEqual({
+        code: "INVALID_API_KEY",
+        message: "Invalid API key format",
+      });
+      expect(prepare.mock.calls.filter(([sql]) => sql.includes("FROM api_keys"))).toEqual([]);
     });
 
     it("rejects unknown API keys", async () => {
-      const unknownKey = "sk_test_unknown_fixture";
+      const unknownKey = testApiKey("key_never_issued").raw;
 
       const res = await app.request(
-        `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
+        INTEGRATIONS_ROUTE,
         {
           headers: {
             Authorization: `Bearer ${unknownKey}`,
@@ -153,10 +148,10 @@ describe("Auth Middleware", () => {
     });
 
     it("accepts a valid API key", async () => {
-      await seedApiKeyRow(env, validKeyHash, TEST_SEEDED_API_KEY);
+      await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
 
       const res = await app.request(
-        `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
+        INTEGRATIONS_ROUTE,
         {
           headers: {
             Authorization: `Bearer ${TEST_API_KEY.raw}`,
@@ -169,13 +164,13 @@ describe("Auth Middleware", () => {
     });
 
     it("rejects an API key used outside its IPv4 allowlist", async () => {
-      await seedApiKeyRow(env, validKeyHash, {
+      await seedApiKeyRow(env, TEST_API_KEY, {
         ...TEST_SEEDED_API_KEY,
         allowedIps: ["203.0.113.0/24"],
       });
 
       const res = await app.request(
-        `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
+        INTEGRATIONS_ROUTE,
         {
           headers: {
             Authorization: `Bearer ${TEST_API_KEY.raw}`,
@@ -196,10 +191,10 @@ describe("Auth Middleware", () => {
         .prepare("UPDATE organizations SET settings = ? WHERE id = ?")
         .bind(JSON.stringify({ allowedIpAddresses: ["203.0.113.0/24"] }), TEST_ORG.id)
         .run();
-      await seedApiKeyRow(env, validKeyHash, TEST_SEEDED_API_KEY);
+      await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
 
       const res = await app.request(
-        `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
+        INTEGRATIONS_ROUTE,
         {
           headers: {
             Authorization: `Bearer ${TEST_API_KEY.raw}`,
@@ -220,13 +215,13 @@ describe("Auth Middleware", () => {
     });
 
     it("accepts an API key used from an allowed IPv4 address", async () => {
-      await seedApiKeyRow(env, validKeyHash, {
+      await seedApiKeyRow(env, TEST_API_KEY, {
         ...TEST_SEEDED_API_KEY,
         allowedIps: ["203.0.113.0/24"],
       });
 
       const res = await app.request(
-        `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
+        INTEGRATIONS_ROUTE,
         {
           headers: {
             Authorization: `Bearer ${TEST_API_KEY.raw}`,
@@ -240,13 +235,13 @@ describe("Auth Middleware", () => {
     });
 
     it("uses the load-balancer-verified client instead of an untrusted forwarded prefix", async () => {
-      await seedApiKeyRow(env, validKeyHash, {
+      await seedApiKeyRow(env, TEST_API_KEY, {
         ...TEST_SEEDED_API_KEY,
         allowedIps: ["198.51.100.99/32"],
       });
 
       const res = await app.request(
-        `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
+        INTEGRATIONS_ROUTE,
         {
           headers: {
             Authorization: `Bearer ${TEST_API_KEY.raw}`,
@@ -260,13 +255,13 @@ describe("Auth Middleware", () => {
     });
 
     it("rejects a restricted API key when no trusted client IP is available", async () => {
-      await seedApiKeyRow(env, validKeyHash, {
+      await seedApiKeyRow(env, TEST_API_KEY, {
         ...TEST_SEEDED_API_KEY,
         allowedIps: ["203.0.113.0/24"],
       });
 
       const res = await app.request(
-        `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
+        INTEGRATIONS_ROUTE,
         {
           headers: {
             Authorization: `Bearer ${TEST_API_KEY.raw}`,
@@ -279,13 +274,13 @@ describe("Auth Middleware", () => {
     });
 
     it("rejects malformed allowlist data stored on the key", async () => {
-      await seedApiKeyRow(env, validKeyHash, {
+      await seedApiKeyRow(env, TEST_API_KEY, {
         ...TEST_SEEDED_API_KEY,
         allowedIps: ["not-an-ip-range"],
       });
 
       const res = await app.request(
-        `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
+        INTEGRATIONS_ROUTE,
         {
           headers: {
             Authorization: `Bearer ${TEST_API_KEY.raw}`,
@@ -297,92 +292,23 @@ describe("Auth Middleware", () => {
 
       expect(res.status).toBe(403);
     });
-
-    it("enforces the allowlist after loading an API key from Postgres", async () => {
-      await getDb(env)
-        .prepare("INSERT INTO users (id, email, status) VALUES (?, ?, ?), (?, ?, ?)")
-        .bind(
-          TEST_USER.id,
-          TEST_USER.email,
-          TEST_USER.status,
-          "usr_test_api_key_creator",
-          "api-key-creator@example.com",
-          "active"
-        )
-        .run();
-      await seedDefaultProjects(getDb(env), {
-        organizationId: TEST_ORG.id,
-        createdBy: TEST_USER.id,
-        members: [],
-        ids: { sandbox: TEST_PROJECT.id, production: `${TEST_PROJECT.id}_production` },
-      });
-      await getDb(env)
-        .prepare(
-          `INSERT INTO api_keys (
-             id, organization_id, project_id, created_by, name, key_prefix, key_hash,
-             grants, allowed_ips, status
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-        .bind(
-          TEST_API_KEY.id,
-          TEST_ORG.id,
-          TEST_PROJECT.id,
-          "usr_test_api_key_creator",
-          "Restricted key",
-          TEST_API_KEY.prefix,
-          validKeyHash,
-          ALL_API_KEY_GRANTS,
-          JSON.stringify(["203.0.113.0/24"]),
-          "active"
-        )
-        .run();
-
-      const res = await app.request(
-        `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
-        {
-          headers: {
-            Authorization: `Bearer ${TEST_API_KEY.raw}`,
-            "x-forwarded-for": "198.51.100.42",
-          },
-        },
-        env
-      );
-
-      expect(res.status).toBe(403);
-    });
   });
 
-  describe("sf_ keys (HOO-2256)", () => {
-    const sfKey = generateSfApiKey();
-
-    async function seedSfKey(publicId = sfKey.keyId) {
-      await seedApiKeyRow(env, await hashString(sfKey.secret, env.API_KEY_PEPPER), {
-        ...TEST_SEEDED_API_KEY,
-        publicId,
-      });
-    }
+  describe("key ID and checksum", () => {
+    const otherKeyId = "0".repeat(16);
 
     function requestWith(key: string) {
-      return app.request(
-        `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
-        { headers: { Authorization: `Bearer ${key}` } },
-        env
-      );
+      return app.request(INTEGRATIONS_ROUTE, { headers: { Authorization: `Bearer ${key}` } }, env);
     }
 
-    it("accepts an sf_ key, hashing only its secret", async () => {
-      await seedSfKey();
-
-      const res = await requestWith(sfKey.key);
-
-      expect(res.status).toBe(200);
+    beforeEach(async () => {
+      await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
     });
 
-    it("rejects an sf_ key whose checksum does not match, before any read", async () => {
-      await seedSfKey();
-      const last = sfKey.key.at(-1) === "0" ? "1" : "0";
+    it("rejects a key whose checksum does not match, before any read", async () => {
+      const last = TEST_API_KEY.raw.at(-1) === "0" ? "1" : "0";
 
-      const res = await requestWith(`${sfKey.key.slice(0, -1)}${last}`);
+      const res = await requestWith(`${TEST_API_KEY.raw.slice(0, -1)}${last}`);
 
       expect(res.status).toBe(401);
       // The format refusal, not the unknown-key one the row read gives.
@@ -392,59 +318,36 @@ describe("Auth Middleware", () => {
       });
     });
 
-    it("rejects an sf_ secret presented under another key's ID", async () => {
-      await seedSfKey();
-      const otherId = sfKey.keyId === "0".repeat(16) ? "1".repeat(16) : "0".repeat(16);
-
-      const res = await requestWith(formatSfApiKey({ keyId: otherId, secret: sfKey.secret }));
+    it("refuses a key's secret presented under another key ID", async () => {
+      const res = await requestWith(
+        formatSfApiKey({ keyId: otherKeyId, secret: TEST_API_KEY.secret })
+      );
 
       expect(res.status).toBe(401);
       expect(errorBodySchema.parse(await res.json()).error.code).toBe("INVALID_API_KEY");
     });
 
     it("still accepts the real key right after its secret was refused under another key ID", async () => {
-      await seedSfKey();
-      const otherId = sfKey.keyId === "0".repeat(16) ? "1".repeat(16) : "0".repeat(16);
-
-      const wrong = await requestWith(formatSfApiKey({ keyId: otherId, secret: sfKey.secret }));
-      const right = await requestWith(sfKey.key);
+      const wrong = await requestWith(
+        formatSfApiKey({ keyId: otherKeyId, secret: TEST_API_KEY.secret })
+      );
+      const right = await requestWith(TEST_API_KEY.raw);
 
       expect(wrong.status).toBe(401);
       expect(right.status).toBe(200);
     });
-
-    it("rejects an sf_ secret seeded without a key ID", async () => {
-      await seedApiKeyRow(
-        env,
-        await hashString(sfKey.secret, env.API_KEY_PEPPER),
-        TEST_SEEDED_API_KEY
-      );
-
-      const res = await requestWith(sfKey.key);
-
-      expect(res.status).toBe(401);
-    });
   });
 
   describe("key status validation", () => {
-    it("treats the exact rotation deadline as expired for a zero-hour grace period", () => {
-      const deadline = "2026-07-23T12:00:00.000Z";
-      const deadlineMs = Date.parse(deadline);
-
-      expect(isRotationDeadlineReached(deadline, deadlineMs - 1)).toBe(false);
-      expect(isRotationDeadlineReached(deadline, deadlineMs)).toBe(true);
-    });
-
     it("fails closed when a persisted rotation deadline is malformed", () => {
       expect(isRotationDeadlineReached("not-a-timestamp", Date.now())).toBe(true);
     });
 
     it("rejects revoked API keys", async () => {
-      const revokedKeyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
-      await seedApiKeyRow(env, revokedKeyHash, TEST_REVOKED_KEY);
+      await seedApiKeyRow(env, TEST_API_KEY, TEST_REVOKED_KEY);
 
       const res = await app.request(
-        `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
+        INTEGRATIONS_ROUTE,
         {
           headers: {
             Authorization: `Bearer ${TEST_API_KEY.raw}`,
@@ -459,11 +362,10 @@ describe("Auth Middleware", () => {
     });
 
     it("rejects expired API keys", async () => {
-      const expiredKeyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
-      await seedApiKeyRow(env, expiredKeyHash, TEST_EXPIRED_KEY);
+      await seedApiKeyRow(env, TEST_API_KEY, TEST_EXPIRED_KEY);
 
       const res = await app.request(
-        `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
+        INTEGRATIONS_ROUTE,
         {
           headers: {
             Authorization: `Bearer ${TEST_API_KEY.raw}`,
@@ -479,13 +381,13 @@ describe("Auth Middleware", () => {
 
     // A malformed expiry fails closed instead of reading as "not expired".
     it("rejects a key whose expiry does not parse", async () => {
-      await seedApiKeyRow(env, validKeyHash, {
+      await seedApiKeyRow(env, TEST_API_KEY, {
         ...TEST_SEEDED_API_KEY,
         expiresAt: "not-a-timestamp",
       });
 
       const res = await app.request(
-        `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
+        INTEGRATIONS_ROUTE,
         {
           headers: {
             Authorization: `Bearer ${TEST_API_KEY.raw}`,
@@ -499,14 +401,14 @@ describe("Auth Middleware", () => {
       expect(body.error.code).toBe("EXPIRED_API_KEY");
     });
 
-    it("rejects rotated API keys after their grace period ends", async () => {
-      await seedApiKeyRow(env, validKeyHash, {
+    it("rejects a key past its rotation deadline", async () => {
+      await seedApiKeyRow(env, TEST_API_KEY, {
         ...TEST_SEEDED_API_KEY,
         rotationDeadline: "2020-01-01T00:00:00.000Z",
       });
 
       const res = await app.request(
-        `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
+        INTEGRATIONS_ROUTE,
         {
           headers: {
             Authorization: `Bearer ${TEST_API_KEY.raw}`,
@@ -518,25 +420,6 @@ describe("Auth Middleware", () => {
       expect(res.status).toBe(401);
       const body = errorBodySchema.parse(await res.json());
       expect(body.error.code).toBe("EXPIRED_API_KEY");
-    });
-
-    it("accepts rotated API keys while their grace period is active", async () => {
-      await seedApiKeyRow(env, validKeyHash, {
-        ...TEST_SEEDED_API_KEY,
-        rotationDeadline: "2999-01-01T00:00:00.000Z",
-      });
-
-      const res = await app.request(
-        `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
-        {
-          headers: {
-            Authorization: `Bearer ${TEST_API_KEY.raw}`,
-          },
-        },
-        env
-      );
-
-      expect(res.status).toBe(200);
     });
   });
 
@@ -573,10 +456,10 @@ describe("Auth Middleware", () => {
     });
 
     it("refuses a key narrowed from all wallets to selected ones on its next request", async () => {
-      await seedApiKeyRow(env, validKeyHash, { ...TEST_SEEDED_API_KEY, walletScope: "all" });
+      await seedApiKeyRow(env, TEST_API_KEY, { ...TEST_SEEDED_API_KEY, walletScope: "all" });
       expect((await walletRequest("wallet_fresh_b")).status).toBe(200);
 
-      await seedApiKeyRow(env, validKeyHash, {
+      await seedApiKeyRow(env, TEST_API_KEY, {
         ...TEST_SEEDED_API_KEY,
         walletScope: "selected",
         walletIds: ["cwlt_fresh_a"],
@@ -586,7 +469,7 @@ describe("Auth Middleware", () => {
     });
 
     it("refuses a wallet whose binding was revoked on its next request", async () => {
-      await seedApiKeyRow(env, validKeyHash, {
+      await seedApiKeyRow(env, TEST_API_KEY, {
         ...TEST_SEEDED_API_KEY,
         walletScope: "selected",
         walletIds: ["cwlt_fresh_a", "cwlt_fresh_b"],
@@ -629,9 +512,9 @@ describe("Auth Middleware", () => {
         { headers: { Authorization: `Bearer ${TEST_API_KEY.raw}`, ...headers } },
         env
       );
-    const orgRequest = () =>
+    const integrationsRequest = () =>
       app.request(
-        `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
+        INTEGRATIONS_ROUTE,
         { headers: { Authorization: `Bearer ${TEST_API_KEY.raw}` } },
         env
       );
@@ -642,11 +525,11 @@ describe("Auth Middleware", () => {
         .run();
 
     beforeEach(async () => {
-      await seedApiKeyRow(env, validKeyHash, TEST_SEEDED_API_KEY);
+      await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
     });
 
     it("builds the request context from the key's row", async () => {
-      await updateKey("grants", ["organizations.read"]);
+      await updateKey("grants", ["integrations.read"]);
 
       const res = await keyed("/context");
 
@@ -655,18 +538,18 @@ describe("Auth Middleware", () => {
         id: TEST_API_KEY.id,
         organizationId: TEST_ORG.id,
         projectId: TEST_PROJECT.id,
-        grants: ["organizations.read"],
+        grants: ["integrations.read"],
         environment: "sandbox",
         walletAccess: { scope: "all" },
       });
     });
 
     it("applies a grant reduction on the next request", async () => {
-      expect((await orgRequest()).status).toBe(200);
+      expect((await integrationsRequest()).status).toBe(200);
 
       await updateKey("grants", ["issuance.read"]);
 
-      const res = await orgRequest();
+      const res = await integrationsRequest();
       expect(res.status).toBe(403);
       const body = errorBodySchema.parse(await res.json());
       expect(body.error.code).toBe("INSUFFICIENT_PERMISSIONS");
@@ -825,7 +708,7 @@ describe("Auth Middleware", () => {
       const unknown = () =>
         contextApp().request(
           "/context",
-          { headers: { Authorization: "Bearer sk_test_never_issued_fixture" } },
+          { headers: { Authorization: `Bearer ${testApiKey("key_never_issued").raw}` } },
           env
         );
 
@@ -869,33 +752,14 @@ describe("Auth Middleware", () => {
   });
 
   describe("actions", () => {
-    it("allows access with wildcard permission", async () => {
-      await seedApiKeyRow(env, validKeyHash, {
-        ...TEST_SEEDED_API_KEY,
-        grants: ALL_API_KEY_GRANTS,
-      });
-
-      const res = await app.request(
-        `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
-        {
-          headers: {
-            Authorization: `Bearer ${TEST_API_KEY.raw}`,
-          },
-        },
-        env
-      );
-
-      expect(res.status).toBe(200);
-    });
-
     it("allows access with the route's action", async () => {
-      await seedApiKeyRow(env, validKeyHash, {
+      await seedApiKeyRow(env, TEST_API_KEY, {
         ...TEST_SEEDED_API_KEY,
-        grants: ["organizations.read"],
+        grants: ["integrations.read"],
       });
 
       const res = await app.request(
-        `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
+        INTEGRATIONS_ROUTE,
         {
           headers: {
             Authorization: `Bearer ${TEST_API_KEY.raw}`,
@@ -907,14 +771,15 @@ describe("Auth Middleware", () => {
       expect(res.status).toBe(200);
     });
 
-    it("rejects a request without the route's action, naming it", async () => {
-      await seedApiKeyRow(env, validKeyHash, {
-        ...TEST_SEEDED_API_KEY,
-        grants: ["issuance.read"],
-      });
+    it.each([
+      ["no grants", []],
+      ["another module's read", ["issuance.read"]],
+      ["a stored projects.read", ["projects.read"]],
+    ] as const)("rejects a key holding %s, naming the route's action", async (_name, grants) => {
+      await seedApiKeyRow(env, TEST_API_KEY, { ...TEST_SEEDED_API_KEY, grants });
 
       const res = await app.request(
-        `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
+        INTEGRATIONS_ROUTE,
         {
           headers: {
             Authorization: `Bearer ${TEST_API_KEY.raw}`,
@@ -927,8 +792,8 @@ describe("Auth Middleware", () => {
       expect(await res.json()).toMatchObject({
         error: {
           code: "INSUFFICIENT_PERMISSIONS",
-          message: "Missing action: organizations.read",
-          details: { action: "organizations.read" },
+          message: "Missing action: integrations.read",
+          details: { action: "integrations.read" },
         },
       });
     });

@@ -1,26 +1,18 @@
-import { generateKeyPairSync } from "node:crypto";
 import { generateKeyPairSigner } from "@solana/kit";
 import { aroundEach, describe, expect, it, vi } from "vitest";
-import { ProviderCallError } from "#/outcome";
+import { custodyClusterConfig } from "#/cluster-config";
+import { type ProviderCallFailure, UnattributedCallError } from "#/outcome";
 import type { CreateWalletRequest } from "#/provider";
 import type { CustodyProvisioningRuntime } from "#/shared/runtime";
 import { inClusterScope } from "#/test/cluster-scope";
 import { stubProviderFetch } from "#/test/provider-fetch";
-import { testRuntime } from "#/test/runtime";
+import { wireSender } from "#/test/wire-sender";
 import { FireblocksApiError } from "./http";
 import { isFireblocksNativeAsset } from "./native-asset";
 import { createFireblocksVaultWallet } from "./provisioning";
-import { createFireblocksSender, type FireblocksCredential } from "./sender";
 import { listFireblocksVaults } from "./vaults";
 
-const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const { address: VAULT_ADDRESS } = await generateKeyPairSigner();
-function access(): FireblocksCredential {
-  return {
-    apiKey: crypto.randomUUID(),
-    apiSecretPem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
-  };
-}
 const noSleep: CustodyProvisioningRuntime["sleep"] = async () => {};
 const CREATE_REQUEST: CreateWalletRequest = {
   organizationId: "org",
@@ -31,7 +23,7 @@ const CREATE_REQUEST: CreateWalletRequest = {
   label: null,
 };
 async function provision(sleep: CustodyProvisioningRuntime["sleep"]) {
-  const sender = await createFireblocksSender(access());
+  const sender = wireSender("fireblocks");
   return createFireblocksVaultWallet(
     (request) => sender(request, new AbortController().signal),
     CREATE_REQUEST,
@@ -129,31 +121,43 @@ describe("Fireblocks vault provisioning", () => {
     await expect(provisioning).rejects.toMatchObject({ status, code, providerCode: 1234 });
   });
 
-  it.each<[string, Response[], Response]>([
-    ["a vault create answered HTTP 503", [], Response.json({ code: 1234 }, { status: 503 })],
-    ["a vault create answered a success with no body", [], new Response(null)],
-    ["a vault create answered a success with no vault id", [], Response.json({})],
+  it.each<[string, Response[], Response, ProviderCallFailure]>([
+    [
+      "a vault create answered HTTP 503",
+      [],
+      Response.json({ code: 1234 }, { status: 503 }),
+      "provider_fault",
+    ],
+    ["a vault create answered a success with no body", [], new Response(null), "unreadable_answer"],
+    [
+      "a vault create answered a success with no vault id",
+      [],
+      Response.json({}),
+      "unreadable_answer",
+    ],
     [
       "an asset add answered HTTP 503",
       [Response.json({ id: "0" })],
       Response.json({ code: 1234 }, { status: 503 }),
+      "provider_fault",
     ],
     [
       "an address read answered HTTP 503",
       [Response.json({ id: "0" }), Response.json({})],
       Response.json({ code: 1234 }, { status: 503 }),
+      "provider_fault",
     ],
-  ])("leaves the create's outcome unknown on %s", async (_case, before, answer) => {
+  ])("leaves the create's outcome unknown on %s", async (_case, before, answer, kind) => {
     const fetch = stubProviderFetch();
     for (const earlier of before) fetch.mockResolvedValueOnce(earlier);
     fetch.mockResolvedValueOnce(answer);
 
     const provisioning = provision(noSleep);
 
-    await expect(provisioning).rejects.toBeInstanceOf(ProviderCallError);
+    await expect(provisioning).rejects.toBeInstanceOf(UnattributedCallError);
     await expect(provisioning).rejects.toMatchObject({
+      fault: { kind },
       httpStatus: answer.status,
-      outcome: "unknown",
     });
   });
 });
@@ -166,12 +170,30 @@ describe("Fireblocks provider boundaries", () => {
       { accounts: [{ id: "../other", name: "Vault", assets: [] }] },
       { accounts: [], paging: { after: 7 } },
     ]) {
-      await expect(
-        listFireblocksVaults(
-          testRuntime(async () => Response.json(page)),
-          { ...access(), assetId: "SOL" }
-        )
-      ).rejects.toThrow("Invalid Fireblocks vault page");
+      await expect(listFireblocksVaults(async () => ({ status: 200, body: page }))).rejects.toThrow(
+        "Invalid Fireblocks vault page"
+      );
     }
+  });
+
+  it("reads a full vault page whose answer is past the 256 KiB default cap", async () => {
+    const nativeAsset = custodyClusterConfig().fireblocks.nativeAsset;
+    const otherAssets = Array.from({ length: 120 }, (_, n) => ({
+      id: `TOKEN_${n}`.padEnd(48, "_"),
+    }));
+    const accounts = Array.from({ length: 50 }, (_, n) => ({
+      id: String(n + 1),
+      name: `Vault ${n + 1}`,
+      assets: [{ id: nativeAsset }, ...otherAssets],
+    }));
+    const page = JSON.stringify({ accounts, paging: {} });
+    expect(page.length).toBeGreaterThan(262_144);
+    stubProviderFetch().mockResolvedValueOnce(new Response(page));
+    const sender = wireSender("fireblocks");
+
+    await expect(listFireblocksVaults(sender)).resolves.toEqual({
+      vaults: accounts.map(({ id, name }) => ({ id, name, hasSolanaWallet: true })),
+      nextCursor: null,
+    });
   });
 });

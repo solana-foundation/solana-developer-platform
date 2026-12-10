@@ -6,7 +6,6 @@
     "recurring_payments",
     "subscriptions",
     "ramps",
-    "compliance",
     "issuance",
     "markets",
     "earn",
@@ -78,11 +77,7 @@
       "verbs": ["read", "manage", "execute"]
     },
     {
-      "module": "compliance",
-      "verbs": ["execute"]
-    },
-    {
-      "module": "projects",
+      "module": "integrations",
       "verbs": ["read"]
     },
     {
@@ -124,7 +119,6 @@
     "recurring_payments",
     "subscriptions",
     "ramps",
-    "compliance",
     "issuance",
     "markets",
     "earn",
@@ -135,11 +129,7 @@
   "allRampProviders": ["moonpay", "stripe"],
   "rateLimits": {
     "windowSeconds": 60,
-    "apiKeyTiers": {
-      "standard": 100,
-      "elevated": 500,
-      "unlimited": 10000
-    },
+    "perApiKey": 100,
     "unauthenticatedPerIp": 20
   }
 }

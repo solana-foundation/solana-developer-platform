@@ -6,11 +6,12 @@ import { app } from "@/index";
 import { custodyWalletResponse } from "@/openapi/paths/responses";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { seedProjectApiKey, type TestApiKeyMaterial } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import {
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
   type TestStoredProviderCredential,
+  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import { privyWalletCreated, stubCustodyProvider } from "@/test/helpers/custody-provider";
 import { env } from "@/test/helpers/env";
@@ -21,18 +22,13 @@ import { clearKVStores } from "@/test/mocks/kv";
 const ORGANIZATION_ID = "org_privy_byok_admission";
 const PROJECT_ID = "prj_privy_byok_admission";
 const USER_ID = "usr_privy_byok_admission";
-const API_KEY: TestApiKeyMaterial = {
-  id: "key_privy_byok_admission",
-  raw: "sk_test_privy_byok_admission",
-  prefix: "sk_test_priv",
-};
+const API_KEY = testApiKey("key_privy_byok_admission");
 const CACHED_API_KEY: SeededApiKey = {
   id: API_KEY.id,
   organizationId: ORGANIZATION_ID,
   projectId: PROJECT_ID,
   grants: ALL_API_KEY_GRANTS,
   environment: "sandbox",
-  rateLimitTier: "standard",
   allowedIps: null,
   status: "active",
   expiresAt: null,
@@ -59,14 +55,14 @@ async function seedActor(): Promise<void> {
     members: [],
     ids: { sandbox: PROJECT_ID, production: `${PROJECT_ID}_production` },
   });
-  const keyHash = await seedProjectApiKey(getDb(env), env, {
+  await seedProjectApiKey(getDb(env), env, {
     key: API_KEY,
     organizationId: ORGANIZATION_ID,
     projectId: PROJECT_ID,
     createdBy: USER_ID,
     grants: ALL_API_KEY_GRANTS,
   });
-  await seedApiKeyRow(env, keyHash, CACHED_API_KEY);
+  await seedApiKeyRow(env, API_KEY, CACHED_API_KEY);
 }
 
 function createManagedPrivyWallet(): Promise<Response> {
@@ -89,7 +85,6 @@ function createManagedPrivyWallet(): Promise<Response> {
 
 const SEEDED_AT = "2026-01-01T00:00:00.000Z";
 const CONNECTION_ID = "cconn_privy_byok_admission";
-const CUSTODY_ENCRYPTION_KEY = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=";
 
 async function seedPendingPrivyConnection(): Promise<void> {
   const db = getDb(env);
@@ -99,7 +94,8 @@ async function seedPendingPrivyConnection(): Promise<void> {
     projectId: PROJECT_ID,
     provider: "privy",
     label: "Stored Privy",
-    stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "ciphertext" },
+    stored: testSecretManagerCredential("pcred_privy_byok_admission"),
+    credentialFingerprint: "sha256:privy_byok_admission_app",
     displayMetadata: {},
     status: "pending",
     credentialVersion: 1,
@@ -115,6 +111,7 @@ async function seedPendingPrivyConnection(): Promise<void> {
     projectId: PROJECT_ID,
     provider: "privy",
     credential,
+    fireblocksVaultAccountId: null,
     status: "pending",
     setupMetadata: {},
     providerAccountFingerprint: null,
@@ -136,25 +133,13 @@ async function connectionStatus() {
 }
 
 describe("Managed Privy beside BYOK Privy", () => {
-  const original = {
-    appId: env.PRIVY_APP_ID,
-    appSecret: env.PRIVY_APP_SECRET,
-    encryptionKey: env.CUSTODY_ENCRYPTION_KEY,
-  };
-
   beforeEach(async () => {
     await seedTestDatabase(env);
     await clearKVStores(env);
     await seedActor();
-    env.PRIVY_APP_ID = "managed-app-id";
-    env.PRIVY_APP_SECRET = "managed-app-secret";
-    env.CUSTODY_ENCRYPTION_KEY = CUSTODY_ENCRYPTION_KEY;
   });
 
   afterEach(async () => {
-    env.PRIVY_APP_ID = original.appId;
-    env.PRIVY_APP_SECRET = original.appSecret;
-    env.CUSTODY_ENCRYPTION_KEY = original.encryptionKey;
     await clearKVStores(env);
   });
 
@@ -194,8 +179,8 @@ describe("Managed Privy beside BYOK Privy", () => {
       status: "active",
       custody_connection_id: null,
     });
-    expect(sent.map(({ credential }) => credential)).toEqual([
-      { provider: "privy", appId: "managed-app-id", appSecret: "managed-app-secret" },
+    expect(sent.map(({ access }) => access)).toEqual([
+      { provider: "privy", credential: { mode: "managed" } },
     ]);
     expect(await connectionStatus()).toBe("pending");
   });

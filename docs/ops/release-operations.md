@@ -380,6 +380,38 @@ The deploy checks every 30 seconds for up to 25 minutes, longer than a Safe Prox
 
 To unblock a failed deploy, deploy Safe Proxy to that environment (or let its running deploy finish), then re-run the sdp-api deploy.
 
+### Safe Proxy settings
+
+sdp-infra sets these on the service. The deployed start (`src/server.ts`, the only entry in the image) refuses to start when one is missing or invalid, and naming the setting is all it logs.
+
+| Setting                                            | Holds                                                                                                       |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `SDP_RELEASE_CHANNEL`                              | the release channel; it decides which providers are served, per mode (platform account or customer account) |
+| `SAFE_PROXY_PROVIDER_TIMEOUT_MS`                   | how long one provider call may take                                                                         |
+| `SAFE_PROXY_AUDIENCE`                              | the audience callers' identity tokens must name                                                             |
+| `SAFE_PROXY_API_CALLER`, `SAFE_PROXY_CRON_CALLER`  | the service accounts of sdp-api and of the cron service (they must differ)                                  |
+| `SAFE_PROXY_MAX_TOKEN_AGE_SECONDS`                 | the oldest caller identity token accepted                                                                   |
+| `GCP_SECRET_MANAGER_PROJECT_ID`                    | the project whose Secret Manager holds customer provider credentials                                        |
+| `GCP_SECRET_MANAGER_SECRET_PREFIX`                 | the prefix of every customer credential secret's name                                                       |
+| `PRIVY_APP_ID`, `PRIVY_APP_SECRET`                 | the platform's Privy account, when Privy is in the channel as a platform provider                           |
+| `FIREBLOCKS_API_KEY`, `FIREBLOCKS_API_SECRET`      | the platform's Fireblocks account, when Fireblocks is in the channel as a platform provider                 |
+| `PORT`, `K_SERVICE`, `K_REVISION`, `SDP_BUILD_SHA` | set by Cloud Run and the deploy                                                                             |
+
+Safe Proxy's service account needs to create secrets and add, read, disable and destroy their versions under that prefix in that project. Locally, `pnpm dev` starts `src/local.ts`, which keeps customer credentials in a file under the worktree's `.secrets` folder; that entry refuses to start on Cloud Run.
+
+### How sdp-api reaches Safe Proxy
+
+Every Privy and Fireblocks request from sdp-api and the cron service, managed and BYOK, leaves through Safe Proxy; sdp-api builds no provider auth. On Cloud Run the API and the worker read two settings, which sdp-infra sets in each environment, and refuse to start without either:
+
+- `SAFE_PROXY_URL`: the Safe Proxy service URL (https)
+- `SAFE_PROXY_CLOUD_RUN_AUDIENCE`: the audience of the identity token each request carries; same origin as the URL
+
+Each request names its provider and cluster in the path. A BYOK request also names the exact credential version to use; a managed one names none. Off Cloud Run (`pnpm dev`), the API and the worker call the local Safe Proxy on `127.0.0.1:$SDP_SAFE_PROXY_PORT`, the port `pnpm dev` picks for the run's slot.
+
+A request Safe Proxy refuses itself answers `CUSTODY_ERROR`, never a credential rejection. Any other failure of Safe Proxy's own leaves the provider's outcome unknown, so a create is looked up by its SDP id, never sent again.
+
+Deploy order: Safe Proxy serves in an environment before an sdp-api revision that sends through it.
+
 ### Safe Proxy rollback
 
 Rolling back Safe Proxy alone is one command: send traffic back to the revision that served before. Each deploy run's summary names it ("Serving before this deploy").

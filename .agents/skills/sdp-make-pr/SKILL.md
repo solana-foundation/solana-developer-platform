@@ -18,6 +18,18 @@ This is an explicit PR-creation workflow. It may open a PR after the user approv
 
 Done when the exact committed change set and target base are known.
 
+## 1b. Self-check before review
+
+Most change requests on SDP PRs come from a few rules in [`docs/contributing/code-standards.md`](../../../docs/contributing/code-standards.md). Check the diff against these before writing the body:
+
+1. **Stages.** For every status, stage or step the diff adds or moves: is it one named value with a transition table in `@sdp/types` (or a discriminated union in UI code), never read off nullable columns, timestamps, booleans or `if` order? Does every status write carry a status guard? (Correctness: "No inferred stages"; Concurrency: "Compare-and-set every transition".)
+2. **In-flight movers.** For every state SDP is in the middle of acting on, or waiting on a provider or the chain for: which cron finishes or undoes it, and after how long? An action that races it (archive, cancel) is refused or waits. (Concurrency: "Every intermediate state has a terminal rule".)
+3. **Provider outcomes.** For every provider and RPC call: are refused, unavailable (`503`, or `502` for an RPC read, never a 500) and unknown (persist and reconcile) told apart, and is a malformed answer unknown after a send or create and unavailable otherwise, never `null`? (Concurrency: "Name the outcome of every provider and RPC call".)
+4. **Shared values.** Status sets, reason strings and helpers come from `@sdp/types` or the existing shared module, never a local copy. Money-moving routes require an `Idempotency-Key`.
+5. **Merge state.** The branch is current with `main`, migration numbers don't collide with `main`, no merged migration is edited, and generated docs are regenerated.
+
+Report each finding under the preview's blockers, with the fix. Change code only if the user approves, and never paper over a finding in the PR description.
+
 ## 2. Build the title and body
 
 Use this title format:

@@ -1,6 +1,6 @@
 import type { Address } from "@solana/kit";
 import { custodyClusterConfig } from "#/cluster-config";
-import { type ProviderCallError, parseAnswer, unexpectedAnswer } from "#/outcome";
+import { parseAnswer, type UnattributedCallError, unexpectedAnswer } from "#/outcome";
 import type { CreateWalletRequest, ProviderRequest, ProviderResponse, Send } from "#/provider";
 import type { CustodyProvisioningRuntime } from "#/shared/runtime";
 import { SigningError } from "#/signing";
@@ -34,7 +34,7 @@ export async function createFireblocksVaultWallet(
   { organizationId, idempotencyKey, displayName }: CreateWalletRequest,
   sleep: CustodyProvisioningRuntime["sleep"]
 ): Promise<{ walletId: string; address: Address }> {
-  const assetId = custodyClusterConfig().fireblocks.nativeAsset;
+  const nativeAsset = custodyClusterConfig().fireblocks.nativeAsset;
 
   const createVault: ProviderRequest = {
     method: "POST",
@@ -49,7 +49,7 @@ export async function createFireblocksVaultWallet(
 
   const addAsset: ProviderRequest = {
     method: "POST",
-    path: fireblocksVaultAssetPath(vaultId, assetId),
+    path: fireblocksVaultAssetPath(vaultId, nativeAsset),
     body: {},
   };
   if (idempotencyKey !== null) addAsset.idempotencyKey = `${idempotencyKey}:asset`;
@@ -60,7 +60,7 @@ export async function createFireblocksVaultWallet(
   }
 
   // The Fireblocks signer expects addresses_paginated to return at least one address.
-  const addresses = await readAddressesWithRetry(send, sleep, vaultId, assetId);
+  const addresses = await readAddressesWithRetry(send, sleep, vaultId, nativeAsset);
   if (!addresses.listed || !addresses.first) {
     throw new SigningError(
       "Fireblocks vault wallet created, but no addresses are available",
@@ -72,7 +72,7 @@ export async function createFireblocksVaultWallet(
 }
 
 /** A 5xx leaves the create's outcome unknown: the vault may exist, so it is not a refusal. */
-function createAnswerError(response: ProviderResponse): ProviderCallError | FireblocksApiError {
+function createAnswerError(response: ProviderResponse): UnattributedCallError | FireblocksApiError {
   return response.status >= 500 ? unexpectedAnswer(response) : fireblocksApiError(response);
 }
 
@@ -80,13 +80,13 @@ async function readAddressesWithRetry(
   send: Send,
   sleep: CustodyProvisioningRuntime["sleep"],
   vaultId: string,
-  assetId: string
+  nativeAsset: string
 ): Promise<VaultAddresses> {
   const maxAttempts = 5;
   const delayMs = 1000;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const addresses = await readAddresses(send, vaultId, assetId);
+    const addresses = await readAddresses(send, vaultId, nativeAsset);
 
     if (addresses.listed) {
       return addresses;
@@ -103,11 +103,11 @@ async function readAddressesWithRetry(
 async function readAddresses(
   send: Send,
   vaultId: string,
-  assetId: string
+  nativeAsset: string
 ): Promise<VaultAddresses> {
   const response = await send({
     method: "GET",
-    path: fireblocksFirstAddressPath(vaultId, assetId),
+    path: fireblocksFirstAddressPath(vaultId, nativeAsset),
   });
   if (!isFireblocksSuccess(response)) throw createAnswerError(response);
   const list = fireblocksAddressListSchema.safeParse(response.body);

@@ -2,7 +2,7 @@
 
 import type { Counterparty } from "@sdp/types/counterparties";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
-import type { ComplianceProviderId, RampProviderId } from "@sdp/types/provider-access";
+import type { RampProviderId } from "@sdp/types/provider-access";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useMemo, useState } from "react";
@@ -40,7 +40,6 @@ interface PaymentsActionPageProps {
   wallets: PaymentsDashboardWallet[];
   walletsError: string | null;
   issuedTokenSymbolsByMint: Record<string, string>;
-  enabledComplianceProviders: ComplianceProviderId[];
   enabledRampProviders: RampProviderId[];
   rampProviderAccess: RampProviderAccess | null;
   counterpartiesResult: CounterpartiesResult;

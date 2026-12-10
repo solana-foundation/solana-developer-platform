@@ -158,6 +158,14 @@ support swap funding. The vault cap checks the exact deposit amount after
 sizing the swap, including when a compact route changes the minimum output.
 The final route supplies the quoted output and deposit amount in `terms.swap`.
 
+Every withdrawal binds the full idempotency memo first, then the compact one if
+the full one pushes it past 1232 bytes: a sponsored first Veda queue request is
+1248 bytes full and 1163 compact. Queued actions (request, recovery, release)
+re-bind the same provider plan, so nothing is re-read, and a plan without lookup
+tables is sized before any RPC, so the retry costs no round trip. One still too
+large refuses before signing with `400` `details.reason: transaction_too_large`
+(`withdrawalTooLargeRefusal`).
+
 To verify rollback locally, start a mainnet Surfpool on loopback and run the
 proof with Docker available. It uses real Jupiter instructions and a disposable
 Postgres database. Every transaction is submitted to the fork.

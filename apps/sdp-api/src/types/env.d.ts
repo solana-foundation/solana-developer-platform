@@ -3,6 +3,7 @@
 import type { OperationRecord } from "@/db/repositories/operations.repository";
 import type { WalletAccess } from "@/lib/auth";
 import type { ClerkJwtPayload } from "@/lib/clerk-token";
+import type { SdpDeploymentMode } from "@/lib/runtime-env";
 import type { GatewayIdentity } from "@/lib/gateway-identity";
 import type { Action } from "@sdp/types/actions";
 import type { ApiKeyEnvironment } from "@sdp/types/api-keys";
@@ -57,12 +58,17 @@ export interface Env extends ManagedRpcEnv {
   // it is unset or not a valid http(s) origin.
   PUBLIC_API_ORIGIN?: string;
 
-  // Deployment mode. "managed" (default) uses tier-based provider entitlements
-  // synced from Clerk. "self_hosted" treats every configured provider as
-  // entitled regardless of org tier, so the platform runs with whatever
-  // provider env vars are present. Per-org providerOverrides still apply as
-  // a disable-only mechanism.
-  SDP_DEPLOYMENT_MODE?: "managed" | "self_hosted";
+  // Where this API runs. Unset means "managed".
+  //  - "managed": the Cloud Run deployment. Provider credentials go to GCP
+  //    Secret Manager, custody secrets need CUSTODY_KMS_KEY_NAME, platform-held
+  //    signing keys are refused, and boot requires the managed RPC config.
+  //  - "local": `pnpm dev`, the CI integration harness, the browser e2e and an
+  //    operator's own compose deployment. Provider credentials default to the
+  //    encrypted database, the legacy custody key and platform-held signing
+  //    keys are allowed, boot skips the managed RPC and Kora audience checks
+  //    (a cluster with no endpoint is refused per request), and sponsorship
+  //    checks money admission without the managed budget.
+  SDP_DEPLOYMENT_MODE?: SdpDeploymentMode;
 
   // Release channel: which modules this deployment can run at all (`@sdp/types`
   // release channels). Required: a missing or unknown name fails at boot.
@@ -82,9 +88,17 @@ export interface Env extends ManagedRpcEnv {
   // deployment whose docs site is not the canonical one.
   CORS_EXTRA_ORIGIN?: string;
 
+  // Safe Proxy: every Privy and Fireblocks request leaves through it. On Cloud Run (K_SERVICE set)
+  // both of the first two are required and the caller sends an identity token for the audience;
+  // anywhere else the API reaches the local Safe Proxy on 127.0.0.1 at SDP_SAFE_PROXY_PORT.
+  // Start-up fails without the settings its runtime needs.
+  SAFE_PROXY_URL?: string;
+  SAFE_PROXY_CLOUD_RUN_AUDIENCE?: string;
+  SDP_SAFE_PROXY_PORT?: string;
+
   // Credential secret store selection for BYO custody credentials.
-  // Managed SDP should use GCP Secret Manager. Self-hosted deployments default
-  // to encrypted DB storage.
+  // Managed SDP should use GCP Secret Manager. Local deployments default to
+  // encrypted DB storage.
   CREDENTIAL_SECRET_STORE_BACKEND?: "gcp_secret_manager" | "encrypted_db";
   GCP_SECRET_MANAGER_PROJECT_ID?: string;
   GCP_SECRET_MANAGER_SECRET_PREFIX?: string;
@@ -159,12 +173,6 @@ export interface Env extends ManagedRpcEnv {
   | "ibm_haven"
   | "utila";
 
-  FIREBLOCKS_API_KEY?: string;
-  FIREBLOCKS_API_SECRET?: string;
-
-  PRIVY_APP_ID?: string;
-  PRIVY_APP_SECRET?: string;
-
   // Coinbase CDP Server Wallet configuration (Solana)
   COINBASE_CDP_API_KEY_ID?: string;
   COINBASE_CDP_API_KEY_SECRET?: string;
@@ -229,18 +237,6 @@ export interface Env extends ManagedRpcEnv {
   // Circle testnet faucet: sends devnet USDC and EURC to sandbox wallets. Needs a
   // mainnet-upgraded Circle account's API key; unset hides nothing but refuses those drips.
   CIRCLE_FAUCET_API_KEY?: string;
-
-  // Compliance providers
-  RANGE_API_KEY?: string;
-  RANGE_API_BASE_URL?: string;
-  ELLIPTIC_API_TOKEN?: string;
-  ELLIPTIC_API_KEY?: string;
-  ELLIPTIC_API_SECRET?: string;
-  ELLIPTIC_API_BASE_URL?: string;
-  TRM_API_KEY?: string;
-  TRM_API_BASE_URL?: string;
-  CHAINALYSIS_API_KEY?: string;
-  CHAINALYSIS_API_BASE_URL?: string;
 
   // Google address completion (Places API New + Maps Static API)
   GOOGLE_ADDRESS_COMPLETION_API_KEY?: string;

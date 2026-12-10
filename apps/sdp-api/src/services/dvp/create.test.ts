@@ -34,7 +34,7 @@ import {
   activateTestCustodyConnection,
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
-  writeTestPrivyCredentialSecret,
+  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import { privyWalletCreated, stubCustodyProvider } from "@/test/helpers/custody-provider";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
@@ -89,8 +89,6 @@ const CUSTODY_WALLET_ID = "cwlt_dvp_create_test";
 const SETTLEMENT_AUTHORITY = "9BvXsTHgFvS31NLpVN4hpAoHCTfwvVX1XkgFq7fJEZxY";
 
 const COUNTERPARTY_ADDRESS = "7WLcnnT1nnPuHiWaVnAY3Uz8Y2SgFy2VMg2t7GAoxnpg";
-
-const CONNECTION_APP_SECRET = "dvp-connection-secret";
 
 const EXPIRY_TIMESTAMP = BigInt(Math.floor(Date.now() / 1000) + 3600);
 
@@ -164,7 +162,6 @@ describe("createDvpTrade", () => {
   let custodyWalletAddress: string;
   let sponsor: Awaited<ReturnType<typeof generateKeyPairSigner>>;
   let originalSettlementAuthority: string | undefined;
-  let originalEncryptionKey: string | undefined;
   beforeEach(async () => {
     custodyReleaseChannel.outOfChannelMode = null;
     vi.clearAllMocks();
@@ -181,7 +178,6 @@ describe("createDvpTrade", () => {
     });
     vi.spyOn(solanaRpc, "sendTransaction").mockImplementation(sendTransaction);
     await seedTestDatabase(env);
-    originalEncryptionKey = env.CUSTODY_ENCRYPTION_KEY;
     validateDvpMints.mockResolvedValue([]);
     inspectDvpMint.mockResolvedValue({
       decimals: 6,
@@ -260,10 +256,8 @@ describe("createDvpTrade", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     env.DVP_SETTLEMENT_AUTHORITY = originalSettlementAuthority;
-    env.CUSTODY_ENCRYPTION_KEY = originalEncryptionKey;
   });
   async function seedConnectionAuthority() {
-    env.CUSTODY_ENCRYPTION_KEY = Buffer.alloc(32, 23).toString("base64");
     const db = getDb(env);
     await insertTestStoredProviderCredential(db, {
       id: "pcred_dvp",
@@ -271,12 +265,8 @@ describe("createDvpTrade", () => {
       projectId: TEST_PROJECT_ID,
       provider: "privy",
       label: "DvP authority",
-      stored: await writeTestPrivyCredentialSecret(env, {
-        organizationId: TEST_ORG.id,
-        credentialId: "pcred_dvp",
-        appId: "dvp-connection-app",
-        appSecret: CONNECTION_APP_SECRET,
-      }),
+      stored: testSecretManagerCredential("pcred_dvp"),
+      credentialFingerprint: "sha256:dvp",
       displayMetadata: {},
       status: "active",
       credentialVersion: 1,
@@ -291,6 +281,7 @@ describe("createDvpTrade", () => {
       projectId: TEST_PROJECT_ID,
       provider: "privy",
       credential: { id: "pcred_dvp", projectId: TEST_PROJECT_ID },
+      fireblocksVaultAccountId: null,
       status: "pending",
       setupMetadata: {},
       providerAccountFingerprint: "sha256:dvp",
@@ -326,6 +317,8 @@ describe("createDvpTrade", () => {
     auditContext.set("clerk", await testClerkContext(env));
     auditContext.set("requestId", "dvp-create-audit-request");
     await clearKVStores(env);
+    // A Sandbox settlement wallet goes under Managed Privy whenever it is offered.
+    custodyReleaseChannel.outOfChannelMode = "managed";
     try {
       await seedConnectionAuthority();
       const db = getDb(env);
@@ -366,7 +359,6 @@ describe("createDvpTrade", () => {
       expect(
         await db.queryOne("SELECT id FROM custody_wallets WHERE id = ?", [audit.resource_id])
       ).toEqual({ id: audit.resource_id });
-      expect(JSON.stringify(audit)).not.toContain(CONNECTION_APP_SECRET);
     } finally {
       await clearKVStores(env);
     }

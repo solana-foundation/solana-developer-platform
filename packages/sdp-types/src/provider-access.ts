@@ -24,9 +24,6 @@ import {
   type SolanaCluster,
 } from "./well-known-tokens";
 
-export const COMPLIANCE_PROVIDERS = ["range", "elliptic", "trm", "chainalysis"] as const;
-export type ComplianceProviderId = (typeof COMPLIANCE_PROVIDERS)[number];
-
 export const RAMP_PROVIDERS = ["moonpay", "stripe"] as const;
 export type RampProviderId = (typeof RAMP_PROVIDERS)[number];
 
@@ -642,12 +639,11 @@ export function surfacedRampProviders(environment: SdpEnvironment): RampProvider
   return RAMP_PROVIDERS.filter((provider) => isRampProviderSurfaced(provider, environment));
 }
 
-export const ORGANIZATION_PROVIDER_FAMILIES = ["custody", "compliance", "ramps", "earn"] as const;
+export const ORGANIZATION_PROVIDER_FAMILIES = ["custody", "ramps", "earn"] as const;
 export type OrganizationProviderFamily = (typeof ORGANIZATION_PROVIDER_FAMILIES)[number];
 
 export interface OrganizationProviderOverrides {
   custody?: Partial<Record<CustodyProvider, boolean>>;
-  compliance?: Partial<Record<ComplianceProviderId, boolean>>;
   ramps?: Partial<Record<RampProviderId, boolean>>;
 }
 
@@ -659,14 +655,12 @@ export interface ProviderAvailabilityEntry {
 
 export interface OrganizationProviderAvailability {
   custody: Record<CustodyProvider, ProviderAvailabilityEntry>;
-  compliance: Record<ComplianceProviderId, ProviderAvailabilityEntry>;
   ramps: Record<RampProviderId, ProviderAvailabilityEntry>;
   earn: Record<EarnProviderId, ProviderAvailabilityEntry>;
 }
 
 export interface OrganizationProviderEntitlements {
   custody: Record<CustodyProvider, boolean>;
-  compliance: Record<ComplianceProviderId, boolean>;
   ramps: Record<RampProviderId, boolean>;
   earn: Record<EarnProviderId, boolean>;
 }
@@ -693,7 +687,7 @@ export type ProjectProviderRefusalReason = (typeof PROJECT_PROVIDER_REFUSAL_REAS
 const projectProviderRefusalReasonSchema = z.enum(PROJECT_PROVIDER_REFUSAL_REASONS);
 
 /**
- * A ramps, compliance or Earn provider's availability for a project: available,
+ * A ramps or Earn provider's availability for a project: available,
  * or unavailable with the first check that refused it.
  *
  * @param family - The provider family.
@@ -736,10 +730,6 @@ export const custodyProviderAvailabilityEntrySchema = z.object({
     })
   ),
 });
-export const complianceProviderAvailabilityEntrySchema = stagedProviderAvailabilityEntrySchema(
-  "compliance",
-  COMPLIANCE_PROVIDERS
-);
 export const rampProviderAvailabilityEntrySchema = stagedProviderAvailabilityEntrySchema(
   "ramps",
   RAMP_PROVIDERS
@@ -759,7 +749,6 @@ export const earnProviderAvailabilityEntrySchema =
 
 export const projectProviderAvailabilityEntrySchema = z.discriminatedUnion("family", [
   custodyProviderAvailabilityEntrySchema,
-  complianceProviderAvailabilityEntrySchema,
   rampProviderAvailabilityEntrySchema,
   earnProviderAvailabilityEntrySchema,
 ]);
@@ -791,7 +780,6 @@ export type ProjectProviderAvailability = z.infer<typeof projectProviderAvailabi
  */
 export const PROVIDER_FAMILY_DEFAULT_ENTITLEMENT = {
   custody: true,
-  compliance: false,
   ramps: true,
   earn: true,
 } as const satisfies Record<OrganizationProviderFamily, boolean>;
@@ -818,11 +806,6 @@ export function resolveOrganizationProviderEntitlements(
   const defaults = PROVIDER_FAMILY_DEFAULT_ENTITLEMENT;
   return {
     custody: resolveFamilyEntitlements(CUSTODY_PROVIDERS, defaults.custody, overrides?.custody),
-    compliance: resolveFamilyEntitlements(
-      COMPLIANCE_PROVIDERS,
-      defaults.compliance,
-      overrides?.compliance
-    ),
     ramps: resolveFamilyEntitlements(RAMP_PROVIDERS, defaults.ramps, overrides?.ramps),
     earn: resolveFamilyEntitlements(EARN_PROVIDERS, defaults.earn),
   };

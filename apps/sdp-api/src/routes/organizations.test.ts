@@ -1,4 +1,3 @@
-import { hashString } from "@sdp/payments/hash";
 import type { Organization } from "@sdp/types/organizations";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
@@ -37,10 +36,8 @@ async function setMemberRole(role: "admin" | "member"): Promise<void> {
 }
 
 describe("Organizations routes", () => {
-  let validKeyHash: string;
   beforeEach(async () => {
     await seedTestDatabase(env);
-    validKeyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
   });
   afterEach(async () => {
     await clearKVStores(env);
@@ -51,14 +48,15 @@ describe("Organizations routes", () => {
         .prepare("INSERT INTO organizations (id, name, slug, tier, status) VALUES (?, ?, ?, ?, ?)")
         .bind(TEST_ORG.id, TEST_ORG.name, TEST_ORG.slug, TEST_ORG.tier, TEST_ORG.status)
         .run();
-      await seedApiKeyRow(env, validKeyHash, TEST_SEEDED_API_KEY);
+      await seedOrganizationMember("member");
+      await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
     });
     it("returns organization details", async () => {
       const res = await app.request(
         `/v1/organizations/${TEST_ORG.id}`,
         {
           headers: {
-            Authorization: `Bearer ${TEST_API_KEY.raw}`,
+            Authorization: `Bearer ${clerkToken}`,
           },
         },
         env
@@ -85,7 +83,7 @@ describe("Organizations routes", () => {
         .run();
       const res = await app.request(
         `/v1/organizations/${TEST_ORG.id}`,
-        { headers: { Authorization: `Bearer ${TEST_API_KEY.raw}` } },
+        { headers: { Authorization: `Bearer ${clerkToken}` } },
         env
       );
       expect(res.status).toBe(200);
@@ -112,7 +110,7 @@ describe("Organizations routes", () => {
         `/v1/organizations/${TEST_ORG.id}`,
         {
           headers: {
-            Authorization: `Bearer ${TEST_API_KEY.raw}`,
+            Authorization: `Bearer ${clerkToken}`,
           },
         },
         env
@@ -158,7 +156,7 @@ describe("Organizations routes", () => {
         "/v1/organizations/org_different12345",
         {
           headers: {
-            Authorization: `Bearer ${TEST_API_KEY.raw}`,
+            Authorization: `Bearer ${clerkToken}`,
           },
         },
         env

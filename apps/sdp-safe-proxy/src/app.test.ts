@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import {
+  SAFE_PROXY_FROM_PROVIDER_HEADER,
+  SAFE_PROXY_LOCAL_CALLER_HEADER,
+  type SafeProxyErrorCode,
+  type SafeProxyProvider,
+} from "@sdp/types/safe-proxy";
 import { importSPKI, jwtVerify } from "jose";
-import type { ProviderCredentials } from "@/app";
-import { FROM_PROVIDER_HEADER, LOCAL_CALLER_HEADER } from "@/endpoints/protocol";
-import type { SafeProxyProvider } from "@/endpoints/providers";
 import { localCaller } from "@/middleware";
+import type { ProviderCredentials } from "@/provider-auth";
 import { SERVED_CLUSTER, servedHost } from "@/test/helpers/clusters";
 import {
   createForwardApp,
@@ -28,22 +32,29 @@ const FAILING_CREDENTIALS = {
   },
 } satisfies ProviderCredentials;
 
-const errorBody = (error: string) => JSON.stringify({ error });
+const errorBody = (error: SafeProxyErrorCode) => JSON.stringify({ error });
 
 const answerOf = async (response: Response) => ({
   status: response.status,
-  fromProvider: response.headers.get(FROM_PROVIDER_HEADER),
+  fromProvider: response.headers.get(SAFE_PROXY_FROM_PROVIDER_HEADER),
   body: await response.text(),
 });
 
-const ownAnswers: [string, number, string, string, ForwardRequest?, ForwardAppOptions?][] = [
+const ownAnswers: [
+  string,
+  number,
+  SafeProxyErrorCode,
+  string,
+  ForwardRequest?,
+  ForwardAppOptions?,
+][] = [
   ["a forged identity token", 401, "sdp_safe_proxy_unauthorized", WALLETS, { token: "forged" }],
   [
     "no token, even naming a local caller",
     401,
     "sdp_safe_proxy_unauthorized",
     WALLETS,
-    { token: null, headers: { [LOCAL_CALLER_HEADER]: "api" } },
+    { token: null, headers: { [SAFE_PROXY_LOCAL_CALLER_HEADER]: "api" } },
   ],
   [
     "an unknown service account",
@@ -124,7 +135,7 @@ it("a local proxy takes a caller only on its loopback address, by the name it gi
     ["localhost:8791", "api"],
     ["127.0.0.1:8791", "admin"],
   ]) {
-    const headers = { host, [LOCAL_CALLER_HEADER]: caller };
+    const headers = { host, [SAFE_PROXY_LOCAL_CALLER_HEADER]: caller };
     answers.push(await answerOf(await local.send(WALLETS, { token: null, headers })));
   }
 
@@ -215,7 +226,7 @@ it("signs the Fireblocks target and body exactly as sent", async (t) => {
   );
 });
 
-it("sends Fireblocks the idempotency key of a sign-only program call and not of a transfer", async (t) => {
+it("sends Fireblocks the idempotency key of a sign-only program call and of a transfer", async (t) => {
   const forwardApp = createForwardApp(t);
   for (const body of [
     '{"operation":"PROGRAM_CALL","extraParameters":{"signOnly":true}}',
@@ -228,7 +239,10 @@ it("sends Fireblocks the idempotency key of a sign-only program call and not of 
   const sent = { "content-type": "application/json", "x-api-key": "fireblocks-key-k4w" };
   assert.deepEqual(
     forwardApp.calls.map(({ headers: { authorization, ...headers } }) => headers),
-    [{ ...sent, "idempotency-key": "idem-3c8" }, sent]
+    [
+      { ...sent, "idempotency-key": "idem-3c8" },
+      { ...sent, "idempotency-key": "idem-3c8" },
+    ]
   );
 });
 
@@ -241,7 +255,7 @@ it("passes back the provider's status, body and content type, marked as the prov
           "content-type": "application/problem+json",
           "set-cookie": "session=provider-7a2",
           "x-request-id": "provider-req-9f1",
-          [FROM_PROVIDER_HEADER]: "0",
+          [SAFE_PROXY_FROM_PROVIDER_HEADER]: "0",
         },
       }),
   });
@@ -257,7 +271,7 @@ it("passes back the provider's status, body and content type, marked as the prov
       status: 403,
       headers: {
         "content-type": "application/problem+json",
-        [FROM_PROVIDER_HEADER]: "1",
+        [SAFE_PROXY_FROM_PROVIDER_HEADER]: "1",
         "x-request-id": "req-7d1",
       },
       body: errorBody("sdp_safe_proxy_caller_not_allowed"),
@@ -308,6 +322,7 @@ it("logs the request id, the cluster, the endpoint's pattern and the outcome at 
       cluster: SERVED_CLUSTER,
       endpoint: "POST /v1/wallets/{wallet}/rpc",
       error: null,
+      store_cause: null,
       status: 200,
     }),
     written("warn", "WARNING", {
@@ -317,6 +332,7 @@ it("logs the request id, the cluster, the endpoint's pattern and the outcome at 
       cluster: SERVED_CLUSTER,
       endpoint: "GET /v1/wallets",
       error: "sdp_safe_proxy_caller_not_allowed",
+      store_cause: null,
       status: 403,
     }),
     written("warn", "WARNING", {
@@ -326,6 +342,7 @@ it("logs the request id, the cluster, the endpoint's pattern and the outcome at 
       cluster: null,
       endpoint: null,
       error: "sdp_safe_proxy_not_found",
+      store_cause: null,
       status: 404,
     }),
     written("error", "ERROR", {
@@ -335,6 +352,7 @@ it("logs the request id, the cluster, the endpoint's pattern and the outcome at 
       cluster: SERVED_CLUSTER,
       endpoint: "GET /v1/vault/accounts_paged",
       error: "Error",
+      store_cause: null,
       status: 500,
     }),
   ]);

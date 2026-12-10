@@ -1,12 +1,16 @@
 import type { ByokCustodyProvider, ProviderCredentialStatus } from "@sdp/types/custody";
-import { beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
-import { GcpSecretManagerCredentialSecretStore } from "@/services/credential-secret-store";
 import { TEST_CUSTODY_PUBLIC_KEY } from "@/test/fixtures/custody";
+import { testCredentialFingerprint } from "@/test/helpers/custody-connections";
 import { env as baseEnv } from "@/test/helpers/env";
-import { seedFireblocksTransfer } from "@/test/helpers/fireblocks-transfers";
+import {
+  seedFireblocksTransfer,
+  TEST_FIREBLOCKS_INTENT,
+} from "@/test/helpers/fireblocks-transfers";
 import { seedDefaultProjects } from "@/test/helpers/projects";
+import { stubSafeProxyCredentials } from "@/test/helpers/safe-proxy-credentials";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { cleanupRetiredProviderCredentialSecrets } from "./cleanup-provider-credential-secrets";
 import {
@@ -15,8 +19,6 @@ import {
 } from "./retire-deleted-organization-secrets";
 import { retireOrphanedSecrets } from "./retire-orphaned-secrets";
 
-// The real Secret Manager store, built from the deployment's settings; only its
-// two network calls are stubbed.
 const env = { ...baseEnv, GCP_SECRET_MANAGER_PROJECT_ID: "sdp-test-project" };
 
 const ORG = "org_deleted_secrets";
@@ -25,7 +27,7 @@ const USER = "usr_deleted_secrets";
 const db = () => getDb(env);
 
 function secretRef(id: string) {
-  return `projects/p/secrets/sdp-provider-credentials-${id}`;
+  return `projects/sdp-test-project/secrets/sdp-provider-credentials-${id}`;
 }
 function versionRef(id: string) {
   return `${secretRef(id)}/versions/1`;
@@ -43,9 +45,9 @@ async function insertCredential(params: {
   await db().execute(
     `INSERT INTO provider_credentials (
        id, organization_id, project_id, provider, label, scope, source, storage_backend,
-       secret_ref, secret_version_ref, encrypted_secret_payload, status,
+       secret_ref, secret_version_ref, encrypted_secret_payload, credential_fingerprint, status,
        secret_retention_expires_at, created_by, secret_next_scan_at
-     ) VALUES (?, ?, ?, ?, 'Test', 'project', 'stored', ?, ?, ?, ?, ?, ?, ?, ?::timestamptz)`,
+     ) VALUES (?, ?, ?, ?, 'Test', 'project', 'stored', ?, ?, ?, ?, ?, ?, ?, ?, ?::timestamptz)`,
     [
       params.id,
       ORG,
@@ -55,6 +57,7 @@ async function insertCredential(params: {
       gcp ? secretRef(params.id) : null,
       gcp ? versionRef(params.id) : null,
       gcp ? null : "v2.ciphertext",
+      testCredentialFingerprint(params.provider, params.id),
       params.status ?? "active",
       params.retentionExpiresAt ?? null,
       USER,
@@ -72,10 +75,19 @@ async function insertCustodyConnection(
   await db().execute(
     `INSERT INTO custody_connections (
        id, organization_id, project_id, provider, scope, provider_credential_id,
-       provider_credential_scope_key, status, last_check_status, last_check_at, activated_at,
-       created_by
-     ) VALUES (?, ?, ?, ?, 'project', ?, ?, 'active', 'success', sdp_iso_now(), sdp_iso_now(), ?)`,
-    [id, ORG, PROJECT, provider, credentialId, PROJECT, USER]
+       provider_credential_scope_key, fireblocks_vault_account_id, status, last_check_status,
+       last_check_at, activated_at, created_by
+     ) VALUES (?, ?, ?, ?, 'project', ?, ?, ?, 'active', 'success', sdp_iso_now(), sdp_iso_now(), ?)`,
+    [
+      id,
+      ORG,
+      PROJECT,
+      provider,
+      credentialId,
+      PROJECT,
+      provider === "fireblocks" ? TEST_FIREBLOCKS_INTENT.vaultAccountId : null,
+      USER,
+    ]
   );
 }
 
@@ -115,10 +127,22 @@ async function seedSecrets() {
   );
   await db().execute(
     `INSERT INTO fireblocks_csr_requests
-       (id, organization_id, project_id, idempotency_key, csr_pem, encrypted_private_key,
-        created_by, expires_at)
-     VALUES ('csr_deleted', ?, ?, 'csr-key', 'pem', 'v2.key', ?, '2999-01-01T00:00:00.000Z')`,
-    [ORG, PROJECT, USER]
+       (id, organization_id, project_id, idempotency_key, csr_pem, provider_credential_id,
+        key_version_ref, created_by, expires_at)
+     VALUES ('csr_deleted', ?, ?, 'csr-key', 'pem', 'pcred_csr_deleted', ?, ?,
+             '2999-01-01T00:00:00.000Z')`,
+    [ORG, PROJECT, versionRef("pcred_csr_deleted"), USER]
+  );
+  await db().execute(
+    `INSERT INTO fireblocks_csr_requests
+       (id, status, organization_id, project_id, idempotency_key, csr_pem, provider_credential_id,
+        key_version_ref, created_by, expires_at)
+     SELECT v.id, v.status, ?, ?, v.id, v.csr_pem, v.credential, v.key_ref, ?,
+            '2999-01-01T00:00:00.000Z'
+       FROM (VALUES ('csr_generating', 'generating', NULL, 'pcred_csr_generating', NULL),
+                    ('csr_archived', 'archived', 'pem', 'pcred_csr_archived', ?))
+         AS v(id, status, csr_pem, credential, key_ref)`,
+    [ORG, PROJECT, USER, versionRef("pcred_csr_archived")]
   );
   await db().execute(
     `INSERT INTO private_channel_users (id, organization_id, project_id, spc_credential_ciphertext)
@@ -222,19 +246,19 @@ async function holdRetirementPastItsCheck() {
   };
 }
 
-let destroyVersion: MockInstance<GcpSecretManagerCredentialSecretStore["destroyVersion"]>;
+const csrRow = () =>
+  db().queryOne(
+    `SELECT status, provider_credential_id, key_version_ref, expires_at
+     FROM fireblocks_csr_requests WHERE id = 'csr_deleted'`
+  );
+let safeProxy: ReturnType<typeof stubSafeProxyCredentials>;
 
 beforeEach(async () => {
   vi.restoreAllMocks();
-  destroyVersion = vi
-    .spyOn(GcpSecretManagerCredentialSecretStore.prototype, "destroyVersion")
-    .mockResolvedValue(undefined);
-  // Secret Manager lists each container's one live version.
-  vi.spyOn(GcpSecretManagerCredentialSecretStore.prototype, "listVersions").mockImplementation(
-    async ({ secretRef: ref }) => ({
-      versions: [{ secretVersionRef: `${ref}/versions/1`, state: "ENABLED" }],
-    })
-  );
+  safeProxy = stubSafeProxyCredentials();
+  for (const id of ["cred_fb", "cred_privy_retired", "cred_rings"]) {
+    safeProxy.seedVersion(secretRef(id));
+  }
   await seedTestDatabase(env);
   await db().execute(
     `INSERT INTO organizations (id, name, slug, tier, status)
@@ -280,7 +304,7 @@ describe("retireOrganizationSecrets", () => {
         credentials: 4,
         queuedVersions: 1,
         connections: 3,
-        csrKeys: 1,
+        csrKeys: 2,
         privateChannelCredentials: 1,
       },
     });
@@ -320,10 +344,35 @@ describe("retireOrganizationSecrets", () => {
       )
     ).toEqual({ status: "deactivated", is_default: false });
     expect(
-      await db().queryOne(
-        "SELECT status, encrypted_private_key FROM fireblocks_csr_requests WHERE id = 'csr_deleted'"
+      await db().queryMany(
+        `SELECT id, status, provider_credential_id, key_version_ref,
+                expires_at <= sdp_iso_now() AS expired
+         FROM fireblocks_csr_requests WHERE organization_id = ? ORDER BY id`,
+        [ORG]
       )
-    ).toEqual({ status: "archived", encrypted_private_key: null });
+    ).toEqual([
+      {
+        id: "csr_archived",
+        status: "archived",
+        provider_credential_id: "pcred_csr_archived",
+        key_version_ref: versionRef("pcred_csr_archived"),
+        expired: false,
+      },
+      {
+        id: "csr_deleted",
+        status: "active",
+        provider_credential_id: "pcred_csr_deleted",
+        key_version_ref: versionRef("pcred_csr_deleted"),
+        expired: true,
+      },
+      {
+        id: "csr_generating",
+        status: "generating",
+        provider_credential_id: "pcred_csr_generating",
+        key_version_ref: null,
+        expired: true,
+      },
+    ]);
     expect(
       await db().queryOne(
         `SELECT spc_credential_ciphertext, disabled_at IS NOT NULL AS disabled
@@ -340,8 +389,7 @@ describe("retireOrganizationSecrets", () => {
     // The existing jobs destroy what the retirement handed them.
     await cleanupRetiredProviderCredentialSecrets(env);
     expect(await retireOrphanedSecrets(env)).toEqual({ retired: 1, failed: 0 });
-    const destroyed = destroyVersion.mock.calls.map(([input]) => input.secretVersionRef);
-    expect(destroyed.sort()).toEqual(
+    expect([...safeProxy.destroyed].sort()).toEqual(
       [versionRef("cred_fb"), versionRef("cred_privy_retired"), versionRef("cred_rings")].sort()
     );
     expect((await credentials()).filter((row) => row.secret_retention_expires_at !== null)).toEqual(
@@ -366,6 +414,7 @@ describe("retireOrganizationSecrets", () => {
         "SELECT id, status FROM custody_connections WHERE organization_id = ? ORDER BY id",
         [ORG]
       ),
+      csr: await csrRow(),
     };
     // The private channel write is the retirement's last; fail it after every
     // Credential, Connection and queued version has moved.
@@ -388,11 +437,7 @@ describe("retireOrganizationSecrets", () => {
       )
     ).toEqual(before.connections);
     expect(await db().queryMany("SELECT id FROM secret_retirements")).toEqual([]);
-    expect(
-      await db().queryOne(
-        "SELECT encrypted_private_key FROM fireblocks_csr_requests WHERE id = 'csr_deleted'"
-      )
-    ).toEqual({ encrypted_private_key: "v2.key" });
+    expect(await csrRow()).toEqual(before.csr);
   });
 
   it("stops a pending Fireblocks request and waits until it can no longer be cancelled", async () => {
@@ -604,10 +649,10 @@ describe("retireDeletedOrganizationSecrets", () => {
     await db().execute(
       `INSERT INTO provider_credentials (
          id, organization_id, project_id, provider, label, scope, source, storage_backend,
-         encrypted_secret_payload, status, created_by
+         encrypted_secret_payload, credential_fingerprint, status, created_by
        ) VALUES ('cred_other', ?, ?, 'privy', 'Other', 'project', 'stored', 'encrypted_db',
-         'v2.other', 'active', ?)`,
-      [other, `${PROJECT}_other`, USER]
+         'v2.other', ?, 'active', ?)`,
+      [other, `${PROJECT}_other`, testCredentialFingerprint("privy", "cred_other"), USER]
     );
     await seedSecrets();
     await markDeleted();
@@ -618,5 +663,27 @@ describe("retireDeletedOrganizationSecrets", () => {
         "SELECT status, encrypted_secret_payload FROM provider_credentials WHERE id = 'cred_other'"
       )
     ).toEqual({ status: "active", encrypted_secret_payload: "v2.other" });
+  });
+
+  it("retires an organization whose only secret is a CSR still generating its key", async () => {
+    await db().execute(
+      `INSERT INTO fireblocks_csr_requests (id, status, organization_id, project_id,
+         idempotency_key, provider_credential_id, created_by, expires_at)
+       VALUES ('csr_only', 'generating', ?, ?, 'csr-only', 'pcred_csr_only', ?,
+         '2999-01-01T00:00:00.000Z')`,
+      [ORG, PROJECT, USER]
+    );
+    await markDeleted();
+
+    expect(await retireDeletedOrganizationSecrets(env)).toEqual({
+      retired: 1,
+      waiting: 0,
+      failed: 0,
+    });
+    expect(
+      await db().queryOne(
+        "SELECT expires_at <= sdp_iso_now() AS expired FROM fireblocks_csr_requests WHERE id = 'csr_only'"
+      )
+    ).toEqual({ expired: true });
   });
 });

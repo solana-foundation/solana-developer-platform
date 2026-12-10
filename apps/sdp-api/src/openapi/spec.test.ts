@@ -20,7 +20,7 @@ import { ERROR_CODES } from "@/lib/errors";
 import { declaredIdempotency, declaredIdempotencyRecovery } from "@/middleware/idempotency";
 import {
   ANONYMOUS_MAX_REQUESTS,
-  RATE_LIMIT_TIERS,
+  API_KEY_MAX_REQUESTS,
   RATE_LIMIT_WINDOW_MS,
 } from "@/middleware/rate-limit";
 import { routeOwnerOf } from "@/routes/route-modules";
@@ -583,7 +583,6 @@ describe("OpenAPI spec", () => {
       "Integrations",
       "Issuance",
       "Payments",
-      "Compliance",
       "Counterparties",
       "Asset Profiles",
       "Earn",
@@ -727,7 +726,7 @@ describe("OpenAPI spec", () => {
   });
 
   // A custody provider publishes where the channel offers it in either mode, and
-  // local signing (self-hosted only) never does. Pinned so a promotion is a visible change.
+  // local signing (local deployments only) never does. Pinned so a promotion is a visible change.
   it("names only Privy as a custody provider on stable, every one but local on experimental", () => {
     const stable = createPublicOpenApiDocument({ releaseChannel: "stable" });
     const serialized = JSON.stringify(stable);
@@ -847,7 +846,7 @@ describe("OpenAPI spec", () => {
     for (const releaseChannel of SDP_RELEASE_CHANNEL_NAMES) {
       expect(createPublicSurfaceManifest(releaseChannel).rateLimits).toEqual({
         windowSeconds: RATE_LIMIT_WINDOW_MS / 1000,
-        apiKeyTiers: RATE_LIMIT_TIERS,
+        perApiKey: API_KEY_MAX_REQUESTS,
         unauthenticatedPerIp: ANONYMOUS_MAX_REQUESTS,
       });
     }

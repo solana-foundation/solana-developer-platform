@@ -177,7 +177,7 @@ describe("AuditService", () => {
     "keeps the full IP unless the entry marks its requester anonymous (%s)",
     async (anonymousRequester, ip, userAgent) => {
       const { queryOne, audit } = criticalIntentAudit();
-      // A request through a self-hosted ingress that sets the client address.
+      // A request through an ingress that replaces forwarding headers.
       const env: Env = {
         ENVIRONMENT: "development",
         API_VERSION: "v1",

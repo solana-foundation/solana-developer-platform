@@ -3,17 +3,14 @@
 import { ACTIONS, type Action } from "@sdp/types/actions";
 import { API_KEY_WALLET_SCOPES } from "@sdp/types/api-keys";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
-import { normalizeNullableStoredTimestamp, utcTimestampSchema } from "@sdp/types/timestamps";
+import { utcTimestampSchema } from "@sdp/types/timestamps";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
-import { DateTimePicker } from "@sdp/ui/date-picker";
-import { Input } from "@sdp/ui/input";
 import { Label } from "@sdp/ui/label";
-import { Textarea } from "@sdp/ui/textarea";
-import { CircleCheck, FileText, Globe, KeyRound, Layers, Search, Wallet } from "lucide-react";
+import { CircleCheck, FileText, Globe, KeyRound, Layers, Wallet } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useMemo, useState, useTransition } from "react";
-import { toast } from "sonner";
+import { type ReactNode, useState } from "react";
+import useSWR, { useSWRConfig } from "swr";
 import { z } from "zod";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
@@ -26,23 +23,30 @@ import {
 } from "@/lib/date-format";
 import { parseAllowedIps } from "@/lib/ip-allowlist-input";
 import { useProjectHref } from "@/lib/use-dashboard-project";
+import { useOutcomeUnknownNotice } from "@/lib/use-outcome-unknown";
 import { useStepFade } from "@/lib/use-step-fade";
 import { useZodForm } from "@/lib/use-zod-form";
-import { saveApiKeyAuthoringAction } from "./actions";
 import {
   API_KEY_AUTHORING_STEPS,
   type ApiKeyAuthoringDraft,
-  type ApiKeyAuthoringExistingKey,
-  type ApiKeyAuthoringMode,
   type ApiKeyAuthoringStep,
   createApiKeyAuthoringDraft,
   defaultWalletScopeForGrants,
   isAuthoringStepComplete,
 } from "./api-key-authoring";
+import {
+  ApiKeyAllowedIpsField,
+  ApiKeyExpiryField,
+  ApiKeyNameField,
+  ApiKeyWalletAccessFields,
+} from "./api-key-fields";
 import { grantSummaryLines, grantsSummaryLabel } from "./api-key-grant-labels";
 import { ApiKeyGrantPicker } from "./api-key-grant-picker";
-
-const API_KEYS_PATH = "/dashboard/api-keys";
+import { type ApiKeyDraftFailure, createApiKey, type IssuedApiKey } from "./api-key-mutations";
+import { walletDisplayName } from "./api-key-presentation";
+import { API_KEYS_PAGE_PATH, fetchApiKeyWalletsClient } from "./api-keys.data";
+import { apiKeysQueryKeys, evictApiKeys } from "./api-keys-query-key";
+import { GeneratedApiKeyModal } from "./generated-key-modal";
 
 const apiKeyFormSchema = z.object({
   name: z.string(),
@@ -58,63 +62,49 @@ function apiKeyAuthoringStepSchema(
   step: ApiKeyAuthoringStep,
   t: ReturnType<typeof useTranslations>
 ) {
-  const name = apiKeyFormSchema.shape.name.refine((value) => value.trim().length > 0, {
-    message: t("DashboardCustody.apiKeyNameRequired"),
-  });
-  const grants = apiKeyFormSchema.shape.grants.min(1, t("DashboardCustody.apiKeyGrantsRequired"));
+  return apiKeyFormSchema.transform(({ expiryWallTime, ...draft }, ctx) => {
+    if (step !== "details" || expiryWallTime === null) return draft;
+    if (expiryWallTime === "") return { ...draft, expiresAt: "" };
 
-  return apiKeyFormSchema
-    .extend({
-      name: step === "details" || step === "review" ? name : apiKeyFormSchema.shape.name,
-      grants: step === "permissions" || step === "review" ? grants : apiKeyFormSchema.shape.grants,
-    })
-    .transform(({ expiryWallTime, ...draft }, ctx) => {
-      // An untouched picker preserves the original instant, including the later hour of a DST fold.
-      if (step !== "details" || expiryWallTime === null) return draft;
-      if (expiryWallTime === "") return { ...draft, expiresAt: "" };
-
-      const expiresAt = parseBrowserDateTimePickerValue(expiryWallTime);
-      if (expiresAt !== null) return { ...draft, expiresAt };
-      ctx.addIssue({
-        code: "custom",
-        path: ["expiryWallTime"],
-        message: t("DashboardCustody.invalidExpirationDate"),
-      });
-      return z.NEVER;
+    const expiresAt = parseBrowserDateTimePickerValue(expiryWallTime);
+    if (expiresAt !== null) return { ...draft, expiresAt };
+    ctx.addIssue({
+      code: "custom",
+      path: ["expiryWallTime"],
+      message: t("DashboardCustody.invalidExpirationDate"),
     });
+    return z.NEVER;
+  });
 }
 
-interface ApiKeyAuthoringWorkspaceProps {
-  mode: ApiKeyAuthoringMode;
-  wallets: PaymentsDashboardWallet[];
+type SubmitStage =
+  | { kind: "editing" }
+  | { kind: "submitting" }
+  | { kind: "failed"; error: string }
+  | { kind: "showingSecret"; apiKey: IssuedApiKey }
+  | { kind: "leaving" };
+
+function submitLocked(stage: SubmitStage): boolean {
+  switch (stage.kind) {
+    case "editing":
+    case "failed":
+      return false;
+    case "submitting":
+    case "showingSecret":
+    case "leaving":
+      return true;
+    default: {
+      const unknownStage: never = stage;
+      throw new Error(`Unknown submit stage: ${String(unknownStage)}`);
+    }
+  }
+}
+
+type ApiKeyAuthoringWorkspaceProps = {
+  initialWallets: PaymentsDashboardWallet[];
   /** The actions this deployment's release channel lets a key hold. */
   offeredActions: Action[];
-  initialKey?: ApiKeyAuthoringExistingKey;
-}
-
-function draftFromInitialKey(initialKey?: ApiKeyAuthoringExistingKey): ApiKeyAuthoringDraft {
-  const empty = createApiKeyAuthoringDraft();
-  if (!initialKey) return empty;
-  return {
-    ...empty,
-    name: initialKey.name,
-    expiresAt: normalizeNullableStoredTimestamp(initialKey.expiresAt) ?? "",
-    walletScope: initialKey.walletScope,
-    selectedWalletIds: initialKey.walletIds,
-    grants: initialKey.grants,
-    allowedIps: (initialKey.allowedIps ?? []).join("\n"),
-  };
-}
-
-function walletLabel(wallet: PaymentsDashboardWallet): string {
-  return wallet.label?.trim() || wallet.walletId;
-}
-
-/** The wallets the key's scope reaches: every wallet, or the selected ones. */
-function shortAddress(value: string): string {
-  if (value.length <= 16) return value;
-  return `${value.slice(0, 7)}...${value.slice(-7)}`;
-}
+};
 
 function WorkSection({
   title,
@@ -219,17 +209,11 @@ function DetailsStep({
       <div className="mt-5 space-y-4">
         <WorkSection title={t("DashboardCustody.apiKeyIdentity")}>
           <div className="grid gap-4 sm:grid-cols-2">
-            <div className="sm:col-span-2">
-              <Label htmlFor="api-key-name">{t("DashboardCustody.nameLabel")}</Label>
-              <Input
-                id="api-key-name"
-                className="mt-2"
-                value={draft.name}
-                onChange={(event) => update({ name: event.currentTarget.value })}
-                placeholder={t("DashboardCustody.namePlaceholder")}
-                autoFocus
-              />
-            </div>
+            <ApiKeyNameField
+              className="sm:col-span-2"
+              value={draft.name}
+              onChange={(name) => update({ name })}
+            />
             <div>
               <Label htmlFor="api-key-environment">{t("DashboardCustody.environment")}</Label>
               <div
@@ -239,42 +223,17 @@ function DetailsStep({
                 {environment}
               </div>
             </div>
-            <div>
-              <Label htmlFor="api-key-expiration">{t("DashboardCustody.expirationOptional")}</Label>
-              <DateTimePicker
-                id="api-key-expiration"
-                className="mt-2"
-                value={expiryInput}
-                onChange={(value) => {
-                  if (value !== expiryInput) onExpiryChange(value);
-                }}
-              />
-              {expiryError ? (
-                <p role="alert" className="mt-2 text-sm text-error">
-                  {expiryError}
-                </p>
-              ) : null}
-            </div>
+            <ApiKeyExpiryField value={expiryInput} error={expiryError} onChange={onExpiryChange} />
           </div>
         </WorkSection>
         <WorkSection
           title={t("DashboardCustody.apiKeyNetworkAccess")}
           description={t("DashboardCustody.apiKeyNetworkAccessDescription")}
         >
-          <Label htmlFor="api-key-allowed-ips">{t("DashboardCustody.apiKeyAllowedIpsLabel")}</Label>
-          <Textarea
-            id="api-key-allowed-ips"
-            className="mt-2"
-            rows={3}
+          <ApiKeyAllowedIpsField
             value={draft.allowedIps}
-            onChange={(event) => update({ allowedIps: event.currentTarget.value })}
-            placeholder={"203.0.113.10\n198.51.100.0/24"}
-            aria-describedby="api-key-allowed-ips-helper"
-            spellCheck={false}
+            onChange={(allowedIps) => update({ allowedIps })}
           />
-          <p id="api-key-allowed-ips-helper" className="mt-2 text-xs text-secondary">
-            {t("DashboardCustody.apiKeyAllowedIpsHelper")}
-          </p>
         </WorkSection>
       </div>
     </div>
@@ -321,36 +280,6 @@ function PermissionsStep({
   );
 }
 
-function WalletRow({
-  wallet,
-  checked,
-  onToggle,
-}: {
-  wallet: PaymentsDashboardWallet;
-  checked: boolean;
-  onToggle: () => void;
-}) {
-  const t = useTranslations();
-  const label = walletLabel(wallet);
-  return (
-    <div className="flex items-center gap-3 border-b border-border-subtle px-3 py-3 last:border-b-0">
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={onToggle}
-        aria-label={t("DashboardCustody.apiKeySelectWallet", { wallet: label })}
-      />
-      <div className="flex size-8 shrink-0 items-center justify-center rounded-md bg-fill-subtle text-secondary">
-        <Wallet className="size-4" />
-      </div>
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium text-primary">{label}</p>
-        <p className="truncate text-xs text-secondary">{shortAddress(wallet.publicKey)}</p>
-      </div>
-    </div>
-  );
-}
-
 function AccessStep({
   draft,
   wallets,
@@ -361,22 +290,6 @@ function AccessStep({
   update: (patch: Partial<ApiKeyAuthoringDraft>) => void;
 }) {
   const t = useTranslations();
-  const [search, setSearch] = useState("");
-  const selectedWallets = wallets.filter((wallet) => draft.selectedWalletIds.includes(wallet.id));
-  const filteredWallets = wallets.filter((wallet) => {
-    const query = search.trim().toLowerCase();
-    if (!query) return true;
-    return `${walletLabel(wallet)} ${wallet.walletId} ${wallet.publicKey}`
-      .toLowerCase()
-      .includes(query);
-  });
-  const toggleWallet = (walletId: string) => {
-    const selectedWalletIds = draft.selectedWalletIds.includes(walletId)
-      ? draft.selectedWalletIds.filter((item) => item !== walletId)
-      : [...draft.selectedWalletIds, walletId];
-    update({ selectedWalletIds });
-  };
-
   return (
     <div>
       <h2 className="text-2xl font-medium text-primary">
@@ -387,81 +300,12 @@ function AccessStep({
       </p>
       <div className="mt-5 space-y-4">
         <WorkSection title={t("DashboardCustody.walletAccess")}>
-          <div className="space-y-3">
-            <label className="flex items-start gap-3 rounded-lg border border-border-default p-3">
-              <input
-                type="radio"
-                name="wallet-scope"
-                checked={draft.walletScope === "all"}
-                onChange={() => update({ walletScope: "all" })}
-                className="mt-1"
-              />
-              <span>
-                <span className="block text-sm font-medium text-primary">
-                  {t("DashboardCustody.allWallets")}
-                </span>
-                <span className="mt-1 block text-xs text-secondary">
-                  {t("DashboardCustody.apiKeyAllWalletsHelper")}
-                </span>
-              </span>
-            </label>
-            <label className="flex items-start gap-3 rounded-lg border border-border-default p-3">
-              <input
-                type="radio"
-                name="wallet-scope"
-                checked={draft.walletScope === "selected"}
-                onChange={() => {
-                  update({ walletScope: "selected" });
-                }}
-                className="mt-1"
-              />
-              <span>
-                <span className="block text-sm font-medium text-primary">
-                  {t("DashboardCustody.selectedWallets")}
-                </span>
-                <span className="mt-1 block text-xs text-secondary">
-                  {t("DashboardCustody.selectedWalletsDescription")}
-                </span>
-              </span>
-            </label>
-          </div>
-          {draft.walletScope === "selected" ? (
-            <div className="mt-4">
-              <div className="flex items-center justify-between gap-3">
-                <Label htmlFor="api-key-wallet-search">
-                  {t("DashboardCustody.apiKeySelectedWalletCount", {
-                    count: selectedWallets.length,
-                  })}
-                </Label>
-              </div>
-              <div className="relative mt-2">
-                <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" />
-                <Input
-                  id="api-key-wallet-search"
-                  value={search}
-                  onChange={(event) => setSearch(event.currentTarget.value)}
-                  placeholder={t("DashboardCustody.apiKeySearchWallets")}
-                  className="pl-9"
-                />
-              </div>
-              <div className="mt-2 max-h-72 overflow-y-auto rounded-lg border border-border-default">
-                {filteredWallets.length > 0 ? (
-                  filteredWallets.map((wallet) => (
-                    <WalletRow
-                      key={wallet.id}
-                      wallet={wallet}
-                      checked={draft.selectedWalletIds.includes(wallet.id)}
-                      onToggle={() => toggleWallet(wallet.id)}
-                    />
-                  ))
-                ) : (
-                  <p className="p-4 text-sm text-secondary">
-                    {t("DashboardCustody.apiKeyNoWalletSearchResults")}
-                  </p>
-                )}
-              </div>
-            </div>
-          ) : null}
+          <ApiKeyWalletAccessFields
+            walletScope={draft.walletScope}
+            selectedWalletIds={draft.selectedWalletIds}
+            wallets={wallets}
+            onChange={update}
+          />
         </WorkSection>
       </div>
     </div>
@@ -527,7 +371,9 @@ function ReviewStep({
           {draft.walletScope === "selected" ? (
             <ReviewLine
               label={t("DashboardCustody.selectedWallets")}
-              value={selectedWallets.map(walletLabel).join(", ") || t("DashboardCustody.none")}
+              value={
+                selectedWallets.map(walletDisplayName).join(", ") || t("DashboardCustody.none")
+              }
             />
           ) : null}
         </WorkSection>
@@ -611,43 +457,42 @@ function KeySummary({
   );
 }
 
-/** The footer's forward action: Continue until the review, then the save it commits to. */
+/** The footer's forward action: Continue until the review, then the create it commits to. */
 function primaryActionLabel(
   step: ApiKeyAuthoringStep,
-  mode: ApiKeyAuthoringMode,
   t: ReturnType<typeof useTranslations>
 ): string {
-  if (step !== "review") return t("DashboardCustody.continue");
-  return mode === "create"
-    ? t("DashboardCustody.createKey")
-    : t("DashboardCustody.apiKeySaveChanges");
+  return step === "review" ? t("DashboardCustody.createKey") : t("DashboardCustody.continue");
 }
 
 export function ApiKeyAuthoringWorkspace({
-  mode,
-  wallets,
+  initialWallets,
   offeredActions,
-  initialKey,
 }: ApiKeyAuthoringWorkspaceProps) {
   const t = useTranslations();
   const timeZone = useTimeZone();
   const router = useRouter();
   const href = useProjectHref();
+  const { mutate } = useSWRConfig();
+  const { data: wallets } = useSWR(apiKeysQueryKeys.wallets(), fetchApiKeyWalletsClient, {
+    fallbackData: initialWallets,
+  });
+  const notice = useOutcomeUnknownNotice(apiKeysQueryKeys.isApiKeysKey);
   const { sdpEnvironment, selectedProjectId } = useDashboardWorkspace();
   const [currentStep, setCurrentStep] = useState<ApiKeyAuthoringStep>("details");
-  const initialDraft = useMemo(
-    () => ({ ...draftFromInitialKey(initialKey), expiryWallTime: null }),
-    [initialKey]
-  );
-  const form = useZodForm(apiKeyAuthoringStepSchema(currentStep, t), initialDraft);
+  const form = useZodForm(apiKeyAuthoringStepSchema(currentStep, t), {
+    ...createApiKeyAuthoringDraft(),
+    expiryWallTime: null,
+  });
   const draft = form.values;
   // A new key's wallet scope follows its grants until the person picks one:
   // an execute grant starts it on Selected wallets (HOO-2099).
-  const [walletScopeChosen, setWalletScopeChosen] = useState(mode === "edit");
+  const [walletScopeChosen, setWalletScopeChosen] = useState(false);
   const [grantsTouched, setGrantsTouched] = useState(false);
-  const [isPending, startTransition] = useTransition();
+  const [stage, setStage] = useState<SubmitStage>({ kind: "editing" });
+  const isPending = submitLocked(stage);
   const environment =
-    (initialKey?.environment ?? sdpEnvironment) === "production"
+    sdpEnvironment === "production"
       ? t("DashboardCustody.production")
       : t("DashboardCustody.sandbox");
   const currentStepIndex = API_KEY_AUTHORING_STEPS.indexOf(currentStep);
@@ -668,25 +513,45 @@ export function ApiKeyAuthoringWorkspace({
     );
   };
 
-  const submit = (validatedDraft: ApiKeyAuthoringDraft) => {
-    startTransition(async () => {
-      const result = await saveApiKeyAuthoringAction({
-        mode,
-        keyId: initialKey?.id,
-        draft: validatedDraft,
-        grantsTouched,
-      });
-      if (!result.ok) {
-        toast.error(result.message, { position: "bottom-right" });
-        return;
+  const keyHref = (keyId: string) => href(`${API_KEYS_PAGE_PATH}/${encodeURIComponent(keyId)}`);
+
+  const failedStage = (failure: ApiKeyDraftFailure): SubmitStage => {
+    switch (failure.kind) {
+      case "invalidExpiration":
+        return { kind: "failed", error: t("DashboardCustody.invalidExpirationDate") };
+      case "refused":
+        return {
+          kind: "failed",
+          error: t("DashboardCustody.apiKeySaveFailed", { error: failure.error }),
+        };
+      case "outcomeUnknown": {
+        void evictApiKeys(mutate, []);
+        return notice(failure.answer)
+          ? { kind: "editing" }
+          : { kind: "failed", error: t("Shared.idempotency.outcomeUnknownCheckList") };
       }
-      toast.success(result.message, { position: "bottom-right" });
-      if (mode === "create" && selectedProjectId) {
-        invalidateQuickStartStatus();
+      default: {
+        const unknownFailure: never = failure;
+        throw new Error(`Unknown API key failure: ${JSON.stringify(unknownFailure)}`);
       }
-      router.push(href(API_KEYS_PATH));
-      router.refresh();
-    });
+    }
+  };
+
+  const submit = async (validatedDraft: ApiKeyAuthoringDraft) => {
+    setStage({ kind: "submitting" });
+    const created = await createApiKey(validatedDraft);
+    setStage(
+      created.ok ? { kind: "showingSecret", apiKey: created.value } : failedStage(created.failure)
+    );
+  };
+
+  const finishCreate = (apiKey: IssuedApiKey) => {
+    setStage({ kind: "leaving" });
+    if (selectedProjectId) {
+      invalidateQuickStartStatus();
+    }
+    void evictApiKeys(mutate, []);
+    router.push(keyHref(apiKey.id));
   };
 
   const handlePrimary = () => {
@@ -700,12 +565,12 @@ export function ApiKeyAuthoringWorkspace({
       setCurrentStep(API_KEY_AUTHORING_STEPS[currentStepIndex + 1]);
       return;
     }
-    submit(result.data);
+    void submit(result.data);
   };
 
   const handleBack = () => {
     if (currentStepIndex === 0) {
-      router.push(href(API_KEYS_PATH));
+      router.push(href(API_KEYS_PAGE_PATH));
       return;
     }
     setCurrentStep(API_KEY_AUTHORING_STEPS[currentStepIndex - 1]);
@@ -752,11 +617,31 @@ export function ApiKeyAuthoringWorkspace({
           <Button type="button" variant="secondary" onClick={handleBack} disabled={isPending}>
             {currentStepIndex === 0 ? t("DashboardCustody.cancel") : t("DashboardCustody.back")}
           </Button>
-          <Button type="button" onClick={handlePrimary} disabled={!canContinue} loading={isPending}>
-            {primaryActionLabel(currentStep, mode, t)}
-          </Button>
+          <div className="flex min-w-0 items-center justify-end gap-3">
+            {stage.kind === "failed" ? (
+              <p role="alert" className="min-w-0 text-sm text-error">
+                {stage.error}
+              </p>
+            ) : null}
+            <Button
+              type="button"
+              onClick={handlePrimary}
+              disabled={!canContinue}
+              loading={isPending}
+              className="shrink-0"
+            >
+              {primaryActionLabel(currentStep, t)}
+            </Button>
+          </div>
         </div>
       </div>
+      {stage.kind === "showingSecret" ? (
+        <GeneratedApiKeyModal
+          apiKey={stage.apiKey}
+          message={t("DashboardCustody.apiKeyCreated", { name: stage.apiKey.name })}
+          onDone={() => finishCreate(stage.apiKey)}
+        />
+      ) : null}
     </div>
   );
 }

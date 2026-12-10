@@ -40,9 +40,8 @@ const ORGANIZATION_ID = "org_project_provider_rule";
 const USER_ID = "usr_project_provider_rule";
 const BETA_CHANNEL = { SDP_RELEASE_CHANNEL: "beta" } as const satisfies Partial<Env>;
 const STABLE_CHANNEL = { SDP_RELEASE_CHANNEL: "stable" } as const satisfies Partial<Env>;
-const PRIVY_CREDENTIALS = {
-  PRIVY_APP_ID: "privy_project_provider_rule_app",
-  PRIVY_APP_SECRET: "privy_project_provider_rule_secret",
+const PARA_CREDENTIALS = {
+  PARA_API_KEY: "para_project_provider_rule_key",
 } as const satisfies Partial<Env>;
 const MOONPAY_SANDBOX_CREDENTIALS = {
   MOONPAY_SANDBOX_API_KEY: "pk_test_project_provider_rule",
@@ -60,11 +59,15 @@ const MOONPAY_LIVE_KEYS_UNDER_SANDBOX_NAMES = {
   MOONPAY_SANDBOX_SECRET_KEY: "sk_live_project_provider_rule",
 } as const satisfies Partial<Env>;
 const MOONPAY: ProjectProviderRequest = { family: "ramps", provider: "moonpay" };
-const RANGE: ProjectProviderRequest = { family: "compliance", provider: "range" };
 const UPSHIFT: ProjectProviderRequest = { family: "earn", provider: "upshift" };
 const MANAGED_PRIVY: ProjectProviderRequest = {
   family: "custody",
   provider: "privy",
+  mode: "managed",
+};
+const MANAGED_PARA: ProjectProviderRequest = {
+  family: "custody",
+  provider: "para",
   mode: "managed",
 };
 const BYOK_PRIVY: ProjectProviderRequest = { family: "custody", provider: "privy", mode: "byok" };
@@ -174,30 +177,6 @@ describe("assertProjectProviderAdmitted", () => {
     ).resolves.toBeUndefined();
   });
 
-  it("checks a below-stable compliance provider's channel, entitlement and credentials in that order in a Production project", async () => {
-    providerMaturity.moduleMaturityOverride = { module: "compliance", stage: "experimental" };
-
-    await expect(
-      admit(projects.production, deploymentEnv(BETA_CHANNEL), RANGE)
-    ).rejects.toMatchObject(
-      refusal("Range is not available in this release channel.", "provider_not_in_release_channel")
-    );
-    await expect(admit(projects.production, deploymentEnv({}), RANGE)).rejects.toMatchObject(
-      refusal("Range requires manual activation for this organization.", "provider_not_entitled")
-    );
-    await setProviderOverrides({ compliance: { range: true } });
-    await expect(admit(projects.production, deploymentEnv({}), RANGE)).rejects.toMatchObject(
-      notConfigured("Range is not configured for production projects in this deployment.")
-    );
-    await expect(
-      admit(
-        projects.production,
-        deploymentEnv({ RANGE_API_KEY: "range_project_provider_rule_key" }),
-        RANGE
-      )
-    ).resolves.toBeUndefined();
-  });
-
   it("checks a below-stable Earn provider's channel, shelf and credentials in that order in a Production project", async () => {
     await expect(
       admit(projects.production, deploymentEnv(STABLE_CHANNEL), UPSHIFT)
@@ -249,34 +228,30 @@ describe("assertProjectProviderAdmitted", () => {
 
   it("checks Managed custody's channel, environment mode, entitlement and credentials in that order", async () => {
     custodyReleaseChannel.outOfChannelMode = "managed";
-    await setProviderOverrides({ custody: { privy: false } });
+    await setProviderOverrides({ custody: { para: false } });
 
-    await expect(
-      admit(projects.production, deploymentEnv({}), MANAGED_PRIVY)
-    ).rejects.toMatchObject(
+    await expect(admit(projects.production, deploymentEnv({}), MANAGED_PARA)).rejects.toMatchObject(
       refusal(
-        custodyProviderNotInReleaseChannel("privy", "managed").message,
+        custodyProviderNotInReleaseChannel("para", "managed").message,
         "custody_provider_not_in_release_channel"
       )
     );
     custodyReleaseChannel.outOfChannelMode = null;
-    await expect(
-      admit(projects.production, deploymentEnv({}), MANAGED_PRIVY)
-    ).rejects.toMatchObject(
+    await expect(admit(projects.production, deploymentEnv({}), MANAGED_PARA)).rejects.toMatchObject(
       refusal(
-        "Privy Managed custody is not allowed in a production project.",
+        "Para Managed custody is not allowed in a production project.",
         "custody_mode_not_allowed"
       )
     );
-    await expect(admit(projects.sandbox, deploymentEnv({}), MANAGED_PRIVY)).rejects.toMatchObject(
-      refusal("Privy is turned off for this organization.", "provider_not_entitled")
+    await expect(admit(projects.sandbox, deploymentEnv({}), MANAGED_PARA)).rejects.toMatchObject(
+      refusal("Para is turned off for this organization.", "provider_not_entitled")
     );
     await setProviderOverrides({});
-    await expect(admit(projects.sandbox, deploymentEnv({}), MANAGED_PRIVY)).rejects.toMatchObject(
-      notConfigured("Privy is not configured for sandbox projects in this deployment.")
+    await expect(admit(projects.sandbox, deploymentEnv({}), MANAGED_PARA)).rejects.toMatchObject(
+      notConfigured("Para is not configured for sandbox projects in this deployment.")
     );
     await expect(
-      admit(projects.sandbox, deploymentEnv(PRIVY_CREDENTIALS), MANAGED_PRIVY)
+      admit(projects.sandbox, deploymentEnv(PARA_CREDENTIALS), MANAGED_PARA)
     ).resolves.toBeUndefined();
   });
 
@@ -313,7 +288,7 @@ describe("assertProjectProviderAdmitted", () => {
     const warn = vi.spyOn(logger, "warn").mockImplementation(() => logger);
 
     await expect(
-      admit(projects.production, deploymentEnv(PRIVY_CREDENTIALS), MANAGED_PRIVY)
+      admit(projects.production, deploymentEnv({}), MANAGED_PRIVY)
     ).rejects.toMatchObject({ details: { reason: "custody_mode_not_allowed" } });
 
     expect(warn).toHaveBeenCalledExactlyOnceWith(

@@ -17,7 +17,10 @@ import {
 } from "@solana/kit";
 import { describe, expect, it, vi } from "vitest";
 import type { MoneyAdmissionDecision } from "@/lib/money-admission";
-import { fireblocksProposalAccess } from "@/test/helpers/fireblocks-transfers";
+import {
+  fireblocksProposalAccess,
+  TEST_FIREBLOCKS_INTENT,
+} from "@/test/helpers/fireblocks-transfers";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import { required } from "@/test/helpers/required";
 import type { CustodyProposals } from "./admitted-signer";
@@ -32,12 +35,12 @@ const feePayer = syntheticAddress(2);
 const access = fireblocksProposalAccess({
   publicKey: owner,
   vaultAccountId: "42",
-  apiKey: "live_key",
+  credentialRef: "live_key",
 });
 const recoveryAccess = fireblocksProposalAccess({
   publicKey: owner,
   vaultAccountId: "42",
-  apiKey: "recovery_key",
+  credentialRef: "recovery_key",
 });
 const binding: OperationProposalBinding = {
   provider: "fireblocks",
@@ -45,7 +48,7 @@ const binding: OperationProposalBinding = {
   connectionId: access.connectionId,
   accountFingerprint: access.accountFingerprint,
   vaultAccountId: "42",
-  assetId: access.assetId,
+  assetId: TEST_FIREBLOCKS_INTENT.assetId,
   sourceAddress: owner,
 };
 const context = {
@@ -115,7 +118,7 @@ function create(
     {
       prepare: async () => current,
       live: async () => current,
-      recovery: async () => ({ ...current, credential: recoveryAccess.credential }),
+      recovery: async () => ({ ...current, route: recoveryAccess.route }),
     },
     async () => decision,
     context,
@@ -209,23 +212,40 @@ describe("Earn sign-only transaction proposer", () => {
     expect(fake.proposalsFor).not.toHaveBeenCalledWith(access);
   });
 
-  it.each(["conflict", "invalid_signature"] as const)(
-    "a provider %s answer surfaces as a 409 conflict",
-    async (kind) => {
+  it.each([
+    [
+      "conflict",
+      { kind: "conflict", reason: "other_request" },
+      "CONFLICT",
+      { provider: "fireblocks", operation: "proposal.read", reason: "other_request" },
+    ],
+    [
+      "invalid_signature",
+      { kind: "invalid_signature" },
+      "CUSTODY_ERROR",
+      { provider: "fireblocks", operation: "proposal.read" },
+    ],
+  ] as const)(
+    "a provider %s answer becomes %s naming the provider and operation",
+    async (_kind, fault, code, details) => {
       const fake = fakeClient(pending);
-      fake.read.mockRejectedValue(new ProviderCallError(kind, null));
-      await expect(
-        inScope(() => create(fake, admitted, access).read(request))
-      ).rejects.toMatchObject({
-        statusCode: 409,
-        message: "Provider proposal does not match its recorded transaction",
-      });
+      fake.read.mockRejectedValue(
+        new ProviderCallError("fireblocks", "proposal.read", fault, null)
+      );
+      await expect(inScope(() => create(fake, admitted, access).read(request))).rejects.toEqual(
+        expect.objectContaining({ code, details })
+      );
     }
   );
 
   it("another provider call failure passes through unchanged", async () => {
     const fake = fakeClient(pending);
-    const failure = new ProviderCallError("provider_fault", 503);
+    const failure = new ProviderCallError(
+      "fireblocks",
+      "proposal.create",
+      { kind: "provider_fault" },
+      503
+    );
     fake.create.mockRejectedValue(failure);
     await expect(inScope(() => create(fake, admitted, access).propose(request))).rejects.toBe(
       failure

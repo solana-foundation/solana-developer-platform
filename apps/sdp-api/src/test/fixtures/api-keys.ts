@@ -3,21 +3,14 @@
  */
 
 import { type Action, API_KEY_GRANTABLE_ACTIONS } from "@sdp/types/actions";
+import { testApiKey } from "@/test/helpers/api-keys";
 import type { SeededApiKey } from "@/test/mocks/db";
 import { TEST_ORG } from "./organizations";
 import { TEST_PROJECT } from "./tokens";
 
-export const TEST_API_KEY = {
-  id: "key_test123456789",
-  raw: "sk_test_shared_fixture",
-  prefix: "sk_test_sha",
-};
+export const TEST_API_KEY = testApiKey("key_test123456789");
 
-export const TEST_PRODUCTION_API_KEY = {
-  id: "key_test_production",
-  raw: "sk_live_shared_fixture",
-  prefix: "sk_live_sha",
-};
+export const TEST_PRODUCTION_API_KEY = testApiKey("key_test_production");
 
 /** Every action an API key may hold: what the dashboard's "Everything" writes. */
 export const ALL_API_KEY_GRANTS: Action[] = [...API_KEY_GRANTABLE_ACTIONS];
@@ -31,7 +24,6 @@ export const TEST_SEEDED_API_KEY: SeededApiKey = {
   projectId: TEST_PROJECT.id,
   grants: ALL_API_KEY_GRANTS,
   environment: "sandbox",
-  rateLimitTier: "standard",
   allowedIps: null,
   status: "active",
   expiresAt: null,

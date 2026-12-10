@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createEncryptionService } from "@/services/encryption.service";
 import { fakeEnvelopeKms, TEST_LEGACY_CUSTODY_KEY } from "@/test/helpers/custody-cipher";
-import { env } from "@/test/helpers/env";
-import type { Env } from "@/types/env";
-import { assertCustodyEncryptionScheme, CustodyCipherRouter } from "./cipher-router";
+import { CustodyCipherRouter } from "./cipher-router";
 import { KmsEnvelopeCipher } from "./envelope-cipher";
 
 function router(activeScheme: "legacy" | "v2") {
@@ -12,10 +10,6 @@ function router(activeScheme: "legacy" | "v2") {
     envelope: new KmsEnvelopeCipher({ kms: fakeEnvelopeKms() }),
     activeScheme,
   });
-}
-
-function schemeEnv(fields: Pick<Env, "SDP_DEPLOYMENT_MODE" | "CUSTODY_KMS_KEY_NAME">): Env {
-  return { ...env, ...fields };
 }
 
 describe("CustodyCipherRouter", () => {
@@ -58,37 +52,4 @@ describe("CustodyCipherRouter", () => {
       await expect(router(activeScheme).decrypt("org2", ciphertext)).rejects.toThrow();
     }
   );
-
-  describe("assertCustodyEncryptionScheme", () => {
-    it("accepts a managed deployment that configures a KMS key", () => {
-      expect(() =>
-        assertCustodyEncryptionScheme(
-          schemeEnv({
-            SDP_DEPLOYMENT_MODE: "managed",
-            CUSTODY_KMS_KEY_NAME: "projects/p/locations/l/keyRings/r/cryptoKeys/k",
-          })
-        )
-      ).not.toThrow();
-    });
-
-    it.each([
-      ["a managed deployment", "managed", undefined],
-      ["an unset deployment mode", undefined, undefined],
-      ["a managed deployment with a blank key name", "managed", "   "],
-    ] as const)("rejects %s without a KMS key", (_case, mode, keyName) => {
-      expect(() =>
-        assertCustodyEncryptionScheme(
-          schemeEnv({ SDP_DEPLOYMENT_MODE: mode, CUSTODY_KMS_KEY_NAME: keyName })
-        )
-      ).toThrow(/CUSTODY_KMS_KEY_NAME is required/);
-    });
-
-    it("allows a self-hosted deployment to keep the legacy key", () => {
-      expect(() =>
-        assertCustodyEncryptionScheme(
-          schemeEnv({ SDP_DEPLOYMENT_MODE: "self_hosted", CUSTODY_KMS_KEY_NAME: undefined })
-        )
-      ).not.toThrow();
-    });
-  });
 });

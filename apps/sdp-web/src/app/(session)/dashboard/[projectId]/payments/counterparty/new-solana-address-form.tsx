@@ -9,30 +9,12 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { SOLANA_ADDRESS } from "@/app/(session)/dashboard/[projectId]/payments/counterparty/counterparty-create-schemas";
 import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
-import {
-  getHighRiskProviders,
-  runComplianceCheck,
-} from "@/app/(session)/dashboard/[projectId]/payments/payments-workspace.data";
-import type { MessageKey } from "@/i18n/messages";
 import { useTranslations } from "@/i18n/provider";
-import { ComplianceNotEnabledError } from "@/lib/compliance";
 import { dashboardFetch } from "@/lib/dashboard-fetch";
 import { fetchResultAnswer } from "@/lib/idempotency";
 import { useOutcomeUnknownNotice } from "@/lib/use-outcome-unknown";
-import { useAddressScreeningEnabled } from "./use-address-screening";
 
-type Phase = "idle" | "screening" | "flagged" | "adding";
-
-/**
- * The primary button's words: what pressing it does, kept while that runs, so a press past a
- * flag still reads "Add anyway" while it saves.
- */
-function primaryLabelKey(screeningEnabled: boolean, overridingFlag: boolean): MessageKey {
-  if (overridingFlag) return "DashboardPayments.counterparty.addAnyway";
-  return screeningEnabled
-    ? "DashboardPayments.counterparty.screenAndAdd"
-    : "DashboardPayments.counterparty.addAddress";
-}
+type Phase = "idle" | "adding";
 
 interface NewSolanaAddressFormProps {
   counterpartyId: string;
@@ -46,9 +28,7 @@ interface NewSolanaAddressFormProps {
 
 /**
  * "New Solana address", opened under the field that needs one, as the design does rather than in
- * a dialog: a label, the address, and one action that screens the address and saves it. A clean
- * screening saves straight away; a flag (or a screening that could not run) says so and leaves
- * the choice: add it anyway, or do not.
+ * a dialog: a label, the address, and one action that saves it.
  */
 export function NewSolanaAddressForm({
   counterpartyId,
@@ -62,18 +42,18 @@ export function NewSolanaAddressForm({
   const [label, setLabel] = useState("");
   const [address, setAddress] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [flag, setFlag] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
-  const screeningEnabled = useAddressScreeningEnabled();
   const trimmedAddress = address.trim();
-  const busy = phase === "screening" || phase === "adding";
-  const flagged = phase === "flagged";
-  // A press past a flag keeps the flag's outline and words while it runs.
-  const overridingFlag = flagged || (phase === "adding" && flag !== null);
+  const busy = phase === "adding";
   const hasAddress = trimmedAddress !== "";
   const canSubmit = hasAddress && !busy;
 
   async function save() {
+    if (!SOLANA_ADDRESS.test(trimmedAddress)) {
+      setError(t("DashboardPayments.counterparty.validation.invalidAddress"));
+      return;
+    }
+    setError(null);
     setPhase("adding");
     const result = await dashboardFetch<{ data: CounterpartyAccountResponse }>(
       `/api/dashboard/counterparty/${encodeURIComponent(counterpartyId)}/accounts`,
@@ -88,7 +68,6 @@ export function NewSolanaAddressForm({
     );
     if (!result.ok) {
       setPhase("idle");
-      setFlag(null);
       if (notice(fetchResultAnswer(result))) return;
       setError(result.error);
       return;
@@ -101,48 +80,6 @@ export function NewSolanaAddressForm({
       onCancel();
     }
   }
-
-  function raiseFlag(message: string) {
-    setFlag(message);
-    setPhase("flagged");
-  }
-
-  async function screenAndSave() {
-    if (!SOLANA_ADDRESS.test(trimmedAddress)) {
-      setError(t("DashboardPayments.counterparty.validation.invalidAddress"));
-      return;
-    }
-    setError(null);
-    if (!screeningEnabled) {
-      await save();
-      return;
-    }
-    setPhase("screening");
-    try {
-      const snapshot = await runComplianceCheck(trimmedAddress, "wallet_address_addition");
-      if (snapshot.providers.length === 0) {
-        raiseFlag(t("DashboardPayments.counterparty.screeningUnavailable"));
-        return;
-      }
-      const problems = [
-        ...getHighRiskProviders(snapshot),
-        ...snapshot.providers.filter((provider) => provider.status !== "ok"),
-      ];
-      if (problems.length > 0) {
-        raiseFlag(t("DashboardPayments.counterparty.screeningWarning"));
-        return;
-      }
-      await save();
-    } catch (screeningError) {
-      raiseFlag(
-        screeningError instanceof ComplianceNotEnabledError
-          ? t("DashboardPayments.workspace.complianceNotEnabled")
-          : t("DashboardPayments.counterparty.screeningUnavailable")
-      );
-    }
-  }
-
-  const primaryLabel = t(primaryLabelKey(screeningEnabled, overridingFlag));
 
   return (
     <div
@@ -182,46 +119,32 @@ export function NewSolanaAddressForm({
           onChange={(event) => {
             setAddress(event.currentTarget.value);
             setError(null);
-            // A changed address has not been screened.
-            if (flagged) {
-              setFlag(null);
-              setPhase("idle");
-            }
           }}
           onKeyDown={(event) => {
             if (event.key === "Enter" && canSubmit) {
               event.preventDefault();
-              void (flagged ? save() : screenAndSave());
+              void save();
             }
           }}
         />
         {error ? <p className="text-body text-error">{error}</p> : null}
       </div>
-      {flag ? <p className="text-body text-error">{flag}</p> : null}
       <div className="flex flex-wrap items-center justify-end gap-3 [--button-height-md:1.875rem]">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={phase === "adding"}
-          onClick={onCancel}
-        >
-          {flagged
-            ? t("DashboardPayments.counterparty.doNotAdd")
-            : t("DashboardPayments.counterparty.cancel")}
+        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onCancel}>
+          {t("DashboardPayments.counterparty.cancel")}
         </Button>
         {/* An action that cannot run yet is the design's outline on the control wash, not a
             faded primary. */}
         <Button
           type="button"
-          variant={overridingFlag || !hasAddress ? "outline" : "default"}
+          variant={hasAddress ? "default" : "outline"}
           size="sm"
           disabled={!hasAddress}
           loading={busy}
           className={cn(!hasAddress && "opacity-100 text-tertiary bg-fill")}
-          onClick={() => void (flagged ? save() : screenAndSave())}
+          onClick={() => void save()}
         >
-          {primaryLabel}
+          {t("DashboardPayments.counterparty.addAddress")}
         </Button>
       </div>
     </div>

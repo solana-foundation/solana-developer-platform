@@ -1,4 +1,7 @@
-import { PROVIDER_CREDENTIAL_UNENDED_STATUSES } from "@sdp/types/custody";
+import {
+  FIREBLOCKS_CSR_OPEN_STATUSES,
+  PROVIDER_CREDENTIAL_UNENDED_STATUSES,
+} from "@sdp/types/custody";
 import {
   HELIUS_RINGS_IN_PROGRESS_OPERATION_STATUSES,
   HELIUS_RINGS_SETTLED_OPERATION_STATUSES,
@@ -20,12 +23,16 @@ import { SECRET_CONTAINER_PROVIDERS_SQL } from "./provider-credential-secret-cle
  * - Other Secret Manager Credentials (Helius Rings): no container scan owns
  *   them, so each version moves into `secret_retirements` for
  *   `retire-secrets`, and the row stops naming it.
- * - Ciphertext held in Postgres (`encrypted_db` Credentials, Fireblocks CSR
- *   keys, private channel SPC credentials): erased in place, which is how
- *   each of those stores already ends.
+ * - Fireblocks CSR keys in Safe Proxy: expired, so `retire-secrets` destroys
+ *   every version of a CSR no Credential took over.
+ * - Ciphertext held in Postgres (`encrypted_db` Credentials, private channel
+ *   SPC credentials): erased in place, which is how each of those stores
+ *   already ends.
  */
 
 const UNENDED = `(${sqlLiteralList(PROVIDER_CREDENTIAL_UNENDED_STATUSES)})`;
+const OPEN_CSR_KEY = `csr.status IN (${sqlLiteralList(FIREBLOCKS_CSR_OPEN_STATUSES)})
+  AND csr.provider_credential_id IS NOT NULL AND csr.expires_at > sdp_iso_now()`;
 const RINGS_SETTLED = `(${sqlLiteralList(HELIUS_RINGS_SETTLED_OPERATION_STATUSES)})`;
 const RINGS_IN_PROGRESS = `(${sqlLiteralList(HELIUS_RINGS_IN_PROGRESS_OPERATION_STATUSES)})`;
 const OPERATION_TERMINAL = `(${sqlLiteralList(TERMINAL_OPERATION_STATUSES)})`;
@@ -50,7 +57,7 @@ const HOLDS_SECRETS = `(
   OR EXISTS (SELECT 1 FROM helius_rings_connections h
     WHERE h.organization_id = o.id AND h.status <> 'deactivated')
   OR EXISTS (SELECT 1 FROM fireblocks_csr_requests csr
-    WHERE csr.organization_id = o.id AND csr.encrypted_private_key IS NOT NULL)
+    WHERE csr.organization_id = o.id AND ${OPEN_CSR_KEY})
   OR EXISTS (SELECT 1 FROM private_channel_users pcu
     WHERE pcu.organization_id = o.id AND pcu.spc_credential_ciphertext IS NOT NULL)
 )`;
@@ -303,8 +310,8 @@ async function retireWithin(
   }
 
   const csrKeys = await tx.execute(
-    `UPDATE fireblocks_csr_requests SET status = 'archived', encrypted_private_key = NULL
-     WHERE organization_id = ? AND encrypted_private_key IS NOT NULL`,
+    `UPDATE fireblocks_csr_requests csr SET expires_at = sdp_iso_now()
+     WHERE csr.organization_id = ? AND ${OPEN_CSR_KEY}`,
     [organizationId]
   );
   const privateChannelCredentials = await tx.execute(

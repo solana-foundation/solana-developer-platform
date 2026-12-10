@@ -62,6 +62,7 @@ async function seedCredentialAndConnection(input: {
     provider: input.provider,
     label: input.label,
     stored: { storageBackend: "encrypted_db", encryptedSecretPayload: SECRET_PAYLOAD },
+    credentialFingerprint: input.provider === "privy" ? `sha256:${input.credentialId}` : null,
     displayMetadata: {},
     status: "active",
     credentialVersion: 1,
@@ -77,6 +78,7 @@ async function seedCredentialAndConnection(input: {
     projectId,
     provider: input.provider,
     credential,
+    fireblocksVaultAccountId: null,
     status: input.status,
     setupMetadata:
       input.pendingWalletLabel === null ? {} : { pendingWalletLabel: input.pendingWalletLabel },

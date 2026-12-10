@@ -1,8 +1,8 @@
-import { hashString } from "@sdp/payments/hash";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
+import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -11,16 +11,14 @@ const TENANTS = [
   {
     org: "org_http_isolation_a",
     project: "prj_http_isolation_a",
-    keyId: "key_http_isolation_a",
-    rawKey: "sk_test_http_isolation_tenant_a",
+    key: testApiKey("key_http_isolation_a"),
     counterparty: "ctp_http_isolation_a",
     displayName: "Alice A",
   },
   {
     org: "org_http_isolation_b",
     project: "prj_http_isolation_b",
-    keyId: "key_http_isolation_b",
-    rawKey: "sk_test_http_isolation_tenant_b",
+    key: testApiKey("key_http_isolation_b"),
     counterparty: "ctp_http_isolation_b",
     displayName: "Bob B",
   },
@@ -29,14 +27,6 @@ const TENANTS = [
 const USER_ID = "usr_http_isolation";
 
 describe("tenant isolation through the HTTP stack", () => {
-  const keyHashes = new Map<string, string>();
-
-  beforeAll(async () => {
-    for (const tenant of TENANTS) {
-      keyHashes.set(tenant.keyId, await hashString(tenant.rawKey, env.API_KEY_PEPPER));
-    }
-  });
-
   beforeEach(async () => {
     await seedTestDatabase(env);
 
@@ -63,32 +53,23 @@ describe("tenant isolation through the HTTP stack", () => {
         members: [],
         ids: { sandbox: tenant.project, production: `${tenant.project}_production` },
       });
-      await db.batch([
-        db
-          .prepare(
-            `INSERT INTO api_keys
-               (id, organization_id, project_id, created_by, name, key_prefix, key_hash,
-                grants, status)
-             VALUES (?, ?, ?, ?, 'HTTP isolation', 'sk_test_htt', ?, ?, 'active')`
-          )
-          .bind(
-            tenant.keyId,
-            tenant.org,
-            tenant.project,
-            USER_ID,
-            keyHashes.get(tenant.keyId),
-            ALL_API_KEY_GRANTS
-          ),
-        db
-          .prepare(
-            // provider_data is explicit: 0036 dropped its NOT NULL/DEFAULT, and
-            // the repository rejects a NULL as invalid provider data.
-            `INSERT INTO counterparties
-               (id, organization_id, project_id, entity_type, display_name, status, provider_data)
-             VALUES (?, ?, ?, 'individual', ?, 'active', '{}'::jsonb)`
-          )
-          .bind(tenant.counterparty, tenant.org, tenant.project, tenant.displayName),
-      ]);
+      await seedProjectApiKey(db, env, {
+        key: tenant.key,
+        organizationId: tenant.org,
+        projectId: tenant.project,
+        createdBy: USER_ID,
+        grants: ALL_API_KEY_GRANTS,
+      });
+      await db
+        .prepare(
+          // provider_data is explicit: 0036 dropped its NOT NULL/DEFAULT, and
+          // the repository rejects a NULL as invalid provider data.
+          `INSERT INTO counterparties
+             (id, organization_id, project_id, entity_type, display_name, status, provider_data)
+           VALUES (?, ?, ?, 'individual', ?, 'active', '{}'::jsonb)`
+        )
+        .bind(tenant.counterparty, tenant.org, tenant.project, tenant.displayName)
+        .run();
     }
   });
 
@@ -101,7 +82,7 @@ describe("tenant isolation through the HTTP stack", () => {
 
   it("serves each tenant its own records", async () => {
     for (const tenant of TENANTS) {
-      const res = await getCounterparty(tenant.rawKey, tenant.counterparty);
+      const res = await getCounterparty(tenant.key.raw, tenant.counterparty);
       expect(res.status).toBe(200);
       const body = (await res.json()) as { data?: { displayName?: string } };
       expect(JSON.stringify(body)).toContain(tenant.displayName);
@@ -111,10 +92,10 @@ describe("tenant isolation through the HTTP stack", () => {
   it("denies one tenant's key access to another tenant's record", async () => {
     const [tenantA, tenantB] = TENANTS;
 
-    const crossRead = await getCounterparty(tenantA.rawKey, tenantB.counterparty);
+    const crossRead = await getCounterparty(tenantA.key.raw, tenantB.counterparty);
     expect(crossRead.status).toBe(404);
 
-    const reverse = await getCounterparty(tenantB.rawKey, tenantA.counterparty);
+    const reverse = await getCounterparty(tenantB.key.raw, tenantA.counterparty);
     expect(reverse.status).toBe(404);
   });
 
@@ -122,7 +103,7 @@ describe("tenant isolation through the HTTP stack", () => {
     const [tenantA, tenantB] = TENANTS;
     const res = await app.request(
       "/v1/counterparties",
-      { headers: { Authorization: `Bearer ${tenantA.rawKey}` } },
+      { headers: { Authorization: `Bearer ${tenantA.key.raw}` } },
       env
     );
     expect(res.status).toBe(200);

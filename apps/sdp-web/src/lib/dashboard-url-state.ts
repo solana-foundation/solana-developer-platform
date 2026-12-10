@@ -155,21 +155,6 @@ export function refreshKeepingDashboardUrl(router: {
 }
 
 /**
- * Reads the active dashboard tab straight from the current URL, bypassing the
- * reactive snapshot behind `useDashboardTab`. Use where the snapshot can lag
- * the real URL: App Router `<Link>` navigation fires no popstate/custom event,
- * so a navigation's first render still reads the page it left.
- *
- * @returns The live `?tab=` value, or null when absent (or on the server).
- */
-export function readDashboardTabFromUrl(): string | null {
-  if (typeof window === "undefined") {
-    return null;
-  }
-  return new URLSearchParams(window.location.search).get("tab");
-}
-
-/**
  * Subscribes to a single search param, snapshotting just its value so
  * unrelated search-param churn (filters, pagination, other params) never
  * re-renders the subscriber.

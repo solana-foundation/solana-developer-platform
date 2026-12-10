@@ -58,6 +58,7 @@ async function seedCredential(): Promise<void> {
     provider: "privy",
     label: "Privy credential",
     stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "encrypted-test-payload" },
+    credentialFingerprint: `sha256:${CREDENTIAL_ID}`,
     displayMetadata: {},
     status: "active",
     credentialVersion: 1,
@@ -78,6 +79,7 @@ async function seedUnfinishedConnection(
     projectId: PROJECT_ID,
     provider: "privy",
     credential: { id: CREDENTIAL_ID, projectId: PROJECT_ID },
+    fireblocksVaultAccountId: null,
     status,
     setupMetadata: {},
     providerAccountFingerprint: null,
@@ -142,32 +144,29 @@ describe("internal custody providers", () => {
     await clearKVStores(env);
   });
 
-  it("reports no custody provider as provided while the deployment holds no Managed credentials", async () => {
+  it("reports only Fireblocks and Privy, whose Managed credentials Safe Proxy holds, as provided while the deployment holds none", async () => {
     const status = await fetchSetupStatus();
 
-    expect(status.providers).toEqual(
-      CUSTODY_PROVIDERS.map((provider) => ({
-        provider,
-        managedProvided: false,
-        connectionCounts: connectionCounts({}),
-      }))
+    expect(
+      status.providers.flatMap((entry) => (entry.managedProvided ? [entry.provider] : []))
+    ).toEqual(["fireblocks", "privy"]);
+    expect(status.providers.map((entry) => entry.connectionCounts)).toEqual(
+      CUSTODY_PROVIDERS.map(() => connectionCounts({}))
     );
   });
 
   it("reports a provider as provided once the deployment holds its Managed credentials", async () => {
-    const original = { appId: env.PRIVY_APP_ID, appSecret: env.PRIVY_APP_SECRET };
-    env.PRIVY_APP_ID = "setup-status-privy-app";
-    env.PRIVY_APP_SECRET = "setup-status-privy-secret";
+    const original = env.PARA_API_KEY;
+    env.PARA_API_KEY = "setup-status-para-key";
     onTestFinished(() => {
-      env.PRIVY_APP_ID = original.appId;
-      env.PRIVY_APP_SECRET = original.appSecret;
+      env.PARA_API_KEY = original;
     });
 
     const status = await fetchSetupStatus();
 
     expect(
       status.providers.flatMap((entry) => (entry.managedProvided ? [entry.provider] : []))
-    ).toEqual(["privy"]);
+    ).toEqual(["fireblocks", "privy", "para"]);
   });
 
   it("counts connections by lifecycle without listing them", async () => {
@@ -180,7 +179,7 @@ describe("internal custody providers", () => {
 
     expect(await privyStatus()).toEqual({
       provider: "privy",
-      managedProvided: false,
+      managedProvided: true,
       connectionCounts: connectionCounts({ pending: 1, failed: 1, active: 1 }),
     });
   });
@@ -190,7 +189,7 @@ describe("internal custody providers", () => {
 
     expect(await privyStatus()).toEqual({
       provider: "privy",
-      managedProvided: false,
+      managedProvided: true,
       connectionCounts: connectionCounts({}),
     });
   });

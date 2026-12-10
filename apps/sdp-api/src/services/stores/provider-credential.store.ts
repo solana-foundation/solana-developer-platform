@@ -46,6 +46,8 @@ export interface LifecycleCredentialWithSecretRow extends LifecycleCredentialRow
   secret_ref: string | null;
   secret_version_ref: string | null;
   encrypted_secret_payload: string | null;
+  /** What the credential authenticates as, recorded at submission; null only on a terminal row. */
+  credential_fingerprint: string | null;
 }
 
 export interface CredentialReferenceRow {
@@ -54,6 +56,7 @@ export interface CredentialReferenceRow {
   project_name: string;
   status: CustodyConnectionStatus;
   provider_account_fingerprint: string | null;
+  fireblocks_vault_account_id: string | null;
 }
 
 export interface CredentialWalletReferenceRow {
@@ -105,6 +108,8 @@ export interface ProjectConnectionState extends CustodyConnectionRow {
 }
 
 export interface InstallationConnectionState extends CustodyConnectionRow {
+  /** The vault the Connection's credential is checked against; set exactly for Fireblocks. */
+  fireblocks_vault_account_id: string | null;
   credential_label: string;
   credential_status: ProviderCredentialStatus;
   credential_version: number;
@@ -115,6 +120,8 @@ export interface InstallationConnectionState extends CustodyConnectionRow {
   credential_secret_version_ref: string | null;
   credential_encrypted_secret_payload: string | null;
   credential_display_metadata: unknown;
+  /** What the credential authenticates as, recorded at submission; null only on a terminal row. */
+  credential_fingerprint: string | null;
   credential_created_at: string;
   has_owned_wallet: boolean;
   has_sibling_unfinished: boolean;
@@ -248,7 +255,8 @@ export class ProviderCredentialStore {
     return this.db.queryOne<LifecycleCredentialWithSecretRow>(
       `SELECT id, organization_id, project_id, provider, label, scope, scope_key,
               source, storage_backend, secret_ref, secret_version_ref,
-              encrypted_secret_payload, display_metadata, status, credential_version,
+              encrypted_secret_payload, credential_fingerprint,
+              display_metadata, status, credential_version,
               rotated_from_provider_credential_id, idempotency_key,
               idempotency_fingerprint, deactivated_at, last_validated_at,
               last_failed_at, last_failure_code, secret_retention_expires_at, created_at
@@ -290,7 +298,7 @@ export class ProviderCredentialStore {
   ): Promise<CredentialReferenceRow[]> {
     return this.db.queryMany<CredentialReferenceRow>(
       `SELECT c.id, c.project_id, p.name AS project_name, c.status,
-              c.provider_account_fingerprint
+              c.provider_account_fingerprint, c.fireblocks_vault_account_id
        FROM custody_connections c
        JOIN projects p ON p.id = c.project_id
        WHERE c.organization_id = ?
@@ -310,7 +318,7 @@ export class ProviderCredentialStore {
     return this.db.queryMany<CredentialReferenceRow>(
       `${CREDENTIAL_LINEAGE_SQL}
        SELECT c.id, c.project_id, p.name AS project_name, c.status,
-              c.provider_account_fingerprint
+              c.provider_account_fingerprint, c.fireblocks_vault_account_id
        FROM custody_connections c
        JOIN credential_lineage lineage ON lineage.id = c.provider_credential_id
        JOIN projects p ON p.id = c.project_id
@@ -750,6 +758,7 @@ export class ProviderCredentialStore {
               c.request_delay_ms,
               c.status, c.setup_metadata, c.last_check_status, c.last_check_at,
               c.last_check_failure_code, c.activated_at, c.deactivated_at, c.created_at,
+              c.fireblocks_vault_account_id,
               pc.label AS credential_label,
               pc.status AS credential_status,
               pc.credential_version,
@@ -760,6 +769,7 @@ export class ProviderCredentialStore {
               pc.secret_version_ref AS credential_secret_version_ref,
               pc.encrypted_secret_payload AS credential_encrypted_secret_payload,
               pc.display_metadata AS credential_display_metadata,
+              pc.credential_fingerprint,
               pc.created_at AS credential_created_at,
               EXISTS (
                 SELECT 1 FROM custody_wallets owned
@@ -1096,6 +1106,8 @@ export class ProviderCredentialStore {
     status?: "creating" | "pending";
     stored: StoredCredentialSecret;
     displayMetadata: Record<string, string>;
+    /** Required for Privy and Fireblocks: what the submitted fields authenticate as. */
+    credentialFingerprint: string | null;
     version: number;
     rotatedFromId: string | null;
     idempotencyKey: string;
@@ -1108,12 +1120,12 @@ export class ProviderCredentialStore {
       `INSERT INTO provider_credentials (
          id, organization_id, project_id, provider, label, scope, source,
          storage_backend, secret_ref, secret_version_ref, encrypted_secret_payload,
-         display_metadata, status, credential_version,
+         credential_fingerprint, display_metadata, status, credential_version,
          rotated_from_provider_credential_id, idempotency_key,
          idempotency_fingerprint, created_by, secret_next_scan_at
        ) VALUES (
          ?, ?, ?, ?, ?, ?, ?,
-         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN clock_timestamp() ELSE NULL END
+         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN clock_timestamp() ELSE NULL END
        )
        RETURNING id, organization_id, project_id, provider, label, scope, scope_key,
                  display_metadata, status, credential_version,
@@ -1131,6 +1143,7 @@ export class ProviderCredentialStore {
         params.stored.secretRef ?? null,
         params.stored.secretVersionRef ?? null,
         params.stored.encryptedSecretPayload ?? null,
+        params.credentialFingerprint,
         JSON.stringify(params.displayMetadata),
         params.status ?? "pending",
         params.version,
@@ -1216,6 +1229,7 @@ export class ProviderCredentialStore {
     provider?: "privy" | "fireblocks";
     providerCredentialId: string;
     providerCredentialScopeKey: string;
+    fireblocksVaultAccountId: string | null;
     requestDelayMs?: number;
     pendingWalletLabel?: string;
     pendingFireblocksVaultIds?: string[];
@@ -1224,9 +1238,9 @@ export class ProviderCredentialStore {
     const row = await this.db.queryOne<CustodyConnectionRow>(
       `INSERT INTO custody_connections (
        id, organization_id, project_id, provider, scope,
-         provider_credential_id, provider_credential_scope_key,
+         provider_credential_id, provider_credential_scope_key, fireblocks_vault_account_id,
          request_delay_ms, setup_metadata, status, created_by
-       ) VALUES (?, ?, ?, ?, 'project', ?, ?, ?, ?, 'pending', ?)
+       ) VALUES (?, ?, ?, ?, 'project', ?, ?, ?, ?, ?, 'pending', ?)
        RETURNING id, organization_id, project_id, provider, scope,
                  provider_credential_id, provider_credential_scope_key,
                  provider_account_fingerprint,
@@ -1241,6 +1255,7 @@ export class ProviderCredentialStore {
         params.provider ?? "privy",
         params.providerCredentialId,
         params.providerCredentialScopeKey,
+        params.fireblocksVaultAccountId,
         params.requestDelayMs ?? null,
         JSON.stringify({
           pendingWalletLabel: params.pendingWalletLabel || undefined,
@@ -1260,6 +1275,7 @@ export class ProviderCredentialStore {
     expectedProviderCredentialId: string;
     providerCredentialId: string;
     providerCredentialScopeKey: string;
+    fireblocksVaultAccountId: string | null;
     requestDelayMs?: number;
     pendingWalletLabel?: string;
     pendingFireblocksVaultIds?: string[];
@@ -1268,6 +1284,7 @@ export class ProviderCredentialStore {
       `UPDATE custody_connections
        SET provider_credential_id = ?,
            provider_credential_scope_key = ?,
+           fireblocks_vault_account_id = ?,
            request_delay_ms = ?,
            status = 'pending',
            setup_metadata = CAST(? AS jsonb),
@@ -1307,6 +1324,7 @@ export class ProviderCredentialStore {
       [
         params.providerCredentialId,
         params.providerCredentialScopeKey,
+        params.fireblocksVaultAccountId,
         params.requestDelayMs ?? null,
         JSON.stringify({
           pendingWalletLabel: params.pendingWalletLabel || undefined,

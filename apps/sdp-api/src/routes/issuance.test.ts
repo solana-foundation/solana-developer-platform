@@ -6,7 +6,6 @@ import * as FeePaymentAdapters from "@sdp/fee-payment";
 import * as MosaicServiceModule from "@sdp/issuance/mosaic/service";
 import { MosaicService } from "@sdp/issuance/mosaic/service";
 import { MintMetadataUpdateError } from "@sdp/issuance/mosaic/types";
-import { hashString } from "@sdp/payments/hash";
 import * as SolanaRpc from "@sdp/rpc/solana";
 import type { Address } from "@solana/addresses";
 import { address, createNoopSigner, getBase58Decoder } from "@solana/kit";
@@ -14,7 +13,7 @@ import * as MosaicSdk from "@solana/mosaic-sdk";
 import * as TokenAclSdk from "@solana/token-acl-sdk";
 import * as Token2022 from "@solana-program/token-2022";
 import { findAssociatedTokenPda, TOKEN_2022_PROGRAM_ADDRESS } from "@solana-program/token-2022";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { AppError } from "@/lib/errors";
@@ -26,11 +25,7 @@ import { rootLogger } from "@/runtime/logger";
 import { AuditService } from "@/services/audit.service";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { TokenService } from "@/services/token.service";
-import {
-  ALL_API_KEY_GRANTS,
-  ALL_API_KEY_GRANTS_SQL,
-  TEST_PRODUCTION_API_KEY,
-} from "@/test/fixtures/api-keys";
+import { ALL_API_KEY_GRANTS, TEST_PRODUCTION_API_KEY } from "@/test/fixtures/api-keys";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import {
   TEST_ACTIVE_TOKEN,
@@ -249,16 +244,6 @@ async function deriveAssociatedTokenAccount(owner: string, mint: string): Promis
 describe("Issuance Routes", () => {
   const clusterRpc = installClusterRpcStub();
 
-  let apiKeyHash: string;
-
-  beforeAll(async () => {
-    // Pre-compute API key hash
-    apiKeyHash = await hashString(
-      TEST_PROJECT_API_KEY.raw,
-      (env as { API_KEY_PEPPER: string }).API_KEY_PEPPER
-    );
-  });
-
   beforeEach(async () => {
     const db = getDb(env);
     const kv = createKVStoreSet(env);
@@ -303,21 +288,13 @@ describe("Issuance Routes", () => {
     });
 
     // Seed project-scoped API key
-    await db
-      .prepare(
-        `INSERT OR REPLACE INTO api_keys
-         (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status)
-         VALUES (?, ?, ?, ?, 'Project Test Key', ?, ?, ${ALL_API_KEY_GRANTS_SQL}, 'active')`
-      )
-      .bind(
-        TEST_PROJECT_API_KEY.id,
-        TEST_ORG.id,
-        TEST_PROJECT.id,
-        TEST_USER.id,
-        TEST_PROJECT_API_KEY.prefix,
-        apiKeyHash
-      )
-      .run();
+    await seedProjectApiKey(db, env, {
+      key: TEST_PROJECT_API_KEY,
+      organizationId: TEST_ORG.id,
+      projectId: TEST_PROJECT.id,
+      createdBy: TEST_USER.id,
+      grants: ALL_API_KEY_GRANTS,
+    });
 
     await seedIssuanceActivityWallet(
       DEFAULT_ISSUANCE_PROVIDER_WALLET_ID,
@@ -771,7 +748,7 @@ describe("Issuance Routes", () => {
     // under the key and a retry after the scope is fixed runs.
     it("refuses a burn from a wallet outside the key's scope before writing its row", async () => {
       const token = await seedIssuedToken({ id: "tok_burn_out_of_scope" });
-      await seedApiKeyRow(env, apiKeyHash, {
+      await seedApiKeyRow(env, TEST_PROJECT_API_KEY, {
         ...TEST_PROJECT_CACHED_KEY,
         walletScope: "selected",
         walletIds: [],
@@ -1536,7 +1513,7 @@ describe("Issuance Routes", () => {
 
   describe("GET /v1/issuance/transactions", () => {
     async function cacheProjectApiKey(overrides: Partial<SeededApiKey>) {
-      await seedApiKeyRow(env, apiKeyHash, {
+      await seedApiKeyRow(env, TEST_PROJECT_API_KEY, {
         ...TEST_PROJECT_CACHED_KEY,
         ...overrides,
       });

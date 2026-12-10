@@ -1,7 +1,14 @@
+import { SAFE_PROXY_PROVIDERS, type SafeProxyProvider } from "@sdp/types/safe-proxy";
 import { SOLANA_CLUSTERS, type SolanaCluster } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
-import type { AllowedEndpoint } from "./endpoint";
-import { SAFE_PROXY_PROVIDERS, type SafeProxyProvider } from "./providers";
+import type { AllowedEndpoint, ProviderDeclaration } from "./endpoint";
+import { FIREBLOCKS } from "./fireblocks";
+import { PRIVY } from "./privy";
+
+export const PROVIDER_DECLARATIONS = {
+  fireblocks: FIREBLOCKS,
+  privy: PRIVY,
+} as const satisfies Record<SafeProxyProvider, ProviderDeclaration>;
 
 export interface ProviderRequest {
   provider: string;
@@ -67,10 +74,7 @@ const querySchema = z
   )
   .refine((pairs) => new Set(pairs.map((pair) => pair.name)).size === pairs.length);
 
-export const providerSchema = z.enum(
-  // SAFETY: Object.keys of a const object returns exactly its declared keys.
-  Object.keys(SAFE_PROXY_PROVIDERS) as [SafeProxyProvider, ...SafeProxyProvider[]]
-);
+export const providerSchema = z.enum(SAFE_PROXY_PROVIDERS);
 
 function queryNames(query: string): string[] | null {
   const pairs = querySchema.safeParse(
@@ -119,7 +123,7 @@ const clusterSchema = z.enum(SOLANA_CLUSTERS);
 export function matchEndpoint(request: ProviderRequest): MatchResult {
   const provider = providerSchema.safeParse(request.provider);
   if (!provider.success) return { allowed: false, code: "provider_not_allowed" };
-  const declared = SAFE_PROXY_PROVIDERS[provider.data];
+  const declared = PROVIDER_DECLARATIONS[provider.data];
 
   const cluster = clusterSchema.safeParse(request.cluster);
   const host = cluster.success ? declared.hosts[cluster.data] : null;

@@ -1,4 +1,5 @@
 import { getDb } from "@/db/client";
+import { TEST_SAFE_PROXY_PORT } from "@/test/helpers/safe-proxy";
 import { TEST_RUNTIME_PASSWORD, TEST_RUNTIME_ROLE } from "@/test/runtime-role";
 import type { Env } from "@/types/env";
 
@@ -87,6 +88,8 @@ const providedEnv: Env = {
   // The minted metadata origin comes only from this trusted config value —
   // deploys that need the SDP-hosted metadata fallback fail closed without it.
   PUBLIC_API_ORIGIN: "http://localhost",
+  // Every Privy and Fireblocks request leaves through Safe Proxy; suites answer it with fetch stubs.
+  SDP_SAFE_PROXY_PORT: TEST_SAFE_PROXY_PORT,
 };
 
 export const env = {

@@ -1,5 +1,3 @@
-import * as privySender from "@sdp/custody/providers/privy/sender";
-import { hashString } from "@sdp/payments/hash";
 import type { PrivateChannelTransfer } from "@sdp/types/private-channels";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
@@ -8,9 +6,10 @@ import { app } from "@/index";
 import { verifyClerkJwt } from "@/lib/clerk-token";
 import { buildPrivateChannelTransferFingerprint } from "@/lib/idempotency";
 import * as walletSignerModule from "@/services/custody/signing/admitted-signer";
+import * as custodySender from "@/services/custody/signing/custody-sender";
 import { custodyProviderNotInReleaseChannel } from "@/services/provider-availability.service";
 import { TEST_PRODUCTION_API_KEY } from "@/test/fixtures/api-keys";
-import { seedProjectApiKey } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, testApiKey, testApiKeyHash } from "@/test/helpers/api-keys";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
@@ -18,7 +17,7 @@ import {
   activateTestCustodyConnection,
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
-  writeTestPrivyCredentialSecret,
+  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
@@ -44,7 +43,6 @@ const walletSignerFactorySpy = vi
     };
   });
 const providerFetch = vi.fn<typeof fetch>();
-const originalPrivy = { appId: env.PRIVY_APP_ID, appSecret: env.PRIVY_APP_SECRET };
 
 vi.mock("@sdp/types/release-channels", async (importOriginal) => {
   const { mockCustodyReleaseChannels } = await import("@/test/helpers/custody-release-channel");
@@ -90,17 +88,9 @@ const UNVERIFIED_ADDRESS = "Vote111111111111111111111111111111111111111";
 const ESCROW_PROGRAM_ID = "EscrowProgram11111111111111111111111111111";
 const WITHDRAW_PROGRAM_ID = "WithdrawProgram111111111111111111111111111";
 const ESCROW_INSTANCE_ADDRESS = "EscrowInstance111111111111111111111111111";
-const API_KEY = {
-  id: "key_pc_transfers",
-  raw: "sk_test_private_channel_transfers",
-  prefix: "sk_test_pct",
-};
+const API_KEY = testApiKey("key_pc_transfers");
 
-const SCOPED_API_KEY = {
-  id: "key_pc_transfer_scoped",
-  raw: "sk_test_private_channel_transfer_scoped",
-  prefix: "sk_test_pcts",
-};
+const SCOPED_API_KEY = testApiKey("key_pc_transfer_scoped");
 
 const UNSAFE_RECIPIENTS = [
   ["system", "11111111111111111111111111111111"],
@@ -124,12 +114,8 @@ async function useConnectionSource() {
     projectId: PROJECT_ID,
     provider: "privy",
     label: "PC",
-    stored: await writeTestPrivyCredentialSecret(env, {
-      organizationId: ORGANIZATION_ID,
-      credentialId: "pcred-pct",
-      appId: "pc-transfer-connection-app",
-      appSecret: "pc-transfer-connection-secret",
-    }),
+    stored: testSecretManagerCredential("pcred-pct"),
+    credentialFingerprint: "sha256:pc-transfer-connection-app",
     displayMetadata: {},
     status: "active",
     credentialVersion: 1,
@@ -145,6 +131,7 @@ async function useConnectionSource() {
     provider: "privy",
     credential: { id: "pcred-pct", projectId: PROJECT_ID },
     status: "pending",
+    fireblocksVaultAccountId: null,
     setupMetadata: {},
     providerAccountFingerprint: null,
     lastCheckStatus: null,
@@ -237,20 +224,18 @@ function transferDto(overrides: Partial<PrivateChannelTransfer>): PrivateChannel
 
 async function seedRouteState(): Promise<void> {
   const db = getDb(env);
-  const keyHash = await hashString(API_KEY.raw, env.API_KEY_PEPPER);
   const cachedApiKey: SeededApiKey = {
     id: API_KEY.id,
     organizationId: ORGANIZATION_ID,
     projectId: PROJECT_ID,
     grants: ["private_channels.execute"],
     environment: "sandbox",
-    rateLimitTier: "standard",
     allowedIps: null,
     status: "active",
     expiresAt: null,
   };
-  await seedApiKeyRow(env, keyHash, cachedApiKey);
-  await seedApiKeyRow(env, await hashString(SCOPED_API_KEY.raw, env.API_KEY_PEPPER), {
+  await seedApiKeyRow(env, API_KEY, cachedApiKey);
+  await seedApiKeyRow(env, SCOPED_API_KEY, {
     ...cachedApiKey,
     id: SCOPED_API_KEY.id,
     walletScope: "selected",
@@ -292,13 +277,20 @@ async function seedRouteState(): Promise<void> {
     db
       .prepare(
         `INSERT INTO api_keys
-           (id, organization_id, project_id, created_by, name, key_prefix, key_hash,
-            grants, status)
-         VALUES (?, ?, ?, ?, 'PC transfer key', ?, ?, ?, 'active')`
+           (id, organization_id, project_id, created_by, name, key_prefix, public_id,
+            key_hash, grants, status)
+         VALUES (?, ?, ?, ?, 'PC transfer key', ?, ?, ?, ?, 'active')`
       )
-      .bind(API_KEY.id, ORGANIZATION_ID, PROJECT_ID, ACTOR_USER_ID, API_KEY.prefix, keyHash, [
-        ...cachedApiKey.grants,
-      ]),
+      .bind(
+        API_KEY.id,
+        ORGANIZATION_ID,
+        PROJECT_ID,
+        ACTOR_USER_ID,
+        API_KEY.prefix,
+        API_KEY.publicId,
+        await testApiKeyHash(env, API_KEY),
+        [...cachedApiKey.grants]
+      ),
     db
       .prepare(
         `INSERT INTO private_channel_instances
@@ -317,16 +309,17 @@ async function seedRouteState(): Promise<void> {
       ),
     db
       .prepare(`INSERT INTO api_keys
-      (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status,
-       wallet_scope)
-      VALUES (?, ?, ?, ?, 'Scoped PC key', ?, ?, ?, 'active', 'selected')`)
+      (id, organization_id, project_id, created_by, name, key_prefix, public_id, key_hash,
+       grants, status, wallet_scope)
+      VALUES (?, ?, ?, ?, 'Scoped PC key', ?, ?, ?, ?, 'active', 'selected')`)
       .bind(
         SCOPED_API_KEY.id,
         ORGANIZATION_ID,
         PROJECT_ID,
         ACTOR_USER_ID,
         SCOPED_API_KEY.prefix,
-        await hashString(SCOPED_API_KEY.raw, env.API_KEY_PEPPER),
+        SCOPED_API_KEY.publicId,
+        await testApiKeyHash(env, SCOPED_API_KEY),
         [...cachedApiKey.grants]
       ),
     db
@@ -509,8 +502,6 @@ describe("Private Channels — transfer access and routes", () => {
 
   afterAll(() => {
     walletSignerFactorySpy.mockRestore();
-    env.PRIVY_APP_ID = originalPrivy.appId;
-    env.PRIVY_APP_SECRET = originalPrivy.appSecret;
   });
 
   beforeEach(async () => {
@@ -518,8 +509,6 @@ describe("Private Channels — transfer access and routes", () => {
     originalEncryptionKey = env.CUSTODY_ENCRYPTION_KEY;
     originalPrivateChannelsEnabled = env.PRIVATE_CHANNELS_ENABLED;
     env.PRIVATE_CHANNELS_ENABLED = "true";
-    env.PRIVY_APP_ID = "pc-transfer-app";
-    env.PRIVY_APP_SECRET = "pc-transfer-secret";
     await seedTestDatabase(env);
     await seedRouteState();
     CLERK_TOKEN = await signSeededClerkMember(env, getDb(env), ACTOR_USER_ID, ORGANIZATION_ID);
@@ -623,7 +612,7 @@ describe("Private Channels — transfer access and routes", () => {
 
   it("admits an explicitly chosen nondefault Connection before transfer setup", async () => {
     await useConnectionSource();
-    const createPrivySender = vi.spyOn(privySender, "createPrivySender");
+    const createCustodySender = vi.spyOn(custodySender, "createCustodySender");
     const response = await postTransfer(
       {
         walletId: ACTOR_WALLET_ID,
@@ -634,9 +623,10 @@ describe("Private Channels — transfer access and routes", () => {
     );
     expect(response.status).toBe(200);
     expect(providerSignerMock).toHaveBeenCalledOnce();
-    expect(createPrivySender).toHaveBeenLastCalledWith(
-      expect.objectContaining({ appId: "pc-transfer-connection-app" })
-    );
+    expect(createCustodySender).toHaveBeenLastCalledWith(expect.anything(), {
+      provider: "privy",
+      credential: { mode: "byok", ref: "projects/sdp-test/secrets/pcred-pct/versions/1" },
+    });
     expect(resolveGatewayAuthMock).toHaveBeenCalledOnce();
   });
 

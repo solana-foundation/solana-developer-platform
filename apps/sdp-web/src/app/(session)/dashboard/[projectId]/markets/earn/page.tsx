@@ -16,7 +16,6 @@ const apiKeysSchema = z.object({
       status: z.enum(API_KEY_STATUSES),
       grants: z.array(z.string()),
       expiresAt: z.iso.datetime({ offset: true }).nullable(),
-      rotationDeadline: z.iso.datetime({ offset: true }).nullable(),
     })
   ),
 });
@@ -29,12 +28,11 @@ async function hasActiveEarnApiKey(): Promise<boolean | null> {
     );
     const now = Date.now();
     return apiKeys.some(
-      ({ status, grants, expiresAt, rotationDeadline }) =>
+      ({ status, grants, expiresAt }) =>
         status === "active" &&
         // Execute already covers Read under the API action policy.
         apiKeyMayPerform(grants.filter(isAction), "earn.execute") &&
-        (expiresAt === null || Date.parse(expiresAt) > now) &&
-        (rotationDeadline === null || Date.parse(rotationDeadline) > now)
+        (expiresAt === null || Date.parse(expiresAt) > now)
     );
   } catch {
     // A failed read cannot establish that the project needs a key.
@@ -50,8 +48,7 @@ export default async function EarnPage() {
     custodyConnectionPageOpens("fireblocks"),
   ]);
   // The guide's snippet is copied into a partner's codebase, so it names only an address their
-  // environment can reach: `SDP_API_BASE_URL` may resolve just inside ours (e.g.
-  // `http://sdp-api:8787` in the self-hosted compose).
+  // environment can reach: `SDP_API_BASE_URL` may resolve just inside ours.
   const apiBaseUrl = findPublicSdpApiBaseUrl({
     NEXT_PUBLIC_SDP_API_BASE_URL: process.env.NEXT_PUBLIC_SDP_API_BASE_URL,
     NEXT_PUBLIC_API_BASE_URL: process.env.NEXT_PUBLIC_API_BASE_URL,

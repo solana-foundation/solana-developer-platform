@@ -26,7 +26,37 @@ writes and would reject that value. Wait for old writers to retire before
 enforcing the format. Helius Rings could enforce fixed-width UTC text at
 creation because its table started empty.
 
+### Release checklist
+
+1. Let the stage pipeline apply `0267_timestamp_helpers.sql` and deploy API
+   and cron. Rehearse the previous revisions against the migrated schema.
+   Check that an offset-bearing Payment Request expiry returns UTC with
+   milliseconds, that existing requests expire at the right instant, and that
+   audit verification still passes on existing rows. In the new dashboard,
+   check local time display and retry a test transfer and payout to confirm
+   each reuses its original request.
+2. Before approving production, reconcile transfers and payouts with unknown
+   outcomes against existing records. Ask staff to close old dashboard tabs
+   and pause new dashboard payments until cutover is verified. The new
+   dashboard starts with fresh retry keys and payout references, so the
+   previous dashboard's unresolved attempts must be cleared first.
+3. Use **Apply pending migrations to prod** after the stage smoke passes.
+   Verify API and cron run the approved SHA and the production canary passes
+   before the dashboard promotes that SHA. Confirm the dashboard promotion,
+   then reopen it before resuming payments. The
+   [release workflow](../ops/release-operations.md#deployment-model) owns
+   promotion and the dashboard gate.
+4. If a gate fails, keep payments paused and follow the
+   [rollback runbook](../ops/release-operations.md#production-rollback).
+   Migration `0267` supports the previous API and cron. If the new dashboard
+   already served traffic, reconcile any uncertain transfers or payouts
+   before resuming payments on either dashboard version.
+
 ## Stage 2. Migrate and retire the read-time conversion
+
+Start a separate rollout only once the canonical writers serve everywhere.
+Verify this for the API, cron, and any jobs that write a target column. Keep
+the previous revision usable until the agreed rollback window closes.
 
 - Review each batch for malformed values, exact-match update guards, pagination
   cursors, and hash inputs. Reconcile malformed values before cutting readers

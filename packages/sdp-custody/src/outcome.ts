@@ -1,9 +1,12 @@
+import { CUSTODY_PROVIDER_CATALOG_BY_ID, type CustodyProvider } from "@sdp/types/custody";
 import type {
   CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND,
   CustodySigningFailureReason,
 } from "@sdp/types/custody-proposals";
+import type { SafeProxyErrorCode } from "@sdp/types/safe-proxy";
 import type { Signature, SignatureBytes } from "@solana/kit";
 import type { z } from "zod";
+import type { CustodyOperation } from "#/client";
 import type { ProviderResponse } from "#/provider";
 
 /**
@@ -96,16 +99,21 @@ export type Transfer =
   | TransferVerdict<"cancelled">;
 
 /**
- * What a failed provider call settled. `refused`: the provider answered and declined, so nothing
- * was started. `unknown`: the provider may have acted on the request anyway, so the caller looks
+ * What a failed provider call settled. `refused`: nothing reached the provider, or the provider
+ * declined; nothing was started. `unknown`: the provider may have acted on the request anyway, so the caller looks
  * the request up by its own id and never sends it again.
  */
 export const PROVIDER_CALL_OUTCOMES = ["refused", "unknown"] as const;
 export type ProviderCallOutcome = (typeof PROVIDER_CALL_OUTCOMES)[number];
 
-/** Why a provider call ended without a verdict, and what that settled. */
+/**
+ * Why a provider call ended without a verdict, and what that settled. `refused_by_proxy`: Safe
+ * Proxy, which SDP sends provider requests through, refused the request before it reached the
+ * provider.
+ */
 export const PROVIDER_CALL_FAILURES = {
   no_answer: { outcome: "unknown" },
+  refused_by_proxy: { outcome: "refused" },
   provider_fault: { outcome: "unknown" },
   unreadable_answer: { outcome: "unknown" },
   invalid_signature: { outcome: "unknown" },
@@ -124,29 +132,95 @@ export type ProviderRefusal = {
     : never;
 }[ProviderCallFailure];
 
-/** Carries the failure kind and the HTTP status only, never provider wording or a response body. */
+/**
+ * What a conflict was about. `other_request`: the answer is about a different request, wallet or
+ * asset. `broadcast`: the provider broadcast a request it was asked only to sign.
+ * `signature_count`: the provider reported a signature without exactly one signed message.
+ * `provider_reported`: the provider itself answered HTTP 409.
+ */
+export const PROVIDER_CALL_CONFLICT_REASONS = [
+  "other_request",
+  "broadcast",
+  "signature_count",
+  "provider_reported",
+] as const;
+export type ProviderCallConflictReason = (typeof PROVIDER_CALL_CONFLICT_REASONS)[number];
+
+/**
+ * Why a call ended without a verdict. Only a conflict says what conflicted. A Safe Proxy refusal
+ * names Safe Proxy's error code when its answer carried a readable one.
+ */
+export type ProviderCallFault =
+  | { kind: "conflict"; reason: ProviderCallConflictReason }
+  | { kind: "refused_by_proxy"; proxyCode?: SafeProxyErrorCode }
+  | { kind: Exclude<ProviderCallFailure, "conflict" | "refused_by_proxy"> };
+
+function describeFault(fault: ProviderCallFault, httpStatus: number | null): string {
+  const what = fault.kind === "conflict" ? `conflict: ${fault.reason}` : fault.kind;
+  return httpStatus === null ? what : `${what}, HTTP ${httpStatus}`;
+}
+
+/**
+ * What a handler or sender throws for a call that ended without a verdict. It names no provider
+ * or operation: the client turns it into the {@link ProviderCallError} its caller sees.
+ */
+export class UnattributedCallError extends Error {
+  constructor(
+    readonly fault: ProviderCallFault,
+    readonly httpStatus: number | null,
+    options?: ErrorOptions
+  ) {
+    super(`Custody provider call failed (${describeFault(fault, httpStatus)})`, options);
+    this.name = "UnattributedCallError";
+  }
+
+  get kind(): ProviderCallFailure {
+    return this.fault.kind;
+  }
+}
+
+/**
+ * A provider call that ended without a verdict, under the provider and operation it was. Carries
+ * those names, the failure and the HTTP status only, never provider wording or a response body.
+ */
 export class ProviderCallError extends Error {
   readonly outcome: ProviderCallOutcome;
 
   constructor(
-    readonly kind: ProviderCallFailure,
+    readonly provider: CustodyProvider,
+    readonly operation: CustodyOperation,
+    readonly fault: ProviderCallFault,
     readonly httpStatus: number | null,
     options?: ErrorOptions
   ) {
     super(
-      httpStatus === null
-        ? `Custody provider call failed (${kind})`
-        : `Custody provider call failed (${kind}, HTTP ${httpStatus})`,
+      `${CUSTODY_PROVIDER_CATALOG_BY_ID[provider].label} ${operation} failed (${describeFault(fault, httpStatus)})`,
       options
     );
     this.name = "ProviderCallError";
-    this.outcome = PROVIDER_CALL_FAILURES[kind].outcome;
+    this.outcome = PROVIDER_CALL_FAILURES[fault.kind].outcome;
   }
 
-  /** The failure kind and HTTP status as one word, for logs that record an error's code. */
-  get code(): string {
-    return this.httpStatus === null ? this.kind : `${this.kind}_${this.httpStatus}`;
+  get kind(): ProviderCallFailure {
+    return this.fault.kind;
   }
+
+  /** The failure kind, a conflict's reason and the HTTP status as one word, for logs that record an error's code. */
+  get code(): string {
+    const what = this.fault.kind === "conflict" ? `conflict_${this.fault.reason}` : this.fault.kind;
+    return this.httpStatus === null ? what : `${what}_${this.httpStatus}`;
+  }
+}
+
+/** The client's error for a failure a handler or sender threw. It keeps that failure's own cause. */
+export function attributeCallError(
+  provider: CustodyProvider,
+  operation: CustodyOperation,
+  failure: UnattributedCallError
+): ProviderCallError {
+  return new ProviderCallError(provider, operation, failure.fault, failure.httpStatus, {
+    cause: failure.cause,
+  });
 }
 
 /** Whether a call failed because the provider refused the request, so nothing was started. */
@@ -156,22 +230,32 @@ export function isProviderRefusal(
   return error.outcome === "refused";
 }
 
-function failureForStatus(status: number): ProviderCallFailure {
-  if (status === 401 || status === 403) return "credential";
-  if (status === 429) return "rate_limited";
-  if (status === 408 || status >= 500) return "provider_fault";
+/** Safe Proxy refused the request because it cannot use the credential the request names. */
+export function isUnusableCredentialRefusal(error: UnattributedCallError): boolean {
+  if (error.fault.kind !== "refused_by_proxy") return false;
+  const { proxyCode } = error.fault;
+  return (
+    proxyCode === "sdp_safe_proxy_credential_unusable" ||
+    proxyCode === "sdp_safe_proxy_credential_not_found"
+  );
+}
+
+function faultForStatus(status: number): ProviderCallFault {
+  if (status === 401 || status === 403) return { kind: "credential" };
+  if (status === 429) return { kind: "rate_limited" };
+  if (status === 408 || status >= 500) return { kind: "provider_fault" };
   // A conflict can mean an earlier request under the same id was accepted.
-  if (status === 409) return "conflict";
-  if (status >= 400) return "rejected";
-  return "unreadable_answer";
+  if (status === 409) return { kind: "conflict", reason: "provider_reported" };
+  if (status >= 400) return { kind: "rejected" };
+  return { kind: "unreadable_answer" };
 }
 
 /** The error for an answer a handler does not recognise as a verdict. */
-export function unexpectedAnswer(response: ProviderResponse): ProviderCallError {
-  return new ProviderCallError(failureForStatus(response.status), response.status);
+export function unexpectedAnswer(response: ProviderResponse): UnattributedCallError {
+  return new UnattributedCallError(faultForStatus(response.status), response.status);
 }
 
-/** Reads a successful answer's body, or throws the {@link ProviderCallError} for the answer. */
+/** Reads a successful answer's body, or throws the {@link UnattributedCallError} for the answer. */
 export function parseAnswer<Schema extends z.ZodType>(
   schema: Schema,
   response: ProviderResponse
@@ -179,7 +263,9 @@ export function parseAnswer<Schema extends z.ZodType>(
   if (response.status < 200 || response.status >= 300) throw unexpectedAnswer(response);
   const parsed = schema.safeParse(response.body);
   if (!parsed.success) {
-    throw new ProviderCallError("unreadable_answer", response.status, { cause: parsed.error });
+    throw new UnattributedCallError({ kind: "unreadable_answer" }, response.status, {
+      cause: parsed.error,
+    });
   }
   return parsed.data;
 }

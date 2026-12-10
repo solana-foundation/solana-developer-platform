@@ -31,16 +31,12 @@ import {
   type VendorCallContext,
   type VendorCallDetails,
 } from "@/runtime/vendor-calls";
-import { assertLocalSigningAllowed } from "@/services/adapters/signing";
+import { assertLocalCustodyAllowed } from "@/services/adapters/signing";
 import { assertCustodyProviderAvailable } from "@/services/provider-availability.service";
 import type { Env } from "@/types/env";
 import { type WalletSignerFactory, walletSignerFactory } from "./admitted-signer";
 import { keychainSigner } from "./keychain-signer";
-import {
-  managedFireblocksCredential,
-  managedLocalCredential,
-  managedPrivyCredential,
-} from "./provider-config";
+import { managedLocalCredential } from "./provider-config";
 
 type AdapterFactory = (env: Env) => Promise<SigningPort>;
 
@@ -110,7 +106,8 @@ const providerAdapterFactories = {
 const walletSignerFactories = {
   fireblocks: async (env) => {
     return walletSignerFactory({
-      credential: managedFireblocksCredential(env),
+      env,
+      access: { provider: "fireblocks", credential: { mode: "managed" } },
       custodyMode: "managed",
       requestDelayMs: 0,
       // A Managed wallet's proposals are waited on without a record.
@@ -118,10 +115,11 @@ const walletSignerFactories = {
     });
   },
   local: async (env) => {
-    const credential = managedLocalCredential(env);
-    const keyAddress = await localKeyAddress(credential.privateKeyBase58);
+    const access = managedLocalCredential(env);
+    const keyAddress = await localKeyAddress(access.privateKeyBase58);
     const makeSigner = walletSignerFactory({
-      credential,
+      env,
+      access,
       custodyMode: "managed",
       requestDelayMs: 0,
       tracking: null,
@@ -139,7 +137,8 @@ const walletSignerFactories = {
   },
   privy: async (env) => {
     return walletSignerFactory({
-      credential: managedPrivyCredential(env),
+      env,
+      access: { provider: "privy", credential: { mode: "managed" } },
       custodyMode: "managed",
       requestDelayMs: 0,
       tracking: null,
@@ -150,7 +149,7 @@ const walletSignerFactories = {
 /**
  * Builds what signs for a Managed provider's wallets from the deployment's credentials. The one
  * function every Managed signing path passes through, so it refuses a (provider, managed) pair
- * the release channel leaves out, and `local` outside a self-hosted deployment, before any
+ * the release channel leaves out, and `local` outside a local deployment, before any
  * credential is read.
  *
  * @throws 403 when the pair is outside the release channel.
@@ -161,7 +160,7 @@ export async function createManagedSigner(
 ): Promise<WalletSignerFactory> {
   assertCustodyProviderAvailable(env, provider, "managed");
   if (provider === "local") {
-    assertLocalSigningAllowed(env);
+    assertLocalCustodyAllowed(env);
   }
   if (hasCustodyDefinition(provider)) {
     // `return await`, not bare `return`: factories are async and can reject before

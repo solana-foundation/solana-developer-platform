@@ -64,8 +64,7 @@ describe("API-key authoring: grants offered by the release channel", () => {
       "transactions",
       "recurring",
       "wallets",
-      "projects",
-      "organizations",
+      "integrations",
     ]);
     // A counterparty's payout destination is a stable payments route; the
     // ramp requirements route is gated by its own mount, not by this action.
@@ -75,13 +74,6 @@ describe("API-key authoring: grants offered by the release channel", () => {
 
   it("offers every grantable action on an experimental deployment", () => {
     expect(grantableActionsInChannel(inExperimental)).toEqual([...API_KEY_GRANTABLE_ACTIONS]);
-  });
-
-  it("never offers an action no key may hold", () => {
-    const offered = grantableActionsInChannel(inExperimental);
-    expect(offered.some((action) => action.endsWith(".configure"))).toBe(false);
-    expect(offered.some((action) => action.startsWith("api_keys."))).toBe(false);
-    expect(offered).not.toContain("organizations.manage");
   });
 });
 
@@ -107,12 +99,6 @@ describe("API-key authoring: grant toggles", () => {
     expect(
       clearModuleGrants(["transfers.execute", "wallets.read", "transfers.read"], "transfers")
     ).toEqual(["wallets.read"]);
-  });
-
-  it("keeps a read set before a write was ticked and unticked", () => {
-    const ticked = toggleGrant(["transfers.read"], "transfers.execute");
-    expect(ticked).toEqual(["transfers.execute"]);
-    expect(toggleGrant(ticked, "transfers.execute")).toEqual(["transfers.read"]);
   });
 
   it("keeps a read next to verbs that include nothing (issuance enforce, authority)", () => {

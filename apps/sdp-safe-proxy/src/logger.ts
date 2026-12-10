@@ -1,16 +1,17 @@
 import { scrubTelemetry } from "@sdp/redaction/scrub";
+import type { SafeProxyCaller, SafeProxyProvider } from "@sdp/types/safe-proxy";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import pino from "pino";
-import type { SafeProxyCaller } from "./endpoints/callers";
-import type { SafeProxyProvider } from "./endpoints/providers";
 
-export interface RequestLogLine {
+export interface RequestLogEntry {
   request_id: string;
   caller: SafeProxyCaller | null;
   provider: SafeProxyProvider | null;
   cluster: SolanaCluster | null;
   endpoint: string | null;
   error: string | null;
+  // Why the credential store could not answer; never a body or a payload.
+  store_cause: string | null;
   status: number;
   duration_ms: number;
 }
@@ -35,7 +36,10 @@ function levelFor(status: number): keyof typeof SEVERITY {
   return status >= 400 ? "warn" : "info";
 }
 
-export function logRequest(line: RequestLogLine): void {
-  const level = levelFor(line.status);
-  logger[level]({ event: REQUEST_EVENT, severity: SEVERITY[level], ...line }, REQUEST_EVENT);
+export function writeRequestLog(requestLogEntry: RequestLogEntry): void {
+  const level = levelFor(requestLogEntry.status);
+  logger[level](
+    { event: REQUEST_EVENT, severity: SEVERITY[level], ...requestLogEntry },
+    REQUEST_EVENT
+  );
 }

@@ -15,7 +15,8 @@ import type {
   TransferProposalIntent,
 } from "@/services/custody/signing/admitted-transfer-proposer";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { seedUnreadByokWallet } from "@/test/helpers/custody-connections";
+import { seedUnreadByokWallet, type TestByokAccount } from "@/test/helpers/custody-connections";
+import { env } from "@/test/helpers/env";
 import { required } from "@/test/helpers/required";
 
 /** The Fireblocks account a seeded transfer names in its intent. */
@@ -25,6 +26,13 @@ export const TEST_FIREBLOCKS_INTENT = {
   vaultAccountId: "0",
   assetId: "SOL_TEST",
 } as const satisfies TransferProposalIntent;
+
+/** The account a seeded Fireblocks Connection is bound to: the intent's vault. */
+const TEST_FIREBLOCKS_ACCOUNT = {
+  provider: "fireblocks",
+  vaultAccountId: TEST_FIREBLOCKS_INTENT.vaultAccountId,
+  credentialFingerprint: "sha256:test_fireblocks_api_user",
+} as const satisfies TestByokAccount;
 
 /** The binding a seeded transfer's custody proposal carries. */
 export const TEST_FIREBLOCKS_BINDING = {
@@ -39,8 +47,8 @@ export interface FireblocksProposalAccessSeed {
   vaultAccountId?: string;
   connectionId?: string;
   accountFingerprint?: string;
-  apiKey?: string;
-  apiSecretPem?: string;
+  /** The secret version the Connection's requests name to Safe Proxy. */
+  credentialRef?: string;
   credentialVersion?: number;
 }
 
@@ -50,22 +58,20 @@ export function fireblocksProposalAccess(seed: FireblocksProposalAccessSeed): Pr
     connectionId: TEST_FIREBLOCKS_INTENT.connectionId,
     accountFingerprint: TEST_FIREBLOCKS_INTENT.accountFingerprint,
     vaultAccountId: TEST_FIREBLOCKS_INTENT.vaultAccountId,
-    apiKey: "test-fireblocks-api-key",
-    apiSecretPem: "test-fireblocks-api-secret",
+    credentialRef: "projects/sdp-test/secrets/pcred_test_fireblocks/versions/1",
     credentialVersion: 1,
     ...seed,
   };
   return {
-    credential: {
+    route: {
+      env,
       provider: "fireblocks",
-      apiKey: access.apiKey,
-      apiSecretPem: access.apiSecretPem,
+      credential: { mode: "byok", ref: access.credentialRef },
     },
     providerCredentialId: "pcred_test_fireblocks",
     credentialVersion: access.credentialVersion,
     wallet: { walletId: `fb_${access.vaultAccountId}`, address: access.publicKey },
     account: { vaultAccountId: access.vaultAccountId },
-    assetId: TEST_FIREBLOCKS_INTENT.assetId,
     publicKey: access.publicKey,
     connectionId: access.connectionId,
     accountFingerprint: access.accountFingerprint,
@@ -180,7 +186,7 @@ export function seedFireblocksWallet(
   db: DatabaseExecutor,
   wallet: { organizationId: string; projectId: string; createdBy: string; custodyWalletId: string }
 ): Promise<void> {
-  return seedUnreadByokWallet(db, "fireblocks", {
+  return seedUnreadByokWallet(db, TEST_FIREBLOCKS_ACCOUNT, {
     ...wallet,
     walletId: `fb_${TEST_FIREBLOCKS_INTENT.vaultAccountId}`,
     publicKey: TEST_SOLANA_ADDRESSES.wallet1,

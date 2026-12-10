@@ -1,15 +1,12 @@
-import { hashString } from "@sdp/payments/hash";
 import type { Action } from "@sdp/types/actions";
 import { getDb } from "@/db/client";
+import { type TestApiKeyMaterial, testApiKey } from "@/test/helpers/api-keys";
 import { authenticateTestClerkUser } from "@/test/helpers/clerk";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { type SeededApiKey, seedApiKeyRow } from "@/test/mocks/db";
 import type { Env } from "@/types/env";
 
-export interface EarnTestApiKey {
-  id: string;
-  raw: string;
-  prefix: string;
+export interface EarnTestApiKey extends TestApiKeyMaterial {
   grants: Action[];
 }
 
@@ -87,34 +84,21 @@ export async function seedEarnApiKey(
     environment: SeededApiKey["environment"];
   }
 ): Promise<EarnTestApiKey> {
-  const raw = `sk_test_${key.id}`;
+  const material = testApiKey(key.id);
   const cached: SeededApiKey = {
     id: key.id,
     organizationId: tenant.org.id,
     projectId: tenant.project.id,
     grants: key.grants,
     environment: key.environment,
-    rateLimitTier: "standard",
     allowedIps: null,
     status: "active",
     expiresAt: null,
   };
-  await seedApiKeyRow(env, await hashString(raw, env.API_KEY_PEPPER), cached);
+  await seedApiKeyRow(env, material, cached);
   await getDb(env)
-    .prepare(`INSERT INTO api_keys
-         (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active')
-         ON CONFLICT (id) DO UPDATE SET organization_id = excluded.organization_id, project_id = excluded.project_id, created_by = excluded.created_by, name = excluded.name, key_prefix = excluded.key_prefix, key_hash = excluded.key_hash, grants = excluded.grants, status = excluded.status`)
-    .bind(
-      key.id,
-      tenant.org.id,
-      tenant.project.id,
-      tenant.user.id,
-      `Earn authz ${key.id}`,
-      raw.slice(0, 11),
-      await hashString(raw, env.API_KEY_PEPPER),
-      key.grants
-    )
+    .prepare("UPDATE api_keys SET created_by = ?, name = ? WHERE id = ?")
+    .bind(tenant.user.id, `Earn authz ${key.id}`, key.id)
     .run();
-  return { id: key.id, raw, prefix: raw.slice(0, 11), grants: key.grants };
+  return { ...material, grants: key.grants };
 }

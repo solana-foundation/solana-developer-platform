@@ -1,4 +1,3 @@
-import { hashString } from "@sdp/payments/hash";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
@@ -43,11 +42,7 @@ describe("human-only routes", () => {
       .prepare("INSERT INTO organizations (id, name, slug, tier, status) VALUES (?, ?, ?, ?, ?)")
       .bind(TEST_ORG.id, TEST_ORG.name, TEST_ORG.slug, TEST_ORG.tier, TEST_ORG.status)
       .run();
-    await seedApiKeyRow(
-      env,
-      await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER),
-      TEST_SEEDED_API_KEY
-    );
+    await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
   });
 
   it("pins the routes an API key can never reach", () => {

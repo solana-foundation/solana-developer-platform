@@ -50,3 +50,13 @@ export function apiKeyRowRefusal(
   }
   return null;
 }
+
+/**
+ * A key's status as the lifecycle reads it: a stored `active` key past its
+ * expiry or rotation deadline is `expired`.
+ */
+export function apiKeyLifecycleStatus(row: ApiKeyLifecycleColumns, now: number): ApiKeyStatus {
+  return row.status === "active" && apiKeyRowRefusal(row, now) === "expired"
+    ? "expired"
+    : row.status;
+}

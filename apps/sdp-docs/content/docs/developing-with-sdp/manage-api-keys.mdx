@@ -1,6 +1,6 @@
 ---
 title: Manage API Keys
-description: Create, rotate, and revoke API keys with explicit grants by module, a signing wallet scope, and zero-downtime rotation.
+description: Create, rotate, and revoke API keys with explicit grants by module and a signing wallet scope.
 ---
 
 API keys authenticate SDP API requests. Each key belongs to a project, inherits its environment, and holds an explicit list of grants plus optional controls. [Authentication](/docs/developing-with-sdp/authentication) covers how SDP enforces them.
@@ -19,7 +19,7 @@ Keys use the shared Solana Foundation format, `sf_<key id>_<secret><checksum>`:
 | `<secret>` | 43 base62 characters (256 random bits) |
 | `<checksum>` | 6 base62 characters, so a mistyped key is refused at once and secret scanners can match a leaked one |
 
-The format doesn't name an environment: a key reaches the network of the project it was created in (sandbox: devnet, production: mainnet-beta). Keys created before this format, prefixed `sk_test_` or `sk_live_`, keep working until they are revoked.
+The format doesn't name an environment: a key reaches the network of the project it was created in (sandbox: devnet, production: mainnet-beta).
 
 ## Grants by module
 
@@ -76,11 +76,11 @@ be edited, so cancel the schedule and create a new one with an active recipient.
 
 ## Create a key
 
-1. Open **API keys** in the sidebar. You start with an empty list.
+1. Open **API keys** in the sidebar. A project with no keys shows **No API keys yet**.
 
    ![API keys page with no keys yet](/images/getting-started/api-keys-empty.png)
 
-2. Click **Create new API key**. Once the project has keys, the button reads **New API key**. Fill in each step, then click **Continue**:
+2. Click **Create key** in the page header. The **New API key** page has four steps. Fill in each step, then click **Continue**:
    - **Details**: a **Name** (for example, "CI deploy key"), an optional **Expiration**, and optional **Allowed IP addresses**, one IPv4 or IPv6 address or CIDR range per line. An empty list allows any address. The **Environment** is the project's.
    - **Permissions**: a checkbox per verb for each module (Read, Manage, Execute); ticking Manage or Execute includes Read. **Everything** ticks every offered action, and **Clear all** clears them. Grant at least one.
    - **Access**: **All wallets**, or **Selected wallets** (an empty selection permits no SDP wallet signing).
@@ -95,24 +95,23 @@ be edited, so cancel the schedule and create a new one with an active recipient.
 
    <img src="/docs/images/getting-started/api-key-generated.png" alt="API key generated dialog with the full key redacted" width="512" height="313" style={{ display: "block", maxWidth: "100%", height: "auto" }} />
 
-5. Click **Dismiss**. The key appears in the table with its prefix, permissions, wallet access, environment, and status.
+5. Click **Done**. The new key's page opens. Back on **API keys**, the list shows the key with its prefix, permissions, wallet access, last use, and expiry.
 
    ![API keys list with one active key](/images/getting-started/api-keys-list.png)
 
-To change a key's details, permissions, or wallets later, open its **Actions** menu and click **Edit API key**.
+To change a key later, open its page. Click the pencil beside its name or its expiration, or **Edit** on **Access** (on the **Details** tab) or on **Wallets** or **Allowed IPs** (on the **Configuration** tab). The field or section turns into a form in place. Click **Save** to apply it, or **Cancel** to discard your changes. One thing is edited at a time.
 
 ## Rotate a key
 
-Rotation replaces the secret without downtime. The new key is a fresh record with the old key's grants, IP allowlist, wallet scope, and expiry. The old key keeps working until its grace deadline, 24 hours after a dashboard rotation; after that, it fails with `EXPIRED_API_KEY`.
+Rotation replaces the secret in one step. The new key is a fresh record with the old key's grants, IP allowlist, wallet scope, and expiry. The old key stops working the moment the rotation completes: from then on it fails with `REVOKED_API_KEY`, and it leaves the API keys table.
 
-1. In the API keys table, open the key's **Actions** menu, click **Rotate key (24h grace)**, then confirm with **Rotate key**.
+Deploy the new secret to every caller right after you rotate. To switch callers over without an outage, create a second key with the same grants, deploy it, then revoke the old one.
 
-   ![Actions menu with Edit API key, Rotate key (24h grace) and Delete key](/images/getting-started/api-key-rotate.png)
-
-2. Copy the new key from the **API key generated** dialog. It's shown once.
+1. Open the key's page, click **Rotate key**, then confirm with **Rotate key**.
+2. Copy the new key from the **API key generated** dialog. It's shown once. **Done** opens the new key's page.
 
 ## Revoke a key
 
-Open the key's **Actions** menu and click **Delete key**. Type the key's name to confirm, then click **Delete key**. The key stops working on its next request and can't be restored. Deleting a rotated key during its grace period ends the overlap early: the replacement keeps working.
+Open the key's page and click **Revoke key…** under **Danger zone**. Type the key's name to confirm, then click **Revoke key**. The key stops working on its next request and can't be restored.
 
 If the key may be compromised, tick **Also cancel recurring payments this key started** (`"cancelRecurringPayments": true` in the API). Otherwise its recurring payments keep collecting. The response lists canceled schedules and any you must cancel individually. A recurring payment answers to the key that activated or last resumed it, or last changed its source wallet, recipient, token, amount, or period. Metadata and next collection date changes don't change that control.

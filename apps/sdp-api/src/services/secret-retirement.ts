@@ -23,9 +23,10 @@ import { createSecretRetirementsRepository } from "@/db/repositories/repository-
 import { insertSecretRetirement } from "@/db/repositories/secret-retirement.repository.postgres";
 import { getLogger } from "@/runtime/logger";
 import {
-  createCredentialSecretStore,
+  CredentialSecretStoreError,
   type StoredCredentialSecret,
 } from "@/services/credential-secret-store";
+import { destroyCredentialVersion } from "@/services/custody/safe-proxy-credentials";
 import type { Env } from "@/types/env";
 
 /** Where the version came from, for logs and the queue's trace columns. */
@@ -79,14 +80,11 @@ function pause(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// Secret Manager's answer for destroying a version twice. The sweeper reads it
-// the same way (`services/jobs/retire-orphaned-secrets.ts`): the version is
-// gone, which is all this ever wanted.
+// The sweeper reads a missing version the same way
+// (`services/jobs/retire-orphaned-secrets.ts`): the version is gone, which is
+// all this ever wanted.
 function isAlreadyDestroyed(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    (error.message.includes("FAILED_PRECONDITION") || error.message.includes("NOT_FOUND"))
-  );
+  return error instanceof CredentialSecretStoreError && error.code === "MISSING_SECRET";
 }
 
 async function queueRetirement(
@@ -201,22 +199,17 @@ export async function destroySecretVersion(
     return "destroyed";
   }
 
-  // Building the store is inside the loop on purpose: a store this process
-  // cannot construct is unreachable, not absent, and the queue is exactly what
-  // "could not retire it now" means here.
   let failure: unknown;
   let destroyed = false;
   for (let attempt = 1; attempt <= DESTROY_ATTEMPTS; attempt++) {
     try {
-      await createCredentialSecretStore(env, "gcp_secret_manager").destroyVersion({
-        secretVersionRef,
-      });
+      await destroyCredentialVersion(env, secretVersionRef);
       destroyed = true;
       break;
     } catch (error) {
-      // A version that is already gone is the outcome this call wanted — the
-      // answer Secret Manager gives when a sweep got there first. Treating it as
-      // a failure would queue work for a version that no longer exists.
+      // A version that is already gone is the outcome this call wanted.
+      // Treating it as a failure would queue work for a version that no longer
+      // exists.
       if (isAlreadyDestroyed(error)) {
         destroyed = true;
         break;

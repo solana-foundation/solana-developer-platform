@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import { AppError } from "@/lib/errors";
@@ -12,6 +12,7 @@ import { seedClerkIdentity } from "@/test/helpers/clerk";
 import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
+import { setOrganizationProviderOverrides } from "@/test/helpers/provider-overrides";
 import { seedTestDatabase } from "@/test/mocks/db";
 import type { Env } from "@/types/env";
 import { authorizeOnboardingSession } from "./access";
@@ -119,6 +120,13 @@ async function seedPrivyConnection(params: {
   });
 }
 
+/** Turns off the providers SDP offers as Managed custody, leaving connections as the only source. */
+async function withoutManagedCustody() {
+  await setOrganizationProviderOverrides(getDb(env), ORGANIZATION_ID, {
+    custody: { fireblocks: false, privy: false },
+  });
+}
+
 async function getSetup() {
   const response = await createApp().request("/status", {}, env);
   expect(response.status).toBe(200);
@@ -126,26 +134,14 @@ async function getSetup() {
 }
 
 describe("organization onboarding handlers", () => {
-  const original = {
-    privyAppId: env.PRIVY_APP_ID,
-    privyAppSecret: env.PRIVY_APP_SECRET,
-    fireblocksApiKey: env.FIREBLOCKS_API_KEY,
-    fireblocksApiSecret: env.FIREBLOCKS_API_SECRET,
-  };
-
-  afterEach(() => {
-    env.PRIVY_APP_ID = original.privyAppId;
-    env.PRIVY_APP_SECRET = original.privyAppSecret;
-    env.FIREBLOCKS_API_KEY = original.fireblocksApiKey;
-    env.FIREBLOCKS_API_SECRET = original.fireblocksApiSecret;
-  });
-
   beforeEach(async () => {
     await seedTestDatabase(env);
     await seedOrganization();
   });
 
-  it("starts a newly created organization at custody", async () => {
+  it("starts an organization SDP offers no custody provider at custody", async () => {
+    await withoutManagedCustody();
+
     expect(await getSetup()).toEqual({
       status: "not_started",
       currentStep: "custody",
@@ -156,21 +152,8 @@ describe("organization onboarding handlers", () => {
     });
   });
 
-  it("moves to in progress once SDP provides a custody provider as Managed", async () => {
-    env.PRIVY_APP_ID = "onboarding-privy-app";
-    env.PRIVY_APP_SECRET = "onboarding-privy-secret";
-
-    expect(await getSetup()).toEqual({
-      status: "in_progress",
-      currentStep: "custody",
-      custodyProviders: ["privy"],
-      completedAt: null,
-      version: 1,
-      canManage: true,
-    });
-  });
-
   it("moves to in progress on an active BYOK connection alone", async () => {
+    await withoutManagedCustody();
     await seedPrivyConnection({
       connectionId: "cconn_onboarding_active",
       lastCheckStatus: "success",
@@ -187,8 +170,6 @@ describe("organization onboarding handlers", () => {
   });
 
   it("lists Managed-provided and actively connected providers once each, in catalog order", async () => {
-    env.FIREBLOCKS_API_KEY = "onboarding-fireblocks-key";
-    env.FIREBLOCKS_API_SECRET = "onboarding-fireblocks-secret";
     await seedPrivyConnection({
       connectionId: "cconn_onboarding_active",
       lastCheckStatus: "success",
@@ -198,6 +179,7 @@ describe("organization onboarding handlers", () => {
   });
 
   it("leaves out a connection that is not active", async () => {
+    await withoutManagedCustody();
     await seedPrivyConnection({
       connectionId: "cconn_onboarding_pending",
       lastCheckStatus: "retry_unknown",

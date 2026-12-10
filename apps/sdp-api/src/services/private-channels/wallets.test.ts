@@ -80,8 +80,6 @@ const pcUser = {
   disabled_at: null,
 } as unknown as PrivateChannelUserRow;
 
-const originalPrivy = { appId: env.PRIVY_APP_ID, appSecret: env.PRIVY_APP_SECRET };
-
 let client: {
   challengeWallet: ReturnType<typeof vi.fn>;
   verifyWallet: ReturnType<typeof vi.fn>;
@@ -106,8 +104,6 @@ let principalRepo: {
 
 beforeEach(async () => {
   await seedTestDatabase(env);
-  env.PRIVY_APP_ID = "pc-verification-app";
-  env.PRIVY_APP_SECRET = "pc-verification-secret";
   const db = getDb(env);
   await db.batch([
     db.prepare(
@@ -192,8 +188,6 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  env.PRIVY_APP_ID = originalPrivy.appId;
-  env.PRIVY_APP_SECRET = originalPrivy.appSecret;
 });
 
 describe("verifyPrivateChannelWallet", () => {

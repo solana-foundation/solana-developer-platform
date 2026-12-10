@@ -8,11 +8,8 @@
 
 import { createSecretRetirementsRepository } from "@/db/repositories/repository-factory";
 import { getLogger } from "@/runtime/logger";
-import {
-  type CredentialSecretStorageBackend,
-  type CredentialSecretStore,
-  createCredentialSecretStore,
-} from "@/services/credential-secret-store";
+import { CredentialSecretStoreError } from "@/services/credential-secret-store";
+import { destroyCredentialVersion } from "@/services/custody/safe-proxy-credentials";
 import type { Env } from "@/types/env";
 
 // A tick's worth of work. The queue only grows when the backend is failing, so this is a
@@ -35,54 +32,7 @@ function nextAttemptIso(now: Date, attemptCount: number): string {
 }
 
 function isMissingVersion(error: unknown): boolean {
-  return error instanceof Error && error.message.includes("NOT_FOUND");
-}
-
-function isKnownBackend(value: string): value is CredentialSecretStorageBackend {
-  return value === "gcp_secret_manager" || value === "encrypted_db";
-}
-
-// The store a row's version actually lives in — resolved from the backend recorded ON THE
-// ROW, never from whatever the deployment resolves to today. A migration (say
-// gcp_secret_manager → encrypted_db) otherwise handed every queued GCP version to a store
-// that has no external versions at all: UNSUPPORTED_OPERATION on every sweep, forever,
-// with the credential still readable in Secret Manager. Both other consumers of persisted
-// credentials already resolve per row; `storage_backend` exists on 0056 for this.
-//
-// Built at most once per backend per batch, and a backend that cannot be built throws for
-// every row naming it — the caller's catch treats that like any other failed destroy, so
-// the row backs off and stays queued instead of being abandoned.
-function storeForBackend(
-  env: Env,
-  backend: string,
-  cache: Map<string, CredentialSecretStore | Error>
-): CredentialSecretStore {
-  const cached = cache.get(backend);
-  if (cached) {
-    if (cached instanceof Error) {
-      throw cached;
-    }
-    return cached;
-  }
-
-  let resolved: CredentialSecretStore | Error;
-  if (isKnownBackend(backend)) {
-    try {
-      resolved = createCredentialSecretStore(env, backend);
-    } catch (error) {
-      resolved = error instanceof Error ? error : new Error(String(error));
-    }
-  } else {
-    // A value that is not a backend at all: the row still names a real orphan, so it is
-    // kept and reported rather than silently swept past.
-    resolved = new Error(`Unknown credential storage backend: ${backend}`);
-  }
-
-  cache.set(backend, resolved);
-  if (resolved instanceof Error) {
-    throw resolved;
-  }
-  return resolved;
+  return error instanceof CredentialSecretStoreError && error.code === "MISSING_SECRET";
 }
 
 export async function retireOrphanedSecrets(
@@ -96,8 +46,6 @@ export async function retireOrphanedSecrets(
   if (due.length === 0) {
     return result;
   }
-
-  const stores = new Map<string, CredentialSecretStore | Error>();
 
   for (const row of due) {
     // Claim before destroying, never after listing. A version's obligation can
@@ -116,8 +64,10 @@ export async function retireOrphanedSecrets(
     }
 
     try {
-      const secretStore = storeForBackend(env, row.storage_backend, stores);
-      await secretStore.destroyVersion({ secretVersionRef: row.secret_version_ref });
+      if (row.storage_backend !== "gcp_secret_manager") {
+        throw new Error(`Unknown credential storage backend: ${row.storage_backend}`);
+      }
+      await destroyCredentialVersion(env, row.secret_version_ref);
       await repo.deleteRetirement(row.id);
       result.retired += 1;
     } catch (error) {

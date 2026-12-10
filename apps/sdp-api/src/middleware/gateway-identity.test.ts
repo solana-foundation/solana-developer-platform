@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { hashString } from "@sdp/payments/hash";
 import { exportJWK, generateKeyPair, type JWTPayload, SignJWT } from "jose";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -14,7 +13,7 @@ import {
   verifyGatewayIdentity,
 } from "@/lib/gateway-identity";
 import { invalidGatewayIdentityLimiter } from "@/middleware/gateway-identity";
-import { TEST_REVOKED_KEY, TEST_SEEDED_API_KEY } from "@/test/fixtures/api-keys";
+import { TEST_API_KEY, TEST_REVOKED_KEY, TEST_SEEDED_API_KEY } from "@/test/fixtures/api-keys";
 import { TEST_ORG } from "@/test/fixtures/organizations";
 import { env } from "@/test/helpers/env";
 import { seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
@@ -84,22 +83,12 @@ async function identityToken(
 }
 
 function request(headers: Record<string, string>, bindings: Env = gatewayEnv()) {
-  return app.request(
-    `/v1/organizations/${TEST_SEEDED_API_KEY.organizationId}`,
-    { headers },
-    bindings
-  );
+  return app.request("/v1/integrations", { headers }, bindings);
 }
 
 describe("gateway identity (X-SF-Identity)", () => {
-  const sfKey = generateSfApiKey();
-
   async function seedSfKey(overrides: Partial<typeof TEST_SEEDED_API_KEY> = {}) {
-    await seedApiKeyRow(env, await hashString(sfKey.secret, env.API_KEY_PEPPER), {
-      ...TEST_SEEDED_API_KEY,
-      ...overrides,
-      publicId: sfKey.keyId,
-    });
+    await seedApiKeyRow(env, TEST_API_KEY, { ...TEST_SEEDED_API_KEY, ...overrides });
   }
 
   beforeEach(async () => {
@@ -121,7 +110,7 @@ describe("gateway identity (X-SF-Identity)", () => {
 
   it("ignores the header when no gateway is configured", async () => {
     await seedSfKey();
-    const token = await identityToken({ key_id: sfKey.keyId });
+    const token = await identityToken({ key_id: TEST_API_KEY.publicId });
 
     const res = await request({ [GATEWAY_IDENTITY_HEADER]: token }, env);
 
@@ -133,7 +122,7 @@ describe("gateway identity (X-SF-Identity)", () => {
     await seedSfKey();
 
     const res = await request({
-      [GATEWAY_IDENTITY_HEADER]: await identityToken({ key_id: sfKey.keyId }),
+      [GATEWAY_IDENTITY_HEADER]: await identityToken({ key_id: TEST_API_KEY.publicId }),
     });
 
     expect(res.status).toBe(200);
@@ -148,7 +137,7 @@ describe("gateway identity (X-SF-Identity)", () => {
       [GATEWAY_IDENTITY_HEADER]: await identityToken({
         project_id: "prj_gateway",
         org_id: "prj_gateway",
-        key_id: sfKey.keyId,
+        key_id: TEST_API_KEY.publicId,
         clerk_user_id: null,
         plan: null,
         grants: [],
@@ -159,7 +148,7 @@ describe("gateway identity (X-SF-Identity)", () => {
     expect(res.status).toBe(200);
   });
 
-  it("refuses a legacy sk_ key's row id as a gateway key_id", async () => {
+  it("refuses a key's row id as a gateway key_id", async () => {
     await seedSfKey();
 
     const res = await request({
@@ -178,7 +167,7 @@ describe("gateway identity (X-SF-Identity)", () => {
   it("still accepts a key presented directly, without the header", async () => {
     await seedSfKey();
 
-    const res = await request({ Authorization: `Bearer ${sfKey.key}` });
+    const res = await request({ Authorization: `Bearer ${TEST_API_KEY.raw}` });
 
     expect(res.status).toBe(200);
   });
@@ -187,8 +176,8 @@ describe("gateway identity (X-SF-Identity)", () => {
     await seedSfKey();
 
     const res = await request({
-      Authorization: `Bearer ${sfKey.key}`,
-      [GATEWAY_IDENTITY_HEADER]: await identityToken({ key_id: sfKey.keyId }),
+      Authorization: `Bearer ${TEST_API_KEY.raw}`,
+      [GATEWAY_IDENTITY_HEADER]: await identityToken({ key_id: TEST_API_KEY.publicId }),
     });
 
     expect(res.status).toBe(200);
@@ -199,7 +188,7 @@ describe("gateway identity (X-SF-Identity)", () => {
     const other = generateSfApiKey();
 
     const res = await request({
-      Authorization: `Bearer ${sfKey.key}`,
+      Authorization: `Bearer ${TEST_API_KEY.raw}`,
       [GATEWAY_IDENTITY_HEADER]: await identityToken({ key_id: other.keyId }),
     });
 
@@ -214,7 +203,7 @@ describe("gateway identity (X-SF-Identity)", () => {
     await seedSfKey({ status: TEST_REVOKED_KEY.status });
 
     const res = await request({
-      [GATEWAY_IDENTITY_HEADER]: await identityToken({ key_id: sfKey.keyId }),
+      [GATEWAY_IDENTITY_HEADER]: await identityToken({ key_id: TEST_API_KEY.publicId }),
     });
 
     expect(res.status).toBe(401);
@@ -236,12 +225,12 @@ describe("gateway identity (X-SF-Identity)", () => {
     await seedSfKey({ allowedIps: [CLIENT_IP] });
 
     const allowed = await request({
-      [GATEWAY_IDENTITY_HEADER]: await identityToken({ key_id: sfKey.keyId }),
+      [GATEWAY_IDENTITY_HEADER]: await identityToken({ key_id: TEST_API_KEY.publicId }),
       "X-Forwarded-For": "198.51.100.1, 198.51.100.2",
     });
     const refused = await request({
       [GATEWAY_IDENTITY_HEADER]: await identityToken({
-        key_id: sfKey.keyId,
+        key_id: TEST_API_KEY.publicId,
         client_ip: "198.51.100.9",
       }),
       "X-Forwarded-For": `${CLIENT_IP}, 198.51.100.2`,
@@ -255,7 +244,7 @@ describe("gateway identity (X-SF-Identity)", () => {
     await seedSfKey();
     const bindings = { ...gatewayEnv(), TRUST_PROXY_HEADERS: "true" };
     const forged = await identityToken(
-      { key_id: sfKey.keyId },
+      { key_id: TEST_API_KEY.publicId },
       { key: (await generateKeyPair("ES256")).privateKey }
     );
     const from = (ip: string, token: string) =>
@@ -264,7 +253,7 @@ describe("gateway identity (X-SF-Identity)", () => {
     for (let i = 0; i < 20; i++) {
       expect((await from("198.51.100.7", forged)).status).toBe(401);
     }
-    const valid = await identityToken({ key_id: sfKey.keyId });
+    const valid = await identityToken({ key_id: TEST_API_KEY.publicId });
 
     expect((await from("198.51.100.7", valid)).status).toBe(429);
     expect((await from("198.51.100.8", valid)).status).toBe(200);
@@ -275,10 +264,10 @@ describe("gateway identity (X-SF-Identity)", () => {
     // gclb: one forwarded entry means the request bypassed the load balancer.
     const bindings = { ...gatewayEnv(), TRUST_PROXY_HEADERS: "gclb" };
     const forged = await identityToken(
-      { key_id: sfKey.keyId },
+      { key_id: TEST_API_KEY.publicId },
       { key: (await generateKeyPair("ES256")).privateKey }
     );
-    const valid = await identityToken({ key_id: sfKey.keyId });
+    const valid = await identityToken({ key_id: TEST_API_KEY.publicId });
     const send = (forwardedFor: string, token: string) =>
       request({ [GATEWAY_IDENTITY_HEADER]: token, "X-Forwarded-For": forwardedFor }, bindings);
 
@@ -294,7 +283,7 @@ describe("gateway identity (X-SF-Identity)", () => {
     await seedSfKey();
 
     const res = await request(
-      { [GATEWAY_IDENTITY_HEADER]: await identityToken({ key_id: sfKey.keyId }) },
+      { [GATEWAY_IDENTITY_HEADER]: await identityToken({ key_id: TEST_API_KEY.publicId }) },
       { ...gatewayEnv(), SF_GATEWAY_JWKS_URL: `${issuer}/broken/jwks.json` }
     );
 
@@ -308,12 +297,16 @@ describe("gateway identity (X-SF-Identity)", () => {
 
     const viaGateway = await app.request(
       path,
-      { headers: { [GATEWAY_IDENTITY_HEADER]: await identityToken({ key_id: sfKey.keyId }) } },
+      {
+        headers: {
+          [GATEWAY_IDENTITY_HEADER]: await identityToken({ key_id: TEST_API_KEY.publicId }),
+        },
+      },
       earnEnv
     );
     const viaKey = await app.request(
       path,
-      { headers: { Authorization: `Bearer ${sfKey.key}` } },
+      { headers: { Authorization: `Bearer ${TEST_API_KEY.raw}` } },
       earnEnv
     );
     const anonymous = await app.request(path, {}, earnEnv);
@@ -325,20 +318,28 @@ describe("gateway identity (X-SF-Identity)", () => {
 
   describe("refuses an identity that does not verify, never falling back to the key", () => {
     const cases: Array<[string, () => Promise<string>]> = [
-      ["for another app", () => identityToken({ key_id: sfKey.keyId }, { audience: "tokens" })],
+      [
+        "for another app",
+        () => identityToken({ key_id: TEST_API_KEY.publicId }, { audience: "tokens" }),
+      ],
       [
         "from another issuer",
-        () => identityToken({ key_id: sfKey.keyId }, { issuer: "https://elsewhere.test" }),
+        () =>
+          identityToken({ key_id: TEST_API_KEY.publicId }, { issuer: "https://elsewhere.test" }),
       ],
       [
         "older than 60 seconds",
-        () => identityToken({ key_id: sfKey.keyId }, { iat: Math.floor(Date.now() / 1000) - 120 }),
+        () =>
+          identityToken(
+            { key_id: TEST_API_KEY.publicId },
+            { iat: Math.floor(Date.now() / 1000) - 120 }
+          ),
       ],
       [
         "signed by another key",
         async () =>
           identityToken(
-            { key_id: sfKey.keyId },
+            { key_id: TEST_API_KEY.publicId },
             { key: (await generateKeyPair("ES256")).privateKey }
           ),
       ],
@@ -346,14 +347,17 @@ describe("gateway identity (X-SF-Identity)", () => {
         "signed with RS256",
         async () =>
           identityToken(
-            { key_id: sfKey.keyId },
+            { key_id: TEST_API_KEY.publicId },
             { key: (await generateKeyPair("RS256")).privateKey, alg: "RS256" }
           ),
       ],
-      ["without a client_ip", () => identityToken({ key_id: sfKey.keyId, client_ip: undefined })],
+      [
+        "without a client_ip",
+        () => identityToken({ key_id: TEST_API_KEY.publicId, client_ip: undefined }),
+      ],
       [
         "naming both a key and a user",
-        () => identityToken({ key_id: sfKey.keyId, clerk_user_id: "user_1" }),
+        () => identityToken({ key_id: TEST_API_KEY.publicId, clerk_user_id: "user_1" }),
       ],
       ["that is not a JWT", async () => "not-a-jwt"],
     ];
@@ -362,7 +366,7 @@ describe("gateway identity (X-SF-Identity)", () => {
       await seedSfKey();
 
       const res = await request({
-        Authorization: `Bearer ${sfKey.key}`,
+        Authorization: `Bearer ${TEST_API_KEY.raw}`,
         [GATEWAY_IDENTITY_HEADER]: await token(),
       });
 
