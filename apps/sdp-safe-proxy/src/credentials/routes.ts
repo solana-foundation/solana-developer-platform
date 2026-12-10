@@ -16,7 +16,12 @@ import {
   storablePayload,
 } from "./payload";
 import { credentialIdSchema, versionNumberSchema } from "./ref";
-import type { CredentialStore, CredentialVersion, CredentialVersionTarget } from "./store";
+import {
+  type CredentialStore,
+  CredentialStoreError,
+  type CredentialVersion,
+  type CredentialVersionTarget,
+} from "./store";
 
 const jsonSchema = z.json();
 
@@ -151,9 +156,15 @@ export function credentialRoutes(options: {
     let first = await call((signal) => store.readFirst(credentialId, signal));
     if (first.kind === "absent") {
       const apiSecretPem = await generateFireblocksKey();
-      await call((signal) =>
-        store.create(credentialId, provider, generatedKeyPayload(apiSecretPem), signal)
-      );
+      // A repeat that overlapped this one may have stored version 1 while the key was generated:
+      // whichever version 1 landed is the key, read back below.
+      await call(async (signal) => {
+        try {
+          await store.create(credentialId, provider, generatedKeyPayload(apiSecretPem), signal);
+        } catch (error) {
+          if (!(error instanceof CredentialStoreError && error.failure === "exists")) throw error;
+        }
+      });
       first = await call((signal) => store.readFirst(credentialId, signal));
     }
     switch (first.kind) {

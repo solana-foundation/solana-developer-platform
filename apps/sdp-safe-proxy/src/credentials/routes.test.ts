@@ -256,6 +256,27 @@ it("answers generate with version 1's ref and the CSR of version 1's key when it
   assert.equal((await store.listVersions(CREDENTIAL_ID, NO_DEADLINE)).length, 2);
 });
 
+it("answers generate with the key an overlapping repeat stored while its own key was generated", async (t) => {
+  const { store: files } = await localFileStore(t);
+  const { store, post } = appOver(t, {
+    ...files,
+    async create(credentialId, provider, payload, signal) {
+      await files.create(credentialId, provider, KEY_ONLY, signal);
+      return files.create(credentialId, provider, payload, signal);
+    },
+  });
+  const issued = await post(`${CREDENTIAL}/generate`, { provider: "fireblocks" });
+  const { ref, csrPem } = generated.parse(issued.body);
+
+  assert.deepEqual([issued.status, ref], [201, VERSION_1]);
+  const storedKey = createPublicKey(CUSTOMER_FIREBLOCKS_PUBLIC_KEY_PEM).export({
+    type: "spki",
+    format: "der",
+  });
+  assert.ok(csrParts(csrPem).publicKeyInfo.equals(storedKey), "the CSR names the stored key");
+  assert.equal((await store.listVersions(CREDENTIAL_ID, NO_DEADLINE)).length, 1);
+});
+
 it("answers 500 when version 1 is still absent after generate's create succeeds", async (t) => {
   const { store: files } = await localFileStore(t);
   const { post } = appOver(t, { ...files, readFirst: async () => ({ kind: "absent" }) });
