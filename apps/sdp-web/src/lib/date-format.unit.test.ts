@@ -4,6 +4,7 @@ import {
   formatCalendarDate,
   formatDate,
   formatDateTime,
+  formatDateTimeParts,
   parseBrowserDateTimePickerValue,
 } from "./date-format";
 
@@ -17,6 +18,7 @@ describe("date-format", () => {
     "leaves %j to the caller's placeholder",
     (iso) => {
       expect(formatDate("en", "UTC", iso)).toBeNull();
+      expect(formatDateTimeParts("en", "UTC", iso)).toBeNull();
     }
   );
 
@@ -31,6 +33,16 @@ describe("date-format", () => {
     expect(formatDate("en", "America/Chicago", LATE_EVENING_UTC)).toBe("Nov 4, 2026");
     expect(formatDate("en", "UTC", LATE_EVENING_UTC)).toBe("Nov 5, 2026");
     expect(formatDateTime("en", "America/Chicago", MIDDAY_UTC)).toMatch(/^Nov 4, 2026, 6:00\sAM$/);
+  });
+
+  it("splits the day and time in the viewer's locale and zone", () => {
+    const parts = formatDateTimeParts("en", "America/Chicago", LATE_EVENING_UTC);
+    expect(parts?.day).toBe("Nov 4, 2026");
+    expect(parts?.time).toMatch(/^9:00\sPM$/);
+    expect(formatDateTimeParts("fr", "UTC", LATE_EVENING_UTC)).toEqual({
+      day: "5 nov. 2026",
+      time: "3:00",
+    });
   });
 });
 

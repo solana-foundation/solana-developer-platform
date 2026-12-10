@@ -1,4 +1,3 @@
-import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { isInFlightTokenTransactionStatus, type TokenTransactionStatus } from "@sdp/types/tokens";
 import type { StatusTone } from "@sdp/ui/status-text";
 import type { MessageKey } from "@/i18n/messages";
@@ -85,56 +84,3 @@ export const TOKEN_LIFECYCLE_WHY: Record<TokenLifecycle, MessageKey> = {
   paused: "DashboardIssuance.newDesign.state.pausedWhy",
   revoked: "DashboardIssuance.newDesign.state.revokedWhy",
 };
-
-/**
- * "Sep 2, 2026", the design's day format, the day it was in the viewer's zone.
- *
- * @param iso - ISO timestamp.
- * @param locale - Formatting locale.
- * @param timeZone - The viewer's zone, from `useTimeZone`, so the server and the browser agree.
- * @returns The formatted day, or null for a missing or invalid timestamp.
- */
-export function formatTokenDay(
-  iso: string | null | undefined,
-  locale: string,
-  timeZone: string
-): string | null {
-  if (!iso) return null;
-  const time = parseStoredTimestamp(iso);
-  if (Number.isNaN(time)) return null;
-  return new Intl.DateTimeFormat(locale, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone,
-  }).format(time);
-}
-
-/**
- * The day and, apart, the time: "Sep 13, 2026" over "3:00 PM", in the viewer's zone.
- *
- * @param iso - ISO timestamp.
- * @param locale - Formatting locale.
- * @param timeZone - The viewer's zone, from `useTimeZone`, so the server and the browser agree.
- * @returns The day and the time, or null for a missing or invalid timestamp.
- */
-export function formatTokenMoment(
-  iso: string | null | undefined,
-  locale: string,
-  timeZone: string
-): { day: string; time: string } | null {
-  if (!iso) return null;
-  const time = parseStoredTimestamp(iso);
-  if (Number.isNaN(time)) return null;
-  return {
-    day: new Intl.DateTimeFormat(locale, {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-      timeZone,
-    }).format(time),
-    time: new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", timeZone }).format(
-      time
-    ),
-  };
-}

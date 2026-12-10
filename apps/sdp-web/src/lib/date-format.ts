@@ -8,10 +8,10 @@
 import { z } from "zod";
 
 type Timestamp = number | string | null | undefined;
-type DateFormatStyle = "date" | "dateTime" | "dateTimeWithZone";
 
 const STYLE_OPTIONS = {
   date: { dateStyle: "medium" },
+  time: { hour: "numeric", minute: "2-digit" },
   dateTime: { dateStyle: "medium", timeStyle: "short" },
   dateTimeWithZone: {
     year: "numeric",
@@ -21,7 +21,9 @@ const STYLE_OPTIONS = {
     minute: "2-digit",
     timeZoneName: "short",
   },
-} as const satisfies Record<DateFormatStyle, Intl.DateTimeFormatOptions>;
+} as const satisfies Record<string, Intl.DateTimeFormatOptions>;
+
+type DateFormatStyle = keyof typeof STYLE_OPTIONS;
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
 const instantSchema = z.iso.datetime({ offset: true });
@@ -36,16 +38,22 @@ function formatter(locale: string, timeZone: string, style: DateFormatStyle): In
   return found;
 }
 
-function timestampMilliseconds(timestamp: string | number): number {
-  if (typeof timestamp === "number") return timestamp;
-  return instantSchema.safeParse(timestamp).success ? Date.parse(timestamp) : Number.NaN;
+function timestampMilliseconds(timestamp: Timestamp): number | null {
+  if (timestamp === null || timestamp === undefined) return null;
+  let time: number;
+  if (typeof timestamp === "number") {
+    time = timestamp;
+  } else {
+    const instant = instantSchema.safeParse(timestamp);
+    if (!instant.success) return null;
+    time = Date.parse(instant.data);
+  }
+  return Number.isNaN(new Date(time).getTime()) ? null : time;
 }
 
 function format(locale: string, timeZone: string, timestamp: Timestamp, style: DateFormatStyle) {
-  if (timestamp === null || timestamp === undefined) return null;
   const time = timestampMilliseconds(timestamp);
-  if (Number.isNaN(new Date(time).getTime())) return null;
-  return formatter(locale, timeZone, style).format(time);
+  return time === null ? null : formatter(locale, timeZone, style).format(time);
 }
 
 /** The day in the viewer's zone, in the locale's medium form ("Nov 4, 2026"). */
@@ -60,6 +68,20 @@ export function formatDateTime(
   timestamp: Timestamp
 ): string | null {
   return format(locale, timeZone, timestamp, "dateTime");
+}
+
+/** Local date and time for displays that render the two on separate lines. */
+export function formatDateTimeParts(
+  locale: string,
+  timeZone: string,
+  timestamp: Timestamp
+): { day: string; time: string } | null {
+  const time = timestampMilliseconds(timestamp);
+  if (time === null) return null;
+  return {
+    day: formatter(locale, timeZone, "date").format(time),
+    time: formatter(locale, timeZone, "time").format(time),
+  };
 }
 
 /** The date and time with a zone label, for clocks shown as deadlines. */
@@ -82,7 +104,7 @@ export function formatCalendarDate(locale: string, value: string): string | null
 /** The local wall time to give a date-time picker for an existing timestamp. */
 export function dateTimePickerValue(timestamp: number | string, timeZone: string): string {
   const time = timestampMilliseconds(timestamp);
-  if (Number.isNaN(new Date(time).getTime())) return "";
+  if (time === null) return "";
   const parts = new Intl.DateTimeFormat("en-US-u-nu-latn", {
     timeZone,
     year: "numeric",
