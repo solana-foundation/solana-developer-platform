@@ -461,8 +461,8 @@ describe("asynchronous operation execution", () => {
       error: null,
       version: 1,
       approval_deadline: new Date(Date.now() + 60_000),
-      created_at: claim.operation.createdAt,
-      updated_at: claim.operation.updatedAt,
+      created_at: new Date(claim.operation.createdAt),
+      updated_at: new Date(claim.operation.updatedAt),
     };
   }
 
