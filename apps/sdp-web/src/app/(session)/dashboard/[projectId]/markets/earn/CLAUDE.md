@@ -159,7 +159,7 @@ holds the strategy and Deposit while it takes deposits, else the reason it takes
 none with its (i), which also keeps the phone's action row. A member who cannot
 write sees no actions and no recovery. Each verb opens its section in place
 under the state band (`EarnDepositSection`, `EarnWithdrawSection`, split by
-`earn-lazy-sections.tsx` and preloaded once the record is idle) and closes it
+`earn-section-preload.ts`, preloaded once the record is idle) and closes it
 pressed again; one section is open at a time, a withdrawal opens on the first
 wallet holding its exit, and closing one hands focus back to the control that
 opened it. A link's parameter (see Strategies tab) opens its section once the

@@ -1,11 +1,10 @@
 import { type Operation, preparedWithdrawalOption } from "@sdp/types/operations";
 import type { useTranslations } from "@/i18n/provider";
 import { formatDateTime } from "@/lib/date-format";
-import { earnProviderLabel, formatAskedWithdrawal } from "./earn-format";
+import { earnProviderLabel, formatAskedWithdrawal, formatReviewTokenQuantity } from "./earn-format";
 import { type EarnMovementWord, earnMovementStatus, isEarnMovement } from "./earn-movement-status";
-import { formatReviewTokenQuantity } from "./earn-operation-review";
 import type { EarnSectionOutcome } from "./earn-transaction-section";
-import { withdrawalDates, withdrawSummaryKind } from "./earn-withdraw-summary";
+import { withdrawalDates, withdrawSummaryKind } from "./earn-withdraw-terms";
 
 /**
  * How submitted work reads in its section, in the design's words: "Depositing 100 USDC" while it

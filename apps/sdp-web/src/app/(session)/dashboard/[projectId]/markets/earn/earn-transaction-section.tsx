@@ -13,9 +13,9 @@ import { explorerTxUrl } from "@/lib/explorer";
 import {
   EarnOperationStatus,
   EarnPendingDot,
-  reviewButtonState,
   useEarnOperationReview,
 } from "./earn-operation-review";
+import { reviewButtonState } from "./earn-review-rules";
 import { usePreparedOperation } from "./use-earn-prepared-operation";
 
 /**

@@ -2,7 +2,6 @@
 
 import {
   type EarnWithdrawalExitRouteId,
-  type EarnWithdrawalRouteId,
   earnWithdrawalRouteOf,
   earnWithdrawalRouteRank,
 } from "@sdp/types/earn-withdrawal-routes";
@@ -18,7 +17,6 @@ import { HeightReveal } from "@sdp/ui/height-reveal";
 import { ChevronRightIcon } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useId, useState } from "react";
-import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import {
   earnUnbrokenDetailLine,
@@ -27,61 +25,9 @@ import {
   formatShareAmount,
   formatTokenValue,
 } from "./earn-format";
-
-/** Every route's name and one-line promise, so the dashboard never shows the API's English. */
-const ROUTE_COPY = {
-  direct: {
-    title: "DashboardEarn.core.routes.direct",
-    note: "DashboardEarn.core.routeNotes.direct",
-  },
-  provider_order: {
-    title: "DashboardEarn.core.routes.provider_order",
-    note: "DashboardEarn.core.routeNotes.provider_order",
-  },
-  operator_redemption: {
-    title: "DashboardEarn.core.routes.operator_redemption",
-    note: "DashboardEarn.core.routeNotes.operator_redemption",
-  },
-  solver_queue: {
-    title: "DashboardEarn.core.routes.solver_queue",
-    note: "DashboardEarn.core.routeNotes.solver_queue",
-  },
-  recover_expired_escrow: {
-    title: "DashboardEarn.core.routes.recover_expired_escrow",
-    note: "DashboardEarn.core.routeNotes.recover_expired_escrow",
-  },
-  release_current_redemption: {
-    title: "DashboardEarn.core.routes.release_current_redemption",
-    note: "DashboardEarn.core.routeNotes.release_current_redemption",
-  },
-} as const satisfies Record<EarnWithdrawalRouteId, { title: MessageKey; note: MessageKey }>;
+import { EARN_WITHDRAWAL_ROUTE_COPY, earnWithdrawalRouteCopy } from "./earn-withdrawal-route-copy";
 
 type Translate = ReturnType<typeof useTranslations>;
-
-/**
- * A route's name and promise; a route this build doesn't know keeps the API's own label.
- *
- * @param option - The route as the operation offers it.
- * @param t - The translator.
- * @returns The route's title and one-line promise.
- */
-export function earnWithdrawalRouteCopy(
-  option: OperationOption,
-  t: Translate
-): { title: string; note: string } {
-  const route = earnWithdrawalRouteOf(option);
-  if (route === null)
-    return {
-      title: option.label,
-      note: t(
-        option.settlement === "instant"
-          ? "DashboardEarn.core.routeNotes.instant"
-          : "DashboardEarn.core.routeNotes.delayed"
-      ),
-    };
-  const copy = ROUTE_COPY[route.id];
-  return { title: t(copy.title), note: t(copy.note) };
-}
 
 /** When a route pays: now, after about the provider's stated wait, or later. */
 function routeTiming(option: OperationOption, locale: string, t: Translate): string {
@@ -352,7 +298,7 @@ export function EarnWithdrawalOpenRoutes({
             disabled={busy}
             onClick={() => onChoose(route)}
           >
-            {t(ROUTE_COPY[route].title)}
+            {t(EARN_WITHDRAWAL_ROUTE_COPY[route].title)}
           </Button>
         ))}
       </div>

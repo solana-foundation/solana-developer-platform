@@ -16,8 +16,13 @@ import { type ReactNode, useEffect, useEffectEvent } from "react";
 import { SWRConfig, useSWRConfig } from "swr";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
+import { SplitSectionMount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-lazy-sections";
 import * as coreOperations from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movements";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
+import {
+  splitSection,
+  type WithdrawSectionProps,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-preload";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
 import {
   type DashboardHeaderTabCount,
@@ -1067,13 +1072,13 @@ describe("EarnHoldingsWorkspace", () => {
   });
 
   it("holds an exit opened in place at its footprint while the section's code loads", async () => {
-    // The section's code loads once per page and stays loaded (module scope), so a copy of the
-    // module of its own stands for a page that has opened none yet, whichever test ran first.
-    const notLoaded = "../earn-lazy-sections?not-loaded";
-    const {
-      LazyEarnWithdrawSection,
-    }: typeof import("@/app/(session)/dashboard/[projectId]/markets/earn/earn-lazy-sections") =
-      await import(/* @vite-ignore */ notLoaded);
+    // The section's code loads once per page and stays loaded (module scope), so a split of its
+    // own stands for a page that has opened none yet, whichever test ran first.
+    const notLoaded = splitSection<WithdrawSectionProps>(() =>
+      import("@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdraw-section").then(
+        (module) => module.EarnWithdrawSection
+      )
+    );
     const position: EarnVaultPosition = {
       id: "earn_vault_position_retired",
       provider: "kamino",
@@ -1090,18 +1095,21 @@ describe("EarnHoldingsWorkspace", () => {
     };
     render(
       <EnglishTestI18n>
-        <LazyEarnWithdrawSection
-          initialPosition={position}
-          onClose={() => undefined}
-          operations={[]}
-          positions={[position]}
-          source="shares"
-          strategy={{
-            name: "Retired provider vault",
-            provider: "kamino",
-            shareMint: position.shareMint,
+        <SplitSectionMount
+          section={notLoaded}
+          sectionProps={{
+            initialPosition: position,
+            onClose: () => undefined,
+            operations: [],
+            positions: [position],
+            source: "shares",
+            strategy: {
+              name: "Retired provider vault",
+              provider: "kamino",
+              shareMint: position.shareMint,
+            },
+            walletName: () => "Operating treasury",
           }}
-          walletName={() => "Operating treasury"}
         />
       </EnglishTestI18n>
     );

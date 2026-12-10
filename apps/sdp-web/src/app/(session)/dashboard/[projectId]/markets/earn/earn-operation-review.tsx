@@ -1,12 +1,10 @@
 "use client";
 
 import type { EarnVaultPosition } from "@sdp/types/earn";
-import { earnWithdrawalRouteOf } from "@sdp/types/earn-withdrawal-routes";
 import {
   isSdpProgressOperationStatus,
   OPERATION_NETWORK_FEE_KIND,
   type Operation,
-  preparedWithdrawalOption,
 } from "@sdp/types/operations";
 import { SOL_DECIMALS } from "@sdp/types/well-known-tokens";
 import { Button } from "@sdp/ui/button";
@@ -29,12 +27,13 @@ import {
   formatIntentAmount,
   formatOperationAmount,
   formatProviderAmount,
-  formatTokenQuantity,
+  formatReviewTokenQuantity,
   formatTokenValue,
   tokenSymbol,
 } from "./earn-format";
 import { EARN_TRANSACTION_MODAL_FRAME } from "./earn-modal";
 import { durableKey, operationKeys } from "./earn-operation-keys";
+import { type EarnReviewRenewal, reviewButtonState, reviewDescription } from "./earn-review-rules";
 import { EarnSummaryLabel } from "./earn-transaction-fields";
 import { earnWithdrawalRecoveryRequest } from "./earn-withdraw-request";
 import {
@@ -264,18 +263,6 @@ export function EarnWithdrawalRecoveryModal({
 }
 
 /**
- * The terms' description, unless it only repeats the prepared route's name: the Route row names
- * the route and a queue's terms, so the description shows only when it says more, such as a
- * release's consent or an older queue's label.
- */
-export function reviewDescription(operation: Operation): string | undefined {
-  const prepared = operation.kind === "earn.withdraw" ? preparedWithdrawalOption(operation) : null;
-  const routeName =
-    prepared === null ? undefined : (earnWithdrawalRouteOf(prepared)?.label ?? prepared.label);
-  return operation.terms.description === routeName ? undefined : operation.terms.description;
-}
-
-/**
  * An operation under review, kept current: its newest observation (the shared feed, else its own
  * read), what its actions are doing, and the renewal that keeps a visible custody review's terms
  * fresh. Takes no operation before one is prepared, so a section that prepares in place calls it
@@ -500,11 +487,6 @@ function EarnDepositConsent({
   );
 }
 
-type EarnReviewRenewal =
-  | { type: "current" }
-  | { type: "renewing"; actionId: string }
-  | { type: "stale"; actionId: string };
-
 interface EarnOperationActionButtonProps {
   operation: Operation;
   busy: boolean;
@@ -559,25 +541,6 @@ function EarnOperationActions({
     ) : null;
   }
   return <EarnOperationActionButtons {...actions} />;
-}
-
-export function reviewButtonState(
-  stage: EarnReviewRenewal["type"],
-  busy: boolean,
-  expired: boolean
-) {
-  switch (stage) {
-    case "current":
-      return { offerRetry: false, submitDisabled: busy || expired, submitLoading: busy };
-    case "renewing":
-      return { offerRetry: false, submitDisabled: true, submitLoading: false };
-    case "stale":
-      return { offerRetry: !busy, submitDisabled: true, submitLoading: false };
-    default: {
-      const unhandled: never = stage;
-      throw new Error(`Unknown Earn review renewal stage: ${unhandled}`);
-    }
-  }
 }
 
 function EarnOperationActionButtons({
@@ -854,13 +817,6 @@ export function EarnPendingDot({ live }: { live: boolean }) {
       <span className="relative size-2 rounded-full bg-info" />
     </span>
   );
-}
-
-export function formatReviewTokenQuantity(
-  amount: { mint: string; value: string },
-  locale: string
-): string {
-  return formatTokenQuantity(amount.value, locale, tokenSymbol(amount.mint));
 }
 
 function requestedOperationAmount(

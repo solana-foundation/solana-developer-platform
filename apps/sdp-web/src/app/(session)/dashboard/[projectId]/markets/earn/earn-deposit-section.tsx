@@ -37,6 +37,7 @@ import {
   earnStrategyLiquidityLabel,
   formatBasisPoints,
   formatOperationAmount,
+  formatReviewTokenQuantity,
   formatTokenQuantity,
   tokenSymbol,
 } from "./earn-format";
@@ -44,7 +45,6 @@ import { useEarnFundingWallets, walletDisplayName } from "./earn-funding-wallets
 import {
   EarnOperationCosts,
   EarnSwapRouteRow,
-  formatReviewTokenQuantity,
   useEarnDepositConsentLine,
 } from "./earn-operation-review";
 import { earnDepositOutcome } from "./earn-section-outcome";

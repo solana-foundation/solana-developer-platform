@@ -12,10 +12,7 @@ import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/desi
 import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useCallback, useMemo, useState } from "react";
-import {
-  EarnSectionReveal,
-  focusEarnSectionHeading,
-} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-action-section";
+import { EarnSectionReveal } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-action-section";
 import {
   isPositiveDecimal,
   knownWireDecimal,
@@ -33,10 +30,7 @@ import {
   shortenMarketAddress,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import type { EarnFundingWallet } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets";
-import {
-  LazyEarnWithdrawSection,
-  preloadEarnWithdrawSection,
-} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-lazy-sections";
+import { LazyEarnWithdrawSection } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-lazy-sections";
 import {
   type EarnMovement,
   earnInFlightMovementByPosition,
@@ -47,6 +41,8 @@ import {
   BalanceRefreshing,
   EarnSummary,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
+import { focusEarnSectionHeading } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-focus";
+import { preloadEarnWithdrawSection } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-preload";
 import {
   earnMintAsset,
   earnStrategyReferenceKey,

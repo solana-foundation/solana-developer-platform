@@ -145,24 +145,6 @@ export function EarnActionSectionSkeleton() {
   );
 }
 
-/**
- * Focuses a section's heading as it opens (pass it as `headingRef`), and brings the heading into
- * view where the control that opened it sits further down the page, such as a request's Get
- * shares back, gliding there unless the viewer asks for reduced motion.
- *
- * @param heading - The section's heading, once mounted.
- */
-export function focusEarnSectionHeading(heading: HTMLHeadingElement | null): void {
-  if (heading === null) return;
-  heading.focus({ preventScroll: true });
-  // jsdom implements neither.
-  if (typeof heading.scrollIntoView !== "function" || typeof window.matchMedia !== "function") {
-    return;
-  }
-  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  heading.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "nearest" });
-}
-
 /** The design's slow reveal (`REVEAL_TRANSITION` in `@sdp/ui/motion`), for the Web Animations API. */
 const REVEAL_TIMING = { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)" } as const;
 
@@ -180,6 +162,15 @@ function animates(element: HTMLElement): boolean {
 }
 
 /**
+ * Stops the easing that runs now. The frame's cleanup calls it as the frame unmounts, so it stops
+ * the easing running then, such as an exit started after the frame mounted.
+ */
+function stopEasing(running: RefObject<Animation | undefined>): void {
+  running.current?.cancel();
+  running.current = undefined;
+}
+
+/**
  * Eases `frame` from one height to another, clipping its content only while it moves; a newer
  * easing takes over from the height on screen. `hold` keeps the last height once it ends, for a
  * frame about to leave the page.
@@ -191,14 +182,14 @@ function easeHeight(
   to: number,
   { hold = false, done }: { hold?: boolean; done?: () => void } = {}
 ) {
-  running.current?.cancel();
-  running.current = undefined;
+  stopEasing(running);
   if (from === to || !animates(frame)) {
     frame.style.overflow = "";
     done?.();
     return;
   }
   frame.style.overflow = "hidden";
+  // react-doctor-disable-next-line react-doctor/no-layout-property-animation -- a transform on the frame can't move the blocks under it, which glide as its height eases; reduced motion snaps
   const animation = frame.animate([{ height: `${from}px` }, { height: `${to}px` }], {
     ...REVEAL_TIMING,
     fill: hold ? "forwards" : "none",
@@ -279,7 +270,7 @@ function EarnSectionFrame({ className, children }: { className?: string; childre
     observer.observe(content);
     return () => {
       observer.disconnect();
-      running.current?.cancel();
+      stopEasing(running);
     };
   }, [appear]);
 

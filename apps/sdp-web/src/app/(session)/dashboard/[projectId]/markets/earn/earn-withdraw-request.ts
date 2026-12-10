@@ -4,7 +4,7 @@ import type { EarnWithdrawalExitRouteId } from "@sdp/types/earn-withdrawal-route
 import type { Operation, OperationIntent } from "@sdp/types/operations";
 import { compareUnsignedDecimals, isPositiveDecimal, sumDecimalStrings } from "./earn-decimal";
 import { isEarnMovementInFlight, movementTokenAmount } from "./earn-movement-status";
-import { earnWithdrawalPositionIds } from "./earn-withdrawal-recovery";
+import { isWithdrawalPosition } from "./earn-withdrawal-recovery";
 
 /**
  * A withdrawal's request: what it can take from one position, worked out with exact decimals from
@@ -172,7 +172,7 @@ export function earnPositionOutgoing(
   const values: string[] = [];
   for (const operation of operations ?? []) {
     if (operation.kind !== "earn.withdraw" || !isEarnMovementInFlight(operation)) continue;
-    if (!earnWithdrawalPositionIds(operation).includes(positionId)) continue;
+    if (!isWithdrawalPosition(operation, positionId)) continue;
     const amount = movementTokenAmount(operation);
     if (amount === undefined || amount.mint !== mint) return undefined;
     values.push(amount.value);

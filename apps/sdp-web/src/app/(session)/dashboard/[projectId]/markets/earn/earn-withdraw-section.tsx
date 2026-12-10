@@ -30,7 +30,8 @@ import {
   formatTokenQuantity,
   tokenSymbol,
 } from "./earn-format";
-import { EarnOperationPending, reviewDescription } from "./earn-operation-review";
+import { EarnOperationPending } from "./earn-operation-review";
+import { reviewDescription } from "./earn-review-rules";
 import { earnWithdrawOutcome } from "./earn-section-outcome";
 import {
   EARN_SLIPPAGE_PRESETS_BPS,
@@ -64,12 +65,8 @@ import {
   earnWithdrawMax,
   exceedsFree,
 } from "./earn-withdraw-request";
-import {
-  type EarnWithdrawStrategy,
-  EarnWithdrawSummary,
-  withdrawNote,
-  withdrawSubmitLabel,
-} from "./earn-withdraw-summary";
+import { type EarnWithdrawStrategy, EarnWithdrawSummary } from "./earn-withdraw-summary";
+import { withdrawNote, withdrawSubmitLabel } from "./earn-withdraw-terms";
 import { EarnWithdrawalOpenRoutes, EarnWithdrawalRoutePicker } from "./earn-withdrawal-routes";
 import { useAutoPrepare } from "./use-earn-prepared-operation";
 

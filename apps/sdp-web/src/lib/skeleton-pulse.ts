@@ -9,11 +9,11 @@
  */
 export function joinSkeletonPulse(node: HTMLElement | null): void {
   if (node === null || typeof node.getAnimations !== "function") return;
-  const own = node.getAnimations({ subtree: true }).filter(isPulse);
-  if (own.length === 0) return;
+  const own = new Set(node.getAnimations({ subtree: true }).filter(isPulse));
+  if (own.size === 0) return;
   const start = document
     .getAnimations()
-    .find((animation) => isPulse(animation) && !own.includes(animation))?.startTime;
+    .find((animation) => isPulse(animation) && !own.has(animation))?.startTime;
   if (start === null || start === undefined) return;
   for (const animation of own) animation.startTime = start;
 }

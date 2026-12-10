@@ -31,7 +31,7 @@ import {
   formatProviderApy,
   formatTokenValue,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
-import { preloadEarnDepositSection } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-lazy-sections";
+import { preloadEarnDepositSection } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-preload";
 import {
   earnStrategyAsset,
   earnStrategyRateValue,

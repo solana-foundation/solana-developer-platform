@@ -15,7 +15,6 @@ import { type ReactNode, useCallback, useEffect, useEffectEvent, useMemo, useSta
 import {
   EarnActionSectionSkeleton,
   EarnSectionReveal,
-  focusEarnSectionHeading,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-action-section";
 import { isPositiveDecimal } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-decimal";
 import {
@@ -43,13 +42,16 @@ import { useEarnOperationUpdates } from "@/app/(session)/dashboard/[projectId]/m
 import {
   LazyEarnDepositSection,
   LazyEarnWithdrawSection,
-  preloadEarnDepositSection,
-  preloadEarnSectionsWhenIdle,
-  preloadEarnWithdrawSection,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-lazy-sections";
 import { movementTokenAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
 import { useEarnNeedsYouItems } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-needs-you-block";
 import { BalanceRefreshing } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
+import { focusEarnSectionHeading } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-focus";
+import {
+  preloadEarnDepositSection,
+  preloadEarnSectionsWhenIdle,
+  preloadEarnWithdrawSection,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-preload";
 import { earnStrategyAsset } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import type { EarnVaultParRedemptionSource } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
 import { earnWithdrawalPositionIds } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdrawal-recovery";
@@ -571,6 +573,9 @@ function useRecordActionLink({
     if (exit !== undefined) open({ kind: "withdraw", source, position: exit.position });
   });
   useEffect(() => {
+    // `open` sets the section state of the record calling this hook, which a link opens once the
+    // positions read answers, then leaves the URL: no child state moves to a parent.
+    // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent
     if (linked && ready) resolve();
   }, [linked, ready]);
   return canWrite && linked;

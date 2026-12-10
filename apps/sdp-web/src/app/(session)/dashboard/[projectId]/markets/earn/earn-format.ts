@@ -258,6 +258,14 @@ export function formatTokenQuantity(
   return formatProviderAmount(value, locale, symbol, 6);
 }
 
+/** An operation's amount in its own mint, with the token's symbol, as a review states it. */
+export function formatReviewTokenQuantity(
+  amount: { mint: string; value: string },
+  locale: string
+): string {
+  return formatTokenQuantity(amount.value, locale, tokenSymbol(amount.mint));
+}
+
 /**
  * A deposit-token amount for display: a position's `tokenValue`, a wallet's
  * balance in the deposit token, a withdrawal ceiling or quote. Every Earn
