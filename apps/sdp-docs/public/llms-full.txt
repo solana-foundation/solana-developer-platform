@@ -36588,8 +36588,6 @@ Send strategyId, source.ownerAddress and the amount. The wallet doesn't need to 
 
 Where an issuer requires wallet eligibility, preparation and the worker before broadcast verify the sender live, including after delayed custody approval. Off-chain approval alone does not satisfy an on-chain credential requirement: the sender must hold the fund's active credential. Missing, burned or frozen credentials refuse a new deposit; unreadable issuer or chain state blocks sending until verification succeeds. The check never gates withdrawals.
 
-If a deposit funded in the strategy's deposit token cannot fit in one Solana transaction, preparation returns 400 BAD_REQUEST with details.reason transaction_too_large. If you set feePayer, retry without it.
-
 If either instruction fails on-chain, both roll back. The network can still charge its transaction fee. For swap funding, a 400 can report invalid_swap_amount, swap_route_unavailable, atomic_swap_route_unavailable, atomic_swap_deposit_too_large, or slippage_exceeded in details.reason. Use a valid token amount, select a different funding token, or use the strategy's deposit token. For a slippage refusal, get a fresh quote. Provider outages return 503. The vault exposure cap measures the amount going into the vault, in the strategy's deposit token.
 
 On a production project, a deposit the organization's declared jurisdiction doesn't admit returns 403 FORBIDDEN with details.reason region_unavailable. details.jurisdictionReason says why: jurisdiction_undeclared (the organization declared no jurisdiction), jurisdiction_prohibited (the provider's terms exclude it), jurisdiction_sanctioned, or terms_unreviewed (SDP has not reviewed the provider's terms). Withdrawals never check jurisdiction.
@@ -36972,7 +36970,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `200`.
 
-- **`400`** Bad Request
+- **`400`** Bad request. If a deposit funded in the strategy's deposit token cannot fit in one Solana transaction, details.reason is transaction_too_large. If you set feePayer, retry without it.
 
   - **`error`** · `object` · required
 
@@ -37256,14 +37254,11 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/deposit",
 }
 ```
 
-```json tab="403"
+```json tab="400"
 {
   "error": {
-    "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: earn.execute",
-    "details": {
-      "action": "earn.execute"
-    }
+    "code": "BAD_REQUEST",
+    "message": "Invalid request"
   },
   "meta": {
     "requestId": "req_example"
