@@ -404,6 +404,23 @@ describe("Earn deposit section", () => {
     expect(amountHint()).toBe("40 USDC available");
   });
 
+  it("drops an amount typed in a stablecoin the wallet stops holding, before Review sends it", async () => {
+    const user = userEvent.setup();
+    const { rerender } = renderDeposit();
+    await choose(user, "Pay with", "PYUSD");
+    const amount = screen.getByLabelText<HTMLInputElement>("Amount");
+    await user.type(amount, "10");
+    // A read without the PYUSD pays in USDC instead: 10 PYUSD is not 10 USDC.
+    const spent = testFundingWallet("wallet", "Treasury", [testTokenBalance(USDC, "1234.5")]);
+    stubFundingWallets(spent, reserve);
+    rerender(deposit(steakhouse));
+    expect(screen.getByRole("combobox", { name: "Pay with" }).textContent).toBe("USDC");
+    expect(amount.value).toBe("");
+    await act(async () => fireEvent.submit(depositForm()));
+    expect(amountHint()).toBe("Enter an amount");
+    expect(mocks.deposit).not.toHaveBeenCalled();
+  });
+
   it("lists the ways to get another wallet under From and opens their pages", async () => {
     const user = userEvent.setup();
     renderDeposit(steakhouse, { canImportFireblocks: true });

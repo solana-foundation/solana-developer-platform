@@ -244,6 +244,8 @@ Questions promises a swap.
   balances (`earn-deposit-funding.ts`); a balance that did not read blocks
   nothing, since the API checks what it builds. The list revalidates when the
   section mounts once its 10 s dedupe has passed, so the section adds no read.
+  A read that takes away the token chosen under Pay with clears a typed amount,
+  whose digits would otherwise count in the token that replaces it.
 - The consent line (`useEarnDepositConsent`) names Clerk's organization and
   the country its mainnet access request recorded, read once per organization.
   It holds Deposit while it reads and falls back to general words. Paid by SDP

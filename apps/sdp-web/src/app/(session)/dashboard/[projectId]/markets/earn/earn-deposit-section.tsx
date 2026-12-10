@@ -207,6 +207,8 @@ const depositFormSchema = z
     /** The token it pays with; null, or one the wallet cannot pay in, means the deposit mint. */
     mint: z.string().nullable(),
     amount: z.string(),
+    /** The token the amount was entered in; null until one is. */
+    amountMint: z.string().nullable(),
     /** The tolerance as chosen; null takes the default for how the deposit funds. */
     slippage: earnDepositSlippageChoiceSchema.nullable(),
   })
@@ -217,6 +219,11 @@ const depositFormSchema = z
   });
 
 type DepositFormValues = z.input<typeof depositFormSchema>;
+
+/** The token the deposit pays with: the one chosen while the wallet can pay in it, else its own. */
+function depositPayMint(chosen: string | null, payableMints: readonly string[]) {
+  return chosen !== null && payableMints.includes(chosen) ? chosen : payableMints[0];
+}
 
 /**
  * The deposit as entered (`depositFormSchema`) and what each field implies (the swap, the
@@ -230,7 +237,7 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
   const amountId = useId();
   const form = useZodForm(
     depositFormSchema,
-    { walletId: null, mint: null, amount: "", slippage: null },
+    { walletId: null, mint: null, amount: "", amountMint: null, slippage: null },
     (message) => (message === POSITIVE_AMOUNT ? t(POSITIVE_AMOUNT) : message)
   );
   const { values } = form;
@@ -246,8 +253,14 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
   const fundingMints = earnDepositFundingMints(strategy);
   const depositMint = fundingMints[0];
   const payableMints = walletFundingMints(fundingMints, selectedWalletRow);
-  const tokenMint =
-    values.mint !== null && payableMints.includes(values.mint) ? values.mint : payableMints[0];
+  const tokenMint = depositPayMint(values.mint, payableMints);
+  // The amount counts in the token it was entered in. A read that changes what the deposit pays
+  // with (a chosen stablecoin the wallet no longer holds) would send its digits as another token,
+  // so the amount and any terms quoted for it go before Review can send them.
+  if (values.amountMint !== null && values.amountMint !== tokenMint) {
+    form.setFields({ amount: "", amountMint: null });
+    section.edited();
+  }
   const swapOutputMint =
     tokenMint !== undefined && tokenMint !== depositMint ? depositMint : undefined;
   const swap = swapOutputMint !== undefined;
@@ -311,9 +324,10 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
     chooseWallet: (id: string) => edit({ walletId: id }),
     chooseMint: (next: string | null) => {
       if (next === null || !payableMints.includes(next)) return;
-      edit({ mint: next });
+      // Picked by hand, the amount shown moves to the new token with it.
+      edit({ mint: next, amountMint: next });
     },
-    changeAmount: (value: string) => edit({ amount: value }),
+    changeAmount: (value: string) => edit({ amount: value, amountMint: tokenMint ?? null }),
     chooseSlippage: (choice: EarnDepositSlippageChoice["choice"]) =>
       edit({ slippage: { choice, swap } }),
     toggleSlippage: () => setSlippageOpen((open) => !open),
