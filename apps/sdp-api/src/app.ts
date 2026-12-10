@@ -471,8 +471,8 @@ export function createApp(deps: AppDeps): Hono<{ Bindings: Env }> {
 
     if (err instanceof ProviderCallError) {
       const providerError = providerCallErrorResponse(err);
-      // The failure kind and the provider's HTTP status, which the response does not name.
-      logVendorError("custody", err.code, providerError.statusCode);
+      // The failure kind, a conflict's reason and the provider's HTTP status, in one code.
+      logVendorError(err.provider, err.code, providerError.statusCode);
       return appErrorResponse(c, providerError);
     }
 

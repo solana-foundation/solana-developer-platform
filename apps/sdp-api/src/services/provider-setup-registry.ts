@@ -96,6 +96,7 @@ const custodyCredentialSetupSchema = z.discriminatedUnion("provider", [
   privyCredentialSetupSchema,
   fireblocksCredentialSetupSchema,
 ]);
+export type CustodyCredentialSetup = z.infer<typeof custodyCredentialSetupSchema>;
 export function validateCustodySetupPayload(payload: unknown) {
   return custodyCredentialSetupSchema.safeParse(payload);
 }

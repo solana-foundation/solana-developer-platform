@@ -1,9 +1,7 @@
 import { importPKCS8, SignJWT } from "jose";
 import { z } from "zod";
-import { custodyClusterConfig } from "#/cluster-config";
 import type { ProviderResponse } from "#/provider";
-import { parseJsonResponse, sha256Hex } from "#/shared/common";
-import type { CustodyProvisioningRuntime } from "#/shared/runtime";
+import { sha256Hex } from "#/shared/common";
 import { SigningError } from "#/signing";
 
 export class FireblocksApiError extends SigningError {
@@ -46,77 +44,6 @@ export async function fireblocksIdempotencyKey(key: string): Promise<string> {
   return key.length > MAX_IDEMPOTENCY_KEY_LENGTH
     ? (await sha256Hex(key)).slice(0, MAX_IDEMPOTENCY_KEY_LENGTH)
     : key;
-}
-
-interface FireblocksRequestParams {
-  apiKey: string;
-  apiSecretPem: string;
-  method: "GET" | "POST";
-  uri: string;
-  body?: unknown;
-  allowStatuses?: number[];
-  idempotencyKey?: string;
-}
-
-export async function fireblocksRequest<T>(
-  runtime: CustodyProvisioningRuntime,
-  params: FireblocksRequestParams
-): Promise<T> {
-  const idempotencyKey =
-    params.idempotencyKey === undefined
-      ? undefined
-      : await fireblocksIdempotencyKey(params.idempotencyKey);
-  const bodyStr = params.body ? JSON.stringify(params.body) : "";
-  const token = await createFireblocksJwt(
-    runtime,
-    params.apiKey,
-    params.apiSecretPem,
-    params.uri,
-    bodyStr
-  );
-
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${token}`,
-    "X-API-Key": params.apiKey,
-  };
-  if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
-  if (params.body) headers["Content-Type"] = "application/json";
-  const response = await runtime.fetch(`${custodyClusterConfig().fireblocks.origin}${params.uri}`, {
-    method: params.method,
-    redirect: "error",
-    signal: AbortSignal.timeout(10_000),
-    headers,
-    body: params.body ? bodyStr : undefined,
-  });
-
-  if (!response.ok && !(params.allowStatuses ?? []).includes(response.status)) {
-    // Keep diagnostic identifiers, never arbitrary provider text or response bodies.
-    const error = await response.json().catch(() => null);
-    const requestId = response.headers.get("x-request-id");
-    throw new FireblocksApiError(
-      response.status,
-      fireblocksErrorCode({ status: response.status, body: error }),
-      requestId && /^[a-zA-Z0-9:_-]{1,128}$/.test(requestId) ? requestId : undefined
-    );
-  }
-
-  return parseJsonResponse<T>(response);
-}
-
-async function createFireblocksJwt(
-  runtime: CustodyProvisioningRuntime,
-  apiKey: string,
-  privateKeyPem: string,
-  uri: string,
-  body: string
-): Promise<string> {
-  return signFireblocksJwt(
-    await importFireblocksKey(privateKeyPem),
-    apiKey,
-    uri,
-    body,
-    runtime.now()
-  );
 }
 
 export function importFireblocksKey(privateKeyPem: string): Promise<CryptoKey> {

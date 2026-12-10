@@ -1,6 +1,6 @@
 import type { ProviderPolicyCheck } from "@sdp/types/custody";
 import type { Address } from "@solana/kit";
-import { type Failed, ProviderCallError, parseAnswer, type Signed } from "#/outcome";
+import { type Failed, parseAnswer, type Signed, UnattributedCallError } from "#/outcome";
 import type { CredentialCheck, CustodyProviderDefinition } from "#/provider";
 import {
   isPrivyCredentialRefusal,
@@ -41,7 +41,7 @@ export const privyProvider = {
       answer.data.signed_transaction,
       wallet.address
     );
-    if (!signature) throw new ProviderCallError("unreadable_answer", response.status);
+    if (!signature) throw new UnattributedCallError({ kind: "unreadable_answer" }, response.status);
     return { phase: "signed", signature, providerStatus: "signed" };
   },
   createWallet: createPrivyWallet,

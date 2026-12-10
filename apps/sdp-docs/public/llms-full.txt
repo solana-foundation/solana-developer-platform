@@ -654,6 +654,7 @@ A failed request returns an error status and this body. The health checks are th
 
 - `code` is stable: branch on it, not on `message`, which is for people and can change.
 - `details`, when present, says more, such as which field failed validation.
+- A custody provider error names the provider in `message`. Its `details` carries `provider` and `operation`, the provider call that failed. A `409 CONFLICT` from a custody provider also carries `reason`: `other_request` (the answer is about a different request, wallet or asset), `broadcast` (the provider broadcast a request it was asked only to sign), `signature_count` (a signature without exactly one signed message) or `provider_reported` (the provider itself reported a conflict).
 - `meta.requestId` identifies the request. Quote it when you report a problem.
 
 ## Statuses
@@ -2956,7 +2957,7 @@ Any of:
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -3217,7 +3218,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -3404,7 +3405,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -3592,7 +3593,7 @@ walletId is the Provider wallet ID to check, required. Ambiguous Provider IDs ar
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -3857,7 +3858,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -4096,7 +4097,7 @@ Update wallet request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -4386,7 +4387,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `integr
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -4714,7 +4715,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -4906,7 +4907,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -5448,7 +5449,7 @@ Create token request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -5948,7 +5949,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -6151,7 +6152,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -6517,7 +6518,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -6965,7 +6966,7 @@ Update token request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -7184,7 +7185,7 @@ Public: this route takes no API key.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -7492,7 +7493,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -7816,7 +7817,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -8076,7 +8077,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -8276,7 +8277,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -8662,7 +8663,7 @@ Direct token deployment request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -8962,7 +8963,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -9357,7 +9358,7 @@ Confirm a caller-signed deployment request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -9629,7 +9630,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -9947,7 +9948,7 @@ Mint request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -10278,7 +10279,7 @@ Mint request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -10641,7 +10642,7 @@ Burn request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -10967,7 +10968,7 @@ Burn request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -11337,7 +11338,7 @@ Seize (force transfer) request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -11677,7 +11678,7 @@ Seize (force transfer) request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -12047,7 +12048,7 @@ Force burn request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -12380,7 +12381,7 @@ Force burn request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -12691,7 +12692,7 @@ Pause token request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -12972,7 +12973,7 @@ Pause token request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -13213,7 +13214,7 @@ Freeze account request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -13448,7 +13449,7 @@ Unfreeze account request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -13676,7 +13677,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -13970,7 +13971,7 @@ Update authority request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -14287,7 +14288,7 @@ Update authority request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -14550,7 +14551,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -14749,7 +14750,7 @@ Add token allowlist entry request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -14922,7 +14923,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -15049,7 +15050,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -15170,7 +15171,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -15302,7 +15303,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -15596,7 +15597,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -15963,7 +15964,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -16425,7 +16426,7 @@ Create transfer request payload for a source custody wallet. This endpoint does 
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -17016,7 +17017,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -17500,7 +17501,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -17807,7 +17808,7 @@ Estimate transaction chunking and fees for a transfer batch.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -18421,7 +18422,7 @@ Create an outbound transfer batch.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -19121,7 +19122,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -19469,7 +19470,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -20004,7 +20005,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -20423,7 +20424,7 @@ Creates an outbound recurring payment intent. Activation and collection are adde
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -20777,7 +20778,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -21141,7 +21142,7 @@ Updates a recurring payment. Pending payments are edited directly. Active metada
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -21514,7 +21515,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -21847,7 +21848,7 @@ Optional precondition for activating a recurring payment.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -22200,7 +22201,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -22904,7 +22905,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -23336,7 +23337,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -23658,7 +23659,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -23934,7 +23935,7 @@ Create payment request payload.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -24237,7 +24238,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -24487,7 +24488,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -24654,7 +24655,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -24884,7 +24885,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -25188,7 +25189,7 @@ Creates an SDP subscription plan record. Prepare the on-chain Solana subscriptio
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -25479,7 +25480,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -25754,7 +25755,7 @@ Optional overrides used when preparing the Solana subscriptions create-plan tran
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -26025,7 +26026,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -26279,7 +26280,7 @@ Updates mutable SDP subscription plan fields.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -26559,7 +26560,7 @@ Creates a pending SDP subscription record tied to a counterparty. Lifecycle, sch
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -26831,7 +26832,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -27106,7 +27107,7 @@ Inputs for preparing the subscriber-signed Solana subscription authorization tra
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -27395,7 +27396,7 @@ Empty request body for preparing subscriber-signed subscription lifecycle transa
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -27666,7 +27667,7 @@ Empty request body for preparing subscriber-signed subscription lifecycle transa
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -28055,7 +28056,7 @@ Inputs for preparing the collector-signed Solana subscriptions transfer transact
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -28329,7 +28330,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -28601,7 +28602,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -28865,7 +28866,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `onramp
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -29138,7 +29139,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `offram
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -29382,7 +29383,7 @@ Create an on-ramp quote. The response's `quote.deliveryMode` says whether to ope
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -29553,7 +29554,7 @@ Names the sandbox on-ramp transfer. Only the transfer ID is accepted.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -29771,7 +29772,7 @@ Address compliance screening request payload.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -30044,7 +30045,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -30253,7 +30254,7 @@ Create counterparty request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -30469,7 +30470,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -30679,7 +30680,7 @@ Update counterparty request body. At least one field must be provided.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -30847,7 +30848,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -31215,7 +31216,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -31436,7 +31437,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -31675,7 +31676,7 @@ Create counterparty account request body.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -31975,7 +31976,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -32194,7 +32195,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -32424,7 +32425,7 @@ Update counterparty account request body. At least one field must be provided.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -32609,7 +32610,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -32770,7 +32771,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -33042,7 +33043,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -33779,7 +33780,7 @@ Create token + asset profile request body: the token-create fields plus the asse
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -34262,7 +34263,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -34558,7 +34559,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -34920,7 +34921,7 @@ Update asset profile request body. At least one field must be provided.
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -35239,7 +35240,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -35655,7 +35656,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -36130,7 +36131,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -36418,7 +36419,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -36944,7 +36945,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -36996,7 +36997,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -37643,7 +37644,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -37695,7 +37696,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -38383,7 +38384,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -39007,7 +39008,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -39578,7 +39579,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -39630,7 +39631,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -40162,7 +40163,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -40214,7 +40215,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -40760,7 +40761,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -40812,7 +40813,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
     - **`details`** · `object`
 
-      Optional error details for debugging.
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
 
       - **`*`** · `any`
 
@@ -44662,6 +44663,7 @@ available for API user approval. If Fireblocks isn't available, ask the SDP team
 
 Choose an SDP **Sandbox project** for devnet (`SOL_TEST`) or **Production
 project** for mainnet (`SOL`, [mainnet access required](/docs/guides/go-to-mainnet)).
+The project's environment decides the Fireblocks asset; the connection doesn't store one.
 Each selected vault must already contain a Solana wallet on that network.
 The Fireblocks workspace type must match the project: a Sandbox project connects
 to a **Developer Sandbox** workspace, and a Production project to a **Mainnet**
