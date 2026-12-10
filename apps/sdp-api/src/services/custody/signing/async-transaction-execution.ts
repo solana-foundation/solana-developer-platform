@@ -173,7 +173,16 @@ async function observeAsyncTransaction(
   cancelRequested: boolean
 ) {
   const observation = await handle.read(row.binding, row.id);
-  if (observation === null) return row;
+  if (observation === null) {
+    // The provider create is idempotent by external id, so a POST that left would still be
+    // findable: a not-found past the approval deadline is a defined terminal outcome, not a
+    // reason to keep waiting on a request that provably never became an execution.
+    if (row.status === "submitting" && Date.now() >= row.approval_deadline.getTime()) {
+      await repository.refused(row, "not_sent");
+      return requireRow(repository, row.external_id);
+    }
+    return row;
+  }
   await repository.observe(row, observation);
   const current = await requireRow(repository, row.external_id);
   if (

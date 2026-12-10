@@ -54,6 +54,8 @@ export type ErrorCode =
   // A custody provider block that is not a confirmed policy refusal
   | "SIGNING_BLOCKED"
   | "CUSTODY_POLICY_REFUSED"
+  // The custody provider executed a transaction SDP did not approve
+  | "CUSTODY_EXECUTION_REFUSED"
   | "PROVIDER_NOT_CONFIGURED"
   | "PROVIDER_UNAVAILABLE"
   | "PROVIDER_RESPONSE_INVALID"
@@ -135,6 +137,9 @@ const ERROR_STATUS_CODES: Record<ErrorCode, number> = {
   SIGNING_BLOCKED: 400,
   // Policy refusals need a policy review or request change before retrying.
   CUSTODY_POLICY_REFUSED: 422,
+  // 409: the provider's execution is terminal and already recorded; the operation is never
+  // replayed and must be rebuilt.
+  CUSTODY_EXECUTION_REFUSED: 409,
   PROVIDER_NOT_CONFIGURED: 503,
   PROVIDER_UNAVAILABLE: 503,
   // 502, never 503: the provider answered success, so the action may have
@@ -210,6 +215,7 @@ const DEFAULT_ERROR_MESSAGES: Record<ErrorCode, string> = {
   SIGNING_BLOCKED: "The custody provider blocked this signing request",
   CUSTODY_POLICY_REFUSED:
     "Your custody provider refused to sign this request because of a wallet policy. Review the wallet's policy or adjust the request before retrying.",
+  CUSTODY_EXECUTION_REFUSED: "The custody provider executed a transaction SDP did not approve",
   PROVIDER_NOT_CONFIGURED: "Payment provider is not configured for this environment",
   PROVIDER_UNAVAILABLE: "Payment provider is temporarily unavailable",
   PROVIDER_RESPONSE_INVALID: "Payment provider returned a response SDP could not read",

@@ -16,18 +16,32 @@ import {
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import {
+  CUSTODY_EXECUTION_REFUSAL_PREFIX,
   type CustodyAsyncTransactionRow,
   CustodyAsyncTransactionsRepository,
 } from "@/db/repositories/custody-async-transactions.repository";
 import { AppError, conflict, serviceUnavailable } from "@/lib/errors";
+import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
+
+/**
+ * A ceiling on any provider-executed transaction's fee, in lamports: instruction comparison
+ * filters every ComputeBudget instruction, so appended fee or compute spend shows up only here.
+ * SDP's own messages pay a signature-based base fee and never request priority fees.
+ */
+export const MAX_CUSTODY_EXECUTION_FEE_LAMPORTS = 1_000_000;
 
 /** Reads finalized chain bytes for accounting only. These bytes must never enter an SDP broadcaster. */
 export async function verifiedAsyncTransactionReceipt(env: Env, row: CustodyAsyncTransactionRow) {
   if (row.status !== "completed" || row.signature === null)
     throw conflict("Custody execution has not completed");
-  if (row.verification_status === "failed")
+  if (row.verification_status === "failed") {
+    // A refusal the provider executed is terminal and already recorded: it is never an on-chain
+    // failure and is never re-verified.
+    if (row.error?.startsWith(CUSTODY_EXECUTION_REFUSAL_PREFIX))
+      throw new AppError("CUSTODY_EXECUTION_REFUSED", row.error);
     throw new AppError("TRANSACTION_FAILED", "The custody transaction failed on chain");
+  }
   if (row.verification_status === "verified")
     return { transaction: row.verified_transaction, blockHeight: row.executed_block_height };
   const repository = new CustodyAsyncTransactionsRepository(getDb(env), {
@@ -54,6 +68,10 @@ export async function verifiedAsyncTransactionReceipt(env: Env, row: CustodyAsyn
   const executed = getTransactionDecoder().decode(Buffer.from(wire, "base64"));
   if (getSignatureFromTransaction(executed) !== row.signature)
     throw conflict("Custody receipt identity changed");
+  let refusal: string | null =
+    Number(receipt.meta.fee) > MAX_CUSTODY_EXECUTION_FEE_LAMPORTS
+      ? `the receipt fee ${receipt.meta.fee} lamports exceeds the ${MAX_CUSTODY_EXECUTION_FEE_LAMPORTS} lamport execution ceiling`
+      : null;
   const original = getTransactionDecoder().decode(Buffer.from(row.unsigned_transaction, "base64"));
   const decoder = getCompiledTransactionMessageDecoder();
   const requestedMessage = decoder.decode(original.messageBytes);
@@ -68,15 +86,20 @@ export async function verifiedAsyncTransactionReceipt(env: Env, row: CustodyAsyn
     executedMessage,
     receipt.meta.loadedAddresses
   );
-  verifyAsyncTransactionExecution(
-    row.binding.provider,
-    decompileTransactionMessage(requestedMessage, {
-      addressesByLookupTableAddress: requestedAddresses,
-    }),
-    decompileTransactionMessage(executedMessage, {
-      addressesByLookupTableAddress: executedAddresses,
-    })
-  );
+  try {
+    verifyAsyncTransactionExecution(
+      row.binding.provider,
+      decompileTransactionMessage(requestedMessage, {
+        addressesByLookupTableAddress: requestedAddresses,
+      }),
+      decompileTransactionMessage(executedMessage, {
+        addressesByLookupTableAddress: executedAddresses,
+      })
+    );
+  } catch (error) {
+    refusal = error instanceof Error ? error.message : String(error);
+  }
+  if (refusal !== null) await refuseCustodyExecution(repository, row, refusal);
   const block = await rpc
     .getBlock(receipt.slot, {
       commitment: "finalized",
@@ -99,6 +122,29 @@ export async function verifiedAsyncTransactionReceipt(env: Env, row: CustodyAsyn
     transaction: recorded.verified_transaction,
     blockHeight: recorded.executed_block_height,
   };
+}
+
+/**
+ * Records the refusal of a finalized execution SDP never approved and fails the lane fatally:
+ * the provider's transaction is on chain, so nothing here can ever be retried through.
+ */
+async function refuseCustodyExecution(
+  repository: CustodyAsyncTransactionsRepository,
+  row: CustodyAsyncTransactionRow,
+  reason: string
+): Promise<never> {
+  const message = CUSTODY_EXECUTION_REFUSAL_PREFIX + reason;
+  const recorded = await repository.verificationRefused(row, message);
+  if (recorded.verification_status === "verified")
+    throw conflict("Finalized custody evidence disagrees with the recorded receipt");
+  getLogger().fatal({
+    event: "sdp_api_custody_async_verification_refused",
+    provider: row.binding.provider,
+    execution_id: row.id,
+    signature: row.signature,
+    reason,
+  });
+  throw new AppError("CUSTODY_EXECUTION_REFUSED", message);
 }
 
 /** Resolve a recovery batch once, before any unused block-height or expiry-proof RPC reads. */
