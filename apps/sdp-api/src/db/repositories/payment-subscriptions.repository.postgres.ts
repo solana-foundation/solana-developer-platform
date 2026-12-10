@@ -316,7 +316,20 @@ function inTransaction<T>(
   return "transaction" in db ? (db as DatabaseClient).transaction(run) : run(db);
 }
 
-/** A subscription's status move from `from` to `to`, compare-and-swap on `from`. */
+/**
+ * Build statuses past `built` that still answer for an authorize: one in flight holds the
+ * subscription `authorizing`, and a confirmed one settled it.
+ */
+const AUTHORIZE_HOLDING_STATUSES = [
+  "submitting",
+  "submitted",
+  "confirmed",
+] as const satisfies readonly PaymentSubscriptionPreparedTransactionStatus[];
+
+/**
+ * A subscription's status move from `from` to `to`, compare-and-swap on `from`. A move out of
+ * `authorizing` answers for this build only, so it matches nothing once a newer authorize took over.
+ */
 function moveSubscriptionStatus(
   executor: DatabaseExecutor,
   key: PreparedTransactionKey,
@@ -328,6 +341,7 @@ function moveSubscriptionStatus(
     projectId: key.projectId,
     status: move.to,
     expectedStatus: move.from,
+    ...(move.from === "authorizing" ? { forAuthorizeBuildId: key.id } : {}),
     updatedAt: new Date().toISOString(),
   });
 }
@@ -1381,6 +1395,21 @@ export function createPostgresPaymentSubscriptionsRepository(
               AND (?::boolean = false OR next_collection_due_at IS NOT DISTINCT FROM ?)
               AND (?::boolean = false OR status = ?::text)
               AND (?::text[] IS NULL OR status = ANY(?::text[]))
+              AND (?::text IS NULL OR NOT EXISTS (
+                SELECT 1
+                  FROM payment_subscription_prepared_transactions own
+                  JOIN payment_subscription_prepared_transactions newer
+                    ON newer.subscription_id = own.subscription_id
+                   AND newer.organization_id = own.organization_id
+                   AND newer.project_id = own.project_id
+                 WHERE own.id = ?::text
+                   AND own.subscription_id = payment_subscriptions.id
+                   AND own.organization_id = payment_subscriptions.organization_id
+                   AND own.project_id = payment_subscriptions.project_id
+                   AND newer.operation = 'authorize'
+                   AND newer.status = ANY(?::text[])
+                   AND (newer.created_at, newer.id) > (own.created_at, own.id)
+              ))
           RETURNING ${SUBSCRIPTION_COLUMNS}`
         )
         .bind(
@@ -1416,7 +1445,10 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.expectedStatus !== undefined,
           input.expectedStatus ?? null,
           writableFrom,
-          writableFrom
+          writableFrom,
+          input.forAuthorizeBuildId ?? null,
+          input.forAuthorizeBuildId ?? null,
+          AUTHORIZE_HOLDING_STATUSES
         )
         .first<Record<string, unknown>>();
 
