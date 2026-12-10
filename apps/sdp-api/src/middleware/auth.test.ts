@@ -421,14 +421,6 @@ describe("Auth Middleware", () => {
   });
 
   describe("key status validation", () => {
-    it("treats the exact rotation deadline as expired for a zero-hour grace period", () => {
-      const deadline = "2026-07-23T12:00:00.000Z";
-      const deadlineMs = Date.parse(deadline);
-
-      expect(isRotationDeadlineReached(deadline, deadlineMs - 1)).toBe(false);
-      expect(isRotationDeadlineReached(deadline, deadlineMs)).toBe(true);
-    });
-
     it("fails closed when a persisted rotation deadline is malformed", () => {
       expect(isRotationDeadlineReached("not-a-timestamp", Date.now())).toBe(true);
     });
@@ -493,7 +485,7 @@ describe("Auth Middleware", () => {
       expect(body.error.code).toBe("EXPIRED_API_KEY");
     });
 
-    it("rejects rotated API keys after their grace period ends", async () => {
+    it("rejects a key past its rotation deadline", async () => {
       await seedApiKeyRow(env, validKeyHash, {
         ...TEST_SEEDED_API_KEY,
         rotationDeadline: "2020-01-01T00:00:00.000Z",
@@ -512,25 +504,6 @@ describe("Auth Middleware", () => {
       expect(res.status).toBe(401);
       const body = errorBodySchema.parse(await res.json());
       expect(body.error.code).toBe("EXPIRED_API_KEY");
-    });
-
-    it("accepts rotated API keys while their grace period is active", async () => {
-      await seedApiKeyRow(env, validKeyHash, {
-        ...TEST_SEEDED_API_KEY,
-        rotationDeadline: "2999-01-01T00:00:00.000Z",
-      });
-
-      const res = await app.request(
-        INTEGRATIONS_ROUTE,
-        {
-          headers: {
-            Authorization: `Bearer ${TEST_API_KEY.raw}`,
-          },
-        },
-        env
-      );
-
-      expect(res.status).toBe(200);
     });
   });
 

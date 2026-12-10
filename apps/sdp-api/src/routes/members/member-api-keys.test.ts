@@ -115,7 +115,7 @@ describe("member API keys", () => {
     });
     await seedKey("key_future_expiry", own(sandbox), "active", NEWEST, {
       expiresAt: FUTURE,
-      rotationDeadline: FUTURE,
+      rotationDeadline: null,
     });
     await seedKey("key_admin", { ...own(sandbox), createdBy: ADMIN.userId }, "active", NEWER);
     await seedKey("key_other_org", own(other.sandbox), "active", NEWER);

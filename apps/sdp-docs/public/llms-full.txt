@@ -267,10 +267,10 @@ Authentication and authorization failures are always machine-distinguishable: th
 | --- | --- | --- | --- |
 | No API key on a keyed-only request | 401 | `UNAUTHORIZED` | |
 | Malformed or unknown key | 401 | `INVALID_API_KEY` | |
-| Key has been revoked, its organization was deleted, or its project was archived | 401 | `REVOKED_API_KEY` | |
+| Key has been revoked or replaced by a rotation, its organization was deleted, or its project was archived | 401 | `REVOKED_API_KEY` | |
 | Key is live but its organization is suspended; the key works again once SDP resumes it | 403 | `FORBIDDEN` | `reason: "organization_suspended"` |
 | The organization has no mainnet access yet, on a deployment that serves mainnet only | 403 | `FORBIDDEN` | `reason: "organization_not_admitted"` |
-| Key past its expiry or rotation deadline | 401 | `EXPIRED_API_KEY` | |
+| Key past its expiry | 401 | `EXPIRED_API_KEY` | |
 | Request origin not in the key's or the organization's IP allowlist | 403 | `FORBIDDEN` | `reason: "ip_not_allowed"` |
 | Route only a signed-in dashboard member may use, such as managing keys, members or the organization | 403 | `FORBIDDEN` | `reason: "human_session_required"` |
 | Key lacks the route's action, or the action a signature it asks for needs | 403 | `INSUFFICIENT_PERMISSIONS` | `action` names the missing action |
@@ -285,7 +285,7 @@ SDP decides again each time it signs on a key's behalf, so a change to the key o
 | --- | --- |
 | `wallet_out_of_scope` | The custody wallet is outside the key's wallet scope |
 | `wallet_purpose` | The custody wallet's purpose may not send payments: only a `transfer` wallet can be the source of a transfer, transfer batch, or recurring payment |
-| `principal_not_live` | The key was revoked, expired, or passed its rotation deadline during the request |
+| `principal_not_live` | The key was revoked, rotated, or expired during the request |
 | `organization_inactive` | The organization is suspended or deleted |
 | `production_not_enabled` | The project is a production project and the organization does not have production access |
 | `project_not_found` | The project no longer exists |
@@ -303,7 +303,7 @@ See [Manage API Keys](/docs/developing-with-sdp/manage-api-keys) for creating, r
 ### Manage API Keys
 Source: https://platform.solana.com/docs/developing-with-sdp/manage-api-keys
 
-> Create, rotate, and revoke API keys with explicit grants by module, a signing wallet scope, and zero-downtime rotation.
+> Create, rotate, and revoke API keys with explicit grants by module and a signing wallet scope.
 
 API keys authenticate SDP API requests. Each key belongs to a project, inherits its environment, and holds an explicit list of grants plus optional controls. [Authentication](/docs/developing-with-sdp/authentication) covers how SDP enforces them.
 
@@ -422,17 +422,19 @@ To change a key's details, permissions, or wallets later, open its **Actions** m
 
 ## Rotate a key
 
-Rotation replaces the secret without downtime. The new key is a fresh record with the old key's grants, IP allowlist, wallet scope, and expiry. The old key keeps working until its grace deadline, 24 hours after a dashboard rotation; after that, it fails with `EXPIRED_API_KEY`.
+Rotation replaces the secret in one step. The new key is a fresh record with the old key's grants, IP allowlist, wallet scope, and expiry. The old key stops working the moment the rotation completes: from then on it fails with `REVOKED_API_KEY`, and it leaves the API keys table.
 
-1. In the API keys table, open the key's **Actions** menu, click **Rotate key (24h grace)**, then confirm with **Rotate key**.
+Deploy the new secret to every caller right after you rotate. To switch callers over without an outage, create a second key with the same grants, deploy it, then revoke the old one.
 
-   ![Actions menu with Edit API key, Rotate key (24h grace) and Delete key](/images/getting-started/api-key-rotate.png)
+1. In the API keys table, open the key's **Actions** menu, click **Rotate key**, then confirm with **Rotate key**.
+
+   ![Actions menu with Edit API key, Rotate key and Delete key](/images/getting-started/api-key-rotate.png)
 
 2. Copy the new key from the **API key generated** dialog. It's shown once.
 
 ## Revoke a key
 
-Open the key's **Actions** menu and click **Delete key**. Type the key's name to confirm, then click **Delete key**. The key stops working on its next request and can't be restored. Deleting a rotated key during its grace period ends the overlap early: the replacement keeps working.
+Open the key's **Actions** menu and click **Delete key**. Type the key's name to confirm, then click **Delete key**. The key stops working on its next request and can't be restored.
 
 If the key may be compromised, tick **Also cancel recurring payments this key started** (`"cancelRecurringPayments": true` in the API). Otherwise its recurring payments keep collecting. The response lists canceled schedules and any you must cancel individually. A recurring payment answers to the key that activated or last resumed it, or last changed its source wallet, recipient, token, amount, or period. Metadata and next collection date changes don't change that control.
 
@@ -550,6 +552,8 @@ Access is checked before the key on every request, so a retry passes exactly the
 | Original returned a `5xx` | Once the request commits its resource, the error is stored and replayed. Read current state with `GET` before making a deliberate new request. Before commitment, routes with durable recovery may rerun the same key and recover the original record. A same-key retry of a payment request cancel also runs again, and so does a `POST /v1/wallets` whose provider dedupes on the request ID (see [Creating wallets](#creating-wallets)). |
 
 "Same request" means the same path, query parameters, body and credential. Recipient order in a transfer batch, and `"1.0"` versus `"1"` for an amount, do not change the request.
+
+Rotation stops the old API key at once, so a request sent under it can't be retried with it: the retry fails with `401 REVOKED_API_KEY`.
 
 Keys are scoped to the credential that sent them. After API key rotation, the replacement key is a new credential: for 24 hours, a retry with the old `Idempotency-Key` gets `422`. Once the old record expires, that retry can run again and move money. A new `Idempotency-Key` can do the same. Before resending after rotation, read the resource with `GET` (for example, list transfers or read the recurring payment) to learn whether the original ran.
 

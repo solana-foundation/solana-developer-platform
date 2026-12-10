@@ -1,6 +1,7 @@
 import { SDP_RAMP_PROVIDER_MATURITY } from "@sdp/types/release-channels";
 import { describe, expect, it } from "vitest";
 import type { DatabaseClient, PreparedStatement, QueryManyResult } from "@/db/client";
+import type { ApiKeyLifecycleColumns } from "@/lib/api-key-rotation";
 import { createTenantScope } from "@/lib/tenant-scope";
 import { ApiKeyService } from "./api-key.service";
 import type { ApiKeyGrantChannel } from "./api-key-scope.service";
@@ -55,8 +56,15 @@ class RecordingDb implements DatabaseClient {
   }
 
   async queryOne<T = Record<string, unknown>>(): Promise<T | null> {
-    // SAFETY: the only queryOne an update issues reads the key's grants column.
-    return { grants: this.heldGrants } as T;
+    const row: ApiKeyLifecycleColumns & { grants: string[] } = {
+      grants: this.heldGrants,
+      status: "active",
+      expires_at: null,
+      rotation_deadline: null,
+    };
+    // SAFETY: the only queryOne an update issues locks the key's row and reads
+    // its grants and lifecycle columns; this answers with a live key.
+    return row as T;
   }
 
   queryMany<T = Record<string, unknown>>(): Promise<T[]> {

@@ -13,6 +13,27 @@ export type ApiKeyEnvironment = SdpEnvironment;
 export const API_KEY_STATUSES = ["active", "revoked", "expired", "deactivated"] as const;
 export type ApiKeyStatus = (typeof API_KEY_STATUSES)[number];
 
+/** What a person may do to a key. */
+export const API_KEY_LIFECYCLE_ACTIONS = ["edit", "rotate", "revoke"] as const;
+export type ApiKeyLifecycleAction = (typeof API_KEY_LIFECYCLE_ACTIONS)[number];
+
+/**
+ * The key lifecycle: the actions each status allows, for the API and the
+ * dashboard alike. An expired key can be edited (a later expiry revives it) or
+ * revoked, but not rotated: its replacement would copy the past expiry.
+ */
+export const API_KEY_ALLOWED_ACTIONS = {
+  active: ["edit", "rotate", "revoke"],
+  expired: ["edit", "revoke"],
+  deactivated: [],
+  revoked: [],
+} as const satisfies Record<ApiKeyStatus, readonly ApiKeyLifecycleAction[]>;
+
+export function apiKeyAllows(status: ApiKeyStatus, action: ApiKeyLifecycleAction): boolean {
+  const allowed: readonly ApiKeyLifecycleAction[] = API_KEY_ALLOWED_ACTIONS[status];
+  return allowed.includes(action);
+}
+
 /** Statuses a key never leaves: key lists leave them out. Expired keys stay listed. */
 export const API_KEY_ENDED_STATUSES = [
   "revoked",
@@ -51,7 +72,6 @@ export interface ApiKey {
   expiresAt: string | null;
   revokedAt: string | null;
   rotatedFrom: string | null; // Previous key ID if this was created via rotation
-  rotationDeadline: string | null; // Grace period end for the rotated-from key
   walletScope: ApiKeyWalletScope;
   walletIds: string[]; // Custody wallet ids (`GET /v1/wallets` `id`) a selected key may sign with
   status: ApiKeyStatus;
@@ -79,10 +99,6 @@ export interface UpdateApiKeyRequest {
   expiresAt?: string | null; // null to remove expiration
 }
 
-export interface RotateApiKeyRequest {
-  gracePeriodHours?: number; // How long old key remains valid (default: 24)
-}
-
 export interface RotateApiKeyResponse {
   apiKey: {
     id: string;
@@ -96,7 +112,7 @@ export interface RotateApiKeyResponse {
   };
   previousKey: {
     id: string;
-    rotationDeadline: string; // When old key will stop working
+    revokedAt: string; // Deactivated when the rotation committed
   };
 }
 
@@ -125,8 +141,6 @@ export interface ListApiKeysResponse {
     walletIds: string[];
     lastUsedAt: string | null;
     expiresAt: string | null;
-    /** When a rotated key stops working; null unless it is in its grace period. */
-    rotationDeadline: string | null;
     createdAt: string;
   }>;
 }

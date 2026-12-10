@@ -89,7 +89,9 @@ export default async function ApiKeysPage() {
             </div>
           ) : null}
           <div className="mb-4 rounded-[10px] border border-border-default bg-fill-subtle px-3 py-2 text-xs text-secondary">
-            <p className="text-xs text-secondary">{t("DashboardCustody.apiKeyRotationHint")}</p>
+            <p className="text-xs text-secondary">
+              {t("DashboardCustody.apiKeyRotationStopsPrevious")}
+            </p>
           </div>
           <div className="@container/api-keys-table flex flex-1 flex-col">
             <ApiKeysTableClient

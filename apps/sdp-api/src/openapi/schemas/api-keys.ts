@@ -64,11 +64,6 @@ export const apiKeyListItemSchema = z
       description: "Expiration timestamp, if set.",
       example: "2025-12-31T00:00:00.000Z",
     }),
-    rotationDeadline: isoDateTimeSchema.nullable().openapi({
-      description:
-        "When this key stops working because it was rotated; null unless it is in its rotation grace period.",
-      example: null,
-    }),
     createdAt: isoDateTimeSchema.openapi({
       description: "Creation timestamp.",
       example: "2025-01-01T00:00:00.000Z",
@@ -121,12 +116,8 @@ export const apiKeyDetailSchema = z
       description: "Expiration timestamp, if set.",
       example: "2025-12-31T00:00:00.000Z",
     }),
-    rotatedFrom: apiKeyIdParamSchema
-      .nullable()
-      .openapi({ description: "Previous key identifier if rotated." }),
-    rotationDeadline: isoDateTimeSchema.nullable().openapi({
-      description: "Deadline before the previous key is revoked.",
-      example: "2025-02-01T00:00:00.000Z",
+    rotatedFrom: apiKeyIdParamSchema.nullable().openapi({
+      description: "The key this one replaced, if it was created by a rotation.",
     }),
     createdAt: isoDateTimeSchema.openapi({
       description: "Creation timestamp.",
@@ -193,12 +184,12 @@ export const rotateApiKeyResponseSchema = z
     previousKey: z
       .object({
         id: apiKeyIdParamSchema,
-        rotationDeadline: isoDateTimeSchema.openapi({
-          description: "Deadline for revoking the previous key.",
+        revokedAt: isoDateTimeSchema.openapi({
+          description: "When the previous key was deactivated: the moment this rotation committed.",
           example: "2025-02-01T00:00:00.000Z",
         }),
       })
-      .openapi({ description: "Previous API key rotation metadata." }),
+      .openapi({ description: "The key this rotation replaced, now deactivated." }),
   })
   .openapi({ description: "API key rotation response payload." });
 
@@ -323,11 +314,7 @@ export const updateApiKeyRequestSchema = apiKeyUpdateSchemaBase
   })
   .openapi({ description: "Update API key request body." });
 
-export const rotateApiKeyRequestSchema = apiKeyRotateSchemaBase
-  .extend({
-    gracePeriodHours: withOpenApi(apiKeyRotateSchemaBase.shape.gracePeriodHours, {
-      description: "Grace period for the old key before revocation.",
-      example: 24,
-    }),
-  })
-  .openapi({ description: "Rotate API key request body." });
+export const rotateApiKeyRequestSchema = withOpenApi(apiKeyRotateSchemaBase, {
+  description:
+    "Rotate API key request body: empty. The old key stops working when the rotation commits.",
+});

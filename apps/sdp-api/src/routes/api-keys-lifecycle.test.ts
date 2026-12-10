@@ -7,6 +7,14 @@ import { createPostgresCustodyProposalsRepository } from "@/db/repositories/cust
 import { app } from "@/index";
 import { createTenantScope } from "@/lib/tenant-scope";
 import { scheduleApiKeyLastUsedUpdate } from "@/middleware/auth";
+import {
+  apiKeyResponseSchema,
+  listApiKeysResponseSchema,
+  revokeApiKeyResponseSchema,
+  rotateApiKeyResponseSchema,
+} from "@/openapi/schemas/api-keys";
+import { successResponseSchema } from "@/openapi/schemas/base";
+import type { apiKeyUpdateSchema } from "@/routes/api-keys/schemas";
 import { getLogger } from "@/runtime/logger";
 import { ApiKeyService } from "@/services/api-key.service";
 import { authenticateTestClerkUser } from "@/test/helpers/clerk";
@@ -20,17 +28,36 @@ import { clearKVStores } from "@/test/mocks/kv";
 
 /**
  * Key lifecycle rules (HOO-2099): rotation and revocation of one key serialize
- * on its row, a dead predecessor is never revived, a deadline never moves
- * later, and every lifecycle change commits with its audit record or not at all.
+ * on its row, rotation deactivates the old key as it commits, a dead
+ * predecessor is never revived, and every lifecycle change commits with its
+ * audit record or not at all.
  */
 const ORGANIZATION_ID = "org_api_key_lifecycle";
 const PROJECT_ID = "prj_api_key_lifecycle";
 const USER_ID = "usr_api_key_lifecycle";
 const TARGET_KEY_ID = "key_lifecycle_target";
+const REPLACEMENT_KEY_ID = "key_lifecycle_replacement";
 const AUDIT_FAILURE_CONSTRAINT = "sdp_test_fail_api_key_audit";
 const RECOVERY_FAILURE_CONSTRAINT = "sdp_test_fail_key_recovery_wake";
 
 let headers: Record<string, string>;
+
+const errorBody = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
+const NO_LONGER_ACTIVE = {
+  code: "CONFLICT",
+  message: "This API key is no longer active, so it can't be rotated; create a new key instead",
+};
+
+function alreadyRotated(replacementKeyId: string) {
+  return {
+    error: {
+      code: "CONFLICT",
+      message: `This API key was already rotated; its replacement is ${replacementKeyId}. If that rotation's response was lost, revoke the replacement and create a new key.`,
+      details: { replacementKeyId },
+    },
+    meta: { requestId: expect.any(String) },
+  };
+}
 
 interface KeyRow {
   id: string;
@@ -38,17 +65,17 @@ interface KeyRow {
   grants: string[];
   allowed_ips: string | null;
   expires_at: string | null;
-  rotation_deadline: string | null;
+  revoked_at: string | null;
   rotated_from: string | null;
 }
 
 async function insertKey(
-  overrides: Partial<KeyRow> & { id: string; keyHash?: string }
+  overrides: Partial<KeyRow> & { id: string; keyHash?: string; rotationDeadline?: string }
 ): Promise<void> {
   await getDb(env).execute(
     `INSERT INTO api_keys
-       (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, allowed_ips, status, expires_at, rotation_deadline,
-        rotated_from)
+       (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, allowed_ips, status, expires_at,
+        rotated_from, rotation_deadline)
      VALUES (?, ?, ?, ?, 'Lifecycle key', 'sk_test_lif', ?, ?, ?, ?, ?, ?, ?)`,
     [
       overrides.id,
@@ -60,8 +87,8 @@ async function insertKey(
       overrides.allowed_ips ?? null,
       overrides.status ?? "active",
       overrides.expires_at ?? null,
-      overrides.rotation_deadline ?? null,
       overrides.rotated_from ?? null,
+      overrides.rotationDeadline ?? null,
     ]
   );
 }
@@ -96,7 +123,7 @@ async function seedPendingKeyTransfer(): Promise<void> {
 async function readKey(id: string): Promise<KeyRow | null> {
   return getDb(env).queryOne<KeyRow>(
     `SELECT id, status, grants, allowed_ips, expires_at,
-            rotation_deadline, rotated_from
+            revoked_at, rotated_from
        FROM api_keys WHERE id = ?`,
     [id]
   );
@@ -105,9 +132,15 @@ async function readKey(id: string): Promise<KeyRow | null> {
 async function replacementsOf(id: string): Promise<KeyRow[]> {
   return getDb(env).queryMany<KeyRow>(
     `SELECT id, status, grants, allowed_ips, expires_at,
-            rotation_deadline, rotated_from
+            revoked_at, rotated_from
        FROM api_keys WHERE rotated_from = ? ORDER BY created_at, id`,
     [id]
+  );
+}
+
+async function recoveryRecheck(): Promise<{ recheck_requested_at: string | null } | null> {
+  return getDb(env).queryOne(
+    "SELECT recheck_requested_at FROM custody_proposals WHERE payment_transfer_id = 'trf_key_recovery'"
   );
 }
 
@@ -120,10 +153,38 @@ async function apiKeyAudits(): Promise<
   );
 }
 
-function rotate(keyId: string, gracePeriodHours = 24) {
+function rotate(keyId: string, body?: string) {
+  return app.request(`/v1/api-keys/${keyId}/rotate`, { method: "POST", headers, body }, env);
+}
+
+async function rotated(keyId: string) {
+  const response = await rotate(keyId);
+  expect(response.status).toBe(201);
+  return successResponseSchema(rotateApiKeyResponseSchema).parse(await response.json()).data;
+}
+
+async function createKey(): Promise<{ id: string; key: string }> {
+  const response = await app.request(
+    "/v1/api-keys",
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        name: "Lifecycle key",
+        grants: ["integrations.read"],
+        walletScope: "all",
+      }),
+    },
+    env
+  );
+  expect(response.status).toBe(201);
+  return successResponseSchema(apiKeyResponseSchema).parse(await response.json()).data.apiKey;
+}
+
+function edit(keyId: string, body: z.input<typeof apiKeyUpdateSchema>) {
   return app.request(
-    `/v1/api-keys/${keyId}/rotate`,
-    { method: "POST", headers, body: JSON.stringify({ gracePeriodHours }) },
+    `/v1/api-keys/${keyId}`,
+    { method: "PATCH", headers, body: JSON.stringify(body) },
     env
   );
 }
@@ -159,10 +220,32 @@ async function untilWaitingOn(fragment: string): Promise<void> {
 }
 
 /**
- * Holds the target key's row lock in a transaction of its own until
- * `release` is called, so real requests queue behind it in a chosen order.
+ * Waits until a statement in this worker's database is blocked by the session
+ * running a statement containing `fragment`, whichever lock it queues on.
  */
-async function holdKeyRow(keyId: string): Promise<{ release: () => Promise<void> }> {
+async function untilQueuedBehind(fragment: string): Promise<void> {
+  for (let attempt = 0; attempt < 250; attempt++) {
+    const queued = await getDb(env).queryOne<{ count: number }>(
+      `SELECT COUNT(*)::int AS count
+         FROM pg_stat_activity waiter
+         JOIN pg_stat_activity blocker ON blocker.pid = ANY(pg_blocking_pids(waiter.pid))
+        WHERE waiter.datname = current_database()
+          AND position($1 in blocker.query) > 0`,
+      [fragment]
+    );
+    if (!queued) throw new Error("COUNT(*) returned no row");
+    if (queued.count > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error(`No statement queued behind one containing ${fragment}`);
+}
+
+/**
+ * Holds the target key's row lock in a transaction of its own while `queue`
+ * sends requests, so they wait behind it in a chosen order. The lock is
+ * released when `queue` settles, whether or not it threw.
+ */
+async function withKeyRowHeld<T>(keyId: string, queue: () => Promise<T>): Promise<T> {
   let release: () => void = () => {};
   const released = new Promise<void>((resolve) => {
     release = resolve;
@@ -177,12 +260,12 @@ async function holdKeyRow(keyId: string): Promise<{ release: () => Promise<void>
     await released;
   });
   await holding;
-  return {
-    release: async () => {
-      release();
-      await transaction;
-    },
-  };
+  try {
+    return await queue();
+  } finally {
+    release();
+    await transaction;
+  }
 }
 
 describe("API key lifecycle", () => {
@@ -253,11 +336,7 @@ describe("API key lifecycle", () => {
       });
     await expect(revokeWithin()).rejects.toThrow("authority write rolled back");
     expect((await readKey(TARGET_KEY_ID))?.status).toBe("active");
-    expect(
-      await db.queryOne(
-        "SELECT recheck_requested_at FROM custody_proposals WHERE payment_transfer_id = 'trf_key_recovery'"
-      )
-    ).toEqual({ recheck_requested_at: null });
+    expect(await recoveryRecheck()).toEqual({ recheck_requested_at: null });
 
     await db.transaction((tx) =>
       new ApiKeyService(
@@ -269,11 +348,7 @@ describe("API key lifecycle", () => {
       ).revokeApiKey(TARGET_KEY_ID, ORGANIZATION_ID, PROJECT_ID)
     );
     expect((await readKey(TARGET_KEY_ID))?.status).toBe("deactivated");
-    expect(
-      await db.queryOne(
-        "SELECT recheck_requested_at FROM custody_proposals WHERE payment_transfer_id = 'trf_key_recovery'"
-      )
-    ).toEqual({ recheck_requested_at: expect.any(String) });
+    expect(await recoveryRecheck()).toEqual({ recheck_requested_at: expect.any(String) });
   });
 
   it("keeps a key revocable when the proposal recovery wake fails", async () => {
@@ -291,11 +366,7 @@ describe("API key lifecycle", () => {
     expect(await apiKeyAudits()).toEqual([
       expect.objectContaining({ action: "delete", resource_id: TARGET_KEY_ID }),
     ]);
-    expect(
-      await db.queryOne(
-        "SELECT recheck_requested_at FROM custody_proposals WHERE payment_transfer_id = 'trf_key_recovery'"
-      )
-    ).toEqual({ recheck_requested_at: null });
+    expect(await recoveryRecheck()).toEqual({ recheck_requested_at: null });
     expect(error).toHaveBeenCalledWith(
       {
         event: "proposal_recovery_wake_failed",
@@ -351,14 +422,88 @@ describe("API key lifecycle", () => {
       })
     ).rejects.toThrow("Savepoint connection failed");
     expect((await readKey(TARGET_KEY_ID))?.status).toBe("active");
-    expect(
-      await db.queryOne(
-        "SELECT recheck_requested_at FROM custody_proposals WHERE payment_transfer_id = 'trf_key_recovery'"
-      )
-    ).toEqual({ recheck_requested_at: null });
+    expect(await recoveryRecheck()).toEqual({ recheck_requested_at: null });
   });
 
   describe("rotation", () => {
+    it("refuses the old key on its next request and authenticates the replacement", async () => {
+      const original = await createKey();
+      const asKey = (key: string) =>
+        app.request("/v1/integrations", { headers: { Authorization: `Bearer ${key}` } }, env);
+      expect((await asKey(original.key)).status).toBe(200);
+
+      const rotation = await rotated(original.id);
+
+      const refused = await asKey(original.key);
+      expect(refused.status).toBe(401);
+      expect(errorBody.parse(await refused.json()).error.code).toBe("REVOKED_API_KEY");
+      expect((await asKey(rotation.apiKey.key)).status).toBe(200);
+    });
+
+    it("answers with the replacement and the old key's deactivation, and lists only the replacement", async () => {
+      await insertKey({ id: TARGET_KEY_ID });
+
+      const response = await rotate(TARGET_KEY_ID);
+
+      expect(response.status).toBe(201);
+      const body = await response.json();
+      const { data } = successResponseSchema(rotateApiKeyResponseSchema).parse(body);
+      const target = required(await readKey(TARGET_KEY_ID));
+      expect(target.status).toBe("deactivated");
+      expect(body).toEqual({
+        data: {
+          apiKey: {
+            id: data.apiKey.id,
+            name: "Lifecycle key",
+            key: expect.stringMatching(/^sf_[0-9a-f]{16}_/),
+            keyPrefix: expect.stringMatching(/^sf_[0-9a-f]{16}$/),
+            grants: [],
+            environment: "sandbox",
+            expiresAt: null,
+            createdAt: expect.any(String),
+          },
+          previousKey: { id: TARGET_KEY_ID, revokedAt: required(target.revoked_at) },
+        },
+        meta: { requestId: expect.any(String), timestamp: expect.any(String) },
+      });
+      const list = await app.request("/v1/api-keys", { headers }, env);
+      expect(
+        successResponseSchema(listApiKeysResponseSchema)
+          .parse(await list.json())
+          .data.apiKeys.map((key) => key.id)
+      ).toEqual([data.apiKey.id]);
+    });
+
+    // Every other rotation here sends no body at all.
+    it("rotates on an empty JSON object", async () => {
+      await insertKey({ id: TARGET_KEY_ID });
+
+      expect((await rotate(TARGET_KEY_ID, "{}")).status).toBe(201);
+    });
+
+    it("refuses a requested grace period and leaves the key working", async () => {
+      await insertKey({ id: TARGET_KEY_ID });
+
+      const response = await rotate(TARGET_KEY_ID, JSON.stringify({ gracePeriodHours: 24 }));
+
+      expect(response.status).toBe(400);
+      expect(errorBody.parse(await response.json()).error.message).toContain(
+        'Unrecognized key: "gracePeriodHours"'
+      );
+      expect(required(await readKey(TARGET_KEY_ID)).status).toBe("active");
+      expect(await replacementsOf(TARGET_KEY_ID)).toEqual([]);
+    });
+
+    it("asks pending proposal recovery to recheck the old key's payments", async () => {
+      await insertKey({ id: TARGET_KEY_ID });
+      await seedPendingKeyTransfer();
+      expect(await recoveryRecheck()).toEqual({ recheck_requested_at: null });
+
+      await rotated(TARGET_KEY_ID);
+
+      expect(await recoveryRecheck()).toEqual({ recheck_requested_at: expect.any(String) });
+    });
+
     it("copies the target's fields and wallet scope from the locked row", async () => {
       await insertKey({
         id: TARGET_KEY_ID,
@@ -419,85 +564,104 @@ describe("API key lifecycle", () => {
       const [replacement] = await replacementsOf(TARGET_KEY_ID);
       expect(await grantsAssigned(replacement?.id)).toBe(false);
 
-      const response = await app.request(
-        `/v1/api-keys/${replacement?.id}`,
-        { method: "PATCH", headers, body: JSON.stringify({ grants: ["transfers.read"] }) },
-        env
-      );
+      const response = await edit(required(replacement).id, { grants: ["transfers.read"] });
       expect(response.status).toBe(200);
       expect(await grantsAssigned(replacement?.id)).toBe(true);
-    });
-
-    it("refuses to revive a predecessor past its deadline whose replacement was revoked", async () => {
-      const deadline = new Date(Date.now() - 60_000).toISOString();
-      await insertKey({ id: TARGET_KEY_ID, rotation_deadline: deadline });
-      await insertKey({
-        id: "key_lifecycle_revoked_child",
-        status: "deactivated",
-        rotated_from: TARGET_KEY_ID,
-      });
-
-      const response = await rotate(TARGET_KEY_ID);
-
-      expect(response.status).toBe(409);
-      expect((await readKey(TARGET_KEY_ID))?.rotation_deadline).toBe(deadline);
-      expect((await replacementsOf(TARGET_KEY_ID)).map((key) => key.status)).toEqual([
-        "deactivated",
-      ]);
     });
 
     it("refuses to rotate an expired key", async () => {
       await insertKey({ id: TARGET_KEY_ID, expires_at: "2020-01-01T00:00:00.000Z" });
 
-      expect((await rotate(TARGET_KEY_ID)).status).toBe(409);
+      const response = await rotate(TARGET_KEY_ID);
+
+      expect(response.status).toBe(409);
+      expect(errorBody.parse(await response.json()).error).toEqual({
+        code: "CONFLICT",
+        message: "This API key has expired and cannot be rotated; create a new key instead",
+      });
       expect(await replacementsOf(TARGET_KEY_ID)).toEqual([]);
     });
 
-    it("never moves a running deadline later", async () => {
-      const deadline = new Date(Date.now() + 60 * 60_000).toISOString();
-      await insertKey({ id: TARGET_KEY_ID, rotation_deadline: deadline });
-      await insertKey({
-        id: "key_lifecycle_lost_child",
-        status: "deactivated",
-        rotated_from: TARGET_KEY_ID,
-      });
+    it("answers a retry of a committed rotation with its replacement, and mints nothing", async () => {
+      await insertKey({ id: TARGET_KEY_ID });
+      const { apiKey } = await rotated(TARGET_KEY_ID);
 
-      const response = await rotate(TARGET_KEY_ID, 168);
+      const repeat = await rotate(TARGET_KEY_ID);
 
-      expect(response.status).toBe(201);
-      const body = z
-        .object({ data: z.object({ previousKey: z.object({ rotationDeadline: z.string() }) }) })
-        .parse(await response.json());
-      expect(body.data.previousKey.rotationDeadline).toBe(deadline);
-      expect((await readKey(TARGET_KEY_ID))?.rotation_deadline).toBe(deadline);
+      expect(repeat.status).toBe(409);
+      expect(await repeat.json()).toEqual(alreadyRotated(apiKey.id));
+      expect((await replacementsOf(TARGET_KEY_ID)).map((key) => key.id)).toEqual([apiKey.id]);
     });
 
-    it("answers a second rotation with the first one's replacement", async () => {
+    it("refuses to rotate a still-active key that has a live replacement, and mints nothing", async () => {
+      await insertKey({ id: TARGET_KEY_ID, rotationDeadline: "2999-01-01T00:00:00.000Z" });
+      await insertKey({ id: REPLACEMENT_KEY_ID, rotated_from: TARGET_KEY_ID });
+
+      const response = await rotate(TARGET_KEY_ID);
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual(alreadyRotated(REPLACEMENT_KEY_ID));
+      expect((await replacementsOf(TARGET_KEY_ID)).map((key) => key.id)).toEqual([
+        REPLACEMENT_KEY_ID,
+      ]);
+    });
+
+    it("refuses to rotate a rotated key once its replacement is revoked", async () => {
+      await insertKey({ id: TARGET_KEY_ID });
+      const { apiKey } = await rotated(TARGET_KEY_ID);
+      expect((await revoke(apiKey.id)).status).toBe(200);
+
+      const response = await rotate(TARGET_KEY_ID);
+
+      expect(response.status).toBe(409);
+      expect(errorBody.parse(await response.json()).error).toEqual(NO_LONGER_ACTIVE);
+      expect(
+        (await replacementsOf(TARGET_KEY_ID)).map(({ id, status }) => ({ id, status }))
+      ).toEqual([{ id: apiKey.id, status: "deactivated" }]);
+    });
+
+    it("mints one replacement when two rotations queue on the key, and refuses the second", async () => {
       await insertKey({ id: TARGET_KEY_ID });
 
-      const [first, second] = await Promise.all([rotate(TARGET_KEY_ID), rotate(TARGET_KEY_ID)]);
+      const queued = await withKeyRowHeld(TARGET_KEY_ID, async () => {
+        const first = rotate(TARGET_KEY_ID);
+        await untilWaitingOn("FOR UPDATE OF ak");
+        const second = rotate(TARGET_KEY_ID);
+        await untilQueuedBehind("FOR UPDATE OF ak");
+        return [first, second] as const;
+      });
 
-      expect([first.status, second.status].sort()).toEqual([201, 409]);
-      expect(await replacementsOf(TARGET_KEY_ID)).toHaveLength(1);
+      const responses = await Promise.all(queued);
+      const created = required(responses.find((response) => response.status === 201));
+      const refused = required(responses.find((response) => response.status === 409));
+      const { apiKey } = successResponseSchema(rotateApiKeyResponseSchema).parse(
+        await created.json()
+      ).data;
+      expect(await refused.json()).toEqual(alreadyRotated(apiKey.id));
+      expect(
+        (await replacementsOf(TARGET_KEY_ID)).map(({ id, status }) => ({ id, status }))
+      ).toEqual([{ id: apiKey.id, status: "active" }]);
+      expect(required(await readKey(TARGET_KEY_ID)).status).toBe("deactivated");
     });
   });
 
   describe("revocation", () => {
-    // Rotate, deploy the replacement, then retire the old key early.
-    it("revokes only the predecessor during its grace period", async () => {
+    it("answers a deactivation of a rotated key with the rotation's time, and leaves the replacement", async () => {
       await insertKey({ id: TARGET_KEY_ID });
-      expect((await rotate(TARGET_KEY_ID)).status).toBe(201);
-      const [replacement] = await replacementsOf(TARGET_KEY_ID);
-      if (!replacement) throw new Error("Expected rotation replacement");
+      const rotation = await rotated(TARGET_KEY_ID);
 
-      expect((await revoke(TARGET_KEY_ID)).status).toBe(200);
+      const response = await revoke(TARGET_KEY_ID);
 
-      expect((await readKey(TARGET_KEY_ID))?.status).toBe("deactivated");
-      expect((await readKey(replacement.id))?.status).toBe("active");
-      expect((await apiKeyAudits()).at(-1)).toMatchObject({
-        action: "delete",
-        resource_id: TARGET_KEY_ID,
+      expect(response.status).toBe(200);
+      expect(
+        successResponseSchema(revokeApiKeyResponseSchema).parse(await response.json()).data
+      ).toEqual({
+        success: true,
+        revokedAt: rotation.previousKey.revokedAt,
+        recurringPayments: null,
       });
+      expect(required(await readKey(rotation.apiKey.id)).status).toBe("active");
+      expect((await apiKeyAudits()).map((audit) => audit.action)).toEqual(["update"]);
     });
 
     it("answers a repeat revocation with the time it was revoked", async () => {
@@ -518,29 +682,18 @@ describe("API key lifecycle", () => {
       expect((await readKey(TARGET_KEY_ID))?.status).toBe("expired");
     });
 
-    it("leaves the replacement of a retired predecessor alone", async () => {
-      await insertKey({
-        id: TARGET_KEY_ID,
-        rotation_deadline: new Date(Date.now() - 60_000).toISOString(),
-      });
-      await insertKey({ id: "key_lifecycle_live_child", rotated_from: TARGET_KEY_ID });
-
-      expect((await revoke(TARGET_KEY_ID)).status).toBe(200);
-
-      expect((await readKey("key_lifecycle_live_child"))?.status).toBe("active");
-    });
-
     // Both requests run through their real handlers (rotation inside the
     // audit ledger's transaction) and queue on the key's row lock in order.
     it("revokes only the predecessor when a rotation queued first", async () => {
       await insertKey({ id: TARGET_KEY_ID });
-      const holder = await holdKeyRow(TARGET_KEY_ID);
 
-      const rotation = rotate(TARGET_KEY_ID);
-      await untilWaitingOn("FOR UPDATE OF ak");
-      const revocation = revoke(TARGET_KEY_ID);
-      await untilWaitingOn("SET status = 'deactivated'");
-      await holder.release();
+      const [rotation, revocation] = await withKeyRowHeld(TARGET_KEY_ID, async () => {
+        const rotation = rotate(TARGET_KEY_ID);
+        await untilWaitingOn("FOR UPDATE OF ak");
+        const revocation = revoke(TARGET_KEY_ID);
+        await untilWaitingOn("SET status = 'deactivated'");
+        return [rotation, revocation] as const;
+      });
 
       expect((await rotation).status).toBe(201);
       expect((await revocation).status).toBe(200);
@@ -548,18 +701,21 @@ describe("API key lifecycle", () => {
       expect((await replacementsOf(TARGET_KEY_ID)).map((key) => key.status)).toEqual(["active"]);
     });
 
-    it("rotates nothing when a revocation queued first", async () => {
+    it("refuses a rotation queued behind a revocation, and mints nothing", async () => {
       await insertKey({ id: TARGET_KEY_ID });
-      const holder = await holdKeyRow(TARGET_KEY_ID);
 
-      const revocation = revoke(TARGET_KEY_ID);
-      await untilWaitingOn("SET status = 'deactivated'");
-      const rotation = rotate(TARGET_KEY_ID);
-      await untilWaitingOn("FOR UPDATE OF ak");
-      await holder.release();
+      const [revocation, rotation] = await withKeyRowHeld(TARGET_KEY_ID, async () => {
+        const revocation = revoke(TARGET_KEY_ID);
+        await untilWaitingOn("SET status = 'deactivated'");
+        const rotation = rotate(TARGET_KEY_ID);
+        await untilWaitingOn("FOR UPDATE OF ak");
+        return [revocation, rotation] as const;
+      });
 
       expect((await revocation).status).toBe(200);
-      expect((await rotation).status).toBe(404);
+      const refused = await rotation;
+      expect(refused.status).toBe(409);
+      expect(errorBody.parse(await refused.json()).error).toEqual(NO_LONGER_ACTIVE);
       expect(await replacementsOf(TARGET_KEY_ID)).toEqual([]);
     });
   });
@@ -573,31 +729,21 @@ describe("API key lifecycle", () => {
     }
 
     it("writes each lifecycle change with its audit record", async () => {
-      const created = await app.request(
-        "/v1/api-keys",
-        {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
-            name: "Lifecycle key",
-            grants: ["transfers.read"],
-            walletScope: "all",
-          }),
-        },
-        env
-      );
-      expect(created.status).toBe(201);
-      const { data } = z
-        .object({ data: z.object({ apiKey: z.object({ id: z.string() }) }) })
-        .parse(await created.json());
-      expect((await rotate(data.apiKey.id)).status).toBe(201);
-      expect((await revoke(data.apiKey.id)).status).toBe(200);
+      const created = await createKey();
+      const rotation = await rotated(created.id);
+      expect((await revoke(rotation.apiKey.id)).status).toBe(200);
 
-      expect((await apiKeyAudits()).map((audit) => audit.action)).toEqual([
-        "create",
-        "update",
-        "delete",
+      const audits = await apiKeyAudits();
+      expect(audits.map(({ action, resource_id }) => [action, resource_id])).toEqual([
+        ["create", created.id],
+        ["update", created.id],
+        ["delete", rotation.apiKey.id],
       ]);
+      expect(JSON.parse(required(audits[1]).metadata)).toEqual({
+        action: "rotate",
+        newKeyId: rotation.apiKey.id,
+        revokedAt: rotation.previousKey.revokedAt,
+      });
     });
 
     it("creates no key and returns no secret when the audit write fails", async () => {
@@ -633,7 +779,7 @@ describe("API key lifecycle", () => {
       expect(response.status).toBe(500);
       expect(await response.text()).not.toMatch(/sf_[0-9a-f]{16}_/);
       expect(await replacementsOf(TARGET_KEY_ID)).toEqual([]);
-      expect((await readKey(TARGET_KEY_ID))?.rotation_deadline).toBeNull();
+      expect(required(await readKey(TARGET_KEY_ID)).status).toBe("active");
     });
 
     // A reduction of authority never waits on the ledger: the key is revoked
@@ -658,14 +804,45 @@ describe("API key lifecycle", () => {
       await insertKey({ id: TARGET_KEY_ID });
       await failApiKeyAudits();
 
-      const response = await app.request(
-        `/v1/api-keys/${TARGET_KEY_ID}`,
-        { method: "PATCH", headers, body: JSON.stringify({ allowedIps: ["203.0.113.0/24"] }) },
-        env
-      );
+      const response = await edit(TARGET_KEY_ID, { allowedIps: ["203.0.113.0/24"] });
 
       expect(response.status).toBe(500);
       expect((await readKey(TARGET_KEY_ID))?.allowed_ips).toBeNull();
+    });
+  });
+
+  describe("editing", () => {
+    it("refuses an edit of a revoked key and leaves the key as it was", async () => {
+      await insertKey({ id: TARGET_KEY_ID, status: "deactivated" });
+
+      const response = await edit(TARGET_KEY_ID, { allowedIps: ["203.0.113.0/24"] });
+
+      expect(response.status).toBe(409);
+      expect(errorBody.parse(await response.json()).error).toEqual({
+        code: "CONFLICT",
+        message: "This API key is no longer active, so it can't be edited.",
+      });
+      expect(required(await readKey(TARGET_KEY_ID))).toMatchObject({
+        status: "deactivated",
+        allowed_ips: null,
+      });
+      expect(await apiKeyAudits()).toEqual([]);
+    });
+
+    it("extends the expiry of a key that has expired", async () => {
+      await insertKey({ id: TARGET_KEY_ID, expires_at: "2020-01-01T00:00:00.000Z" });
+
+      const response = await edit(TARGET_KEY_ID, { expiresAt: "2999-01-01T00:00:00.000Z" });
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        data: { success: true },
+        meta: { requestId: expect.any(String), timestamp: expect.any(String) },
+      });
+      expect(required(await readKey(TARGET_KEY_ID))).toMatchObject({
+        status: "active",
+        expires_at: "2999-01-01T00:00:00.000Z",
+      });
     });
   });
 
@@ -721,10 +898,9 @@ describe("API key lifecycle", () => {
       );
 
       expect(response.status).toBe(400);
-      const body = z
-        .object({ error: z.object({ message: z.string() }) })
-        .parse(await response.json());
-      expect(body.error.message).toContain(`${field} is no longer accepted: send grants`);
+      expect(errorBody.parse(await response.json()).error.message).toContain(
+        `${field} is no longer accepted: send grants`
+      );
       expect((await readKey(TARGET_KEY_ID))?.grants).toEqual(["transfers.execute"]);
     }
   );
