@@ -1,5 +1,8 @@
 {
   "DashboardCustody": {
+    "approveBy": "Approuvez avant le {deadline}.",
+    "approvalWindowClosed": "Le délai d’approbation est écoulé. SDP vérifie la demande initiale.",
+    "lowFeeBalance": "Solde SOL faible. Ce portefeuille dispose de {balance} SOL pour payer les frais de réseau et le loyer des comptes. Ajoutez des SOL avant d’approuver un appel de programme.",
     "actions": "Actions",
     "rotateKey": "Rotation ({hours}h grâce)",
     "deleteKey": "Supprimer la clé",

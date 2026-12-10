@@ -9,7 +9,9 @@ import {
   verifySignature,
 } from "@solana/kit";
 import {
+  type AsyncTransaction,
   attributeCallError,
+  CustodyApprovalExpiredError,
   type CustodySignOnlyPhase,
   type CustodyTransferPhase,
   type Proposal,
@@ -90,6 +92,9 @@ export const CUSTODY_OPERATIONS = [
   "proposal.create",
   "proposal.read",
   "proposal.cancel",
+  "async_transaction.create",
+  "async_transaction.read",
+  "async_transaction.cancel",
   "transfer.create",
   "transfer.read",
   "transfer.cancel",
@@ -109,6 +114,9 @@ const ASKS_ADMISSION = {
   "proposal.create": true,
   "proposal.read": false,
   "proposal.cancel": false,
+  "async_transaction.create": true,
+  "async_transaction.read": false,
+  "async_transaction.cancel": false,
   "transfer.create": true,
   "transfer.read": false,
   "transfer.cancel": false,
@@ -164,6 +172,20 @@ export interface CustodyClient {
         cancel(providerId: string, signal?: AbortSignal): Promise<boolean>;
       }
     | undefined;
+  asyncTransaction:
+    | {
+        create(
+          request: CreateProposalRequest & { approvalDeadline: Date },
+          signal?: AbortSignal
+        ): Promise<AsyncTransaction>;
+        read(
+          ref: ProposalRef,
+          wallet: WalletRef,
+          signal?: AbortSignal
+        ): Promise<AsyncTransaction | null>;
+        cancel(providerId: string, signal?: AbortSignal): Promise<boolean>;
+      }
+    | undefined;
   transfer:
     | {
         create(request: CreateTransferRequest, signal?: AbortSignal): Promise<Transfer>;
@@ -182,7 +204,7 @@ export interface CustodyClient {
     | undefined;
 }
 
-function verdictOf(result: SignResult | Proposal | Transfer): Verdict {
+function verdictOf(result: SignResult | Proposal | Transfer | AsyncTransaction): Verdict {
   return { phase: result.phase, providerStatus: result.providerStatus };
 }
 
@@ -370,7 +392,7 @@ export function createCustodyClient(
   const storedWalletId = (walletId: string): string =>
     definition.walletIdPrefix === null ? walletId : `${definition.walletIdPrefix}${walletId}`;
 
-  const { createWallet, sign, proposal, transfer } = definition;
+  const { createWallet, sign, proposal, asyncTransaction, transfer } = definition;
   return {
     getWallet: (walletId, signal) =>
       call(
@@ -439,6 +461,42 @@ export function createCustodyClient(
             ),
         }
       : undefined,
+    asyncTransaction: asyncTransaction
+      ? {
+          create: ({ approvalDeadline, ...request }, signal) =>
+            call(
+              "async_transaction.create",
+              signal,
+              (send) => {
+                // A vault preflight may cross the cutoff. Only classify expiry as a
+                // definite refusal before the first mutation has left this client.
+                let mutationStarted = false;
+                const sendBeforeDeadline: Send = (outgoing) => {
+                  if (!mutationStarted && !(Date.now() < approvalDeadline.getTime()))
+                    throw new CustodyApprovalExpiredError();
+                  if (outgoing.method === "POST") mutationStarted = true;
+                  return send(outgoing);
+                };
+                return asyncTransaction.create(sendBeforeDeadline, forProvider(request));
+              },
+              verdictOf
+            ),
+          read: (ref, wallet, signal) =>
+            call(
+              "async_transaction.read",
+              signal,
+              (send) => asyncTransaction.read(send, ref, forProviderWallet(wallet)),
+              (read) => (read ? verdictOf(read) : null)
+            ),
+          cancel: (providerId, signal) =>
+            call(
+              "async_transaction.cancel",
+              signal,
+              (send) => asyncTransaction.cancel(send, providerId),
+              () => null
+            ),
+        }
+      : undefined,
     transfer: transfer
       ? {
           create: (request, signal) =>
@@ -479,4 +537,20 @@ export function createCustodyClient(
         }
       : undefined,
   };
+}
+
+/** Receipt validation belongs to the provider adapter; it never signs or broadcasts. */
+export function verifyAsyncTransactionExecution(
+  provider: CustodyProvider,
+  requested: Parameters<
+    NonNullable<CustodyProviderDefinition["asyncTransaction"]>["verifyExecution"]
+  >[0],
+  executed: Parameters<
+    NonNullable<CustodyProviderDefinition["asyncTransaction"]>["verifyExecution"]
+  >[1]
+): void {
+  if (!hasCustodyDefinition(provider)) throw new UnattributedCallError({ kind: "rejected" }, null);
+  const definition: CustodyProviderDefinition = CUSTODY_PROVIDER_DEFINITIONS[provider];
+  if (!definition.asyncTransaction) throw new UnattributedCallError({ kind: "rejected" }, null);
+  definition.asyncTransaction.verifyExecution(requested, executed);
 }

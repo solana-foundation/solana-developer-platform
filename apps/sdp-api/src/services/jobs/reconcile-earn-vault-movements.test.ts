@@ -9,6 +9,7 @@ import { createPostgresEarnMovementsRepository } from "@/db/repositories/earn-mo
 import { readEarnRecoveryHealth } from "@/db/repositories/earn-recovery-health.repository";
 import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositories/earn-wallet-transactions.repository";
 import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
+import * as custodyReceipts from "@/services/custody/signing/async-transaction-receipt";
 import {
   type ClusterRpcRequest,
   clusterOfRpcClient,
@@ -1321,6 +1322,32 @@ describe("reconcileEarnVaultMovements", () => {
       amount_settled: "1",
     });
     expect(broadcastVaultTransaction).not.toHaveBeenCalled();
+  });
+
+  it("never expires or resubmits an already finalized custody execution during history gaps", async () => {
+    const seeded = await seedMovement();
+    getSignatureStatuses.mockResolvedValue([null]);
+    finalizedHeightIs(102);
+    historyAtFinalizedSlotIs(null);
+    const ownedSignature = seeded.movement.signature;
+    if (ownedSignature === null) throw new Error("Seeded movement has no signature");
+    const owned = vi
+      .spyOn(custodyReceipts, "asyncCustodySignatures")
+      .mockResolvedValue(new Set([ownedSignature]));
+    try {
+      await sweep("sandbox");
+      await sweep("sandbox");
+      await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
+        status: "requested",
+        failure_reason: null,
+        unknown_signature_observed_at: null,
+      });
+      expect(getTransaction).not.toHaveBeenCalled();
+      expect(heightReads()).toHaveLength(0);
+      expect(broadcastVaultTransaction).not.toHaveBeenCalled();
+    } finally {
+      owned.mockRestore();
+    }
   });
 
   it("marks an observed successful signature confirmed", async () => {

@@ -12,7 +12,7 @@ blocked.
 ## What the result proves
 
 A Fireblocks wallet is judged per operation: **Transfer** (direct sends), **Program
-Call** (sign-only requests behind recurring payments, batches and Earn) and **RAW**.
+Call** (provider-owned async transaction execution) and **RAW**.
 SDP never sends RAW requests; RAW is judged because a bare `ALLOW` would let SDP's
 credential sign arbitrary data alone. A rule with `transactionType: "*"` governs all three. The wallet
 stores the worst result; the log line and audit entry carry each operation's own

@@ -2,7 +2,7 @@
 
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import type { SdpReleaseChannel } from "@sdp/types/release-channels";
-import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
+import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { type State, SWRConfig, unstable_serialize } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -201,6 +201,33 @@ afterEach(() => {
 });
 
 describe("Overview", () => {
+  it.each([
+    ["fireblocks", "0", "0", true],
+    ["fireblocks", "9999999", "0.009999999", true],
+    ["fireblocks", "10000000", "0.01", false],
+    ["privy", "0", "0", false],
+  ] as const)(
+    "shows the fee warning for %s with %s native lamports: %s",
+    async (provider, amount, uiAmount, warn) => {
+      serveActivity(feed([], false));
+      await renderView({ ...wallet, provider }, "overview", null, {
+        balances: [
+          { token: "SOL", mint: SOL_MINT, decimals: 9, amount, uiAmount },
+          { ...USDC_BALANCE, token: "SOL" },
+        ],
+      });
+      expect(Boolean(screen.queryByText(/Low SOL balance/))).toBe(warn);
+      if (warn)
+        expect(screen.getByText(/Low SOL balance/).textContent).toContain(`${uiAmount} SOL`);
+    }
+  );
+
+  it("does not treat missing native balance data as zero SOL", async () => {
+    serveActivity(feed([], false));
+    await renderView(wallet, "overview", null);
+    expect(screen.queryByText(/Low SOL balance/)).toBeNull();
+  });
+
   it("shows the balance and the recent activity, and opens the Activity tab from it", async () => {
     serveActivity(feed([OUTGOING_ROW, INCOMING_ROW], false));
     await renderView(wallet, "overview", null);

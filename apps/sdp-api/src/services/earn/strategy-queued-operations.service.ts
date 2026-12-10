@@ -722,6 +722,7 @@ export async function submitPreparedQueuedStrategyAction(
     clientRequestId: string;
     /** False only when operation recovery has already observed this signature. */
     broadcast?: boolean;
+    asyncExecutionId?: string;
   }
 ) {
   const build = await requirePreparedQueuedStrategyTransaction(

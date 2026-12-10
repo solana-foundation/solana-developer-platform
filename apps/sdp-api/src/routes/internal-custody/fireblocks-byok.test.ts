@@ -652,7 +652,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     ).toEqual({ provider_credential_id: connected.providerCredential.id });
   });
 
-  it("resolves only the owned wallet, under its stored address, without calling Fireblocks", async () => {
+  it("resolves only the owned async wallet and refuses a sync signer without calling Fireblocks", async () => {
     const fetch = providerResponse();
     const connected = await connect(PROJECT_ID);
     // The observation follows setup in the background; the periodic queue does the same work.
@@ -667,11 +667,17 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     fetch.mockImplementation(async () => fromProvider({ addresses: [{ address: OTHER_ADDRESS }] }));
     await inSandboxScope(async () => {
       const resolver = new CustodyRuntimeTargets(getDb(env), testEnv);
-      const signer = await resolver.signer<"payments">(
-        { organizationId: ORGANIZATION_ID, projectId: PROJECT_ID, custodyWalletId: wallet.id },
-        "payments.transfer"
-      );
-      expect(signer.address).toBe(ADDRESS);
+      const ref = {
+        organizationId: ORGANIZATION_ID,
+        projectId: PROJECT_ID,
+        custodyWalletId: wallet.id,
+      };
+      const handle = await resolver.asyncTransactionHandle<"payments">(ref, "payments.transfer");
+      expect(handle?.address).toBe(ADDRESS);
+      await expect(resolver.signer<"payments">(ref, "payments.transfer")).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        details: { reason: "async_custody_required" },
+      });
       await expect(
         resolver.signer<"payments">(
           {

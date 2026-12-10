@@ -1,5 +1,8 @@
 {
   "DashboardCustody": {
+    "approveBy": "Approve by {deadline}.",
+    "approvalWindowClosed": "The approval window has closed. SDP is checking the original request.",
+    "lowFeeBalance": "Low SOL balance. This wallet has {balance} SOL to pay network fees and account rent. Add SOL before approving a program call.",
     "walletStateActive": "Active",
     "walletStateActiveBody": "Payments, ramps and issuance can sign with this wallet.",
     "walletStateActiveBodyRamps": "Payments and ramps can sign with this wallet.",

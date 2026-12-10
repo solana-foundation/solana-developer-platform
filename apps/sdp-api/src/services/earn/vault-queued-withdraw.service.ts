@@ -37,6 +37,8 @@ import {
 } from "@/lib/idempotency";
 import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
+import { verifyEarnTransactionSubmission } from "./async-custody";
+import { mustObserveCustodySignature } from "./async-custody-observation";
 import {
   resolveVaultParRedemptionClient,
   resolveVaultQueuedWithdrawClient,
@@ -59,7 +61,6 @@ import { findClosingParEventInHistoryPage } from "./vault-queued-withdrawal-reco
 import { rethrowVaultProviderFailure, withdrawalTooLargeRefusal } from "./vault-refusals";
 import { rawSimulationDetails } from "./vault-simulation-error";
 import { type VaultFeeMode, vaultRentPayer } from "./vault-sponsorship";
-import { verifySignedWalletTransaction } from "./vault-wallet.service";
 
 export interface QueuedWithdrawalPosition {
   id: string;
@@ -383,6 +384,10 @@ async function broadcastQueuedAction(
   result: QueuedWithdrawalMutationResult
 ): Promise<QueuedWithdrawalMutationResult> {
   if (result.replayed || result.action.status === "finalized") return result;
+  if (
+    await mustObserveCustodySignature(env, result.request.organization_id, result.action.signature)
+  )
+    return result;
   try {
     await broadcastVaultTransaction({
       deadline: createVaultDeadline(),
@@ -821,6 +826,11 @@ async function resolveSignedDiscoveredQueueClaim(
   };
 }
 
+const QUEUED_ACTION_MOVEMENTS = {
+  request: "earn.queued_withdraw_request",
+  cancel: "earn.queued_withdraw_cancel",
+} as const;
+
 export async function submitWalletQueuedWithdrawalAction(
   env: Env,
   input: {
@@ -835,10 +845,21 @@ export async function submitWalletQueuedWithdrawalAction(
     allowOperationBuild?: boolean;
     /** Observation recovery may persist bytes already seen on chain. */
     broadcast?: boolean;
+    asyncExecutionId?: string;
   }
 ): Promise<QueuedWithdrawalMutationResult> {
   const build = await requireWalletBuild(env, input);
-  const signed = await verifySignedWalletTransaction(build, input.signedTransaction);
+  const signed = await verifyEarnTransactionSubmission(
+    env,
+    {
+      organizationId: input.actor.organizationId,
+      projectId: input.actor.projectId,
+      custodyWalletId: build.custody_wallet_id ?? null,
+    },
+    build,
+    input,
+    QUEUED_ACTION_MOVEMENTS[build.action]
+  );
   const repository = createPostgresEarnVaultWithdrawalRequestsRepository(getDb(env));
   let result: QueuedWithdrawalMutationResult;
   if (input.action === "request") {
@@ -908,7 +929,7 @@ export async function submitWalletQueuedWithdrawalAction(
       deadlineTimestamp: build.deadline_timestamp,
       signature: signed.signature,
       signedTransaction: signed.signedTransactionBase64,
-      lastValidBlockHeight: build.last_valid_block_height,
+      lastValidBlockHeight: signed.lastValidBlockHeight,
       clientRequestId: input.clientRequestId,
       idempotencyFingerprint: fingerprint,
       pdaLeaseToken: build.id,
@@ -958,7 +979,7 @@ export async function submitWalletQueuedWithdrawalAction(
       withdrawalRequestId: build.withdrawal_request_id,
       signature: signed.signature,
       signedTransaction: signed.signedTransactionBase64,
-      lastValidBlockHeight: build.last_valid_block_height,
+      lastValidBlockHeight: signed.lastValidBlockHeight,
       clientRequestId: input.clientRequestId,
       idempotencyFingerprint: fingerprint,
       walletTransactionId: build.id,

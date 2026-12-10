@@ -166,44 +166,65 @@ export function isStagedProviderRefusalReason(
 
 export interface CustodyProviderCapabilities {
   supportsSigning: boolean;
+  /** Whether SDP may obtain a signature and submit the transaction itself. */
+  supportsSynchronousSigning: boolean;
+  supportsAsyncTransactions: boolean;
   supportsAdditionalWalletCreation: boolean;
 }
 
 export const CUSTODY_PROVIDER_CAPABILITIES: Record<CustodyProvider, CustodyProviderCapabilities> = {
   local: {
     supportsSigning: true,
+    supportsSynchronousSigning: true,
+    supportsAsyncTransactions: false,
     supportsAdditionalWalletCreation: false,
   },
   fireblocks: {
     supportsSigning: true,
+    supportsSynchronousSigning: false,
+    supportsAsyncTransactions: true,
     supportsAdditionalWalletCreation: true,
   },
   privy: {
     supportsSigning: true,
+    supportsSynchronousSigning: true,
+    supportsAsyncTransactions: false,
     supportsAdditionalWalletCreation: true,
   },
   coinbase_cdp: {
     supportsSigning: true,
+    supportsSynchronousSigning: true,
+    supportsAsyncTransactions: false,
     supportsAdditionalWalletCreation: true,
   },
   para: {
     supportsSigning: true,
+    supportsSynchronousSigning: true,
+    supportsAsyncTransactions: false,
     supportsAdditionalWalletCreation: true,
   },
   turnkey: {
     supportsSigning: true,
+    supportsSynchronousSigning: true,
+    supportsAsyncTransactions: false,
     supportsAdditionalWalletCreation: true,
   },
   dfns: {
     supportsSigning: true,
+    supportsSynchronousSigning: true,
+    supportsAsyncTransactions: false,
     supportsAdditionalWalletCreation: true,
   },
   ibm_haven: {
     supportsSigning: true,
+    supportsSynchronousSigning: true,
+    supportsAsyncTransactions: false,
     supportsAdditionalWalletCreation: true,
   },
   utila: {
     supportsSigning: true,
+    supportsSynchronousSigning: true,
+    supportsAsyncTransactions: false,
     supportsAdditionalWalletCreation: true,
   },
 };

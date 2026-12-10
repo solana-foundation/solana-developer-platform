@@ -338,6 +338,11 @@
       "types": "./src/earn-composition.ts",
       "import": "./src/earn-composition.ts",
       "default": "./src/earn-composition.ts"
+    },
+    "./custody-async-transactions": {
+      "types": "./src/custody-async-transactions.ts",
+      "import": "./src/custody-async-transactions.ts",
+      "default": "./src/custody-async-transactions.ts"
     }
   },
   "scripts": {

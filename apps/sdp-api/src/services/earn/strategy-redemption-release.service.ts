@@ -13,8 +13,11 @@ import {
 } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import type { OperationClaim, OperationScope } from "@/db/repositories/operations.repository";
 import { conflict, internalError, notFound } from "@/lib/errors";
+import { custodyWalletExecutionMode } from "@/services/custody/execution-mode";
+import { isAsyncCustodySignature } from "@/services/custody/signing/async-transaction-receipt";
 import { createOperationsService } from "@/services/operations.service";
 import type { Env } from "@/types/env";
+import { verifyEarnTransactionSubmission } from "./async-custody";
 import { resolveVaultParRedemptionClient } from "./execution-registry";
 import type {
   OperationObservationRpc,
@@ -23,7 +26,6 @@ import type {
 import { earnRuntime } from "./runtime";
 import { createVaultDeadline } from "./vault-deadline";
 import { broadcastVaultTransaction } from "./vault-execution.service";
-import { verifySignedWalletTransaction } from "./vault-wallet.service";
 
 interface FinalizedReleaseTransaction {
   signature: string | null;
@@ -99,6 +101,7 @@ export async function submitCurrentRedemptionRelease(
     attemptId: string;
     signedTransaction: string;
     broadcast: boolean;
+    asyncExecutionId?: string;
   },
   readFinalizedHeight: FinalizedHeightReader = releaseChainReads().readFinalizedHeight
 ): Promise<OperationReference> {
@@ -116,7 +119,16 @@ export async function submitCurrentRedemptionRelease(
     !isCurrentRedemptionReleaseBuild(build)
   )
     throw notFound("Current redemption release transaction");
-  const verified = await verifySignedWalletTransaction(build, input.signedTransaction);
+  const verified = await verifyEarnTransactionSubmission(
+    env,
+    {
+      ...input.scope,
+      custodyWalletId: build.custody_wallet_id ?? null,
+    },
+    build,
+    input,
+    "earn.queued_withdraw_cancel"
+  );
   await repository.consumeCurrentRedemptionRelease({
     ...input.scope,
     transactionId: build.id,
@@ -126,8 +138,17 @@ export async function submitCurrentRedemptionRelease(
   });
   // Past its last valid block height the release can't land and preflight refuses every
   // resend: hand it to observation, which proves absence before failing it.
-  if (input.broadcast && (await readFinalizedHeight()) <= BigInt(build.last_valid_block_height))
-    await broadcastVaultTransaction({ bytes: verified.bytes, deadline: createVaultDeadline() });
+  if (input.broadcast) {
+    const custodyWalletId = build.custody_wallet_id ?? null;
+    const maySubmit =
+      custodyWalletId === null ||
+      (await custodyWalletExecutionMode(env, {
+        ...input.scope,
+        custodyWalletId,
+      })) === "sync";
+    if (maySubmit && (await readFinalizedHeight()) <= BigInt(build.last_valid_block_height))
+      await broadcastVaultTransaction({ bytes: verified.bytes, deadline: createVaultDeadline() });
+  }
   return { kind: "earn.redemption_release", id: build.id };
 }
 
@@ -283,6 +304,8 @@ export async function advanceCurrentRedemptionRelease(
   const chain = releaseChainReads();
   const transaction = await (readTransaction ?? chain.readTransaction)(claim.attempt.signature);
   if (transaction === null) {
+    if (await isAsyncCustodySignature(env, scope.organizationId, claim.attempt.signature))
+      return update("settling");
     const released = claim.attempt.signature;
     const verdict = await releaseAbsenceVerdict({
       build,

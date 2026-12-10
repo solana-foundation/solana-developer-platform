@@ -211,3 +211,40 @@ This pass is read-only at Fireblocks: no signing, broadcast, resubmission, new
 approval-age expiry or automatic cancellation. It neither records nor re-admits the initiating money
 principal. PRO-2468/2469/2470 remain deferred; therefore no revocation-to-cancellation
 SLO is claimed, and the security exception above remains proposed.
+
+## Proposed extension: provider-owned async program calls
+
+**Status: proposed; requires named security-owner approval before merge.** This
+records the execution boundary, not a completed approval or a new public route.
+
+Fireblocks program calls use the provider-neutral async capability for Managed
+and BYOK wallets. The custody waist admits the original principal and exact
+account before the single create. Fireblocks subsequently owns approval, nonce
+management, fees and broadcast. A workspace can configure an optional API Co-signer
+Callback Handler for its designated signer to approve or reject before signing.
+SDP neither integrates nor requires this signing-time hook. Broadcast is outside
+SDP's admission boundary. [Fireblocks API Co-signer architecture](https://fireblocks.readme.io/docs/cosigner-architecture-overview).
+
+SDP sets an approval deadline and requests best-effort cancellation through the
+Fireblocks API. Nonce management stays with Fireblocks. SDP does not track a separate
+nonce-account address, invalidate the nonce, or independently establish that signed
+bytes became unusable after cancellation. An accepted request, including an uncertain create, is
+externally committed like the native-transfer exception above.
+
+The operation worker retains the original actor, rechecks authority, and asks for
+best-effort cancellation while the provider reports a cancellable phase. This
+does not close the revocation race. Observation and accounting continue if
+execution wins. New sync signing and sponsor requests are prohibited for
+async-only custodians; Fireblocks never supplies signed bytes for an SDP send.
+
+The generic ledger claims before spend, binds one immutable external identity,
+and never repeats an uncertain create. Earn reserves exposure before provider
+acceptance and counts it until failure/cancellation or atomic replacement by a
+movement. Successful finalized evidence must match approved economic instructions;
+only provider-declared message transformations are accepted. Recovery never
+rebroadcasts a provider-owned signature.
+
+The security-owner record must explicitly cover program-call execution, Managed
+and BYOK account binding, exposure reservation and the accepted revocation race
+before merge. No named sign-off is asserted here. See
+[async custody execution](../architecture/custody-async-execution.md).

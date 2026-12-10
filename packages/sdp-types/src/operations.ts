@@ -342,6 +342,13 @@ export const operationNextActionSchema = z.discriminatedUnion("type", [
       type: z.literal("sign_in_provider"),
       provider: identifier,
       providerTransactionId: identifier,
+      expiresAt: z
+        .string()
+        .datetime()
+        .optional()
+        .describe(
+          "Custody approval deadline in UTC. After this time, keep polling the same operation while SDP requests cancellation where possible."
+        ),
       instructions: z.string().min(1).max(2000),
       handoffUrl: z.url().nullable(),
     })

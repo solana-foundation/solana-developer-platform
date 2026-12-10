@@ -632,7 +632,7 @@ function earnVaultDepositWriteLockKey(key: {
   return `earn:vault-deposit-write:${key.environment}:${key.provider}:${key.vaultAddress}`;
 }
 
-async function lockVaultDepositWrites(
+export async function lockVaultDepositWrites(
   transaction: AppDb,
   key: { environment: SdpEnvironment; provider: string; vaultAddress: string }
 ): Promise<void> {

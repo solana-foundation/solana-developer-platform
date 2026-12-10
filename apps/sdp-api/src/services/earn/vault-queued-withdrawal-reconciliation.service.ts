@@ -37,6 +37,10 @@ import { mapSettledWithConcurrency } from "@/lib/concurrency";
 import { getLogger } from "@/runtime/logger";
 import { logEvent } from "@/runtime/money-path-events";
 import {
+  asyncCustodySignatures,
+  isAsyncCustodySignature,
+} from "@/services/custody/signing/async-transaction-receipt";
+import {
   resolveVaultParRedemptionClient,
   resolveVaultQueuedWithdrawClient,
 } from "@/services/earn/execution-registry";
@@ -48,6 +52,7 @@ import {
   unchangedEarnRecoveryState,
 } from "@/services/earn/vault-recovery-observation";
 import type { Env } from "@/types/env";
+import { mustObserveCustodySignature } from "./async-custody-observation";
 
 const ACTION_BATCH_SIZE = 128;
 const ACTION_RECOVERY_CONCURRENCY = 4;
@@ -160,7 +165,8 @@ function proveExpiredActions(
   environment: SdpEnvironment,
   rows: readonly EarnVaultWithdrawalRequestActionRow[],
   statuses: ReadonlyArray<SignatureStatusInfo | null>,
-  height: ChainHeight
+  height: ChainHeight,
+  providerSignatures: ReadonlySet<string>
 ): Promise<{ statuses: Array<SignatureStatusInfo | null>; unproven: Set<number> }> {
   return proveExpiredAbsence(
     rpc,
@@ -168,7 +174,7 @@ function proveExpiredActions(
     statuses,
     height,
     (row, index) =>
-      awaitsChain(row, statuses[index])
+      awaitsChain(row, statuses[index]) && !providerSignatures.has(row.signature)
         ? {
             // SAFETY: an action row stores the base58 signature of the owner-signed transaction
             // SDP verified at submit, the same value the batch status read sent.
@@ -203,13 +209,19 @@ async function readActionExpiry(
   environment: SdpEnvironment,
   rows: readonly EarnVaultWithdrawalRequestActionRow[],
   statuses: Array<SignatureStatusInfo | null>,
-  stats: QueueReconciliationStats
+  stats: QueueReconciliationStats,
+  providerSignatures: ReadonlySet<string>
 ): Promise<{
   statuses: Array<SignatureStatusInfo | null>;
   heightFor: (index: number) => bigint | null;
 }> {
   const unjudged = { statuses, heightFor: () => null };
-  if (!rows.some((row, index) => awaitsChain(row, statuses[index]))) return unjudged;
+  if (
+    !rows.some(
+      (row, index) => awaitsChain(row, statuses[index]) && !providerSignatures.has(row.signature)
+    )
+  )
+    return unjudged;
   let height: ChainHeight;
   try {
     height = await getChainHeight(rpc, "finalized");
@@ -221,11 +233,21 @@ async function readActionExpiry(
     );
     return unjudged;
   }
-  const expiry = await proveExpiredActions(rpc, environment, rows, statuses, height);
+  const expiry = await proveExpiredActions(
+    rpc,
+    environment,
+    rows,
+    statuses,
+    height,
+    providerSignatures
+  );
   if (expiry.unproven.size > 0) stats.errors += 1;
   return {
     statuses: expiry.statuses,
-    heightFor: (index) => (expiry.unproven.has(index) ? null : height.blockHeight),
+    heightFor: (index) =>
+      expiry.unproven.has(index) || providerSignatures.has(rows[index].signature)
+        ? null
+        : height.blockHeight,
   };
 }
 
@@ -353,7 +375,22 @@ async function reconcileActions(
     return;
   }
 
-  const expiry = await readActionExpiry(rpc, environment, candidates, statuses, stats);
+  const providerSignatures = await asyncCustodySignatures(
+    env,
+    candidates.flatMap((row, index) =>
+      awaitsChain(row, statuses[index])
+        ? [{ organizationId: row.organization_id, signature: row.signature }]
+        : []
+    )
+  );
+  const expiry = await readActionExpiry(
+    rpc,
+    environment,
+    candidates,
+    statuses,
+    stats,
+    providerSignatures
+  );
   const observations = new Map<string, ActionRecoveryObservation>(
     candidates.map((row, index) => [
       row.id,
@@ -549,6 +586,9 @@ export async function reconcileAction(
     return "unchanged";
   }
 
+  if (chain.currentHeight === null) return "unchanged";
+  if (await isAsyncCustodySignature(env, actionRow.organization_id, actionRow.signature))
+    return "unchanged";
   if (actionRow.status === "confirmed") return "unchanged";
   if (actionRow.status !== "requested" && actionRow.status !== "submitted") return "unchanged";
   if (
@@ -570,8 +610,8 @@ export async function reconcileAction(
     // durable recovery queue merely because signature history was incomplete.
     return recoverExpiredUnknownAction(env, ledger, actionRow, chain.rpc);
   }
-  if (chain.currentHeight === null) return "unchanged";
-
+  if (await mustObserveCustodySignature(env, actionRow.organization_id, actionRow.signature))
+    return "unchanged";
   await broadcastVaultTransaction({
     deadline: createVaultDeadline(),
     bytes: Uint8Array.from(Buffer.from(actionRow.signed_transaction, "base64")),

@@ -1,5 +1,8 @@
 {
   "DashboardCustody": {
+    "approveBy": "Aprove até {deadline}.",
+    "approvalWindowClosed": "O prazo de aprovação terminou. A SDP está verificando a solicitação original.",
+    "lowFeeBalance": "Saldo de SOL baixo. Esta carteira tem {balance} SOL para pagar as taxas de rede e o aluguel de contas. Adicione SOL antes de aprovar uma chamada de programa.",
     "actions": "Ações",
     "rotateKey": "Rotacionar chave ({hours}h de carência)",
     "deleteKey": "Excluir chave",

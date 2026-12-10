@@ -1,0 +1,180 @@
+import { createHash } from "node:crypto";
+import {
+  type AsyncTransaction,
+  CustodyApprovalExpiredError,
+  ProviderCallError,
+} from "@sdp/custody/outcome";
+import type { CustodyProvider } from "@sdp/types/custody";
+import type { CustodyAsyncTransactionBinding } from "@sdp/types/custody-async-transactions";
+import type { MovementId } from "@sdp/types/movements";
+import {
+  type Address,
+  getBase64EncodedWireTransaction,
+  getCompiledTransactionMessageDecoder,
+  getTransactionDecoder,
+  type Transaction,
+} from "@solana/kit";
+import type { DatabaseExecutor } from "@/db/client";
+import type {
+  CustodyAsyncTransactionRow,
+  CustodyAsyncTransactionsRepository,
+} from "@/db/repositories/custody-async-transactions.repository";
+import { conflict, internalError } from "@/lib/errors";
+import { currentMoneyPrincipal } from "@/lib/money-principal";
+
+/** The custody waist refused before the create could reach a provider. */
+export class AsyncTransactionNotSentError extends Error {
+  constructor(cause: unknown) {
+    super("Custody execution was refused before submission", { cause });
+  }
+}
+
+/** A provider capability; callers receive neither credentials nor signed transaction bytes. */
+export interface CustodyAsyncTransactionHandle {
+  readonly provider: CustodyProvider;
+  readonly scope: Readonly<{ organizationId: string; projectId: string; custodyWalletId: string }>;
+  readonly movement: MovementId;
+  readonly address: Address;
+  prepare(): Promise<CustodyAsyncTransactionBinding>;
+  create(
+    binding: CustodyAsyncTransactionBinding,
+    externalId: string,
+    transaction: Transaction,
+    approvalDeadline: Date
+  ): Promise<AsyncTransaction>;
+  read(
+    binding: CustodyAsyncTransactionBinding,
+    externalId: string
+  ): Promise<AsyncTransaction | null>;
+  cancel(binding: CustodyAsyncTransactionBinding, providerId: string): Promise<boolean>;
+}
+
+/** The input blockhash and empty signature slots are transport details, not another economic request. */
+export function asyncTransactionFingerprint(transaction: Transaction): string {
+  const compiled = getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
+  return createHash("sha256")
+    .update(JSON.stringify({ ...compiled, lifetimeToken: null }))
+    .digest("hex");
+}
+
+function decode(row: CustodyAsyncTransactionRow): Transaction {
+  return getTransactionDecoder().decode(Buffer.from(row.unsigned_transaction, "base64"));
+}
+
+/**
+ * Reserve and claim before the only create. Unknown results are read by the permanent external
+ * identity. HTTP timeout, local blockhash expiry, and a new worker never authorize another create.
+ */
+export async function advanceAsyncCustodyTransaction(input: {
+  repository: CustodyAsyncTransactionsRepository;
+  handle: CustodyAsyncTransactionHandle;
+  externalId: string;
+  transaction: Transaction;
+  approvalDeadline: Date;
+  allowCreate: boolean;
+  cancelRequested: boolean;
+  reserve: ((transaction: DatabaseExecutor, executionId: string) => Promise<void>) | null;
+}): Promise<CustodyAsyncTransactionRow> {
+  const repo = input.repository;
+  if (!repo.matchesScope(input.handle.scope)) throw conflict("Custody execution scope changed");
+  let row = await repo.get(input.externalId);
+  if (row === null) {
+    if (!input.allowCreate) throw conflict("Custody execution was not admitted");
+    row = await repo.prepare({
+      externalId: input.externalId,
+      custodyWalletId: input.handle.scope.custodyWalletId,
+      movement: input.handle.movement,
+      binding: await input.handle.prepare(),
+      unsignedTransaction: getBase64EncodedWireTransaction(input.transaction),
+      fingerprint: asyncTransactionFingerprint(input.transaction),
+      approvalDeadline: input.approvalDeadline,
+      principal: currentMoneyPrincipal(),
+      reserve: input.reserve,
+    });
+  }
+  if (
+    row.fingerprint !== asyncTransactionFingerprint(input.transaction) ||
+    row.custody_wallet_id !== input.handle.scope.custodyWalletId ||
+    row.movement !== input.handle.movement
+  )
+    throw conflict("Custody execution does not match the prepared action");
+  if (row.status === "prepared") {
+    if (JSON.stringify(row.principal) !== JSON.stringify(currentMoneyPrincipal()))
+      throw conflict("Custody execution requires its original principal");
+    if (Date.now() >= row.approval_deadline.getTime()) {
+      await repo.refused(row, "approval_expired");
+      return requireRow(repo, input.externalId);
+    }
+    if (!input.allowCreate || input.cancelRequested) {
+      await repo.refused(row, "Execution was stopped before provider submission");
+      return requireRow(repo, input.externalId);
+    }
+    if (await repo.claim(row)) {
+      row = await requireRow(repo, input.externalId);
+      return submitClaimedTransaction(repo, input.handle, row);
+    }
+    row = await requireRow(repo, input.externalId);
+  }
+  switch (row.status) {
+    case "submitting":
+    case "pending":
+    case "executing":
+      return observeAsyncTransaction(repo, input.handle, row, input.cancelRequested);
+    case "prepared":
+    case "completed":
+    case "failed":
+    case "cancelled":
+      return row;
+    default: {
+      const exhaustive: never = row.status;
+      throw new Error(`Unhandled custody execution: ${exhaustive}`);
+    }
+  }
+}
+
+async function submitClaimedTransaction(
+  repository: CustodyAsyncTransactionsRepository,
+  handle: CustodyAsyncTransactionHandle,
+  row: CustodyAsyncTransactionRow
+) {
+  let observation: AsyncTransaction;
+  try {
+    observation = await handle.create(row.binding, row.id, decode(row), row.approval_deadline);
+  } catch (error) {
+    if (error instanceof CustodyApprovalExpiredError)
+      await repository.refused(row, "approval_expired");
+    else if (error instanceof AsyncTransactionNotSentError)
+      await repository.refused(row, "not_sent");
+    else if (error instanceof ProviderCallError && error.outcome === "refused")
+      await repository.refused(row, error.kind);
+    else throw error;
+    return requireRow(repository, row.external_id);
+  }
+  await repository.observe(row, observation);
+  return requireRow(repository, row.external_id);
+}
+
+async function requireRow(repository: CustodyAsyncTransactionsRepository, externalId: string) {
+  const row = await repository.get(externalId);
+  if (row === null) throw internalError("Custody execution reservation disappeared");
+  return row;
+}
+
+async function observeAsyncTransaction(
+  repository: CustodyAsyncTransactionsRepository,
+  handle: CustodyAsyncTransactionHandle,
+  row: CustodyAsyncTransactionRow,
+  cancelRequested: boolean
+) {
+  const observation = await handle.read(row.binding, row.id);
+  if (observation === null) return row;
+  await repository.observe(row, observation);
+  const current = await requireRow(repository, row.external_id);
+  if (
+    (cancelRequested || Date.now() >= current.approval_deadline.getTime()) &&
+    current.status === "pending" &&
+    observation.phase === "pending"
+  )
+    await handle.cancel(current.binding, observation.providerId);
+  return current;
+}

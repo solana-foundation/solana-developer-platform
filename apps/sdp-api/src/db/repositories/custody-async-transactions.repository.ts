@@ -1,0 +1,206 @@
+import type { AsyncTransaction } from "@sdp/custody/outcome";
+import { currentClusterScope } from "@sdp/rpc/scope";
+import {
+  CUSTODY_ASYNC_TRANSACTION_STATUSES,
+  CUSTODY_ASYNC_TRANSACTION_TRANSITIONS,
+  CUSTODY_ASYNC_UNSENT_STATUSES,
+  type CustodyAsyncTransactionBinding,
+  type CustodyAsyncTransactionStatus,
+  custodyAsyncTransactionBindingSchema,
+  custodyAsyncVerificationSchema,
+} from "@sdp/types/custody-async-transactions";
+import { isMovementId, type MovementId } from "@sdp/types/movements";
+import { z } from "zod";
+import { asTransactionalClient, type DatabaseClient, type DatabaseExecutor } from "@/db/client";
+import { conflict, internalError } from "@/lib/errors";
+import { type MoneyPrincipal, moneyPrincipalSchema } from "@/lib/money-principal";
+
+const rowSchema = z
+  .object({
+    id: z.string(),
+    organization_id: z.string(),
+    project_id: z.string(),
+    environment: z.enum(["sandbox", "production"]),
+    custody_wallet_id: z.string(),
+    external_id: z.string(),
+    movement: z.string().transform((value, context) => {
+      if (!isMovementId(value)) {
+        context.addIssue({ code: "custom", message: "Unknown custody movement" });
+        return z.NEVER;
+      }
+      return value;
+    }),
+    binding: custodyAsyncTransactionBindingSchema,
+    unsigned_transaction: z.string(),
+    fingerprint: z.string(),
+    principal: moneyPrincipalSchema.nullable(),
+    status: z.enum(CUSTODY_ASYNC_TRANSACTION_STATUSES),
+    provider_transaction_id: z.string().nullable(),
+    provider_status: z.string().nullable(),
+    signature: z.string().nullable(),
+    error: z.string().nullable(),
+    version: z.number(),
+    approval_deadline: z.coerce.date(),
+    created_at: z.string(),
+    updated_at: z.string(),
+  })
+  .and(custodyAsyncVerificationSchema);
+export type CustodyAsyncTransactionRow = z.infer<typeof rowSchema>;
+
+/** One immutable request identity; an unanswered create is recovered by external id, never repeated. */
+export class CustodyAsyncTransactionsRepository {
+  constructor(
+    private readonly db: DatabaseClient,
+    private readonly scope: {
+      organizationId: string;
+      projectId: string;
+    }
+  ) {}
+
+  matchesScope(scope: { organizationId: string; projectId: string }): boolean {
+    return (
+      scope.organizationId === this.scope.organizationId && scope.projectId === this.scope.projectId
+    );
+  }
+
+  private values() {
+    return [this.scope.organizationId, this.scope.projectId, currentClusterScope().environment];
+  }
+
+  async get(externalId: string): Promise<CustodyAsyncTransactionRow | null> {
+    const row = await this.db.queryOne<Record<string, unknown>>(
+      `SELECT * FROM custody_async_transactions WHERE organization_id = ? AND project_id = ?
+       AND environment = ? AND external_id = ?`,
+      [...this.values(), externalId]
+    );
+    return row === null ? null : rowSchema.parse(row);
+  }
+
+  async prepare(input: {
+    externalId: string;
+    custodyWalletId: string;
+    movement: MovementId;
+    binding: CustodyAsyncTransactionBinding;
+    unsignedTransaction: string;
+    fingerprint: string;
+    approvalDeadline: Date;
+    principal: MoneyPrincipal | null;
+    reserve: ((transaction: DatabaseExecutor, executionId: string) => Promise<void>) | null;
+  }): Promise<CustodyAsyncTransactionRow> {
+    await this.db.transaction(async (transaction) => {
+      const db = asTransactionalClient(transaction);
+      const executionId = `catx_${crypto.randomUUID()}`;
+      const inserted = await db.queryOne<{ id: string }>(
+        `INSERT INTO custody_async_transactions
+       (id, organization_id, project_id, environment, external_id, custody_wallet_id,
+        movement, binding, unsigned_transaction, fingerprint, approval_deadline, principal, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?::timestamptz, ?::jsonb, 'prepared')
+       ON CONFLICT (organization_id, project_id, environment, external_id) DO NOTHING RETURNING id`,
+        [
+          executionId,
+          ...this.values(),
+          input.externalId,
+          input.custodyWalletId,
+          input.movement,
+          JSON.stringify(input.binding),
+          input.unsignedTransaction,
+          input.fingerprint,
+          input.approvalDeadline.toISOString(),
+          JSON.stringify(input.principal),
+        ]
+      );
+      if (inserted !== null && input.reserve !== null)
+        await input.reserve(transaction, executionId);
+    });
+    const row = await this.get(input.externalId);
+    if (row === null) throw internalError("Program-call reservation disappeared");
+    if (
+      row.fingerprint !== input.fingerprint ||
+      row.custody_wallet_id !== input.custodyWalletId ||
+      row.movement !== input.movement
+    )
+      throw conflict("The provider execution identity already names another transaction");
+    return row;
+  }
+
+  async claim(row: CustodyAsyncTransactionRow): Promise<boolean> {
+    return (
+      (await this.db.execute(
+        `UPDATE custody_async_transactions SET status = 'submitting', version = version + 1,
+       updated_at = sdp_iso_now() WHERE organization_id = ? AND project_id = ?
+       AND environment = ? AND external_id = ? AND version = ? AND status = 'prepared'`,
+        [...this.values(), row.external_id, row.version]
+      )) === 1
+    );
+  }
+
+  async observe(row: CustodyAsyncTransactionRow, observation: AsyncTransaction): Promise<void> {
+    if (
+      row.provider_transaction_id !== null &&
+      row.provider_transaction_id !== observation.providerId
+    )
+      throw conflict("Provider execution identity changed");
+    const targets: readonly CustodyAsyncTransactionStatus[] =
+      CUSTODY_ASYNC_TRANSACTION_TRANSITIONS[row.status];
+    if (!targets.includes(observation.phase)) return;
+    await this.db.execute(
+      `UPDATE custody_async_transactions SET status = ?, provider_transaction_id = ?,
+       provider_status = ?, signature = ?, error = ?, last_polled_at = sdp_iso_now(),
+       version = version + 1, updated_at = sdp_iso_now()
+       WHERE organization_id = ? AND project_id = ? AND environment = ? AND external_id = ?
+       AND version = ? AND status = ?`,
+      [
+        observation.phase,
+        observation.providerId,
+        observation.providerStatus,
+        observation.phase === "completed" ? observation.signature : null,
+        observation.phase === "failed" ? observation.reason : null,
+        ...this.values(),
+        row.external_id,
+        row.version,
+        row.status,
+      ]
+    );
+  }
+
+  async verified(
+    row: CustodyAsyncTransactionRow,
+    transaction: string,
+    height: string
+  ): Promise<CustodyAsyncTransactionRow> {
+    await this.db.execute(
+      `UPDATE custody_async_transactions SET verification_status = 'verified', verified_transaction = ?, executed_block_height = ?,
+       version = version + 1, updated_at = sdp_iso_now()
+       WHERE organization_id = ? AND project_id = ? AND environment = ? AND external_id = ?
+       AND status = 'completed' AND verification_status = 'unverified'`,
+      [transaction, height, ...this.values(), row.external_id]
+    );
+    return this.require(row.external_id);
+  }
+
+  async verificationFailed(row: CustodyAsyncTransactionRow): Promise<CustodyAsyncTransactionRow> {
+    await this.db.execute(
+      `UPDATE custody_async_transactions SET verification_status = 'failed',
+      error = 'The finalized transaction failed on chain', version = version + 1, updated_at = sdp_iso_now()
+      WHERE organization_id = ? AND project_id = ? AND environment = ? AND external_id = ?
+      AND status = 'completed' AND verification_status = 'unverified'`,
+      [...this.values(), row.external_id]
+    );
+    return this.require(row.external_id);
+  }
+
+  private async require(externalId: string): Promise<CustodyAsyncTransactionRow> {
+    const row = await this.get(externalId);
+    if (row === null) throw internalError("Custody execution reservation disappeared");
+    return row;
+  }
+
+  async refused(row: CustodyAsyncTransactionRow, error: string): Promise<void> {
+    await this.db.execute(
+      `UPDATE custody_async_transactions SET status = 'failed', error = ?, version = version + 1,
+       updated_at = sdp_iso_now() WHERE organization_id = ? AND project_id = ? AND environment = ?
+       AND external_id = ? AND version = ? AND status = ANY(?::text[])`,
+      [error, ...this.values(), row.external_id, row.version, CUSTODY_ASYNC_UNSENT_STATUSES]
+    );
+  }
+}

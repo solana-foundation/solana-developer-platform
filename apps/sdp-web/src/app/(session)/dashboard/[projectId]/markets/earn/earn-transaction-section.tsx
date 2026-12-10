@@ -267,11 +267,7 @@ export function EarnSectionStatus({ section }: { section: EarnSectionOperation }
   if (operation === undefined) return null;
   return (
     <div aria-live="polite" className="flex flex-col gap-4 empty:hidden" data-earn-section-status>
-      <EarnOperationStatus
-        expired={review.expired}
-        operation={operation}
-        terminal={review.terminal}
-      />
+      <EarnOperationStatus expired={review.expired} operation={operation} />
       {operation.error ? <Callout variant="danger">{operation.error.message}</Callout> : null}
       {review.error ? <Callout variant="danger">{review.error}</Callout> : null}
       {review.readError ? (

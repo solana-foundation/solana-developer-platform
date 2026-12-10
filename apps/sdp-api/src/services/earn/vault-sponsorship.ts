@@ -4,6 +4,7 @@ import type { MovementOf } from "@sdp/types/movements";
 import type { EarnProviderId } from "@sdp/types/provider-access";
 import type { Address } from "@solana/kit";
 import { isEarnVaultSponsorshipEnabled } from "@/lib/feature-flags";
+import { custodyWalletExecutionMode } from "@/services/custody/execution-mode";
 import {
   createSponsorshipFeePayment,
   resolveProjectSponsorshipScope,
@@ -97,6 +98,14 @@ export async function resolveVaultSponsorship(
   ) {
     return { kind: "wallet-pays" };
   }
+  if (
+    (await custodyWalletExecutionMode(env, {
+      organizationId: input.organizationId,
+      projectId: input.projectId,
+      custodyWalletId: input.walletId,
+    })) === "async"
+  )
+    return { kind: "wallet-pays" };
 
   const feePayment = createSponsorshipFeePayment<"earn">(
     env,
