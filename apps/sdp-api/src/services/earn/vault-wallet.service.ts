@@ -342,7 +342,8 @@ async function buildDepositWithCompactRetry(
     throw badRequest(
       fee.kind === "caller-provided"
         ? "This vault deposit cannot fit in one Solana transaction with a separate fee payer. Retry without feePayer so the owner pays the network fee."
-        : "This vault deposit cannot fit in one Solana transaction, even with a compact request binding."
+        : "This vault deposit cannot fit in one Solana transaction, even with a compact request binding.",
+      { reason: "transaction_too_large" }
     );
   }
 }
