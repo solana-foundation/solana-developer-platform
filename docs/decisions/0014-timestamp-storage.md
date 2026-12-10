@@ -30,8 +30,8 @@ creation because its table started empty.
 
 - Review each batch for malformed values, exact-match update guards, pagination
   cursors, and hash inputs. Reconcile malformed values before cutting readers
-  over. Preserve original audit ledger strings and query their parsed instant
-  through the expression index or a typed projection.
+  over. Preserve original audit ledger strings and page by ledger sequence.
+  Use a typed projection when an audit query needs to compare instants.
 - Prefer a native column when the existing text can be retired. Mirror writes
   from both revisions, backfill in bounded batches, verify instant equality,
   and build the supporting index concurrently. Switch readers to the native
@@ -47,11 +47,9 @@ creation because its table started empty.
 
 ## Migration order
 
-Allowlist already mirrors `created_at` to `created_at_instant`. Backfill missing
-instants and verify them against `sdp_parse_timestamp(created_at)` before
-cutting readers over. Payment Request expiry is the next candidate. Its hot
-and lapsed queries can use an indexed native instant once the explicit
-projections have shipped.
+Start with Payment Request expiry. Its hot and lapsed queries can use an
+indexed native instant once the explicit projections have shipped. Add typed
+columns when their readers are ready to move over.
 
 Use the [legacy column inventory](../../apps/sdp-api/src/db/migrations/legacy-timestamp-columns.txt)
 to track remaining work. Remove an entry when its legacy column is retired.

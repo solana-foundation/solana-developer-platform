@@ -276,6 +276,33 @@ describe("PaymentRequestsRepository (postgres)", () => {
       expect(await listed("expired")).toEqual({ ids: [lapsed.id], total: 1 });
       expect(await listed("canceled")).toEqual({ ids: [canceled.id], total: 1 });
     });
+
+    it("expires a UTC value without fractional seconds at the current second", async () => {
+      const request = await repo.createPaymentRequest(createInput({}));
+
+      await getDb(env).transaction(async (tx) => {
+        // The previous API accepted UTC expiries without milliseconds. Use the same
+        // transaction clock for stamping and reading so both values share the second.
+        await tx.execute(
+          `UPDATE payment_requests
+              SET expires_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+            WHERE id = ?`,
+          [request.id]
+        );
+
+        const { rows } = await createPostgresPaymentRequestsRepository(
+          asTransactionalClient(tx)
+        ).listPaymentRequests({
+          organizationId: TEST_ORG.id,
+          projectId: TEST_PROJECT_ID,
+          status: "expired",
+          limit: 50,
+          offset: 0,
+        });
+
+        expect(rows.map((row) => row.id)).toEqual([request.id]);
+      });
+    });
   });
 
   describe("status transitions", () => {

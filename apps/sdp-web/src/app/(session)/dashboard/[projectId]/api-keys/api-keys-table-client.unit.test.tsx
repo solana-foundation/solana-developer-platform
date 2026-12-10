@@ -48,4 +48,11 @@ describe("ApiKeysTableClient", () => {
 
     expect(screen.getAllByText("rotating")).toHaveLength(1);
   });
+
+  it("reserves Never for optional dates", () => {
+    renderTable([{ ...key("unavailable-created-at", null), createdAt: "" }]);
+
+    expect(screen.getAllByText("Never")).toHaveLength(2);
+    expect(screen.getByText("—")).toBeTruthy();
+  });
 });

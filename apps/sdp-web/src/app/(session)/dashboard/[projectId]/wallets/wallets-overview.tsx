@@ -60,7 +60,6 @@ interface WalletsOverviewProps {
 type WalletsView = "grid" | "list";
 
 const VIEW_QUERY_PARAM = "view";
-/** "Sep 19, 2026, 7:57 PM": when the wallets and balances last arrived. */
 /**
  * The design's page has no search field: a handful of wallets reads at a glance. Past this many
  * the grid runs off the screen, so the field appears above it.

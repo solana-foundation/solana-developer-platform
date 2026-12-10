@@ -360,7 +360,7 @@ describe("Earn Customers", () => {
     ]);
   });
 
-  it("opens the shared strategy details and verified terms from its expanded row", async () => {
+  it("links an expanded strategy to its record", () => {
     renderDashboard(
       snapshot([
         { ref: "core", label: "Core USDC", wallets: [{ address: SHARED_ADDRESS, value: "5.91" }] },
@@ -368,11 +368,10 @@ describe("Earn Customers", () => {
     );
 
     expandStrategy("Core USDC");
-    fireEvent.click(screen.getByRole("button", { name: "Open the strategy" }));
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("link", { name: "Provider terms" }).getAttribute("href")).toBe(
-      "https://kamino.com/terms"
+    expect(screen.getByRole("link", { name: "Open the strategy" }).getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/markets/earn/strategy_1"
     );
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("jumps to filtered wallets, clears the search and resets pagination", () => {

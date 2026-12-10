@@ -8,12 +8,14 @@ import {
   earnDepositStyle,
   earnStrategyParticipation,
 } from "@sdp/types/provider-access";
+import { CLUSTER_BY_SDP_ENVIRONMENT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useEffect, useEffectEvent } from "react";
 import { SWRConfig, useSWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
+import { EarnTransactionModalLoading } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-holdings-dialog";
 import * as coreOperations from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movements";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
@@ -28,11 +30,7 @@ import {
   useEarnOperation,
   useEarnOperations,
 } from "@/lib/earn-operations";
-import {
-  type EarnHoldingsView,
-  EarnHoldingsWorkspace,
-  EarnTransactionModalLoading,
-} from "./holdings-workspace";
+import { type EarnHoldingsView, EarnHoldingsWorkspace } from "./holdings-workspace";
 
 /** Discovery always returns `capabilities`; fixture rows get its open answer unless they set one. */
 function withDiscoveryCapabilities<Result extends { strategies: readonly object[] | undefined }>(
@@ -286,6 +284,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
           };
         }
         const strategiesUnavailable = mocks.strategiesUnavailable || mocks.strategiesLoading;
+        const hostCluster = CLUSTER_BY_SDP_ENVIRONMENT[mocks.environment];
         return {
           error:
             mocks.strategiesUnavailable || mocks.strategiesStaleError
@@ -310,7 +309,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
                   riskMetadata: { tvlUsd: 12_345_678.9 },
                   liquidityTerm: "instant",
                   status: "active",
-                  hostCluster: "devnet",
+                  hostCluster,
                   fundable: true,
                   createdAt: "2026-08-18T00:00:00.000Z",
                   updatedAt: "2026-08-18T00:00:00.000Z",
@@ -333,7 +332,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
                   riskMetadata: { tvlUsd: 25_000_000 },
                   liquidityTerm: "instant",
                   status: "active",
-                  hostCluster: "devnet",
+                  hostCluster,
                   fundable: true,
                   createdAt: "2026-08-18T00:00:00.000Z",
                   updatedAt: "2026-08-18T00:00:00.000Z",
@@ -354,7 +353,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
                   riskMetadata: { tvlUsd: 5_000_000 },
                   liquidityTerm: "instant",
                   status: "active",
-                  hostCluster: "devnet",
+                  hostCluster,
                   fundable: true,
                   createdAt: "2026-08-18T00:00:00.000Z",
                   updatedAt: "2026-08-18T00:00:00.000Z",
@@ -374,13 +373,13 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
                   riskMetadata: { tvlUsd: 8_000_000 },
                   liquidityTerm: "instant",
                   status: "active",
-                  hostCluster: "devnet",
+                  hostCluster,
                   fundable: true,
                   createdAt: "2026-08-18T00:00:00.000Z",
                   updatedAt: "2026-08-18T00:00:00.000Z",
                 },
                 // A delayed-liquidity fund with no observed APY yet: liquidity must
-                // name its redemption delay and the APY cell must stay a
+                // name Veda's share lock as a lock and the APY cell must stay a
                 // placeholder, never a fabricated rate.
                 {
                   ...earnStrategyParticipation("veda"),
@@ -395,7 +394,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
                   liquidityTerm: "delayed",
                   redemptionDelayDays: 7,
                   status: "active",
-                  hostCluster: "devnet",
+                  hostCluster,
                   fundable: true,
                   createdAt: "2026-08-18T00:00:00.000Z",
                   updatedAt: "2026-08-18T00:00:00.000Z",
@@ -697,6 +696,7 @@ const workspaceElement = (view: EarnHoldingsView = "strategies", beside?: ReactN
       <DashboardHeaderTabsTrailingContext.Provider value={tabRow}>
         <DashboardHeaderTabsCountContext.Provider value={setTabCount}>
           <EarnHoldingsWorkspace
+            canImportFireblocks={false}
             providerAccess={{
               kamino: { entitled: true, configured: true, enabled: true },
             }}
@@ -1250,8 +1250,10 @@ describe("EarnHoldingsWorkspace", () => {
     const delayedRow = screen.getByText("Veda Treasury Fund").closest("tr");
     if (!delayedRow) throw new Error("Expected the delayed strategy row");
     expect(within(delayedRow).getByText("Veda · Devnet")).toBeTruthy();
-    // Liquidity names the redemption delay, never a capped instant amount.
-    expect(within(delayedRow).getByText("T+7 days")).toBeTruthy();
+    // Liquidity names Veda's share lock as a lock: never T+N, which would say when a
+    // withdrawal pays, and never a capped instant amount.
+    expect(within(delayedRow).getByText("7-day share lock")).toBeTruthy();
+    expect(within(delayedRow).queryByText(/T\+/)).toBeNull();
     // No position and no observed APY render the placeholder, never a fabricated figure.
     const cells = within(delayedRow).getAllByRole("cell");
     expect(cells[1]?.textContent).toBe("\u2014");
@@ -1259,81 +1261,11 @@ describe("EarnHoldingsWorkspace", () => {
     expect(delayedRow.textContent).not.toMatch(/\d%/);
   });
 
-  it("opens a Kamino details modal to disclose its allocations", async () => {
-    const user = userEvent.setup();
-    // The snapshot rides the discovery row itself: fetched two minutes ago, so
-    // the disclosure reads as current.
+  it("links a vault with holdings to its record, without an unexplained deployment figure", () => {
     mocks.composition = {
       asOf: "2026-09-14T17:53:52.895Z",
       fetchedAt: new Date(Date.now() - 2 * 60_000).toISOString(),
-      allocations: [
-        { reserve: "reserve-1", marketName: "SOL/BTC Market", actualPct: "23.94" },
-        {
-          reserve: "reserve-2",
-          marketName: "A deliberately long lending market name that must wrap",
-          actualPct: "76.00",
-        },
-        // A configured reserve holding nothing says nothing about where the
-        // capital is; it never becomes a row.
-        { reserve: "reserve-3", marketName: "Empty Market", actualPct: "0" },
-      ],
-      unallocated: { pct: "0.06" },
-    };
-    renderWorkspace();
-
-    const mainnetRow = screen
-      .getAllByText("Kamino JLP Vault")
-      .map((element) => element.closest("tr"))
-      .find((row) => row?.textContent?.includes("8.1%"));
-    if (!mainnetRow) throw new Error("Expected the mainnet mirror strategy row");
-    // The row offers an info icon without an unexplained deployment figure.
-    expect(within(mainnetRow).queryByText(/deployed/)).toBeNull();
-
-    const disclosure = within(mainnetRow).getByRole("button", {
-      name: "Show details for Kamino JLP Vault",
-    });
-    await user.click(disclosure);
-    // The shared details layout: how the vault earns, then one weight per
-    // pool, heaviest first, the idle share last, and nothing else (no token,
-    // supplied or APY figures).
-    const composition = await screen.findByRole("tabpanel", { name: "Composition" });
-    expect(within(composition).getByText(/Borrowers pay interest and pledge assets/)).toBeTruthy();
-    expect(
-      within(composition)
-        .getAllByRole("term")
-        .map((term) => [term.textContent, term.nextElementSibling?.textContent])
-    ).toEqual([
-      ["A deliberately long lending market name that must wrap", "76.0%"],
-      ["SOL/BTC Market", "23.9%"],
-      ["Held in vault", "0.1%"],
-    ]);
-    expect(within(composition).queryByText("Empty Market")).toBeNull();
-    // A long market name wraps whole inside its row, so nothing can run past
-    // the modal's edge.
-    const longName = within(composition).getByText(
-      "A deliberately long lending market name that must wrap"
-    );
-    expect(longName.className).toContain("break-words");
-    // The provider timestamp is the quiet footer every vault shares, rendered
-    // in the viewer's locale and zone (so the exact time is not pinned here).
-    expect(within(composition).getByText(/^Data read .+2026/)).toBeTruthy();
-  });
-
-  it("omits the idle row when nothing is unallocated", async () => {
-    const user = userEvent.setup();
-    mocks.composition = {
-      asOf: "2026-09-14T17:53:52.895Z",
-      fetchedAt: new Date(Date.now() - 2 * 60_000).toISOString(),
-      allocations: [
-        { reserve: "reserve-1", marketName: "SOL/BTC Market", actualPct: "60" },
-        // Kamino names an unnamed market by its address; the row shortens it
-        // the way SDP shows any address and keeps the full string in `title`.
-        {
-          reserve: "reserve-2",
-          marketName: "Dwg1aeZFYtsyMEkoyJn2ak8oPqaXMWd1uui6FBkM1872",
-          actualPct: "40",
-        },
-      ],
+      allocations: [{ reserve: "reserve-1", marketName: "SOL/BTC Market", actualPct: "100" }],
       unallocated: { pct: "0" },
     };
     renderWorkspace();
@@ -1343,77 +1275,51 @@ describe("EarnHoldingsWorkspace", () => {
       .map((element) => element.closest("tr"))
       .find((row) => row?.textContent?.includes("8.1%"));
     if (!mainnetRow) throw new Error("Expected the mainnet mirror strategy row");
-    const disclosure = within(mainnetRow).getByRole("button", {
-      name: "Show details for Kamino JLP Vault",
-    });
-    await user.click(disclosure);
-    const composition = await screen.findByRole("tabpanel", { name: "Composition" });
-    expect(
-      within(composition)
-        .getAllByRole("term")
-        .map((term) => [term.textContent, term.nextElementSibling?.textContent])
-    ).toEqual([
-      ["SOL/BTC Market", "60.0%"],
-      ["Dwg1ae…1872", "40.0%"],
-    ]);
-    expect(within(composition).queryByText("Held in vault")).toBeNull();
-    expect(within(composition).getByText("Dwg1ae…1872").getAttribute("title")).toBe(
-      "Dwg1aeZFYtsyMEkoyJn2ak8oPqaXMWd1uui6FBkM1872"
-    );
-  });
-
-  it("offers no details before the vault's first composition refresh, without inventing figures", async () => {
-    const user = userEvent.setup();
-    renderWorkspace();
-
-    const mainnetRow = screen
-      .getAllByText("Kamino JLP Vault")
-      .map((element) => element.closest("tr"))
-      .find((row) => row?.textContent?.includes("8.1%"));
-    if (!mainnetRow) throw new Error("Expected the mainnet mirror strategy row");
-    // The same detail line as a non-Kamino row: discovery has no snapshot for
-    // the vault yet, so the row never shows a partial figure.
-    expect(within(mainnetRow).getByText("Kamino")).toBeTruthy();
+    // The composition lives on the record; the row states no deployment figure of its own.
     expect(within(mainnetRow).queryByText(/deployed/)).toBeNull();
-    // Nothing beyond the row to show yet, so no info icon and no dialog.
-    expect(
-      within(mainnetRow).queryByRole("button", { name: "Show details for Kamino JLP Vault" })
-    ).toBeNull();
-    await user.click(within(mainnetRow).getByText("Kamino JLP Vault"));
+    expect(within(mainnetRow).queryByRole("button", { name: /Show details/ })).toBeNull();
+    const link = within(mainnetRow).getByRole("link", { name: /Kamino JLP Vault/ });
+    expect(link.getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/markets/earn/earn_strategy_mainnet_mirror"
+    );
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("keeps devnet Kamino rows free of details discovery never had", () => {
+  it("links every row to its record, whatever it reports beyond the row", () => {
     renderWorkspace();
 
     // The devnet shelf's instant row shares the mainnet mirror's name: pick
-    // the devnet row by its own observed APY.
+    // the devnet row by its own observed APY. Discovery has no snapshot for
+    // it, so its detail line is the provider and network alone.
     const instantRow = screen
       .getAllByText("Steakhouse USDC")
       .map((element) => element.closest("tr"))
       .find((row) => row?.textContent?.includes("6.2%"));
     if (!instantRow) throw new Error("Expected the instant strategy row");
-    // Discovery describes Kamino's mainnet vaults only, so the devnet vault
-    // has no snapshot: its detail line is the provider and network alone.
     const strategyCell = within(instantRow).getAllByRole("cell")[0];
     if (!strategyCell) throw new Error("Expected the strategy cell");
     expect(within(strategyCell).getByText("Kamino · Devnet")).toBeTruthy();
     expect(
-      within(strategyCell).queryByRole("button", { name: "Show details for Steakhouse USDC" })
-    ).toBeNull();
-  });
+      within(strategyCell)
+        .getByRole("link", { name: /Steakhouse USDC/ })
+        .getAttribute("href")
+    ).toBe("/dashboard/prj_test_sandbox/markets/earn/earn_strategy_live");
 
-  it("keeps a vault that reports nothing beyond its row a plain row", async () => {
-    const user = userEvent.setup();
-    renderWorkspace();
-
+    // A vault that reports nothing beyond its row still has a record to open.
     const delayedRow = screen.getByText("Veda Treasury Fund").closest("tr");
     if (!delayedRow) throw new Error("Expected the delayed strategy row");
     expect(within(delayedRow).getByText("Veda · Devnet")).toBeTruthy();
-    expect(delayedRow.getAttribute("aria-label")).toBeNull();
-    expect(within(delayedRow).queryByRole("button", { name: /Show details/ })).toBeNull();
-    await user.click(delayedRow);
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(
+      within(delayedRow)
+        .getByRole("link", { name: /Veda Treasury Fund/ })
+        .getAttribute("href")
+    ).toBe("/dashboard/prj_test_sandbox/markets/earn/earn_strategy_delayed_fund");
+    // The row's actions stay their own controls, never inside the link.
+    for (const row of [instantRow, delayedRow]) {
+      for (const button of within(row).queryAllByRole("button")) {
+        expect(button.closest("a")).toBeNull();
+      }
+    }
   });
 
   it("keeps positions newest first until sorted by balance", async () => {
@@ -1564,18 +1470,14 @@ describe("EarnHoldingsWorkspace", () => {
     expect(screen.queryByText("No active position")).toBeNull();
   });
 
-  it("counts an SDP-issued stablecoin the static catalogue cannot know", () => {
-    // The API prices what it treats as USD-stable at exactly 1, issued tokens
-    // included. Dropping those understated the float, and a wallet holding
-    // only them read $0.00 with a confident 100% deployed. On mainnet a swap
-    // funds a deposit from it, so it is a stablecoin to deposit.
+  it("counts a Mainnet swap source in stablecoins to deposit", () => {
     mocks.environment = "production";
     mocks.walletBalances = [
       {
-        token: "kUSDC",
-        mint: SHARE_MINT,
-        amount: "119500000",
-        uiAmount: "119.5",
+        token: "PYUSD",
+        mint: WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address,
+        amount: "40000000",
+        uiAmount: "40",
         decimals: 6,
       },
       {
@@ -1589,9 +1491,9 @@ describe("EarnHoldingsWorkspace", () => {
     ];
     renderWorkspace();
 
-    expect(screen.getAllByText("$1,000.00").length).toBeGreaterThan(0);
-    expect(screen.queryByText("$0.00")).toBeNull();
-    expect(screen.queryByText("100.0%")).toBeNull();
+    expect(screen.getByText("stablecoins to deposit").previousElementSibling?.textContent).toBe(
+      "$40.00"
+    );
   });
 
   it("counts on Sandbox only the stablecoins a Devnet strategy takes", () => {
@@ -1614,7 +1516,7 @@ describe("EarnHoldingsWorkspace", () => {
     );
     expect(
       screen.getByLabelText(
-        "USD stablecoins in custody wallets that a Devnet strategy takes. Other stablecoins swap in only on Mainnet."
+        "USD stablecoins that can fund a strategy directly or through a Mainnet swap."
       )
     ).toBeTruthy();
     expect(screen.queryByText("$1,040.00")).toBeNull();
@@ -1817,7 +1719,7 @@ describe("EarnHoldingsWorkspace", () => {
     renderWorkspace();
 
     // Stale rows cannot say which mints a Devnet strategy takes either.
-    expect(screen.getByLabelText("Shows once the Devnet strategies load")).toBeTruthy();
+    expect(screen.getByLabelText("Shows once strategies load")).toBeTruthy();
     expect(
       screen.getByLabelText("A wallet holds vault shares with no matching position")
     ).toBeTruthy();
@@ -1885,7 +1787,7 @@ describe("EarnHoldingsWorkspace", () => {
     mocks.strategiesUnavailable = true;
     renderWorkspace();
 
-    expect(screen.getByLabelText("Shows once the Devnet strategies load")).toBeTruthy();
+    expect(screen.getByLabelText("Shows once strategies load")).toBeTruthy();
     expect(
       screen.getByLabelText("A wallet holds vault shares with no matching position")
     ).toBeTruthy();
@@ -1948,9 +1850,10 @@ describe("EarnHoldingsWorkspace", () => {
       .getByRole("heading", { name: "Needs action 1 waiting" })
       .closest("section");
     if (!block) throw new Error("Expected the Needs action block");
+    // Deposit is on the strategy's record, so the failure opens it.
     const row = within(block).getByRole("link");
     expect(row.getAttribute("href")).toBe(
-      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=failed-deposit"
+      "/dashboard/prj_test_sandbox/markets/earn/earn_strategy_live"
     );
     expect(row.textContent).toContain(
       "Steakhouse USDCThe wallet was short of SOL for the fee.$400.00"
@@ -2203,6 +2106,7 @@ describe("EarnHoldingsWorkspace", () => {
     render(
       <EnglishTestI18n>
         <EarnHoldingsWorkspace
+          canImportFireblocks={false}
           providerAccess={{
             kamino: { entitled: true, configured: true, enabled: true },
             veda: { entitled: true, configured: true, enabled: true },
@@ -2429,7 +2333,11 @@ describe("EarnHoldingsWorkspace: provider access", () => {
   function renderWithAccess(providerAccess: EarnProviderAccess | null) {
     return render(
       <EnglishTestI18n>
-        <EarnHoldingsWorkspace providerAccess={providerAccess} view="strategies" />
+        <EarnHoldingsWorkspace
+          canImportFireblocks={false}
+          providerAccess={providerAccess}
+          view="strategies"
+        />
       </EnglishTestI18n>
     );
   }

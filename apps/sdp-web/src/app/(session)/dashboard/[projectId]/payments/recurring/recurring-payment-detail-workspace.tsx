@@ -23,10 +23,7 @@ import {
   shortenAddress,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import type { PaymentsIssuedTokenSymbol } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
-import {
-  formatDateTime,
-  formatDecimalAmount,
-} from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
+import { formatDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import { usePaymentsActionWallets } from "@/app/(session)/dashboard/[projectId]/payments/ramps/hooks/use-payments-action-wallets";
 import { WalletMetadataCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
 import { DashboardPageTitle } from "@/components/dashboard-page-title";
@@ -42,6 +39,7 @@ import {
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
+import { formatDateTime } from "@/lib/date-format";
 import { explorerAddressUrl } from "@/lib/explorer";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
@@ -425,7 +423,7 @@ function statusBand({
           ),
         };
       }
-      const next = formatDateTime(recurringPayment.nextCollectionDueAt, locale, timeZone);
+      const next = formatDateTime(locale, timeZone, recurringPayment.nextCollectionDueAt);
       return {
         tone: "ok",
         state,
@@ -479,13 +477,13 @@ function nextRunLabel(
   t: Translate
 ) {
   if (recurringPayment.nextCollectionDueAt) {
-    return formatDateTime(recurringPayment.nextCollectionDueAt, locale, timeZone);
+    return formatDateTime(locale, timeZone, recurringPayment.nextCollectionDueAt);
   }
   if (recurringPayment.status !== "pending_activation") {
     return t("DashboardPayments.recurring.nothingScheduled");
   }
   return recurringPayment.firstCollectionAt
-    ? formatDateTime(recurringPayment.firstCollectionAt, locale, timeZone)
+    ? formatDateTime(locale, timeZone, recurringPayment.firstCollectionAt)
     : t("DashboardPayments.recurring.firstRunAfterActivation");
 }
 
@@ -651,10 +649,10 @@ function ScheduleDetails({ recurringPayment }: { recurringPayment: PaymentRecurr
       </dl>
       <dl>
         <RecordLine label={t("DashboardPayments.recurring.created")}>
-          {formatDateTime(recurringPayment.createdAt, locale, timeZone)}
+          {formatDateTime(locale, timeZone, recurringPayment.createdAt)}
         </RecordLine>
         <RecordLine label={t("DashboardPayments.recurring.updated")}>
-          {formatDateTime(recurringPayment.updatedAt, locale, timeZone)}
+          {formatDateTime(locale, timeZone, recurringPayment.updatedAt)}
         </RecordLine>
       </dl>
     </RecordColumns>

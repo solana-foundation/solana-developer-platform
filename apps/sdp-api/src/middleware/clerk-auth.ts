@@ -295,15 +295,16 @@ async function ensureMembership(
         .prepare(
           `UPDATE invitations
               SET status = 'accepted', accepted_at = sdp_iso_now(), role = ?
-            WHERE id = ? AND status = 'pending'`
+            WHERE id = ? AND status = 'pending'
+              AND sdp_parse_timestamp(expires_at) > clock_timestamp()
+           RETURNING sdp_parse_timestamp(expires_at) > clock_timestamp() AS still_valid`
         )
         .bind(role, pendingInvite.id)
-        .run();
+        .first<{ still_valid: boolean }>();
 
-      // Zero rows means it stopped being pending between the read and here.
-      // Revocation is the case that matters, and granting access off a
-      // just-revoked invitation is the failure worth refusing.
-      if (claimed === 0) {
+      // The predicate sees revocation. Check again in RETURNING because the
+      // update itself can wait on a row lock after evaluating its predicate.
+      if (!claimed?.still_valid) {
         throw unauthorized("Invitation is no longer valid");
       }
 

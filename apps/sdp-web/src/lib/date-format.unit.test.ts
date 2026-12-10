@@ -13,9 +13,12 @@ const LATE_EVENING_UTC = "2026-11-05T03:00:00.000Z";
 afterEach(() => vi.unstubAllEnvs());
 
 describe("date-format", () => {
-  it.each([null, undefined, "", "not-a-date"])("leaves %j to the caller's placeholder", (iso) => {
-    expect(formatDate("en", "UTC", iso)).toBeNull();
-  });
+  it.each([null, undefined, "", "not-a-date", "2026-02-31T12:00:00.000Z"])(
+    "leaves %j to the caller's placeholder",
+    (iso) => {
+      expect(formatDate("en", "UTC", iso)).toBeNull();
+    }
+  );
 
   it("formats in the locale it is given, each locale and style apart", () => {
     expect(formatDate("en", "UTC", MIDDAY_UTC)).toBe("Nov 4, 2026");
@@ -32,16 +35,13 @@ describe("date-format", () => {
 });
 
 describe("dashboard date formatting", () => {
-  it("displays legacy SQL timestamps as UTC instants in another viewer zone", () => {
-    vi.stubEnv("TZ", "America/Los_Angeles");
-    const legacy = "2026-09-08 02:13:36";
-    const current = "2026-09-08T02:13:36.000Z";
-    expect(formatDate("en-US", "UTC", legacy)).toBe("Sep 8, 2026");
-    expect(formatDate("en-US", "America/Toronto", legacy)).toBe("Sep 7, 2026");
-    expect(formatDateTime("en-US", "America/Toronto", legacy)).toBe(
-      formatDateTime("en-US", "America/Toronto", current)
-    );
-  });
+  it.each(["2026-09-08 02:13:36", "2026-09-08T02:13:36"])(
+    "rejects an instant without an explicit offset (%s)",
+    (timestamp) => {
+      expect(formatDate("en-US", "America/Toronto", timestamp)).toBeNull();
+      expect(dateTimePickerValue(timestamp, "America/Toronto")).toBe("");
+    }
+  );
 
   it("preserves offsets, calendar dates and the Unix epoch", () => {
     expect(formatDate("en-US", "America/Toronto", "2026-09-09T01:30:00-04:00")).toBe("Sep 9, 2026");
@@ -55,9 +55,7 @@ describe("dashboard date formatting", () => {
     vi.stubEnv("TZ", "America/Toronto");
     const zone = "America/Toronto";
     expect(dateTimePickerValue("2026-03-08T07:30:00.000Z", zone)).toBe("2026-03-08T03:30");
-    expect(parseBrowserDateTimePickerValue("2026-03-08T03:30", zone)).toBe(
-      "2026-03-08T07:30:00.000Z"
-    );
-    expect(parseBrowserDateTimePickerValue("2026-03-08T02:30", zone)).toBeNull();
+    expect(parseBrowserDateTimePickerValue("2026-03-08T03:30")).toBe("2026-03-08T07:30:00.000Z");
+    expect(parseBrowserDateTimePickerValue("2026-03-08T02:30")).toBeNull();
   });
 });

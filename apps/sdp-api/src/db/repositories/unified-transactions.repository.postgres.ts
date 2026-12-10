@@ -118,11 +118,11 @@ export function createPostgresUnifiedTransactionsRepository(
       }
       if (input.createdAtFrom !== undefined) {
         clauses.push("created_at >= ?");
-        values.push(normalizeStoredTimestamp(input.createdAtFrom));
+        values.push(input.createdAtFrom);
       }
       if (input.createdAtTo !== undefined) {
         clauses.push("created_at <= ?");
-        values.push(normalizeStoredTimestamp(input.createdAtTo));
+        values.push(input.createdAtTo);
       }
       if (input.cursor !== undefined) {
         const cursor = parseCursor(input.cursor);

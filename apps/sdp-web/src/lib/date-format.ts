@@ -5,7 +5,6 @@
  * zone and style.
  */
 
-import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
 
 type Timestamp = number | string | null | undefined;
@@ -25,6 +24,7 @@ const STYLE_OPTIONS = {
 } as const satisfies Record<DateFormatStyle, Intl.DateTimeFormatOptions>;
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
+const instantSchema = z.iso.datetime({ offset: true });
 
 function formatter(locale: string, timeZone: string, style: DateFormatStyle): Intl.DateTimeFormat {
   const key = `${locale}|${timeZone}|${style}`;
@@ -36,9 +36,14 @@ function formatter(locale: string, timeZone: string, style: DateFormatStyle): In
   return found;
 }
 
+function timestampMilliseconds(timestamp: string | number): number {
+  if (typeof timestamp === "number") return timestamp;
+  return instantSchema.safeParse(timestamp).success ? Date.parse(timestamp) : Number.NaN;
+}
+
 function format(locale: string, timeZone: string, timestamp: Timestamp, style: DateFormatStyle) {
   if (timestamp === null || timestamp === undefined) return null;
-  const time = typeof timestamp === "number" ? timestamp : parseStoredTimestamp(timestamp);
+  const time = timestampMilliseconds(timestamp);
   if (Number.isNaN(new Date(time).getTime())) return null;
   return formatter(locale, timeZone, style).format(time);
 }
@@ -76,7 +81,7 @@ export function formatCalendarDate(locale: string, value: string): string | null
 
 /** The local wall time to give a date-time picker for an existing timestamp. */
 export function dateTimePickerValue(timestamp: number | string, timeZone: string): string {
-  const time = typeof timestamp === "number" ? timestamp : parseStoredTimestamp(timestamp);
+  const time = timestampMilliseconds(timestamp);
   if (Number.isNaN(new Date(time).getTime())) return "";
   const parts = new Intl.DateTimeFormat("en-US-u-nu-latn", {
     timeZone,
@@ -92,11 +97,11 @@ export function dateTimePickerValue(timestamp: number | string, timeZone: string
 }
 
 /** Resolves a picker value in the browser's zone at the time the viewer selects it. */
-export function parseBrowserDateTimePickerValue(value: string, timeZone: string): string | null {
+export function parseBrowserDateTimePickerValue(value: string): string | null {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return null;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return null;
-  const iso = date.toISOString();
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   // Date rolls nonexistent wall times forward during a daylight-saving transition.
-  return dateTimePickerValue(iso, timeZone) === value ? iso : null;
+  return dateTimePickerValue(date.getTime(), timeZone) === value ? date.toISOString() : null;
 }

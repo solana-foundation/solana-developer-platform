@@ -22,10 +22,7 @@ import {
 import { toast } from "sonner";
 import useSWR from "swr";
 import { shortenAddress } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
-import {
-  formatDateTime,
-  formatDecimalAmount,
-} from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
+import { formatDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
 import {
   RecordAmount,
@@ -39,6 +36,7 @@ import { SolanaQrCode } from "@/components/solana-qr-code";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
+import { formatDateTime } from "@/lib/date-format";
 import { transactionHref } from "@/lib/payments-routes";
 import { useProjectChanges } from "@/lib/project-changes";
 import { downloadSolanaQrCode } from "@/lib/solana-qr";
@@ -112,7 +110,7 @@ function canceledWhy(
   t: Translate
 ): string {
   const actor = cancelerLabel(request, canceler, t);
-  const date = request.canceledAt ? formatDateTime(request.canceledAt, locale, timeZone) : null;
+  const date = request.canceledAt ? formatDateTime(locale, timeZone, request.canceledAt) : null;
   if (actor && date) {
     return t("DashboardPayments.requestDetail.why.canceledByOn", { actor, date });
   }
@@ -555,7 +553,7 @@ function PaymentRequestRecord({
     request.status === "awaiting_payment" &&
     (now === null || isPaymentRequestPayableAt(request, now));
   const symbol = tokenSymbolByMint.get(request.token) ?? shortenAddress(request.token);
-  const expires = request.expiresAt ? formatDateTime(request.expiresAt, locale, timeZone) : null;
+  const expires = request.expiresAt ? formatDateTime(locale, timeZone, request.expiresAt) : null;
 
   return (
     <DashboardWorkspaceOverviewPanel>
@@ -624,7 +622,7 @@ function PaymentRequestRecord({
                 {expires ?? t("DashboardPayments.requests.noExpiry")}
               </RecordFact>
               <RecordFact label={t("DashboardPayments.recurring.created")}>
-                {formatDateTime(request.createdAt, locale, timeZone) ?? request.createdAt}
+                {formatDateTime(locale, timeZone, request.createdAt) ?? request.createdAt}
               </RecordFact>
             </dl>
           </RecordFactColumns>

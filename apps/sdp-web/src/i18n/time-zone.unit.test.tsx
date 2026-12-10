@@ -5,9 +5,9 @@ import { useLayoutEffect } from "react";
 import { createRoot, hydrateRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { formatDateTime } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import { getRequestTimeZone } from "@/i18n/server";
 import { TimeZoneProvider, useTimeZone } from "@/i18n/time-zone";
+import { formatDateTime } from "@/lib/date-format";
 import { requestCookies, resetRequestProject } from "@/test/request-project";
 
 vi.mock("next/headers", () => import("@/test/next-headers"));
@@ -23,7 +23,7 @@ function CreatedAt({ onCommit }: { onCommit?: (timeZone: string) => void }) {
   useLayoutEffect(() => {
     onCommit?.(timeZone);
   }, [onCommit, timeZone]);
-  return <span>{formatDateTime(CREATED_AT, "en-US", timeZone)}</span>;
+  return <span>{formatDateTime("en-US", timeZone, CREATED_AT)}</span>;
 }
 
 function page(servedTimeZone: string, onCommit?: (timeZone: string) => void) {

@@ -53,9 +53,21 @@ function renderBlock(items: readonly EarnNeedsYouItem[]) {
       <EarnNeedsYouBlock
         items={items}
         positions={[
-          { id: "position_kamino", label: "Kamino Vault USDC", providerReference: "vault_kamino" },
+          {
+            id: "position_kamino",
+            label: "Kamino Vault USDC",
+            provider: "kamino",
+            providerReference: "vault_kamino",
+          },
         ]}
-        strategies={[{ id: "strategy_steakhouse", name: "Steakhouse USDC" }]}
+        strategies={[
+          {
+            id: "strategy_steakhouse",
+            name: "Steakhouse USDC",
+            provider: "kamino",
+            providerReference: "vault_steakhouse",
+          },
+        ]}
       />
     </EnglishTestI18n>
   );
@@ -72,7 +84,7 @@ afterEach(() => {
 });
 
 describe("EarnNeedsYouBlock", () => {
-  it("names each item, says why it waits and for how long, and opens its Activity row", () => {
+  it("names each item, says why it waits and for how long, and opens where it is answered", () => {
     renderBlock([
       failed("failed", "2026-11-12T00:00:00Z"),
       {
@@ -106,11 +118,14 @@ describe("EarnNeedsYouBlock", () => {
       .closest("section");
     if (!block) throw new Error("Expected the Needs action block");
     const rows = within(block).getAllByRole("link");
-    expect(rows.map((row) => row.getAttribute("href"))).toEqual(
-      ["failed", "route", "unlisted"].map(
-        (id) => `/dashboard/${SANDBOX_PROJECT.id}/markets/earn?tab=movements&transaction=${id}`
-      )
-    );
+    // A failed deposit opens its strategy's record; a route to choose opens its review, and a
+    // deposit into a strategy no shelf lists, which has no record, its Activity row.
+    const earn = `/dashboard/${SANDBOX_PROJECT.id}/markets/earn`;
+    expect(rows.map((row) => row.getAttribute("href"))).toEqual([
+      `${earn}/strategy_steakhouse`,
+      `${earn}?tab=movements&transaction=route`,
+      `${earn}?tab=movements&transaction=unlisted`,
+    ]);
     expect(rows[0]?.textContent).toBe(
       "Steakhouse USDCThe wallet was short of SOL for the fee.$400.0022d"
     );

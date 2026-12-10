@@ -1,15 +1,17 @@
 "use client";
 
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
-import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { SegmentedControl } from "@sdp/ui/segmented-control";
 import { ArrowUpRightIcon, ChevronDownIcon } from "lucide-react";
-import { type ComponentProps, useId, useMemo, useState } from "react";
+import Link from "next/link";
+import { type ComponentProps, type ReactNode, useId, useMemo, useState } from "react";
 import { RecordFacts } from "@/app/(session)/dashboard/[projectId]/payments/payments-record";
 import { RecordBlock } from "@/components/refresh-record";
 import { TokenMark } from "@/components/token-mark";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { earnStrategyHref } from "@/lib/earn-routes";
+import { useProjectHref } from "@/lib/use-dashboard-project";
 import { type CustomerStrategyRow, formatCustomerHolding } from "./earn-customers-data";
 import {
   CustomerHoldingValue,
@@ -18,12 +20,9 @@ import {
 } from "./earn-customers-wallets";
 import { earnDetailLine } from "./earn-format";
 import { earnMintAsset, earnStrategyReferenceKey } from "./earn-strategy";
-import { EarnStrategyDetails } from "./earn-strategy-details";
 import type { EarnBreakdownItem } from "./earn-value-breakdown";
 import { EarnValueBreakdown } from "./earn-value-breakdown-view";
 import { CUSTOMER_STRATEGY_ROW } from "./embedded-yield-layout";
-import { StrategyDetailsModal } from "./strategy-details-modal";
-import { useStrategyDisclosure } from "./use-strategy-disclosure";
 
 /** The design lists five wallets under an open strategy, then offers the rest. */
 const WALLET_PREVIEW_LIMIT = 5;
@@ -31,37 +30,49 @@ const WALLET_PREVIEW_LIMIT = 5;
 /** The open list's two columns from 42rem: the wallet, then its value under the row's. */
 const PREVIEW_COLUMNS = "@2xl:grid @2xl:grid-cols-[minmax(0,1.4fr)_1fr] @2xl:gap-x-4";
 
-/** A quiet text action with the design's arrow, which leans toward where it goes on hover. */
+const QUIET_ACTION =
+  "group/action inline-flex min-h-6 items-center gap-1 rounded-sm font-medium text-secondary outline-none transition-colors hover:text-primary focus-visible:ring-2 focus-visible:ring-[var(--button-focus-ring)]";
+
+/** The design's arrow, which leans toward where its action goes on hover. */
+function QuietActionArrow() {
+  return (
+    <ArrowUpRightIcon
+      aria-hidden="true"
+      className="size-3.5 shrink-0 text-tertiary transition-[translate,color] group-hover/action:translate-x-0.75 group-hover/action:-translate-y-0.75 group-hover/action:text-primary motion-reduce:transition-none"
+    />
+  );
+}
+
+/** A quiet text action with the design's arrow. */
 function QuietAction({ children, className, ...props }: ComponentProps<"button">) {
   return (
-    <button
-      className={cn(
-        "group/action inline-flex min-h-6 items-center gap-1 rounded-sm font-medium text-secondary outline-none transition-colors hover:text-primary focus-visible:ring-2 focus-visible:ring-[var(--button-focus-ring)]",
-        className
-      )}
-      type="button"
-      {...props}
-    >
+    <button className={cn(QUIET_ACTION, className)} type="button" {...props}>
       {children}
-      <ArrowUpRightIcon
-        aria-hidden="true"
-        className="size-3.5 shrink-0 text-tertiary transition-[translate,color] group-hover/action:translate-x-0.75 group-hover/action:-translate-y-0.75 group-hover/action:text-primary motion-reduce:transition-none"
-      />
+      <QuietActionArrow />
     </button>
   );
 }
 
+/** A quiet text link with the design's arrow. */
+function QuietLink({ children, href }: { children: ReactNode; href: string }) {
+  return (
+    <Link className={QUIET_ACTION} href={href}>
+      {children}
+      <QuietActionArrow />
+    </Link>
+  );
+}
+
+/** Open the strategy: its record, once the project's shelf names it. */
 function OpenStrategy({
   definition,
   loading,
-  name,
 }: {
   definition: EarnCoreStrategy | undefined;
   loading: boolean;
-  name: string;
 }) {
   const t = useTranslations();
-  const { detailsId, isOpen, open, close } = useStrategyDisclosure();
+  const href = useProjectHref();
 
   if (!definition) {
     return (
@@ -76,29 +87,9 @@ function OpenStrategy({
   }
 
   return (
-    <>
-      <QuietAction aria-haspopup="dialog" data-earn-details-id={detailsId} onClick={open}>
-        {t("DashboardMarkets.customers.openStrategy")}
-      </QuietAction>
-      {isOpen ? (
-        <StrategyDetailsModal
-          action={
-            definition.termsUrl ? (
-              <Button asChild size="sm" variant="secondary">
-                <a href={definition.termsUrl} rel="noreferrer" target="_blank">
-                  {t("DashboardMarkets.customers.providerTerms")}
-                </a>
-              </Button>
-            ) : undefined
-          }
-          detailsId={detailsId}
-          name={name}
-          onClose={close}
-        >
-          <EarnStrategyDetails strategy={definition} />
-        </StrategyDetailsModal>
-      ) : null}
-    </>
+    <QuietLink href={href(earnStrategyHref(definition.id))}>
+      {t("DashboardMarkets.customers.openStrategy")}
+    </QuietLink>
   );
 }
 
@@ -193,7 +184,7 @@ function StrategyWalletPreview({
             </QuietAction>
           </>
         ) : null}
-        <OpenStrategy definition={definition} loading={detailsLoading} name={row.name} />
+        <OpenStrategy definition={definition} loading={detailsLoading} />
       </div>
     </div>
   );

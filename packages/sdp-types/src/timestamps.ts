@@ -11,7 +11,6 @@ export const offsetTimestampSchema = explicitOffsetDateTimeSchema.refine((value)
   return timestampMs >= earliestTimestampMs && timestampMs <= latestTimestampMs;
 }, "UTC timestamp must be within years 0001 to 9999.");
 
-/** An SDP instant serialized in UTC with millisecond precision. */
 export const utcTimestampSchema = z.iso.datetime({ precision: 3 });
 
 /** Accepts an explicit offset and serializes the instant at SDP's wire precision. */
@@ -34,7 +33,6 @@ export function normalizeStoredTimestamp(value: string): string {
   return new Date(parseStoredTimestamp(value)).toISOString();
 }
 
-/** Serializes a nullable stored SDP instant in UTC. */
 export function normalizeNullableStoredTimestamp(value: string | null): string | null {
   return value === null ? null : normalizeStoredTimestamp(value);
 }

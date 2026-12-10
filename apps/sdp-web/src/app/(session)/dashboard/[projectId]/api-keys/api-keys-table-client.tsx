@@ -244,7 +244,7 @@ export function ApiKeysTableClient({
                 {formatDate(locale, timeZone, effectiveExpiry(key)) ?? t("DashboardCustody.never")}
               </TableCell>
               <TableCell className={`${CREATED_COLUMN_CLASS} text-xs text-secondary`}>
-                {formatDate(locale, timeZone, key.createdAt) ?? t("DashboardCustody.never")}
+                {formatDate(locale, timeZone, key.createdAt) ?? "—"}
               </TableCell>
               <TableCell>
                 {canManageApiKeys ? (

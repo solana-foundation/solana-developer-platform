@@ -189,9 +189,9 @@ catalogue read for a verified signing, delivery and exit integration.
 5. Add the dashboard label to `EARN_PROVIDER_LABELS` in
    `apps/sdp-web/src/app/(session)/dashboard/[projectId]/markets/earn/earn-format.ts`
    and complete all exhaustive provider/cluster registries the compiler flags.
-   The strategy details modal renders every provider from its data; add sourced
-   wording to `strategy-details-copy.ts` beside it only where the neutral copy
-   would be wrong.
+   The strategy's record page (`markets/earn/[strategyId]`) renders every
+   provider from its data; add sourced wording to `strategy-details-copy.ts`
+   beside `earn-format.ts` only where the neutral copy would be wrong.
 6. Update API descriptions, current consumers and authored docs together. Follow
    the owning generators and checks below before a separate shelf change.
    Unsupported allocation programs and portfolio-wallet contracts are outside

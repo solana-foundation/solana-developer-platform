@@ -6,6 +6,7 @@ import { wellKnownMint } from "@sdp/types/well-known-tokens";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { encodeKeysetCursor } from "@/lib/keyset-cursor";
+import { unifiedTransactionsQuerySchema } from "@/routes/transactions/schemas";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
@@ -132,15 +133,18 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
       custodyWalletId: CUSTODY_WALLET,
       counterpartyId: null,
     });
+    const query = unifiedTransactionsQuerySchema.parse({
+      createdAtFrom: "2026-09-15T10:00:00Z",
+      createdAtTo: "2026-09-15T05:00:00.0-05:00",
+      limit: 25,
+    });
     const result = await createPostgresUnifiedTransactionsRepository(getDb(env)).list({
+      ...query,
       organizationId: TEST_ORG.id,
       projectId: PROJECT,
       modules: ["payments"],
       excludedRampProviders: [],
       paymentKinds: PAYMENT_TRANSACTION_KINDS,
-      createdAtFrom: "2026-09-15T10:00:00Z",
-      createdAtTo: "2026-09-15T05:00:00.0-05:00",
-      limit: 25,
     });
     expect(result.rows.map((row) => row.id)).toEqual(["xfr_exact_boundary"]);
   });

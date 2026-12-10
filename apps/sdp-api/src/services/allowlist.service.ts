@@ -8,7 +8,7 @@
 import { getDb } from "@/db/client";
 import type { Env } from "@/types/env";
 
-const createdAtInstant = "COALESCE(created_at_instant, sdp_parse_timestamp(created_at))";
+const createdAtInstant = "sdp_parse_timestamp(created_at)";
 
 export interface AllowlistEntry {
   id: string;

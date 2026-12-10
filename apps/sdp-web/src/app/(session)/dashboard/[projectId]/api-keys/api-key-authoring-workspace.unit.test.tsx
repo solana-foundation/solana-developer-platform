@@ -229,11 +229,13 @@ describe("ApiKeyAuthoringWorkspace expiry", () => {
 
     await setExpiryHour(user, "03");
     expect(screen.queryByRole("alert")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Back" }));
     await saveExistingKeyFromDetails(user);
 
-    expect(vi.mocked(saveApiKeyAuthoringAction).mock.calls[0]?.[0].draft.expiresAt).toBe(
-      "2026-03-08T07:30:00.000Z"
-    );
+    const draft = vi.mocked(saveApiKeyAuthoringAction).mock.calls[0]?.[0].draft;
+    expect(draft?.expiresAt).toBe("2026-03-08T07:30:00.000Z");
+    expect(draft).not.toHaveProperty("expiryWallTime");
   });
 
   it("can clear an existing expiry", async () => {

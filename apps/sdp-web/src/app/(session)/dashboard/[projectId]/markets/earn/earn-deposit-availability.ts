@@ -1,8 +1,10 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import { earnSwapSourceTokens } from "@sdp/types/earn";
 import type { EarnStrategyWithCapabilities } from "@sdp/types/earn-core";
 import {
   type EarnProviderId,
   earnDepositStyle,
+  earnProviderDepositSettlement,
   isVaultDirectDepositEnabled,
   type ProviderAvailabilityEntry,
 } from "@sdp/types/provider-access";
@@ -20,6 +22,36 @@ export type EarnVaultDepositAvailability =
   | "access_unavailable"
   | "provider_not_configured"
   | "provider_disabled";
+
+/** The discovery fields used to derive a strategy's funding choices. */
+export type EarnDepositFundingStrategy = Pick<
+  EarnStrategyWithCapabilities,
+  "capabilities" | "depositMints" | "fundable" | "hostCluster" | "provider" | "status"
+>;
+
+/** Discovery controls whether the strategy offers a direct vault deposit. */
+function offersVaultDeposit(
+  strategy: Pick<EarnDepositFundingStrategy, "capabilities" | "provider" | "status">
+): boolean {
+  return (
+    strategy.status === "active" &&
+    earnDepositStyle(strategy.provider) === "vault_direct" &&
+    strategy.capabilities.deposit
+  );
+}
+
+/** The API's deposit mint first, followed by eligible swap sources in picker order. */
+export function earnDepositFundingMints(strategy: EarnDepositFundingStrategy): readonly string[] {
+  const depositMint = strategy.depositMints[0];
+  if (!strategy.fundable || !offersVaultDeposit(strategy) || depositMint === undefined) return [];
+  if (earnProviderDepositSettlement(strategy.provider) !== "atomic") return [depositMint];
+
+  const swapSources = earnSwapSourceTokens(strategy.hostCluster);
+  return [
+    depositMint,
+    ...swapSources.map(({ mint }) => mint).filter((mint) => mint !== depositMint),
+  ];
+}
 
 /**
  * Which providers this module drives, and whether a deposit is offered.
@@ -63,13 +95,7 @@ export function earnVaultDepositAvailability(
   if (strategy.capabilities.depositUnavailableReason === "region_unavailable") {
     return "region_unavailable";
   }
-  if (
-    strategy.status !== "active" ||
-    earnDepositStyle(strategy.provider) !== "vault_direct" ||
-    // Discovery's own answer, which covers the Earn shelf, so the browser
-    // never carries a copy of it.
-    !strategy.capabilities.deposit
-  ) {
+  if (!offersVaultDeposit(strategy)) {
     return "strategy_unavailable";
   }
   if (!isVaultDirectDepositEnabled(environment, strategy.provider)) {

@@ -370,7 +370,7 @@ export class ApiKeyService {
     }
 
     const keyId = `key_${crypto.randomUUID()}`;
-    const expiresAt = normalizeNullableStoredTimestamp(input.expiresAt ?? null);
+    const expiresAt = input.expiresAt ?? null;
     const { key, publicId, secret, prefix } = createApiKeyMaterial();
     const keyHash = await hashApiKey(secret, input.pepper);
 
@@ -479,7 +479,7 @@ export class ApiKeyService {
     }
     if (input.expiresAt !== undefined) {
       updates.push("expires_at = ?");
-      values.push(normalizeNullableStoredTimestamp(input.expiresAt));
+      values.push(input.expiresAt);
     }
     if (input.grants !== undefined) {
       // A person set the grants: a key that predates them is usable again.

@@ -1266,8 +1266,7 @@ export class AuditService {
       params.push(endDate);
     }
 
-    query +=
-      " ORDER BY sdp_parse_timestamp(created_at) DESC, ledger_sequence DESC LIMIT ? OFFSET ?";
+    query += " ORDER BY ledger_sequence DESC LIMIT ? OFFSET ?";
     params.push(limit, offset);
 
     const results = await this.db
@@ -1367,8 +1366,7 @@ export class AuditService {
     query += filter.clause;
     params.push(...filter.params);
 
-    query +=
-      " ORDER BY sdp_parse_timestamp(a.created_at) DESC, a.ledger_sequence DESC LIMIT ? OFFSET ?";
+    query += " ORDER BY a.ledger_sequence DESC LIMIT ? OFFSET ?";
     params.push(limit, offset);
 
     const results = await this.db

@@ -1,7 +1,7 @@
 import { isValidIpRange } from "@sdp/ip/ip-range";
 import { ACTIONS, isApiKeyGrantableAction } from "@sdp/types/actions";
 import { API_KEY_WALLET_SCOPES } from "@sdp/types/api-keys";
-import { offsetTimestampSchema } from "@sdp/types/timestamps";
+import { timestampInputSchema } from "@sdp/types/timestamps";
 import { z } from "zod";
 
 const apiKeyAllowedIpSchema = z.string().refine(isValidIpRange, {
@@ -74,7 +74,7 @@ export const apiKeyCreateSchema = z.strictObject({
   walletScope: z.enum(API_KEY_WALLET_SCOPES),
   walletIds: apiKeyWalletIdsSchema.optional(),
   allowedIps: z.array(apiKeyAllowedIpSchema).optional(),
-  expiresAt: offsetTimestampSchema.optional(),
+  expiresAt: timestampInputSchema.optional(),
   connectionId: z.never().optional(),
   // Creating a key never creates a wallet (HOO-2099): two writes in one
   // request could leave a provider wallet with no key.
@@ -91,7 +91,7 @@ export const apiKeyUpdateSchema = z.strictObject({
   walletScope: z.enum(API_KEY_WALLET_SCOPES).optional(),
   walletIds: apiKeyWalletIdsSchema.optional(),
   allowedIps: z.array(apiKeyAllowedIpSchema).nullable().optional(),
-  expiresAt: offsetTimestampSchema.nullable().optional(),
+  expiresAt: timestampInputSchema.nullable().optional(),
   ...retiredApiKeyFields,
 });
 
