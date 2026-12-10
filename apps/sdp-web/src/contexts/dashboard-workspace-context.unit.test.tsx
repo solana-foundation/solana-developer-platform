@@ -15,6 +15,7 @@ import {
   setDashboardUrl,
 } from "@/test/dashboard-navigation";
 import { PRODUCTION_PROJECT, SANDBOX_PROJECT } from "@/test/projects";
+import { restoreWindowLocation, setWindowPathname } from "@/test/window-location";
 import { DashboardWorkspaceProvider, useDashboardWorkspace } from "./dashboard-workspace-context";
 
 const clerk = vi.hoisted(() => {
@@ -34,13 +35,6 @@ const clerk = vi.hoisted(() => {
 });
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
-vi.mock("@/lib/dashboard-url-state", () => ({
-  readDashboardTabFromUrl: () => null,
-  useDashboardUrlState: () => ({
-    replaceSearchParams: vi.fn(),
-    searchParams: new URLSearchParams(),
-  }),
-}));
 
 function Probe() {
   const { selectProject, selectedProjectId, sdpEnvironment, switchOrganization } =
@@ -137,6 +131,21 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  restoreWindowLocation();
+});
+
+describe("DashboardWorkspaceProvider tab state", () => {
+  it("keeps the ?tab= that Back restores on another path", () => {
+    setDashboardUrl(`/dashboard/${SANDBOX_PROJECT.id}/wallets`, {});
+    const view = render(<WorkspaceFixture />);
+
+    const restored = `/dashboard/${SANDBOX_PROJECT.id}/account?tab=security`;
+    setWindowPathname(restored);
+    setDashboardUrl(restored, {});
+    view.rerender(<WorkspaceFixture />);
+
+    expect(window.location.search).toBe("?tab=security");
+  });
 });
 
 describe("DashboardWorkspaceProvider project selection", () => {
