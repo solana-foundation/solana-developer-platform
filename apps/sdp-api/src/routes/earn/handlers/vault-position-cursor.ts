@@ -77,11 +77,21 @@ export function earnPositionPageKey(
   row: Pick<EarnReadablePositionRow, "created_at" | "cursor_created_at" | "id">,
   order: EarnPositionPageOrder = "instant"
 ): EarnPositionPageKey {
-  if (order === "id") return { id: row.id, createdAt: null };
-  if (order === "legacy") return { id: row.id, createdAt: row.created_at };
-  const createdAt =
-    row.cursor_created_at === undefined
-      ? earnPositionTimestamp(row.created_at)
-      : row.cursor_created_at;
-  return { id: row.id, createdAt };
+  switch (order) {
+    case "id":
+      return { id: row.id, createdAt: null };
+    case "legacy":
+      return { id: row.id, createdAt: row.created_at };
+    case "instant": {
+      const createdAt =
+        row.cursor_created_at === undefined
+          ? earnPositionTimestamp(row.created_at)
+          : row.cursor_created_at;
+      return { id: row.id, createdAt };
+    }
+    default: {
+      const exhaustive: never = order;
+      throw new Error(`Unknown Earn position page order: ${exhaustive}`);
+    }
+  }
 }
