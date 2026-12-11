@@ -20,7 +20,12 @@ import {
   type CustodyAsyncTransactionRow,
   CustodyAsyncTransactionsRepository,
 } from "@/db/repositories/custody-async-transactions.repository";
-import { custodyExecutionRefused, transactionFailed, conflict, serviceUnavailable } from "@/lib/errors";
+import {
+  conflict,
+  custodyExecutionRefused,
+  serviceUnavailable,
+  transactionFailed,
+} from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
 
@@ -36,7 +41,8 @@ export async function verifiedAsyncTransactionReceipt(env: Env, row: CustodyAsyn
   if (row.status !== "completed" || row.signature === null)
     throw conflict("Custody execution has not completed");
   if (row.verification_status === "refused") throw custodyExecutionRefused();
-  if (row.verification_status === "failed") throw transactionFailed("The custody transaction failed on chain");
+  if (row.verification_status === "failed")
+    throw transactionFailed("The custody transaction failed on chain");
   if (row.verification_status === "verified")
     return { transaction: row.verified_transaction, blockHeight: row.executed_block_height };
   const repository = new CustodyAsyncTransactionsRepository(getDb(env), {
@@ -67,7 +73,9 @@ export async function verifiedAsyncTransactionReceipt(env: Env, row: CustodyAsyn
     Number(receipt.meta.fee) > MAX_CUSTODY_EXECUTION_FEE_LAMPORTS
       ? `the receipt fee ${receipt.meta.fee} lamports exceeds the ${MAX_CUSTODY_EXECUTION_FEE_LAMPORTS} lamport execution ceiling`
       : null;
-  const original = getTransactionDecoder().decode(getBase64Encoder().encode(row.unsigned_transaction));
+  const original = getTransactionDecoder().decode(
+    getBase64Encoder().encode(row.unsigned_transaction)
+  );
   const decoder = getCompiledTransactionMessageDecoder();
   const requestedMessage = decoder.decode(original.messageBytes);
   const executedMessage = decoder.decode(executed.messageBytes);
@@ -208,8 +216,14 @@ function executedMessageLookupTables(
   const tables: AddressesByLookupTableAddress = {};
   if (message.version !== 0 || message.addressTableLookups === undefined) return tables;
   if (loaded === null) throw serviceUnavailable("Waiting for finalized lookup-account metadata");
-  const writableCount = message.addressTableLookups.reduce((count, lookup) => count + lookup.writableIndexes.length, 0);
-  const readonlyCount = message.addressTableLookups.reduce((count, lookup) => count + lookup.readonlyIndexes.length, 0);
+  const writableCount = message.addressTableLookups.reduce(
+    (count, lookup) => count + lookup.writableIndexes.length,
+    0
+  );
+  const readonlyCount = message.addressTableLookups.reduce(
+    (count, lookup) => count + lookup.readonlyIndexes.length,
+    0
+  );
   if (loaded.writable.length !== writableCount || loaded.readonly.length !== readonlyCount)
     throw serviceUnavailable("Finalized lookup-account metadata is incomplete");
   let writableOffset = 0;

@@ -1,6 +1,6 @@
 import { compareDecimalAmounts, isDecimalString } from "@sdp/solana/amount";
-import { CUSTODY_ASYNC_OPEN_STATUSES } from "@sdp/types/custody-async-transactions";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import { CUSTODY_ASYNC_OPEN_STATUSES } from "@sdp/types/custody-async-transactions";
 import type {
   EarnExecutionModel,
   EarnMovementDirection,

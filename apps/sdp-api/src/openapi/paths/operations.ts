@@ -1,10 +1,10 @@
-import { z } from "zod";
 import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
 import {
   operationsPageSchema,
   refreshOperationSchema,
   submitOperationSchema,
 } from "@sdp/types/operations";
+import { z } from "zod";
 import { successResponseSchema, withOpenApi } from "@/openapi/schemas/base";
 import {
   EARN_OPERATION_EXAMPLES,
@@ -25,7 +25,14 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     ? [{ apiKeyAuth: [] }]
     : [{ apiKeyAuth: [] }, { clerkBearerAuth: [] }];
   // Operations track Earn's actions, so the reference nests them under Earn as their own group.
-  const approvalHeaders = z.object({ "sdp-operation-features": z.literal("custody-deadline").optional().describe("Include nextAction.expiresAt for pending async custody approvals. Omit for compatibility with older strict readers.") });
+  const approvalHeaders = z.object({
+    "sdp-operation-features": z
+      .literal("custody-deadline")
+      .optional()
+      .describe(
+        "Include nextAction.expiresAt for pending async custody approvals. Omit for compatibility with older strict readers."
+      ),
+  });
   const common = { tags: ["Earn"], [DOCS_GROUP]: EARN_GROUPS.operations, security };
   registry.registerPath({
     ...common,
