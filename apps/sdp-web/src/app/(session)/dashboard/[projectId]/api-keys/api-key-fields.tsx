@@ -157,6 +157,7 @@ export function ApiKeyWalletPicker({
   const t = useTranslations();
   const [search, setSearch] = useState("");
   const selectedIds = useMemo(() => new Set(selectedWalletIds), [selectedWalletIds]);
+  const selectedCount = wallets.filter((wallet) => selectedIds.has(wallet.id)).length;
   const query = search.trim().toLowerCase();
   const visibleWallets = wallets.filter(
     (wallet) =>
@@ -202,6 +203,14 @@ export function ApiKeyWalletPicker({
           autoComplete="off"
           className="h-12 min-w-0 flex-1 bg-transparent text-body text-primary outline-none placeholder:text-tertiary"
         />
+        <span className="shrink-0 text-sm text-secondary">
+          {selectedCount === 1
+            ? t("DashboardCustody.apiKeyWalletsSelectedCountOne", { total: wallets.length })
+            : t("DashboardCustody.apiKeyWalletsSelectedCount", {
+                count: selectedCount,
+                total: wallets.length,
+              })}
+        </span>
         <button
           type="button"
           disabled={visibleWallets.length === 0}
@@ -286,11 +295,6 @@ export function ApiKeyWalletAccessFields({
       </div>
       {walletScope === "selected" ? (
         <div className="mt-4">
-          <p className="mb-2 text-sm text-secondary">
-            {t("DashboardCustody.apiKeySelectedWalletCount", {
-              count: wallets.filter((wallet) => selectedWalletIds.includes(wallet.id)).length,
-            })}
-          </p>
           <ApiKeyWalletPicker
             selectedWalletIds={selectedWalletIds}
             wallets={wallets}

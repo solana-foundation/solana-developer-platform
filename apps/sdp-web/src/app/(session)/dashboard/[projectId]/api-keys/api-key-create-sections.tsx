@@ -211,28 +211,6 @@ function parseWalletScope(value: string | null): ApiKeyWalletScope {
   }
 }
 
-function walletScopeNote(
-  scope: ApiKeyWalletScope,
-  selected: number,
-  total: number,
-  t: Translate
-): string {
-  switch (scope) {
-    case "all":
-      return total === 1
-        ? t("DashboardCustody.apiKeyWalletsAllNoteOne")
-        : t("DashboardCustody.apiKeyWalletsAllNote", { total });
-    case "selected":
-      return selected === 1
-        ? t("DashboardCustody.apiKeyWalletsSelectedCountOne", { total })
-        : t("DashboardCustody.apiKeyWalletsSelectedCount", { count: selected, total });
-    default: {
-      const unknownScope: never = scope;
-      throw new Error(`Unknown API key wallet scope: ${String(unknownScope)}`);
-    }
-  }
-}
-
 export function ApiKeyWalletsSection({
   walletScope,
   selectedWalletIds,
@@ -247,7 +225,6 @@ export function ApiKeyWalletsSection({
   onSelectedWalletsChange: (selectedWalletIds: string[]) => void;
 }) {
   const t = useTranslations();
-  const noteId = useId();
   return (
     <fieldset>
       <SectionLegend
@@ -257,7 +234,6 @@ export function ApiKeyWalletsSection({
       <Select
         id="api-key-wallet-scope"
         ariaLabel={t("DashboardCustody.apiKeyWalletsLabel")}
-        ariaDescribedBy={noteId}
         size="xl"
         value={walletScope}
         onValueChange={(value) => onScopeChange(parseWalletScope(value))}
@@ -265,13 +241,10 @@ export function ApiKeyWalletsSection({
         <SelectItem value="all">{t("DashboardCustody.apiKeyWalletsAll")}</SelectItem>
         <SelectItem value="selected">{t("DashboardCustody.apiKeyWalletsRestrict")}</SelectItem>
       </Select>
-      <p id={noteId} className="mt-2 min-h-5 text-sm text-secondary">
-        {walletScopeNote(walletScope, selectedWalletIds.length, wallets.length, t)}
-      </p>
       <AnimatePresence initial={false}>
         {walletScope === "selected" ? (
           <HeightReveal key="selected-wallets">
-            <div className="pt-2">
+            <div className="pt-4">
               <ApiKeyWalletPicker
                 selectedWalletIds={selectedWalletIds}
                 wallets={wallets}
