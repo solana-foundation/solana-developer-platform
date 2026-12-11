@@ -7,5 +7,5 @@ export const API_KEY_DETAIL_TABS = [
 
 export const API_KEY_NEW_TABS = [
   { id: "details", labelKey: "DashboardCustody.apiKeyDetail.tabs.details" },
-  { id: "network", labelKey: "DashboardCustody.apiKeyDetail.tabs.network" },
+  { id: "security", labelKey: "DashboardCustody.apiKeyDetail.tabs.security" },
 ] as const satisfies readonly { id: string; labelKey: MessageKey }[];

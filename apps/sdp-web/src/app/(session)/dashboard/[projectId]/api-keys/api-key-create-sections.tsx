@@ -445,7 +445,7 @@ export function ApiKeyExpirySection({
   );
 }
 
-export function ApiKeyNetworkSection({
+export function ApiKeySecuritySection({
   allowedIps,
   onChange,
 }: {

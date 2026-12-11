@@ -376,7 +376,7 @@
     "apiKeyNeverExpires": "Never expires",
     "apiKeyExpiryDateLabel": "Expiry date",
     "apiKeyExpiryNotInFuture": "Choose a time in the future.",
-    "apiKeyNetworkAllowedIpsInvalid": "Fix the allowed IPs on the Network tab.",
+    "apiKeySecurityAllowedIpsInvalid": "Fix the allowed IPs on the Security tab.",
     "byokConnect": "Connect and verify",
     "byokInvalidCredentials": "The provider rejected these credentials. Check the credential fields, then connect again.",
     "byokAccountAlreadyConnected": "This provider account is already connected to a custody setup. Use a different account, then connect again.",
@@ -890,7 +890,7 @@
       "tabs": {
         "details": "Details",
         "configuration": "Configuration",
-        "network": "Network"
+        "security": "Security"
       },
       "rotate": "Rotate key",
       "lastUsed": "Last used {time}",

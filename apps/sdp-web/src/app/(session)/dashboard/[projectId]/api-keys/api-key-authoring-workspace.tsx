@@ -27,7 +27,7 @@ import {
   ApiKeyAccessSection,
   ApiKeyExpirySection,
   ApiKeyNameSection,
-  ApiKeyNetworkSection,
+  ApiKeySecuritySection,
   ApiKeyWalletsSection,
 } from "./api-key-create-sections";
 import { API_KEY_NEW_TABS } from "./api-key-detail-tabs";
@@ -165,9 +165,9 @@ export function ApiKeyAuthoringWorkspace({
               <p role="alert" className="mr-auto min-w-0 text-sm text-error">
                 {stage.error}
               </p>
-            ) : activeTab.id !== "network" && invalidAllowedIps(form.allowedIps).length > 0 ? (
+            ) : activeTab.id !== "security" && invalidAllowedIps(form.allowedIps).length > 0 ? (
               <p role="alert" className="mr-auto min-w-0 text-sm text-error">
-                {t("DashboardCustody.apiKeyNetworkAllowedIpsInvalid")}
+                {t("DashboardCustody.apiKeySecurityAllowedIpsInvalid")}
               </p>
             ) : null}
             <Button
@@ -219,9 +219,9 @@ export function ApiKeyAuthoringWorkspace({
                     />
                   </>
                 );
-              case "network":
+              case "security":
                 return (
-                  <ApiKeyNetworkSection
+                  <ApiKeySecuritySection
                     allowedIps={form.allowedIps}
                     onChange={(allowedIps) => update({ allowedIps })}
                   />
