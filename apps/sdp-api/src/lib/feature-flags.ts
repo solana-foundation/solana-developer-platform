@@ -1,5 +1,6 @@
 import { KORA_ENV_KEYS } from "@sdp/fee-payment";
 import type { FeePaymentEnv } from "@sdp/fee-payment/port";
+import { currentClusterScope } from "@sdp/rpc/scope";
 import { CUSTODY_MODES, type CustodyMode, type CustodyProvider } from "@sdp/types/custody";
 import type { MovementOf } from "@sdp/types/movements";
 import type { RampProviderId } from "@sdp/types/provider-access";
@@ -164,7 +165,6 @@ export function isEarnVaultSponsorshipEnabled(
   env: EarnVaultSponsorshipEnv,
   scope: {
     cluster: SolanaCluster;
-    projectId: string;
     provider: string;
     movement: MovementOf<"earn">;
   }
@@ -176,7 +176,7 @@ export function isEarnVaultSponsorshipEnabled(
   const projectId = env.EARN_MAINNET_SPONSORSHIP_PROJECT_ID?.trim();
   return (
     !!projectId &&
-    scope.projectId === projectId &&
+    currentClusterScope().projectId === projectId &&
     scope.provider === "kamino" &&
     (scope.movement === "earn.deposit" || scope.movement === "earn.withdraw")
   );

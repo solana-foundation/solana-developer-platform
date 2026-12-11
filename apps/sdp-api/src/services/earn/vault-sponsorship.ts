@@ -84,7 +84,14 @@ export async function resolveVaultSponsorship(
   env: Env,
   input: ResolveVaultSponsorshipInput
 ): Promise<VaultFeeMode> {
-  if (!isEarnVaultSponsorshipEnabled(env, { ...input, cluster: currentClusterScope().cluster })) {
+  const { cluster } = currentClusterScope();
+  if (
+    !isEarnVaultSponsorshipEnabled(env, {
+      cluster,
+      provider: input.provider,
+      movement: input.movement,
+    })
+  ) {
     return { kind: "wallet-pays" };
   }
 

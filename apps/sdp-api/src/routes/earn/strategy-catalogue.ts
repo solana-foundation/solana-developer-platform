@@ -88,7 +88,7 @@ export function earnShelfAdmission(
  */
 export function mapToEarnStrategy(
   row: EarnStrategyRow,
-  { environment, projectId }: { environment: SdpEnvironment; projectId: string },
+  environment: SdpEnvironment,
   env: Pick<Env, "EARN_HASTRA_DEX_EXIT_ENABLED" | "JUPITER_SWAP_API_KEY"> & EarnVaultSponsorshipEnv
 ): EarnStrategy {
   const depositSlippage = earnDepositSlippagePolicy(row.provider, environment, row.host_cluster);
@@ -125,7 +125,6 @@ export function mapToEarnStrategy(
       fundable &&
       isEarnVaultSponsorshipEnabled(env, {
         cluster: row.host_cluster,
-        projectId,
         provider: row.provider,
         movement: "earn.deposit",
       }),

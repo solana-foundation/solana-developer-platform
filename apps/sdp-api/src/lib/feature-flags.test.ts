@@ -1,3 +1,4 @@
+import { runInClusterScope } from "@sdp/rpc/scope";
 import {
   BYOK_CUSTODY_PROVIDERS,
   CUSTODY_PROVIDERS,
@@ -138,15 +139,15 @@ describe("isEarnHastraDexExitEnabled", () => {
 });
 
 describe("isEarnVaultSponsorshipEnabled", () => {
+  const project = { projectId: "prj_canary", environment: "production" } as const;
   const env = {
     EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
     KORA_DEVNET_URL: "https://kora-devnet.mock.invalid",
     KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
-    EARN_MAINNET_SPONSORSHIP_PROJECT_ID: "prj_canary",
+    EARN_MAINNET_SPONSORSHIP_PROJECT_ID: project.projectId,
   };
   const mainnet = {
     cluster: "mainnet-beta",
-    projectId: "prj_canary",
     provider: "kamino",
     movement: "earn.deposit",
   } as const;
@@ -159,25 +160,31 @@ describe("isEarnVaultSponsorshipEnabled", () => {
   });
 
   it("limits mainnet to direct Kamino movements in the configured project", () => {
-    expect(isEarnVaultSponsorshipEnabled(env, mainnet)).toBe(true);
-    expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, movement: "earn.withdraw" })).toBe(
-      true
-    );
-    expect(
-      isEarnVaultSponsorshipEnabled(env, { ...mainnet, movement: "earn.queued_withdraw_cancel" })
-    ).toBe(false);
-    expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, provider: "veda" })).toBe(false);
-    expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, projectId: "prj_other" })).toBe(false);
-    expect(
-      isEarnVaultSponsorshipEnabled({ ...env, EARN_MAINNET_SPONSORSHIP_PROJECT_ID: " " }, mainnet)
-    ).toBe(false);
+    runInClusterScope(project, () => {
+      expect(isEarnVaultSponsorshipEnabled(env, mainnet)).toBe(true);
+      expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, movement: "earn.withdraw" })).toBe(
+        true
+      );
+      expect(
+        isEarnVaultSponsorshipEnabled(env, { ...mainnet, movement: "earn.queued_withdraw_cancel" })
+      ).toBe(false);
+      expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, provider: "veda" })).toBe(false);
+      expect(
+        isEarnVaultSponsorshipEnabled({ ...env, EARN_MAINNET_SPONSORSHIP_PROJECT_ID: " " }, mainnet)
+      ).toBe(false);
+    });
+  });
+
+  it.each(["prj_other", null])("refuses mainnet sponsorship for project %o", (projectId) => {
+    runInClusterScope({ ...project, projectId }, () => {
+      expect(isEarnVaultSponsorshipEnabled(env, mainnet)).toBe(false);
+    });
   });
 
   it("uses the devnet flag and endpoint independently of the mainnet window", () => {
     const devnet = {
       ...mainnet,
       cluster: "devnet",
-      projectId: "prj_sandbox",
       provider: "veda",
     } as const;
     expect(isEarnVaultSponsorshipEnabled(env, devnet)).toBe(true);

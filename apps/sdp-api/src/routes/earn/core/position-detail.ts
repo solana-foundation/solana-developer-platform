@@ -171,7 +171,6 @@ export async function readEarnPosition(
     discovered,
     feeSponsored: isEarnVaultSponsorshipEnabled(c.env, {
       cluster,
-      projectId,
       provider: row.provider,
       movement: "earn.withdraw",
     }),

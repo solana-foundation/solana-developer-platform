@@ -1,3 +1,4 @@
+import { runInClusterScope } from "@sdp/rpc/scope";
 import {
   earnStrategyParticipationSchema,
   UNKNOWN_EARN_STRATEGY_PARTICIPATION,
@@ -35,9 +36,9 @@ const productionProject = { environment: "production", projectId: "prj_earn_read
 
 describe("mapToEarnStrategy Hastra withdrawal metadata", () => {
   it("publishes no DEX floor by default or when the Jupiter key is missing", () => {
-    expect(mapToEarnStrategy(hastraRow, productionProject, {}).withdrawalSlippage).toBeNull();
+    expect(mapToEarnStrategy(hastraRow, "production", {}).withdrawalSlippage).toBeNull();
     expect(
-      mapToEarnStrategy(hastraRow, productionProject, {
+      mapToEarnStrategy(hastraRow, "production", {
         EARN_HASTRA_DEX_EXIT_ENABLED: "true",
       }).withdrawalSlippage
     ).toBeNull();
@@ -45,7 +46,7 @@ describe("mapToEarnStrategy Hastra withdrawal metadata", () => {
 
   it("publishes the DEX floor only when the optional rail is fully configured", () => {
     expect(
-      mapToEarnStrategy(hastraRow, productionProject, {
+      mapToEarnStrategy(hastraRow, "production", {
         EARN_HASTRA_DEX_EXIT_ENABLED: "true",
         JUPITER_SWAP_API_KEY: "jup_test_key",
       }).withdrawalSlippage
@@ -62,16 +63,16 @@ describe("mapToEarnStrategy sponsorship metadata", () => {
     };
     const kaminoRow = { ...hastraRow, provider: "kamino" };
 
-    expect(mapToEarnStrategy(kaminoRow, productionProject, env).feeSponsored).toBe(true);
-    expect(mapToEarnStrategy(hastraRow, productionProject, env).feeSponsored).toBe(false);
-    expect(
-      mapToEarnStrategy(kaminoRow, { ...productionProject, projectId: "prj_other" }, env)
-        .feeSponsored
-    ).toBe(false);
-    expect(
-      mapToEarnStrategy(kaminoRow, { ...productionProject, environment: "sandbox" }, env)
-        .feeSponsored
-    ).toBe(false);
+    runInClusterScope(productionProject, () => {
+      expect(mapToEarnStrategy(kaminoRow, "production", env).feeSponsored).toBe(true);
+      expect(mapToEarnStrategy(hastraRow, "production", env).feeSponsored).toBe(false);
+    });
+    runInClusterScope({ ...productionProject, projectId: "prj_other" }, () => {
+      expect(mapToEarnStrategy(kaminoRow, "production", env).feeSponsored).toBe(false);
+    });
+    runInClusterScope({ ...productionProject, environment: "sandbox" }, () => {
+      expect(mapToEarnStrategy(kaminoRow, "sandbox", env).feeSponsored).toBe(false);
+    });
   });
 });
 
@@ -171,7 +172,7 @@ describe("strategy participation metadata", () => {
     (participation) => {
       const strategy = mapToEarnStrategy(
         { ...hastraRow, provider: "wisdomtree", risk_metadata: { participation } },
-        productionProject,
+        "production",
         {}
       );
       expect(strategy).toMatchObject(earnStrategyParticipation("wisdomtree"));

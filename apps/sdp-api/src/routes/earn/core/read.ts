@@ -113,7 +113,6 @@ export async function readEarnDiscovery(
   c: AppContext,
   query: z.output<typeof earnDashboardDiscoveryQuerySchema>
 ): Promise<EarnDiscoveryResponse> {
-  const projectId = requireProjectId(c);
   const { rows, total, environment } = await readEarnStrategyPage(c, query, {
     includeCatalogueOnly: query.includeCatalogueOnly === true,
   });
@@ -156,7 +155,7 @@ export async function readEarnDiscovery(
       const onShelf = isStrategyRowOnShelf(row);
       const inRegion = regionAvailable(row);
       return {
-        ...mapToEarnStrategy(row, { environment, projectId }, c.env),
+        ...mapToEarnStrategy(row, environment, c.env),
         composition: compositions.get(row.id),
         rate: {
           value: row.current_apy,
@@ -482,7 +481,6 @@ async function loadEarnPositions(
       discovered: discoveredIds.has(row.id),
       feeSponsored: isEarnVaultSponsorshipEnabled(c.env, {
         cluster,
-        projectId,
         provider: row.provider,
         movement: "earn.withdraw",
       }),
