@@ -10,8 +10,9 @@ import { InfoHint } from "@sdp/ui/info-hint";
 import { Input } from "@sdp/ui/input";
 import { Label } from "@sdp/ui/label";
 import { Select, SelectItem } from "@sdp/ui/select";
+import { ChevronDownIcon } from "lucide-react";
 import { AnimatePresence } from "motion/react";
-import type { ReactNode } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { useTranslations } from "@/i18n/provider";
 import {
   API_KEY_ACCESS_PRESETS,
@@ -166,6 +167,8 @@ export function ApiKeyAccessSection({
   onChange: (grants: Action[]) => void;
 }) {
   const t = useTranslations();
+  const [gridOpen, setGridOpen] = useState(false);
+  const gridId = useId();
   const role = accessRoleOf(grants, offered);
   const permissionCount = offered.filter((action) => grantsCoverAction(grants, action)).length;
   return (
@@ -198,13 +201,39 @@ export function ApiKeyAccessSection({
           />
         ) : null}
       </ChoiceGroup>
-      <ApiKeyGrantGrid
-        className="mt-4"
-        offered={offered}
-        grants={grants}
-        touched
-        onChange={onChange}
-      />
+      <div className="mt-3 flex justify-end">
+        <button
+          type="button"
+          className="flex items-center gap-1 text-body text-primary transition-colors hover:text-secondary"
+          aria-expanded={gridOpen}
+          aria-controls={gridId}
+          onClick={() => setGridOpen((open) => !open)}
+        >
+          {t("DashboardCustody.apiKeyAccessWhatThisIncludes")}
+          <ChevronDownIcon
+            aria-hidden="true"
+            className={cn(
+              "size-4 transition-transform motion-reduce:transition-none",
+              gridOpen && "rotate-180"
+            )}
+          />
+        </button>
+      </div>
+      <div id={gridId}>
+        <AnimatePresence initial={false}>
+          {gridOpen ? (
+            <HeightReveal key="grant-grid">
+              <ApiKeyGrantGrid
+                className="pt-4"
+                offered={offered}
+                grants={grants}
+                touched
+                onChange={onChange}
+              />
+            </HeightReveal>
+          ) : null}
+        </AnimatePresence>
+      </div>
     </fieldset>
   );
 }
