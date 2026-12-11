@@ -5,6 +5,7 @@ import {
   appendTransactionMessageInstruction,
   blockhash,
   compileTransaction,
+  compressTransactionMessageUsingAddressLookupTables,
   createTransactionMessage,
   generateKeyPairSigner,
   getBase58Decoder,
@@ -16,11 +17,15 @@ import {
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
 import { getAdvanceNonceAccountInstruction } from "@solana-program/system";
+import { Hono } from "hono";
 import { afterEach, aroundEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { asTransactionalClient, getDb } from "@/db/client";
 import { CustodyAsyncTransactionsRepository } from "@/db/repositories/custody-async-transactions.repository";
 import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositories/earn-wallet-transactions.repository";
+import { createOperationsRepository } from "@/db/repositories/operations.repository";
 import { runAsMoneyPrincipal } from "@/lib/money-principal";
+import { approvalDeadlines } from "@/routes/operations/approval-deadlines";
+import * as admittedSigner from "@/services/custody/signing/admitted-signer";
 import {
   advanceAsyncCustodyTransaction,
   asyncTransactionFingerprint,
@@ -30,8 +35,10 @@ import {
   verifiedAsyncTransactionReceipt,
 } from "@/services/custody/signing/async-transaction-receipt";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
-import * as admittedSigner from "@/services/custody/signing/admitted-signer";
-import { reserveAsyncEarnDeposit } from "@/services/earn/async-custody";
+import {
+  holdQueuedWithdrawalPdaLease,
+  reserveAsyncEarnDeposit,
+} from "@/services/earn/async-custody";
 import { createSponsorshipFeePayment } from "@/services/sponsorship.service";
 import { inSandboxScope, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
@@ -40,6 +47,7 @@ import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { fromProvider, safeProxyRequest } from "@/test/helpers/safe-proxy";
 import { seedTestDatabase } from "@/test/mocks/db";
+import type { Env } from "@/types/env";
 
 const ORGANIZATION_ID = "org_fireblocks_async";
 const PROJECT_ID = "prj_fireblocks_async";
@@ -171,6 +179,108 @@ async function setup(walletId: string) {
 }
 
 describe("Fireblocks executes asynchronously", () => {
+  it("negotiates deadlines and cancels an accepted operation without releasing its lease early", async () => {
+    const db = getDb(env);
+    const operations = createOperationsRepository(db);
+    const operationScope = { ...scope, environment: "sandbox" as const };
+    const buildId = "async-lease-build";
+    const { record } = await operations.createOrReplay({
+      ...operationScope,
+      source: { walletId: BYOK_WALLET },
+      intent: { kind: "earn.withdraw", positionId: "position", amount: { kind: "all" } },
+      principal: { kind: "member", userId: "usr_async" },
+      requestKey: "async-cancel",
+      fingerprint: "action",
+      prepared: {
+        nextAction: { type: "submit" },
+        terms: { expiresAt: null, estimate: null, minimum: null, fees: null, options: [] },
+        buildRef: { kind: "earn.queued_transaction", id: buildId },
+      },
+    });
+    const claim = await operations.claimAction(
+      operationScope,
+      record.operation.id,
+      record.operation
+    );
+    await operations.requestExecution(operationScope, claim);
+    await db.execute(
+      `INSERT INTO earn_vault_withdrawal_request_pda_leases
+      (environment, request_address, lease_token, expires_at, last_valid_block_height)
+      VALUES ('sandbox', ?, ?, '2026-01-01T00:00:00.000Z', 1)`,
+      [WALLET.address, buildId]
+    );
+    const input = {
+      ...(await setup(BYOK_WALLET)),
+      externalId: claim.attempt.id,
+      reserve: async (tx: import("@/db/client").DatabaseExecutor) => {
+        await operations.markAsyncDispatchStarted(operationScope, claim, tx);
+        await holdQueuedWithdrawalPdaLease(buildId)(tx);
+      },
+    };
+    const pending = await advanceAsyncCustodyTransaction(input);
+    await operations.transition(operationScope, claim, {
+      status: "awaiting_signature",
+      resourceRef: null,
+      error: null,
+      nextAction: {
+        type: "sign_in_provider",
+        provider: "fireblocks",
+        providerTransactionId: "provider-1",
+        instructions: "Approve",
+        handoffUrl: null,
+      },
+    });
+    const app = new Hono<{ Bindings: Env }>();
+    app.get("/", async (c) => {
+      const stored = await operations.get(operationScope, claim.operation.id);
+      assert.isNotNull(stored);
+      const [operation] = await approvalDeadlines(c, operationScope, [stored.operation]);
+      return c.json({ operation });
+    });
+    const legacy = await (await app.request("/", {}, env)).json();
+    expect(legacy.operation.nextAction).not.toHaveProperty("expiresAt");
+    const modern = await (
+      await app.request("/", { headers: { "sdp-operation-features": "custody-deadline" } }, env)
+    ).json();
+    expect(modern.operation.nextAction.expiresAt).toBe(pending.approval_deadline.toISOString());
+    expect(modern.operation.canCancel).toBe(true);
+    const cancellation = await operations.cancelPreparation(operationScope, claim.operation.id);
+    expect(cancellation).toMatchObject({ status: "awaiting_signature", canCancel: false });
+    expect(cancellation.cancelRequestedAt).not.toBeNull();
+    const stopping = { ...input, allowCreate: false, cancelRequested: true };
+    expect(await advanceAsyncCustodyTransaction(stopping)).toMatchObject({ status: "pending" });
+    expect(
+      await db.queryOne(
+        `SELECT lease_token FROM earn_vault_withdrawal_request_pda_leases WHERE request_address = ? AND expires_at > ?`,
+        [WALLET.address, pending.approval_deadline.toISOString()]
+      )
+    ).not.toBeNull();
+    await expect(
+      operations.transition(operationScope, claim, {
+        status: "failed",
+        resourceRef: null,
+        nextAction: null,
+        error: null,
+      })
+    ).rejects.toThrow("Async custody execution still requires observation");
+    providerFetch.mockImplementation(async (...args) =>
+      safeProxyRequest(new Request(...args)) === null ? rpcFetch(...args) : answer("CANCELLED")
+    );
+    const cancelled = await advanceAsyncCustodyTransaction(stopping);
+    await operations.transition(operationScope, claim, {
+      status: "cancelled",
+      resourceRef: { kind: "custody.async_transaction", id: cancelled.id },
+      nextAction: null,
+      error: null,
+    });
+    expect(
+      await db.queryOne(
+        `SELECT lease_token FROM earn_vault_withdrawal_request_pda_leases WHERE request_address = ?`,
+        [WALLET.address]
+      )
+    ).toBeNull();
+  });
+
   it.each([BYOK_WALLET, MANAGED_WALLET])(
     "bans sync signing for %s before any provider call",
     async (custodyWalletId) => {
@@ -354,8 +464,13 @@ describe("Fireblocks executes asynchronously", () => {
 
   it("records adapter setup failure as unsent before any provider call", async () => {
     const input = await setup(BYOK_WALLET);
-    vi.spyOn(admittedSigner, "asyncTransactionsFor").mockRejectedValue(new Error("Sender setup failed"));
-    expect(await advanceAsyncCustodyTransaction(input)).toMatchObject({status: "failed", error: "not_sent"});
+    vi.spyOn(admittedSigner, "asyncTransactionsFor").mockRejectedValue(
+      new Error("Sender setup failed")
+    );
+    expect(await advanceAsyncCustodyTransaction(input)).toMatchObject({
+      status: "failed",
+      error: "not_sent",
+    });
     expect(providerFetch).not.toHaveBeenCalled();
   });
 
@@ -520,6 +635,100 @@ describe("finalized async custody evidence", () => {
     expect(
       rpc.calls.filter((call) => call.method !== "getGenesisHash").map((call) => call.method)
     ).toEqual(["getTransaction", "getBlock"]);
+  });
+
+  it("verifies closed lookup tables from saved accounts and landed metadata", async () => {
+    const table = await generateKeyPairSigner();
+    const account = await generateKeyPairSigner();
+    const nonce = await generateKeyPairSigner();
+    const lookups = { [table.address]: [account.address] };
+    const executedMessage = pipe(
+      createTransactionMessage({ version: 0 }),
+      (message) => setTransactionMessageFeePayer(WALLET.address, message),
+      (message) =>
+        setTransactionMessageLifetimeUsingBlockhash(
+          { blockhash: blockhash("11111111111111111111111111111111"), lastValidBlockHeight: 1n },
+          message
+        ),
+      (message) =>
+        appendTransactionMessageInstruction(
+          getAdvanceNonceAccountInstruction({
+            nonceAccount: nonce.address,
+            nonceAuthority: WALLET,
+          }),
+          message
+        ),
+      (message) =>
+        appendTransactionMessageInstruction(
+          {
+            programAddress: MEMO_PROGRAM_ADDRESS,
+            accounts: [
+              { address: WALLET.address, role: AccountRole.READONLY_SIGNER },
+              { address: account.address, role: AccountRole.READONLY },
+            ],
+            data: new TextEncoder().encode("lookup-bound operation"),
+          },
+          message
+        ),
+      (message) => compressTransactionMessageUsingAddressLookupTables(message, lookups)
+    );
+    const input = {
+      ...(await setup(BYOK_WALLET)),
+      transaction: compileTransaction({
+        ...executedMessage,
+        instructions: executedMessage.instructions.slice(1),
+      }),
+      resolvedLookupAccounts: lookups,
+    };
+    await advanceAsyncCustodyTransaction(input);
+    const signed = await partiallySignTransaction(
+      [WALLET.keyPair],
+      compileTransaction(executedMessage)
+    );
+    const wire = getBase64EncodedWireTransaction(signed);
+    chainSignature = getSignatureFromTransaction(signed);
+    providerFetch.mockImplementation(async (...args) =>
+      safeProxyRequest(new Request(...args)) === null ? rpcFetch(...args) : answer("COMPLETED")
+    );
+    const row = await advanceAsyncCustodyTransaction(input);
+    const receipt = {
+      slot: 50,
+      version: 0,
+      blockTime: 1,
+      transaction: [wire, "base64"],
+      meta: {
+        err: null,
+        fee: 5000,
+        preBalances: [],
+        postBalances: [],
+        innerInstructions: [],
+        logMessages: [],
+        preTokenBalances: [],
+        postTokenBalances: [],
+        rewards: [],
+        loadedAddresses: { writable: [], readonly: [account.address] },
+        computeUnitsConsumed: 100,
+      },
+    };
+    rpc.answer("getTransaction", { ...receipt, meta: { ...receipt.meta, loadedAddresses: null } });
+    await expect(verifiedAsyncTransactionReceipt(env, row)).rejects.toMatchObject({
+      code: "SERVICE_UNAVAILABLE",
+    });
+    expect((await input.repository.get(input.externalId))?.verification_status).toBe("unverified");
+    rpc.answer("getTransaction", receipt);
+    rpc.answer("getBlock", {
+      blockHeight: 40,
+      blockTime: 1,
+      parentSlot: 49,
+      blockhash: "11111111111111111111111111111111",
+      previousBlockhash: "11111111111111111111111111111111",
+    });
+    await expect(verifiedAsyncTransactionReceipt(env, row)).resolves.toEqual({
+      transaction: wire,
+      blockHeight: "40",
+    });
+    expect(rpc.calls.map((call) => call.method)).not.toContain("getMultipleAccounts");
+    expect(rpc.calls.map((call) => call.method)).not.toContain("sendTransaction");
   });
 
   it("refuses a finalized transaction whose economic instruction changed", async () => {
