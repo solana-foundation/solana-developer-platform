@@ -156,7 +156,13 @@ function PlansTable({
       }
       router.refresh();
     } catch (cause) {
-      refreshIfOutcomeUnknown(cause, () => router.refresh());
+      if (action === "activate") {
+        // A failed activation can still have moved the plan (sent but not yet read back, or
+        // claimed by another activation), so the table rereads it either way.
+        router.refresh();
+      } else {
+        refreshIfOutcomeUnknown(cause, () => router.refresh());
+      }
       toast.error(
         action === "activate"
           ? t("DashboardPayments.subscriptions.activateFailed")
