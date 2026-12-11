@@ -156,11 +156,9 @@ export function ApiKeyAccessSection({
             {accessPresetCopy(preset, t).title}
           </SelectItem>
         ))}
-        {role === "custom" ? (
-          <SelectItem value="custom" disabled>
-            {t("DashboardCustody.apiKeyRoleCustom")}
-          </SelectItem>
-        ) : null}
+        <SelectItem value="custom" disabled>
+          {t("DashboardCustody.apiKeyRoleCustom")}
+        </SelectItem>
       </Select>
       <div className="mt-2 flex min-h-5 items-center justify-between gap-4">
         <p id={noteId} className="min-w-0 text-sm text-secondary">
