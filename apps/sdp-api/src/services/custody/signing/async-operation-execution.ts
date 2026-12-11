@@ -87,6 +87,10 @@ export async function advanceAsyncOperation(input: {
     service.transition(scope, claim, change);
   const repository = new CustodyAsyncTransactionsRepository(getDb(env), scope);
   const existing = await repository.get(claim.attempt.id);
+  if (existing !== null && !claim.attempt.observationOnly)
+    await getDb(env).transaction((tx) =>
+      service.repository.markAsyncDispatchStarted(scope, claim, tx)
+    );
   const approvalDeadline = existing?.approval_deadline ?? input.approvalDeadline();
   const expired = () => Date.now() >= approvalDeadline.getTime();
   const admission = await operationAdmission(
