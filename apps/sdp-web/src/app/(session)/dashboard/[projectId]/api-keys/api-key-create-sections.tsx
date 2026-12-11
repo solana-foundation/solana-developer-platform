@@ -435,7 +435,9 @@ export function ApiKeyExpirySection({
           </>
         ) : expiry !== null && expiry.kind === "at" ? (
           <p className="text-sm text-secondary">
-            {expiryDateLabel(locale, timeZone, expiry.expiresAt)}
+            {t("DashboardCustody.apiKeyExpiresOn", {
+              date: expiryDateLabel(locale, timeZone, expiry.expiresAt),
+            })}
           </p>
         ) : null}
       </div>
