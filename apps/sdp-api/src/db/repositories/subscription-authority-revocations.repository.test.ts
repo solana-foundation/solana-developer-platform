@@ -68,13 +68,26 @@ describe("SubscriptionAuthorityRevocationsRepository (postgres)", () => {
     });
   }
 
-  function list(idleBefore = NOW, retryFailedBefore = RETRY_FAILED_BEFORE) {
-    return repo.listRevocableAuthorities({
-      environment: "sandbox",
-      idleBefore,
-      retryFailedBefore,
-      limit: 25,
+  function inTimestampSession<T>(
+    run: (transactionRepo: SubscriptionAuthorityRevocationsRepository) => Promise<T>
+  ): Promise<T> {
+    return getDb(env).transaction(async (tx) => {
+      await tx.queryOne("SELECT set_config('TimeZone', ?, true)", [
+        Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ]);
+      return run(createPostgresSubscriptionAuthorityRevocationsRepository(tx));
     });
+  }
+
+  function list(idleBefore = NOW, retryFailedBefore = RETRY_FAILED_BEFORE) {
+    return inTimestampSession((transactionRepo) =>
+      transactionRepo.listRevocableAuthorities({
+        environment: "sandbox",
+        idleBefore,
+        retryFailedBefore,
+        limit: 25,
+      })
+    );
   }
 
   async function offered(idleBefore = NOW, retryFailedBefore = RETRY_FAILED_BEFORE) {
@@ -83,9 +96,12 @@ describe("SubscriptionAuthorityRevocationsRepository (postgres)", () => {
     );
   }
 
-  function claim(id: string, authority = AUTHORITY) {
-    return getDb(env).transaction(async (tx) => {
-      const transactionRepo = createPostgresSubscriptionAuthorityRevocationsRepository(tx);
+  function claim(
+    id: string,
+    authority = AUTHORITY,
+    { idleBefore = NOW, retryFailedBefore = RETRY_FAILED_BEFORE } = {}
+  ) {
+    return inTimestampSession(async (transactionRepo) => {
       await transactionRepo.lockWalletAuthorities(WALLET);
       return transactionRepo.claimRevocation({
         id,
@@ -97,8 +113,8 @@ describe("SubscriptionAuthorityRevocationsRepository (postgres)", () => {
         walletAddress: WALLET,
         tokenMint: WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
         subscriptionAuthorityAddress: authority,
-        idleBefore: NOW,
-        retryFailedBefore: RETRY_FAILED_BEFORE,
+        idleBefore,
+        retryFailedBefore,
         now: NOW,
       });
     });
@@ -203,6 +219,41 @@ describe("SubscriptionAuthorityRevocationsRepository (postgres)", () => {
     });
     expect(await list()).toEqual([]);
     expect(await claim("psar_recent")).toBeNull();
+  });
+
+  it("uses UTC for the standalone idle cutoff in both the scan and the claim", async () => {
+    await seedAuthoritySubscription(tenant, {
+      authority: AUTHORITY,
+      tokenMint: WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
+      status: "canceled",
+      changedAt: "2026-10-20 11:00:00",
+      recurring: null,
+    });
+
+    const idleBefore = "2026-10-21T11:59:59.999Z";
+    expect(await offered(idleBefore)).toEqual([]);
+    expect(await claim("psar_too_soon", AUTHORITY, { idleBefore })).toBeNull();
+    expect(await offered()).toEqual([AUTHORITY]);
+    expect(await claim("psar_at_cutoff")).toMatchObject({ status: "processing" });
+  });
+
+  it("holds an unreadable standalone cancellation without blocking another authority", async () => {
+    const { subscriptionId } = await seedAuthoritySubscription(tenant, {
+      authority: AUTHORITY,
+      tokenMint: WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
+      status: "canceled",
+      changedAt: LONG_AGO,
+      recurring: null,
+    });
+    await canceledSchedule(LONG_AGO, OTHER_AUTHORITY);
+    await getDb(env).execute("UPDATE payment_subscriptions SET canceled_at = ? WHERE id = ?", [
+      "unreadable",
+      subscriptionId,
+    ]);
+
+    expect(await offered()).toEqual([OTHER_AUTHORITY]);
+    expect(await claim("psar_unreadable")).toBeNull();
+    expect(await claim("psar_readable", OTHER_AUTHORITY)).toMatchObject({ status: "processing" });
   });
 
   it("keeps an authority while any other subscription or recurring payment on it is live", async () => {
@@ -367,24 +418,52 @@ describe("SubscriptionAuthorityRevocationsRepository (postgres)", () => {
     // Resumed and canceled again after the revoke: the next cancel's period starts over.
     await getDb(env).execute(
       "UPDATE payment_subscriptions SET canceled_at = ?, updated_at = ? WHERE id = ?",
-      ["2026-10-21T12:00:01.000Z", "2026-10-21T12:00:01.000Z", subscriptionId]
+      ["2026-10-21 12:00:00.001", "2026-10-21 12:00:00.001", subscriptionId]
     );
-    expect(await offered("2026-10-23T12:00:00.000Z")).toEqual([AUTHORITY]);
+    const idleBefore = "2026-10-23T12:00:00.000Z";
+    expect(await offered(idleBefore)).toEqual([AUTHORITY]);
+
+    // A readable newer timestamp alongside an unreadable change cannot prove freshness.
+    const unknown = await canceledSchedule();
+    await getDb(env).execute("UPDATE payment_subscriptions SET updated_at = ? WHERE id = ?", [
+      "unreadable",
+      unknown.subscriptionId,
+    ]);
+    expect(await offered(idleBefore)).toEqual([]);
+    expect(await claim("psar_uncertain", AUTHORITY, { idleBefore })).toBeNull();
   });
 
-  it("waits out the retry window after a failed revoke", async () => {
+  it("requires a readable failed revoke to reach the inclusive retry cutoff", async () => {
     await canceledSchedule();
     const claimed = required(await claim("psar_failed"));
+    const storedFailureTime = "2026-10-21 06:00:00.001";
     await repo.finish({
       id: claimed.id,
       leaseId: claimed.lease_id,
       status: "failed",
       error: "refused",
-      updatedAt: NOW,
+      updatedAt: storedFailureTime,
     });
 
     expect(await list()).toEqual([]);
-    expect(await offered(NOW, "2026-10-21T12:00:01.000Z")).toEqual([AUTHORITY]);
+    expect(await claim("psar_cooldown")).toBeNull();
+    const retryFailedBefore = "2026-10-21T06:00:00.001Z";
+    expect(await offered(NOW, retryFailedBefore)).toEqual([AUTHORITY]);
+
+    await getDb(env).execute(
+      "UPDATE payment_subscription_authority_revocations SET updated_at = ? WHERE id = ?",
+      ["unreadable", claimed.id]
+    );
+    expect(await offered(NOW, retryFailedBefore)).toEqual([]);
+    expect(await claim("psar_unknown_failure", AUTHORITY, { retryFailedBefore })).toBeNull();
+
+    await getDb(env).execute(
+      "UPDATE payment_subscription_authority_revocations SET updated_at = ? WHERE id = ?",
+      [storedFailureTime, claimed.id]
+    );
+    expect(await claim("psar_retry", AUTHORITY, { retryFailedBefore })).toMatchObject({
+      status: "processing",
+    });
   });
 
   it("refuses an activation, update or resume claim on the wallet while a revoke holds it", async () => {
@@ -445,7 +524,7 @@ describe("SubscriptionAuthorityRevocationsRepository (postgres)", () => {
   it("dates a confirmed revoke by when it confirmed, not when it was claimed", async () => {
     await canceledSchedule();
     const claimed = required(await claim("psar_confirmed_late"));
-    const confirmedAt = "2026-10-21T13:00:00.000Z";
+    const confirmedAt = "2026-10-21 13:00:00";
     required(
       await repo.finish({
         id: claimed.id,
@@ -456,15 +535,19 @@ describe("SubscriptionAuthorityRevocationsRepository (postgres)", () => {
       })
     );
     const confirmedSince = (since: string) =>
-      repo.hasConfirmedRevocationSince({
-        environment: "sandbox",
-        subscriptionAuthorityAddress: AUTHORITY,
-        since,
-      });
+      inTimestampSession((transactionRepo) =>
+        transactionRepo.hasConfirmedRevocationSince({
+          environment: "sandbox",
+          subscriptionAuthorityAddress: AUTHORITY,
+          since,
+        })
+      );
 
     // A cancel that landed after the claim but before the confirm sees the revoke.
     expect(await confirmedSince("2026-10-21T12:30:00.000Z")).toBe(true);
-    expect(await confirmedSince("2026-10-21T13:30:00.000Z")).toBe(false);
+    expect(await confirmedSince("2026-10-21T14:00:00+01:00")).toBe(true);
+    expect(await confirmedSince("2026-10-21T13:00:00.001Z")).toBe(false);
+    expect(await confirmedSince("unreadable")).toBe(false);
   });
 
   it("lets only the lease holder save, clear or finish a revoke", async () => {
@@ -487,7 +570,7 @@ describe("SubscriptionAuthorityRevocationsRepository (postgres)", () => {
     // A takeover issues a new lease; the run that held the old one can change nothing.
     await getDb(env).execute(
       "UPDATE payment_subscription_authority_revocations SET updated_at = ? WHERE id = ?",
-      ["2026-10-21T11:00:00.000Z", claimed.id]
+      ["2026-10-21T12:45:00+01:00", claimed.id]
     );
     const staleInput = {
       environment: "sandbox" as const,
@@ -495,6 +578,9 @@ describe("SubscriptionAuthorityRevocationsRepository (postgres)", () => {
       now: NOW,
       limit: 25,
     };
+    expect(
+      await repo.claimStaleRevocations({ ...staleInput, staleBefore: "2026-10-21T11:44:59.999Z" })
+    ).toEqual([]);
     const takeovers = await repo.claimStaleRevocations(staleInput);
     expect(takeovers.map((row) => row.id)).toEqual([claimed.id]);
     const takenOver = required(takeovers[0]);
