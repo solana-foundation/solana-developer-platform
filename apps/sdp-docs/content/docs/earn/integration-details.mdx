@@ -72,13 +72,19 @@ Pending deposits reserve exposure before provider acceptance.
 
 The approval window starts when SDP accepts the submit. It lasts 24 hours, or
 five minutes for a deposit with a funding swap. An earlier `terms.expiresAt`
-takes precedence. Read the UTC deadline in `nextAction.expiresAt` while
+takes precedence. Send `sdp-operation-features: custody-deadline` on operation reads to receive the UTC deadline in `nextAction.expiresAt` while
 `nextAction.type` is `sign_in_provider`.
 
 After the deadline, stop approving the request. An open operation can report
 `CUSTODY_APPROVAL_EXPIRED` and `wait`. SDP asks the provider to cancel when
 possible and keeps tracking the same request, including an uncertain create.
 Cancellation is best effort. A transaction that lands can still settle.
+
+While `canCancel` is true, call `/v1/operations/{operationId}/cancel` with an
+Idempotency-Key and `earn.manage`. The activity row opens a review with **Cancel**.
+A pending cancellation continues to show its status until the provider ends it.
+A `CUSTODY_EXECUTION_REFUSED` result requires investigation. SDP retains its exposure
+reservation because the landed transaction differed from the approved execution.
 
 Sync-only endpoints, including the signer diagnostic, refuse async-only wallets
 with `400 BAD_REQUEST` and `details.reason: async_custody_required`.
@@ -122,9 +128,11 @@ SDP custody wallet, both work on any preparation until it's submitted:
   `earn.manage` grant. Check `canCancel` instead of inferring it from `status`
   or time.
 
-After SDP accepts a `/submit`, both return `409 CONFLICT` with `details.reason`
-`operation_already_submitted`, even if the operation later fails. Track the
-operation to the end instead.
+After SDP accepts a `/submit`, refresh returns `409 CONFLICT` with
+`details.reason` `operation_already_submitted`. An open async custody execution
+can still accept a best-effort cancellation while `canCancel` is true.
+For other accepted submissions, cancellation returns `409`. Track the original
+operation to the end.
 
 Once an operation shows `sign_transaction`, refresh and cancel return `409`
 with `details.reason` `wallet_transaction_outcome_unknown`, because you could

@@ -148,7 +148,9 @@ function BalanceFigure({
       </p>
       {lowFeeBalance ? (
         <p role="status" className="mt-1 text-body text-warning">
-          {t("DashboardCustody.lowFeeBalance", { balance: native.uiAmount })}
+          {t("DashboardCustody.lowFeeBalance", {
+            balance: formatDisplayAmount(native.uiAmount, undefined, locale),
+          })}
         </p>
       ) : null}
     </>

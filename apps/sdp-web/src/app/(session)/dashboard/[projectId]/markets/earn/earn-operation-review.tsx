@@ -19,7 +19,7 @@ import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-co
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
-import { formatDateTime } from "@/lib/date-format";
+import { formatDateTimeWithZone } from "@/lib/date-format";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { isEarnOperationTerminal, useEarnOperation } from "@/lib/earn-operations";
 import { useClientNow } from "@/lib/use-client-now";
@@ -745,7 +745,7 @@ function CustodyApprovalPrompt({
   // Null until the browser reads the clock, so the server render and the first client render agree.
   if (expiresAt !== undefined && now !== null && now >= Date.parse(expiresAt))
     return <Callout variant="warning">{t("DashboardCustody.approvalWindowClosed")}</Callout>;
-  const deadline = formatDateTime(locale, zone, expiresAt);
+  const deadline = formatDateTimeWithZone(locale, zone, expiresAt);
   return (
     <Callout variant="info">
       <p>{action.instructions}</p>

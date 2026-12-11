@@ -41,6 +41,7 @@ import {
   createOperationsService,
 } from "@/services/operations.service";
 import type { Env } from "@/types/env";
+import { approvalDeadlines } from "./approval-deadlines";
 import {
   emptyOperationBodySchema as emptyBody,
   operationIdParamsSchema as paramsSchema,
@@ -169,7 +170,11 @@ operations.get(
     });
     return success(c, {
       ...page,
-      operations: await projectEarnOperations(c.env, actor, page.operations),
+      operations: await approvalDeadlines(
+        c,
+        actor,
+        await projectEarnOperations(c.env, actor, page.operations)
+      ),
     });
   }
 );
@@ -182,9 +187,9 @@ operations.get(
   authorize((c) => authorizeOperation(c, false)),
   async (c) => {
     const { record } = getAuthorized<AuthorizedOperation>(c);
-    return success(c, {
-      operation: await projectEarnOperation(c.env, record.scope, record.operation),
-    });
+    const projected = await projectEarnOperation(c.env, record.scope, record.operation);
+    const [operation] = await approvalDeadlines(c, record.scope, [projected]);
+    return success(c, { operation });
   }
 );
 
