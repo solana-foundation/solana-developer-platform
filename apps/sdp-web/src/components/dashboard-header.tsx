@@ -1256,6 +1256,24 @@ function getPaymentsPageConfig(
       },
     };
   }
+  if (pathname === "/dashboard/payments/subscriptions") {
+    // Plans and subscriptions share one page: a plan is created inline, over its list.
+    return {
+      title: t("Shared.dashboardShell.subscriptions"),
+      titlePosition: "left",
+      contentWidthClass: PAGE_WIDTH,
+    };
+  }
+  if (pathname.startsWith("/dashboard/payments/subscriptions/")) {
+    return {
+      title: t("Shared.dashboardShell.subscription"),
+      contentWidthClass: PAGE_WIDTH,
+      backAction: {
+        href: "/dashboard/payments/subscriptions",
+        label: t("Shared.dashboardShell.subscriptions"),
+      },
+    };
+  }
   if (pathname === "/dashboard/payments/pay") {
     return refreshFlowPageConfig({
       title: t("Shared.dashboardShell.pay"),
@@ -1370,7 +1388,8 @@ export function getDashboardPageConfig(
     return privateChannelsConfig;
   }
   if (pathname.startsWith("/dashboard/payments/")) {
-    const action = getPaymentsActions(t, true).find((item) => pathname.startsWith(item.href));
+    // Every action is listed: this only names the page the pathname is already on.
+    const action = getPaymentsActions(t, true, true).find((item) => pathname.startsWith(item.href));
     const title = action
       ? action.label
       : pathname.endsWith("/receive")

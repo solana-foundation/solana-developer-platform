@@ -1266,7 +1266,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/subscription-plans/{{planId}}/activate",
-            "description": "Creates the draft plan on chain, signed by its owner wallet with SDP sponsoring the fee, and makes it `active` once SDP reads the plan back with the same terms, destination and collector. The plan needs a destination first. An `active` plan answers as it is, so a retry is safe; while an earlier activation is still landing the answer is 409, and you retry once it settles.",
+            "description": "Creates the draft plan on chain, signed by its owner wallet with SDP sponsoring the fee, and makes it `active` once SDP reads the plan back with the same terms, destination and collector. The plan needs a destination and a collecting wallet (`pullerWalletId`) other than its owner first: the owner wallet's signatures stay approved by people, while the collecting wallet signs each period, so its custody needs a rule that signs Subscriptions program collections without approval. An `active` plan answers as it is, so a retry is safe; while an earlier activation is still landing the answer is 409, and you retry once it settles.",
             "body": {
               "mode": "raw",
               "raw": "{}",

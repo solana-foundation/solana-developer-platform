@@ -24901,7 +24901,7 @@ Creates a `draft` subscription plan. It changes nothing on chain until you activ
 
 - **`pullerWalletId`** · `string` · min length 1 · example `wal_collector`
 
-  Custody wallet that collects each period. Defaults to the owner wallet.
+  Custody wallet that collects each period. Activation requires one, and it must be a different wallet from the owner: give it a custody rule that signs Subscriptions program collections without a person approving.
 
 - **`metadataUri`** · `string` · format `uri` · max length 128 · example `https://example.com/subscriptions/monthly-usdc.json`
 
@@ -25480,7 +25480,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/activate-payment
 
 `POST /v1/payments/subscription-plans/{planId}/activate`
 
-The plan needs a destination first. An `active` plan answers as it is, so a retry is safe; while an earlier activation is still landing the answer is 409, and you retry once it settles.
+The plan needs a destination and a collecting wallet (`pullerWalletId`) other than its owner first: the owner wallet's signatures stay approved by people, while the collecting wallet signs each period, so its custody needs a rule that signs Subscriptions program collections without approval. An `active` plan answers as it is, so a retry is safe; while an earlier activation is still landing the answer is 409, and you retry once it settles.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
@@ -26072,7 +26072,7 @@ A `draft` plan may change its destination, puller and metadata. Any plan that is
 
 - **`pullerWalletId`** · `string | null` · min length 1 · example `wal_collector`
 
-  Collection wallet ID, or null for the owner wallet.
+  Collecting wallet ID, or null to clear it. Activation requires one that is not the owner wallet.
 
 - **`metadataUri`** · `string | null` · format `uri` · max length 128
 
@@ -26469,6 +26469,10 @@ Creates a pending SDP subscription record tied to a counterparty. Lifecycle, sch
 
         ISO 8601 timestamp.
 
+      - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
+
+        Why SDP paused the subscription: `failed_attempts` after five failed collections in a row, counted across periods until one succeeds or you unpause, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
+
       - **`createdBy`** · `string | null` · required
 
       - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
@@ -26609,6 +26613,7 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions",
       "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
       "cancelAt": "2025-01-01T00:00:00.000Z",
       "canceledAt": "2025-01-01T00:00:00.000Z",
+      "pausedReason": "custody_policy_refused",
       "createdBy": "example",
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -26737,6 +26742,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
         ISO 8601 timestamp.
 
+      - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
+
+        Why SDP paused the subscription: `failed_attempts` after five failed collections in a row, counted across periods until one succeeds or you unpause, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
+
       - **`createdBy`** · `string | null` · required
 
       - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
@@ -26848,6 +26857,7 @@ r = requests.get("https://sdp-api.solana.com/v1/payments/subscriptions",
         "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
         "cancelAt": "2025-01-01T00:00:00.000Z",
         "canceledAt": "2025-01-01T00:00:00.000Z",
+        "pausedReason": "custody_policy_refused",
         "createdBy": "example",
         "createdAt": "2025-01-01T00:00:00.000Z",
         "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -26983,6 +26993,10 @@ Takes no fields: SDP derives every account.
       - **`canceledAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
         ISO 8601 timestamp.
+
+      - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
+
+        Why SDP paused the subscription: `failed_attempts` after five failed collections in a row, counted across periods until one succeeds or you unpause, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
       - **`createdBy`** · `string | null` · required
 
@@ -27158,6 +27172,7 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
       "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
       "cancelAt": "2025-01-01T00:00:00.000Z",
       "canceledAt": "2025-01-01T00:00:00.000Z",
+      "pausedReason": "custody_policy_refused",
       "createdBy": "example",
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -27309,6 +27324,10 @@ A prepared transaction the subscriber signed.
       - **`canceledAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
         ISO 8601 timestamp.
+
+      - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
+
+        Why SDP paused the subscription: `failed_attempts` after five failed collections in a row, counted across periods until one succeeds or you unpause, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
       - **`createdBy`** · `string | null` · required
 
@@ -27490,6 +27509,7 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
       "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
       "cancelAt": "2025-01-01T00:00:00.000Z",
       "canceledAt": "2025-01-01T00:00:00.000Z",
+      "pausedReason": "custody_policy_refused",
       "createdBy": "example",
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -27637,6 +27657,10 @@ Takes no fields: SDP derives every account.
       - **`canceledAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
         ISO 8601 timestamp.
+
+      - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
+
+        Why SDP paused the subscription: `failed_attempts` after five failed collections in a row, counted across periods until one succeeds or you unpause, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
       - **`createdBy`** · `string | null` · required
 
@@ -27812,6 +27836,7 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
       "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
       "cancelAt": "2025-01-01T00:00:00.000Z",
       "canceledAt": "2025-01-01T00:00:00.000Z",
+      "pausedReason": "custody_policy_refused",
       "createdBy": "example",
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -27959,6 +27984,10 @@ Takes no fields: SDP derives every account.
       - **`canceledAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
         ISO 8601 timestamp.
+
+      - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
+
+        Why SDP paused the subscription: `failed_attempts` after five failed collections in a row, counted across periods until one succeeds or you unpause, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
       - **`createdBy`** · `string | null` · required
 
@@ -28134,6 +28163,7 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
       "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
       "cancelAt": "2025-01-01T00:00:00.000Z",
       "canceledAt": "2025-01-01T00:00:00.000Z",
+      "pausedReason": "custody_policy_refused",
       "createdBy": "example",
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -28282,6 +28312,10 @@ Takes no fields.
 
         ISO 8601 timestamp.
 
+      - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
+
+        Why SDP paused the subscription: `failed_attempts` after five failed collections in a row, counted across periods until one succeeds or you unpause, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
+
       - **`createdBy`** · `string | null` · required
 
       - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
@@ -28406,6 +28440,7 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
       "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
       "cancelAt": "2025-01-01T00:00:00.000Z",
       "canceledAt": "2025-01-01T00:00:00.000Z",
+      "pausedReason": "custody_policy_refused",
       "createdBy": "example",
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -28537,6 +28572,10 @@ Takes no fields: the plan fixes the amount, the collector wallet and the destina
       - **`canceledAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
         ISO 8601 timestamp.
+
+      - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
+
+        Why SDP paused the subscription: `failed_attempts` after five failed collections in a row, counted across periods until one succeeds or you unpause, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
 
       - **`createdBy`** · `string | null` · required
 
@@ -28794,6 +28833,7 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
       "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
       "cancelAt": "2025-01-01T00:00:00.000Z",
       "canceledAt": "2025-01-01T00:00:00.000Z",
+      "pausedReason": "custody_policy_refused",
       "createdBy": "example",
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -28949,6 +28989,10 @@ Takes no fields.
 
         ISO 8601 timestamp.
 
+      - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
+
+        Why SDP paused the subscription: `failed_attempts` after five failed collections in a row, counted across periods until one succeeds or you unpause, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
+
       - **`createdBy`** · `string | null` · required
 
       - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
@@ -29077,6 +29121,7 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
       "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
       "cancelAt": "2025-01-01T00:00:00.000Z",
       "canceledAt": "2025-01-01T00:00:00.000Z",
+      "pausedReason": "custody_policy_refused",
       "createdBy": "example",
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -29197,6 +29242,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
         ISO 8601 timestamp.
 
+      - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable`, `custody_approval_required`
+
+        Why SDP paused the subscription: `failed_attempts` after five failed collections in a row, counted across periods until one succeeds or you unpause, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.
+
       - **`createdBy`** · `string | null` · required
 
       - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
@@ -29301,6 +29350,7 @@ r = requests.get("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exam
       "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
       "cancelAt": "2025-01-01T00:00:00.000Z",
       "canceledAt": "2025-01-01T00:00:00.000Z",
+      "pausedReason": "custody_policy_refused",
       "createdBy": "example",
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -42976,6 +43026,240 @@ Stop polling an order's wallet once the order is paid or expired, so the quota g
 - [Accept overview](/docs/payments/accept-overview): payment requests and shared addresses.
 - [Payouts and disbursements](/docs/payments/send-payouts): the same list endpoint, used for outbound runs.
 - [Payments API reference](/docs/reference/api/payments): every payments endpoint.
+
+---
+
+## Payments: Subscriptions
+
+### Subscriptions
+Source: https://platform.solana.com/docs/payments/subscriptions
+
+> Charge your customers on a schedule from their own wallets, with SDP collecting each period and paying every network fee.
+
+A subscription charges your customer a fixed amount every period, straight from their own Solana
+wallet. Your customer signs once to subscribe. SDP then collects each period from your plan's
+collector wallet, so the customer never signs again. SDP pays every network fee and every rent
+deposit, so the customer needs no SOL.
+
+The Solana Subscriptions program enforces the terms on chain. Each period it lets SDP pull at most
+the plan's amount, and only into the plan's destination. The customer can cancel from their own
+wallet at any time.
+
+## Prerequisites
+
+- A sandbox project. Subscriptions are in beta: the sandbox API (`sdp-api-devnet.solana.com`)
+  serves them to every organization, and the examples below call it. On the production API
+  (`sdp-api.solana.com`) they are a private preview, open only to organizations SDP has enabled.
+- Two custody wallets: one that owns the plan, and a different one that collects each period
+  (`pullerWalletId`). The collecting wallet needs no balance. See
+  [Set up the collecting wallet](#set-up-the-collecting-wallet).
+- A destination for the payments: one of your project's wallets, or a counterparty's Solana
+  `crypto_wallet` account.
+- An API key holding `subscriptions.execute`, whose
+  [wallet access](/docs/developing-with-sdp/manage-api-keys#wallet-access) includes the owner and
+  collector wallets. Every subscriptions change needs `subscriptions.execute`; `subscriptions.read`
+  lists and reads them.
+- A wallet in your app that can sign a Solana transaction for your customer.
+
+## Set up the collecting wallet
+
+SDP collects every period without a person approving each collection. The approval happens once:
+when you activate the plan, and in a custody rule that lets the collecting wallet sign only
+Subscriptions program collections. The program caps what that wallet can do: one period's amount
+per period, only into the plan's destination, and nothing after the customer cancels.
+
+The owner wallet keeps your usual approvals. It activates the plan, can change its collecting
+wallet, and cancels subscriptions, so don't give it the same rule.
+
+- **Fireblocks:** add a policy rule for program calls from the collecting vault, initiated by SDP's
+  API user, allowing the Subscriptions program and the Associated Token and Compute Budget programs.
+- **Privy:** attach a wallet policy to the collecting wallet that allows Subscriptions program
+  collection instructions, plus the Associated Token and Compute Budget programs, and denies
+  everything else.
+
+If the collecting wallet's custody waits for a person instead, its collections time out. After five,
+SDP pauses the subscription with `pausedReason` `custody_approval_required`.
+
+## How it works
+
+<HowItWorks>
+
+<Step number={1} title="Create and activate a plan">
+
+Create the plan as a draft, then activate it. Activation creates the plan on chain, signed by its
+owner wallet. The plan is `activating` while the owner wallet signs, and `activation_sent` once
+the transaction is sent. It becomes `active` once SDP reads the plan back with the same terms.
+A plan in either status cannot be archived.
+
+The plan returns to `draft` if the transaction is never sent, never lands, or cannot be settled
+within 15 minutes, for example when an on-chain plan at its address has other terms. Activate it
+again or archive it. An active plan's amount, period and destination are fixed: to change them,
+archive the plan and create another.
+
+<StepPanel>
+
+```bash
+curl -X POST "https://sdp-api-devnet.solana.com/v1/payments/subscription-plans" \
+  -H "Authorization: Bearer $SDP_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "ownerWalletId": "wal_merchant",
+    "pullerWalletId": "wal_collector",
+    "token": "USDC",
+    "amount": "25.00",
+    "periodHours": 720,
+    "destination": { "type": "wallet", "walletId": "wal_merchant" }
+  }'
+
+curl -X POST "https://sdp-api-devnet.solana.com/v1/payments/subscription-plans/psp_example/activate" \
+  -H "Authorization: Bearer $SDP_API_KEY" \
+  -H "Idempotency-Key: $(uuidgen)"
+```
+
+</StepPanel>
+
+</Step>
+
+<Step number={2} title="Subscribe a customer">
+
+Create the subscription for the counterparty and the wallet that pays, then build the
+authorization. Your customer signs the returned `transaction` exactly as it is, and you submit it.
+SDP checks the bytes, adds its fee-payer signature and broadcasts them. Once the authorization
+lands, the subscription is `active` and its first collection is due at once.
+
+<StepPanel>
+
+```bash
+curl -X POST "https://sdp-api-devnet.solana.com/v1/payments/subscriptions" \
+  -H "Authorization: Bearer $SDP_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "planId": "psp_example",
+    "counterpartyId": "cp_example",
+    "subscriberAddress": "CustomerWa11et1111111111111111111111111111"
+  }'
+
+curl -X POST "https://sdp-api-devnet.solana.com/v1/payments/subscriptions/psub_example/authorize/build-unsigned-transaction" \
+  -H "Authorization: Bearer $SDP_API_KEY"
+```
+
+```ts
+import {
+  getBase64EncodedWireTransaction,
+  getTransactionDecoder,
+  partiallySignTransaction,
+} from "@solana/kit";
+
+// `preparedTransaction` comes from the build response; `customer` is your customer's key pair or
+// wallet signer.
+const unsigned = getTransactionDecoder().decode(
+  Buffer.from(preparedTransaction.transaction, "base64")
+);
+const signed = await partiallySignTransaction([customer.keyPair], unsigned);
+
+// Keep this key and resend it unchanged if you retry the same submission.
+const submitKey = crypto.randomUUID();
+await fetch(
+  `https://sdp-api-devnet.solana.com/v1/payments/subscriptions/${subscriptionId}/prepared-transactions/${preparedTransaction.id}/submit`,
+  {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      "Idempotency-Key": submitKey,
+    },
+    body: JSON.stringify({ signedTransaction: getBase64EncodedWireTransaction(signed) }),
+  }
+);
+```
+
+</StepPanel>
+
+A build stays valid for about a minute. If your customer takes longer to sign, build again: the
+build route answers the same transaction while it is still valid and a new one after.
+
+</Step>
+
+<Step number={3} title="Collect each period">
+
+SDP collects every due subscription on its own, from the plan's collector wallet into the plan's
+destination. You can also collect a due period now, with an `Idempotency-Key`: a retry with the same
+key answers the same attempt and never charges twice.
+
+<StepPanel>
+
+```bash
+curl -X POST "https://sdp-api-devnet.solana.com/v1/payments/subscriptions/psub_example/collect" \
+  -H "Authorization: Bearer $SDP_API_KEY" \
+  -H "Idempotency-Key: $(uuidgen)"
+```
+
+</StepPanel>
+
+Periods run back to back from the moment the customer subscribed. A period that goes uncollected
+is skipped, not charged later: the program never pulls more than one period's amount, in the period
+it is in.
+
+SDP pauses a subscription and records why in `pausedReason`:
+
+- `failed_attempts`: five collections in a row failed, across periods.
+- `custody_approval_required`: the same limit, reached while the collector wallet's custody waited
+  for a person to approve.
+- `custody_policy_refused`: your custody policy refused the collection.
+- `destination_unavailable`: the plan's destination was archived. This one stays paused; archive
+  the plan and create a new one.
+
+Fix the cause, for example a customer with too little balance, then resume collections with
+`POST /v1/payments/subscriptions/{subscriptionId}/unpause`.
+
+Routes that sign or send answer `429` with a `Retry-After` header when a quota runs out. Plan
+activation, subscriber builds and submits, and collections each have a per-minute quota per caller
+and per organization. SDP also pays the fee for at most 10 submits per subscription per hour, across authorizations,
+cancels and resumes.
+
+</Step>
+
+<Step number={4} title="Cancel, resume and stop">
+
+- **Your customer cancels.** Build the cancel with `POST
+  /v1/payments/subscriptions/{subscriptionId}/cancel/build-unsigned-transaction`, have your customer sign it and
+  submit it like the authorization. The subscription is `canceling` until the end of the current period: SDP may still
+  collect that period, and your customer may change their mind.
+- **Your customer resumes.** Before the period ends, build the resume with `POST
+  /v1/payments/subscriptions/{subscriptionId}/resume/build-unsigned-transaction` and submit it the same way. After
+  the period ends, the program refuses a resume, and the customer cannot subscribe to the same plan
+  again.
+- **You stop it.** `POST /v1/payments/subscriptions/{subscriptionId}/cancel` stops SDP's
+  collections at once and needs no signature. The delegation stays live on chain, though, and the
+  program still lets the plan's owner wallet or its collector wallet pull from it. SDP builds no transaction for a stopped
+  subscription, so to end that authority your customer cancels the delegation from their own wallet.
+
+Your customer can also cancel from their own wallet without your app. SDP reads every subscription's
+state from chain every few minutes, so the subscription shows `canceling` and then `canceled` on its
+own.
+
+</Step>
+
+</HowItWorks>
+
+## Statuses
+
+| Status | Meaning |
+| --- | --- |
+| `pending_authorization` | Created; waiting for the customer's signed authorization. |
+| `authorizing` | The signed authorization was submitted; SDP confirms it on chain, or returns the subscription to `pending_authorization` if it fails, expires, or is not confirmed with the plan's terms within 15 minutes. An authorization that lands later still activates it. |
+| `active` | Collecting every period. |
+| `paused` | SDP stopped collecting. `pausedReason` is `failed_attempts`, `custody_approval_required`, `custody_policy_refused` or `destination_unavailable`. |
+| `canceling` | The customer canceled; it ends at the end of the current period. |
+| `canceled` | Ended by the customer's cancel or by you. Nothing collects from it again. |
+| `expired` | Legacy. SDP no longer sets it; older subscriptions may still show it. |
+
+Each collection attempt is `processing` while SDP signs it, `sent` once the signed transfer is
+saved for broadcast, then `confirmed` or `failed`. A `skipped` attempt is a period passed over before
+anything was sent.
+
+Track changes by polling `GET /v1/payments/subscriptions` with the `status` filter and each
+subscription's `GET /v1/payments/subscriptions/{subscriptionId}/collection-attempts`.
 
 ---
 

@@ -1115,6 +1115,13 @@ export const PAYMENT_SUBSCRIPTION_TERMINAL_STATUSES = [
   "expired",
 ] as const satisfies readonly PaymentSubscriptionStatus[];
 
+/** Whether a subscription in `status` is over. */
+export function isTerminalPaymentSubscriptionStatus(
+  status: PaymentSubscriptionStatus
+): status is (typeof PAYMENT_SUBSCRIPTION_TERMINAL_STATUSES)[number] {
+  return PAYMENT_SUBSCRIPTION_TERMINAL_STATUSES.some((candidate) => candidate === status);
+}
+
 /**
  * A subscription whose authorize transaction is in flight: the reconciler settles it from the
  * chain, or returns it to `pending_authorization` once the transaction failed or expired, or once
@@ -1754,6 +1761,11 @@ export interface PaymentSubscription {
   nextCollectionDueAt: string | null;
   cancelAt: string | null;
   canceledAt: string | null;
+  /**
+   * Why SDP paused a direct subscription: `failed_attempts`, `custody_policy_refused`,
+   * `custody_approval_required` or `destination_unavailable`.
+   */
+  pausedReason: PaymentSubscriptionPauseReason | null;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
@@ -2133,6 +2145,25 @@ export interface PaymentSubscriptionCollectionAttemptResponse {
   collectionAttempt: PaymentSubscriptionCollectionAttempt;
 }
 
+/**
+ * What a direct subscription's collect did (PRO-2493), the one list the service, the OpenAPI
+ * document and the dashboard read:
+ * - `collected`: one period's amount was pulled into the plan's destination.
+ * - `already_collected`: the chain says this period was already pulled; the due time moved on.
+ * - `skipped`: money admission refused it; the period is skipped, never caught up.
+ * - `ended`: the subscription ends before this period starts; the reconciler records the end.
+ * - `failed`: the pull failed; the period is retried, and the subscription pauses after too many.
+ */
+export const PAYMENT_SUBSCRIPTION_COLLECT_OUTCOMES = [
+  "collected",
+  "already_collected",
+  "skipped",
+  "ended",
+  "failed",
+] as const;
+export type PaymentSubscriptionCollectOutcome =
+  (typeof PAYMENT_SUBSCRIPTION_COLLECT_OUTCOMES)[number];
+
 /** A direct subscription's collect (PRO-2493): what happened, and the attempt it wrote. */
 export interface PaymentSubscriptionCollectionResponse {
   subscription: PaymentSubscription;
@@ -2141,7 +2172,7 @@ export interface PaymentSubscriptionCollectionResponse {
    * already collected. A keyed collect that finds it already collected records a `skipped` attempt.
    */
   collectionAttempt: PaymentSubscriptionCollectionAttempt | null;
-  outcome: "collected" | "already_collected" | "skipped" | "ended" | "failed";
+  outcome: PaymentSubscriptionCollectOutcome;
 }
 
 export interface ListPaymentSubscriptionCollectionAttemptsResponse {

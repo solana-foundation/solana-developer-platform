@@ -95,6 +95,12 @@ const EARN_REQUIRED_ROUTES = [
   "POST /api/dashboard/operations/:operationId/cancel",
 ] as const;
 
+// A direct subscription's collect pulls a period's amount, and the API requires its key. The
+// module is not stable yet, so the route sits outside the stable inventory above.
+const SUBSCRIPTION_REQUIRED_ROUTES = [
+  "POST /api/dashboard/payments/subscriptions/:subscriptionId/collect",
+] as const;
+
 function matchesRoute(pattern: string, method: string, path: string): boolean {
   const [patternMethod, patternPath = ""] = pattern.split(" ", 2);
   if (patternMethod !== method) return false;
@@ -109,9 +115,11 @@ function matchesRoute(pattern: string, method: string, path: string): boolean {
 
 /** Whether this mutation moves money, so it must never send under a key that cannot be kept. */
 function requiresPersistedKey(method: string, path: string): boolean {
-  return [...Object.values(DASHBOARD_REQUIRED_ROUTES), ...EARN_REQUIRED_ROUTES].some((pattern) =>
-    matchesRoute(pattern, method, path)
-  );
+  return [
+    ...Object.values(DASHBOARD_REQUIRED_ROUTES),
+    ...EARN_REQUIRED_ROUTES,
+    ...SUBSCRIPTION_REQUIRED_ROUTES,
+  ].some((pattern) => matchesRoute(pattern, method, path));
 }
 
 const KEYED_METHODS: ReadonlySet<string> = new Set(["POST", "PUT", "PATCH", "DELETE"]);

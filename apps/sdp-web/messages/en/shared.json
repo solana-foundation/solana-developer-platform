@@ -443,6 +443,8 @@
     "pay": "Pay",
     "deposit": "Deposit",
     "requests": "Requests",
+    "subscriptions": "Subscriptions",
+    "subscription": "Subscription",
     "recurring": "Recurring",
     "privateChannels": "Private Channels",
     "create": "Create",

@@ -22,6 +22,7 @@ const FLAGS: DashboardFlags = {
   privateChannels: false,
   releaseChannel: "experimental",
   ramps: true,
+  subscriptions: false,
   sandboxOnBeta: false,
 };
 

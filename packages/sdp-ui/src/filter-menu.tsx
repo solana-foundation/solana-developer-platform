@@ -52,11 +52,14 @@ export function FilterMenu({
   searchPlaceholder,
   sections,
   className,
+  disabled,
 }: {
   label: string;
   searchPlaceholder: string;
   sections: readonly FilterMenuSection[];
   className?: string;
+  /** Holds the menu shut while the list it filters cannot change, as during a save. */
+  disabled?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const compact = useSyncExternalStore(subscribeToCompactViewport, getCompactViewport, () => false);
@@ -69,8 +72,9 @@ export function FilterMenu({
   return (
     <DropdownMenu onOpenChange={(open) => (open ? null : setQuery(""))}>
       <DropdownMenuTrigger
+        disabled={disabled}
         className={cn(
-          "inline-flex h-control-sm shrink-0 items-center gap-2 rounded-control border border-border-strong bg-fill-subtle px-3 text-body font-medium text-primary transition-colors hover:bg-fill focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary data-[state=open]:bg-fill",
+          "inline-flex h-control-sm shrink-0 items-center gap-2 rounded-control border border-border-strong bg-fill-subtle px-3 text-body font-medium text-primary transition-colors hover:bg-fill focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:pointer-events-none disabled:opacity-40 data-[state=open]:bg-fill",
           className
         )}
       >

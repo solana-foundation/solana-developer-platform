@@ -132,6 +132,7 @@ const MODULE_LINKS: readonly (readonly [SdpModule, string])[] = [
   ["earn", `${PROJECT}/markets/earn`],
   ["dvp", `${PROJECT}/markets/dvp`],
   ["helius_rings", `${PROJECT}/helius-rings`],
+  ["subscriptions", `${PROJECT}/payments/subscriptions`],
 ];
 
 const INTEGRATION_FAMILY_TABS: readonly (readonly [SdpModule, string])[] = [
@@ -140,7 +141,7 @@ const INTEGRATION_FAMILY_TABS: readonly (readonly [SdpModule, string])[] = [
 ];
 
 // Each opens its own subnav, so the sidebar lists that section's children.
-const PATHS = [`${PROJECT}/markets`];
+const PATHS = [`${PROJECT}/markets`, `${PROJECT}/payments/transactions`];
 
 function sidebarLinks(flags: DashboardFlags): Set<string> {
   const links = new Set<string>();

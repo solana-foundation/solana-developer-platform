@@ -5,6 +5,7 @@ import {
   deploymentReleaseChannel,
   isModuleInDeploymentReleaseChannel,
 } from "@/flags/release-channel";
+import { isModuleOpenToSignedInOrganization } from "./organization-preview";
 import { isRampsEnabled } from "./ramps";
 
 export type DashboardFlags = {
@@ -17,6 +18,8 @@ export type DashboardFlags = {
   payments: boolean;
   privateChannels: boolean;
   ramps: boolean;
+  /** Direct subscriptions (beta) show where the release channel runs them or the organization's preview names them. */
+  subscriptions: boolean;
   /** The workspace switcher links to the hosted sandbox (the `sandbox-on-beta` flag). */
   sandboxOnBeta: boolean;
   /** This deployment's release channel; the API playground offers only its modules. */
@@ -43,6 +46,7 @@ export async function getDashboardFlags(): Promise<DashboardFlags> {
     privateChannelsEnabled,
     rampsEnabled,
     sandboxOnBetaEnabled,
+    subscriptionsEnabled,
   ] = await Promise.all([
     dvp(),
     earn(),
@@ -52,6 +56,7 @@ export async function getDashboardFlags(): Promise<DashboardFlags> {
     privateChannels(),
     isRampsEnabled(),
     sandboxOnBeta(),
+    isModuleOpenToSignedInOrganization("subscriptions"),
   ]);
 
   return {
@@ -65,6 +70,8 @@ export async function getDashboardFlags(): Promise<DashboardFlags> {
     payments: isModuleInDeploymentReleaseChannel("payments"),
     privateChannels: privateChannelsEnabled,
     ramps: rampsEnabled,
+    // Subscriptions has no flag of its own: the release channel and the private preview decide, as the API does.
+    subscriptions: subscriptionsEnabled,
     sandboxOnBeta: sandboxOnBetaEnabled,
     releaseChannel: deploymentReleaseChannel(),
   };

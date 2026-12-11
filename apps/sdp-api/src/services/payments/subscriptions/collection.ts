@@ -3,6 +3,7 @@ import { assertValidAddress } from "@sdp/solana/address";
 import {
   COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE,
   isDirectSubscriptionCollectible,
+  type PaymentSubscriptionCollectOutcome,
   type PaymentSubscriptionPauseReason,
   RECURRING_PAYMENT_COLLECTION_CONFIG,
 } from "@sdp/types/payments";
@@ -50,17 +51,8 @@ import type { Env } from "@/types/env";
 import { tenantOf } from "./authorization";
 import { readChargedSubscriptionPeriod } from "./charged-period";
 
-export type DirectCollectionOutcome =
-  /** One period's amount was pulled into the plan's destination. */
-  | "collected"
-  /** The chain says this period was already pulled: the next due time moved on. */
-  | "already_collected"
-  /** Money admission refused it: the period is skipped, never caught up. */
-  | "skipped"
-  /** The subscription ends before this period starts: the reconciler records the end. */
-  | "ended"
-  /** The pull failed; the period is retried, and the subscription pauses after too many. */
-  | "failed";
+/** What a direct collection did; the meanings are on `PAYMENT_SUBSCRIPTION_COLLECT_OUTCOMES`. */
+export type DirectCollectionOutcome = PaymentSubscriptionCollectOutcome;
 
 export interface DirectCollectionResult {
   outcome: DirectCollectionOutcome;

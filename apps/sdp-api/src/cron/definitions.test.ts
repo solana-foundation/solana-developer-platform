@@ -18,6 +18,12 @@ describe("CRON_DEFINITIONS", () => {
     expect(starts).toEqual(["collect-recurring-payments", "collect-subscriptions"]);
   });
 
+  it("collects subscriptions on stable, where they are a private preview admission decides", () => {
+    const cron = CRON_DEFINITIONS.find((definition) => definition.name === "collect-subscriptions");
+
+    expect(cron?.enabled({ ...env, SDP_RELEASE_CHANNEL: "stable" })).toBe(true);
+  });
+
   it("keeps every Money Exit but track-pending-withdrawals enabled on the stable release channel", () => {
     const stableEnv = { ...env, SDP_RELEASE_CHANNEL: "stable" };
 

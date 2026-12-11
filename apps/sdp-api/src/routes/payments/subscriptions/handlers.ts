@@ -93,6 +93,7 @@ function mapSubscription(row: PaymentSubscriptionRow): PaymentSubscription {
     nextCollectionDueAt: row.next_collection_due_at,
     cancelAt: row.cancel_at,
     canceledAt: row.canceled_at,
+    pausedReason: row.paused_reason,
     createdBy: row.created_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
