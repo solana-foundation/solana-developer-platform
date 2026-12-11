@@ -70,6 +70,11 @@ repeating `/submit`, refreshing, or changing the transaction cannot replace it.
 SDP verifies the finalized execution before recording the settlement result.
 Pending deposits reserve exposure before provider acceptance.
 
+For a queued withdrawal, the custody transaction creates the withdrawal request.
+Keep polling while Earn waits for payment. A later withdrawal cancellation ends
+the operation `cancelled`. A superseding redemption release ends it `failed` with
+`REDEMPTION_SUPERSEDED`. The completed custody transaction stays recorded in both cases.
+
 The approval window starts when SDP accepts the submit. It lasts 24 hours, or
 five minutes for a deposit with a funding swap. An earlier `terms.expiresAt`
 takes precedence. Send `sdp-operation-features: custody-deadline` on operation reads to receive the UTC deadline in `nextAction.expiresAt` while
