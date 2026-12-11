@@ -7,6 +7,7 @@ import {
 } from "@sdp/types/payments";
 import { z } from "zod";
 import type { DatabaseExecutor } from "@/db/client";
+import { appendStoredTimestampRange } from "@/db/postgres-utils";
 import { internalError } from "@/lib/errors";
 import type {
   CreatePaymentSubscriptionCollectionAttemptInput,
@@ -548,10 +549,13 @@ export function createPostgresPaymentSubscriptionsRepository(
         clauses.push("status = ?");
         values.push(params.status);
       }
-      if (params.dueBefore) {
-        clauses.push("next_collection_due_at <= ?");
-        values.push(params.dueBefore);
-      }
+      // An absent or unreadable deadline cannot match an instant cutoff.
+      appendStoredTimestampRange(
+        "next_collection_due_at",
+        { from: undefined, to: params.dueBefore },
+        clauses,
+        values
+      );
 
       const whereClause = clauses.join(" AND ");
       const [rows, countRow] = await Promise.all([

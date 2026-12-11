@@ -287,16 +287,39 @@ describe("EarnRepository (postgres)", () => {
           await ledger.getPositionById({ ...scope, organizationId: "another-org" })
         ).toBeNull();
       }
-      const page = await ledger.listWalletPositions({
+      const positionScope = {
         organizationId: TEST_ORG.id,
         projectId: `${TEST_PROJECT_ID}_production`,
-        environment: "production",
+        environment: "production" as const,
+      };
+      const page = await ledger.listWalletPositions({
+        ...positionScope,
         before: null,
         limit: 10,
       });
       expect(page.rows.map((row) => row.display_label).sort()).toEqual(
         [title, "Stored holding label"].sort()
       );
+      const ids = page.rows
+        .map((row) => row.id)
+        .sort()
+        .reverse();
+      const byId = await ledger.listWalletPositions({
+        ...positionScope,
+        before: null,
+        limit: 1,
+        order: "id",
+      });
+      expect(byId.rows.map((row) => row.id)).toEqual(ids.slice(0, 1));
+      expect(byId.hasMore).toBe(true);
+      const tail = await ledger.listWalletPositions({
+        ...positionScope,
+        before: { id: ids[0], createdAt: null },
+        limit: 1,
+        order: "id",
+      });
+      expect(tail.rows.map((row) => row.id)).toEqual(ids.slice(1));
+      expect(tail.hasMore).toBe(false);
       expect(await db.prepare("SELECT DISTINCT label FROM earn_positions").all()).toMatchObject({
         results: [{ label: "Stored holding label" }],
       });

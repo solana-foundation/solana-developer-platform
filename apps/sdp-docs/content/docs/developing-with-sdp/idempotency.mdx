@@ -127,7 +127,12 @@ current status instead of treating a new key as a recovery action.
 
 An answer from the original record (a same-key retry after a `5xx` or the 24-hour window) reflects its current state. A recurring-payment lifecycle action may still be mid-transition; poll `GET /v1/payments/recurring-payments/{id}` until it settles.
 
-An update left `updating` does not finish in the background. Retry its `PATCH` with the same key. Until the interrupted attempt is 15 minutes old, the retry gets `409 IDEMPOTENCY_KEY_IN_FLIGHT` with `Retry-After`. After that, it resumes from the last recorded step without resending one the chain shows landed.
+An update left `updating` does not finish in the background. Retry its `PATCH`
+with the same key. While the update is in flight, the retry gets
+`409 IDEMPOTENCY_KEY_IN_FLIGHT`. Follow `Retry-After` when present. If SDP cannot
+read the update timestamp, it omits the header, so back off before retrying.
+Once SDP can confirm the interrupted update is 15 minutes old, the retry resumes
+from the last recorded step without resending one the chain shows landed.
 
 ## Retention
 

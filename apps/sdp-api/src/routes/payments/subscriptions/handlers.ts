@@ -9,6 +9,7 @@ import type {
   PreparePaymentSubscriptionCollectionResponse,
   PreparePaymentSubscriptionLifecycleResponse,
 } from "@sdp/types/payments";
+import { normalizeNullableStoredTimestamp, normalizeStoredTimestamp } from "@sdp/types/timestamps";
 import { type Address, createNoopSigner } from "@solana/kit";
 import {
   fetchMaybeSubscriptionDelegation,
@@ -71,13 +72,13 @@ function mapSubscription(row: PaymentSubscriptionRow): PaymentSubscription {
     subscriptionAuthorityAddress: row.subscription_authority_address,
     authorizationSignature: row.authorization_signature,
     status: row.status,
-    currentPeriodStartAt: row.current_period_start_at,
-    nextCollectionDueAt: row.next_collection_due_at,
-    cancelAt: row.cancel_at,
-    canceledAt: row.canceled_at,
+    currentPeriodStartAt: normalizeNullableStoredTimestamp(row.current_period_start_at),
+    nextCollectionDueAt: normalizeNullableStoredTimestamp(row.next_collection_due_at),
+    cancelAt: normalizeNullableStoredTimestamp(row.cancel_at),
+    canceledAt: normalizeNullableStoredTimestamp(row.canceled_at),
     createdBy: row.created_by,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
+    createdAt: normalizeStoredTimestamp(row.created_at),
+    updatedAt: normalizeStoredTimestamp(row.updated_at),
   };
 }
 

@@ -22,19 +22,21 @@ import { getDb } from "@/db/client";
 import { createEarnCompositionsRepository } from "@/db/repositories/earn-compositions.repository";
 import {
   createPostgresEarnMovementsRepository,
-  type EarnPositionRow,
+  type EarnPositionPageKey,
+  type EarnPositionPageOrder,
   type EarnReadablePositionRow,
 } from "@/db/repositories/earn-movements.repository";
 import { getAuth, requireProjectId } from "@/lib/auth";
 import { badRequest, internalError, notFound } from "@/lib/errors";
 import { isEarnVaultSponsorshipEnabled } from "@/lib/feature-flags";
-import { decodeKeysetCursor } from "@/lib/keyset-cursor";
 import { success } from "@/lib/response";
 import type { AppContext } from "@/routes/earn/context";
 import { getEarnRepository } from "@/routes/earn/context";
 import { parseQuery } from "@/routes/earn/handlers/shared";
 import {
+  compareEarnPositionKeys,
   decodeVaultPositionCursor,
+  earnPositionPageKey,
   encodeVaultPositionCursor,
   type VaultPositionCursor,
 } from "@/routes/earn/handlers/vault-position-cursor";
@@ -188,30 +190,25 @@ export async function listEarnDiscovery(c: AppContext) {
   return success(c, await readEarnDiscovery(c, parseQuery(c, schema)));
 }
 
-function newestFirst(left: EarnPositionRow, right: EarnPositionRow): number {
-  return right.created_at.localeCompare(left.created_at) || right.id.localeCompare(left.id);
-}
-
-function positionCursor(value: string, discover: boolean | undefined): VaultPositionCursor | null {
-  const durable = decodeVaultPositionCursor(value);
-  if (durable || !discover) return durable;
-  const decoded = decodeKeysetCursor(value);
-  if (
-    !decoded ||
-    !parseDiscoveredEarnPositionLocator(decoded.id) ||
-    !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(decoded.value) ||
-    !Number.isFinite(Date.parse(decoded.value))
-  )
-    return null;
-  return { createdAt: decoded.value, id: decoded.id };
+function newestFirst(order: EarnPositionPageOrder) {
+  return (left: EarnReadablePositionRow, right: EarnReadablePositionRow) => {
+    if (order === "legacy") {
+      return right.created_at.localeCompare(left.created_at) || right.id.localeCompare(left.id);
+    }
+    return compareEarnPositionKeys(
+      earnPositionPageKey(right, order),
+      earnPositionPageKey(left, order)
+    );
+  };
 }
 
 /** Merge independently scoped sources before applying their shared page limit. */
 export function mergeEarnPositionPages(
   pages: readonly { rows: EarnReadablePositionRow[]; hasMore: boolean }[],
-  limit: number
+  limit: number,
+  order: EarnPositionPageOrder
 ) {
-  const rows = pages.flatMap((page) => page.rows).sort(newestFirst);
+  const rows = pages.flatMap((page) => page.rows).sort(newestFirst(order));
   return {
     rows: rows.slice(0, limit),
     hasMore: pages.some((page) => page.hasMore) || rows.length > limit,
@@ -303,7 +300,12 @@ export async function readEarnPositions(
   const auth = getAuth(c);
   const projectId = requireProjectId(c);
   const { environment, cluster } = currentClusterScope();
-  const before = query.before ? positionCursor(query.before, query.discover) : null;
+  const before = query.before
+    ? decodeVaultPositionCursor(
+        query.before,
+        (id) => query.discover === true && parseDiscoveredEarnPositionLocator(id) !== null
+      )
+    : null;
   if (query.before && !before) throw badRequest("Invalid Earn position pagination cursor");
   const includeCustody = query.sourceType !== "address" && query.ownerAddress === undefined;
   const allWallets = includeCustody ? await listReadableEarnWallets(c, auth, projectId) : [];
@@ -370,10 +372,21 @@ async function loadEarnPositions(
   });
   const repo = createPostgresEarnMovementsRepository(getDb(c.env));
   const scope = { organizationId: auth.organizationId, environment };
-  const readPage = async (cursor: VaultPositionCursor | null, limit: number) => {
+  const order = before?.order ?? "instant";
+  const readPage = async (
+    cursor: EarnPositionPageKey | null,
+    limit: number,
+    pageOrder: EarnPositionPageOrder = order
+  ) => {
     const pages = await Promise.all([
       custodyWalletIds.length > 0
-        ? repo.listVaultPositions({ ...scope, custodyWalletIds, before: cursor, limit })
+        ? repo.listVaultPositions({
+            ...scope,
+            custodyWalletIds,
+            before: cursor,
+            limit,
+            order: pageOrder,
+          })
         : Promise.resolve({ rows: [], hasMore: false }),
       includeAddress
         ? repo.listWalletPositions({
@@ -382,15 +395,20 @@ async function loadEarnPositions(
             ownerAddress: query.ownerAddress,
             before: cursor,
             limit,
+            order: pageOrder,
           })
         : Promise.resolve({ rows: [], hasMore: false }),
     ]);
-    return mergeEarnPositionPages(pages, limit);
+    return mergeEarnPositionPages(pages, limit, pageOrder);
   };
   let page =
     query.includeSummary || query.discover
       ? {
-          rows: await collectAllEarnPositionRows((cursor) => readPage(cursor, 100)),
+          // A complete-scope read needs no time sort per database page. Gather
+          // in ID order, then sort once for the client's continuation.
+          rows: (
+            await collectAllEarnPositionRows((cursor) => readPage(cursor, 100, "id"), "id")
+          ).sort(newestFirst(order)),
           hasMore: false,
         }
       : await readPage(before, query.limit);
@@ -413,7 +431,9 @@ async function loadEarnPositions(
       : [];
   const discoveredIds = new Set(discoveredRows.map((row) => row.id));
   const candidateRows =
-    discoveredRows.length > 0 ? [...page.rows, ...discoveredRows].sort(newestFirst) : page.rows;
+    discoveredRows.length > 0
+      ? [...page.rows, ...discoveredRows].sort(newestFirst(order))
+      : page.rows;
   const addresses = new Map(wallets.map((wallet) => [wallet.id, wallet.publicKey]));
   const discoveryObservations = {
     completedScopes: new Set<string>(),
@@ -442,7 +462,7 @@ async function loadEarnPositions(
   while (page.hasMore && observedRows.length < query.limit) {
     const lastScanned = page.rows.at(-1);
     if (!lastScanned) throw internalError("Earn position page has no continuation row");
-    page = await readPage({ createdAt: lastScanned.created_at, id: lastScanned.id }, query.limit);
+    page = await readPage(earnPositionPageKey(lastScanned, order), query.limit);
     const next = await hydrate(page.rows);
     hydratedRows.push(...page.rows);
     holdings.push(...next.holdings);
@@ -455,9 +475,7 @@ async function loadEarnPositions(
     query.includeSummary || query.discover
       ? observedRows.filter(
           (row) =>
-            before === null ||
-            row.created_at < before.createdAt ||
-            (row.created_at === before.createdAt && row.id < before.id)
+            before === null || compareEarnPositionKeys(earnPositionPageKey(row, order), before) < 0
         )
       : observedRows;
   const visible = eligible.slice(0, query.limit);
@@ -492,7 +510,8 @@ async function loadEarnPositions(
   return {
     positions,
     hasMore,
-    nextCursor: hasMore && last ? encodeVaultPositionCursor(last.created_at, last.id) : null,
+    nextCursor:
+      hasMore && last ? encodeVaultPositionCursor(earnPositionPageKey(last, order), order) : null,
     balanceReadContext: balanceContext
       ? {
           afterMovementIds: balanceContext.afterMovementIds,

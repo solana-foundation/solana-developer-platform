@@ -393,7 +393,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     description:
       "Updates a recurring payment. Pending records are updated directly. Active metadata and due-date edits are applied in place, while active term, source, destination, or token edits create a replacement Solana subscription, authorize it, cancel the old subscription, and then swap the recurring payment to the replacement records.\n\n" +
       "Send `expectedUpdatedAt` from the version you reviewed to make the edit apply to that version only: when the recurring payment has changed since, the edit returns `409` `RECURRING_PAYMENT_CHANGED` and changes nothing.\n\n" +
-      "Requires an `Idempotency-Key`, because an edit can sign and broadcast a replacement subscription. A same-key retry of a completed edit replays its answer. A retry of an interrupted edit gets `409` `IDEMPOTENCY_KEY_IN_FLIGHT` with `Retry-After` until the attempt is stale, then resumes from the last step SDP recorded. If a step was sent but not yet recorded when the edit was interrupted, which is rare, the retry can fail or send that step again, so read the recurring payment with `GET` before editing it again.",
+      "Requires an `Idempotency-Key`, because an edit can sign and broadcast a replacement subscription. A same-key retry of a completed edit replays its answer. A retry of an interrupted edit gets `409` `IDEMPOTENCY_KEY_IN_FLIGHT` until the attempt is stale, then resumes from the last step SDP recorded. SDP sends `Retry-After` in seconds when it can read the stored update timestamp. If a step was sent but not yet recorded when the edit was interrupted, which is rare, the retry can fail or send that step again, so read the recurring payment with `GET` before editing it again.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyRequiredRerunHeaders,
@@ -826,7 +826,8 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
     summary: "List subscriptions",
     operationId: "listPaymentSubscriptions",
-    description: "Lists recurring-payment subscriptions.",
+    description:
+      "Lists recurring-payment subscriptions. `dueBefore` includes subscriptions whose next collection is due at or before that instant.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: paymentListSubscriptionsQuerySchema,

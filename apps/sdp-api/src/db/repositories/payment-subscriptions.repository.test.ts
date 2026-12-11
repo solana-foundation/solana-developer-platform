@@ -6,6 +6,8 @@ import type {
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
+import { runWithTenantDatabaseIdentity } from "@/db/identity";
+import { listSubscriptionsQuerySchema } from "@/routes/payments/subscriptions/schemas";
 import { TEST_ORG } from "@/test/fixtures/organizations";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { env } from "@/test/helpers/env";
@@ -26,6 +28,77 @@ import { createPostgresPaymentSubscriptionsRepository } from "./payment-subscrip
 
 const PROJECT_ID = "prj_collection_history_test";
 const ALL_ATTEMPTS = ["psca_history_3", "psca_history_2", "psca_history_1"];
+
+describe("PaymentSubscriptionsRepository.listSubscriptions (postgres)", () => {
+  beforeAll(async () => {
+    await seedTestDatabase(env);
+  });
+
+  afterAll(async () => {
+    await seedTestDatabase(env);
+  });
+
+  it("includes the cutoff instant in every stored format and counts only matching subscriptions", async () => {
+    const projectId = "prj_subscriptions_due_before";
+    const tenant = await seedSubscriptionAuthorityTenant({
+      projectId,
+      custodyWalletId: "cwlt_subscriptions_due_before",
+      providerWalletId: "wallet_subscriptions_due_before",
+      walletAddress: TEST_SOLANA_ADDRESSES.wallet1,
+    });
+    const db = getDb(env);
+    const repo = createPostgresPaymentSubscriptionsRepository(db);
+    const cases = [
+      { dueAt: "2026-03-08T10:29:59.999Z", matches: true },
+      { dueAt: "2026-03-08 10:30:00", matches: true },
+      { dueAt: "2026-03-08T10:30:00Z", matches: true },
+      { dueAt: "2026-03-09T00:30:00+14:00", matches: true },
+      { dueAt: "2026-03-08T05:30:00.001-05:00", matches: false },
+      { dueAt: "0000-invalid", matches: false },
+      { dueAt: null, matches: false },
+    ];
+    const matchingIds: string[] = [];
+    for (const [index, { dueAt, matches }] of cases.entries()) {
+      const { subscriptionId } = await seedAuthoritySubscription(tenant, {
+        authority: TEST_SOLANA_ADDRESSES.wallet2,
+        tokenMint: WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
+        status: "active",
+        changedAt: `2026-03-01T00:00:0${index}.000Z`,
+        recurring: null,
+      });
+      await db.execute("UPDATE payment_subscriptions SET next_collection_due_at = ? WHERE id = ?", [
+        dueAt,
+        subscriptionId,
+      ]);
+      if (matches) matchingIds.unshift(subscriptionId);
+    }
+
+    const { dueBefore } = listSubscriptionsQuerySchema.parse({
+      dueBefore: "2026-03-08T16:15:00+05:45",
+    });
+    const pages = await runWithTenantDatabaseIdentity({ organizationId: TEST_ORG.id }, () =>
+      Promise.all(
+        [0, 2, 4].map((offset) =>
+          repo.listSubscriptions({
+            organizationId: TEST_ORG.id,
+            projectId,
+            status: "active",
+            dueBefore,
+            limit: 2,
+            offset,
+          })
+        )
+      )
+    );
+
+    expect(pages.map((page) => page.rows.map((row) => row.id))).toEqual([
+      matchingIds.slice(0, 2),
+      matchingIds.slice(2),
+      [],
+    ]);
+    expect(pages.map((page) => page.total)).toEqual([4, 4, 4]);
+  });
+});
 
 describe("PaymentSubscriptionsRepository.listRecurringPaymentCollectionAttempts (postgres)", () => {
   let repo: PaymentSubscriptionsRepository;

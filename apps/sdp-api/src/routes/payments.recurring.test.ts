@@ -802,6 +802,40 @@ describe("Payments routes — recurring", () => {
     expect(getBody.data.recurringPayment.status).toBe("pending_activation");
   });
 
+  it("returns recurring payment instants in UTC milliseconds and preserves the edit version", async () => {
+    const active = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
+    const editVersion = "2026-07-01T10:00:00Z";
+    await getDb(env)
+      .prepare(
+        `UPDATE payment_recurring_payments
+         SET first_collection_at = ?, next_collection_due_at = ?, created_at = ?, updated_at = ?
+         WHERE id = ?`
+      )
+      .bind(
+        "2026-07-01 11:15:30",
+        "2026-07-02T13:45:00.1+02:30",
+        "2026-06-01T11:15:00Z",
+        editVersion,
+        active.id
+      )
+      .run();
+
+    const response = await app.request(
+      `/v1/payments/recurring-payments/${active.id}`,
+      { headers: RECURRING_HEADERS },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect((await parseRecurringResponse(response)).data.recurringPayment).toMatchObject({
+      firstCollectionAt: "2026-07-01T11:15:30.000Z",
+      nextCollectionDueAt: "2026-07-02T11:15:00.100Z",
+      createdAt: "2026-06-01T11:15:00.000Z",
+      updatedAt: editVersion,
+      planCreatedAt: active.planCreatedAt,
+    });
+  });
+
   describe("collection attempts", () => {
     function listCollectionAttempts(recurringPaymentId: string, query: string) {
       return app.request(
@@ -8298,36 +8332,58 @@ describe("Payments routes — recurring", () => {
 
     // An in-flight update is never an answer: stored, it would hold the key on
     // `updating` for 24 hours, and the cron never finishes an update.
-    it("refuses a PATCH takeover while its attempt is still fresh: 409 in flight with Retry-After, unstored", async () => {
-      const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
-      const key = crypto.randomUUID();
-      const body = JSON.stringify({ metadataUri: "https://example.com/recurring/keyed.json" });
-      const request = () =>
-        app.request(actionPath(activated.id), { method: "PATCH", headers: keyed(key), body }, env);
-      expect((await request()).status).toBe(200);
-      await leaveMidTransition({
-        recurringPaymentId: activated.id,
-        status: "updating",
-        attemptTable: "payment_recurring_payment_update_attempts",
-        key,
-      });
-      await crashIdempotencyKey(key);
-      const sendsBefore = sendTransactionMock.mock.calls.length;
+    it.each([
+      { format: "canonical", storedTime: (iso: string) => iso, expectedDelay: "721" },
+      {
+        format: "legacy UTC",
+        storedTime: (iso: string) => iso.replace("T", " ").slice(0, -1),
+        expectedDelay: "721",
+      },
+      { format: "unreadable", storedTime: () => "unreadable", expectedDelay: null },
+    ])(
+      "refuses a fresh PATCH takeover with a $format update timestamp and leaves it unstored",
+      async ({ storedTime, expectedDelay }) => {
+        const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
+        const key = crypto.randomUUID();
+        const body = JSON.stringify({ metadataUri: "https://example.com/recurring/keyed.json" });
+        const request = () =>
+          app.request(
+            actionPath(activated.id),
+            { method: "PATCH", headers: keyed(key), body },
+            env
+          );
+        expect((await request()).status).toBe(200);
+        await leaveMidTransition({
+          recurringPaymentId: activated.id,
+          status: "updating",
+          attemptTable: "payment_recurring_payment_update_attempts",
+          key,
+        });
+        await crashIdempotencyKey(key);
+        const sendsBefore = sendTransactionMock.mock.calls.length;
+        const now = Date.now();
+        // A 12-minute delay plus 1ms must round up to 721 seconds.
+        const updatedAt = new Date(now - 3 * 60_000 + 1).toISOString();
+        await rewindRecurringPaymentStatus(activated.id, "updating", storedTime(updatedAt));
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(now);
+        onTestFinished(() => {
+          vi.useRealTimers();
+        });
 
-      const retry = await request();
+        const retry = await request();
 
-      expect(retry.status).toBe(409);
-      expect(await errorCode(retry)).toBe("IDEMPOTENCY_KEY_IN_FLIGHT");
-      const retryAfter = Number(retry.headers.get("Retry-After"));
-      expect(retryAfter).toBeGreaterThan(0);
-      expect(retryAfter).toBeLessThanOrEqual(15 * 60);
-      const record = await getDb(env)
-        .prepare("SELECT response_status FROM idempotency_keys WHERE idempotency_key = ?")
-        .bind(key)
-        .first<{ response_status: number | null }>();
-      expect(record?.response_status ?? null).toBeNull();
-      expect(sendTransactionMock).toHaveBeenCalledTimes(sendsBefore);
-    });
+        expect(retry.status).toBe(409);
+        expect(await errorCode(retry)).toBe("IDEMPOTENCY_KEY_IN_FLIGHT");
+        expect(retry.headers.get("Retry-After")).toBe(expectedDelay);
+        const record = await getDb(env)
+          .prepare("SELECT response_status FROM idempotency_keys WHERE idempotency_key = ?")
+          .bind(key)
+          .first<{ response_status: number | null }>();
+        expect(record?.response_status ?? null).toBeNull();
+        expect(sendTransactionMock).toHaveBeenCalledTimes(sendsBefore);
+      }
+    );
 
     it("resumes a PATCH that crashed after its claim when the same key retries it after the stale timeout", async () => {
       mockDistinctRecentBlockhashes();

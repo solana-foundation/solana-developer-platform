@@ -24,8 +24,14 @@ import {
   asTransactionalClient,
   type DatabaseExecutor,
 } from "@/db/client";
-import { sqlLiteralList } from "@/db/postgres-utils";
+import {
+  sqlLiteralList,
+  storedTimestampCursorUpperDay,
+  storedTimestampPageWindowSql,
+  storedTimestampWireRangeSql,
+} from "@/db/postgres-utils";
 import { conflict } from "@/lib/errors";
+import type { TimestampCursorOrder } from "@/lib/keyset-cursor";
 import {
   claimSelectedEarnObservations,
   readEarnRecoveryObservations,
@@ -148,6 +154,13 @@ export interface EarnPositionRow {
 export interface EarnReadablePositionRow extends EarnPositionRow {
   /** The saved title when an override is active, the raw label otherwise. */
   display_label: string;
+  /** Present on paginated reads, including null for an unreadable stored clock. */
+  cursor_created_at?: string | null;
+}
+
+/** A position page carries its parsed clock separately from the stored bytes. */
+export interface EarnPositionPageRow extends EarnReadablePositionRow {
+  cursor_created_at: string | null;
 }
 
 export interface EarnMovementRow {
@@ -234,10 +247,27 @@ export interface EarnMovementRow {
  * skippable by the next caller.
  */
 
-interface EarnMovementCursor {
-  createdAt: string;
+/** A null clock sorts after every readable clock and still advances by ID. */
+export interface EarnPositionPageKey {
+  createdAt: string | null;
   id: string;
 }
+
+/** Complete-scope reads can walk by ID before sorting their gathered rows. */
+export type EarnPositionPageOrder = TimestampCursorOrder | "id";
+
+interface EarnPositionPageOptions {
+  before: EarnPositionPageKey | null;
+  limit: number;
+  order?: EarnPositionPageOrder;
+}
+
+interface EarnPositionPage {
+  rows: EarnPositionPageRow[];
+  hasMore: boolean;
+}
+
+type EarnPositionScopeValue = string | readonly string[];
 
 export interface EarnMovementsRepository {
   /**
@@ -288,22 +318,22 @@ export interface EarnMovementsRepository {
     source: { walletId: string } | { ownerAddress: string };
   }): Promise<EarnReadablePositionRow | null>;
   /** Vault holdings with live movement evidence, newest first, as a keyset page. */
-  listVaultPositions(params: {
-    organizationId: string;
-    environment: SdpEnvironment;
-    custodyWalletIds: readonly string[];
-    limit: number;
-    before: EarnMovementCursor | null;
-  }): Promise<{ rows: EarnReadablePositionRow[]; hasMore: boolean }>;
+  listVaultPositions(
+    params: EarnPositionPageOptions & {
+      organizationId: string;
+      environment: SdpEnvironment;
+      custodyWalletIds: readonly string[];
+    }
+  ): Promise<EarnPositionPage>;
   /** Wallet vault claims, exact-project scoped, newest first. */
-  listWalletPositions(params: {
-    organizationId: string;
-    projectId: string;
-    environment: SdpEnvironment;
-    ownerAddress?: string;
-    limit: number;
-    before: EarnMovementCursor | null;
-  }): Promise<{ rows: EarnReadablePositionRow[]; hasMore: boolean }>;
+  listWalletPositions(
+    params: EarnPositionPageOptions & {
+      organizationId: string;
+      projectId: string;
+      environment: SdpEnvironment;
+      ownerAddress?: string;
+    }
+  ): Promise<EarnPositionPage>;
   /**
    * Stamp `closed_at` on a vault position the caller has just observed EMPTY
    * on chain (live shares "0" after a finalized withdrawal). Takes the same
@@ -1062,6 +1092,106 @@ const POSITION_COLUMNS_SQL = `${earnTitleColumnsSql("earn_positions")},
 const POSITION_LIST_READ_SQL = earnTitleListReadSql("earn_positions");
 const POSITION_LIST_COLUMNS_SQL = `${POSITION_LIST_READ_SQL.columns},
   COALESCE(earn_positions.strategy_reference, earn_positions.vault_address) AS strategy_reference`;
+const POSITION_CLOCK = "sdp_try_parse_timestamp(created_at)";
+const POSITION_CLOCK_READABLE = storedTimestampWireRangeSql("created_at");
+const POSITION_CLOCK_FORMATTED = `sdp_format_timestamp(${POSITION_CLOCK})`;
+const POSITION_CLOCK_PROJECTION = `CASE WHEN ${POSITION_CLOCK_READABLE} THEN ${POSITION_CLOCK_FORMATTED} END AS cursor_created_at`;
+
+async function listPositionPage(
+  db: AppDb,
+  scope: string,
+  scopeValues: readonly EarnPositionScopeValue[],
+  { before, limit, order = "instant" }: EarnPositionPageOptions
+): Promise<EarnPositionPage> {
+  const fetchLimit = limit + 1;
+  const from = `FROM ${POSITION_LIST_READ_SQL.from} WHERE ${scope}`;
+  let rows: EarnPositionPageRow[];
+  switch (order) {
+    case "id": {
+      const cursorClause = before ? 'AND id COLLATE "C" < ?' : "";
+      rows = await db.queryMany<EarnPositionPageRow>(
+        `SELECT ${POSITION_LIST_COLUMNS_SQL}, ${POSITION_CLOCK_PROJECTION}
+       ${from} ${cursorClause} ORDER BY id COLLATE "C" DESC LIMIT ?`,
+        [...scopeValues, ...(before ? [before.id] : []), fetchLimit]
+      );
+      break;
+    }
+    case "legacy": {
+      const cursorClause = before ? "AND (created_at, id) < (?, ?)" : "";
+      rows = await db.queryMany<EarnPositionPageRow>(
+        `SELECT ${POSITION_LIST_COLUMNS_SQL}, ${POSITION_CLOCK_PROJECTION}
+       ${from} ${cursorClause} ORDER BY created_at DESC, id DESC LIMIT ?`,
+        [...scopeValues, ...(before ? [before.createdAt, before.id] : []), fetchLimit]
+      );
+      break;
+    }
+    case "instant": {
+      const unknownClocks = `SELECT ${POSITION_LIST_COLUMNS_SQL}, NULL::text AS cursor_created_at
+      ${from} AND (${POSITION_CLOCK_READABLE}) IS NOT TRUE`;
+      if (before?.createdAt === null) {
+        rows = await db.queryMany<EarnPositionPageRow>(
+          `${unknownClocks} AND id COLLATE "C" < ? ORDER BY id COLLATE "C" DESC LIMIT ?`,
+          [...scopeValues, before.id, fetchLimit]
+        );
+      } else {
+        const recent = readablePositionPageScope(scope, scopeValues, before);
+        const window = storedTimestampPageWindowSql("earn_positions", "created_at", recent.where);
+        // Only scan unknown clocks if the readable page falls short. Keep these
+        // holdings reachable even when their acquisition time cannot be shown.
+        const statement = `WITH readable AS MATERIALIZED (
+           SELECT ${POSITION_LIST_COLUMNS_SQL}, ${POSITION_CLOCK_FORMATTED} AS cursor_created_at
+           FROM ${POSITION_LIST_READ_SQL.from} WHERE ${recent.where} ${window}
+           ORDER BY ${POSITION_CLOCK} DESC, id COLLATE "C" DESC LIMIT ?
+         ), unreadable AS (
+           ${unknownClocks} ORDER BY id COLLATE "C" DESC
+           LIMIT (SELECT ? - count(*) FROM readable)
+         )
+         SELECT * FROM (SELECT * FROM readable UNION ALL SELECT * FROM unreadable) positions
+         ORDER BY cursor_created_at COLLATE "C" DESC NULLS LAST, id COLLATE "C" DESC`;
+        rows = await db.transaction(async (tx) => {
+          // JIT compilation dominates this short multi-scan query in large scopes.
+          await tx.execute("SET LOCAL jit = off");
+          return tx.queryMany<EarnPositionPageRow>(statement, [
+            ...recent.values,
+            ...recent.values,
+            fetchLimit,
+            fetchLimit,
+            ...scopeValues,
+            fetchLimit,
+          ]);
+        });
+      }
+      break;
+    }
+    default: {
+      const exhaustive: never = order;
+      throw new Error(`Unknown Earn position page order: ${exhaustive}`);
+    }
+  }
+  return { rows: rows.slice(0, limit), hasMore: rows.length > limit };
+}
+
+function readablePositionPageScope(
+  scope: string,
+  scopeValues: readonly EarnPositionScopeValue[],
+  before: EarnPositionPageKey | null
+): { where: string; values: EarnPositionScopeValue[] } {
+  const clauses = [scope];
+  const values = [...scopeValues];
+  const clockPredicates = [POSITION_CLOCK_READABLE];
+  if (before?.createdAt != null) {
+    const upperDay = storedTimestampCursorUpperDay(before.createdAt);
+    if (upperDay !== undefined) {
+      clauses.push("created_at < ?");
+      values.push(upperDay);
+    }
+    clockPredicates.push(`(${POSITION_CLOCK}, id COLLATE "C") < (sdp_parse_timestamp(?), ?)`);
+    values.push(before.createdAt, before.id);
+  }
+  // Keep the parsed filters together so the seed can use the existing indexes.
+  clauses.push(`COALESCE(${clockPredicates.join(" AND ")}, false)`);
+  return { where: clauses.join(" AND "), values };
+}
 
 export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsRepository {
   return {
@@ -1113,7 +1243,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
     async getReadablePositionById(params) {
       return db
         .prepare(
-          `SELECT ${POSITION_COLUMNS_SQL}
+          `SELECT ${POSITION_COLUMNS_SQL}, ${POSITION_CLOCK_PROJECTION}
              FROM earn_positions
             WHERE id = ? AND organization_id = ? AND environment = ?
               AND (custody_wallet_id = ANY (?::text[])
@@ -1145,7 +1275,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           : [params.source.ownerAddress, params.projectId];
       return db
         .prepare(
-          `SELECT ${POSITION_COLUMNS_SQL}
+          `SELECT ${POSITION_COLUMNS_SQL}, ${POSITION_CLOCK_PROJECTION}
            FROM earn_positions
           WHERE organization_id = ? AND environment = ?
             AND provider = ? AND vault_address = ? AND token_mint = ? AND share_mint = ?
@@ -1169,57 +1299,28 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           "listVaultPositions requires at least one project-scoped custody wallet id"
         );
       }
-      const beforeClause = params.before ? "AND (created_at, id) < (?, ?)" : "";
-      const beforeValues = params.before ? [params.before.createdAt, params.before.id] : [];
-      const result = await db
-        .prepare(
-          `SELECT ${POSITION_LIST_COLUMNS_SQL} FROM ${POSITION_LIST_READ_SQL.from}
-             WHERE ${CUSTODY_VAULT_CLAIM_VISIBILITY_SQL}
-               ${beforeClause}
-             ORDER BY created_at DESC, id DESC
-             LIMIT ?`
-        )
-        .bind(
-          params.organizationId,
-          params.environment,
-          params.custodyWalletIds,
-          ...beforeValues,
-          params.limit + 1
-        )
-        .all<EarnReadablePositionRow>();
-      const rows = result.results ?? [];
-      return { rows: rows.slice(0, params.limit), hasMore: rows.length > params.limit };
+      return listPositionPage(
+        db,
+        CUSTODY_VAULT_CLAIM_VISIBILITY_SQL,
+        [params.organizationId, params.environment, params.custodyWalletIds],
+        params
+      );
     },
 
     async listWalletPositions(params) {
-      const beforeClause = params.before ? "AND (created_at, id) < (?, ?)" : "";
       const ownerClause = params.ownerAddress ? "AND owner_address = ?" : "";
-      const beforeValues = params.before ? [params.before.createdAt, params.before.id] : [];
       const ownerValues = params.ownerAddress ? [params.ownerAddress] : [];
-      const result = await db
-        .prepare(
-          `SELECT ${POSITION_LIST_COLUMNS_SQL} FROM ${POSITION_LIST_READ_SQL.from}
-             WHERE organization_id = ?
+      return listPositionPage(
+        db,
+        `organization_id = ?
                AND project_id = ?
                AND environment = ?
                AND owner_address IS NOT NULL
                AND ${VISIBLE_VAULT_POSITION_SQL}
-               ${ownerClause}
-               ${beforeClause}
-             ORDER BY created_at DESC, id DESC
-             LIMIT ?`
-        )
-        .bind(
-          params.organizationId,
-          params.projectId,
-          params.environment,
-          ...ownerValues,
-          ...beforeValues,
-          params.limit + 1
-        )
-        .all<EarnReadablePositionRow>();
-      const rows = result.results ?? [];
-      return { rows: rows.slice(0, params.limit), hasMore: rows.length > params.limit };
+               ${ownerClause}`,
+        [params.organizationId, params.projectId, params.environment, ...ownerValues],
+        params
+      );
     },
 
     async closeVaultPositionIfEmpty(params) {

@@ -1,5 +1,6 @@
 import { earnBalanceReadContextSchema } from "@sdp/types/earn-wire";
 import { operationSourceSchema } from "@sdp/types/operations";
+import { utcTimestampSchema } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { successResponseSchema, withOpenApi } from "./base";
 import {
@@ -11,6 +12,13 @@ import { EARN_DISCOVERY_EXAMPLE, EARN_POSITIONS_EXAMPLE } from "./earn-examples"
 
 const strategySchema = earnStrategiesResponse.shape.data.shape.strategies.element;
 const nullableDate = z.string().datetime().nullable();
+const positionCreatedAt = utcTimestampSchema.nullable().openapi({
+  description:
+    "Creation time in UTC with milliseconds. Null for a discovered holding or when SDP cannot read the creation time.",
+});
+const positionClosedAt = utcTimestampSchema.nullable().openapi({
+  description: "Closure time in UTC with milliseconds, when known.",
+});
 /** Ledger figures can be negative, unlike live balances. */
 const signedDecimalAmount = z
   .string()
@@ -75,7 +83,8 @@ export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddre
   }),
   source: operationSourceSchema,
   strategyId: z.string().optional(),
-  createdAt: nullableDate,
+  createdAt: positionCreatedAt,
+  closedAt: positionClosedAt,
   discovered: z.boolean().optional(),
   costBasisKnown: z.boolean().openapi({
     description:
@@ -121,7 +130,8 @@ const coreSummarySchema = summarySchema.extend({
       positions: z
         .array(
           earnWalletPositionSchema.extend({
-            createdAt: nullableDate,
+            createdAt: positionCreatedAt,
+            closedAt: positionClosedAt,
             discovered: z.boolean().optional(),
           })
         )

@@ -6,6 +6,7 @@ import type {
   PaymentSubscriptionPlanResponse,
   PreparePaymentSubscriptionPlanResponse,
 } from "@sdp/types/payments";
+import { normalizeStoredTimestamp } from "@sdp/types/timestamps";
 import { type Address, createNoopSigner } from "@solana/kit";
 import { getCreatePlanOverlayInstructionAsync } from "@solana/subscriptions";
 import { z } from "zod";
@@ -56,8 +57,8 @@ function mapPlan(row: PaymentSubscriptionPlanRow): PaymentSubscriptionPlan {
     metadataUri: row.metadata_uri,
     status: row.status,
     createdBy: row.created_by,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
+    createdAt: normalizeStoredTimestamp(row.created_at),
+    updatedAt: normalizeStoredTimestamp(row.updated_at),
   };
 }
 

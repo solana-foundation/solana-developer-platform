@@ -37,6 +37,7 @@ export function appendStoredTimestampRange(
     | "expires_at"
     | "mainnet_requested_at"
     | "next_attempt_at"
+    | "next_collection_due_at"
     | "pt.confirmed_at"
     | "pt.created_at"
     | "pt.updated_at"
@@ -102,7 +103,7 @@ export function storedTimestampWireRangeSql(column: StoredTimestampCursorColumn)
  * same limit (including any lookahead row) in the seed and outer query.
  */
 export function storedTimestampPageWindowSql(
-  table: "private_channel_events" | "unified_transactions",
+  table: "earn_positions" | "private_channel_events" | "unified_transactions",
   column: StoredTimestampCursorColumn,
   where: string
 ): string {
