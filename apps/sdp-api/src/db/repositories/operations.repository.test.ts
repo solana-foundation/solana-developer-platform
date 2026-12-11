@@ -116,6 +116,47 @@ describe("durable operations repository", () => {
     await seedDefaultProjects(db, { organizationId: ORG, createdBy: USER, members: [USER] });
   });
 
+  it("writes canonical UTC expiries and replays historical quote and signing expiries", async () => {
+    const prepared = input();
+    prepared.prepared.terms.expiresAt = "2026-03-08T03:04:05.1-07:00";
+    prepared.prepared.nextAction = {
+      type: "sign_transaction",
+      transaction: "dW5zaWduZWQ=",
+      lastValidBlockHeight: "100",
+      expiresAt: "2026-03-08T10:04:05.1Z",
+    };
+
+    const { record } = await repository().createOrReplay(prepared);
+    const canonical = "2026-03-08T10:04:05.100Z";
+    const operationId = record.operation.id;
+    await expect(
+      getDb(env).queryOne(
+        `SELECT terms ->> 'expiresAt' AS terms_expiry, next_action ->> 'expiresAt' AS action_expiry
+           FROM operations WHERE id = ?`,
+        [operationId]
+      )
+    ).resolves.toEqual({ terms_expiry: canonical, action_expiry: canonical });
+
+    await getDb(env).execute(
+      `UPDATE operations
+          SET terms = jsonb_set(terms, '{expiresAt}', to_jsonb(?::text)),
+              next_action = jsonb_set(next_action, '{expiresAt}', to_jsonb(?::text))
+        WHERE id = ?`,
+      ["2026-03-08 10:04:05.1", "2026-03-08T03:04:05.1-07:00", operationId]
+    );
+
+    await expect(repository().createOrReplay(prepared)).resolves.toMatchObject({
+      replayed: true,
+      record: {
+        operation: {
+          id: operationId,
+          terms: { expiresAt: canonical },
+          nextAction: { expiresAt: canonical, transaction: "dW5zaWduZWQ=" },
+        },
+      },
+    });
+  });
+
   it("omits stale swap terms after a previous image replaces the reviewed action", async () => {
     const deposit = input();
     const swap = {
@@ -151,7 +192,7 @@ describe("durable operations repository", () => {
     expect(await age()).toBe(0);
     const requested = await repository().claimAction(scope, claim.operation.id, claim.operation);
     await getDb(env).execute(
-      "UPDATE operation_attempts SET execution_requested_at = (now() - interval '3 minutes')::text WHERE operation_id = ?",
+      "UPDATE operation_attempts SET execution_requested_at = sdp_format_timestamp(now() - interval '3 minutes') WHERE operation_id = ?",
       [claim.operation.id]
     );
     await repository().requestExecution(scope, requested);
@@ -806,7 +847,7 @@ describe("durable operations repository", () => {
       const claim = await createClaim();
       // Seed its first acceptance in the past; accepted execution identity is immutable.
       await getDb(env).execute(
-        "UPDATE operation_attempts SET execution_requested_at = (now() - (?::int * interval '1 minute'))::text WHERE operation_id = ?",
+        "UPDATE operation_attempts SET execution_requested_at = sdp_format_timestamp(now() - (?::int * interval '1 minute')) WHERE operation_id = ?",
         [age, claim.operation.id]
       );
       await repository().requestExecution(scope, claim);
@@ -1023,7 +1064,7 @@ describe("durable operations repository", () => {
     }
     const old = await createClaim({ requestKey: "aged-after-hot-window" });
     await getDb(env).execute(
-      "UPDATE operation_attempts SET execution_requested_at = (now() - interval '3 minutes')::text WHERE operation_id = ?",
+      "UPDATE operation_attempts SET execution_requested_at = sdp_format_timestamp(now() - interval '3 minutes') WHERE operation_id = ?",
       [old.operation.id]
     );
     await repository().requestExecution(scope, old);
@@ -1067,7 +1108,7 @@ describe("durable operations repository", () => {
     expect(recent?.seconds).toBeLessThanOrEqual(2);
     const oldClaim = await createClaim({ requestKey: "old-accepted" });
     await getDb(env).execute(
-      "UPDATE operation_attempts SET execution_requested_at = (now() - interval '3 minutes')::text WHERE operation_id = ?",
+      "UPDATE operation_attempts SET execution_requested_at = sdp_format_timestamp(now() - interval '3 minutes') WHERE operation_id = ?",
       [oldClaim.operation.id]
     );
     await repository().requestExecution(scope, oldClaim);

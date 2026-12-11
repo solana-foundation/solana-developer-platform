@@ -36,8 +36,8 @@ describe("shared Tokens price coordination", () => {
     return {
       kind: "priced",
       usdPrice,
-      snapshotFetchedAt: Date.now(),
-      expiresAt: Date.now() + 60_000,
+      snapshotFetchedAtMs: Date.now(),
+      expiresAtMs: Date.now() + 60_000,
     };
   }
 
@@ -81,14 +81,68 @@ describe("shared Tokens price coordination", () => {
     expect(one.claimed.length + two.claimed.length).toBe(2);
     expect(one.pending.length + two.pending.length).toBe(2);
     const owner = one.claimed.length > 0 ? "owner-1" : "owner-2";
-    const answer = new Map([["A", price(2)]]);
+    const priced = price(2);
+    const answer = new Map([["A", priced]]);
     await store.complete(["A", "B"], owner, answer);
     const read = await replica.lookup(["A", "B"], null);
     expect(read.prices).toEqual(answer);
+    const stored = await first.get(`${prefix}:price:v2:A`);
+    if (stored === null) throw new Error("Missing shared price");
+    expect(JSON.parse(stored)).toEqual(priced);
+    const [legacy, lease] = await first.mget(`${prefix}:price:A`, `${prefix}:lease:A`);
+    expect(JSON.parse(required(legacy))).toEqual({
+      kind: "priced",
+      usdPrice: priced.usdPrice,
+      snapshotFetchedAt: priced.snapshotFetchedAtMs,
+      expiresAt: priced.expiresAtMs,
+    });
+    expect(lease).toBeNull();
     expect(read.pending).toEqual([]);
+    expect(await first.exists(`${prefix}:price:v2:B`)).toBe(0);
     expect(await first.exists(`${prefix}:price:B`)).toBe(0);
-    expect(await first.pttl(`${prefix}:price:A`)).toBeGreaterThan(59_000);
-    expect(await first.pttl(`${prefix}:price:A`)).toBeLessThanOrEqual(60_000);
+    expect(await first.pttl(`${prefix}:price:v2:A`)).toBeGreaterThan(59_000);
+    expect(await first.pttl(`${prefix}:price:v2:A`)).toBeLessThanOrEqual(60_000);
+  });
+
+  it("reads the previous revision's answers after its shared leases are released", async () => {
+    const priced = price(2);
+    await first.set(`${prefix}:lease:A`, "previous-owner", "PX", 7_000);
+    await first.set(`${prefix}:lease:B`, "previous-owner", "PX", 7_000);
+
+    const pending = await replica.lookup(["A", "B"], "new-owner");
+    expect(pending.prices.size).toBe(0);
+    expect(pending.claimed).toEqual([]);
+    expect(pending.pending).toEqual(["A", "B"]);
+
+    // The old publisher writes only the old payloads before releasing ownership.
+    await first
+      .multi()
+      .psetex(
+        `${prefix}:price:A`,
+        60_000,
+        JSON.stringify({
+          kind: "priced",
+          usdPrice: priced.usdPrice,
+          snapshotFetchedAt: priced.snapshotFetchedAtMs,
+          expiresAt: priced.expiresAtMs,
+        })
+      )
+      .psetex(
+        `${prefix}:price:B`,
+        60_000,
+        JSON.stringify({ kind: "missing", expiresAt: priced.expiresAtMs })
+      )
+      .del(`${prefix}:lease:A`, `${prefix}:lease:B`)
+      .exec();
+
+    expect(await replica.lookup(pending.pending, null)).toEqual({
+      prices: new Map<string, DisplayPriceAnswer>([
+        ["A", priced],
+        ["B", { kind: "missing", expiresAtMs: priced.expiresAtMs }],
+      ]),
+      claimed: [],
+      pending: [],
+    });
   });
 
   it("releases failed mints without remembering a missing price", async () => {
@@ -99,8 +153,9 @@ describe("shared Tokens price coordination", () => {
 
   it("shares confirmed absences across replicas with the same bounded TTL as prices", async () => {
     await store.lookup(["A", "B"], "one");
+    const expiresAtMs = Date.now() + 60_000;
     const answer = new Map<string, DisplayPriceAnswer>([
-      ["A", { kind: "missing", expiresAt: Date.now() + 60_000 }],
+      ["A", { kind: "missing", expiresAtMs }],
       ["B", price(2)],
     ]);
     await store.complete(["A", "B"], "one", answer);
@@ -109,8 +164,12 @@ describe("shared Tokens price coordination", () => {
     expect(read.prices).toEqual(answer);
     expect(read.claimed).toEqual([]);
     expect(read.pending).toEqual([]);
-    expect(await first.pttl(`${prefix}:price:A`)).toBeGreaterThan(59_000);
-    expect(await first.pttl(`${prefix}:price:A`)).toBeLessThanOrEqual(60_000);
+    expect(JSON.parse(required(await first.get(`${prefix}:price:A`)))).toEqual({
+      kind: "missing",
+      expiresAt: expiresAtMs,
+    });
+    expect(await first.pttl(`${prefix}:price:v2:A`)).toBeGreaterThan(59_000);
+    expect(await first.pttl(`${prefix}:price:v2:A`)).toBeLessThanOrEqual(60_000);
   });
 
   it("reuses confirmed absences from Redis after the process cache is cleared", async () => {
@@ -139,6 +198,7 @@ describe("shared Tokens price coordination", () => {
     await first.set(`${prefix}:lease:A`, "new", "PX", 7_000);
     await store.complete(["A"], "old", new Map([["A", price(1)]]));
     expect(await first.get(`${prefix}:lease:A`)).toBe("new");
+    expect(await first.exists(`${prefix}:price:v2:A`)).toBe(0);
     expect(await first.exists(`${prefix}:price:A`)).toBe(0);
     const fresh = new Map([["A", price(2)]]);
     await replica.complete(["A"], "new", fresh);

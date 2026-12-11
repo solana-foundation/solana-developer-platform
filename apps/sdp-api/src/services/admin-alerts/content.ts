@@ -15,6 +15,7 @@ import {
   type CustodyProvider,
 } from "@sdp/types/custody";
 import { ORGANIZATION_ROLES } from "@sdp/types/roles";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
 import type { EmailContent, EmailDetail } from "@/services/email-layout";
 
@@ -241,7 +242,7 @@ const TIME_FORMAT = new Intl.DateTimeFormat("en-GB", {
 const CLOCK_FORMAT = new Intl.DateTimeFormat("en-GB", { timeStyle: "short", timeZone: "UTC" });
 
 function utc(iso: string): string {
-  return `${TIME_FORMAT.format(new Date(iso))} UTC`;
+  return `${TIME_FORMAT.format(parseStoredTimestamp(iso))} UTC`;
 }
 
 /** A money window, such as "30 Oct 2026, 10:00 to 10:01 UTC". */

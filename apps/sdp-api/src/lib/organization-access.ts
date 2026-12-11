@@ -1,9 +1,5 @@
 import type { Action } from "@sdp/types/actions";
-import {
-  API_KEY_WALLET_SCOPES,
-  type ApiKeyEnvironment,
-  type RateLimitTier,
-} from "@sdp/types/api-keys";
+import { API_KEY_WALLET_SCOPES, type ApiKeyEnvironment } from "@sdp/types/api-keys";
 import type { OrganizationSettings } from "@sdp/types/organizations";
 import {
   ORGANIZATION_SUSPENDED_REASON,
@@ -129,7 +125,6 @@ type ApiKeyAuthorizationRow = ApiKeyLifecycleColumns & {
   grants: unknown;
   grants_assigned: boolean;
   allowed_ips: string | null;
-  rate_limit_tier: RateLimitTier;
   wallet_scope: string;
   signing_wallet_ids: unknown;
   environment: ApiKeyEnvironment;
@@ -141,15 +136,15 @@ type ApiKeyAuthorizationRow = ApiKeyLifecycleColumns & {
 /** Everything an API key may do on this request, all from one read. */
 /** How a request names its API key row. */
 export type ApiKeyLookup =
-  /** A presented key: its hash, and an `sf_` key's key ID (null for `sk_`). */
-  | { kind: "secret"; keyHash: string; publicId: string | null }
+  /** A presented key: its secret's hash and its key ID. */
+  | { kind: "secret"; keyHash: string; publicId: string }
   /** A key the gateway authenticated and named by key ID (HOO-2256). */
   | { kind: "gateway"; publicId: string };
 
 /**
  * What the instance's refusal and throttle caches remember a lookup by: the
- * hash of a presented key, or the key ID the gateway named. An `sf_` key's
- * hash covers its secret alone, so its key ID is part of the entry: a secret
+ * hash of a presented key, or the key ID the gateway named. A key's hash
+ * covers its secret alone, so its key ID is part of the entry: a secret
  * refused under a wrong key ID must not refuse the real key. Prefixed so no
  * two kinds of entry can collide.
  */
@@ -157,7 +152,7 @@ export function apiKeyRefusalKey(lookup: ApiKeyLookup): string {
   if (lookup.kind === "gateway") {
     return `gateway:${lookup.publicId}`;
   }
-  return lookup.publicId === null ? lookup.keyHash : `sf:${lookup.publicId}:${lookup.keyHash}`;
+  return `sf:${lookup.publicId}:${lookup.keyHash}`;
 }
 
 export interface ApiKeyAuthorization {
@@ -167,7 +162,6 @@ export interface ApiKeyAuthorization {
   /** The key's explicit grants: aliases expanded, unknown strings dropped. */
   grants: Action[];
   environment: ApiKeyEnvironment;
-  rateLimitTier: RateLimitTier;
   /** The organization's raw settings, for its entitlements. */
   settings: string | null;
   walletAccess: WalletAccess;
@@ -199,7 +193,7 @@ export async function authorizeApiKey(
   const row = await getDb(c.env)
     .prepare(
       `SELECT ak.id, ak.organization_id, ak.project_id, ak.grants, ak.grants_assigned,
-              ak.allowed_ips, ak.rate_limit_tier,
+              ak.allowed_ips,
               ak.status, ak.expires_at, ak.rotation_deadline, ak.wallet_scope,
               ARRAY(
                 SELECT s.custody_wallet_id
@@ -213,13 +207,11 @@ export async function authorizeApiKey(
          JOIN organizations o ON o.id = ak.organization_id
          JOIN projects p ON p.id = ak.project_id AND p.organization_id = ak.organization_id
         WHERE ${
-          lookup.kind === "secret"
-            ? "ak.key_hash = ? AND ak.public_id IS NOT DISTINCT FROM ?"
-            : "ak.public_id = ?"
+          lookup.kind === "secret" ? "ak.key_hash = ? AND ak.public_id = ?" : "ak.public_id = ?"
         }`
     )
     // A presented key: the key ID must match the row the secret belongs to,
-    // since an `sf_` secret under another key's ID is no key at all. A
+    // since a secret under another key's ID is no key at all. A
     // gateway identity: the gateway verified the secret; the ID names the row.
     .bind(...(lookup.kind === "secret" ? [lookup.keyHash, lookup.publicId] : [lookup.publicId]))
     .first<ApiKeyAuthorizationRow>();
@@ -275,7 +267,6 @@ export async function authorizeApiKey(
     projectId: row.project_id,
     grants: parseGrantsColumn(row.grants),
     environment: row.environment,
-    rateLimitTier: row.rate_limit_tier,
     settings: row.settings,
     walletAccess:
       walletScopeSchema.parse(row.wallet_scope) === "all"

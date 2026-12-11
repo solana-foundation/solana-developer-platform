@@ -9,12 +9,15 @@
  * traffic and however many instances run. A store that fails only costs the sharing: the instance
  * carries on with its own copy and the source, and logs each failed store call.
  */
+import { z } from "zod";
 import type { KVStore } from "@/runtime/kv";
 import { getLogger } from "@/runtime/logger";
 
-export interface RefreshingCacheOptions {
+export interface RefreshingCacheOptions<T> {
   /** Names the value in the shared store; bump its version when the value's shape changes. */
   key: string;
+  /** Validates values read from the shared store. */
+  valueSchema: z.ZodType<T>;
   freshForMs: number;
   /** How long past fresh a copy is still served while a refresh runs. */
   servableForMs: number;
@@ -46,7 +49,7 @@ export interface RefreshingCache<T> {
 
 interface Stored<T> {
   value: T;
-  storedAt: number;
+  storedAtMs: number;
 }
 
 type StoreCall = "read" | "claim" | "write" | "release";
@@ -58,19 +61,26 @@ const CLAIMED_REFRESH_POLL_MS = 250;
 /**
  * A value kept warm from its source and, given a `kv` on read, shared across instances.
  *
- * @param options - The shared store's key, how long a copy stays fresh and then servable, how
- *   long a failed read holds off the next one, and how long to wait on another instance's refresh.
+ * @param options - The shared store's key and value schema, how long a copy stays fresh and then
+ *   servable, how long a failed read holds off the next one, and how long to wait on another
+ *   instance's refresh.
  * @returns The cache; its `read` answers from memory, the shared store or the source.
  */
-export function createRefreshingCache<T>(options: RefreshingCacheOptions): RefreshingCache<T> {
+export function createRefreshingCache<T>(options: RefreshingCacheOptions<T>): RefreshingCache<T> {
+  const sharedEntrySchema = z.object({
+    value: options.valueSchema,
+    storedAtMs: z.int(),
+  });
+  // A refresh publishes a copy for callers using this cache version.
   const claimKey = `${options.key}:refresh`;
   const servableMs = options.freshForMs + options.servableForMs;
   let local: Stored<T> | null = null;
   let refreshing: Promise<Stored<T>> | null = null;
-  let failure: { at: number; error: unknown } | null = null;
+  let failure: { atMs: number; error: unknown } | null = null;
 
-  const isFresh = (entry: Stored<T>, now: number) => now - entry.storedAt < options.freshForMs;
-  const isServable = (entry: Stored<T>, now: number) => now - entry.storedAt < servableMs;
+  const isFresh = (entry: Stored<T>, nowMs: number) =>
+    nowMs - entry.storedAtMs < options.freshForMs;
+  const isServable = (entry: Stored<T>, nowMs: number) => nowMs - entry.storedAtMs < servableMs;
 
   function storeFailed(call: StoreCall, error: unknown): void {
     getLogger().warn(
@@ -85,10 +95,13 @@ export function createRefreshingCache<T>(options: RefreshingCacheOptions): Refre
   }
 
   async function readShared(kv: KVStore): Promise<Stored<T> | null> {
-    return kv.get<Stored<T>>(options.key, "json").catch((error: unknown) => {
+    try {
+      const entry = await kv.get<unknown>(options.key, "json");
+      return entry === null ? null : sharedEntrySchema.parse(entry);
+    } catch (error) {
       storeFailed("read", error);
       return null;
-    });
+    }
   }
 
   /** The claimer's copy once stored, or null once it gave up the claim without one or the wait ran
@@ -136,7 +149,7 @@ export function createRefreshingCache<T>(options: RefreshingCacheOptions): Refre
       }
     }
     try {
-      const entry = { value: await request.load(), storedAt: Date.now() };
+      const entry = { value: await request.load(), storedAtMs: Date.now() };
       local = entry;
       failure = null;
       if (kv) {
@@ -148,7 +161,7 @@ export function createRefreshingCache<T>(options: RefreshingCacheOptions): Refre
       }
       return entry;
     } catch (error) {
-      failure = { at: Date.now(), error };
+      failure = { atMs: Date.now(), error };
       throw error;
     } finally {
       if (kv && claim) {
@@ -178,15 +191,15 @@ export function createRefreshingCache<T>(options: RefreshingCacheOptions): Refre
       if (
         shared &&
         isServable(shared, Date.now()) &&
-        (local === null || shared.storedAt > local.storedAt)
+        (local === null || shared.storedAtMs > local.storedAtMs)
       ) {
         local = shared;
       }
-      const now = Date.now();
-      if (local && isFresh(local, now)) return local.value;
+      const nowMs = Date.now();
+      if (local && isFresh(local, nowMs)) return local.value;
       const lastFailure = failure;
-      const coolingDown = lastFailure !== null && now - lastFailure.at < options.retryAfterMs;
-      if (local && isServable(local, now)) {
+      const coolingDown = lastFailure !== null && nowMs - lastFailure.atMs < options.retryAfterMs;
+      if (local && isServable(local, nowMs)) {
         // The stale copy answers this request either way; the refresh records its own failure,
         // which the next read reports, and the runner owns its rejection.
         if (!coolingDown) request.waitUntil(startRefresh(request, shared));

@@ -1,13 +1,9 @@
 import type { PaymentTransferSummary } from "@sdp/types/payments";
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
-import { getMessages, type MessageKey } from "@/i18n/messages";
-import { type TranslationValues, translate } from "@/i18n/translate";
+import { translateEnglish as t } from "@/test/i18n";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
 import { rampPhase, rampPhaseCopy, rampTransferPollInterval } from "./ramp-phase";
-
-const messages = getMessages("en");
-const t = (key: MessageKey, values?: TranslationValues) => translate(messages, key, values);
 
 function transfer(overrides: Partial<PaymentTransferSummary>): PaymentTransferSummary {
   return {

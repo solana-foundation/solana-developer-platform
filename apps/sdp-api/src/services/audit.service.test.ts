@@ -714,6 +714,7 @@ describe("AuditService", () => {
 
       const sql = String(prepare.mock.calls[0]?.[0]);
       expect(sql).toContain("a.action = ?");
+      expect(sql).toContain("ORDER BY a.ledger_sequence DESC");
       expect(bind).toHaveBeenCalledWith("org_1", "tok_1", "tok_1", "freeze", 10, 5);
     });
 

@@ -54,19 +54,24 @@ const BAND_TONES: Record<
 /**
  * A record's state as the design heads it: the tone's glyph, then the state in its ink over a
  * line saying what it means, both 14px, on a tile tinted by the tone, with the actions it asks
- * for at the end. Side by side from a 42rem container; stacked on a phone.
+ * for at the end. Side by side from a 42rem container; stacked on a phone. A change of tone
+ * eases the tint, so a state that turns (under way, then done) changes colour rather than
+ * flashing.
  */
 export function StateBand({
   tone,
   state,
   children,
   action,
+  glyph,
 }: {
   tone: StateBandTone;
   state: string;
   /** What the state means for the reader. */
   children?: ReactNode;
   action?: ReactNode;
+  /** A 16px glyph in place of the tone's icon, such as the dot of work under way. */
+  glyph?: ReactNode;
 }) {
   const colors = BAND_TONES[tone];
   const Icon = colors.icon;
@@ -74,13 +79,13 @@ export function StateBand({
     <div
       data-state-band={tone}
       className={cn(
-        "flex flex-col items-start gap-3 rounded-card px-5 py-3 @2xl:flex-row @2xl:items-center @2xl:justify-between @2xl:gap-6",
+        "flex flex-col items-start gap-3 rounded-card px-5 py-3 transition-colors duration-200 ease-out @2xl:flex-row @2xl:items-center @2xl:justify-between @2xl:gap-6",
         colors.band
       )}
     >
       <div className="flex w-full min-w-0 items-start gap-3 @2xl:flex-1">
         <span aria-hidden="true" className={cn("flex h-5 shrink-0 items-center", colors.glyph)}>
-          <Icon className="size-4" />
+          {glyph ?? <Icon className="size-4" />}
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <p className={cn("text-body font-medium", colors.word)}>{state}</p>

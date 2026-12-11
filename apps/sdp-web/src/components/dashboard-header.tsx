@@ -9,6 +9,7 @@ import Link from "next/link";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { ACCOUNT_TABS } from "@/app/(session)/dashboard/[projectId]/account/account-tabs";
+import { API_KEY_DETAIL_TABS } from "@/app/(session)/dashboard/[projectId]/api-keys/api-key-detail-tabs";
 import {
   INTEGRATION_FAMILY_COPY_KEYS,
   type IntegrationSectionFamily,
@@ -80,6 +81,7 @@ type DashboardPageConfig = {
    * member with `capability`: on a phone they take a row of their own under the title.
    */
   actionPlaceholder?: { node: ReactNode; capability: keyof DashboardCapabilities };
+  subline?: ReactNode;
   /** One line under a marked title saying what the page's subject is (a provider's purpose). */
   description?: string;
   /** The module whose maturity badge sits after the title (Earn's Beta), from its release maturity. */
@@ -245,6 +247,8 @@ type DashboardTopBarProps = {
   description?: string;
   /** Set after the title on its line (a record's status). */
   badge?: ReactNode;
+  subline?: ReactNode;
+  titleEditor?: ReactNode;
 };
 
 export function HeaderBackAction({
@@ -321,13 +325,20 @@ function PageTitleLine({
   mark,
   description,
   badge,
+  titleEditor,
 }: {
   title: string;
   mark?: ReactNode;
   description?: string;
   badge?: ReactNode;
+  titleEditor?: ReactNode;
 }) {
-  const heading = (
+  const heading = titleEditor ? (
+    <>
+      <h1 className="sr-only">{title}</h1>
+      {titleEditor}
+    </>
+  ) : (
     <h1 className="min-w-0 max-w-full break-words text-page-title font-medium text-primary">
       {title}
     </h1>
@@ -369,6 +380,8 @@ export function StackedDashboardTopBar({
   mark,
   description,
   badge,
+  subline,
+  titleEditor,
 }: {
   navigation: ReactNode;
   title: string;
@@ -382,6 +395,8 @@ export function StackedDashboardTopBar({
   description?: string;
   /** Set after the title on its line. */
   badge?: ReactNode;
+  subline?: ReactNode;
+  titleEditor?: ReactNode;
 }) {
   return (
     <div
@@ -407,9 +422,20 @@ export function StackedDashboardTopBar({
               {above}
             </div>
           ) : null}
-          <PageTitleLine title={title} mark={mark} description={description} badge={badge} />
+          <PageTitleLine
+            title={title}
+            mark={mark}
+            description={description}
+            badge={badge}
+            titleEditor={titleEditor}
+          />
         </div>
       )}
+      {subline && !hideTitle ? (
+        <div className="col-span-3 row-start-3 min-w-0 text-body text-secondary md:col-span-1 md:col-start-1 md:row-start-2">
+          {subline}
+        </div>
+      ) : null}
       {/* An empty state whose action repeats this one (New, Add) hides it: the shell's
           section is the `page` group and the state carries the attribute. Under a back link
           the design sets the action on the title's row (a contact's Pay, a token's Explorer),
@@ -418,7 +444,9 @@ export function StackedDashboardTopBar({
       {action ? (
         <div
           className={cn(
-            "col-span-3 row-start-3 mt-2 flex items-center justify-start group-has-[[data-hides-page-action]]/page:hidden md:col-span-1 md:col-start-3 md:row-start-1 md:mt-0 md:ml-3 md:has-[[data-align-title]]:self-end",
+            "col-span-3",
+            subline ? "row-start-4" : "row-start-3",
+            "mt-2 flex items-center justify-start group-has-[[data-hides-page-action]]/page:hidden md:col-span-1 md:col-start-3 md:row-start-1 md:mt-0 md:ml-3 md:has-[[data-align-title]]:self-end",
             above && "md:self-end"
           )}
         >
@@ -524,6 +552,8 @@ export function DashboardTopBar({
   mark,
   description,
   badge,
+  subline,
+  titleEditor,
 }: DashboardTopBarProps) {
   const centersPageTitle =
     titleVisibility !== "screen-reader-only" &&
@@ -540,6 +570,8 @@ export function DashboardTopBar({
         mark={mark}
         description={description}
         badge={badge}
+        subline={subline}
+        titleEditor={titleEditor}
         action={action}
       />
     );
@@ -905,6 +937,13 @@ function getAccessControlPageConfig(
     return {
       title: t("Shared.dashboardShell.apiKeys"),
       contentWidthClass: PAGE_WIDTH,
+      headerAction: {
+        label: t("Shared.dashboardShell.createApiKey"),
+        href: "/dashboard/api-keys/new",
+        icon: "plus",
+        variant: "primary",
+        capability: "canManageApiKeys",
+      },
     };
   }
   if (pathname === "/dashboard/api-keys/new") {
@@ -915,13 +954,24 @@ function getAccessControlPageConfig(
       contentWidthClass: "max-w-none",
     });
   }
-  if (pathname.startsWith("/dashboard/api-keys/") && pathname.endsWith("/edit")) {
-    return actionPageConfig({
-      title: t("Shared.dashboardShell.editApiKey"),
-      backHref: "/dashboard/api-keys",
-      backLabel: t("Shared.dashboardShell.backToApiKeys"),
-      contentWidthClass: "max-w-none",
-    });
+  if (/^\/dashboard\/api-keys\/[^/]+$/.test(pathname)) {
+    return {
+      title: t("Shared.dashboardShell.apiKey"),
+      subline: (
+        <span className="flex h-5 items-center">
+          <SkeletonBlock className="h-4 w-72 max-w-full" />
+        </span>
+      ),
+      contentWidthClass: "max-w-flow",
+      backAction: {
+        href: "/dashboard/api-keys",
+        label: t("Shared.dashboardShell.apiKeys"),
+      },
+      headerTabs: {
+        tabs: API_KEY_DETAIL_TABS.map((tab) => ({ id: tab.id, label: t(tab.labelKey) })),
+        hideOnMobile: false,
+      },
+    };
   }
   return null;
 }

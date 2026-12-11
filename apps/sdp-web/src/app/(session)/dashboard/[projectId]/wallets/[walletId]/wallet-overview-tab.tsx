@@ -15,7 +15,6 @@ import {
   resolveTotalBalance,
   resolveUsdBalanceValue,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
-import { formatDate } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import {
   PAYMENTS_TABLE_CELL,
   PAYMENTS_TABLE_HEAD,
@@ -40,6 +39,7 @@ import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
+import { formatDate } from "@/lib/date-format";
 import {
   receiptHoldingValue,
   useEarnReceiptTokens,
@@ -196,7 +196,7 @@ function BalanceBlock({
             )}
           </RecordFact>
           <RecordFact label={t("DashboardCustody.created")} last>
-            {formatDate(wallet.createdAt, locale, timeZone) ?? "—"}
+            {formatDate(locale, timeZone, wallet.createdAt) ?? "—"}
           </RecordFact>
           <RecordFact label={t("DashboardCustody.address")}>
             <span className="truncate tabular-nums" title={wallet.publicKey}>

@@ -11,7 +11,6 @@ import {
   resolveTransferTokenLabel,
   shortenAddress,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
-import { formatDate } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import {
   PAYMENTS_TABLE_CELL,
   PAYMENTS_TABLE_HEAD,
@@ -24,6 +23,7 @@ import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
+import { formatDate } from "@/lib/date-format";
 import {
   useEarnReceiptTokens,
   useWalletEarnHoldings,
@@ -249,7 +249,7 @@ export function WalletActivityTable({
                       "whitespace-nowrap text-secondary tabular-nums"
                     )}
                   >
-                    {formatDate(row.createdAt, locale, timeZone) ?? "—"}
+                    {formatDate(locale, timeZone, row.createdAt) ?? "—"}
                   </TableCell>
                   <TableCell className={cn(PAYMENTS_TABLE_CELL, "text-right")}>
                     <RowDisclosureButton

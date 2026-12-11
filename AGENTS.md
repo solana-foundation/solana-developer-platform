@@ -76,6 +76,10 @@ Public docs and AI artifacts should mirror the supported public surface only.
   an API PR with no docs change says why.
 
 - Follow `docs/contributing/code-standards.md` (correctness, concurrency, TypeScript, API, and dashboard rules). Reviews enforce it.
+- Use `timestamptz` for new PostgreSQL instants, UTC with milliseconds on the API,
+  and the viewer's locale and time zone for display. Follow the shared
+  [timestamp rules](docs/contributing/code-standards.md#timestamps) for cache
+  units, existing text columns, and rolling migrations.
 - Every new ramp provider and ramp settlement change follows
   `docs/contributing/ramp-provider-safety.md` before review or release.
   `docs/testing/ramps-sandbox.md` shows how to run one end to end against the

@@ -20,6 +20,12 @@ columns leave. Reach rows through plain columns instead: `list`'s `movementId`
 goes movement, attempt, operation, each by key. `EXPLAIN` a new plan as the
 runtime role (the test database's), never as a superuser, which skips RLS.
 
+Use `timestamptz` for new columns that represent instants. For existing mixed
+timestamp text, use `sdp_parse_timestamp` to compare instants and check the
+resulting query plan as the runtime role. Preserve original audit ledger
+strings used for hashing. See the shared
+[timestamp rules](../../../../../docs/contributing/code-standards.md#timestamps).
+
 ## Earn: one movement ledger
 
 `earn_movements` is the single authoritative record of every Earn money

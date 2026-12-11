@@ -1,4 +1,6 @@
 import { aroundEach, describe, expect, it } from "vitest";
+import { type ProviderCallFault, UnattributedCallError } from "#/outcome";
+import type { CredentialCheck } from "#/provider";
 import { inClusterScope } from "#/test/cluster-scope";
 import { stubProviderFetch } from "#/test/provider-fetch";
 import { TEST_PROVIDER_ORIGIN, wireSender } from "#/test/wire-sender";
@@ -53,6 +55,25 @@ describe("checkPrivyCredential", () => {
     stubProviderFetch().mockRejectedValueOnce(new TypeError("network failure"));
 
     await expect(checkPrivyCredential(CREDENTIAL)).resolves.toBe("retry_unknown");
+  });
+
+  it.each<[CredentialCheck, string, ProviderCallFault]>([
+    [
+      "failed",
+      "a credential Safe Proxy cannot use",
+      { kind: "refused_by_proxy", proxyCode: "sdp_safe_proxy_credential_unusable" },
+    ],
+    [
+      "retry_unknown",
+      "another Safe Proxy refusal",
+      { kind: "refused_by_proxy", proxyCode: "sdp_safe_proxy_endpoint_not_allowed" },
+    ],
+  ])("classifies a check as %s for %s", async (expected, _case, fault) => {
+    const refused = async () => {
+      throw new UnattributedCallError(fault, 404);
+    };
+
+    await expect(checkPrivyCredential(refused)).resolves.toBe(expected);
   });
 
   it.each([

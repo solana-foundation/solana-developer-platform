@@ -1,5 +1,4 @@
 import { JupiterLendVaultDirectClient } from "@sdp/jupiter-lend/client";
-import { hashString } from "@sdp/payments/hash";
 import * as earnShelf from "@sdp/types/earn-shelf";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
@@ -13,6 +12,7 @@ import * as redisStores from "@/runtime/kv-redis";
 import * as executionRegistry from "@/services/earn/execution-registry";
 import * as vaultWallet from "@/services/earn/vault-wallet.service";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
+import { testApiKey } from "@/test/helpers/api-keys";
 import { recordCallScopes } from "@/test/helpers/cluster-scope";
 import { admitToTestEarnShelf, resetTestEarnShelf } from "@/test/helpers/earn-shelf";
 import { env } from "@/test/helpers/env";
@@ -81,8 +81,8 @@ const TEST_ORG = { id: "org_earn_ext", name: "Earn External Org", slug: "earn-ex
 const TEST_PROJECT = { id: "prj_test_earn_ext", slug: "test-earn-ext-project" };
 const TEST_PRODUCTION_PROJECT = { id: "prj_test_earn_ext_prod", slug: "test-earn-ext-prod" };
 const TEST_USER = { id: "usr_earn_ext", email: "earn-ext@example.com" };
-const TEST_API_KEY = { id: "key_earn_ext", raw: "sk_test_earn_ext", prefix: "sk_test_ear" };
-const PROD_API_KEY = { id: "key_earn_ext_prod", raw: "sk_live_earn_ext", prefix: "sk_live_ear" };
+const TEST_API_KEY = testApiKey("key_earn_ext");
+const PROD_API_KEY = testApiKey("key_earn_ext_prod");
 
 const TEST_SEEDED_API_KEY: SeededApiKey = {
   id: TEST_API_KEY.id,
@@ -90,7 +90,6 @@ const TEST_SEEDED_API_KEY: SeededApiKey = {
   projectId: TEST_PROJECT.id,
   grants: ALL_API_KEY_GRANTS,
   environment: "sandbox",
-  rateLimitTier: "standard",
   allowedIps: null,
   status: "active",
   expiresAt: null,
@@ -108,11 +107,6 @@ const VAULT = "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx";
 const OWNER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 
 async function seedAuth(): Promise<void> {
-  const keyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
-  await seedApiKeyRow(env, keyHash, TEST_SEEDED_API_KEY);
-  const prodKeyHash = await hashString(PROD_API_KEY.raw, env.API_KEY_PEPPER);
-  await seedApiKeyRow(env, prodKeyHash, PROD_CACHED_API_KEY);
-
   await getDb(env).batch([
     getDb(env)
       .prepare(
@@ -129,38 +123,8 @@ async function seedAuth(): Promise<void> {
     members: [],
     ids: { sandbox: TEST_PROJECT.id, production: TEST_PRODUCTION_PROJECT.id },
   });
-  await getDb(env).batch([
-    getDb(env)
-      .prepare(
-        `INSERT INTO api_keys
-           (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status)
-         VALUES (?, ?, ?, ?, 'Earn Ext Test Key', ?, ?, ?, 'active')`
-      )
-      .bind(
-        TEST_API_KEY.id,
-        TEST_ORG.id,
-        TEST_PROJECT.id,
-        TEST_USER.id,
-        TEST_API_KEY.prefix,
-        keyHash,
-        ALL_API_KEY_GRANTS
-      ),
-    getDb(env)
-      .prepare(
-        `INSERT INTO api_keys
-           (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status)
-         VALUES (?, ?, ?, ?, 'Earn Ext Prod Key', ?, ?, ?, 'active')`
-      )
-      .bind(
-        PROD_API_KEY.id,
-        TEST_ORG.id,
-        TEST_PRODUCTION_PROJECT.id,
-        TEST_USER.id,
-        PROD_API_KEY.prefix,
-        prodKeyHash,
-        ALL_API_KEY_GRANTS
-      ),
-  ]);
+  await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
+  await seedApiKeyRow(env, PROD_API_KEY, PROD_CACHED_API_KEY);
 }
 
 async function seedStrategy(

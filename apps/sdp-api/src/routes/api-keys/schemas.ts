@@ -1,6 +1,7 @@
 import { isValidIpRange } from "@sdp/ip/ip-range";
 import { ACTIONS, isApiKeyGrantableAction } from "@sdp/types/actions";
 import { API_KEY_WALLET_SCOPES } from "@sdp/types/api-keys";
+import { timestampInputSchema } from "@sdp/types/timestamps";
 import { z } from "zod";
 
 const apiKeyAllowedIpSchema = z.string().refine(isValidIpRange, {
@@ -73,7 +74,7 @@ export const apiKeyCreateSchema = z.strictObject({
   walletScope: z.enum(API_KEY_WALLET_SCOPES),
   walletIds: apiKeyWalletIdsSchema.optional(),
   allowedIps: z.array(apiKeyAllowedIpSchema).optional(),
-  expiresAt: z.string().datetime().optional(),
+  expiresAt: timestampInputSchema.optional(),
   connectionId: z.never().optional(),
   // Creating a key never creates a wallet (HOO-2099): two writes in one
   // request could leave a provider wallet with no key.
@@ -90,13 +91,11 @@ export const apiKeyUpdateSchema = z.strictObject({
   walletScope: z.enum(API_KEY_WALLET_SCOPES).optional(),
   walletIds: apiKeyWalletIdsSchema.optional(),
   allowedIps: z.array(apiKeyAllowedIpSchema).nullable().optional(),
-  expiresAt: z.string().datetime().nullable().optional(),
+  expiresAt: timestampInputSchema.nullable().optional(),
   ...retiredApiKeyFields,
 });
 
-export const apiKeyRotateSchema = z.object({
-  gracePeriodHours: z.number().min(0).max(168).optional(), // Max 7 days
-});
+export const apiKeyRotateSchema = z.strictObject({});
 
 export const apiKeyRevokeSchema = z.strictObject({
   confirmation: z.string().trim().min(1).optional(),

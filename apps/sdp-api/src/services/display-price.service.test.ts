@@ -71,8 +71,8 @@ describe("Tokens display prices", () => {
     const value: DisplayPrice = {
       kind: "priced",
       usdPrice: 2,
-      snapshotFetchedAt: Date.now(),
-      expiresAt: Date.now() + 60_000,
+      snapshotFetchedAtMs: Date.now(),
+      expiresAtMs: Date.now() + 60_000,
     };
     store.lookup
       .mockResolvedValueOnce({ prices: new Map(), claimed: [], pending: ["A"] })
@@ -194,7 +194,7 @@ describe("Tokens display prices", () => {
   it("preserves a shared confirmed absence's original expiry in the local cache", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     store.lookup.mockResolvedValueOnce({
-      prices: new Map([["A", { kind: "missing", expiresAt: Date.now() + 1_000 }]]),
+      prices: new Map([["A", { kind: "missing", expiresAtMs: Date.now() + 1_000 }]]),
       claimed: [],
       pending: [],
     });
@@ -390,8 +390,8 @@ describe("Tokens display prices", () => {
     const value: DisplayPrice = {
       kind: "priced",
       usdPrice: 7,
-      snapshotFetchedAt: Date.now(),
-      expiresAt: Date.now() + 60_000,
+      snapshotFetchedAtMs: Date.now(),
+      expiresAtMs: Date.now() + 60_000,
     };
     store.lookup.mockImplementation(async (mints, owner) => ({
       prices: new Map(mints.includes(cachedMint) ? [[cachedMint, value]] : []),

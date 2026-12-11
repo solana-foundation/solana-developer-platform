@@ -7784,6 +7784,47 @@ describe("Payments routes — recurring", () => {
       });
     });
 
+    // Rotation already deactivated the key, so the deactivation answers as a repeat.
+    it("cancels what a key activated when a person deactivates it after rotating it", async () => {
+      const activated = await activateRecurringPaymentFixture({
+        ...DEFAULT_RECURRING_FIXTURE,
+        headers: RECURRING_HEADERS,
+      });
+      const { headers } = await authenticateTestClerkUser(env, getDb(env), {
+        userId: TEST_USER.id,
+        email: TEST_USER.email,
+        clerkUserId: `clerk_${TEST_USER.id}`,
+        organizationId: TEST_ORG.id,
+        clerkOrgId: "clerk_org_recurring_member",
+        orgSlug: TEST_ORG.slug,
+        role: "admin",
+      });
+      const session = headers(TEST_PROJECT.id);
+      const keyPath = `/v1/api-keys/${TEST_API_KEY.id}`;
+      const rotation = await baseApp.request(
+        `${keyPath}/rotate`,
+        { method: "POST", headers: session },
+        env
+      );
+      expect(rotation.status).toBe(201);
+
+      const response = await baseApp.request(
+        keyPath,
+        {
+          method: "DELETE",
+          headers: session,
+          body: JSON.stringify({ cancelRecurringPayments: true }),
+        },
+        env
+      );
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        data: { recurringPayments: { canceled: [activated.id], failed: [] } },
+      });
+      expect(await statusOf(activated.id)).toBe("canceled");
+    });
+
     it("cancels a paused payment the key activated", async () => {
       const activated = await activateRecurringPaymentFixture({
         ...DEFAULT_RECURRING_FIXTURE,

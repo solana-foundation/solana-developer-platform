@@ -199,6 +199,8 @@ export function watchServer({ port, disableCron }) {
     // deployed services must set SDP_RELEASE_CHANNEL (the boot check refuses one without it).
     SDP_RELEASE_CHANNEL:
       localEnv.SDP_RELEASE_CHANNEL ?? process.env.SDP_RELEASE_CHANNEL ?? "experimental",
+    GCP_SECRET_MANAGER_PROJECT_ID: "sdp-local",
+    GCP_SECRET_MANAGER_SECRET_PREFIX: "sdp-provider-credentials",
     DATABASE_URL: databaseUrl,
     REDIS_URL: redisUrl,
     PORT: port,

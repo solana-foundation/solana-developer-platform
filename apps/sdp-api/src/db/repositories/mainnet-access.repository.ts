@@ -110,7 +110,7 @@ export class MainnetAccessRepository {
        SET jurisdiction_country_code = ?, terms_accepted_version = ?,
            mainnet_requested_at = sdp_iso_now(), mainnet_requested_by_user_id = ?,
            mainnet_foundation_contact_email = ?, mainnet_use_case = ?,
-           updated_at = sdp_datetime_now()
+           updated_at = sdp_iso_now()
        WHERE id = ? AND mainnet_requested_at IS NULL
        RETURNING ${COLUMNS}`,
       [
@@ -196,7 +196,7 @@ export class MainnetAccessRepository {
   async setCountry(organizationId: string, countryCode: CountryCode): Promise<MainnetAccessRow> {
     const columns = await this.db.queryOne<StoredColumns>(
       `UPDATE organizations
-       SET jurisdiction_country_code = ?, updated_at = sdp_datetime_now()
+       SET jurisdiction_country_code = ?, updated_at = sdp_iso_now()
        WHERE id = ?
        RETURNING ${COLUMNS}`,
       [countryCode, organizationId]
@@ -213,7 +213,7 @@ export class MainnetAccessRepository {
            mainnet_requested_at = NULL, mainnet_requested_by_user_id = NULL,
            mainnet_request_notified_at = NULL, mainnet_request_sending_at = NULL,
            mainnet_foundation_contact_email = NULL, mainnet_use_case = NULL,
-           updated_at = sdp_datetime_now()
+           updated_at = sdp_iso_now()
        WHERE id = ?`,
       [organizationId]
     );

@@ -1,6 +1,7 @@
 import { PAYMENT_SUBSCRIPTION_STATUSES } from "@sdp/types/payments";
+import { timestampInputSchema } from "@sdp/types/timestamps";
 import { z } from "zod";
-import { recurringTimestampSchema, solanaAddressSchema } from "@/routes/payments/schemas";
+import { solanaAddressSchema } from "@/routes/payments/schemas";
 
 export const subscriptionIdParamsSchema = z.object({
   subscriptionId: z.string().min(1),
@@ -38,7 +39,7 @@ export const listSubscriptionsQuerySchema = z.object({
   planId: z.string().min(1).optional(),
   counterpartyId: z.string().min(1).optional(),
   status: paymentSubscriptionStatusSchema.optional(),
-  dueBefore: recurringTimestampSchema.optional(),
+  dueBefore: timestampInputSchema.optional(),
   page: z.coerce.number().int().positive().default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 });

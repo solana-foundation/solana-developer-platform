@@ -333,9 +333,19 @@ describe("reconcileDvpTrades", () => {
     });
 
     // A deposit and a reclaim between two sweeps leave the balance unchanged.
-    it("reads again when the last complete read is stale or never finished", async () => {
+    it("reads again when the last complete read is stale in UTC or never finished", async ({
+      onTestFinished,
+    }) => {
+      vi.stubEnv("TZ", "America/Los_Angeles");
+      onTestFinished(() => {
+        vi.unstubAllEnvs();
+      });
       await quiet("dvp_ledger_stale");
-      await scanned("dvp_ledger_stale", new Date(Date.now() - 6 * 60_000).toISOString());
+      const lastScan = new Date(Date.now() - 6 * 60_000)
+        .toISOString()
+        .slice(0, 19)
+        .replace("T", " ");
+      await scanned("dvp_ledger_stale", lastScan);
       await quiet("dvp_ledger_unfinished");
       await scanned("dvp_ledger_unfinished", null);
 
@@ -404,11 +414,20 @@ describe("reconcileDvpTrades", () => {
     await expect(statusOf("dvp_young_claim")).resolves.toMatchObject({ status: "creating" });
   });
 
-  it("fails an unsigned claim once it is older than the grace period", async () => {
+  it("fails an unsigned claim once its legacy UTC timestamp is past the grace period", async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
     await seedTrade("dvp_orphaned_claim", "creating", {
       createSignature: null,
       createLastValidBlockHeight: null,
-      createdAt: new Date(Date.now() - 16 * 60 * 1_000).toISOString(),
+      createdAt: new Date(Date.now() - 16 * 60 * 1_000)
+        .toISOString()
+        .slice(0, 19)
+        .replace("T", " "),
     });
     readDvpTradeObservation.mockResolvedValue(observation({ tradeAccountExists: false }));
 
@@ -466,10 +485,18 @@ describe("reconcileDvpTrades", () => {
     });
   });
 
-  it("defers another close lookup after the page cap", async () => {
+  it("retries a close lookup at its stored UTC deadline and backs off after the page cap", async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-01-02T03:04:05.000Z"));
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+      now.mockRestore();
+    });
     await seedTrade("dvp_capped", "closed_unknown", {
       closeResolutionAttempts: 2,
-      closeResolutionAfter: null,
+      closeResolutionAfter: "2026-01-02 03:04:05",
     });
     await getDb(env)
       .prepare("UPDATE dvp_trades SET closed_at = sdp_iso_now() WHERE id = ?")

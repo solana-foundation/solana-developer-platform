@@ -267,10 +267,10 @@ Authentication and authorization failures are always machine-distinguishable: th
 | --- | --- | --- | --- |
 | No API key on a keyed-only request | 401 | `UNAUTHORIZED` | |
 | Malformed or unknown key | 401 | `INVALID_API_KEY` | |
-| Key has been revoked, its organization was deleted, or its project was archived | 401 | `REVOKED_API_KEY` | |
+| Key has been revoked or replaced by a rotation, its organization was deleted, or its project was archived | 401 | `REVOKED_API_KEY` | |
 | Key is live but its organization is suspended; the key works again once SDP resumes it | 403 | `FORBIDDEN` | `reason: "organization_suspended"` |
 | The organization has no mainnet access yet, on a deployment that serves mainnet only | 403 | `FORBIDDEN` | `reason: "organization_not_admitted"` |
-| Key past its expiry or rotation deadline | 401 | `EXPIRED_API_KEY` | |
+| Key past its expiry | 401 | `EXPIRED_API_KEY` | |
 | Request origin not in the key's or the organization's IP allowlist | 403 | `FORBIDDEN` | `reason: "ip_not_allowed"` |
 | Route only a signed-in dashboard member may use, such as managing keys, members or the organization | 403 | `FORBIDDEN` | `reason: "human_session_required"` |
 | Key lacks the route's action, or the action a signature it asks for needs | 403 | `INSUFFICIENT_PERMISSIONS` | `action` names the missing action |
@@ -285,7 +285,7 @@ SDP decides again each time it signs on a key's behalf, so a change to the key o
 | --- | --- |
 | `wallet_out_of_scope` | The custody wallet is outside the key's wallet scope |
 | `wallet_purpose` | The custody wallet's purpose may not send payments: only a `transfer` wallet can be the source of a transfer, transfer batch, or recurring payment |
-| `principal_not_live` | The key was revoked, expired, or passed its rotation deadline during the request |
+| `principal_not_live` | The key was revoked, rotated, or expired during the request |
 | `organization_inactive` | The organization is suspended or deleted |
 | `production_not_enabled` | The project is a production project and the organization does not have production access |
 | `project_not_found` | The project no longer exists |
@@ -303,7 +303,7 @@ See [Manage API Keys](/docs/developing-with-sdp/manage-api-keys) for creating, r
 ### Manage API Keys
 Source: https://platform.solana.com/docs/developing-with-sdp/manage-api-keys
 
-> Create, rotate, and revoke API keys with explicit grants by module, a signing wallet scope, and zero-downtime rotation.
+> Create, rotate, and revoke API keys with explicit grants by module and a signing wallet scope.
 
 API keys authenticate SDP API requests. Each key belongs to a project, inherits its environment, and holds an explicit list of grants plus optional controls. [Authentication](/docs/developing-with-sdp/authentication) covers how SDP enforces them.
 
@@ -321,7 +321,7 @@ Keys use the shared Solana Foundation format, `sf_<key id>_<secret><checksum>`:
 | `<secret>` | 43 base62 characters (256 random bits) |
 | `<checksum>` | 6 base62 characters, so a mistyped key is refused at once and secret scanners can match a leaked one |
 
-The format doesn't name an environment: a key reaches the network of the project it was created in (sandbox: devnet, production: mainnet-beta). Keys created before this format, prefixed `sk_test_` or `sk_live_`, keep working until they are revoked.
+The format doesn't name an environment: a key reaches the network of the project it was created in (sandbox: devnet, production: mainnet-beta).
 
 ## Grants by module
 
@@ -396,11 +396,11 @@ be edited, so cancel the schedule and create a new one with an active recipient.
 
 ## Create a key
 
-1. Open **API keys** in the sidebar. You start with an empty list.
+1. Open **API keys** in the sidebar. A project with no keys shows **No API keys yet**.
 
    ![API keys page with no keys yet](/images/getting-started/api-keys-empty.png)
 
-2. Click **Create new API key**. Once the project has keys, the button reads **New API key**. Fill in each step, then click **Continue**:
+2. Click **Create key** in the page header. The **New API key** page has four steps. Fill in each step, then click **Continue**:
    - **Details**: a **Name** (for example, "CI deploy key"), an optional **Expiration**, and optional **Allowed IP addresses**, one IPv4 or IPv6 address or CIDR range per line. An empty list allows any address. The **Environment** is the project's.
    - **Permissions**: a checkbox per verb for each module (Read, Manage, Execute); ticking Manage or Execute includes Read. **Everything** ticks every offered action, and **Clear all** clears them. Grant at least one.
    - **Access**: **All wallets**, or **Selected wallets** (an empty selection permits no SDP wallet signing).
@@ -415,25 +415,24 @@ be edited, so cancel the schedule and create a new one with an active recipient.
 
    <img src="/docs/images/getting-started/api-key-generated.png" alt="API key generated dialog with the full key redacted" width="512" height="313" style={{ display: "block", maxWidth: "100%", height: "auto" }} />
 
-5. Click **Dismiss**. The key appears in the table with its prefix, permissions, wallet access, environment, and status.
+5. Click **Done**. The new key's page opens. Back on **API keys**, the list shows the key with its prefix, permissions, wallet access, last use, and expiry.
 
    ![API keys list with one active key](/images/getting-started/api-keys-list.png)
 
-To change a key's details, permissions, or wallets later, open its **Actions** menu and click **Edit API key**.
+To change a key later, open its page. Click the pencil beside its name or its expiration, or **Edit** on **Access** (on the **Details** tab) or on **Wallets** or **Allowed IPs** (on the **Configuration** tab). The field or section turns into a form in place. Click **Save** to apply it, or **Cancel** to discard your changes. One thing is edited at a time.
 
 ## Rotate a key
 
-Rotation replaces the secret without downtime. The new key is a fresh record with the old key's grants, IP allowlist, wallet scope, and expiry. The old key keeps working until its grace deadline, 24 hours after a dashboard rotation; after that, it fails with `EXPIRED_API_KEY`.
+Rotation replaces the secret in one step. The new key is a fresh record with the old key's grants, IP allowlist, wallet scope, and expiry. The old key stops working the moment the rotation completes: from then on it fails with `REVOKED_API_KEY`, and it leaves the API keys table.
 
-1. In the API keys table, open the key's **Actions** menu, click **Rotate key (24h grace)**, then confirm with **Rotate key**.
+Deploy the new secret to every caller right after you rotate. To switch callers over without an outage, create a second key with the same grants, deploy it, then revoke the old one.
 
-   ![Actions menu with Edit API key, Rotate key (24h grace) and Delete key](/images/getting-started/api-key-rotate.png)
-
-2. Copy the new key from the **API key generated** dialog. It's shown once.
+1. Open the key's page, click **Rotate key**, then confirm with **Rotate key**.
+2. Copy the new key from the **API key generated** dialog. It's shown once. **Done** opens the new key's page.
 
 ## Revoke a key
 
-Open the key's **Actions** menu and click **Delete key**. Type the key's name to confirm, then click **Delete key**. The key stops working on its next request and can't be restored. Deleting a rotated key during its grace period ends the overlap early: the replacement keeps working.
+Open the key's page and click **Revoke key…** under **Danger zone**. Type the key's name to confirm, then click **Revoke key**. The key stops working on its next request and can't be restored.
 
 If the key may be compromised, tick **Also cancel recurring payments this key started** (`"cancelRecurringPayments": true` in the API). Otherwise its recurring payments keep collecting. The response lists canceled schedules and any you must cancel individually. A recurring payment answers to the key that activated or last resumed it, or last changed its source wallet, recipient, token, amount, or period. Metadata and next collection date changes don't change that control.
 
@@ -553,6 +552,8 @@ Access is checked before the key on every request, so a retry passes exactly the
 | Original returned a `5xx` | Once the request commits its resource, the error is stored and replayed. Read current state with `GET` before making a deliberate new request. Before commitment, routes with durable recovery may rerun the same key and recover the original record. A same-key retry of a payment request cancel also runs again, and so does a `POST /v1/wallets` whose provider dedupes on the request ID (see [Creating wallets](#creating-wallets)). |
 
 "Same request" means the same path, query parameters, body and credential. Recipient order in a transfer batch, and `"1.0"` versus `"1"` for an amount, do not change the request.
+
+Rotation stops the old API key at once, so a request sent under it can't be retried with it: the retry fails with `401 REVOKED_API_KEY`.
 
 Keys are scoped to the credential that sent them. After API key rotation, the replacement key is a new credential: for 24 hours, a retry with the old `Idempotency-Key` gets `422`. Once the old record expires, that retry can run again and move money. A new `Idempotency-Key` can do the same. Before resending after rotation, read the resource with `GET` (for example, list transfers or read the recurring payment) to learn whether the original ran.
 
@@ -732,9 +733,7 @@ Requests count against a limit per minute. Under `/v1`, a request with an API ke
 
 | Caller | Requests per minute |
 | --- | --- |
-| An API key on the `standard` tier | 100 |
-| An API key on the `elevated` tier | 500 |
-| An API key on the `unlimited` tier | 10,000 |
+| An API key | 100 |
 | No API key, per IP address | 20 |
 
 Some operations also have a tighter quota of their own, counted per key (or signed-in member) and per organization. They can return `429` before the key reaches its tier's limit. While SDP's counter store is unavailable, those operations refuse with `503` rather than run uncounted.
@@ -15683,6 +15682,8 @@ Source: https://platform.solana.com/docs/reference/api/payments/list-unified-tra
 
 Requires `transactions.read`. Every row also needs the `read` action of the module it comes from (which its `manage` or `execute` includes): a Payments row needs `transfers.read` for a transfer or deposit, `transfer_batches.read` for a batch item, `recurring.read` for a recurring collection, `payment_requests.read` for a payment request's fulfilment, and `onramp.read` or `offramp.read` for a ramp transfer; every other module's rows need that module's `read`. Rows the caller cannot read are left out. Requesting a module, or a Payments `kind`, without its action returns `403` `INSUFFICIENT_PERMISSIONS` naming it.
 
+`createdAtFrom` and `createdAtTo` are inclusive. Include `Z` or an explicit UTC offset, such as `2026-12-01T08:00:00-05:00`. Responses use UTC with milliseconds.
+
 `search` matches transaction id, module id, or signature as a prefix, not a substring. The endpoint is metered (60/min per credential, 240/min per organization); exceeding the quota returns `429`, and `503` indicates the quota backend was unavailable.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transactions.read` action.
@@ -15707,7 +15708,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
 - **`createdAtFrom`** · `string` · format `date-time`
 
+  Inclusive lower timestamp bound.
+
 - **`createdAtTo`** · `string` · format `date-time`
+
+  Inclusive upper timestamp bound.
 
 - **`cursor`** · `string`
 
@@ -15747,7 +15752,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
         - **`signature`** · `string | null` · required
 
-        - **`createdAt`** · `string` · required
+        - **`createdAt`** · `string` · required · format `date-time`
 
         - **`module`** · `string` · required · always `payments`
 
@@ -15779,7 +15784,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
         - **`signature`** · `string | null` · required
 
-        - **`createdAt`** · `string` · required
+        - **`createdAt`** · `string` · required · format `date-time`
 
         - **`module`** · `string` · required · always `earn`
 
@@ -15811,7 +15816,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
         - **`signature`** · `string | null` · required
 
-        - **`createdAt`** · `string` · required
+        - **`createdAt`** · `string` · required · format `date-time`
 
         - **`module`** · `string` · required · always `dvp`
 
@@ -15843,7 +15848,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
         - **`signature`** · `string | null` · required
 
-        - **`createdAt`** · `string` · required
+        - **`createdAt`** · `string` · required · format `date-time`
 
         - **`module`** · `string` · required · always `private_channels`
 
@@ -15875,7 +15880,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
         - **`signature`** · `string | null` · required
 
-        - **`createdAt`** · `string` · required
+        - **`createdAt`** · `string` · required · format `date-time`
 
         - **`module`** · `string` · required · always `issuance`
 
@@ -15907,7 +15912,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
         - **`signature`** · `string | null` · required
 
-        - **`createdAt`** · `string` · required
+        - **`createdAt`** · `string` · required · format `date-time`
 
         - **`module`** · `string` · required · always `rings`
 
@@ -16004,7 +16009,7 @@ r = requests.get("https://sdp-api.solana.com/v1/transactions",
         "amount": "example",
         "counterpartyId": "counterparty_example",
         "signature": "example",
-        "createdAt": "example",
+        "createdAt": "2026-01-01T00:00:00.000Z",
         "module": "payments",
         "kind": "pay",
         "moduleStatus": "pending"
@@ -23592,7 +23597,7 @@ Create payment request payload.
 
 - **`expiresAt`** · `string | null` · format `date-time` · default `null` · example `2026-12-01T00:00:00.000Z`
 
-  When the request stops accepting payment, as an ISO 8601 timestamp. Null or omitted: it never expires.
+  When the request stops accepting payment. Send a timestamp with Z or an explicit UTC offset. SDP returns it in UTC with milliseconds. Null or omitted means the request never expires.
 
 ## Responses
 
@@ -23640,7 +23645,7 @@ Create payment request payload.
 
     - **`expiresAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-      Expiry, if any.
+      Expiry, if any. In list responses, an unreadable stored expiry returns null and an otherwise awaiting request appears as expired.
 
     - **`fulfilledByTransferId`** · `string | null` · required
 
@@ -23941,7 +23946,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
       - **`expiresAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Expiry, if any.
+        Expiry, if any. In list responses, an unreadable stored expiry returns null and an otherwise awaiting request appears as expired.
 
       - **`fulfilledByTransferId`** · `string | null` · required
 
@@ -24197,7 +24202,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
     - **`expiresAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-      Expiry, if any.
+      Expiry, if any. In list responses, an unreadable stored expiry returns null and an otherwise awaiting request appears as expired.
 
     - **`fulfilledByTransferId`** · `string | null` · required
 
@@ -24594,7 +24599,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
     - **`expiresAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-      Expiry, if any.
+      Expiry, if any. In list responses, an unreadable stored expiry returns null and an otherwise awaiting request appears as expired.
 
     - **`fulfilledByTransferId`** · `string | null` · required
 
@@ -42422,6 +42427,14 @@ To accept a payment, the payer sends tokens to one of your custody wallets and y
 In the dashboard, open **Payments** > **Requests**, click **New**, and set the amount, token, destination wallet and when the link expires. You get a link and a Solana Pay QR code that anyone can pay, and SDP pays the network fee for the payer's transaction. Each request gets its own Solana Pay reference, which SDP watches to see when the request is paid.
 
 When a request is paid, SDP records an inbound `finalized` transfer with `kind: request_deposit`, which `GET /v1/payments/transfers?direction=inbound` returns. Create one in the dashboard or with `POST /v1/payments/requests`, and cancel it with `POST /v1/payments/requests/{paymentRequestId}/cancel`.
+
+When creating a link through the API, give `expiresAt` an explicit time zone,
+such as `2026-12-31T17:00:00-05:00`. SDP returns the same instant in UTC as
+`2026-12-31T22:00:00.000Z`. Omit `expiresAt` or send `null` for a link that
+never expires.
+
+If SDP cannot read a request's stored expiry, the request list shows the expiry
+as `null`. A request that was awaiting payment appears as expired in the list.
 
 ## Share a wallet address
 

@@ -5,6 +5,8 @@ import { Button } from "@sdp/ui/button";
 import { Modal } from "@sdp/ui/modal";
 import { Undo2Icon } from "lucide-react";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { useTimeZone } from "@/i18n/time-zone";
+import { formatDateTimeWithZone } from "@/lib/date-format";
 import { rollbackCredentialAction } from "./connection-actions";
 import type { CustodyCredentialLifecycle } from "./connection-detail.data";
 import { rollbackHoursRemaining } from "./connection-detail.data";
@@ -35,6 +37,7 @@ export function RollbackDialog({
 }) {
   const t = useTranslations();
   const locale = useLocale();
+  const timeZone = useTimeZone();
   const { pending, run } = useCustodyAction();
 
   const rollback = lifecycle.rollback;
@@ -42,18 +45,7 @@ export function RollbackDialog({
     return null;
   }
 
-  const expiresAt = new Date(rollback.expiresAt);
-  const expiresLabel = Number.isNaN(expiresAt.getTime())
-    ? rollback.expiresAt
-    : expiresAt.toLocaleString(locale, {
-        month: "short",
-        day: "2-digit",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-        timeZone: "UTC",
-        timeZoneName: "short",
-      });
+  const expiresLabel = formatDateTimeWithZone(locale, timeZone, rollback.expiresAt) ?? "—";
 
   const handleConfirm = async () => {
     const result = await run(

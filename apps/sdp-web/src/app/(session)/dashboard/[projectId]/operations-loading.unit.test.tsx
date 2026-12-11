@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 import { getMessages } from "@/i18n/messages";
 import { I18nProvider } from "@/i18n/provider";
 import AllowlistLoading from "./allowlist/loading";
-import EditApiKeyLoading from "./api-keys/[keyId]/edit/loading";
 import ApiKeysLoading from "./api-keys/loading";
 import NewApiKeyLoading from "./api-keys/new/loading";
 import IssuanceOverviewLoading from "./issuance/(overview)/loading";
@@ -13,20 +12,13 @@ import SettingsLoading from "./settings/loading";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
-const EXPECTED_ROUTE_LAYOUTS = [
-  "api-keys-list",
-  "api-key-new",
-  "api-key-edit",
-  "allowlist",
-  "settings",
-];
+const EXPECTED_ROUTE_LAYOUTS = ["api-keys-list", "api-key-new", "allowlist", "settings"];
 
 function renderAllRouteLoadingStates(): string {
   return renderToStaticMarkup(
     <I18nProvider locale="en" messages={getMessages("en")}>
       <ApiKeysLoading />
       <NewApiKeyLoading />
-      <EditApiKeyLoading />
       <AllowlistLoading />
       <SettingsLoading />
     </I18nProvider>
@@ -56,7 +48,7 @@ describe("operations route loading states", () => {
     expect(markup).toContain("data-loading-api-key-table");
     expect(markup).not.toContain("data-loading-settings-form");
     expect(markup).toContain("data-loading-settings-onboarding");
-    expect(markup.match(/data-loading-summary-rail/g)).toHaveLength(2);
-    expect(markup.match(/data-loading-action-bar/g)).toHaveLength(2);
+    expect(markup.match(/data-loading-summary-rail/g)).toHaveLength(1);
+    expect(markup.match(/data-loading-action-bar/g)).toHaveLength(1);
   });
 });

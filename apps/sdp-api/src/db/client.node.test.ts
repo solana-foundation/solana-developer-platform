@@ -214,7 +214,7 @@ describe("database client connection management", () => {
     expect(pgMock.pools[0]?.connectedClients).toHaveLength(1);
     expect(client?.queries.map(([query]) => query)).toEqual([
       expect.objectContaining({ text: "BEGIN" }),
-      expect.objectContaining({ text: "UPDATE wallets SET updated_at = sdp_datetime_now()" }),
+      expect.objectContaining({ text: "UPDATE wallets SET updated_at = sdp_iso_now()" }),
       expect.objectContaining({ text: "SELECT 1" }),
       "COMMIT",
     ]);
@@ -235,7 +235,7 @@ describe("database client connection management", () => {
     const client = pgMock.pools[0]?.connectedClients[0];
     expect(client?.queries.map(([query]) => query)).toEqual([
       expect.objectContaining({ text: "BEGIN" }),
-      expect.objectContaining({ text: "UPDATE wallets SET updated_at = sdp_datetime_now()" }),
+      expect.objectContaining({ text: "UPDATE wallets SET updated_at = sdp_iso_now()" }),
       "ROLLBACK",
     ]);
     expect(client?.release).toHaveBeenCalledWith(undefined);
@@ -341,7 +341,7 @@ describe("database client connection management", () => {
     expect(client?.queries.map(([query]) => query)).toEqual([
       expect.objectContaining({ text: "SELECT pg_try_advisory_lock(hashtext($1)) AS acquired" }),
       expect.objectContaining({ text: "BEGIN" }),
-      expect.objectContaining({ text: "UPDATE wallets SET updated_at = sdp_datetime_now()" }),
+      expect.objectContaining({ text: "UPDATE wallets SET updated_at = sdp_iso_now()" }),
       "COMMIT",
       expect.objectContaining({ text: "SELECT pg_advisory_unlock(hashtext($1))" }),
     ]);
@@ -437,7 +437,7 @@ describe("database client connection management", () => {
     const client = pgMock.pools[0]?.connectedClients[0];
     expect(client?.queries.map(([query]) => query)).toEqual([
       expect.objectContaining({ text: "BEGIN" }),
-      expect.objectContaining({ text: "UPDATE wallets SET updated_at = sdp_datetime_now()" }),
+      expect.objectContaining({ text: "UPDATE wallets SET updated_at = sdp_iso_now()" }),
       "ROLLBACK",
     ]);
     expect(client?.release).toHaveBeenCalledWith(rollbackFailure);

@@ -55,10 +55,6 @@ const NOT_ENTITLED_REFUSAL = {
 
 const providerEnvKeys = [
   "CUSTODY_PRIVATE_KEY",
-  "FIREBLOCKS_API_KEY",
-  "FIREBLOCKS_API_SECRET",
-  "PRIVY_APP_ID",
-  "PRIVY_APP_SECRET",
   "COINBASE_CDP_API_KEY_ID",
   "COINBASE_CDP_API_KEY_SECRET",
   "COINBASE_CDP_WALLET_SECRET",
@@ -106,8 +102,6 @@ function writeProviderEnv(values: ProviderEnvSnapshot): void {
 
 function setBaseProviderEnv(): void {
   writeProviderEnv({
-    PRIVY_APP_ID: "privy_test_app",
-    PRIVY_APP_SECRET: "privy_test_secret",
     MOONPAY_SANDBOX_API_KEY: "pk_test_moonpay",
     MOONPAY_SANDBOX_SECRET_KEY: "sk_test_moonpay",
     MOONPAY_SANDBOX_WEBHOOK_SECRET: "wk_test_moonpay",
@@ -254,6 +248,11 @@ describe("provider-availability.service", () => {
       configured: true,
       enabled: true,
     });
+    expect(availability.providers.custody.fireblocks).toEqual({
+      entitled: true,
+      configured: true,
+      enabled: true,
+    });
     expect(availability.providers.custody.coinbase_cdp).toEqual({
       entitled: false,
       configured: true,
@@ -287,14 +286,14 @@ describe("provider-availability.service", () => {
   });
 
   it("explains when an entitled custody provider is not configured in the deployment", async () => {
-    env.PRIVY_APP_SECRET = undefined;
+    env.PARA_API_KEY = undefined;
 
     await expect(
-      assertCustodyProviderEnabled(env, getDb(env), TEST_ORG_ID, "privy")
+      assertCustodyProviderEnabled(env, getDb(env), TEST_ORG_ID, "para")
     ).rejects.toMatchObject({
       code: "FORBIDDEN",
       statusCode: 403,
-      message: "Privy is not configured in this environment.",
+      message: "Para is not configured in this environment.",
     });
   });
 
@@ -985,23 +984,18 @@ describe("provider-availability.service", () => {
       );
     });
 
-    it("refuses Managed custody whose credentials the deployment lacks and admits BYOK without them", async () => {
-      env.PRIVY_APP_ID = undefined;
-      env.PRIVY_APP_SECRET = undefined;
+    it("refuses Managed custody whose credentials the deployment lacks", async () => {
+      env.PARA_API_KEY = undefined;
 
-      await expect(admitCustodySetup(projects.sandbox, "privy", "managed")).rejects.toMatchObject({
+      await expect(admitCustodySetup(projects.sandbox, "para", "managed")).rejects.toMatchObject({
         code: "PROVIDER_NOT_CONFIGURED",
         statusCode: 503,
-        message: "Privy is not configured for sandbox projects in this deployment.",
+        message: "Para is not configured for sandbox projects in this deployment.",
         details: { reason: "provider_not_configured" },
       });
-      await expect(admitCustodySetup(projects.sandbox, "privy", "byok")).resolves.toBeUndefined();
     });
 
-    it("admits BYOK completion in a Production project without deployment Privy credentials", async () => {
-      env.PRIVY_APP_ID = undefined;
-      env.PRIVY_APP_SECRET = undefined;
-
+    it("admits BYOK completion in a Production project", async () => {
       await expect(
         admitByokCustodySetup(
           env,

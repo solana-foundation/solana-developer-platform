@@ -1,7 +1,7 @@
 import { apiKeyMayPerform, isAction } from "@sdp/types/actions";
 import { API_KEY_STATUSES } from "@sdp/types/api-keys";
+import { isStoredDeadlineReached } from "@sdp/types/timestamps";
 import { z } from "zod";
-import { custodyConnectionPageOpens } from "@/lib/custody-connection-page.server";
 import { createSdpApiClient } from "@/lib/sdp-api";
 import { findPublicSdpApiBaseUrl } from "@/lib/sdp-api-base-url";
 import { loadEarnProviderAccess } from "./earn-provider-access.server";
@@ -16,7 +16,6 @@ const apiKeysSchema = z.object({
       status: z.enum(API_KEY_STATUSES),
       grants: z.array(z.string()),
       expiresAt: z.iso.datetime({ offset: true }).nullable(),
-      rotationDeadline: z.iso.datetime({ offset: true }).nullable(),
     })
   ),
 });
@@ -29,12 +28,11 @@ async function hasActiveEarnApiKey(): Promise<boolean | null> {
     );
     const now = Date.now();
     return apiKeys.some(
-      ({ status, grants, expiresAt, rotationDeadline }) =>
+      ({ status, grants, expiresAt }) =>
         status === "active" &&
         // Execute already covers Read under the API action policy.
         apiKeyMayPerform(grants.filter(isAction), "earn.execute") &&
-        (expiresAt === null || Date.parse(expiresAt) > now) &&
-        (rotationDeadline === null || Date.parse(rotationDeadline) > now)
+        !isStoredDeadlineReached(expiresAt, now)
     );
   } catch {
     // A failed read cannot establish that the project needs a key.
@@ -44,10 +42,9 @@ async function hasActiveEarnApiKey(): Promise<boolean | null> {
 
 /** Resolve the shared server inputs once so the Earn tabs can switch in the browser. */
 export default async function EarnPage() {
-  const [providerAccess, hasEarnApiKey, canImportFireblocks] = await Promise.all([
+  const [providerAccess, hasEarnApiKey] = await Promise.all([
     loadEarnProviderAccess(),
     hasActiveEarnApiKey(),
-    custodyConnectionPageOpens("fireblocks"),
   ]);
   // The guide's snippet is copied into a partner's codebase, so it names only an address their
   // environment can reach: `SDP_API_BASE_URL` may resolve just inside ours.
@@ -58,7 +55,6 @@ export default async function EarnPage() {
   return (
     <EarnWorkspace
       apiBaseUrl={apiBaseUrl}
-      canImportFireblocks={canImportFireblocks}
       hasEarnApiKey={hasEarnApiKey}
       providerAccess={providerAccess}
     />

@@ -1,3 +1,4 @@
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { cache } from "react";
 import { z } from "zod";
 import type { QuickStartStatus } from "./dashboard-quick-start";
@@ -21,11 +22,13 @@ const apiKeysSchema = z.object({
 const walletsSchema = z.object({ wallets: z.array(z.object({ walletId: z.string() })) });
 
 function latestTimestamp(values: readonly (string | null)[]): string | null {
-  let latest: string | null = null;
+  let latestMs = Number.NEGATIVE_INFINITY;
   for (const value of values) {
-    if (value && (latest === null || Date.parse(value) > Date.parse(latest))) latest = value;
+    if (value === null) continue;
+    const time = parseStoredTimestamp(value);
+    if (time > latestMs) latestMs = time;
   }
-  return latest;
+  return Number.isFinite(latestMs) ? new Date(latestMs).toISOString() : null;
 }
 
 /**

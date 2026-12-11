@@ -1,8 +1,7 @@
 import { AmountError } from "@sdp/solana/amount";
 import type { PaymentRampEstimate, RampProviderEstimateResult } from "@sdp/types/payments";
 import { describe, expect, it } from "vitest";
-import { getMessages, type MessageKey } from "@/i18n/messages";
-import { type TranslationValues, translate } from "@/i18n/translate";
+import { translateEnglish as t } from "@/test/i18n";
 import {
   estimateFeeCopy,
   estimateLimitCopy,
@@ -10,9 +9,6 @@ import {
   formatEstimateFigure,
   youPayCopy,
 } from "./ramp-estimate-copy";
-
-const messages = getMessages("en");
-const t = (key: MessageKey, values?: TranslationValues) => translate(messages, key, values);
 
 function estimate(overrides: Partial<PaymentRampEstimate>): PaymentRampEstimate {
   return {

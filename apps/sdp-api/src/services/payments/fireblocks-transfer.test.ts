@@ -8,8 +8,8 @@ import {
 } from "@sdp/types/custody-proposals";
 import { PAYMENT_TRANSFER_STATUSES } from "@sdp/types/payments";
 import { SDP_RAMP_PROVIDER_MATURITY } from "@sdp/types/release-channels";
+import { SAFE_PROXY_CREDENTIAL_REF_HEADER } from "@sdp/types/safe-proxy";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
-import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createApp } from "@/app";
@@ -17,161 +17,50 @@ import { type DatabaseExecutor, getDb } from "@/db/client";
 import { runWithSystemDatabaseIdentity } from "@/db/identity";
 import { requestPendingProposalRecovery } from "@/db/repositories/proposal-recovery.repository";
 import { createSystemPaymentsRepository } from "@/db/repositories/repository-factory";
-import { verifyClerkJwt } from "@/lib/clerk-token";
-import { AppError, serviceUnavailable } from "@/lib/errors";
+import { serviceUnavailable } from "@/lib/errors";
 import type { MoneyPrincipal } from "@/lib/money-principal";
 import { createTenantScope } from "@/lib/tenant-scope";
-import { kvStoreMiddleware } from "@/middleware/kv-store";
-import { internalCustody } from "@/routes/internal-custody";
 import { rootLogger } from "@/runtime/logger";
 import * as moneyPathEvents from "@/runtime/money-path-events";
 import { ApiKeyService } from "@/services/api-key.service";
 import { AuditService } from "@/services/audit.service";
-import * as credentialSecretStore from "@/services/credential-secret-store";
 import { systemProposalLedger } from "@/services/jobs/proposal-recovery-ledger";
 import { reconcileFireblocksProposals } from "@/services/jobs/reconcile-fireblocks-proposals";
 import { reconcilePendingProposals } from "@/services/jobs/reconcile-pending-proposals";
 import { applyMembershipChange } from "@/services/organization-membership.service";
 import { applyProposalEvent } from "@/services/payments/custody-proposal-ledger";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { seedProjectApiKey } from "@/test/helpers/api-keys";
-import { signSeededClerkMember } from "@/test/helpers/clerk-member";
+import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
+import { custodyAdminMemberId } from "@/test/helpers/custody-admin";
 import { spyOnCustodyProposalRecovery } from "@/test/helpers/custody-runtime-targets";
 import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
-import { reuseOneFireblocksCsrKey } from "@/test/helpers/fireblocks-csr";
+import {
+  credentialRef,
+  FIREBLOCKS_BYOK_ADMIN,
+  fireblocksByokDashboard,
+  fireblocksByokEnv,
+  fireblocksPath,
+} from "@/test/helpers/fireblocks-byok";
 import { expireIdempotencyKey } from "@/test/helpers/idempotency-records";
-import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
-import { seedTestDatabase } from "@/test/mocks/db";
-import { clearKVStores } from "@/test/mocks/kv";
-import type { Env } from "@/types/env";
+import { fromProvider } from "@/test/helpers/safe-proxy";
 import { applyProposalObservation } from "./fireblocks-transfer";
 
-const ORGANIZATION_ID = "org_fireblocks_byok";
-const USER_ID = "usr_fireblocks_byok";
-const PROJECT_ID = "prj_fireblocks_byok";
+const {
+  organizationId: ORGANIZATION_ID,
+  projectId: PROJECT_ID,
+  userId: USER_ID,
+} = FIREBLOCKS_BYOK_ADMIN;
 const ADDRESS = TEST_SOLANA_ADDRESSES.wallet1;
 const OTHER_ADDRESS = TEST_SOLANA_ADDRESSES.wallet2;
-const fields = {
-  apiKey: "tenant-fireblocks-key",
-  signingKeyId: "",
-  vaultAccountId: "0",
-};
-const body = {
-  provider: "fireblocks",
-  fields: { credentialLabel: "Fireblocks treasury", scope: "project", ...fields },
-  walletLabel: "Treasury",
-};
-let token: string;
-let app: Hono<{ Bindings: Env }>;
-const testEnv: Env = {
-  ...env,
-  SDP_DEPLOYMENT_MODE: "local",
-  CREDENTIAL_SECRET_STORE_BACKEND: "encrypted_db",
-  CUSTODY_ENCRYPTION_KEY: Buffer.alloc(32, 11).toString("base64"),
-  FIREBLOCKS_API_KEY: "deployment-key-must-not-be-used",
-  FIREBLOCKS_API_SECRET: "deployment-secret-must-not-be-used",
-};
-
-function request(
-  path: string,
-  payload?: unknown,
-  projectId = PROJECT_ID,
-  key = crypto.randomUUID()
-) {
-  return app.request(
-    `/internal/dashboard/custody${path}`,
-    {
-      method: payload === undefined ? "GET" : "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "X-Project-ID": projectId,
-        "Content-Type": "application/json",
-        "Idempotency-Key": key,
-      },
-      body: payload === undefined ? undefined : JSON.stringify(payload),
-    },
-    testEnv
-  );
-}
-
-function providerResponse(address = ADDRESS) {
-  return vi
-    .spyOn(globalThis, "fetch")
-    .mockImplementation(async () => Response.json({ addresses: [{ address }] }));
-}
-
-async function connect(projectId = PROJECT_ID) {
-  if (projectId !== PROJECT_ID)
-    body.fields.signingKeyId = (await newRegistration(projectId)).signingKeyId;
-  const submitted = await request("/provider-credentials", body, projectId);
-  expect(submitted.status, await submitted.clone().text()).toBe(201);
-  const { data } = await submitted.json();
-  const completed = await request(
-    `/connections/${data.connectionId}/complete-installation`,
-    {},
-    projectId
-  );
-  expect(completed.status).toBe(200);
-  expect((await completed.json()).data.completion.status).toBe("success");
-  return z
-    .object({ connectionId: z.string(), providerCredential: z.object({ id: z.string() }) })
-    .parse(data);
-}
-
-async function newRegistration(projectId = PROJECT_ID) {
-  const response = await request("/fireblocks/csr", {}, projectId);
-  expect(response.status, await response.clone().text()).toBe(201);
-  const { data } = await response.json();
-  return { ...fields, signingKeyId: data.csr.id };
-}
+const testEnv = fireblocksByokEnv();
+const dashboard = fireblocksByokDashboard(testEnv);
+const { session, fields, request, projectRequest } = dashboard;
 
 beforeEach(async () => {
-  reuseOneFireblocksCsrKey();
   testEnv.SDP_RELEASE_CHANNEL = "experimental";
-  testEnv.CREDENTIAL_SECRET_STORE_BACKEND = "encrypted_db";
-  await seedTestDatabase(env);
-  await clearKVStores(env);
-  const db = getDb(env);
-  await db.execute(
-    "INSERT INTO organizations (id, name, slug, tier, status) VALUES (?, 'Fireblocks BYOK', 'fireblocks-byok', 'enterprise', 'active')",
-    [ORGANIZATION_ID]
-  );
-  await db.execute(
-    "INSERT INTO users (id, email, email_verified, status) VALUES (?, 'fireblocks-byok@example.com', 1, 'active')",
-    [USER_ID]
-  );
-  await db.execute(
-    "INSERT INTO organization_members (id, organization_id, user_id, role, status) VALUES ('mem_fireblocks_byok', ?, ?, 'admin', 'active')",
-    [ORGANIZATION_ID, USER_ID]
-  );
-  await seedDefaultProjects(db, {
-    organizationId: ORGANIZATION_ID,
-    createdBy: USER_ID,
-    members: [USER_ID],
-    ids: { sandbox: PROJECT_ID, production: `${PROJECT_ID}_production` },
-  });
-  await db.execute(
-    "UPDATE organizations SET settings = (settings::jsonb || ?::jsonb)::text WHERE id = ?",
-    [JSON.stringify({ providerOverrides: { custody: { fireblocks: true } } }), ORGANIZATION_ID]
-  );
-  token = await signSeededClerkMember(testEnv, db, USER_ID, ORGANIZATION_ID);
-  await verifyClerkJwt(token, testEnv);
-  app = new Hono<{ Bindings: Env }>();
-  app.use("*", kvStoreMiddleware());
-  app.use("*", async (c, next) => {
-    c.set("requestId", "req_fireblocks_byok");
-    await next();
-  });
-  app.route("/internal/dashboard/custody", internalCustody);
-  app.onError((error) => {
-    if (error instanceof AppError)
-      return Response.json(error.toResponse(), { status: error.statusCode });
-    throw error;
-  });
-  fields.signingKeyId = (await newRegistration()).signingKeyId;
-  body.fields.signingKeyId = fields.signingKeyId;
+  await dashboard.start();
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -192,7 +81,7 @@ const createBodySchema = z.looseObject({
   operation: z.string(),
   externalTxId: z.string(),
   assetId: z.string(),
-  source: z.looseObject({ type: z.string(), id: z.string() }),
+  source: z.object({ type: z.string(), id: z.string() }).catchall(z.json()),
   destination: z.looseObject({
     type: z.string(),
     oneTimeAddress: z.looseObject({ address: z.string() }),
@@ -219,8 +108,11 @@ let cancellationCompletesTransfer = false;
 let beforeCancellation: (() => Promise<void>) | null = null;
 let beforeCreateResponse: (() => Promise<void>) | null = null;
 async function ready(projectId = PROJECT_ID) {
-  const mock = providerResponse();
-  const connection = await connect(projectId);
+  const mock = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async () => fromProvider({ addresses: [{ address: ADDRESS }] }));
+  const connection = await dashboard.connect(projectId);
+  const ref = await credentialRef(connection.providerCredential.id);
   const wallet = await getDb(env).queryOne<{ id: string }>(
     "SELECT id FROM custody_wallets WHERE custody_connection_id = ?",
     [connection.connectionId]
@@ -238,10 +130,10 @@ async function ready(projectId = PROJECT_ID) {
   beforeCancellation = null;
   beforeCreateResponse = null;
   mock.mockImplementation(async (url, init) => {
-    const path = new URL(String(url)).pathname;
-    expect(new Headers(init?.headers).get("X-API-Key")).toBe(fields.apiKey);
+    const path = fireblocksPath(url);
+    expect(new Headers(init?.headers).get(SAFE_PROXY_CREDENTIAL_REF_HEADER)).toBe(ref);
     if (path === "/v1/supported_assets")
-      return Response.json([
+      return fromProvider([
         {
           id: "USDC_WRONG_CHAIN",
           type: "ERC20",
@@ -266,17 +158,17 @@ async function ready(projectId = PROJECT_ID) {
       if (beforeCreateResponse !== null) await beforeCreateResponse();
       if (lostResponse) throw new Error("Timeout after provider accepted payment");
       if (createStatus !== 200)
-        return Response.json({ message: "secret must not be echoed" }, { status: createStatus });
-      return Response.json({ id: "fb-proposal", status: providerStatus, ...createResultPatch });
+        return fromProvider({ message: "secret must not be echoed" }, { status: createStatus });
+      return fromProvider({ id: "fb-proposal", status: providerStatus, ...createResultPatch });
     }
     if (path === "/v1/transactions/fb-proposal/cancel" && init?.method === "POST") {
       if (beforeCancellation !== null) await beforeCancellation();
       if (cancellationCompletesTransfer) providerStatus = "COMPLETED";
-      return Response.json({ success: cancellationAccepted });
+      return fromProvider({ success: cancellationAccepted });
     }
     if (path.startsWith("/v1/transactions/external_tx_id/") && init?.method === "GET") {
-      if (readMissing) return Response.json({}, { status: 404 });
-      return Response.json({
+      if (readMissing) return fromProvider({}, { status: 404 });
+      const details: FireblocksAnswerPatch = {
         id: "fb-proposal",
         externalTxId: createBody.externalTxId,
         operation: "TRANSFER",
@@ -292,7 +184,8 @@ async function ready(projectId = PROJECT_ID) {
         subStatus: providerStatus === "BLOCKED" ? "BLOCKED_BY_POLICY" : undefined,
         txHash: providerStatus === "COMPLETED" ? SIG : undefined,
         ...settlementPatch,
-      });
+      };
+      return fromProvider(details);
     }
     throw new Error(`Unexpected provider request ${init?.method} ${path}`);
   });
@@ -309,7 +202,7 @@ async function send(
     {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${session.token}`,
         "X-Project-ID": projectId,
         "Content-Type": "application/json",
         "Idempotency-Key": key,
@@ -332,7 +225,7 @@ async function refresh(id: string) {
   );
   const response = await paymentApp.request(
     `/v1/payments/transfers/${id}`,
-    { headers: { Authorization: `Bearer ${token}`, "X-Project-ID": PROJECT_ID } },
+    { headers: { Authorization: `Bearer ${session.token}`, "X-Project-ID": PROJECT_ID } },
     testEnv
   );
   expect(response.status, await response.clone().text()).toBe(200);
@@ -603,10 +496,8 @@ describe("native Fireblocks BYOK payment routes", () => {
       [JSON.stringify(patch), transfer.id]
     );
     mock.mockClear();
-    const secrets = vi.spyOn(credentialSecretStore, "createCredentialSecretStore");
     providerStatus = "COMPLETED";
     expect(await refresh(transfer.id)).toMatchObject({ status: "processing", signature: null });
-    expect(secrets).not.toHaveBeenCalled();
     expect(mock).not.toHaveBeenCalled();
   });
 
@@ -622,10 +513,8 @@ describe("native Fireblocks BYOK payment routes", () => {
         transfer.id,
       ]);
       mock.mockClear();
-      const secrets = vi.spyOn(credentialSecretStore, "createCredentialSecretStore");
       providerStatus = "COMPLETED";
       expect(await refresh(transfer.id)).toMatchObject({ status: "processing", signature: null });
-      expect(secrets).not.toHaveBeenCalled();
       expect(mock).not.toHaveBeenCalled();
     }
   );
@@ -640,10 +529,8 @@ describe("native Fireblocks BYOK payment routes", () => {
       [ORGANIZATION_ID]
     );
     mock.mockClear();
-    const secrets = vi.spyOn(credentialSecretStore, "createCredentialSecretStore");
     providerStatus = "COMPLETED";
     expect(await refresh(transfer.id)).toMatchObject({ status: "processing", signature: null });
-    expect(secrets).not.toHaveBeenCalled();
     expect(mock).not.toHaveBeenCalled();
   });
 
@@ -729,15 +616,15 @@ describe("native Fireblocks BYOK payment routes", () => {
       const principal: MoneyPrincipal =
         kind === "member" ? { kind: "member", userId: USER_ID } : { kind: "api_key", apiKeyId };
       if (kind === "api_key") {
-        const raw = `sk_test_${crypto.randomUUID().replaceAll("-", "")}`;
+        const apiKey = testApiKey(apiKeyId);
         await seedProjectApiKey(db, testEnv, {
-          key: { id: apiKeyId, raw, prefix: raw.slice(0, 16) },
+          key: apiKey,
           organizationId: ORGANIZATION_ID,
           projectId: PROJECT_ID,
           createdBy: USER_ID,
           grants: ["transfers.execute"],
         });
-        token = raw;
+        session.token = apiKey.raw;
       }
       let principalAtSubmission: MoneyPrincipal | null | undefined;
       const provider = mock.getMockImplementation();
@@ -805,22 +692,22 @@ describe("native Fireblocks BYOK payment routes", () => {
     expect(response.status, await response.clone().text()).toBe(200);
     const id = (await response.json()).data.transfer.id;
     const db = getDb(env);
-    const raw = `sk_test_${crypto.randomUUID().replaceAll("-", "")}`;
+    const key = testApiKey("key_fireblocks_viewer");
     await seedProjectApiKey(db, testEnv, {
-      key: { id: "key_fireblocks_viewer", raw, prefix: raw.slice(0, 16) },
+      key,
       organizationId: ORGANIZATION_ID,
       projectId: PROJECT_ID,
       createdBy: USER_ID,
       grants: ["transfers.read"],
     });
-    token = raw;
+    session.token = key.raw;
     const detail = await refresh(id);
     expect(detail.id).toBe(id);
     expect(detail).not.toHaveProperty("initiated_by_principal");
     expect(detail).not.toHaveProperty("initiatedByPrincipal");
     const listed = await paymentApp.request(
       `/v1/payments/transfers?custodyWalletId=${walletId}`,
-      { headers: { Authorization: `Bearer ${token}`, "X-Project-ID": PROJECT_ID } },
+      { headers: { Authorization: `Bearer ${session.token}`, "X-Project-ID": PROJECT_ID } },
       testEnv
     );
     expect(listed.status, await listed.clone().text()).toBe(200);
@@ -1174,7 +1061,7 @@ describe("native Fireblocks BYOK payment routes", () => {
     );
     const failed = await paymentApp.request(
       `/v1/payments/transfers/${transfer.id}`,
-      { headers: { Authorization: `Bearer ${token}`, "X-Project-ID": PROJECT_ID } },
+      { headers: { Authorization: `Bearer ${session.token}`, "X-Project-ID": PROJECT_ID } },
       testEnv
     );
     // The read degrades to the stored row rather than reporting an outcome it could not record.
@@ -1206,7 +1093,12 @@ describe("native Fireblocks BYOK payment routes", () => {
     const id = JSON.parse(raw).data.transfer.id;
     const other = await paymentApp.request(
       `/v1/payments/transfers/${id}`,
-      { headers: { Authorization: `Bearer ${token}`, "X-Project-ID": `${PROJECT_ID}_production` } },
+      {
+        headers: {
+          Authorization: `Bearer ${session.token}`,
+          "X-Project-ID": `${PROJECT_ID}_production`,
+        },
+      },
       testEnv
     );
     expect(other.status).toBe(404);
@@ -1415,7 +1307,7 @@ describe("native Fireblocks BYOK payment routes", () => {
         );
         expect(acknowledged.written).toBe(true);
       });
-      return Response.json({}, { status: 404 });
+      return fromProvider({}, { status: 404 });
     });
     expect(await refresh(id)).toMatchObject({ status: "processing" });
     const row = await getDb(env).queryOne<{ provider_reference: string; error: string | null }>(
@@ -1446,7 +1338,7 @@ describe("native Fireblocks BYOK payment routes", () => {
     const read = () =>
       paymentApp.request(
         `/v1/payments/transfers/${ids[0]}`,
-        { headers: { Authorization: `Bearer ${token}`, "X-Project-ID": PROJECT_ID } },
+        { headers: { Authorization: `Bearer ${session.token}`, "X-Project-ID": PROJECT_ID } },
         testEnv
       );
     await Promise.all([read(), read(), read()]);
@@ -1488,15 +1380,15 @@ describe("native Fireblocks BYOK payment routes", () => {
     async (change) => {
       const mock = await ready();
       const db = getDb(env);
-      const raw = `sk_test_${crypto.randomUUID().replaceAll("-", "")}`;
+      const key = testApiKey("key_fireblocks_send");
       await seedProjectApiKey(db, testEnv, {
-        key: { id: "key_fireblocks_send", raw, prefix: raw.slice(0, 16) },
+        key,
         organizationId: ORGANIZATION_ID,
         projectId: PROJECT_ID,
         createdBy: USER_ID,
         grants: ["transfers.execute"],
       });
-      token = raw;
+      session.token = key.raw;
       const original = AuditService.prototype.beginCriticalWithin;
       vi.spyOn(AuditService.prototype, "beginCriticalWithin").mockImplementation(async function (
         this: AuditService,
@@ -1707,15 +1599,15 @@ async function proposalState(id: string): Promise<z.infer<typeof proposalStateRo
 }
 
 async function useTransferApiKey(apiKeyId: string, grants: readonly Action[]) {
-  const raw = `sk_test_${crypto.randomUUID().replaceAll("-", "")}`;
+  const key = testApiKey(apiKeyId);
   await seedProjectApiKey(getDb(env), testEnv, {
-    key: { id: apiKeyId, raw, prefix: raw.slice(0, 16) },
+    key,
     organizationId: ORGANIZATION_ID,
     projectId: PROJECT_ID,
     createdBy: USER_ID,
     grants,
   });
-  token = raw;
+  session.token = key.raw;
 }
 
 describe("native Fireblocks pending proposal recovery (PRO-2435 D4)", () => {
@@ -1968,7 +1860,7 @@ describe("native Fireblocks pending proposal recovery (PRO-2435 D4)", () => {
         action === "key revocation"
           ? executor.queryOne("SELECT status FROM api_keys WHERE id = ?", [apiKeyId])
           : executor.queryOne("SELECT status FROM organization_members WHERE id = ?", [
-              "mem_fireblocks_byok",
+              custodyAdminMemberId(FIREBLOCKS_BYOK_ADMIN),
             ]);
       const withdrawAuthority = async (tx: DatabaseExecutor) => {
         if (action === "key revocation") {
@@ -1984,7 +1876,7 @@ describe("native Fireblocks pending proposal recovery (PRO-2435 D4)", () => {
             await applyMembershipChange(tx, {
               organizationId: ORGANIZATION_ID,
               actorUserId: "usr_removing_admin",
-              change: { kind: "remove", memberId: "mem_fireblocks_byok" },
+              change: { kind: "remove", memberId: custodyAdminMemberId(FIREBLOCKS_BYOK_ADMIN) },
             })
           ).toMatchObject({ changed: true });
         }
@@ -2192,7 +2084,7 @@ describe("manual native Fireblocks cancellation", () => {
       mock.mockClear().mockImplementation(async (url, init) => {
         if (init?.method === "GET" && String(url).includes("/external_tx_id/")) {
           failedReads += 1;
-          return Response.json({ message: "upstream wording" }, { status: fireblocksStatus });
+          return fromProvider({ message: "upstream wording" }, { status: fireblocksStatus });
         }
         return original(url, init);
       });
@@ -2202,7 +2094,7 @@ describe("manual native Fireblocks cancellation", () => {
         {
           method: "POST",
           headers: {
-            Authorization: `Bearer ${token}`,
+            Authorization: `Bearer ${session.token}`,
             "X-Project-ID": PROJECT_ID,
             "Content-Type": "application/json",
             "Idempotency-Key": crypto.randomUUID(),
@@ -2400,7 +2292,7 @@ describe("manual native Fireblocks cancellation", () => {
       mock.mockImplementation(async (url, init) => {
         if (String(url).endsWith("/cancel")) {
           providerStatus = resultStatus;
-          return Response.json({ success: true });
+          return fromProvider({ success: true });
         }
         return original(url, init);
       });
@@ -2411,13 +2303,13 @@ describe("manual native Fireblocks cancellation", () => {
       ]);
       const key = crypto.randomUUID();
       const path = `/fireblocks/proposals/transfer/${transfer.id}/cancel`;
-      const response = await request(path, {}, PROJECT_ID, key);
+      const response = await projectRequest(path, {}, PROJECT_ID, key);
       expect(response.status, await response.clone().text()).toBe(200);
       expect((await response.json()).data).toMatchObject({
         acknowledged: true,
         proposal: { status: resultStatus, cancellationRequestedAt: expect.any(String) },
       });
-      expect((await request(path, {}, PROJECT_ID, key)).status).toBe(200);
+      expect((await projectRequest(path, {}, PROJECT_ID, key)).status).toBe(200);
       expect(mock.mock.calls.filter(([url]) => String(url).endsWith("/cancel"))).toHaveLength(1);
       const final = await getDb(env).queryOne<{ status: string; signature: string | null }>(
         "SELECT status, signature FROM payment_transfers WHERE id = ?",

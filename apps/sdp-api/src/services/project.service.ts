@@ -1,3 +1,4 @@
+import { normalizeStoredTimestamp } from "@sdp/types/timestamps";
 /**
  * Project Service
  *
@@ -142,7 +143,7 @@ export class ProjectService {
         `SELECT p.id, p.organization_id, p.name, p.slug, p.description, p.environment, p.settings, p.status, p.created_by, p.created_at, p.updated_at
          FROM projects p
          WHERE p.organization_id = ? ${statusFilter} ${memberFilter}
-         ORDER BY p.created_at DESC`
+         ORDER BY sdp_parse_timestamp(p.created_at) DESC, p.id DESC`
       )
       .bind(...bindings)
       .all<{
@@ -226,7 +227,7 @@ export class ProjectService {
          FROM project_members pm
          JOIN users u ON u.id = pm.user_id
          WHERE pm.project_id = ?
-         ORDER BY pm.created_at ASC`
+         ORDER BY sdp_parse_timestamp(pm.created_at) ASC, pm.id ASC`
       )
       .bind(projectId)
       .all<{
@@ -242,7 +243,7 @@ export class ProjectService {
       id: row.id,
       projectId: row.project_id,
       userId: row.user_id,
-      createdAt: row.created_at,
+      createdAt: normalizeStoredTimestamp(row.created_at),
       user: {
         id: row.user_id,
         email: row.email,
@@ -278,8 +279,8 @@ export class ProjectService {
       settings: parseStoredProjectSettings(row.settings),
       status: row.status as "active" | "archived",
       createdBy: row.created_by,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
+      createdAt: normalizeStoredTimestamp(row.created_at),
+      updatedAt: normalizeStoredTimestamp(row.updated_at),
     };
   }
 }

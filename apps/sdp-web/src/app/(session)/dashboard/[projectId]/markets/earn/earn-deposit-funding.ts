@@ -24,11 +24,13 @@ type WalletBalances = Pick<EarnFundingWallet, "balances">;
  * @param fundingMints - The strategy's funding mints, deposit mint first
  *   (`earnDepositFundingMints`).
  * @param wallet - The chosen wallet, undefined while none is chosen.
+ * @param keep - A swap source offered whatever the wallet holds: the one a held request pays with.
  * @returns The mints to offer, in `fundingMints` order.
  */
 export function walletFundingMints(
   fundingMints: readonly string[],
-  wallet: WalletBalances | undefined
+  wallet: WalletBalances | undefined,
+  keep?: string
 ): readonly string[] {
   const [depositMint, ...swapSources] = fundingMints;
   if (depositMint === undefined) return [];
@@ -39,7 +41,35 @@ export function walletFundingMints(
       .filter((balance) => compareUnsignedDecimals(balance.uiAmount, "0") !== 0)
       .map((balance) => balance.mint)
   );
-  return [depositMint, ...swapSources.filter((mint) => held.has(mint))];
+  return [depositMint, ...swapSources.filter((mint) => held.has(mint) || mint === keep)];
+}
+
+/**
+ * The token a deposit pays with, and the tokens Pay with lists. While the section holds a request
+ * (`inputsHeld`), that is the token its amount was entered in, still listed once the wallet stops
+ * holding it, so the form shows what Submit sends until an edit lets the terms go. Otherwise it is
+ * the token chosen while the wallet can pay in it, else the strategy's own.
+ *
+ * @param fundingMints - The strategy's funding mints, deposit mint first.
+ * @param wallet - The chosen wallet, undefined while none is chosen.
+ * @param entered - The token chosen under Pay with, and the one the amount was entered in.
+ * @param held - Whether the section holds a request made from the amount.
+ * @returns The mints to offer, deposit mint first, and the one paid with.
+ */
+export function depositPayment(
+  fundingMints: readonly string[],
+  wallet: WalletBalances | undefined,
+  entered: { readonly mint: string | null; readonly amountMint: string | null },
+  held: boolean
+): { payableMints: readonly string[]; tokenMint: string | undefined } {
+  const kept = held ? (entered.amountMint ?? undefined) : undefined;
+  const payableMints = walletFundingMints(fundingMints, wallet, kept);
+  if (kept !== undefined) return { payableMints, tokenMint: kept };
+  const chosen = entered.mint;
+  return {
+    payableMints,
+    tokenMint: chosen !== null && payableMints.includes(chosen) ? chosen : payableMints[0],
+  };
 }
 
 /**

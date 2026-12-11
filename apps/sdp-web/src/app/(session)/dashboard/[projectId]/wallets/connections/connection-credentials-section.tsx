@@ -7,6 +7,8 @@ import { StatusText, type StatusTone } from "@sdp/ui/status-text";
 import { useState } from "react";
 import { RecordBlock, RecordLine } from "@/components/refresh-record";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { useTimeZone } from "@/i18n/time-zone";
+import { formatDateTimeWithZone } from "@/lib/date-format";
 import { cancelRotationAction, completeRotationAction } from "./connection-actions";
 import type {
   CustodyCredentialLifecycle,
@@ -222,20 +224,9 @@ function CredentialsNotice({
 
 function useDateFormatter() {
   const locale = useLocale();
-  return (value: string | Date | null) => {
-    if (!value) return null;
-    const date = typeof value === "string" ? new Date(value) : value;
-    if (Number.isNaN(date.getTime())) return null;
-    return date.toLocaleString(locale, {
-      month: "short",
-      day: "2-digit",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      timeZone: "UTC",
-      timeZoneName: "short",
-    });
-  };
+  const timeZone = useTimeZone();
+  return (value: string | Date | null) =>
+    formatDateTimeWithZone(locale, timeZone, value instanceof Date ? value.getTime() : value);
 }
 
 /**

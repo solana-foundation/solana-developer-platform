@@ -5,7 +5,7 @@ import { getDb } from "@/db/client";
 import type { PaymentRequestRow } from "@/db/repositories/payment-requests.repository";
 import { app } from "@/index";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { seedProjectApiKey } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import { env } from "@/test/helpers/env";
 import {
   seedPaymentRequest,
@@ -29,12 +29,8 @@ import {
  * `/pay/:token` link. Reads never disclose it; only create and the
  * `payment_requests.manage` link read return it.
  */
-const READ_KEY = { id: "key_request_reader", raw: "sk_test_request_reader", prefix: "sk_test_rqr" };
-const MANAGE_KEY = {
-  id: "key_request_manager",
-  raw: "sk_test_request_manager",
-  prefix: "sk_test_rqm",
-};
+const READ_KEY = testApiKey("key_request_reader");
+const MANAGE_KEY = testApiKey("key_request_manager");
 
 async function seedKey(key: typeof READ_KEY, grants: Action[]): Promise<void> {
   await seedProjectApiKey(getDb(env), env, {

@@ -1,4 +1,3 @@
-import { importPKCS8, SignJWT } from "jose";
 import { z } from "zod";
 import type { ProviderResponse } from "#/provider";
 import { sha256Hex } from "#/shared/common";
@@ -44,28 +43,4 @@ export async function fireblocksIdempotencyKey(key: string): Promise<string> {
   return key.length > MAX_IDEMPOTENCY_KEY_LENGTH
     ? (await sha256Hex(key)).slice(0, MAX_IDEMPOTENCY_KEY_LENGTH)
     : key;
-}
-
-export function importFireblocksKey(privateKeyPem: string): Promise<CryptoKey> {
-  return importPKCS8(privateKeyPem, "RS256");
-}
-
-/** The token one Fireblocks request carries: it names the path and the hash of the exact body sent. */
-export async function signFireblocksJwt(
-  privateKey: CryptoKey,
-  apiKey: string,
-  uri: string,
-  body: string,
-  nowMs: number
-): Promise<string> {
-  const bodyHash = await sha256Hex(body);
-  const nonce = crypto.randomUUID();
-  const now = Math.floor(nowMs / 1000);
-
-  return new SignJWT({ bodyHash, nonce, uri })
-    .setProtectedHeader({ alg: "RS256" })
-    .setSubject(apiKey)
-    .setIssuedAt(now)
-    .setExpirationTime(now + 30)
-    .sign(privateKey);
 }

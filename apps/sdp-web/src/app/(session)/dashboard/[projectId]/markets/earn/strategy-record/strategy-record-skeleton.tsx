@@ -2,6 +2,7 @@
 
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
+import { joinSkeletonPulse } from "@/lib/skeleton-pulse";
 
 const FACT_IDS = ["earned", "apy", "deposited", "shares"] as const;
 const DETAIL_COLUMNS = [
@@ -65,12 +66,18 @@ export function StrategyRecordPositionSkeleton() {
 
 /**
  * A strategy's record while it reads, at the held layout's footprint: the state band, the
- * position's label, hero and four facts, Details in two columns and the Questions. Drawn inside
- * the record's panel while its shelves read, and by the route while the page loads.
+ * position's label, hero and four facts, Details in two columns and the Questions. The route
+ * draws it while the page loads, and the record keeps it until everything its first view states
+ * has read, so the page shows one skeleton, then the record. Its pulse joins the one on screen,
+ * so the route's skeleton giving way to the page's never blinks.
  */
 export function StrategyRecordSkeletonContent() {
   return (
-    <div className="-mt-1 flex min-w-0 flex-col gap-8 md:gap-16" data-strategy-record-loading>
+    <div
+      className="-mt-1 flex min-w-0 flex-col gap-8 md:gap-16"
+      data-strategy-record-loading
+      ref={joinSkeletonPulse}
+    >
       <StrategyRecordBandSkeleton />
 
       <StrategyRecordPositionSkeleton />

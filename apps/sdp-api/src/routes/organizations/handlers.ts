@@ -6,6 +6,7 @@ import {
   type OrganizationStatus,
   type OrganizationTier,
 } from "@sdp/types/organizations";
+import { normalizeStoredTimestamp } from "@sdp/types/timestamps";
 import type { Context } from "hono";
 import { getDb } from "@/db/client";
 import { parsePostgresJson } from "@/db/postgres-utils";
@@ -81,8 +82,8 @@ export function toOrganizationResponse(row: OrganizationRow): Organization {
     tier: parseOrganizationTier(row.tier),
     status: parseOrganizationStatus(row.status),
     settings: parseOrganizationSettings(row.settings),
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
+    createdAt: normalizeStoredTimestamp(row.created_at),
+    updatedAt: normalizeStoredTimestamp(row.updated_at),
   };
 }
 
@@ -163,7 +164,7 @@ export const updateOrganization = async (c: ValidatedBodyContext<typeof updateOr
       params.push(JSON.stringify(mergedSettings));
     }
 
-    updates.push("updated_at = datetime('now')");
+    updates.push("updated_at = sdp_iso_now()");
     params.push(orgId);
 
     await tx

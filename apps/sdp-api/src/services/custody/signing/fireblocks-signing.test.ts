@@ -1,4 +1,3 @@
-import { generateKeyPairSync } from "node:crypto";
 import { ProviderCallError } from "@sdp/custody/outcome";
 import { SigningError } from "@sdp/custody/signing";
 import { stubProviderFetch } from "@sdp/custody/testing/provider-fetch";
@@ -42,26 +41,21 @@ import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
+import { fromProvider, safeProxyRequest } from "@/test/helpers/safe-proxy";
 import { seedTestDatabase } from "@/test/mocks/db";
-import type { Env } from "@/types/env";
 
 const ORGANIZATION_ID = "org_fireblocks_signing";
 const PROJECT_ID = "prj_fireblocks_signing";
 const USER_ID = "usr_fireblocks_signing";
 const BYOK_WALLET_ID = "cwlt_fireblocks_signing_byok";
 const MANAGED_WALLET_ID = "cwlt_fireblocks_signing_managed";
-const TENANT_API_KEY = "tenant-fireblocks-key";
-const MANAGED_API_KEY = "managed-fireblocks-key";
-const API_SECRET_PEM = generateKeyPairSync("rsa", { modulusLength: 2048 })
-  .privateKey.export({ type: "pkcs8", format: "pem" })
-  .toString();
+const CREDENTIAL_REF = "projects/sdp-test/secrets/pcred_fireblocks_signing/versions/1";
 const WALLET_KEYS = await generateKeyPair();
 const WALLET = await getAddressFromPublicKey(WALLET_KEYS.publicKey);
 const OTHER_KEYS = await generateKeyPair();
 const CREATE = "POST /v1/transactions";
 const READ = "GET /v1/transactions/proposal-1";
 const CANCEL = "POST /v1/transactions/proposal-1/cancel";
-const testEnv: Env = { ...env, CUSTODY_ENCRYPTION_KEY: Buffer.alloc(32, 29).toString("base64") };
 
 let providerFetch: ReturnType<typeof stubProviderFetch>;
 
@@ -69,7 +63,7 @@ aroundEach((runTest) => inSandboxScope(runTest));
 
 beforeEach(async () => {
   await seedTestDatabase(env);
-  const db = getDb(testEnv);
+  const db = getDb(env);
   await db.execute(
     `INSERT INTO organizations (id, name, slug, tier, status, settings)
      VALUES (?, 'Fireblocks signing', 'fireblocks-signing', 'enterprise', 'active', ?)`,
@@ -98,14 +92,12 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
   const credentialId = "pcred_fireblocks_signing";
 
   beforeEach(async () => {
-    await seedTestFireblocksConnection(testEnv, {
+    await seedTestFireblocksConnection(env, {
       organizationId: ORGANIZATION_ID,
       projectId: PROJECT_ID,
       connectionId: "cconn_fireblocks_signing",
       credentialId,
       createdBy: USER_ID,
-      apiKey: TENANT_API_KEY,
-      apiSecretPem: API_SECRET_PEM,
       wallet: { id: BYOK_WALLET_ID, vaultAccountId: "42", publicKey: WALLET, purpose: "transfer" },
     });
   });
@@ -137,7 +129,7 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
     });
     expect(sentRequests()).toEqual([CREATE, READ]);
     const create = new Request(...required(providerFetch.mock.calls[0]));
-    expect(create.headers.get("x-api-key")).toBe(TENANT_API_KEY);
+    expect(create.headers.get("sdp-credential-ref")).toBe(CREDENTIAL_REF);
     expect(await create.json()).toEqual({
       operation: "PROGRAM_CALL",
       externalTxId: proposal.id,
@@ -163,7 +155,7 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
     [
       "admission refuses the signature",
       async () => {
-        await getDb(testEnv).execute(
+        await getDb(env).execute(
           "UPDATE provider_credentials SET status = 'deactivated', deactivated_at = sdp_iso_now() WHERE id = ?",
           [credentialId]
         );
@@ -209,7 +201,7 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
       () => {
         providerFetch
           .mockResolvedValueOnce(fireblocksAnswer("PENDING_AUTHORIZATION", {}))
-          .mockResolvedValueOnce(Response.json({}, { status: 503 }));
+          .mockResolvedValueOnce(fromProvider({}, { status: 503 }));
       },
     ],
     [
@@ -228,7 +220,7 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
     async (_exit, arrange) => {
       const caller = new AbortController();
       arrange(caller);
-      providerFetch.mockResolvedValueOnce(Response.json({ success: true }));
+      providerFetch.mockResolvedValueOnce(fromProvider({ success: true }));
       const transaction = await sponsoredTransaction("withdrawn");
       const signer = await byokSigner();
 
@@ -263,7 +255,7 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
         .mockResolvedValueOnce(fireblocksAnswer("PENDING_AUTHORIZATION", {}))
         .mockResolvedValueOnce(fireblocksAnswer("PENDING_AUTHORIZATION", OTHER_VAULT));
       answerLookup("PENDING_AUTHORIZATION", lookup);
-      providerFetch.mockResolvedValueOnce(Response.json({ success: true }));
+      providerFetch.mockResolvedValueOnce(fromProvider({ success: true }));
       const transaction = await sponsoredTransaction("reverified");
       const signer = await byokSigner();
 
@@ -317,7 +309,7 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
 
     await expect(run.signing).rejects.toBeInstanceOf(SigningError);
     await expect(run.signing).rejects.toMatchObject({ code: "NETWORK_ERROR" });
-    expect(run.elapsedMs).toBeLessThan(custodySigningTimeoutMs(testEnv));
+    expect(run.elapsedMs).toBeLessThan(custodySigningTimeoutMs(env));
     // Read until the wait ended, then withdrawn before the caller was answered.
     expect(run.sentWhenSettled[0]).toBe(CREATE);
     expect(new Set(run.sentWhenSettled.slice(1, -1))).toEqual(new Set([READ]));
@@ -328,7 +320,7 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
   it("looks up a create that got no answer by its external id and cancels it, never sending it again", async () => {
     providerFetch.mockRejectedValueOnce(new TypeError("fetch failed"));
     answerLookup("PENDING_AUTHORIZATION", {});
-    providerFetch.mockResolvedValueOnce(Response.json({ success: true }));
+    providerFetch.mockResolvedValueOnce(fromProvider({ success: true }));
     const signer = await byokSigner();
 
     await expect(
@@ -361,8 +353,8 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
     "cancels nothing, and closes the proposal only when Fireblocks refused it: %s",
     async (_case, createStatus, lookupStatus, expected) => {
       if (createStatus === null) providerFetch.mockRejectedValueOnce(new TypeError("fetch failed"));
-      else providerFetch.mockResolvedValueOnce(Response.json({}, { status: createStatus }));
-      providerFetch.mockResolvedValueOnce(Response.json({}, { status: lookupStatus }));
+      else providerFetch.mockResolvedValueOnce(fromProvider({}, { status: createStatus }));
+      providerFetch.mockResolvedValueOnce(fromProvider({}, { status: lookupStatus }));
       const signer = await byokSigner();
 
       await expect(
@@ -433,8 +425,8 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
     );
     await realIo(() => sentRequests().includes(CANCEL), 5_000);
     // Past the wait's deadline, short of the signing bound, while the cancellation is in flight.
-    await vi.advanceTimersByTimeAsync(custodySigningTimeoutMs(testEnv) - 1_000);
-    cancelAnswer.resolve(Response.json({ success: true }));
+    await vi.advanceTimersByTimeAsync(custodySigningTimeoutMs(env) - 1_000);
+    cancelAnswer.resolve(fromProvider({ success: true }));
 
     await answered;
   });
@@ -532,7 +524,7 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
           providerStatus: "SIGNED",
         });
         recorded.resolve();
-        return Response.json({ success: true });
+        return fromProvider({ success: true });
       });
     const transaction = await sponsoredTransaction("signed during withdrawal");
     const signer = await byokSigner();
@@ -555,14 +547,12 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
     const reconciled = deferred<{ attempted: boolean; acknowledged: boolean }>();
     providerFetch
       .mockResolvedValueOnce(fireblocksAnswer("PENDING_AUTHORIZATION", {}))
-      .mockResolvedValueOnce(Response.json({}, { status: 503 }))
+      .mockResolvedValueOnce(fromProvider({}, { status: 503 }))
       .mockImplementationOnce(async () => {
         const proposal = await onlyProposal();
-        reconciled.resolve(
-          cancelFireblocksSigningProposal(testEnv, proposalsRepository(), proposal)
-        );
+        reconciled.resolve(cancelFireblocksSigningProposal(env, proposalsRepository(), proposal));
         await reconciled.promise;
-        return Response.json({ success: true });
+        return fromProvider({ success: true });
       });
     const transaction = await sponsoredTransaction("reconciled during withdrawal");
     const signer = await byokSigner();
@@ -586,7 +576,7 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
         const { id } = await onlyProposal();
         await proposalsRepository().requestCancellation(id, "operator_cancelled");
         required(await proposalsRepository().claimCancellation(id));
-        return Response.json({}, { status: 503 });
+        return fromProvider({}, { status: 503 });
       });
     const transaction = await sponsoredTransaction("claimed by reconciliation");
     const signer = await byokSigner();
@@ -735,14 +725,8 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
 });
 
 describe("a managed Fireblocks wallet at the custody waist", () => {
-  const managedEnv: Env = {
-    ...testEnv,
-    FIREBLOCKS_API_KEY: MANAGED_API_KEY,
-    FIREBLOCKS_API_SECRET: API_SECRET_PEM,
-  };
-
   beforeEach(async () => {
-    await seedManagedCustodyWallet(getDb(testEnv), {
+    await seedManagedCustodyWallet(getDb(env), {
       organizationId: ORGANIZATION_ID,
       projectId: PROJECT_ID,
       provider: "fireblocks",
@@ -756,7 +740,7 @@ describe("a managed Fireblocks wallet at the custody waist", () => {
   it("waits on a sign-only program call without recording it, and cancels it at the deadline", async () => {
     holdUntilCancelled("PENDING_AUTHORIZATION");
     const transaction = await sponsoredTransaction("managed");
-    const signer = await managedSigner(managedEnv);
+    const signer = await managedSigner();
     assertIsTransactionPartialSigner(signer);
 
     const run = await onFakedClock(() => signer.signTransactions([transaction]));
@@ -765,7 +749,7 @@ describe("a managed Fireblocks wallet at the custody waist", () => {
     expect(run.sentWhenSettled[0]).toBe(CREATE);
     expect(run.sentWhenSettled.at(-1)).toBe(CANCEL);
     const create = new Request(...required(providerFetch.mock.calls[0]));
-    expect(create.headers.get("x-api-key")).toBe(MANAGED_API_KEY);
+    expect(create.headers.has("sdp-credential-ref")).toBe(false);
     expect(await create.json()).toMatchObject({
       operation: "PROGRAM_CALL",
       source: { type: "VAULT_ACCOUNT", id: "42" },
@@ -781,7 +765,7 @@ describe("a managed Fireblocks wallet at the custody waist", () => {
   it("leaves a sign-only call the provider is still executing open at the deadline, cancelling nothing", async () => {
     holdUntilCancelled("SOME_FUTURE_STATUS");
     const transaction = await sponsoredTransaction("executing");
-    const signer = await managedSigner(managedEnv);
+    const signer = await managedSigner();
     assertIsTransactionPartialSigner(signer);
 
     const run = await onFakedClock(() => signer.signTransactions([transaction]));
@@ -790,15 +774,8 @@ describe("a managed Fireblocks wallet at the custody waist", () => {
     expect(new Set(sentRequests())).toEqual(new Set([CREATE, READ]));
   });
 
-  it("refuses a signer when the deployment has no Fireblocks credential", async () => {
-    await expect(managedSigner(testEnv)).rejects.toMatchObject({
-      code: "INVALID_REQUEST",
-      message: "Fireblocks is not configured in this environment.",
-    });
-  });
-
-  function managedSigner(signingEnv: Env) {
-    return new CustodyRuntimeTargets(getDb(signingEnv), signingEnv).signer<"recurring_payments">(
+  function managedSigner() {
+    return new CustodyRuntimeTargets(getDb(env), env).signer<"recurring_payments">(
       {
         organizationId: ORGANIZATION_ID,
         projectId: PROJECT_ID,
@@ -811,10 +788,7 @@ describe("a managed Fireblocks wallet at the custody waist", () => {
 
 /** The custody waist's signer for the BYOK wallet, for an exit, which needs no money principal. */
 async function byokSigner() {
-  const signer = await new CustodyRuntimeTargets(
-    getDb(testEnv),
-    testEnv
-  ).signer<"recurring_payments">(
+  const signer = await new CustodyRuntimeTargets(getDb(env), env).signer<"recurring_payments">(
     { organizationId: ORGANIZATION_ID, projectId: PROJECT_ID, custodyWalletId: BYOK_WALLET_ID },
     "recurring.cancel"
   );
@@ -861,7 +835,7 @@ async function sponsoredTransaction(memo: string) {
 }
 
 function proposalsRepository() {
-  return new FireblocksProposalsRepository(getDb(testEnv), {
+  return new FireblocksProposalsRepository(getDb(env), {
     organizationId: ORGANIZATION_ID,
     projectId: PROJECT_ID,
   });
@@ -889,7 +863,7 @@ async function proposalOnce(settled: (proposal: FireblocksSigningProposalRow) =>
 
 /** Fireblocks' answer about the sign-only request on vault 42. */
 function fireblocksAnswer(status: string, fields: Record<string, unknown>): Response {
-  return Response.json({
+  return fromProvider({
     id: "proposal-1",
     status,
     operation: "PROGRAM_CALL",
@@ -915,13 +889,13 @@ function answerLookup(status: string, fields: Record<string, unknown>): void {
 function holdUntilCancelled(status: string): void {
   providerFetch.mockImplementation(async (input, init) => {
     const sent = new Request(input, init);
-    const line = `${sent.method} ${new URL(sent.url).pathname}`;
+    const line = `${sent.method} ${required(safeProxyRequest(sent)).path}`;
     switch (line) {
       case CREATE:
       case READ:
         return fireblocksAnswer(status, {});
       case CANCEL:
-        return Response.json({ success: true });
+        return fromProvider({ success: true });
       default:
         throw new Error(`unexpected provider request: ${line}`);
     }
@@ -932,7 +906,7 @@ function holdUntilCancelled(status: string): void {
 function sentRequests(): string[] {
   return providerFetch.mock.calls.map((call) => {
     const request = new Request(...call);
-    return `${request.method} ${new URL(request.url).pathname}`;
+    return `${request.method} ${required(safeProxyRequest(request)).path}`;
   });
 }
 

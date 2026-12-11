@@ -731,7 +731,10 @@ export const paymentRequestSchema = z
       description: "Solana Pay reference account that identifies the payment on chain.",
     }),
     status: paymentRequestStatusSchema,
-    expiresAt: isoDateTimeSchema.nullable().openapi({ description: "Expiry, if any." }),
+    expiresAt: isoDateTimeSchema.nullable().openapi({
+      description:
+        "Expiry, if any. In list responses, an unreadable stored expiry returns null and an otherwise awaiting request appears as expired.",
+    }),
     fulfilledByTransferId: z
       .string()
       .nullable()
@@ -784,7 +787,7 @@ export const createPaymentRequestRequestSchema = createPaymentRequestSchemaBase
     }),
     expiresAt: withOpenApi(createPaymentRequestSchemaBase.shape.expiresAt, {
       description:
-        "When the request stops accepting payment, as an ISO 8601 timestamp. Null or omitted: it never expires.",
+        "When the request stops accepting payment. Send a timestamp with Z or an explicit UTC offset. SDP returns it in UTC with milliseconds. Null or omitted means the request never expires.",
       example: "2026-12-01T00:00:00.000Z",
     }),
   })

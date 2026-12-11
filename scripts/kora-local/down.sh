@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tears down both local paymasters started by up.sh, the shared Surfpool fork with them, and removes the API hand-off
-# file so `pnpm dev:api` and `pnpm -C apps/sdp-api dev` go back to Doppler's Kora settings.
+# file so `pnpm dev:api` goes back to Doppler's Kora settings.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

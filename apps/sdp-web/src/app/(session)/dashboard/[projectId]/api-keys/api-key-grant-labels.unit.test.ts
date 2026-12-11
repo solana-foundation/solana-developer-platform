@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { getMessages } from "@/i18n/messages";
-import { translate } from "@/i18n/translate";
+import { translateEnglish as t } from "@/test/i18n";
 import { grantModuleDescription } from "./api-key-grant-labels";
-
-const messages = getMessages("en");
-const t = (key: Parameters<typeof translate<typeof messages>>[1]) => translate(messages, key);
 
 describe("grantModuleDescription", () => {
   // Stable offers no Ramps, so a key there can never submit provider requirements.

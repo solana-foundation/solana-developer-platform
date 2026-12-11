@@ -24,7 +24,7 @@ const signingRowBaseSchema = z.object({
   kind: z.literal("sign_only"),
   payment_transfer_id: z.null(),
   binding: signingBindingSchema,
-  signing_deadline: z.string().datetime(),
+  signing_deadline: z.string(),
   request_id: z.string().nullable(),
   version: z.number().int(),
   created_at: z.string().datetime(),

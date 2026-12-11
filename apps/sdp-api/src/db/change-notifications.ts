@@ -37,12 +37,12 @@ export async function notifyChangeWithin(tx: DatabaseExecutor, hint: ChangeHint)
 }
 
 /**
- * Wrap an `UPDATE payment_requests ... RETURNING *` so the same statement sends one
+ * Wrap an `UPDATE payment_requests ... RETURNING` so the same statement sends one
  * `payment_request` hint per row it changed, committing with it. The project's environment comes
  * from `projects`; a row with no project sends none. The select-list subquery runs once per
  * returned row, and adds a `change_hinted` column the row mappers ignore.
  *
- * @param update - The UPDATE statement, ending in `RETURNING *`.
+ * @param update - The UPDATE statement, returning at least `id` and `project_id`.
  * @returns The statement to run in its place, returning the same rows.
  */
 export function withPaymentRequestChangeHint(update: string): string {

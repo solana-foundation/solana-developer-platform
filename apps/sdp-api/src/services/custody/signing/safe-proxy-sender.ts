@@ -1,0 +1,171 @@
+import { createHttpSender, readJsonBody } from "@sdp/custody/http-sender";
+import { UnattributedCallError } from "@sdp/custody/outcome";
+import type { Sender } from "@sdp/custody/provider";
+import { PROVIDER_WIRE } from "@sdp/custody/provider-wire";
+import { createIdentityTokenProvider } from "@sdp/metadata-server/caller";
+import { currentClusterScope } from "@sdp/rpc/scope";
+import {
+  SAFE_PROXY_CREDENTIAL_REF_HEADER,
+  SAFE_PROXY_ERROR_CODES,
+  SAFE_PROXY_FIREBLOCKS_API_KEY_HEADER,
+  SAFE_PROXY_FROM_PROVIDER_HEADER,
+  SAFE_PROXY_LOCAL_CALLER_HEADER,
+  type SafeProxyCaller,
+  type SafeProxyErrorCode,
+  type SafeProxyProvider,
+} from "@sdp/types/safe-proxy";
+import { z } from "zod";
+import { isCronDisabled } from "@/cron/cron-process";
+import type { Env } from "@/types/env";
+
+/**
+ * Which credential Safe Proxy authenticates a request with: the deployment's own for the provider,
+ * or a customer's, named by its exact secret version. Never the credential itself.
+ */
+export type CustodyCredential = { mode: "managed" } | { mode: "byok"; ref: string };
+
+export interface FireblocksGeneratedKeyCredential {
+  mode: "byok_generated_key";
+  ref: string;
+  fireblocksApiKey: string;
+}
+
+export type SafeProxyTarget =
+  | { provider: SafeProxyProvider; credential: CustodyCredential }
+  | { provider: "fireblocks"; credential: FireblocksGeneratedKeyCredential };
+
+type SafeProxyEnv = Pick<
+  Env,
+  | "K_SERVICE"
+  | "DISABLE_CRON"
+  | "SAFE_PROXY_URL"
+  | "SAFE_PROXY_CLOUD_RUN_AUDIENCE"
+  | "SDP_SAFE_PROXY_PORT"
+>;
+
+interface SafeProxyRoute {
+  origin: string;
+  callerHeaders: () => Promise<Record<string, string>>;
+}
+
+/** Bounds the read of a refusal's body: Safe Proxy's own is a few bytes of JSON. */
+export const SAFE_PROXY_ANSWER_MAX_BYTES = 64 * 1024;
+
+const localPortSchema = z.coerce.number().int().min(1).max(65_535);
+
+/** Safe Proxy's own refusals: nothing reached the provider. */
+const REFUSED_BEFORE_PROVIDER: ReadonlySet<number> = new Set([401, 403, 404, 413]);
+
+/**
+ * Where Safe Proxy is and how this process proves who it is to it, decided the way Safe Proxy
+ * decides its own mode: on Cloud Run an identity token for its audience, anywhere else the local
+ * Safe Proxy and the caller named by how this process runs.
+ *
+ * @throws When a setting the runtime needs is missing or invalid.
+ */
+export function safeProxyRoute(env: SafeProxyEnv): SafeProxyRoute {
+  if (env.K_SERVICE === undefined) {
+    const port = localPortSchema.safeParse(env.SDP_SAFE_PROXY_PORT);
+    if (!port.success) {
+      throw new Error(
+        "SDP_SAFE_PROXY_PORT is required off Cloud Run (a TCP port); `pnpm dev` and `pnpm dev:api` start Safe Proxy and set it"
+      );
+    }
+    const caller: SafeProxyCaller = isCronDisabled(env) ? "api" : "cron";
+    return {
+      origin: `http://127.0.0.1:${port.data}`,
+      callerHeaders: async () => ({ [SAFE_PROXY_LOCAL_CALLER_HEADER]: caller }),
+    };
+  }
+  const url = env.SAFE_PROXY_URL?.trim();
+  const audience = env.SAFE_PROXY_CLOUD_RUN_AUDIENCE?.trim();
+  if (!url) throw new Error("SAFE_PROXY_URL is required on Cloud Run");
+  if (!audience) throw new Error("SAFE_PROXY_CLOUD_RUN_AUDIENCE is required on Cloud Run");
+  const identityToken = createIdentityTokenProvider({
+    url,
+    audience,
+    urlSetting: "SAFE_PROXY_URL",
+    audienceSetting: "SAFE_PROXY_CLOUD_RUN_AUDIENCE",
+  });
+  return {
+    origin: new URL(url).origin,
+    callerHeaders: async () => ({ Authorization: `Bearer ${await identityToken()}` }),
+  };
+}
+
+/** Fails start-up when this runtime cannot reach Safe Proxy. */
+export function assertSafeProxyConfigured(env: SafeProxyEnv): void {
+  safeProxyRoute(env);
+}
+
+/** The credential a request names; a managed request names none. */
+interface CredentialHeaders {
+  readonly [SAFE_PROXY_CREDENTIAL_REF_HEADER]?: string;
+  readonly [SAFE_PROXY_FIREBLOCKS_API_KEY_HEADER]?: string;
+}
+
+function credentialHeaders(
+  credential: CustodyCredential | FireblocksGeneratedKeyCredential
+): CredentialHeaders {
+  switch (credential.mode) {
+    case "managed":
+      return {};
+    case "byok":
+      return { [SAFE_PROXY_CREDENTIAL_REF_HEADER]: credential.ref };
+    case "byok_generated_key":
+      return {
+        [SAFE_PROXY_CREDENTIAL_REF_HEADER]: credential.ref,
+        [SAFE_PROXY_FIREBLOCKS_API_KEY_HEADER]: credential.fireblocksApiKey,
+      };
+    default: {
+      const unhandled: never = credential;
+      throw new Error(`Unhandled custody credential mode: ${String(unhandled)}`);
+    }
+  }
+}
+
+export const safeProxyErrorSchema = z.object({ error: z.enum(SAFE_PROXY_ERROR_CODES) });
+
+/**
+ * An answer Safe Proxy gave itself, rather than passed on from the provider. A refusal it makes
+ * before forwarding (401, 403, 404, 413) proves the provider was never sent the request, and names
+ * Safe Proxy's error code when its body carries one; any other answer of its own leaves that
+ * unknown.
+ */
+async function proxyAnswer(response: Response): Promise<UnattributedCallError | null> {
+  if (response.headers.get(SAFE_PROXY_FROM_PROVIDER_HEADER) === "1") return null;
+  if (!REFUSED_BEFORE_PROVIDER.has(response.status)) {
+    return new UnattributedCallError({ kind: "no_answer" }, response.status);
+  }
+  const proxyCode = await refusalCode(response);
+  return new UnattributedCallError(
+    proxyCode === null ? { kind: "refused_by_proxy" } : { kind: "refused_by_proxy", proxyCode },
+    response.status
+  );
+}
+
+/** Safe Proxy's error code, or null for a body that does not name one. */
+async function refusalCode(response: Response): Promise<SafeProxyErrorCode | null> {
+  const parsed = safeProxyErrorSchema.safeParse(
+    await readJsonBody(response, SAFE_PROXY_ANSWER_MAX_BYTES)
+  );
+  return parsed.success ? parsed.data.error : null;
+}
+
+/**
+ * Sends one provider's requests through Safe Proxy, under the credential the target names, on the
+ * cluster of the scope it is created in.
+ */
+export function createSafeProxySender(env: SafeProxyEnv, target: SafeProxyTarget): Sender {
+  const { cluster } = currentClusterScope();
+  const route = safeProxyRoute(env);
+  const wire = PROVIDER_WIRE[target.provider];
+  const credential = credentialHeaders(target.credential);
+  const send = createHttpSender({
+    origin: () => `${route.origin}/${target.provider}/${cluster}${wire.basePath}`,
+    headers: async () => ({ ...(await route.callerHeaders()), ...credential }),
+    idempotencyKeyHeader: wire.idempotencyKeyHeader,
+    refusal: proxyAnswer,
+  });
+  return async (request, signal) => send(await wire.prepare(request), signal);
+}

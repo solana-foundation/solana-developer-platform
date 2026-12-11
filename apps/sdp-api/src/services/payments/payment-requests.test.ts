@@ -48,11 +48,12 @@ import {
   vi,
 } from "vitest";
 import { z } from "zod";
-import { getDb } from "@/db/client";
+import { asTransactionalClient, getDb } from "@/db/client";
 import type {
   PaymentRequestRow,
   SignatureScanPosition,
 } from "@/db/repositories/payment-requests.repository";
+import { createPostgresPaymentRequestsRepository } from "@/db/repositories/payment-requests.repository.postgres";
 import * as repositoryFactory from "@/db/repositories/repository-factory";
 import {
   createPaymentRequestsRepository,
@@ -513,6 +514,35 @@ describe("reconcilePaymentRequest", () => {
 
     expect(result.status).toBe("awaiting_payment");
     expect(signaturesSpy).not.toHaveBeenCalled();
+  });
+
+  it("lists a legacy whole-second expiry as expired within that database second", async () => {
+    const request = await createRequest({ token: SOL_MINT, expiresAt: null });
+    await getDb(env).transaction(async (tx) => {
+      const expiry = required(
+        await tx.queryOne<{ value: string }>(
+          `SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS value`
+        )
+      );
+      await tx.execute("UPDATE payment_requests SET expires_at = ? WHERE id = ?", [
+        expiry.value,
+        request.id,
+      ]);
+      const repository = createPostgresPaymentRequestsRepository(asTransactionalClient(tx));
+      const args = {
+        organizationId: tenant.organizationId,
+        projectId: tenant.projectId,
+        limit: 10,
+        offset: 0,
+      };
+
+      await expect(
+        repository.listPaymentRequests({ ...args, status: "awaiting_payment" })
+      ).resolves.toMatchObject({ total: 0 });
+      await expect(
+        repository.listPaymentRequests({ ...args, status: "expired" })
+      ).resolves.toMatchObject({ total: 1 });
+    });
   });
 });
 

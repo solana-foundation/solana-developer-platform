@@ -7,6 +7,16 @@ const validCreateRequest = {
   walletScope: "all" as const,
 };
 
+it("normalizes API key expiry on create and update", () => {
+  const expiresAt = "2026-09-15T05:00:00.0-05:00";
+  const canonicalExpiry = "2026-09-15T10:00:00.000Z";
+  expect(apiKeyCreateSchema.parse({ ...validCreateRequest, expiresAt }).expiresAt).toBe(
+    canonicalExpiry
+  );
+  expect(apiKeyUpdateSchema.parse({ expiresAt }).expiresAt).toBe(canonicalExpiry);
+  expect(apiKeyUpdateSchema.parse({ expiresAt: null }).expiresAt).toBeNull();
+});
+
 describe("API key IP allowlist schemas", () => {
   it.each(["203.0.113.42", "203.0.113.0/24", "2001:db8::42", "2001:db8::/48"])(
     "accepts a valid IP address or CIDR range: %s",

@@ -26,7 +26,7 @@ const ALL: Pick<PublicSurface, "allModules" | "allRampProviders" | "rateLimits">
   allRampProviders: ["moonpay", "stripe"],
   rateLimits: {
     windowSeconds: 60,
-    apiKeyTiers: { standard: 100, elevated: 500, unlimited: 10_000 },
+    perApiKey: 100,
     unauthenticatedPerIp: 20,
   },
 };
@@ -295,9 +295,7 @@ describe("docs follow the release channel", () => {
       [
         "| Caller | Requests per minute |",
         "| --- | --- |",
-        "| An API key on the `standard` tier | 100 |",
-        "| An API key on the `elevated` tier | 500 |",
-        "| An API key on the `unlimited` tier | 10,000 |",
+        "| An API key | 100 |",
         "| No API key, per IP address | 20 |",
         "",
       ].join("\n")

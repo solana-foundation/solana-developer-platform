@@ -133,11 +133,7 @@
   "allRampProviders": ["moonpay", "stripe"],
   "rateLimits": {
     "windowSeconds": 60,
-    "apiKeyTiers": {
-      "standard": 100,
-      "elevated": 500,
-      "unlimited": 10000
-    },
+    "perApiKey": 100,
     "unauthenticatedPerIp": 20
   }
 }
