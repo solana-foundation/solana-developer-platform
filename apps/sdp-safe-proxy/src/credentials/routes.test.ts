@@ -405,7 +405,7 @@ it("stores only credentials of providers whose customer credentials are in the r
   );
 });
 
-it("logs a credential call by its endpoint pattern and outcome, never its payload or credential id", async (t) => {
+it("logs a credential call by its endpoint pattern and outcome with no custody mode, never its payload or credential id", async (t) => {
   const { store, post, logged } = await credentialsApp(t);
   const otherKey = await store.create(OTHER_CREDENTIAL_ID, "fireblocks", KEY_ONLY, NO_DEADLINE);
   await post(CREDENTIAL, PRIVY_WRITE);
@@ -413,19 +413,22 @@ it("logs a credential call by its endpoint pattern and outcome, never its payloa
   await post(`/credentials/${OTHER_CREDENTIAL_ID}/versions`, joinWrite(otherKey));
 
   // The mock parses every line strictly, so these are all the fields that could carry a value.
-  const fields = logged.map(({ level, caller, provider, endpoint, error, store_cause, status }) => [
-    level,
-    caller,
-    provider,
-    endpoint,
-    error,
-    store_cause,
-    status,
-  ]);
+  const fields = logged.map(
+    ({ level, caller, provider, endpoint, custody_mode, error, store_cause, status }) => [
+      level,
+      caller,
+      provider,
+      endpoint,
+      custody_mode,
+      error,
+      store_cause,
+      status,
+    ]
+  );
   const create = "POST /credentials/{credentialId}";
   assert.deepEqual(fields, [
-    ["info", "api", "privy", create, null, null, 201],
-    ["warn", "api", "fireblocks", create, "sdp_safe_proxy_credential_exists", null, 409],
-    ["info", "api", "fireblocks", `${create}/versions`, null, null, 201],
+    ["info", "api", "privy", create, null, null, null, 201],
+    ["warn", "api", "fireblocks", create, null, "sdp_safe_proxy_credential_exists", null, 409],
+    ["info", "api", "fireblocks", `${create}/versions`, null, null, null, 201],
   ]);
 });

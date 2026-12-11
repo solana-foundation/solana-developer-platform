@@ -217,7 +217,7 @@ for (const { name, path, request, arrange, status, error, storeCause } of refusa
   });
 }
 
-it("checks the release channel for a customer credential, not the platform's", async (t) => {
+it("checks the release channel for a customer credential, not the platform's, and logs which one each call used", async (t) => {
   const releaseChannel = offerOnlyManaged(t, "privy");
   const { store } = await localFileStore(t);
   const forwardApp = createForwardApp(t, { releaseChannel, credentialStore: store });
@@ -238,6 +238,13 @@ it("checks the release channel for a customer credential, not the platform's", a
     ]
   );
   assert.equal(forwardApp.calls.length, 1);
+  assert.deepEqual(
+    forwardApp.logged.map(({ custody_mode, status }) => [custody_mode, status]),
+    [
+      ["byok", 403],
+      ["managed", 200],
+    ]
+  );
 });
 
 it("signs a vault listing with a generated key and the API key its header names, passing neither header on", async (t) => {
