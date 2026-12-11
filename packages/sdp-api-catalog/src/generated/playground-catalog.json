@@ -4336,11 +4336,13 @@
           {
             "key": "createdAtFrom",
             "label": "createdAtFrom",
+            "description": "Inclusive lower timestamp bound.",
             "required": false
           },
           {
             "key": "createdAtTo",
             "label": "createdAtTo",
+            "description": "Inclusive upper timestamp bound.",
             "required": false
           },
           {
@@ -4372,7 +4374,7 @@
                 "amount": "example",
                 "counterpartyId": "counterparty_example",
                 "signature": "example",
-                "createdAt": "example",
+                "createdAt": "2026-01-01T00:00:00.000Z",
                 "module": "payments",
                 "kind": "pay",
                 "moduleStatus": "pending"
@@ -9873,11 +9875,13 @@
           {
             "key": "createdAtFrom",
             "label": "createdAtFrom",
+            "description": "Inclusive lower timestamp bound.",
             "required": false
           },
           {
             "key": "createdAtTo",
             "label": "createdAtTo",
+            "description": "Inclusive upper timestamp bound.",
             "required": false
           },
           {
@@ -9909,7 +9913,7 @@
                 "amount": "example",
                 "counterpartyId": "counterparty_example",
                 "signature": "example",
-                "createdAt": "example",
+                "createdAt": "2026-01-01T00:00:00.000Z",
                 "module": "payments",
                 "kind": "example",
                 "moduleStatus": "pending"
@@ -10814,11 +10818,13 @@
           {
             "key": "createdAtFrom",
             "label": "createdAtFrom",
+            "description": "Inclusive lower timestamp bound.",
             "required": false
           },
           {
             "key": "createdAtTo",
             "label": "createdAtTo",
+            "description": "Inclusive upper timestamp bound.",
             "required": false
           },
           {
@@ -10850,7 +10856,7 @@
                 "amount": "example",
                 "counterpartyId": "counterparty_example",
                 "signature": "example",
-                "createdAt": "example",
+                "createdAt": "2026-01-01T00:00:00.000Z",
                 "module": "payments",
                 "kind": "example",
                 "moduleStatus": "pending"

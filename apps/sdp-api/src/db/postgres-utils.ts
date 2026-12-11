@@ -1,6 +1,7 @@
 import type { DatabaseExecutor } from "./client";
 
 const POSTGRES_UNIQUE_VIOLATION = "23505";
+const DAY_MS = 86_400_000;
 
 export function buildInClause(length: number): string {
   return Array.from({ length }, () => "?").join(", ");
@@ -16,6 +17,37 @@ export function sqlLiteralList(values: readonly string[]): string {
 
 export function escapeLikePattern(value: string): string {
   return value.replace(/[\\%_]/g, "\\$&");
+}
+
+/** Prefer the typed Payment Request expiry and preserve legacy text for pending backfill rows. */
+export function paymentRequestExpiryTextSql(qualifier: "" | "pr." = ""): string {
+  return `COALESCE(sdp_format_timestamp(${qualifier}expires_at_ts), ${qualifier}expires_at)`;
+}
+
+/** Add inclusive instant bounds to indexed creation timestamps stored as text. */
+export function appendStoredTimestampRange(
+  column: "created_at" | "pt.created_at",
+  range: { from: string | undefined; to: string | undefined },
+  clauses: string[],
+  values: unknown[]
+): void {
+  // A stored offset can move the displayed date by a day. Widen the raw text
+  // bounds so the existing indexes narrow candidates without losing matches.
+  const bounds = [
+    { instant: range.from, days: -1, indexOperator: ">=", instantOperator: ">=" },
+    { instant: range.to, days: 2, indexOperator: "<", instantOperator: "<=" },
+  ];
+  for (const { instant, days, indexOperator, instantOperator } of bounds) {
+    if (instant === undefined) continue;
+    const day = new Date(Date.parse(instant) + days * DAY_MS);
+    const year = day.getUTCFullYear();
+    if (year >= 0 && year <= 9999) {
+      clauses.push(`${column} ${indexOperator} ?`);
+      values.push(day.toISOString().slice(0, 10));
+    }
+    clauses.push(`sdp_try_parse_timestamp(${column}) ${instantOperator} ?::timestamptz`);
+    values.push(instant);
+  }
 }
 
 export function isPostgresUniqueViolation(error: unknown): boolean {

@@ -1,6 +1,13 @@
+import { SAFE_PROXY_ERROR_CODES } from "@sdp/types/safe-proxy";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { attributeCallError, parseAnswer, unexpectedAnswer } from "#/outcome";
+import {
+  attributeCallError,
+  isUnusableCredentialRefusal,
+  parseAnswer,
+  UnattributedCallError,
+  unexpectedAnswer,
+} from "#/outcome";
 
 describe("unexpectedAnswer", () => {
   it.each([
@@ -27,5 +34,19 @@ describe("parseAnswer", () => {
     expect(() =>
       parseAnswer(z.object({ address: z.string() }), { status: 200, body: { address: 7 } })
     ).toThrow(expect.objectContaining({ fault: { kind: "unreadable_answer" }, httpStatus: 200 }));
+  });
+});
+
+describe("isUnusableCredentialRefusal", () => {
+  it("names exactly the Safe Proxy refusals of a credential it cannot use", () => {
+    const unusable = SAFE_PROXY_ERROR_CODES.filter((proxyCode) =>
+      isUnusableCredentialRefusal(
+        new UnattributedCallError({ kind: "refused_by_proxy", proxyCode }, 404)
+      )
+    );
+
+    expect(unusable.sort()).toEqual(
+      ["sdp_safe_proxy_credential_not_found", "sdp_safe_proxy_credential_unusable"].sort()
+    );
   });
 });

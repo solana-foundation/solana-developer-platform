@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { InvitationStatus } from "@sdp/types/organizations";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { getClerkAuth } from "@/lib/auth";
 import type { ClerkJwtPayload } from "@/lib/clerk-token";
@@ -9,6 +9,7 @@ import { unifiedAuthMiddleware } from "@/middleware/auth";
 import { optionalClerkAuth } from "@/middleware/clerk-auth";
 import { DASHBOARD_ACTOR_MAX_REQUESTS, skipRateLimitPaths } from "@/middleware/rate-limit";
 import { requireAction } from "@/middleware/require-action";
+import { AuditService } from "@/services/audit.service";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import {
   ensureTestClerkIssuer,
@@ -328,6 +329,44 @@ describe("Clerk auth request cache", () => {
       .bind(TEST_ORG.id)
       .first<{ id: string }>();
     expect(membership).toBeNull();
+  });
+
+  it("refuses to claim an invitation that expires after the admission read", async () => {
+    const db = getDb(env);
+    await db.execute("DELETE FROM organization_members WHERE organization_id = ?", [TEST_ORG.id]);
+    await seedOwnInvitation("pending");
+
+    const logWithin = AuditService.prototype.logWithin;
+    const expire = vi
+      .spyOn(AuditService.prototype, "logWithin")
+      .mockImplementationOnce(async function (this: AuditService, context, work) {
+        await db.execute("UPDATE invitations SET expires_at = ? WHERE id = ?", [
+          "2000-01-01 00:00:00",
+          "inv_pending",
+        ]);
+        return logWithin.call(this, context, work);
+      });
+
+    try {
+      const { request } = await createProtectedApp(cachedUserPayload());
+      const res = await request();
+
+      expect(expire).toHaveBeenCalledOnce();
+      expect(res.status).toBe(401);
+      expect(await res.json()).toMatchObject({
+        error: { code: "UNAUTHORIZED", message: "Invitation is no longer valid" },
+      });
+      expect(
+        await db.queryOne("SELECT id FROM organization_members WHERE organization_id = ?", [
+          TEST_ORG.id,
+        ])
+      ).toBeNull();
+      expect(
+        await db.queryOne("SELECT status FROM invitations WHERE id = ?", ["inv_pending"])
+      ).toEqual({ status: "pending" });
+    } finally {
+      expire.mockRestore();
+    }
   });
 
   it("applies an invited role when the stored identity email is a template placeholder", async () => {

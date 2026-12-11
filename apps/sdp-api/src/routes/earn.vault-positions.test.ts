@@ -1,4 +1,3 @@
-import { hashString } from "@sdp/payments/hash";
 import { withRpcReadContext } from "@sdp/rpc/read-context";
 import { createRpcFromTransport, getAccountInfo } from "@sdp/rpc/solana";
 import type { Address, RpcTransport } from "@solana/kit";
@@ -11,7 +10,7 @@ import {
 import { app } from "@/index";
 import { getLogger } from "@/runtime/logger";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
-import { seedProjectApiKey } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
@@ -53,12 +52,8 @@ const PUBLIC_KEY_A = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 const PUBLIC_KEY_B = "3nMFwZXwY1s1M5s8vYAHqd4wGs4iSxXE4LRoUMMYqEgF";
 const TOKEN_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const SHARE_MINT = "So11111111111111111111111111111111111111112";
-const API_KEY = { id: "key_vault_positions", raw: "sk_test_vault_positions" };
-const PRODUCTION_API_KEY = {
-  id: "key_vault_positions_production",
-  raw: "sk_live_vault_positions",
-  prefix: "sk_live_vau",
-};
+const API_KEY = testApiKey("key_vault_positions");
+const PRODUCTION_API_KEY = testApiKey("key_vault_positions_production");
 
 function cachedKey(): SeededApiKey {
   return {
@@ -67,7 +62,6 @@ function cachedKey(): SeededApiKey {
     projectId: PROJECT_A,
     grants: ALL_API_KEY_GRANTS,
     environment: "sandbox",
-    rateLimitTier: "standard",
     allowedIps: null,
     status: "active",
     expiresAt: null,
@@ -75,8 +69,6 @@ function cachedKey(): SeededApiKey {
 }
 
 async function seedScope(): Promise<void> {
-  const keyHash = await hashString(API_KEY.raw, env.API_KEY_PEPPER);
-  await seedApiKeyRow(env, keyHash, cachedKey());
   await getDb(env).batch([
     getDb(env)
       .prepare("INSERT INTO organizations (id, name, slug, tier, status) VALUES (?, ?, ?, ?, ?)")
@@ -91,37 +83,20 @@ async function seedScope(): Promise<void> {
     members: [],
     ids: { sandbox: PROJECT_A, production: `${PROJECT_A}_production` },
   });
-  const productionKeyHash = await seedProjectApiKey(getDb(env), env, {
+  await seedApiKeyRow(env, API_KEY, cachedKey());
+  await seedProjectApiKey(getDb(env), env, {
     key: PRODUCTION_API_KEY,
     organizationId: ORG,
     projectId: `${PROJECT_A}_production`,
     createdBy: USER,
     grants: ALL_API_KEY_GRANTS,
   });
-  await seedApiKeyRow(env, productionKeyHash, {
+  await seedApiKeyRow(env, PRODUCTION_API_KEY, {
     ...cachedKey(),
     id: PRODUCTION_API_KEY.id,
     projectId: `${PROJECT_A}_production`,
     environment: "production",
   });
-  await getDb(env).batch([
-    getDb(env)
-      .prepare(
-        `INSERT INTO api_keys
-           (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active')`
-      )
-      .bind(
-        API_KEY.id,
-        ORG,
-        PROJECT_A,
-        USER,
-        "Vault key",
-        "sk_test_vau",
-        keyHash,
-        ALL_API_KEY_GRANTS
-      ),
-  ]);
   await seedManagedCustodyWallet(getDb(env), {
     organizationId: ORG,
     projectId: PROJECT_A,

@@ -21,7 +21,7 @@ describe("resolveQuickStartSteps", () => {
       await import("./dashboard-quick-start");
     const steps = resolveQuickStartSteps({
       status,
-      skipped: { custody: "2026-09-25T09:00:00.000Z" },
+      skipped: { custody: Date.parse("2026-09-25T09:00:00.000Z") },
     });
     expect(steps).toEqual([
       { id: "custody", state: "skipped" },
@@ -35,7 +35,7 @@ describe("resolveQuickStartSteps", () => {
     const { resolveQuickStartSteps } = await import("./dashboard-quick-start");
     const steps = resolveQuickStartSteps({
       status: { ...status, hasWallet: true },
-      skipped: { custody: "2026-09-20T09:00:00.000Z" },
+      skipped: { custody: Date.parse("2026-09-20T09:00:00.000Z") },
     });
     expect(steps[0]).toEqual({ id: "custody", state: "done" });
   });
@@ -46,7 +46,7 @@ describe("resolveQuickStartSteps", () => {
     );
     const skipped = resolveQuickStartSteps({
       status: { ...status, lastCallAt: "2026-09-25T09:30:00.000Z", apiKeyCount: 1 },
-      skipped: { custody: "2026-09-25T09:00:00.000Z" },
+      skipped: { custody: Date.parse("2026-09-25T09:00:00.000Z") },
     });
     expect(isQuickStartComplete(skipped)).toBe(false);
     const done = resolveQuickStartSteps({
@@ -63,7 +63,7 @@ describe("resolveQuickStartSteps", () => {
 });
 
 describe("quick start preferences", () => {
-  const key = "sdp:quick-start:v2:user:org";
+  const key = "sdp:quick-start:v3:user:org";
 
   it("persists dismissal, folding and skips across a fresh page load", async () => {
     const firstPage = await import("./dashboard-quick-start");
@@ -76,13 +76,31 @@ describe("quick start preferences", () => {
       dismissed: true,
       collapsed: false,
       sidebarCollapsed: true,
-      skipped: { custody: "2026-09-25T09:00:00.000Z" },
+      skippedAtMs: { custody: Date.parse("2026-09-25T09:00:00.000Z") },
     });
     nextPage.resumeQuickStart(key);
     expect(nextPage.readQuickStartPrefs(key)).toMatchObject({
       dismissed: false,
       sidebarCollapsed: false,
-      skipped: { custody: "2026-09-25T09:00:00.000Z" },
+      skippedAtMs: { custody: Date.parse("2026-09-25T09:00:00.000Z") },
+    });
+  });
+
+  it("uses a new preferences key and writes skip times in Unix milliseconds", async () => {
+    const custody = new Date("2026-09-25T09:00:00.000Z");
+    window.localStorage.setItem(
+      "sdp:quick-start:v2:user:org",
+      JSON.stringify({ dismissed: true, skipped: { custody: custody.toISOString() } })
+    );
+    const guide = await import("./dashboard-quick-start");
+    expect(guide.quickStartKey({ userId: "user", orgId: "org" })).toBe(key);
+    expect(guide.readQuickStartPrefs(key)).toEqual(guide.EMPTY_QUICK_START_PREFS);
+    guide.skipQuickStartStep(key, "custody", custody);
+    expect(JSON.parse(window.localStorage.getItem(key) ?? "{}")).toEqual({
+      dismissed: false,
+      collapsed: false,
+      sidebarCollapsed: false,
+      skippedAtMs: { custody: custody.getTime() },
     });
   });
 
@@ -98,6 +116,18 @@ describe("quick start preferences", () => {
     window.localStorage.setItem(key, "{not json");
     const guide = await import("./dashboard-quick-start");
     expect(guide.readQuickStartPrefs(key)).toBe(guide.EMPTY_QUICK_START_PREFS);
+  });
+
+  it("ignores an out-of-range skip time and keeps other preferences", async () => {
+    window.localStorage.setItem(
+      key,
+      JSON.stringify({ dismissed: true, skippedAtMs: { custody: Number.MAX_SAFE_INTEGER } })
+    );
+    const guide = await import("./dashboard-quick-start");
+    expect(guide.readQuickStartPrefs(key)).toEqual({
+      ...guide.EMPTY_QUICK_START_PREFS,
+      dismissed: true,
+    });
   });
 
   it("keeps working for the session when storage is blocked", async () => {

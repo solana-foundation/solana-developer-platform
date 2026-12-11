@@ -28,13 +28,17 @@ return 1
 // absences are cached too; failures only release the short lease.
 const LOOKUP = `
 local out = {}
-for i = 1, #KEYS, 2 do
+for i = 1, #KEYS, 3 do
   local cached = redis.call('GET', KEYS[i])
+  local legacy = not cached and redis.call('GET', KEYS[i + 1])
+  local lease = KEYS[i + 2]
   if cached then
     table.insert(out, {'cached', cached})
-  elseif ARGV[1] ~= '' and redis.call('SET', KEYS[i + 1], ARGV[1], 'NX', 'PX', 7000) then
+  elseif legacy then
+    table.insert(out, {'legacy', legacy})
+  elseif ARGV[1] ~= '' and redis.call('SET', lease, ARGV[1], 'NX', 'PX', 7000) then
     table.insert(out, {'claimed', ''})
-  elseif redis.call('EXISTS', KEYS[i + 1]) == 1 then
+  elseif redis.call('EXISTS', lease) == 1 then
     table.insert(out, {'pending', ''})
   else
     table.insert(out, {'missing', ''})
@@ -46,19 +50,58 @@ return out
 // An expired owner cannot overwrite a newer result or delete its successor's
 // lease. Publication and lease release are atomic for each completed batch.
 const COMPLETE = `
-for i = 1, #KEYS, 2 do
-  if redis.call('GET', KEYS[i + 1]) == ARGV[1] then
-    local raw = ARGV[2 + (i + 1) / 2]
-    if raw ~= '' then redis.call('SET', KEYS[i], raw, 'PX', ARGV[2]) end
-    redis.call('DEL', KEYS[i + 1])
+local value = 3
+for i = 1, #KEYS, 3 do
+  local lease = KEYS[i + 2]
+  if redis.call('GET', lease) == ARGV[1] then
+    if ARGV[value] ~= '' then
+      redis.call('SET', KEYS[i], ARGV[value], 'PX', ARGV[2])
+      redis.call('SET', KEYS[i + 1], ARGV[value + 1], 'PX', ARGV[2])
+    end
+    redis.call('DEL', lease)
   end
+  value = value + 2
 end
 return 1
 `;
 
 const lookupResultSchema = z.array(
-  z.tuple([z.enum(["cached", "claimed", "pending", "missing"]), z.string()])
+  z.tuple([z.enum(["cached", "legacy", "claimed", "pending", "missing"]), z.string()])
 );
+
+// Revisions with the old cache format can still hold the shared lease. Remove
+// this codec and the legacy key once those revisions can no longer serve.
+const legacyPriceAnswerSchema = z
+  .discriminatedUnion("kind", [
+    z.object({
+      kind: z.literal("priced"),
+      usdPrice: z.number().finite().positive(),
+      snapshotFetchedAt: z.number().finite(),
+      expiresAt: z.number().finite(),
+    }),
+    z.object({ kind: z.literal("missing"), expiresAt: z.number().finite() }),
+  ])
+  .transform((price): DisplayPriceAnswer => {
+    const expiresAtMs = price.expiresAt;
+    if (price.kind === "missing") return { kind: price.kind, expiresAtMs };
+    return {
+      kind: price.kind,
+      usdPrice: price.usdPrice,
+      snapshotFetchedAtMs: price.snapshotFetchedAt,
+      expiresAtMs,
+    };
+  });
+
+function serializeLegacyPrice(price: DisplayPriceAnswer): string {
+  const { kind, expiresAtMs: expiresAt } = price;
+  if (kind === "missing") return JSON.stringify({ kind, expiresAt });
+  return JSON.stringify({
+    kind,
+    usdPrice: price.usdPrice,
+    snapshotFetchedAt: price.snapshotFetchedAtMs,
+    expiresAt,
+  });
+}
 
 /** Cached values, owned misses, and misses another replica is already fetching. */
 export interface DisplayPriceClaim {
@@ -87,7 +130,9 @@ export class RedisDisplayPriceStore implements DisplayPriceStore {
   ) {}
 
   private mintKeys(mints: string[]): string[] {
+    // Both formats are published before releasing the lease readers share.
     return mints.flatMap((mint) => [
+      `${this.prefix}:price:v2:${mint}`,
       `${this.prefix}:price:${mint}`,
       `${this.prefix}:lease:${mint}`,
     ]);
@@ -106,9 +151,10 @@ export class RedisDisplayPriceStore implements DisplayPriceStore {
       const mint = mints[index];
       if (mint === undefined) throw new Error("Missing price lookup mint");
       const [state, raw] = row;
-      if (state === "cached") {
-        const price = displayPriceAnswerSchema.parse(JSON.parse(raw));
-        if (price.expiresAt > Date.now()) result.prices.set(mint, price);
+      if (state === "cached" || state === "legacy") {
+        const schema = state === "cached" ? displayPriceAnswerSchema : legacyPriceAnswerSchema;
+        const price = schema.parse(JSON.parse(raw));
+        if (price.expiresAtMs > Date.now()) result.prices.set(mint, price);
       } else if (state === "claimed") {
         result.claimed.push(mint);
       } else if (state === "pending") {
@@ -151,9 +197,11 @@ export class RedisDisplayPriceStore implements DisplayPriceStore {
   ): Promise<void> {
     const client = await this.client;
     const keys = this.mintKeys(mints);
-    const values = mints.map((mint) => {
+    const values = mints.flatMap((mint) => {
       const price = prices.get(mint);
-      return price && price.expiresAt > Date.now() ? JSON.stringify(price) : "";
+      return price && price.expiresAtMs > Date.now()
+        ? [JSON.stringify(price), serializeLegacyPrice(price)]
+        : ["", ""];
     });
     await client.eval(COMPLETE, keys.length, ...keys, owner, PRICE_CACHE_TTL_MS, ...values);
   }

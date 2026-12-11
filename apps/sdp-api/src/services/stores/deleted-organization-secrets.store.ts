@@ -1,4 +1,7 @@
-import { PROVIDER_CREDENTIAL_UNENDED_STATUSES } from "@sdp/types/custody";
+import {
+  FIREBLOCKS_CSR_OPEN_STATUSES,
+  PROVIDER_CREDENTIAL_UNENDED_STATUSES,
+} from "@sdp/types/custody";
 import {
   HELIUS_RINGS_IN_PROGRESS_OPERATION_STATUSES,
   HELIUS_RINGS_SETTLED_OPERATION_STATUSES,
@@ -20,12 +23,16 @@ import { SECRET_CONTAINER_PROVIDERS_SQL } from "./provider-credential-secret-cle
  * - Other Secret Manager Credentials (Helius Rings): no container scan owns
  *   them, so each version moves into `secret_retirements` for
  *   `retire-secrets`, and the row stops naming it.
- * - Ciphertext held in Postgres (`encrypted_db` Credentials, Fireblocks CSR
- *   keys, private channel SPC credentials): erased in place, which is how
- *   each of those stores already ends.
+ * - Fireblocks CSR keys in Safe Proxy: expired, so `retire-secrets` destroys
+ *   every version of a CSR no Credential took over.
+ * - Ciphertext held in Postgres (`encrypted_db` Credentials, private channel
+ *   SPC credentials): erased in place, which is how each of those stores
+ *   already ends.
  */
 
 const UNENDED = `(${sqlLiteralList(PROVIDER_CREDENTIAL_UNENDED_STATUSES)})`;
+const OPEN_CSR_KEY = `csr.status IN (${sqlLiteralList(FIREBLOCKS_CSR_OPEN_STATUSES)})
+  AND csr.provider_credential_id IS NOT NULL AND sdp_parse_timestamp(csr.expires_at) > clock_timestamp()`;
 const RINGS_SETTLED = `(${sqlLiteralList(HELIUS_RINGS_SETTLED_OPERATION_STATUSES)})`;
 const RINGS_IN_PROGRESS = `(${sqlLiteralList(HELIUS_RINGS_IN_PROGRESS_OPERATION_STATUSES)})`;
 const OPERATION_TERMINAL = `(${sqlLiteralList(TERMINAL_OPERATION_STATUSES)})`;
@@ -42,7 +49,7 @@ const HOLDS_SECRETS = `(
       (pc.storage_backend = 'encrypted_db' AND pc.encrypted_secret_payload IS NOT NULL)
       OR (pc.storage_backend = 'gcp_secret_manager' AND pc.provider IN ${SECRET_CONTAINER_PROVIDERS_SQL}
         AND (pc.status IN ${UNENDED}
-          OR (pc.status = 'retired' AND pc.secret_retention_expires_at::timestamptz > clock_timestamp())))
+          OR (pc.status = 'retired' AND sdp_parse_timestamp(pc.secret_retention_expires_at) > clock_timestamp())))
       OR (pc.storage_backend = 'gcp_secret_manager' AND pc.provider NOT IN ${SECRET_CONTAINER_PROVIDERS_SQL}
         AND pc.secret_version_ref IS NOT NULL)))
   OR EXISTS (SELECT 1 FROM custody_connections c
@@ -50,7 +57,7 @@ const HOLDS_SECRETS = `(
   OR EXISTS (SELECT 1 FROM helius_rings_connections h
     WHERE h.organization_id = o.id AND h.status <> 'deactivated')
   OR EXISTS (SELECT 1 FROM fireblocks_csr_requests csr
-    WHERE csr.organization_id = o.id AND csr.encrypted_private_key IS NOT NULL)
+    WHERE csr.organization_id = o.id AND ${OPEN_CSR_KEY})
   OR EXISTS (SELECT 1 FROM private_channel_users pcu
     WHERE pcu.organization_id = o.id AND pcu.spc_credential_ciphertext IS NOT NULL)
 )`;
@@ -87,7 +94,7 @@ const AWAITS_CUSTODY_WORK = `(
 // the previous image deleted during that rollout falls back to its last
 // update, which the deletion set.
 const WAITING_MS = `floor(extract(epoch FROM
-  clock_timestamp() - COALESCE(o.deleted_at, o.updated_at)::timestamptz) * 1000)`;
+  clock_timestamp() - sdp_parse_timestamp(COALESCE(o.deleted_at, o.updated_at))) * 1000)`;
 
 export interface DeletedOrganizationProposal {
   id: string;
@@ -256,7 +263,7 @@ async function retireWithin(
        updated_at = sdp_iso_now()
      WHERE organization_id = ? AND source = 'stored' AND storage_backend = 'gcp_secret_manager'
        AND provider IN ${SECRET_CONTAINER_PROVIDERS_SQL} AND status = 'retired'
-       AND secret_retention_expires_at::timestamptz > clock_timestamp()`,
+       AND sdp_parse_timestamp(secret_retention_expires_at) > clock_timestamp()`,
     [organizationId]
   );
   // Scan the organization's containers on the next tick rather than at their
@@ -303,8 +310,8 @@ async function retireWithin(
   }
 
   const csrKeys = await tx.execute(
-    `UPDATE fireblocks_csr_requests SET status = 'archived', encrypted_private_key = NULL
-     WHERE organization_id = ? AND encrypted_private_key IS NOT NULL`,
+    `UPDATE fireblocks_csr_requests csr SET expires_at = sdp_iso_now()
+     WHERE csr.organization_id = ? AND ${OPEN_CSR_KEY}`,
     [organizationId]
   );
   const privateChannelCredentials = await tx.execute(

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { SigningError } from "@sdp/custody/signing";
 import { FeePaymentError } from "@sdp/fee-payment/port";
-import { hashString } from "@sdp/payments/hash";
 import * as solanaRpc from "@sdp/rpc/solana";
 import { ASSET_AUDIT_STATUSES, type AssetAuditStatus } from "@sdp/types/audit";
 import {
@@ -50,6 +49,7 @@ import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtim
 import { trackPendingTransfers } from "@/services/jobs/track-pending-transfers";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
+import { testApiKey } from "@/test/helpers/api-keys";
 import { installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { keychainTestSigner } from "@/test/helpers/custody-signer";
@@ -1622,22 +1622,24 @@ describe("payment transfer batches", () => {
 
     it("refuses the same batch from another credential instead of replaying it", async () => {
       const send = await seedOneRecipientRun("payroll_other_key");
-      const otherKey = "sk_test_batch_payments_other";
+      const otherKey = testApiKey("key_batch_payments_other");
       const first = await readBatch(await send("batch-external-id-own-key", ORIGINAL));
-      await seedApiKeyRow(env, await hashString(otherKey, env.API_KEY_PEPPER), {
-        id: "key_batch_payments_other",
+      await seedApiKeyRow(env, otherKey, {
+        id: otherKey.id,
         organizationId: TEST_ORG.id,
         projectId: TEST_PROJECT.id,
         grants: ALL_API_KEY_GRANTS,
         environment: "sandbox",
-        rateLimitTier: "standard",
         allowedIps: null,
         status: "active",
         expiresAt: null,
       });
       vi.clearAllMocks();
 
-      const other = await send("batch-external-id-other-key", { ...ORIGINAL, apiKey: otherKey });
+      const other = await send("batch-external-id-other-key", {
+        ...ORIGINAL,
+        apiKey: otherKey.raw,
+      });
 
       const error = await readError(other, 409);
       expect(error.code).toBe("TRANSFER_BATCH_RUN_EXISTS");

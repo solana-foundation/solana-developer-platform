@@ -16,7 +16,6 @@ import { onboardingApplicationSchema } from "@/routes/earn-onboarding/schemas";
 import { CustodyConfigStore } from "@/services/stores/custody-config.store";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
-import { testCredentialFingerprint } from "@/test/helpers/custody-connections";
 import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -129,13 +128,15 @@ async function seedConnectionWallet(
   const connectionId = `conn_${crypto.randomUUID()}`;
   await db
     .prepare(
-      "INSERT INTO provider_credentials (id, organization_id, project_id, provider, label, scope, source, storage_backend, encrypted_secret_payload, credential_fingerprint, status) VALUES (?, ?, ?, 'fireblocks', 'Connection', 'project', 'stored', 'encrypted_db', 'encrypted', ?, 'active')"
+      "INSERT INTO provider_credentials (id, organization_id, project_id, provider, label, scope, source, storage_backend, secret_ref, secret_version_ref, credential_fingerprint, status) VALUES (?, ?, ?, 'fireblocks', 'Connection', 'project', 'stored', 'gcp_secret_manager', ?, ?, ?, 'active')"
     )
     .bind(
       credentialId,
       TEST_ORG.id,
       projectId,
-      testCredentialFingerprint("fireblocks", credentialId)
+      `projects/sdp-test/secrets/${credentialId}`,
+      `projects/sdp-test/secrets/${credentialId}/versions/1`,
+      `sha256:${credentialId}`
     )
     .run();
   // status = 'active' requires activated_at, a successful last check and its

@@ -37,7 +37,7 @@ const PCU_ID = "pcu_spc_cache_it";
 const INSTANCE_ID = "pci_spc_cache_it";
 const AUTH_URL = "http://auth.example:8903";
 const GATEWAY_URL = "https://gateway.example";
-const CACHE_KEY = `spc-session:${INSTANCE_ID}:${PCU_ID}`;
+const CACHE_KEY = `spc-session:v2:${INSTANCE_ID}:${PCU_ID}`;
 
 const instance = { id: INSTANCE_ID, authUrl: AUTH_URL };
 const resolveInput = {

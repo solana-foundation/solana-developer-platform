@@ -4,6 +4,10 @@ import { parseBackofficeCommand } from "@/services/backoffice-ops";
 const OPERATOR = ["--operator", "github:oncall", "--reason", "Customer asked", "--ticket", "HOO-1"];
 
 describe("parseBackofficeCommand", () => {
+  it.each(["check", "backfill"])("parses the fixed expiry %s command", (operation) => {
+    expect(parseBackofficeCommand(["payment-request-expiry", operation])).toEqual({ operation });
+  });
+
   it("parses status, reset and set-country for mainnet access", () => {
     expect(
       parseBackofficeCommand(["mainnet-access", "status", "--organization-id", "org_1"])
@@ -37,6 +41,11 @@ describe("parseBackofficeCommand", () => {
     ["an unknown flag", ["mainnet-access", "status", "--organization-id", "org_1", "--force"]],
     ["a reset without a ticket", ["mainnet-access", "reset", "--organization-id", "org_1"]],
     ["no organization", ["mainnet-access", "status"]],
+    ["an unknown expiry action", ["payment-request-expiry", "retype"]],
+    ["a mainnet action under the expiry tool", ["payment-request-expiry", "status"]],
+    ["an expiry action under the mainnet tool", ["mainnet-access", "backfill"]],
+    ["a stray expiry argument", ["payment-request-expiry", "check", "extra"]],
+    ["an expiry argument override", ["payment-request-expiry", "backfill", "--limit", "2000"]],
   ])("refuses %s", (_, argv) => {
     expect(() => parseBackofficeCommand(argv)).toThrow();
   });

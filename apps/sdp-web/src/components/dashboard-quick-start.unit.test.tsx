@@ -35,7 +35,7 @@ vi.mock("@/contexts/dashboard-workspace-context", () => ({
 
 const { DashboardQuickStart } = await import("./dashboard-quick-start");
 
-const SKIPPED_AN_HOUR_AGO = new Date(NOW - 3_600_000).toISOString();
+const SKIPPED_AN_HOUR_AGO = NOW - 3_600_000;
 const PENDING_STATUS: QuickStartStatus = {
   hasWallet: false,
   apiKeyCount: 0,
@@ -45,7 +45,7 @@ const PENDING_STATUS: QuickStartStatus = {
 /** Sets what the server read and what the browser remembers, before the guide renders. */
 function setup({
   status = PENDING_STATUS,
-  prefs = { skipped: { custody: SKIPPED_AN_HOUR_AGO } },
+  prefs = { skippedAtMs: { custody: SKIPPED_AN_HOUR_AGO } },
 }: {
   status?: QuickStartStatus;
   prefs?: Partial<QuickStartPrefs>;
@@ -100,7 +100,7 @@ describe("Overview quick start", () => {
     setup({ prefs: {} });
     renderQuickStart("overview");
     fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
-    expect(readQuickStartPrefs(KEY).skipped.custody).toBe(new Date(NOW).toISOString());
+    expect(readQuickStartPrefs(KEY).skippedAtMs.custody).toBe(NOW);
   });
 
   it("waits for a call once a key exists", () => {
@@ -175,7 +175,7 @@ describe("Sidebar quick start", () => {
 
 describe("Settings quick start", () => {
   it("brings a dismissed guide back and opens the Overview", () => {
-    setup({ prefs: { skipped: { custody: SKIPPED_AN_HOUR_AGO }, dismissed: true } });
+    setup({ prefs: { skippedAtMs: { custody: SKIPPED_AN_HOUR_AGO }, dismissed: true } });
     renderQuickStart("settings");
     expect(screen.getByText("1 of 2 steps done")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Show quick start" }));

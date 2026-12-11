@@ -5,7 +5,6 @@ import { getDb } from "@/db/client";
 import type { ApiKeyContext } from "@/lib/auth";
 import { inSandboxScope, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
-import { testCredentialFingerprint } from "@/test/helpers/custody-connections";
 import { spyOnCustodySigner } from "@/test/helpers/custody-runtime-targets";
 import { env as testEnv } from "@/test/helpers/env";
 import { createTokenTransaction } from "@/test/helpers/factories";
@@ -114,14 +113,19 @@ async function seedConnectionWallet(input: {
       .prepare(
         `INSERT INTO provider_credentials (
            id, organization_id, project_id, provider, label, scope, source,
-           storage_backend, encrypted_secret_payload, credential_fingerprint, status,
+           storage_backend, secret_ref, secret_version_ref, credential_fingerprint, status,
            credential_version, created_by
          ) VALUES (
            ?, 'org_test', 'proj_test', 'privy', 'Test', 'project', 'stored',
-           'encrypted_db', 'encrypted', ?, 'active', 1, 'user_test'
+           'gcp_secret_manager', ?, ?, ?, 'active', 1, 'user_test'
          )`
       )
-      .bind(credentialId, testCredentialFingerprint("privy", credentialId)),
+      .bind(
+        credentialId,
+        `projects/sdp-test/secrets/${credentialId}`,
+        `projects/sdp-test/secrets/${credentialId}/versions/1`,
+        `sha256:${input.id}`
+      ),
     getDb(testEnv)
       .prepare(
         `INSERT INTO custody_connections (

@@ -51,7 +51,7 @@ function useQuickStartEligibility(): boolean {
 /** Every step done for this status; an unknown status is never complete. */
 function isGuideComplete(
   status: QuickStartStatus | null | undefined,
-  skipped: QuickStartPrefs["skipped"]
+  skipped: QuickStartPrefs["skippedAtMs"]
 ): boolean {
   return status ? isQuickStartComplete(resolveQuickStartSteps({ status, skipped })) : false;
 }
@@ -62,7 +62,7 @@ function isGuideComplete(
  */
 function useQuickStartStatus(
   live: boolean,
-  skipped: QuickStartPrefs["skipped"]
+  skipped: QuickStartPrefs["skippedAtMs"]
 ): QuickStartStatus | null {
   const { initialQuickStartStatus, selectedProjectId } = useDashboardWorkspace();
   const { data: status, mutate: refreshStatus } = useSWR(
@@ -104,10 +104,10 @@ export function useQuickStart() {
   );
   const eligible = useQuickStartEligibility();
   const live = eligible && !prefs.dismissed;
-  const knownStatus = useQuickStartStatus(live, prefs.skipped);
+  const knownStatus = useQuickStartStatus(live, prefs.skippedAtMs);
 
   const steps = knownStatus
-    ? resolveQuickStartSteps({ status: knownStatus, skipped: prefs.skipped })
+    ? resolveQuickStartSteps({ status: knownStatus, skipped: prefs.skippedAtMs })
     : [];
   const complete = steps.length > 0 && isQuickStartComplete(steps);
 

@@ -1,5 +1,6 @@
 import { INVITATION_STATUSES, INVITEE_NOT_ALLOWED_REASON } from "@sdp/types/organizations";
 import { normalizeOrganizationRole } from "@sdp/types/roles";
+import { normalizeStoredTimestamp } from "@sdp/types/timestamps";
 import type { Context } from "hono";
 import { z } from "zod";
 import { getDb } from "@/db/client";
@@ -183,7 +184,7 @@ export const listMembers = async (c: AppContext) => {
         .prepare(
           `SELECT COUNT(*) as total
              FROM invitations
-            WHERE organization_id = ? AND status = 'pending' AND expires_at > ?`
+            WHERE organization_id = ? AND status = 'pending' AND sdp_parse_timestamp(expires_at) > ?::timestamptz`
         )
         .bind(organizationId, now)
         .first<{ total: number }>()
@@ -230,7 +231,7 @@ export const listMembers = async (c: AppContext) => {
      FROM organization_members om
      JOIN users u ON om.user_id = u.id
      WHERE om.organization_id = ? AND om.status = 'active'
-     ORDER BY om.created_at ASC
+     ORDER BY sdp_parse_timestamp(om.created_at) ASC, om.id ASC
      LIMIT ? OFFSET ?`
     )
     .bind(organizationId, pageSize, offset)
@@ -240,7 +241,7 @@ export const listMembers = async (c: AppContext) => {
     id: row.id as string,
     role: normalizeOrganizationRole(row.role as string),
     status: row.status as string,
-    createdAt: row.created_at as string,
+    createdAt: normalizeStoredTimestamp(row.created_at as string),
     // The caller cannot reliably work this out: it holds emails, not the
     // actor's user id, and matching on email is the wrong key.
     isSelf: Boolean(actorUserId) && row.user_id === actorUserId,
@@ -269,8 +270,8 @@ export const listMembers = async (c: AppContext) => {
           .prepare(
             `SELECT id, email, role, status, created_at, expires_at, clerk_invitation_id
          FROM invitations
-        WHERE organization_id = ? AND status = 'pending' AND expires_at > ?
-        ORDER BY created_at DESC
+        WHERE organization_id = ? AND status = 'pending' AND sdp_parse_timestamp(expires_at) > ?::timestamptz
+        ORDER BY sdp_parse_timestamp(created_at) DESC, id DESC
         LIMIT ? OFFSET ?`
           )
           .bind(organizationId, now, invitationLimit, invitationOffset)
@@ -285,8 +286,8 @@ export const listMembers = async (c: AppContext) => {
     email: row.email,
     role: normalizeOrganizationRole(row.role),
     status: row.status,
-    createdAt: row.created_at,
-    expiresAt: row.expires_at,
+    createdAt: normalizeStoredTimestamp(row.created_at),
+    expiresAt: normalizeStoredTimestamp(row.expires_at),
   }));
 
   const adminCountRow = await getDb(c.env)
@@ -364,7 +365,7 @@ export const inviteMember = async (c: ValidatedBodyContext<typeof inviteSchema>)
       await tx
         .prepare(
           `UPDATE invitations SET status = 'expired'
-            WHERE organization_id = ? AND LOWER(email) = ? AND status = 'pending' AND expires_at <= ?`
+            WHERE organization_id = ? AND LOWER(email) = ? AND status = 'pending' AND sdp_parse_timestamp(expires_at) <= ?::timestamptz`
         )
         .bind(organizationId, normalizedEmail, now.toISOString())
         .run();
@@ -373,7 +374,7 @@ export const inviteMember = async (c: ValidatedBodyContext<typeof inviteSchema>)
           `SELECT (SELECT COUNT(*) FROM organization_members
                     WHERE organization_id = ? AND status = 'active')
                 + (SELECT COUNT(*) FROM invitations
-                    WHERE organization_id = ? AND status = 'pending' AND expires_at > ?) AS taken`
+                    WHERE organization_id = ? AND status = 'pending' AND sdp_parse_timestamp(expires_at) > ?::timestamptz) AS taken`
         )
         .bind(organizationId, organizationId, now.toISOString())
         .first<Record<string, unknown>>();

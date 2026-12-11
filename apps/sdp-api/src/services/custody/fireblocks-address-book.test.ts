@@ -1,151 +1,37 @@
 import { SDP_RAMP_PROVIDER_MATURITY } from "@sdp/types/release-channels";
-import { wellKnownMint } from "@sdp/types/well-known-tokens";
-import { Hono } from "hono";
+import { SAFE_PROXY_CREDENTIAL_REF_HEADER } from "@sdp/types/safe-proxy";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { z } from "zod";
 import { createApp } from "@/app";
 import { getDb } from "@/db/client";
-import { verifyClerkJwt } from "@/lib/clerk-token";
-import { AppError } from "@/lib/errors";
-import { kvStoreMiddleware } from "@/middleware/kv-store";
-import { internalCustody } from "@/routes/internal-custody";
-import { seedProjectApiKey } from "@/test/helpers/api-keys";
-import { signSeededClerkMember } from "@/test/helpers/clerk-member";
+import type { JsonValue } from "@/lib/idempotency";
+import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
-import { reuseOneFireblocksCsrKey } from "@/test/helpers/fireblocks-csr";
+import {
+  credentialRef,
+  FIREBLOCKS_BYOK_ADMIN,
+  fireblocksByokDashboard,
+  fireblocksByokEnv,
+  fireblocksPath,
+} from "@/test/helpers/fireblocks-byok";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
-import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
-import { seedTestDatabase } from "@/test/mocks/db";
-import { clearKVStores } from "@/test/mocks/kv";
-import type { Env } from "@/types/env";
+import { fromProvider } from "@/test/helpers/safe-proxy";
 
-const ORGANIZATION_ID = "org_fireblocks_byok";
-const USER_ID = "usr_fireblocks_byok";
-const PROJECT_ID = "prj_fireblocks_byok";
+const {
+  organizationId: ORGANIZATION_ID,
+  projectId: PROJECT_ID,
+  userId: USER_ID,
+} = FIREBLOCKS_BYOK_ADMIN;
 const ADDRESS = syntheticAddress(1);
 const OTHER_ADDRESS = syntheticAddress(2);
-const fields = {
-  apiKey: "tenant-fireblocks-key",
-  signingKeyId: "",
-  vaultAccountId: "0",
-};
-const body = {
-  provider: "fireblocks",
-  fields: { credentialLabel: "Fireblocks treasury", scope: "project", ...fields },
-  walletLabel: "Treasury",
-};
-let token: string;
-let app: Hono<{ Bindings: Env }>;
-const testEnv: Env = {
-  ...env,
-  SDP_DEPLOYMENT_MODE: "local",
-  CREDENTIAL_SECRET_STORE_BACKEND: "encrypted_db",
-  CUSTODY_ENCRYPTION_KEY: Buffer.alloc(32, 11).toString("base64"),
-  FIREBLOCKS_API_KEY: "deployment-key-must-not-be-used",
-  FIREBLOCKS_API_SECRET: "deployment-secret-must-not-be-used",
-};
-
-function request(
-  path: string,
-  payload?: unknown,
-  projectId = PROJECT_ID,
-  key = crypto.randomUUID()
-) {
-  return app.request(
-    `/internal/dashboard/custody${path}`,
-    {
-      method: payload === undefined ? "GET" : "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "X-Project-ID": projectId,
-        "Content-Type": "application/json",
-        "Idempotency-Key": key,
-      },
-      body: payload === undefined ? undefined : JSON.stringify(payload),
-    },
-    testEnv
-  );
-}
-
-function providerResponse(address = ADDRESS) {
-  return vi
-    .spyOn(globalThis, "fetch")
-    .mockImplementation(async () => Response.json({ addresses: [{ address }] }));
-}
-
-async function connect(projectId = PROJECT_ID) {
-  if (projectId !== PROJECT_ID)
-    body.fields.signingKeyId = (await newRegistration(projectId)).signingKeyId;
-  const submitted = await request("/provider-credentials", body, projectId);
-  expect(submitted.status, await submitted.clone().text()).toBe(201);
-  const { data } = await submitted.json();
-  const completed = await request(
-    `/connections/${data.connectionId}/complete-installation`,
-    {},
-    projectId
-  );
-  expect(completed.status).toBe(200);
-  expect((await completed.json()).data.completion.status).toBe("success");
-  return z
-    .object({ connectionId: z.string(), providerCredential: z.object({ id: z.string() }) })
-    .parse(data);
-}
-
-async function newRegistration(projectId = PROJECT_ID) {
-  const response = await request("/fireblocks/csr", {}, projectId);
-  expect(response.status, await response.clone().text()).toBe(201);
-  const { data } = await response.json();
-  return { ...fields, signingKeyId: data.csr.id };
-}
+const testEnv = fireblocksByokEnv();
+const dashboard = fireblocksByokDashboard(testEnv);
+const { session } = dashboard;
 
 beforeEach(async () => {
-  reuseOneFireblocksCsrKey();
-  testEnv.CREDENTIAL_SECRET_STORE_BACKEND = "encrypted_db";
-  fields.apiKey = `test-user-${crypto.randomUUID()}`;
-  body.fields.apiKey = fields.apiKey;
-  await seedTestDatabase(env);
-  await clearKVStores(env);
-  const db = getDb(env);
-  await db.execute(
-    "INSERT INTO organizations (id, name, slug, tier, status) VALUES (?, 'Fireblocks BYOK', 'fireblocks-byok', 'enterprise', 'active')",
-    [ORGANIZATION_ID]
-  );
-  await db.execute(
-    "INSERT INTO users (id, email, email_verified, status) VALUES (?, 'fireblocks-byok@example.com', 1, 'active')",
-    [USER_ID]
-  );
-  await db.execute(
-    "INSERT INTO organization_members (id, organization_id, user_id, role, status) VALUES ('mem_fireblocks_byok', ?, ?, 'admin', 'active')",
-    [ORGANIZATION_ID, USER_ID]
-  );
-  await seedDefaultProjects(db, {
-    organizationId: ORGANIZATION_ID,
-    createdBy: USER_ID,
-    members: [USER_ID],
-    ids: { sandbox: PROJECT_ID, production: `${PROJECT_ID}_production` },
-  });
-  await db.execute(
-    "UPDATE organizations SET settings = (settings::jsonb || ?::jsonb)::text WHERE id = ?",
-    [JSON.stringify({ providerOverrides: { custody: { fireblocks: true } } }), ORGANIZATION_ID]
-  );
-  token = await signSeededClerkMember(testEnv, db, USER_ID, ORGANIZATION_ID);
-  await verifyClerkJwt(token, testEnv);
-  app = new Hono<{ Bindings: Env }>();
-  app.use("*", kvStoreMiddleware());
-  app.use("*", async (c, next) => {
-    c.set("requestId", "req_fireblocks_byok");
-    await next();
-  });
-  app.route("/internal/dashboard/custody", internalCustody);
-  app.onError((error) => {
-    if (error instanceof AppError)
-      return Response.json(error.toResponse(), { status: error.statusCode });
-    throw error;
-  });
-  fields.signingKeyId = (await newRegistration()).signingKeyId;
-  body.fields.signingKeyId = fields.signingKeyId;
+  await dashboard.start();
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -156,8 +42,8 @@ const contactId = "cpty_book";
 const accountId = "counterparty_account_book";
 let walletId: string;
 let connectionId: string;
-let external: unknown[];
-let internal: unknown[];
+let external: JsonValue[];
+let internal: JsonValue[];
 let calls: { path: string; method: string; body: unknown; key: string | null }[];
 let failRead = false;
 function entry(status = "APPROVED", assetId = "SOL_TEST", address = OTHER_ADDRESS) {
@@ -168,8 +54,12 @@ function entry(status = "APPROVED", assetId = "SOL_TEST", address = OTHER_ADDRES
   };
 }
 async function ready() {
-  const mock = providerResponse();
-  connectionId = (await connect()).connectionId;
+  const mock = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async () => fromProvider({ addresses: [{ address: ADDRESS }] }));
+  const connected = await dashboard.connect(PROJECT_ID);
+  connectionId = connected.connectionId;
+  const ref = await credentialRef(connected.providerCredential.id);
   const db = getDb(env);
   walletId = required(
     await db.queryOne<{ id: string }>(
@@ -197,11 +87,10 @@ async function ready() {
   calls = [];
   failRead = false;
   mock.mockImplementation(async (url, init) => {
-    const path = new URL(String(url)).pathname;
+    const path = fireblocksPath(url);
     const method = init?.method ?? "GET";
     const headers = new Headers(init?.headers);
-    expect(headers.get("X-API-Key")).toBe(fields.apiKey);
-    expect(headers.get("Authorization")).toMatch(/^Bearer /);
+    expect(headers.get(SAFE_PROXY_CREDENTIAL_REF_HEADER)).toBe(ref);
     calls.push({
       path,
       method,
@@ -209,15 +98,15 @@ async function ready() {
       key: headers.get("Idempotency-Key"),
     });
     if (method === "GET") {
-      if (failRead) return Response.json({ message: "sensitive provider detail" }, { status: 503 });
-      if (path === "/v1/external_wallets") return Response.json(external);
-      if (path === "/v1/internal_wallets") return Response.json(internal);
+      if (failRead) return fromProvider({ message: "sensitive provider detail" }, { status: 503 });
+      if (path === "/v1/external_wallets") return fromProvider(external);
+      if (path === "/v1/internal_wallets") return fromProvider(internal);
       if (path === "/v1/supported_assets")
-        return Response.json([
+        return fromProvider([
           {
             id: "USDC_SOL",
             nativeAsset: "SOL_TEST",
-            issuerAddress: wellKnownMint("USDC", "devnet"),
+            issuerAddress: WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
             type: "SOL_ASSET",
             decimals: 6,
           },
@@ -233,7 +122,7 @@ async function bookRequest(overrides = {}, projectId = PROJECT_ID) {
   const input = { ...selection(), ...overrides };
   return api.request(
     `/internal/dashboard/fireblocks/destination-eligibility?${new URLSearchParams(input)}`,
-    { headers: { Authorization: `Bearer ${token}`, "X-Project-ID": projectId } },
+    { headers: { Authorization: `Bearer ${session.token}`, "X-Project-ID": projectId } },
     testEnv
   );
 }
@@ -299,15 +188,15 @@ describe("Fireblocks read-only address book", () => {
   });
   it("rejects API keys on the internal dashboard book endpoint", async () => {
     await ready();
-    const raw = `sk_test_${crypto.randomUUID().replaceAll("-", "")}`;
+    const key = testApiKey("key_book_read");
     await seedProjectApiKey(getDb(env), testEnv, {
-      key: { id: "key_book_read", raw, prefix: raw.slice(0, 16) },
+      key,
       organizationId: ORGANIZATION_ID,
       projectId: PROJECT_ID,
       createdBy: USER_ID,
       grants: ["wallets.read", "counterparties.read"],
     });
-    token = raw;
+    session.token = key.raw;
     expect((await bookRequest()).status).toBe(403);
     expect(calls).toEqual([]);
   });

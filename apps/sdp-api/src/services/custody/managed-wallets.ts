@@ -11,7 +11,7 @@ import {
   walletCreateHooks,
 } from "@/services/custody/signing/admitted-signer";
 import type { ManagedScope } from "@/services/custody/signing/custody-runtime-target";
-import { managedSenderCredential } from "@/services/custody/signing/provider-config";
+import { managedAccess } from "@/services/custody/signing/provider-config";
 import { assertCustodySetupAdmitted } from "@/services/provider-availability.service";
 import {
   CustodyConfigStore,
@@ -92,15 +92,15 @@ export async function createManagedWallet(
   }
 }
 
-// The deployment credential is read here, before the provider is reached, so a missing one is
-// refused as it is; the returned step reaches the provider inside the provisioning error.
+// The deployment's access is resolved here, before the provider is reached, so a missing local
+// key is refused as it is; the returned step reaches the provider inside the provisioning error.
 function managedWalletCreate(
   env: Env,
   provider: CustodyProvider
 ): (request: CreateWalletRequest) => Promise<CreatedWallet> {
   if (hasCustodyDefinition(provider)) {
-    const credential = managedSenderCredential(env, provider);
-    return (request) => createWalletWithCredential(credential, request, "managed");
+    const access = managedAccess(env, provider);
+    return (request) => createWalletWithCredential(env, access, request, "managed");
   }
   return (request) => createKeychainWallet(provider, env, request, walletCreateHooks("managed"));
 }

@@ -7,6 +7,7 @@ import {
   type PaymentRecurringPaymentStatus,
   type PaymentsDashboardWallet,
 } from "@sdp/types/payments";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import { shortenAddress } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
@@ -140,5 +141,5 @@ export function accountLabel(
 }
 
 export function isDueNow(value: string | null): boolean {
-  return Boolean(value && Date.parse(value) <= Date.now());
+  return Boolean(value && parseStoredTimestamp(value) <= Date.now());
 }

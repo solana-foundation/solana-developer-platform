@@ -18,7 +18,7 @@ try {
     "API",
     `http://127.0.0.1:${apiPort}`,
     Number(apiPort),
-    "under `pnpm dev`, the API task starts it; otherwise run `pnpm -F @sdp/api dev`",
+    "under `pnpm dev` or `pnpm dev:api`, the API task starts it",
     // Covers migrations and a cold tsx boot, like Playwright's 180s webServer timeout.
     180
   );

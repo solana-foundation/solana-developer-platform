@@ -17,6 +17,7 @@ import type { MovementId, WaistMovement } from "@sdp/types/movements";
 import type { OperationProposalBinding } from "@sdp/types/operations";
 import type { OrganizationProviderAvailabilityResponse } from "@sdp/types/provider-access";
 import { SDP_RAMP_PROVIDER_MATURITY, type SdpModule } from "@sdp/types/release-channels";
+import type { SafeProxyProvider } from "@sdp/types/safe-proxy";
 import type { Address, TransactionSigner } from "@solana/kit";
 import type { Context } from "hono";
 import type { DatabaseClient } from "@/db/client";
@@ -33,15 +34,8 @@ import {
 import { getLogger } from "@/runtime/logger";
 import { logEvent } from "@/runtime/money-path-events";
 import { AuditService } from "@/services/audit.service";
-import {
-  type CredentialSecretStorageBackend,
-  createCredentialSecretStore,
-  type StoredCredentialSecret,
-} from "@/services/credential-secret-store";
-import {
-  type ByokCredentialAuthentication,
-  parseByokCredential,
-} from "@/services/custody/byok-credential";
+import type { CredentialSecretStorageBackend } from "@/services/credential-secret-store";
+import { byokCredentialRef } from "@/services/custody/byok-credential";
 import { trackFireblocksProposals } from "@/services/custody/fireblocks-proposal-tracking";
 import { managedSignerFactory } from "@/services/custody/managed-custody";
 import { privyWalletExternalId } from "@/services/custody/managed-wallets";
@@ -88,6 +82,8 @@ import {
   rethrowProposalAdmissionError,
   type TransferProposalIntent,
 } from "./admitted-transfer-proposer";
+import type { CustodyAccess } from "./custody-sender";
+import type { CustodyCredential } from "./safe-proxy-sender";
 import { type SigningProposalObserver, signingProposalObserver } from "./signing-proposal-observer";
 import { custodySigningTimeoutMs } from "./signing-timeout";
 
@@ -276,9 +272,7 @@ interface ConnectionCredentialRow {
   request_delay_ms: number | null;
   credential_version: number;
   storage_backend: CredentialSecretStorageBackend;
-  secret_ref: string | null;
   secret_version_ref: string | null;
-  encrypted_secret_payload: string | null;
 }
 
 interface LockedConnectionWalletCreationRow {
@@ -566,7 +560,7 @@ export class CustodyRuntimeTargets {
       throw internalError("Custody Connection provider is unsupported");
     }
 
-    const authentication = await this.readByokCredential(target, credential);
+    const access = byokAccess(credential);
     const custodyWalletId = `cwlt_${crypto.randomUUID()}`;
     const audit = new AuditService(this.db);
     const intent = await audit.beginCritical(params.auditContext, {
@@ -586,7 +580,8 @@ export class CustodyRuntimeTargets {
     let provisioned: CreatedWallet;
     try {
       provisioned = await createWalletWithCredential(
-        authentication,
+        this.env,
+        access,
         {
           organizationId: target.organizationId,
           projectId: target.projectId,
@@ -1043,14 +1038,13 @@ export class CustodyRuntimeTargets {
       throw conflict("Fireblocks connection does not match the payment intent");
     }
     const account = proposingAccountOf(target.provider).fromWallet(target.wallet.walletId);
-    const secret = await this.readByokCredential(target, row);
-    if (secret.provider !== "fireblocks" || account === null)
+    if (row.provider !== "fireblocks" || account === null)
       throw conflict("Invalid Fireblocks wallet");
     return {
-      credential: {
-        provider: secret.provider,
-        apiKey: secret.apiKey,
-        apiSecretPem: secret.apiSecretPem,
+      route: {
+        env: this.env,
+        provider: row.provider,
+        credential: storedCredential(row),
       },
       providerCredentialId: row.provider_credential_id,
       credentialVersion: row.credential_version,
@@ -1227,13 +1221,14 @@ export class CustodyRuntimeTargets {
       throw internalError();
     }
 
-    const secret = await this.readByokCredential(target, row);
+    const access = byokAccess(row);
     const makeSigner = walletSignerFactory({
-      credential: secret,
+      env: this.env,
+      access,
       custodyMode: "byok",
       requestDelayMs: row.request_delay_ms ?? 0,
       tracking:
-        secret.provider === "fireblocks"
+        access.provider === "fireblocks"
           ? trackFireblocksProposals(this.db, target, {
               connectionId: target.connectionId,
               walletId: wallet.walletId,
@@ -1294,7 +1289,7 @@ export class CustodyRuntimeTargets {
               pc.id AS provider_credential_id,
               pc.status AS credential_status,
               pc.credential_version, pc.storage_backend,
-              pc.secret_ref, pc.secret_version_ref, pc.encrypted_secret_payload
+              pc.secret_version_ref
        FROM custody_connections c
        JOIN provider_credentials pc
          ON pc.id = c.provider_credential_id
@@ -1434,29 +1429,6 @@ export class CustodyRuntimeTargets {
       },
       "custody_wallet_orphan_risk"
     );
-  }
-
-  private async readByokCredential(
-    target: ConnectionRuntimeTarget,
-    row: ConnectionCredentialRow
-  ): Promise<ByokCredentialAuthentication> {
-    const stored: StoredCredentialSecret = {
-      storageBackend: row.storage_backend,
-      secretRef: row.secret_ref ?? undefined,
-      secretVersionRef: row.secret_version_ref ?? undefined,
-      encryptedSecretPayload: row.encrypted_secret_payload ?? undefined,
-    };
-
-    try {
-      const payload = await createCredentialSecretStore(this.env, row.storage_backend).read({
-        orgId: target.organizationId,
-        stored,
-      });
-      return parseByokCredential(row.provider, payload);
-    } catch {
-      this.logUnavailable(target, "credential_secret_unavailable");
-      throw providerUnavailable("Custody credential is temporarily unavailable");
-    }
   }
 
   private mapManagedWalletTarget(row: ManagedWalletRow): ManagedRuntimeTarget {
@@ -1683,8 +1655,7 @@ export class CustodyRuntimeTargets {
       | "not_in_release_channel"
       | "runtime_execution_unavailable"
       | "connection_unusable"
-      | "connection_changed"
-      | "credential_secret_unavailable",
+      | "connection_changed",
     custodyWalletId?: string
   ): void {
     logEvent("warn", {
@@ -1792,4 +1763,19 @@ function isUsableCredentialOwner<
     row.credential_status === "active" &&
     row.provider_account_fingerprint !== null
   );
+}
+
+/** The Connection's provider and the stored secret version Safe Proxy authenticates with. */
+function byokAccess(
+  row: ConnectionCredentialRow
+): Extract<CustodyAccess, { provider: SafeProxyProvider }> {
+  if (!isByokCustodyProvider(row.provider)) throw internalError();
+  return { provider: row.provider, credential: storedCredential(row) };
+}
+
+function storedCredential(row: ConnectionCredentialRow): CustodyCredential {
+  return byokCredentialRef({
+    storageBackend: row.storage_backend,
+    secretVersionRef: row.secret_version_ref,
+  });
 }

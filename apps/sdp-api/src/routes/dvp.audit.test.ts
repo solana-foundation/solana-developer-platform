@@ -1,10 +1,10 @@
-import { hashString } from "@sdp/payments/hash";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { badRequest } from "@/lib/errors";
 import { AuditService } from "@/services/audit.service";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
+import { testApiKey } from "@/test/helpers/api-keys";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -40,7 +40,7 @@ vi.mock("@/services/dvp/observe-now", async (importOriginal) => ({
 const TEST_ORG = { id: "org_dvp_audit", name: "DvP Audit Org", slug: "dvp-audit-org" };
 const TEST_PROJECT = { id: "prj_dvp_audit", slug: "dvp-audit-project" };
 const TEST_USER = { id: "usr_dvp_audit", email: "dvp-audit@example.com" };
-const TEST_API_KEY = { id: "key_dvp_audit", raw: "sk_test_dvp_audit", prefix: "sk_test_dvp_aud" };
+const TEST_API_KEY = testApiKey("key_dvp_audit");
 
 const TEST_SEEDED_API_KEY: SeededApiKey = {
   id: TEST_API_KEY.id,
@@ -48,7 +48,6 @@ const TEST_SEEDED_API_KEY: SeededApiKey = {
   projectId: TEST_PROJECT.id,
   grants: ALL_API_KEY_GRANTS,
   environment: "sandbox",
-  rateLimitTier: "standard",
   allowedIps: null,
   status: "active",
   expiresAt: null,
@@ -74,8 +73,6 @@ function authHeaders() {
 }
 
 async function seedAuth(): Promise<void> {
-  const keyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
-  await seedApiKeyRow(env, keyHash, TEST_SEEDED_API_KEY);
   const db = getDb(env);
   await db.batch([
     db
@@ -91,24 +88,7 @@ async function seedAuth(): Promise<void> {
     members: [],
     ids: { sandbox: TEST_PROJECT.id, production: `${TEST_PROJECT.id}_production` },
   });
-  await db
-    .prepare(
-      `INSERT INTO api_keys
-        (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .bind(
-      TEST_API_KEY.id,
-      TEST_ORG.id,
-      TEST_PROJECT.id,
-      TEST_USER.id,
-      "DvP Audit Key",
-      TEST_API_KEY.prefix,
-      keyHash,
-      ALL_API_KEY_GRANTS,
-      "active"
-    )
-    .run();
+  await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
 }
 
 /**

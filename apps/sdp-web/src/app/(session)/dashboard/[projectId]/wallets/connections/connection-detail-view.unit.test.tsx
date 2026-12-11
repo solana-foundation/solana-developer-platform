@@ -3,15 +3,11 @@
 import type { CustodyWalletSummary } from "@sdp/types/custody";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { type ReactNode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as byokActions from "@/app/(session)/dashboard/[projectId]/wallets/byok-actions";
-import {
-  DashboardPageTitleContext,
-  type DashboardPageTitleOverride,
-} from "@/components/dashboard-page-title-context";
 import { stubClerkSession } from "@/test/clerk";
 import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
+import { DashboardHeaderHost } from "@/test/dashboard-page-title";
 import { syntheticWalletAddress, walletsWorkspace } from "@/test/wallets";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
@@ -93,23 +89,6 @@ function makeLifecycle(
 const IN_USE = makeLifecycle([{ id: "cconn_1", projectId: "prj_1", status: "active" }]);
 const UNUSED = makeLifecycle([]);
 
-/** Stands in for the shell's header, which shows what the page hands it. */
-function HeaderHost({ children }: { children: ReactNode }) {
-  const [header, setHeader] = useState<DashboardPageTitleOverride | null>(null);
-  return (
-    <DashboardPageTitleContext.Provider value={setHeader}>
-      {header ? (
-        <header>
-          <h1>{header.title}</h1>
-          {header.badge}
-          {header.actions}
-        </header>
-      ) : null}
-      {children}
-    </DashboardPageTitleContext.Provider>
-  );
-}
-
 function renderView({
   connection,
   wallets = [],
@@ -122,7 +101,7 @@ function renderView({
   canManageCustody?: boolean;
 }) {
   render(
-    <HeaderHost>
+    <DashboardHeaderHost>
       <ConnectionDetailView
         connection={connection}
         listItem={null}
@@ -132,7 +111,7 @@ function renderView({
         provider="privy"
         canManageCustody={canManageCustody}
       />
-    </HeaderHost>,
+    </DashboardHeaderHost>,
     { wrapper: walletsWorkspace(canManageCustody ? "admin" : "member") }
   );
 }

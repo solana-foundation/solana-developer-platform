@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { supportsVaultDepositQuote } from "@sdp/earn/capabilities";
 import { providerNotConfigured } from "@sdp/earn/errors";
-import { hashString } from "@sdp/payments/hash";
 import { ONDO_DEPLOYMENTS } from "@sdp/types/ondo-programs";
 import { VEDA_MAINNET_VAULTS } from "@sdp/types/veda-programs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,11 +19,12 @@ import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import type { WalletDepositBuildInput } from "@/services/earn/vault-wallet.service";
 import * as providerAvailability from "@/services/provider-availability.service";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
+import { testApiKey } from "@/test/helpers/api-keys";
 import { recordCallScopes } from "@/test/helpers/cluster-scope";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import {
   seedTestPrivyConnection,
-  writeTestPrivyCredentialSecret,
+  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { admitToTestEarnShelf, resetTestEarnShelf } from "@/test/helpers/earn-shelf";
@@ -57,23 +57,14 @@ const TEST_PRODUCTION_PROJECT = {
   slug: "test-earn-vault-project-prod",
 };
 const TEST_USER = { id: "usr_test_earn_vault", email: "earn-vault@example.com" };
-const TEST_API_KEY = {
-  id: "key_earn_vault",
-  raw: "sk_test_earn_vault",
-  prefix: "sk_test_ear",
-};
-const PROD_API_KEY = {
-  id: "key_earn_vault_prod",
-  raw: "sk_live_earn_vault",
-  prefix: "sk_live_ear",
-};
+const TEST_API_KEY = testApiKey("key_earn_vault");
+const PROD_API_KEY = testApiKey("key_earn_vault_prod");
 const TEST_SEEDED_API_KEY: SeededApiKey = {
   id: TEST_API_KEY.id,
   organizationId: TEST_ORG.id,
   projectId: TEST_PROJECT.id,
   grants: ALL_API_KEY_GRANTS,
   environment: "sandbox",
-  rateLimitTier: "standard",
   allowedIps: null,
   status: "active",
   expiresAt: null,
@@ -92,7 +83,6 @@ const USDY_MINT = required(ONDO_DEPLOYMENTS["mainnet-beta"]).usdyMint;
 assert(!(USDY_MINT === ""));
 const WALLET_ADDRESS = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 
-let originalEncryptionKey: string | undefined;
 let originalJupiterSwapApiKey: string | undefined;
 
 async function seedProductionConnectionWallet(params: {
@@ -101,19 +91,13 @@ async function seedProductionConnectionWallet(params: {
   custodyWalletId: string;
   providerWalletId: string;
 }): Promise<void> {
-  env.CUSTODY_ENCRYPTION_KEY = Buffer.alloc(32, 43).toString("base64");
   await seedTestPrivyConnection(getDb(env), {
     organizationId: TEST_ORG.id,
     projectId: TEST_PRODUCTION_PROJECT.id,
     connectionId: params.connectionId,
     credentialId: params.credentialId,
     createdBy: TEST_USER.id,
-    stored: await writeTestPrivyCredentialSecret(env, {
-      organizationId: TEST_ORG.id,
-      credentialId: params.credentialId,
-      appId: `${params.connectionId}-app`,
-      appSecret: `${params.connectionId}-secret`,
-    }),
+    stored: testSecretManagerCredential(params.credentialId),
     providerAccountFingerprint: `sha256:${params.connectionId}`,
     lastCheckStatus: "success",
     wallets: [
@@ -131,19 +115,13 @@ async function seedProductionConnectionWallet(params: {
 }
 
 async function seedConnectionWallet(): Promise<void> {
-  env.CUSTODY_ENCRYPTION_KEY = Buffer.alloc(32, 43).toString("base64");
   await seedTestPrivyConnection(getDb(env), {
     organizationId: TEST_ORG.id,
     projectId: TEST_PROJECT.id,
     connectionId: "cconn_earn_vault",
     credentialId: "pcred_earn_vault",
     createdBy: TEST_USER.id,
-    stored: await writeTestPrivyCredentialSecret(env, {
-      organizationId: TEST_ORG.id,
-      credentialId: "pcred_earn_vault",
-      appId: "earn-vault-connection-app",
-      appSecret: "earn-vault-connection-secret",
-    }),
+    stored: testSecretManagerCredential("pcred_earn_vault"),
     providerAccountFingerprint: "sha256:test",
     lastCheckStatus: "success",
     wallets: [
@@ -188,11 +166,6 @@ async function declareJurisdiction(
 }
 
 async function seedAuth(): Promise<void> {
-  const keyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
-  await seedApiKeyRow(env, keyHash, TEST_SEEDED_API_KEY);
-  const prodKeyHash = await hashString(PROD_API_KEY.raw, env.API_KEY_PEPPER);
-  await seedApiKeyRow(env, prodKeyHash, PROD_CACHED_API_KEY);
-
   await getDb(env).batch([
     getDb(env)
       .prepare(
@@ -209,42 +182,8 @@ async function seedAuth(): Promise<void> {
     members: [],
     ids: { sandbox: TEST_PROJECT.id, production: TEST_PRODUCTION_PROJECT.id },
   });
-  await getDb(env).batch([
-    getDb(env)
-      .prepare(
-        `INSERT INTO api_keys
-           (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .bind(
-        TEST_API_KEY.id,
-        TEST_ORG.id,
-        TEST_PROJECT.id,
-        TEST_USER.id,
-        "Earn Vault Test Key",
-        TEST_API_KEY.prefix,
-        keyHash,
-        ALL_API_KEY_GRANTS,
-        "active"
-      ),
-    getDb(env)
-      .prepare(
-        `INSERT INTO api_keys
-           (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .bind(
-        PROD_API_KEY.id,
-        TEST_ORG.id,
-        TEST_PRODUCTION_PROJECT.id,
-        TEST_USER.id,
-        "Earn Vault Production Key",
-        PROD_API_KEY.prefix,
-        prodKeyHash,
-        ALL_API_KEY_GRANTS,
-        "active"
-      ),
-  ]);
+  await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
+  await seedApiKeyRow(env, PROD_API_KEY, PROD_CACHED_API_KEY);
 }
 
 async function seedStrategy(overrides: Partial<UpsertEarnStrategyInput>): Promise<EarnStrategyRow> {
@@ -307,7 +246,6 @@ function deposit(
 
 beforeEach(async () => {
   resetTestEarnShelf();
-  originalEncryptionKey = env.CUSTODY_ENCRYPTION_KEY;
   originalJupiterSwapApiKey = env.JUPITER_SWAP_API_KEY;
   custodyReleaseChannel.outOfChannelMode = null;
   await seedTestDatabase(env);
@@ -343,7 +281,6 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  env.CUSTODY_ENCRYPTION_KEY = originalEncryptionKey;
   env.JUPITER_SWAP_API_KEY = originalJupiterSwapApiKey;
   vi.restoreAllMocks();
 });
@@ -381,7 +318,7 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
     await seedAuth();
     await seedConnectionWallet();
     const strategy = await seedStrategy({});
-    await seedApiKeyRow(env, await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER), {
+    await seedApiKeyRow(env, TEST_API_KEY, {
       ...TEST_SEEDED_API_KEY,
       walletScope: "selected",
       walletIds: [],

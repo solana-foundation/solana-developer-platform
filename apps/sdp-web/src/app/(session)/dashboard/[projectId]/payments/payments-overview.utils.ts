@@ -5,6 +5,7 @@ import {
   type PaymentTransferStatusTone,
   type PaymentTransferSummary as TransferRecord,
 } from "@sdp/types/payments";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { SOL_DECIMALS, SOL_MINT, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import type { BadgeVariant } from "@sdp/ui/badge";
 import { isAddress } from "@solana/kit";
@@ -286,8 +287,8 @@ export function formatTimestamp(
     return t("DashboardPayments.pending");
   }
 
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
+  const timestampMs = parseStoredTimestamp(value);
+  if (Number.isNaN(timestampMs)) {
     return t("DashboardPayments.pending");
   }
 
@@ -297,7 +298,7 @@ export function formatTimestamp(
     hour: "numeric",
     minute: "2-digit",
     timeZone,
-  }).format(date);
+  }).format(timestampMs);
 }
 
 export function formatRampQuoteTimeRemaining(
@@ -309,7 +310,7 @@ export function formatRampQuoteTimeRemaining(
     return null;
   }
 
-  const expiresAtMs = new Date(expiresAt).getTime();
+  const expiresAtMs = parseStoredTimestamp(expiresAt);
   if (Number.isNaN(expiresAtMs)) {
     return null;
   }

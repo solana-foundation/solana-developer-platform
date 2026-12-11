@@ -52,7 +52,7 @@ export function testFundingWallet(
 }
 
 /**
- * Spies on the deposit dialog's wallet list (`useEarnFundingWallets`) to answer with these
+ * Spies on the deposit section's wallet list (`useEarnFundingWallets`) to answer with these
  * wallets, read. `vi.restoreAllMocks` undoes it.
  *
  * @param wallets - The project's wallets.

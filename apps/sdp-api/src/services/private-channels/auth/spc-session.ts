@@ -15,6 +15,7 @@
 
 import type { SpcAuthClient } from "@sdp/private-channels/auth";
 import { PrivateChannelError } from "@sdp/private-channels/errors";
+import { z } from "zod";
 import type { PrivateChannelUserRow } from "@/db/repositories/private-channel-user.repository";
 import { createSpcCredentialCipher } from "@/lib/spc-credential-crypto";
 import type { KVStore } from "@/runtime/kv";
@@ -41,7 +42,7 @@ export interface GetSpcSessionOptions {
 /** Re-login when within this of expiry, to absorb SDP↔SPC clock drift. */
 const SESSION_REFRESH_SKEW_MS = 60_000;
 /**
- * Don't cache a token whose USEFUL life (until `expiresAt - skew`) is below this.
+ * Don't cache a token whose USEFUL life (until `expiresAtMs - skew`) is below this.
  * KV's minimum expirationTtl is 60s and the read guard rejects anything already
  * inside the skew, so a shorter write would be a write-then-always-miss.
  */
@@ -49,20 +50,19 @@ const MIN_CACHEABLE_LIFETIME_MS = 120_000;
 /** Fallback when the JWT carries no readable `exp` (the client documents 24h). */
 const DEFAULT_JWT_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
-/** Time left until the skew cutoff (`expiresAt - skew`); ≤0 means treat as expired. */
-function usefulLifetimeMs(expiresAt: number): number {
-  return expiresAt - SESSION_REFRESH_SKEW_MS - Date.now();
+/** Time left until the skew cutoff. A nonpositive result is expired. */
+function usefulLifetimeMs(expiresAtMs: number): number {
+  return expiresAtMs - SESSION_REFRESH_SKEW_MS - Date.now();
 }
 
-/** Cached shape. `expiresAt` is PLAINTEXT so the skew guard needs no decrypt. */
-interface CachedSpcSession {
-  tokenCiphertext: string;
-  /** Absolute expiry (ms epoch). */
-  expiresAt: number;
-}
+/** Keep expiry in plaintext so the skew guard needs no decrypt. */
+const cachedSpcSessionSchema = z.object({
+  tokenCiphertext: z.string(),
+  expiresAtMs: z.number().finite(),
+});
 
 function sessionCacheKey(instanceId: string, pcUserId: string): string {
-  return `spc-session:${instanceId}:${pcUserId}`;
+  return `spc-session:v2:${instanceId}:${pcUserId}`;
 }
 
 /**
@@ -94,12 +94,13 @@ async function readCachedToken(
   encryption: CustodyCipher
 ): Promise<string | null> {
   try {
-    const cached = await cache.get<CachedSpcSession>(key, "json");
-    if (!cached) {
+    const raw = await cache.get<unknown>(key, "json");
+    if (raw === null) {
       return null;
     }
+    const cached = cachedSpcSessionSchema.parse(raw);
     // Expiry is checked BEFORE decrypt (plaintext) so an expired entry costs no crypto.
-    if (usefulLifetimeMs(cached.expiresAt) <= 0) {
+    if (usefulLifetimeMs(cached.expiresAtMs) <= 0) {
       return null;
     }
     return await encryption.decrypt(organizationId, cached.tokenCiphertext);
@@ -132,13 +133,13 @@ async function cacheFreshToken(
       // it — even in the branch below where the fresh token is too short-lived to cache.
       await cache.delete(key);
     }
-    const expiresAt = readJwtExpiryMs(token) ?? Date.now() + DEFAULT_JWT_LIFETIME_MS;
-    const usefulMs = usefulLifetimeMs(expiresAt);
+    const expiresAtMs = readJwtExpiryMs(token) ?? Date.now() + DEFAULT_JWT_LIFETIME_MS;
+    const usefulMs = usefulLifetimeMs(expiresAtMs);
     if (usefulMs < MIN_CACHEABLE_LIFETIME_MS) {
       return; // Too little life left to be worth a cache entry.
     }
     const ciphertext = await encryption.encrypt(organizationId, token);
-    const entry: CachedSpcSession = { tokenCiphertext: ciphertext, expiresAt };
+    const entry = { tokenCiphertext: ciphertext, expiresAtMs };
     await cache.put(key, JSON.stringify(entry), { expirationTtl: Math.ceil(usefulMs / 1000) });
   } catch (error) {
     // Caching is an optimization; a KV/encrypt failure must not fail the request. It

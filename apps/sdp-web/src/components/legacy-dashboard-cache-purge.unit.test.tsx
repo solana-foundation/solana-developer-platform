@@ -13,7 +13,10 @@ beforeEach(() => {
   for (const storage of [localStorage, sessionStorage]) {
     for (const legacyKey of legacyKeys) storage.setItem(legacyKey, "private data");
     storage.setItem("sdp-theme", "dark");
-    storage.setItem("sdp:dashboard:mutation:idempotency:v1:user:org", "pending recovery key");
+    storage.setItem(
+      "sdp:idempotency-claims:v2:sdp:dashboard:mutation:idempotency:v1:user:org",
+      "pending recovery key"
+    );
   }
 });
 
@@ -30,9 +33,9 @@ describe("legacy dashboard cache purge", () => {
     for (const storage of [localStorage, sessionStorage]) {
       expect(legacyKeys.map((legacyKey) => storage.getItem(legacyKey))).toEqual([null, null]);
       expect(storage.getItem("sdp-theme")).toBe("dark");
-      expect(storage.getItem("sdp:dashboard:mutation:idempotency:v1:user:org")).toBe(
-        "pending recovery key"
-      );
+      expect(
+        storage.getItem("sdp:idempotency-claims:v2:sdp:dashboard:mutation:idempotency:v1:user:org")
+      ).toBe("pending recovery key");
     }
   });
 

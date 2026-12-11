@@ -4,6 +4,7 @@ import { it, type TestContext } from "node:test";
 import { CUSTODY_CLUSTER_CONFIG } from "@sdp/types/custody-clusters";
 import {
   SAFE_PROXY_CREDENTIAL_REF_HEADER,
+  SAFE_PROXY_FIREBLOCKS_API_KEY_HEADER,
   SAFE_PROXY_FROM_PROVIDER_HEADER,
   type SafeProxyErrorCode,
   type SafeProxyProvider,
@@ -19,6 +20,7 @@ import {
   CUSTOMER_PRIVY,
   localFileStore,
   NO_DEADLINE,
+  OTHER_CREDENTIAL_ID,
   VERSION_1,
   VERSION_2,
 } from "@/test/helpers/credential-store";
@@ -34,6 +36,8 @@ const PAYLOADS = {
   fireblocks: JSON.stringify(CUSTOMER_FIREBLOCKS),
 } as const satisfies Record<SafeProxyProvider, string>;
 const WITH_REF = { headers: { [SAFE_PROXY_CREDENTIAL_REF_HEADER]: VERSION_1 } } as const;
+const GENERATED_KEY = JSON.stringify({ apiSecretPem: CUSTOMER_FIREBLOCKS.apiSecretPem });
+const API_KEY = "generated-key-user-q3t";
 
 const SERVED_ASSET = CUSTODY_CLUSTER_CONFIG[SERVED_CLUSTER].fireblocks.nativeAsset;
 const otherCluster = SOLANA_CLUSTERS.find(
@@ -234,4 +238,67 @@ it("checks the release channel for a customer credential, not the platform's", a
     ]
   );
   assert.equal(forwardApp.calls.length, 1);
+});
+
+it("signs a vault listing with a generated key and the API key its header names, passing neither header on", async (t) => {
+  const forwardApp = await customerApp(t);
+  await forwardApp.store.create(CREDENTIAL_ID, "fireblocks", GENERATED_KEY, NO_DEADLINE);
+  const answer = await answerOf(
+    await forwardApp.send(PATHS.fireblocks, {
+      headers: { ...WITH_REF.headers, [SAFE_PROXY_FIREBLOCKS_API_KEY_HEADER]: API_KEY },
+    })
+  );
+
+  assert.deepEqual(answer, { status: 200, fromProvider: "1", body: '{"id":"wallet-1"}' });
+  assert.equal(forwardApp.calls.length, 1);
+  const [{ headers }] = forwardApp.calls;
+  const { authorization, ...forwarded } = headers;
+  assert.deepEqual(forwarded, { "x-api-key": API_KEY });
+  const bearer = /^Bearer (\S+)$/.exec(authorization);
+  assert.ok(bearer, "the call carries a bearer token");
+  const publicKey = await importSPKI(CUSTOMER_FIREBLOCKS_PUBLIC_KEY_PEM, "RS256");
+  assert.equal((await jwtVerify(bearer[1], publicKey)).payload.sub, API_KEY);
+  assert.equal(JSON.stringify(forwardApp.logged).includes(API_KEY), false);
+});
+
+it("refuses an API key header beside anything but a generated key on a vault listing, and reaches no provider", async (t) => {
+  const forwardApp = await customerApp(t);
+  await forwardApp.store.create(CREDENTIAL_ID, "fireblocks", GENERATED_KEY, NO_DEADLINE);
+  const whole = await forwardApp.store.create(
+    OTHER_CREDENTIAL_ID,
+    "fireblocks",
+    PAYLOADS.fireblocks,
+    NO_DEADLINE
+  );
+  const send = async (path: string, headers: Record<string, string>) =>
+    answerOf(await forwardApp.send(path, { headers }));
+  const apiKey = { [SAFE_PROXY_FIREBLOCKS_API_KEY_HEADER]: API_KEY };
+  const ref = (version: string) => ({ [SAFE_PROXY_CREDENTIAL_REF_HEADER]: version });
+  const refused = (error: SafeProxyErrorCode, status: number) => ({
+    status,
+    fromProvider: null,
+    body: JSON.stringify({ error }),
+  });
+
+  assert.deepEqual(
+    [
+      await send(`/fireblocks/${SERVED_CLUSTER}/v1/vault/accounts/0`, {
+        ...ref(VERSION_1),
+        ...apiKey,
+      }),
+      await send(PATHS.fireblocks, apiKey),
+      await send(PATHS.fireblocks, { ...ref(whole), ...apiKey }),
+      await send(PATHS.fireblocks, {
+        ...ref(VERSION_1),
+        [SAFE_PROXY_FIREBLOCKS_API_KEY_HEADER]: "k".repeat(4097),
+      }),
+    ],
+    [
+      refused("sdp_safe_proxy_api_key_header_not_allowed", 403),
+      refused("sdp_safe_proxy_api_key_header_not_allowed", 403),
+      refused("sdp_safe_proxy_api_key_header_not_allowed", 403),
+      refused("sdp_safe_proxy_invalid_request", 400),
+    ]
+  );
+  assert.equal(forwardApp.calls.length, 0);
 });

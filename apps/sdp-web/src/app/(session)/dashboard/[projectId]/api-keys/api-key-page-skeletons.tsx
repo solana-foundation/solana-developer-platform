@@ -22,6 +22,31 @@ const API_KEY_SUMMARY_ROW_IDS = [
   "api-key-summary-row-8",
 ];
 
+export function ApiKeysTableSkeleton() {
+  return (
+    <div aria-busy="true" data-loading-api-key-table>
+      <div className="flex items-center gap-4 border-b border-border-default py-3">
+        <SkeletonBlock className="h-3 w-10" />
+        <SkeletonBlock className="ml-auto hidden h-3 w-16 @2xl/api-keys:block" />
+        <SkeletonBlock className="hidden h-3 w-14 @2xl/api-keys:ml-24 @2xl/api-keys:block @2xl/api-keys:mr-14" />
+      </div>
+      <div className="divide-y divide-border-default">
+        {API_KEY_ROW_IDS.map((id) => (
+          <div key={id} className="flex min-h-16 items-start gap-4 py-3" data-loading-table-row>
+            <div className="min-w-0 flex-1 space-y-2">
+              <SkeletonBlock className="h-4 w-full max-w-48" />
+              <SkeletonBlock className="h-3 w-2/3 max-w-56" />
+            </div>
+            <SkeletonBlock className="hidden h-3 w-16 @2xl/api-keys:block" />
+            <SkeletonBlock className="hidden h-3 w-24 @2xl/api-keys:ml-8 @2xl/api-keys:block" />
+            <SkeletonBlock className="size-4 shrink-0" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function ApiKeysListSkeleton() {
   return (
     <DashboardWorkspaceOverviewPanel
@@ -29,60 +54,57 @@ export function ApiKeysListSkeleton() {
       data-loading-layout="api-keys-list"
       aria-busy="true"
     >
-      <section className="flex flex-1 flex-col gap-6 rounded-[var(--sdp-surface-radius)] bg-surface-raised py-6 shadow-sm ring-1 ring-border-default">
-        <header className="grid auto-rows-min grid-rows-[auto_auto] items-start gap-2 px-6 sm:grid-cols-[1fr_auto]">
-          <SkeletonBlock className="h-6 w-48" />
-          <SkeletonBlock className="h-4 w-full max-w-md sm:col-start-1" />
-          <SkeletonBlock className="row-span-2 row-start-1 hidden h-10 w-28 rounded-[10px] sm:col-start-2 sm:block" />
-        </header>
-
-        <div className="px-6">
-          <SkeletonBlock className="mb-4 h-10 w-full rounded-[10px]" />
-          <div className="@container/api-keys-table" data-loading-api-key-table>
-            <div className="grid grid-cols-[24fr_48fr_18fr] gap-4 border-b border-border-default px-4 py-3 @4xl/api-keys-table:grid-cols-[17fr_10fr_27fr_14fr] @5xl/api-keys-table:grid-cols-[17fr_10fr_27fr_8fr_14fr] @6xl/api-keys-table:grid-cols-[17fr_10fr_27fr_8fr_9fr_14fr] @7xl/api-keys-table:grid-cols-[17fr_10fr_27fr_8fr_9fr_9fr_9fr_11fr]">
-              <SkeletonBlock className="h-3 w-12" />
-              <SkeletonBlock className="hidden h-3 w-12 @4xl/api-keys-table:block" />
-              <SkeletonBlock className="h-3 w-16" />
-              <SkeletonBlock className="hidden h-3 w-12 @5xl/api-keys-table:block" />
-              <SkeletonBlock className="hidden h-3 w-14 @6xl/api-keys-table:block" />
-              <SkeletonBlock className="hidden h-3 w-14 @7xl/api-keys-table:block" />
-              <SkeletonBlock className="hidden h-3 w-14 @7xl/api-keys-table:block" />
-              <SkeletonBlock className="h-3 w-14" />
-            </div>
-            <div className="divide-y divide-border-default">
-              {API_KEY_ROW_IDS.map((id) => (
-                <div
-                  key={id}
-                  className="grid min-h-16 grid-cols-[24fr_48fr_18fr] items-center gap-4 px-4 py-3 @4xl/api-keys-table:grid-cols-[17fr_10fr_27fr_14fr] @5xl/api-keys-table:grid-cols-[17fr_10fr_27fr_8fr_14fr] @6xl/api-keys-table:grid-cols-[17fr_10fr_27fr_8fr_9fr_14fr] @7xl/api-keys-table:grid-cols-[17fr_10fr_27fr_8fr_9fr_9fr_9fr_11fr]"
-                  data-loading-table-row
-                >
-                  <div className="space-y-2">
-                    <SkeletonBlock className="h-4 w-full max-w-28" />
-                    <SkeletonBlock className="h-3 w-2/3" />
-                  </div>
-                  <SkeletonBlock className="hidden h-4 w-16 @4xl/api-keys-table:block" />
-                  <div className="min-w-0 space-y-2">
-                    <SkeletonBlock className="h-4 w-full max-w-36" />
-                    <SkeletonBlock className="h-3 w-4/5" />
-                  </div>
-                  <SkeletonBlock className="hidden h-5 w-14 rounded-full @5xl/api-keys-table:block" />
-                  <SkeletonBlock className="hidden h-4 w-16 @6xl/api-keys-table:block" />
-                  <SkeletonBlock className="hidden h-4 w-16 @7xl/api-keys-table:block" />
-                  <SkeletonBlock className="hidden h-4 w-16 @7xl/api-keys-table:block" />
-                  <SkeletonBlock className="ml-auto size-8 rounded-[10px]" />
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </section>
+      <div className="flex items-center justify-between gap-3">
+        <SkeletonBlock className="h-control-sm w-20 rounded-control" />
+        <SkeletonBlock className="h-control-sm min-w-0 flex-1 rounded-control sm:w-56 sm:flex-none" />
+      </div>
+      <div className="@container/api-keys min-w-0">
+        <ApiKeysTableSkeleton />
+      </div>
     </DashboardWorkspaceOverviewPanel>
   );
 }
 
-export function ApiKeyAuthoringSkeleton({ route }: { route: "api-key-new" | "api-key-edit" }) {
+const API_KEY_DETAIL_ROW_IDS = [
+  "api-key-detail-row-1",
+  "api-key-detail-row-2",
+  "api-key-detail-row-3",
+  "api-key-detail-row-4",
+];
+
+export function ApiKeyDetailSkeleton() {
   return (
-    <div className="flex h-full min-h-0 flex-col" data-loading-layout={route} aria-busy="true">
+    <DashboardWorkspaceOverviewPanel
+      className="flex flex-col pt-1 md:pt-1"
+      data-loading-layout="api-key-detail"
+      aria-busy="true"
+    >
+      <div className="flex min-w-0 flex-col gap-8">
+        <section className="flex flex-col gap-3.5" data-loading-section="details">
+          <div className="flex flex-col">
+            {API_KEY_DETAIL_ROW_IDS.map((id) => (
+              <div
+                key={id}
+                className="flex items-center justify-between gap-4 border-b border-border-subtle py-2.5 last:border-b-0"
+              >
+                <SkeletonBlock className="h-3 w-16" />
+                <SkeletonBlock className="h-4 w-32" />
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+    </DashboardWorkspaceOverviewPanel>
+  );
+}
+
+export function ApiKeyAuthoringSkeleton() {
+  return (
+    <div
+      className="flex h-full min-h-0 flex-col"
+      data-loading-layout="api-key-new"
+      aria-busy="true"
+    >
       <div className="shrink-0 px-4 pt-2 pb-5 md:px-6">
         <div className="mx-auto w-full max-w-6xl">
           <div className="flex items-center gap-3">

@@ -56,9 +56,9 @@ UPDATE fireblocks_csr_requests SET status = 'archived'
 
 ## Connect a workspace
 
-In the dashboard, choose **Generate and download CSR**. SDP generates a dedicated RSA-4096
-key on the server for this organization, project, and registration attempt; only the public
-PKCS#10 CSR is returned. No signing key or CSR is shared across customer organizations.
+In the dashboard, choose **Generate and download CSR**. Safe Proxy generates and keeps a
+dedicated RSA-4096 key for this organization, project, and registration attempt; the key never
+reaches the API or its database, and only the public PKCS#10 CSR is returned. No signing key or CSR is shared across customer organizations.
 The dashboard presents this registration walkthrough inline:
 
 1. In Fireblocks Console, open **Developer Center → API Users → Add API user**.
@@ -85,10 +85,10 @@ selection atomically under one credential. Vaults already connected in the proje
 The API accepts only a generated signing-key reference, API user ID, and selected vault IDs. Generation
 is authenticated, entitlement-gated, rate-limited, audited, and idempotent. Registrations are
 bound to their organization and project, expire after seven days, and can be resumed after a
-reload. The private key is encrypted using the custody cipher (KMS in managed deployments;
-local AES for local deployments). It moves into the existing credential secret lifecycle
-on submission; the staging copy is erased after durable storage. The secret-retirement worker
-erases expired staging copies in bounded batches. Responses expose only public CSR data and,
+reload. The private key lives only in Safe Proxy's credential store, under the credential id
+the registration's credential takes. On submission the API user ID joins it there as the
+credential's stored version, and the registration is archived once the credential holds it. The
+secret-retirement worker destroys the keys of expired, unused registrations in bounded batches. Responses expose only public CSR data and,
 for stored credentials, the API user ID suffix. Rotations generate a new key and CSR.
 
 The project environment decides the Fireblocks native asset: `SOL_TEST` for sandbox and `SOL`

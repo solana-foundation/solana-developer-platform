@@ -110,7 +110,7 @@ export function changeProjectMovementControl(
       .prepare(
         `UPDATE projects
             SET disabled_movements = ?::text[], movement_control_version = movement_control_version + 1,
-                updated_at = sdp_datetime_now()
+                updated_at = sdp_iso_now()
           WHERE id = ? AND organization_id = ?
           RETURNING disabled_movements, movement_control_version`
       )

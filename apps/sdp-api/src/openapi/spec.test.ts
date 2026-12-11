@@ -20,7 +20,7 @@ import { ERROR_CODES } from "@/lib/errors";
 import { declaredIdempotency, declaredIdempotencyRecovery } from "@/middleware/idempotency";
 import {
   ANONYMOUS_MAX_REQUESTS,
-  RATE_LIMIT_TIERS,
+  API_KEY_MAX_REQUESTS,
   RATE_LIMIT_WINDOW_MS,
 } from "@/middleware/rate-limit";
 import { routeOwnerOf } from "@/routes/route-modules";
@@ -846,7 +846,7 @@ describe("OpenAPI spec", () => {
     for (const releaseChannel of SDP_RELEASE_CHANNEL_NAMES) {
       expect(createPublicSurfaceManifest(releaseChannel).rateLimits).toEqual({
         windowSeconds: RATE_LIMIT_WINDOW_MS / 1000,
-        apiKeyTiers: RATE_LIMIT_TIERS,
+        perApiKey: API_KEY_MAX_REQUESTS,
         unauthenticatedPerIp: ANONYMOUS_MAX_REQUESTS,
       });
     }

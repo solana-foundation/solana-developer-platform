@@ -1,10 +1,8 @@
-# Routine operator work on mainnet access requests, run on the backoffice-ops Cloud Run job so it
-# never fires the incident page. status reads; reset and set-country change a request and need
-# release-production approval on prod. The run's summary is public: inputs are ids and a ticket
-# only, and the job prints outcomes, never the requester's details.
-name: Back office — mainnet access
+# Routine operator work, run on the backoffice-ops Cloud Run job. The workflow path is allowlisted
+# by production Workload Identity Federation. Keep personal details out of its public run summary.
+name: Back office operations
 
-run-name: "Mainnet access ${{ inputs.action }} — ${{ inputs.target }} — ${{ github.actor }}"
+run-name: "Back office ${{ inputs.action }} — ${{ inputs.target }} — ${{ github.actor }}"
 
 on:
   workflow_dispatch:
@@ -15,14 +13,13 @@ on:
         options: [prod, stage]
         required: true
       action:
-        description: "status reads the request; reset clears it so the organization can ask again (approval); set-country corrects the jurisdiction (approval)"
+        description: "Mainnet access status, reset or country correction, or payment expiry check or backfill"
         type: choice
-        options: [status, reset, set-country]
+        options: [status, reset, set-country, payment-expiry-check, payment-expiry-backfill]
         required: true
       organization_id:
-        description: "Organization id"
+        description: "Mainnet access only: required organization id"
         type: string
-        required: true
       country:
         description: "set-country only: the corrected two-letter country code"
         type: string
@@ -31,6 +28,9 @@ on:
         type: string
       ticket:
         description: "reset/set-country only: tracking issue, e.g. HOO-2427"
+        type: string
+      release_sha:
+        description: "Payment expiry only: required reviewed 40-character release SHA currently deployed to the target"
         type: string
 
 permissions:
@@ -45,9 +45,14 @@ jobs:
       github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      statuses: read
     outputs:
       args: ${{ steps.compose.outputs.args }}
       gated: ${{ steps.compose.outputs.gated }}
+      release_sha: ${{ steps.compose.outputs.release_sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -62,7 +67,42 @@ jobs:
           REASON: ${{ inputs.reason }}
           TICKET: ${{ inputs.ticket }}
           OPERATOR: ${{ github.actor }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
         run: bash scripts/ci/compose-mainnet-access-control.sh
+
+      - name: Require deploy proof for the reviewed release
+        if: steps.compose.outputs.release_sha != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ steps.compose.outputs.release_sha }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          run_id="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy.yml/runs?head_sha=${RELEASE_SHA}&branch=main&event=push&per_page=10" \
+            --jq '.workflow_runs | sort_by(.run_number) | last | .id // empty')"
+          if [[ -z "${run_id}" ]]; then
+            echo "No main deploy found for ${RELEASE_SHA}." >&2
+            exit 1
+          fi
+          stage_green="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.name | startswith("sdp-api + cron — stage + smoke"))]
+              | any(.name | endswith(" / GCP stage dashboard smoke")) and all(.conclusion == "success")')"
+          if [[ "${stage_green}" != "true" ]]; then
+            echo "Stage deploy and smoke must pass for ${RELEASE_SHA}." >&2
+            exit 1
+          fi
+          if [[ "${TARGET}" == "prod" ]]; then
+            # The release workflow posts this status after the prod canary passes.
+            prod_green="$(gh api "repos/${GITHUB_REPOSITORY}/statuses/${RELEASE_SHA}?per_page=100" \
+              --jq '(first(.[] | select(.context == "sdp-web production gate")) // {})
+                | .state == "success" and .creator.login == "github-actions[bot]"')"
+            if [[ "${prod_green}" != "true" ]]; then
+              echo "The production release gate must pass for ${RELEASE_SHA}." >&2
+              exit 1
+            fi
+          fi
+          printf '\nStage deploy and smoke: %s/%s/actions/runs/%s\n' \
+            "${GITHUB_SERVER_URL}" "${GITHUB_REPOSITORY}" "${run_id}" >> "${GITHUB_STEP_SUMMARY}"
 
   approve:
     name: Change approval
@@ -78,8 +118,12 @@ jobs:
       - name: Record the approved command
         env:
           ARGS: ${{ needs.validate.outputs.args }}
+          RELEASE_SHA: ${{ needs.validate.outputs.release_sha }}
         run: |
           echo "Approved backoffice-ops command on prod: ${ARGS//|/ }" >> "${GITHUB_STEP_SUMMARY}"
+          if [[ -n "${RELEASE_SHA}" ]]; then
+            printf '\nApproved release: %s\n' "${RELEASE_SHA}" >> "${GITHUB_STEP_SUMMARY}"
+          fi
 
   run-prod:
     name: Run on prod
@@ -87,7 +131,8 @@ jobs:
     if: >-
       always() && inputs.target == 'prod' &&
       needs.validate.result == 'success' &&
-      (needs.approve.result == 'success' || needs.approve.result == 'skipped')
+      (needs.approve.result == 'success' ||
+       (needs.validate.outputs.gated == 'false' && needs.approve.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: production
@@ -99,7 +144,16 @@ jobs:
       REGION: us-central1
       OPS_JOB: sdp-prod-backoffice-ops
       MIGRATE_JOB: sdp-prod-api-public-migrate
+      API_READY_URL: https://sdp-api.solana.com/health/ready
     steps:
+      # A failed job can have committed batches before exiting. Re-running it
+      # can reuse the approval from the successful dependency in the last attempt.
+      - name: Require fresh payment expiry approval
+        if: needs.validate.outputs.release_sha != '' && github.run_attempt != 1
+        run: |
+          echo 'Dispatch a fresh payment expiry run from main for production approval.' >&2
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
@@ -115,6 +169,7 @@ jobs:
       - name: Execute the backoffice-ops job
         env:
           ARGS: ${{ needs.validate.outputs.args }}
+          RELEASE_SHA: ${{ needs.validate.outputs.release_sha }}
         run: bash scripts/ci/run-incident-ops.sh
 
   run-stage:
@@ -131,6 +186,7 @@ jobs:
       REGION: us-central1
       OPS_JOB: sdp-stage-backoffice-ops
       MIGRATE_JOB: sdp-stage-api-public-migrate
+      API_READY_URL: https://api-preview.solana.com/health/ready
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -147,4 +203,5 @@ jobs:
       - name: Execute the backoffice-ops job
         env:
           ARGS: ${{ needs.validate.outputs.args }}
+          RELEASE_SHA: ${{ needs.validate.outputs.release_sha }}
         run: bash scripts/ci/run-incident-ops.sh

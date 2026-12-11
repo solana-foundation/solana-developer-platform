@@ -2,25 +2,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "@/types/env";
 import {
   CredentialSecretStoreError,
-  createCredentialSecretStore,
-  EncryptedDbCredentialSecretStore,
   GcpSecretManagerCredentialSecretStore,
   prepareGcpCredentialSecret,
   resolveCredentialSecretStoreBackend,
 } from "./credential-secret-store";
-import { createCustodyCipher } from "./custody-cipher/cipher-router";
 
 function encodeBase64(value: string): string {
   let binary = "";
   for (const byte of new TextEncoder().encode(value)) {
-    binary += String.fromCharCode(byte);
-  }
-  return btoa(binary);
-}
-
-function testEncryptionKey(): string {
-  let binary = "";
-  for (const byte of new Uint8Array(32).fill(7)) {
     binary += String.fromCharCode(byte);
   }
   return btoa(binary);
@@ -1058,60 +1047,6 @@ describe("GcpSecretManagerCredentialSecretStore", () => {
   });
 });
 
-describe("EncryptedDbCredentialSecretStore", () => {
-  it("stores only ciphertext and decrypts with the organization key scope", async () => {
-    const store = new EncryptedDbCredentialSecretStore(
-      createCustodyCipher({ CUSTODY_ENCRYPTION_KEY: testEncryptionKey() } as Env)
-    );
-    const payload = {
-      appId: "privy-app-id",
-      appSecret: "privy-secret",
-    };
-
-    const stored = await store.write({
-      orgId: "org_123",
-      provider: "privy",
-      providerCredentialId: "pcred_123",
-      payload,
-    });
-
-    expect(stored.storageBackend).toBe("encrypted_db");
-    expect(stored.encryptedSecretPayload).toBeTruthy();
-    expect(stored.encryptedSecretPayload).not.toContain("privy-secret");
-    await expect(store.read({ orgId: "other_org", stored })).rejects.toBeInstanceOf(
-      CredentialSecretStoreError
-    );
-    await expect(store.read({ orgId: "org_123", stored })).resolves.toEqual(payload);
-  });
-
-  it("wraps encryption failures in CredentialSecretStoreError", async () => {
-    const store = new EncryptedDbCredentialSecretStore(
-      createCustodyCipher({ CUSTODY_ENCRYPTION_KEY: "not-a-valid-key" } as Env)
-    );
-
-    await expect(
-      store.write({
-        orgId: "org_123",
-        provider: "privy",
-        providerCredentialId: "pcred_123",
-        payload: { appSecret: "secret" },
-      })
-    ).rejects.toBeInstanceOf(CredentialSecretStoreError);
-  });
-
-  it("does not expose external version deletion for DB-backed storage", async () => {
-    const store = new EncryptedDbCredentialSecretStore(
-      createCustodyCipher({ CUSTODY_ENCRYPTION_KEY: testEncryptionKey() } as Env)
-    );
-
-    await expect(
-      store.destroyVersion({
-        secretVersionRef: "projects/sdp-dev-123/secrets/foo/versions/1",
-      })
-    ).rejects.toBeInstanceOf(CredentialSecretStoreError);
-  });
-});
-
 describe("resolveCredentialSecretStoreBackend", () => {
   it.each([
     ["managed", "gcp_secret_manager"],
@@ -1136,15 +1071,5 @@ describe("resolveCredentialSecretStoreBackend", () => {
 
     expect(thrown).toBeInstanceOf(CredentialSecretStoreError);
     expect(thrown).toMatchObject({ code: "INVALID_CONFIGURATION" });
-  });
-});
-
-describe("createCredentialSecretStore", () => {
-  it("wraps missing encrypted DB key configuration in CredentialSecretStoreError", () => {
-    expect(() =>
-      createCredentialSecretStore({
-        CREDENTIAL_SECRET_STORE_BACKEND: "encrypted_db",
-      } as Env)
-    ).toThrow(CredentialSecretStoreError);
   });
 });

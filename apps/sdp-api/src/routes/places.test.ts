@@ -1,16 +1,13 @@
-import { hashString } from "@sdp/payments/hash";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
+import { testApiKey } from "@/test/helpers/api-keys";
 import { env } from "@/test/helpers/env";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores, readRateLimitCount, seedRateLimit } from "@/test/mocks/kv";
 
 const TEST_ORG_ID = "org_places_test";
-const TEST_API_KEY = {
-  id: "key_places_test",
-  raw: "sk_test_places_fixture",
-};
+const TEST_API_KEY = testApiKey("key_places_test");
 
 const ACTOR_COUNTER = `metered:places:org:${TEST_ORG_ID}:key:${TEST_API_KEY.id}`;
 const ORG_COUNTER = `metered:places:org:${TEST_ORG_ID}`;
@@ -22,7 +19,6 @@ function cachedKey(grants: SeededApiKey["grants"]): SeededApiKey {
     projectId: "prj_places_test",
     grants,
     environment: "sandbox",
-    rateLimitTier: "standard",
     allowedIps: null,
     status: "active",
     expiresAt: null,
@@ -30,8 +26,7 @@ function cachedKey(grants: SeededApiKey["grants"]): SeededApiKey {
 }
 
 async function seedKey(grants: SeededApiKey["grants"]): Promise<void> {
-  const keyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
-  await seedApiKeyRow(env, keyHash, cachedKey(grants));
+  await seedApiKeyRow(env, TEST_API_KEY, cachedKey(grants));
 }
 
 async function requestAutocomplete(): Promise<Response> {

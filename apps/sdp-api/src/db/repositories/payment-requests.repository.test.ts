@@ -276,6 +276,59 @@ describe("PaymentRequestsRepository (postgres)", () => {
       expect(await listed("expired")).toEqual({ ids: [lapsed.id], total: 1 });
       expect(await listed("canceled")).toEqual({ ids: [canceled.id], total: 1 });
     });
+
+    it("uses the typed expiry first and preserves legacy UTC until a row is backfilled", async () => {
+      const typed = await repo.createPaymentRequest(createInput({ expiresAt: FUTURE }));
+      const legacy = await repo.createPaymentRequest(createInput({ expiresAt: null }));
+      // Different mirrors expose readers that still derive state from text on a typed row.
+      await setPaymentRequestColumns(env, typed.id, { expires_at_ts: PAST });
+      await setPaymentRequestColumns(env, legacy.id, { expires_at: "2000-01-02 03:04:05" });
+      await setPaymentRequestColumns(env, legacy.id, { expires_at_ts: null });
+
+      const expired = await repo.listPaymentRequests({
+        organizationId: TEST_ORG.id,
+        projectId: TEST_PROJECT_ID,
+        status: "expired",
+        limit: 50,
+        offset: 0,
+      });
+      expect(expired.total).toBe(2);
+      expect(expired.rows).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: typed.id, expires_at: PAST }),
+          expect.objectContaining({ id: legacy.id, expires_at: "2000-01-02T03:04:05.000Z" }),
+        ])
+      );
+      await expect(repo.cancelPaymentRequest(cancelInput(typed, null))).resolves.toBeNull();
+      await expect(repo.cancelPaymentRequest(cancelInput(legacy, null))).resolves.toBeNull();
+    });
+
+    it("expires a UTC value without fractional seconds at the current second", async () => {
+      const request = await repo.createPaymentRequest(createInput({}));
+
+      await getDb(env).transaction(async (tx) => {
+        // The previous API accepted UTC expiries without milliseconds. Use the same
+        // transaction clock for stamping and reading so both values share the second.
+        await tx.execute(
+          `UPDATE payment_requests
+              SET expires_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+            WHERE id = ?`,
+          [request.id]
+        );
+
+        const { rows } = await createPostgresPaymentRequestsRepository(
+          asTransactionalClient(tx)
+        ).listPaymentRequests({
+          organizationId: TEST_ORG.id,
+          projectId: TEST_PROJECT_ID,
+          status: "expired",
+          limit: 50,
+          offset: 0,
+        });
+
+        expect(rows.map((row) => row.id)).toEqual([request.id]);
+      });
+    });
   });
 
   describe("status transitions", () => {
@@ -804,15 +857,33 @@ describe("PaymentRequestsRepository (postgres)", () => {
       );
       await repo.createPaymentRequest(createInput({ token: SOL_MINT, expiresAt: null }));
       await claimWindow(live.id, "1000");
-      await claimWindow(lapsedClaim.id, "10");
+      // The local clock text sorts before now, but this instant is one hour ahead.
+      await setPaymentRequestColumns(env, live.id, {
+        expires_at: ago(7 * 60 * MINUTE).replace("Z", "-08:00"),
+      });
 
-      const rows = await createSystemPaymentRequestsRepository(env).listHotPaymentRequests({
-        environment: "sandbox",
+      const systemRepo = createSystemPaymentRequestsRepository(env);
+      await expect(
+        systemRepo.hasHotPaymentRequests({
+          environment: "sandbox",
+          custodyWalletId: TEST_CUSTODY_WALLET_ID,
+        })
+      ).resolves.toBe(true);
+      await claimWindow(lapsedClaim.id, "10");
+      const query = {
+        environment: "sandbox" as const,
         minLastValidBlockHeight: 500n,
         limit: 10,
+      };
+      const rows = await systemRepo.listHotPaymentRequests({
+        ...query,
+        custodyWalletId: TEST_CUSTODY_WALLET_ID,
       });
 
       expect(rows.map((row) => row.id)).toEqual([live.id]);
+      await expect(
+        systemRepo.listHotPaymentRequests({ ...query, custodyWalletId: live.wallet_id })
+      ).resolves.toEqual([]);
     });
 
     it("probes for an open sponsored window in one environment only", async () => {

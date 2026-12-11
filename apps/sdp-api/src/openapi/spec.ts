@@ -7,7 +7,6 @@ import {
   actionsInModule,
   actionVerbOf,
 } from "@sdp/types/actions";
-import type { RateLimitTier } from "@sdp/types/api-keys";
 import {
   CUSTODY_MODES,
   CUSTODY_PROVIDERS,
@@ -30,7 +29,7 @@ import type { OpenAPIObject } from "openapi3-ts/oas30";
 import { z } from "zod";
 import {
   ANONYMOUS_MAX_REQUESTS,
-  RATE_LIMIT_TIERS,
+  API_KEY_MAX_REQUESTS,
   RATE_LIMIT_WINDOW_MS,
 } from "@/middleware/rate-limit";
 import { routeActionKey } from "@/routes/route-actions";
@@ -203,8 +202,7 @@ function registerApiKeyAuth(registry: OpenAPIRegistry) {
     type: "http",
     scheme: "bearer",
     bearerFormat: "API Key",
-    description:
-      "Use Authorization: Bearer sf_<key id>_<secret><checksum>. Keys issued before this format (sk_test_..., sk_live_...) are still accepted.",
+    description: "Use Authorization: Bearer sf_<key id>_<secret><checksum>.",
   });
 }
 
@@ -415,7 +413,7 @@ export type PublicSurfaceManifest = {
   allRampProviders: RampProviderId[];
   rateLimits: {
     windowSeconds: number;
-    apiKeyTiers: Record<RateLimitTier, number>;
+    perApiKey: number;
     unauthenticatedPerIp: number;
   };
 };
@@ -455,7 +453,7 @@ export function createPublicSurfaceManifest(
     allRampProviders: [...RAMP_PROVIDERS],
     rateLimits: {
       windowSeconds: RATE_LIMIT_WINDOW_MS / 1000,
-      apiKeyTiers: { ...RATE_LIMIT_TIERS },
+      perApiKey: API_KEY_MAX_REQUESTS,
       unauthenticatedPerIp: ANONYMOUS_MAX_REQUESTS,
     },
   };

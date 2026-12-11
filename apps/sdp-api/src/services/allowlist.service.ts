@@ -8,6 +8,8 @@
 import { getDb } from "@/db/client";
 import type { Env } from "@/types/env";
 
+const createdAtInstant = "sdp_parse_timestamp(created_at)";
+
 export interface AllowlistEntry {
   id: string;
   type: "email" | "domain";
@@ -54,10 +56,11 @@ class PostgresAllowlistService implements AllowlistProvider {
     }
 
     const sql = `
-      SELECT id, type, value, tier, notes, status, created_at
+      SELECT id, type, value, tier, notes, status,
+             sdp_format_timestamp(${createdAtInstant}) AS created_at
       FROM allowlist
       ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
-      ORDER BY created_at DESC
+      ORDER BY ${createdAtInstant} DESC, id DESC
     `;
 
     const res = await this.db
@@ -121,7 +124,8 @@ class PostgresAllowlistService implements AllowlistProvider {
   async getEntry(id: string): Promise<AllowlistEntry | null> {
     const row = await this.db
       .prepare(
-        `SELECT id, type, value, tier, notes, status, created_at
+        `SELECT id, type, value, tier, notes, status,
+                sdp_format_timestamp(${createdAtInstant}) AS created_at
          FROM allowlist
          WHERE id = ?`
       )

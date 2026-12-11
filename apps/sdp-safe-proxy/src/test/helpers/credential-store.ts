@@ -17,6 +17,7 @@ export const OTHER_CREDENTIAL_ID = "pcred_9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a";
 const SECRET = `projects/sdp-test-project/secrets/sdp-provider-credentials-${CREDENTIAL_ID}`;
 export const VERSION_1 = `${SECRET}/versions/1`;
 export const VERSION_2 = `${SECRET}/versions/2`;
+export const VERSION_3 = `${SECRET}/versions/3`;
 
 const customerKeys = generateKeyPairSync("rsa", {
   modulusLength: 2048,

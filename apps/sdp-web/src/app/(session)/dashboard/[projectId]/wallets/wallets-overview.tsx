@@ -32,10 +32,12 @@ import { DashboardHeaderTabsTrailing } from "@/components/dashboard-header-tabs"
 import { ReadStamp } from "@/components/read-stamp";
 import { useWalletFavorites } from "@/components/use-wallet-favorites";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { useTimeZone } from "@/i18n/time-zone";
 import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { useDashboardTab, useDashboardUrlState } from "@/lib/dashboard-url-state";
+import { formatDateTime } from "@/lib/date-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
-import { useDebounce } from "@/lib/use-debounce";
+import { useUrlSearchInput } from "@/lib/use-url-search-input";
 import { syncWalletFavorites, type WalletFavorite } from "@/lib/wallet-favorites";
 import { useWalletFavoriteToggle } from "./use-wallet-favorite-toggle";
 import { WalletActionsMenu } from "./wallet-actions-menu";
@@ -58,8 +60,6 @@ interface WalletsOverviewProps {
 type WalletsView = "grid" | "list";
 
 const VIEW_QUERY_PARAM = "view";
-/** "Sep 19, 2026, 7:57 PM": when the wallets and balances last arrived. */
-const REFRESHED_AT_FORMAT: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
 /**
  * The design's page has no search field: a handful of wallets reads at a glance. Past this many
  * the grid runs off the screen, so the field appears above it.
@@ -341,13 +341,10 @@ function WalletsToolbar({
 }) {
   const t = useTranslations();
   const locale = useLocale();
+  const timeZone = useTimeZone();
   const router = useRouter();
   const { data, error, isValidating, mutate } = useWalletCardBalances();
   const [refreshedAt, setRefreshedAt] = useState<Date | null>(null);
-  const refreshedAtFormat = useMemo(
-    () => new Intl.DateTimeFormat(locale, REFRESHED_AT_FORMAT),
-    [locale]
-  );
   const wasValidatingRef = useRef(false);
 
   // Stamped when a read finishes, or on arrival when the cards' read already finished before
@@ -373,7 +370,10 @@ function WalletsToolbar({
         onRefresh={refresh}
         readAt={
           refreshedAt
-            ? { text: refreshedAtFormat.format(refreshedAt), dateTime: refreshedAt.toISOString() }
+            ? {
+                text: formatDateTime(locale, timeZone, refreshedAt.getTime()) ?? "—",
+                dateTime: refreshedAt.toISOString(),
+              }
             : undefined
         }
         refreshing={isValidating}
@@ -451,17 +451,15 @@ export function WalletsOverview({
   const { replaceSearchParams, searchParams } = useDashboardUrlState();
   const view: WalletsView = searchParams.get(VIEW_QUERY_PARAM) === "list" ? "list" : "grid";
   const searchable = wallets.length > WALLET_SEARCH_THRESHOLD;
-  const initialSearch = normalizeWalletSearchQuery(
-    searchParams.get(WALLET_SEARCH_QUERY_PARAM) ?? ""
-  );
-  const [searchValue, setSearchValue] = useState(initialSearch);
+  const {
+    value: searchValue,
+    update: updateSearchValue,
+    clear: clearSearch,
+  } = useUrlSearchInput(WALLET_SEARCH_QUERY_PARAM, 200, normalizeWalletSearchQuery);
   const deferredSearchValue = useDeferredValue(searchValue);
   const effectiveSearchValue = normalizeWalletSearchQuery(searchValue)
     ? deferredSearchValue
     : searchValue;
-  const debouncedSearch = useDebounce(normalizeWalletSearchQuery(searchValue), 200);
-  const lastUrlSearchRef = useRef(initialSearch);
-  const syncingFromUrlRef = useRef<string | null>(null);
   // A search left in the URL cannot hide wallets on a page that shows no field to clear it.
   const normalizedSearch = searchable ? normalizeWalletSearchQuery(effectiveSearchValue) : "";
   const items = useMemo(
@@ -482,42 +480,6 @@ export function WalletsOverview({
     if (!storageKey || walletsError) return;
     syncWalletFavorites(storageKey, items.map(toFavorite));
   }, [items, storageKey, walletsError]);
-
-  useEffect(() => {
-    const urlSearch = normalizeWalletSearchQuery(searchParams.get(WALLET_SEARCH_QUERY_PARAM) ?? "");
-    if (urlSearch === lastUrlSearchRef.current) return;
-
-    lastUrlSearchRef.current = urlSearch;
-    syncingFromUrlRef.current = urlSearch;
-    setSearchValue(urlSearch);
-  }, [searchParams]);
-
-  useEffect(() => {
-    if (syncingFromUrlRef.current !== null) {
-      if (debouncedSearch === syncingFromUrlRef.current) {
-        syncingFromUrlRef.current = null;
-      }
-      return;
-    }
-    if (debouncedSearch === lastUrlSearchRef.current) return;
-
-    lastUrlSearchRef.current = debouncedSearch;
-    replaceSearchParams({
-      [WALLET_SEARCH_QUERY_PARAM]: debouncedSearch || null,
-    });
-  }, [debouncedSearch, replaceSearchParams]);
-
-  const updateSearchValue = (value: string) => {
-    syncingFromUrlRef.current = null;
-    setSearchValue(value);
-  };
-
-  const clearSearch = () => {
-    lastUrlSearchRef.current = "";
-    syncingFromUrlRef.current = null;
-    setSearchValue("");
-    replaceSearchParams({ [WALLET_SEARCH_QUERY_PARAM]: null });
-  };
 
   // No toolbar without wallets, but its row stays: the loading view held it.
   const toolbarRowHold = isOverviewTab ? <WalletsToolbarRowHold loading={false} /> : null;

@@ -252,7 +252,7 @@ jobs:
           }
           detect api '^(apps/sdp-api/|packages/|package\.json|\.npmrc|pnpm-lock\.yaml|pnpm-workspace\.yaml|patches/|turbo\.json|scripts/run-workspace-tests\.mjs|scripts/doppler/|\.github/workflows/ci\.yml)'
           detect rest '^(apps/|packages/|package\.json|\.npmrc|pnpm-lock\.yaml|pnpm-workspace\.yaml|patches/|turbo\.json|scripts/|\.github/workflows/(ci|deploy-safe-proxy-gcp-(dev|stage|beta|prod))\.yml)'
-          detect e2e '^(apps/sdp-api/|apps/sdp-web/|packages/|package\.json|\.npmrc|pnpm-lock\.yaml|pnpm-workspace\.yaml|patches/|turbo\.json|scripts/|\.github/workflows/ci\.yml)'
+          detect e2e '^(apps/sdp-api/|apps/sdp-safe-proxy/|apps/sdp-web/|packages/|package\.json|\.npmrc|pnpm-lock\.yaml|pnpm-workspace\.yaml|patches/|turbo\.json|scripts/|\.github/workflows/ci\.yml)'
           detect docker '^(apps/|packages/|package\.json|\.npmrc|tsconfig\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|patches/|\.dockerignore|\.github/workflows/ci\.yml)'
           detect embedded_yield_example '^(examples/embedded-yield-bank/|\.github/workflows/ci\.yml)'
 
@@ -965,13 +965,19 @@ jobs:
             exit 1
           fi
 
+      # The suites create Privy wallets, and the API reaches Privy only through Safe Proxy.
       - name: Live Kora integration tests
         if: matrix.provider == 'kora' && env.CI_HAS_DOPPLER_TOKEN == 'true'
         env:
           DOPPLER_CONFIG: dev_ci
+          DOPPLER_PRESERVE_ENV: GCP_SECRET_MANAGER_PROJECT_ID,GCP_SECRET_MANAGER_SECRET_PREFIX
+          GCP_SECRET_MANAGER_PROJECT_ID: sdp-local
+          GCP_SECRET_MANAGER_SECRET_PREFIX: sdp-provider-credentials
+          SDP_SAFE_PROXY_PORT: "8791"
+          SAFE_PROXY_PROVIDER_TIMEOUT_MS: "60000"
         run: |
           read -r -a test_files <<< "${INTEGRATION_TEST_FILES}"
-          pnpm test:integration -- "${test_files[@]}"
+          scripts/doppler/run-with-config.sh scripts/safe-proxy/run.sh -- pnpm test:integration -- "${test_files[@]}"
 
       - name: Skip secret-backed integration tests for fork
         if: matrix.provider == 'kora' && env.CI_IS_FORK_PULL_REQUEST == 'true' && env.CI_HAS_DOPPLER_TOKEN != 'true'
@@ -1158,16 +1164,22 @@ jobs:
           SOLANA_RPC_CI_PREFERRED_PROVIDER: quicknode
         run: scripts/doppler/run-with-config.sh node scripts/run-with-healthy-solana-rpc.mjs pnpm --filter sdp-web build
 
+      # The API and worker Playwright starts refuse to boot without Safe Proxy.
       - name: Run browser e2e suite
         if: env.E2E_AFFECTED == 'true' && env.CI_HAS_DOPPLER_TOKEN == 'true'
         env:
           DOPPLER_CONFIG: dev_ci
+          DOPPLER_PRESERVE_ENV: GCP_SECRET_MANAGER_PROJECT_ID,GCP_SECRET_MANAGER_SECRET_PREFIX
+          GCP_SECRET_MANAGER_PROJECT_ID: sdp-local
+          GCP_SECRET_MANAGER_SECRET_PREFIX: sdp-provider-credentials
           SOLANA_RPC_CI_PREFERRED_PROVIDER: quicknode
+          SDP_SAFE_PROXY_PORT: "8791"
+          SAFE_PROXY_PROVIDER_TIMEOUT_MS: "60000"
         run: |
           if [ "${{ matrix.issuance }}" = "true" ]; then
-            scripts/doppler/run-with-config.sh pnpm kora:surfpool:e2e:issuance
+            scripts/doppler/run-with-config.sh scripts/safe-proxy/run.sh -- pnpm kora:surfpool:e2e:issuance
           else
-            scripts/doppler/run-with-config.sh pnpm kora:surfpool:run -- pnpm --filter sdp-web run ${{ matrix.test_script }}
+            scripts/doppler/run-with-config.sh scripts/safe-proxy/run.sh -- pnpm kora:surfpool:run -- pnpm --filter sdp-web run ${{ matrix.test_script }}
           fi
 
       - name: Skip secret-backed browser e2e for fork

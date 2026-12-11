@@ -1,10 +1,18 @@
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { projectHref } from "@/lib/dashboard-project-path";
 import { test } from "@/playwright/support/test";
 import {
   bootstrapLocalWalletFixtures,
   provisionWithAdminSession,
 } from "../support/local-dashboard-bootstrap";
+
+/** Shows the one-time secret, checks its shape, and closes it with Done. */
+async function acknowledgeSecret(page: Page) {
+  await expect(page.getByText("API key generated")).toBeVisible({ timeout: 120_000 });
+  await expect(page.locator("#generated-key")).toHaveValue(/^sf_[0-9a-f]{16}_[0-9A-Za-z]{49}$/);
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(page.locator("#generated-key")).toHaveCount(0);
+}
 
 test.describe
   .serial("dashboard api keys e2e", () => {
@@ -21,17 +29,20 @@ test.describe
       projectId = fixtures.projectId;
     });
 
-    test("user can create a selected-wallet API key and the secret is only shown once", async ({
+    test("user can create, rotate and revoke a key, its secret shown once each time", async ({
       page,
     }) => {
-      const keyName = `Playwright Selected Wallet Key ${Date.now()}`;
+      const keyName = `Playwright Key ${Date.now()}`;
+      const listPath = projectHref(projectId, "/dashboard/api-keys");
+      const onKeyPage = (url: URL) =>
+        url.pathname.startsWith(`${listPath}/`) && !url.pathname.endsWith("/new");
+      const keyRow = page.getByRole("row", { name: new RegExp(keyName) });
 
-      await page.goto(projectHref(projectId, "/dashboard/api-keys"));
-      await page.getByRole("link", { name: /^(Create new API key|New API key)$/ }).click();
-
+      await page.goto(listPath);
+      await page.getByRole("link", { name: "Create key", exact: true }).click();
       await page.getByLabel("Name").fill(keyName);
       await page.getByRole("button", { name: "Continue" }).click();
-      // Grants are explicit (HOO-2099): nothing is granted until a verb is ticked.
+      // Grants are explicit: nothing is granted until a verb is ticked.
       await expect(page.getByRole("button", { name: "Continue" })).toBeDisabled();
       await page.getByRole("checkbox", { name: "Execute on Transfers" }).check();
       await page.getByRole("button", { name: "Continue" }).click();
@@ -41,102 +52,39 @@ test.describe
         .first()
         .check();
       await page.getByRole("button", { name: "Continue" }).click();
-
-      await expect(page.getByText("Key identity")).toBeVisible();
       await expect(page.getByText("Transfers: Read, Execute").first()).toBeVisible();
+      await page.getByRole("button", { name: "Create key", exact: true }).click();
 
-      await page.getByRole("button", { name: "Create key" }).click();
+      await acknowledgeSecret(page);
+      await expect(page).toHaveURL(onKeyPage);
+      const createdPath = new URL(page.url()).pathname;
 
-      await expect(page.getByText("API key generated")).toBeVisible({ timeout: 120_000 });
-      await expect(page.locator("#generated-key")).toHaveValue(/^sf_[0-9a-f]{16}_[0-9A-Za-z]{49}$/);
-
-      await page.getByRole("button", { name: "Dismiss", exact: true }).click();
-      await page.reload();
-
-      await expect(page.locator("#generated-key")).toHaveCount(0);
-      await expect(page.getByText("Your full key (shown once)")).toHaveCount(0);
-      const keyRow = page.getByRole("row", { name: new RegExp(keyName) });
-      await expect(keyRow).toBeVisible({ timeout: 120_000 });
-      await expect(keyRow).toContainText("Transfers: Read, Execute");
-      await expect(keyRow).toContainText("1 selected");
-
-      const tableBeforeMenu = await page.getByRole("table").boundingBox();
-      const bodyOverflowBeforeMenu = await page.evaluate(
-        () => window.getComputedStyle(document.body).overflow
-      );
-
-      await keyRow.getByRole("button", { name: "Actions" }).click();
-      await expect(page.getByRole("menuitem", { name: "Edit API key" })).toBeVisible();
-
-      const tableAfterMenu = await page.getByRole("table").boundingBox();
-      expect(tableBeforeMenu).not.toBeNull();
-      expect(tableAfterMenu).not.toBeNull();
-      expect(tableAfterMenu?.x).toBe(tableBeforeMenu?.x);
-      expect(tableAfterMenu?.width).toBe(tableBeforeMenu?.width);
-      expect(await page.evaluate(() => window.getComputedStyle(document.body).overflow)).toBe(
-        bodyOverflowBeforeMenu
-      );
-    });
-
-    test("user can limit a key to reading transfers, keep the grant through rotation, and widen it", async ({
-      page,
-    }) => {
-      const keyName = `Playwright Limited Key ${Date.now()}`;
-
-      await page.goto(projectHref(projectId, "/dashboard/api-keys"));
-      await page.getByRole("link", { name: /^(Create new API key|New API key)$/ }).click();
-      await page.getByLabel("Name").fill(keyName);
-      await page.getByRole("button", { name: "Continue" }).click();
-      await page.getByRole("checkbox", { name: "Read on Transfers" }).check();
-      await page.getByRole("button", { name: "Continue" }).click();
-      await page.getByRole("button", { name: "Continue" }).click();
-      await page.getByRole("button", { name: "Create key" }).click();
-
-      await expect(page.getByText("API key generated")).toBeVisible({ timeout: 120_000 });
-      await page.getByRole("button", { name: "Dismiss", exact: true }).click();
-
-      let keyRow = page.getByRole("row", { name: new RegExp(keyName) });
-      await expect(keyRow).toContainText("Transfers: Read", { timeout: 120_000 });
-
-      await keyRow.getByRole("button", { name: "Actions" }).click();
-      await page.getByRole("menuitem", { name: "Rotate key (24h grace)" }).click();
-      // Rotation asks first: the current secret stops working after the grace.
-      await page.getByRole("button", { name: "Rotate key", exact: true }).click();
-      await expect(page.getByText("API key generated")).toBeVisible({ timeout: 120_000 });
-      await page.getByRole("button", { name: "Dismiss", exact: true }).click();
-      const rotatedKeyRows = page.getByRole("row", { name: new RegExp(keyName) });
-      await expect(rotatedKeyRows).toHaveCount(2);
-      await expect(rotatedKeyRows.nth(0)).toContainText("Transfers: Read");
-      await expect(rotatedKeyRows.nth(1)).toContainText("Transfers: Read");
-      keyRow = rotatedKeyRows.first();
-
-      // Changing wallet access keeps the grants and needs no confirmation.
-      await keyRow.getByRole("button", { name: "Actions" }).click();
-      await page.getByRole("menuitem", { name: "Edit API key" }).click();
-      await page.getByRole("button", { name: "Continue" }).click();
-      await page.getByRole("button", { name: "Continue" }).click();
-      await page.getByRole("radio", { name: /^Selected wallets/ }).check();
-      await page
-        .getByRole("checkbox", { name: /^Select / })
-        .first()
-        .check();
-      await page.getByRole("button", { name: "Continue" }).click();
-      await page.getByRole("button", { name: "Save changes" }).click();
-
-      keyRow = page.getByRole("row", { name: new RegExp(keyName) }).first();
-      await expect(keyRow).toContainText("Transfers: Read", { timeout: 120_000 });
-      await expect(keyRow).toContainText("1 selected");
-
-      // Widening the grant applies to the same key.
-      await keyRow.getByRole("button", { name: "Actions" }).click();
-      await page.getByRole("menuitem", { name: "Edit API key" }).click();
-      await page.getByRole("button", { name: "Continue" }).click();
-      await page.getByRole("checkbox", { name: "Execute on Transfers" }).check();
-      await page.getByRole("button", { name: "Continue" }).click();
-      await page.getByRole("button", { name: "Continue" }).click();
-      await page.getByRole("button", { name: "Save changes" }).click();
-
-      keyRow = page.getByRole("row", { name: new RegExp(keyName) }).first();
+      // The list opens the key's page from its row.
+      await page.goto(listPath);
       await expect(keyRow).toContainText("Transfers: Read, Execute", { timeout: 120_000 });
+      await expect(keyRow).toContainText("1 wallet");
+      await keyRow.getByRole("link", { name: keyName }).click();
+      await expect(page).toHaveURL((url) => url.pathname === createdPath);
+
+      // Rotation opens the replacement, and the old key leaves the list at once.
+      await page.getByRole("button", { name: "Rotate key", exact: true }).click();
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: "Rotate key", exact: true })
+        .click();
+      await acknowledgeSecret(page);
+      await expect(page).toHaveURL((url) => onKeyPage(url) && url.pathname !== createdPath);
+      await page.goto(listPath);
+      await expect(keyRow).toHaveCount(1, { timeout: 120_000 });
+      await expect(keyRow).toContainText("Transfers: Read, Execute");
+
+      // Revoking the replacement, from its Configuration tab, returns to the list without the key.
+      await keyRow.getByRole("link", { name: keyName }).click();
+      await page.getByRole("tab", { name: "Configuration", exact: true }).click();
+      await page.getByRole("button", { name: "Revoke key…" }).click();
+      await page.getByLabel("Confirm key name").fill(keyName);
+      await page.getByRole("button", { name: "Revoke key", exact: true }).click();
+      await expect(page).toHaveURL((url) => url.pathname === listPath);
+      await expect(keyRow).toHaveCount(0, { timeout: 120_000 });
     });
   });

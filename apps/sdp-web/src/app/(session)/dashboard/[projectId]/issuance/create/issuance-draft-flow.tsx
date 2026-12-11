@@ -355,7 +355,7 @@ function useDraftSave({
     if (!storageKey) return;
     saveLocalDraft(storageKey, {
       id: localId,
-      savedAt: new Date().toISOString(),
+      savedAtMs: Date.now(),
       step,
       access,
       draft,

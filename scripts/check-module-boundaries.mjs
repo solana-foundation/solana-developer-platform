@@ -32,6 +32,7 @@ const MODULE_METADATA = [
       "@sdp/issuance",
       "@sdp/kamino",
       "@sdp/jupiter-lend",
+      "@sdp/metadata-server",
       "@sdp/ondo",
       "@sdp/payments",
       "@sdp/plume",

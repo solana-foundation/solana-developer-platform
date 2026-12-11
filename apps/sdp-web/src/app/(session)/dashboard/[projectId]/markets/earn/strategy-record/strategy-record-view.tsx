@@ -4,20 +4,18 @@ import type { EarnVaultPosition } from "@sdp/types/earn";
 import { isEarnVaultHoldingEmpty } from "@sdp/types/earn";
 import type { Operation } from "@sdp/types/operations";
 import { Button } from "@sdp/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-} from "@sdp/ui/dropdown-menu";
+import { cn } from "@sdp/ui/cn";
 import { InfoHint } from "@sdp/ui/info-hint";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { StatusText, type StatusTone } from "@sdp/ui/status-text";
-import { ArrowUpRightIcon, ChevronDownIcon } from "lucide-react";
+import { ArrowUpRightIcon } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
+import {
+  EarnActionSectionSkeleton,
+  EarnSectionReveal,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-action-section";
 import { isPositiveDecimal } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-decimal";
 import {
   type EarnProviderAccess,
@@ -28,30 +26,32 @@ import {
   EARN_DEPOSIT_AVAILABILITY_HINTS,
   earnDepositAvailabilityLabel,
   earnProviderLabel,
-  formatIntentAmount,
   formatProviderApy,
   formatShareAmount,
   formatTickerAmount,
   netReturnReading,
-  shortenMarketAddress,
   tokenSymbol,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import {
+  custodyWalletName,
   type EarnFundingWallet,
-  walletDisplayName,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets";
+import { useEarnOperationUpdates } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-holdings-dialog";
 import {
-  EarnHoldingsDialogs,
-  useEarnDialogUpdates,
-  useEarnHoldingsDialogState,
-  useEarnWithdrawalRecovery,
-} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-holdings-dialog";
-import { movementTokenAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
-import { useEarnNeedsYouItems } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-needs-you-block";
+  LazyEarnDepositSection,
+  LazyEarnWithdrawSection,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-lazy-sections";
+import { formatMovementTickerAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
+import { earnRouteChoicesByPosition } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-needs-you";
 import { BalanceRefreshing } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
+import { focusEarnSectionHeading } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-focus";
+import {
+  preloadEarnDepositSection,
+  preloadEarnSectionsWhenIdle,
+  preloadEarnWithdrawSection,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-preload";
 import { earnStrategyAsset } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import type { EarnVaultParRedemptionSource } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
-import { earnWithdrawalPositionIds } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdrawal-recovery";
 import { isOpenVaultPosition } from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/holdings-allocation";
 import {
   HOLDINGS_AVAILABILITY_LABELS,
@@ -75,16 +75,19 @@ import { useCanWrite, useDashboardWorkspace } from "@/contexts/dashboard-workspa
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
+import { replaceDashboardSearchParams, useDashboardSearchParam } from "@/lib/dashboard-url-state";
 import { formatDate, formatDateTime } from "@/lib/date-format";
 import { mergeOperations, useEarnOperations } from "@/lib/earn-operations";
-import { EARN_STRATEGY_PARAM, earnTabHref } from "@/lib/earn-routes";
+import { EARN_ACTION_PARAMS, EARN_STRATEGY_PARAM, earnTabHref } from "@/lib/earn-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
+import { useStepFade } from "@/lib/use-step-fade";
 import {
   findRecordStrategy,
   type RecordAmount,
   type RecordFigure,
   type StrategyRecordFacts,
   type StrategyRecordHoldings,
+  type StrategyRecordLookup,
   type StrategyRecordPosition,
   type StrategyRecordReads,
   type StrategyRecordRequest,
@@ -137,12 +140,14 @@ function StrategyRecordMissingTitle() {
 
 /**
  * One Earn strategy's record page: where it stands, what the project holds in it, its details
- * and the questions a depositor asks, with the deposit and withdrawal dialogs Strategies opens.
- * Every read is the one Strategies makes (`useHoldingsSummary`, the shelves and the operations
- * feed), so moving between the two reads nothing again.
+ * and the questions a depositor asks. Deposit and withdraw open in place, under the state band,
+ * never in a dialog. Every read is the one Strategies makes (`useHoldingsSummary`, the shelves
+ * and the operations feed), so moving between the two reads nothing again. Until the strategy,
+ * its holdings and the feed have all answered, the record shows one skeleton in one place, the
+ * route's own, and then the whole record at once; later reads refresh it in place.
  *
  * @param props.strategyId - The strategy the URL names.
- * @param props.canImportFireblocks - Whether the deposit dialog offers Import wallets from
+ * @param props.canImportFireblocks - Whether the deposit section offers Import wallets from
  *   Fireblocks, which shows only where that connection page opens.
  * @param props.providerAccess - Which providers this deployment can deposit into, or null when
  *   it could not be read.
@@ -158,21 +163,14 @@ export function EarnStrategyRecord({
 }) {
   const t = useTranslations();
   const { sdpEnvironment } = useDashboardWorkspace();
+  const [shown, setShown] = useState(false);
   const summary = useHoldingsSummary();
-  const { balances, refreshSettledHoldings, shelf } = summary;
+  const { refreshSettledHoldings, shelf } = summary;
   const shelves = useHoldingsCatalogueShelves(sdpEnvironment, shelf);
   const { ended, error: feedError, operations } = useEarnOperations();
-  const { dialog, closeDialog, openDeposit, openReview, openVaultExit, openWithdrawalRecovery } =
-    useEarnHoldingsDialogState();
-  const onDialogUpdated = useEarnDialogUpdates(refreshSettledHoldings);
-  const withdrawalRecovery = useEarnWithdrawalRecovery(balances.positions, openWithdrawalRecovery);
-  const lookup = findRecordStrategy(strategyId, {
-    strategies: shelves.lastReadStrategies,
-    loading: shelves.catalogueLoading,
-    failed: Boolean(
-      shelves.catalogueError || shelves.mainnetCatalogueError || shelves.devnetCatalogueError
-    ),
-  });
+  const feedPending = operations === undefined && feedError === undefined;
+  const onUpdated = useEarnOperationUpdates(refreshSettledHoldings);
+  const lookup = useRecordLookup(strategyId, shelves);
   const retry = async () => {
     await Promise.allSettled([
       shelf.refresh(),
@@ -180,10 +178,11 @@ export function EarnStrategyRecord({
     ]);
   };
 
-  let body: ReactNode;
+  let body: ReactNode = null;
+  let answered = true;
   switch (lookup.kind) {
     case "loading":
-      body = <StrategyRecordSkeletonContent />;
+      answered = false;
       break;
     case "failed":
       body = (
@@ -200,47 +199,73 @@ export function EarnStrategyRecord({
     case "not_found":
       body = <StrategyRecordNotFound />;
       break;
-    case "found":
+    case "found": {
+      const holdings = strategyRecordHoldings(
+        lookup.strategy,
+        strategyRecordReads(summary, operations, feedPending)
+      );
+      answered = holdings.kind !== "loading" && !feedPending;
       body = (
         <StrategyRecordBody
+          canImportFireblocks={canImportFireblocks}
           ended={ended}
-          feedPending={operations === undefined && feedError === undefined}
-          onDeposit={openDeposit}
-          onRecover={openWithdrawalRecovery}
-          onReview={openReview}
-          onWithdraw={openVaultExit}
+          feedPending={feedPending}
+          holdings={holdings}
+          onUpdated={onUpdated}
           operations={operations}
           providerAccess={providerAccess}
+          ready={shown || answered}
           strategy={lookup.strategy}
           summary={summary}
         />
       );
       break;
+    }
     default: {
       const exhaustive: never = lookup;
       throw new Error(`Unhandled strategy lookup: ${JSON.stringify(exhaustive)}`);
     }
   }
 
+  // Once shown, the record stays: a later read that waits again refreshes the block it feeds.
+  if (answered && !shown) setShown(true);
+  const ready = answered || (shown && lookup.kind !== "loading");
+
   return (
     <DashboardWorkspaceOverviewPanel
-      aria-busy={lookup.kind === "loading" ? "true" : undefined}
+      aria-busy={ready ? undefined : "true"}
       data-strategy-record={lookup.kind}
     >
       {body}
-      <EarnHoldingsDialogs
-        canImportFireblocks={canImportFireblocks}
-        dialog={dialog}
-        onClose={closeDialog}
-        onRecover={openWithdrawalRecovery}
-        onUpdated={onDialogUpdated}
-        operations={operations}
-        positions={balances.positions}
-        strategies={shelves.lastReadStrategies}
-        withdrawalRecovery={withdrawalRecovery}
-      />
+      {/* The second child in every case, so the route's skeleton holds one place until ready. */}
+      {ready ? null : <StrategyRecordSkeletonContent />}
     </DashboardWorkspaceOverviewPanel>
   );
+}
+
+type CatalogueShelves = ReturnType<typeof useHoldingsCatalogueShelves>;
+
+/**
+ * The strategy the record shows, kept through a re-read. A shelf read again after it failed has
+ * nothing to show while it reads, so the record keeps its last answer, failed or not found, with
+ * Try again spinning, rather than going blank.
+ *
+ * @param strategyId - The strategy the URL names.
+ * @param shelves - The shelves the project reads (`useHoldingsCatalogueShelves`).
+ * @returns The lookup to show.
+ */
+function useRecordLookup(strategyId: string, shelves: CatalogueShelves): StrategyRecordLookup {
+  const lookup = findRecordStrategy(strategyId, {
+    strategies: shelves.lastReadStrategies,
+    loading: shelves.catalogueLoading,
+    failed: Boolean(
+      shelves.catalogueError || shelves.mainnetCatalogueError || shelves.devnetCatalogueError
+    ),
+  });
+  const [lastMissing, setLastMissing] = useState<"failed" | "not_found">();
+  const missing = lookup.kind === "failed" || lookup.kind === "not_found" ? lookup.kind : undefined;
+  if (lookup.kind !== "loading" && missing !== lastMissing) setLastMissing(missing);
+  return lookup.kind === "loading" && lastMissing !== undefined ? { kind: lastMissing } : lookup;
 }
 
 /** Try again: re-reads what failed, spinning in place while it reads. */
@@ -324,10 +349,7 @@ function recordWalletName(
   walletById: ReadonlyMap<string, EarnFundingWallet>,
   t: Translate
 ): string {
-  const wallet = walletById.get(walletId);
-  return wallet === undefined
-    ? t("DashboardMarkets.treasury.unnamedWallet")
-    : walletDisplayName(wallet, shortenMarketAddress(wallet.publicKey));
+  return custodyWalletName(walletId, walletById, t("DashboardMarkets.treasury.unnamedWallet"));
 }
 
 /** The deposit verdict: Strategies' rule, with a Sandbox project's Mainnet preview view-only. */
@@ -345,11 +367,11 @@ function recordDepositAvailability(
 type EarnOperationsFeed = ReturnType<typeof useEarnOperations>;
 
 /**
- * What a request's Get shares back does: opens the dialog that answers it, or holds the
+ * What a request's Get shares back does: opens the section that answers it, or holds the
  * button's place while the positions read names the position it returns shares to.
  */
 type SharesBack =
-  | { readonly kind: "offered"; readonly onPress: () => void }
+  | { readonly kind: "offered"; readonly positionId: string; readonly onPress: () => void }
   | { readonly kind: "pending" };
 
 const SHARES_BACK_PENDING = { kind: "pending" } as const satisfies SharesBack;
@@ -396,28 +418,233 @@ function recordFundedFrom(
   return { wallet: recordWalletName(only.walletId, walletById, t), since: only.since };
 }
 
+/** The inline action the record has open: a deposit, an exit, or Get shares back. */
+type RecordSection =
+  | { readonly kind: "deposit" }
+  | {
+      readonly kind: "withdraw";
+      readonly source: EarnVaultParRedemptionSource;
+      /** The position it opens on; its From offers every wallet holding the same exit. */
+      readonly position: EarnVaultPosition;
+    }
+  | {
+      readonly kind: "recover";
+      readonly position: EarnVaultPosition;
+      /** The route choice already waiting on the position (one Needs action names). */
+      readonly adopt: Operation | undefined;
+    };
+
+/** A header verb: it opens its own section, and closes it pressed again. */
+type RecordToggle = "deposit" | "withdraw" | "redeem";
+
+/** The exit each header verb opens. */
+const TOGGLE_SOURCES = {
+  withdraw: "shares",
+  redeem: "intermediate",
+} as const satisfies Record<Exclude<RecordToggle, "deposit">, EarnVaultParRedemptionSource>;
+
+/** The header verb a section answers to; Get shares back has none, since a request opens it. */
+function sectionToggle(section: RecordSection | null): RecordToggle | undefined {
+  switch (section?.kind) {
+    case undefined:
+    case "recover":
+      return undefined;
+    case "deposit":
+      return "deposit";
+    case "withdraw":
+      return section.source === "intermediate" ? "redeem" : "withdraw";
+    default: {
+      const exhaustive: never = section;
+      throw new Error(`Unhandled record section: ${JSON.stringify(exhaustive)}`);
+    }
+  }
+}
+
+/** What keys a section, so another verb, position or route choice opens it fresh. */
+function sectionKey(section: RecordSection): string {
+  switch (section.kind) {
+    case "deposit":
+      return "deposit";
+    case "withdraw":
+      return `withdraw:${section.source}:${section.position.id}`;
+    case "recover":
+      return `recover:${section.position.id}:${section.adopt?.id ?? ""}`;
+    default: {
+      const exhaustive: never = section;
+      throw new Error(`Unhandled record section: ${JSON.stringify(exhaustive)}`);
+    }
+  }
+}
+
+/** The control that opened a section, which takes focus back when it closes. */
+function sectionOpener(section: RecordSection): HTMLElement | undefined {
+  const [attribute, value] =
+    section.kind === "recover"
+      ? ["data-earn-shares-back", section.position.id]
+      : ["data-earn-action-toggle", sectionToggle(section)];
+  return Array.from(document.querySelectorAll<HTMLElement>(`[${attribute}]`)).find(
+    (element) => element.getAttribute(attribute) === value
+  );
+}
+
+/**
+ * The record's one open section, and what opens and closes it: a header verb toggles its own, and
+ * closing a section hands focus back to the control that opened it.
+ *
+ * @param exits - The project's ways out of the strategy, for a verb to open on.
+ * @returns The open section, and what opens, toggles and closes one.
+ */
+function useRecordSection(exits: readonly StrategyRecordExit[]) {
+  const [section, setSection] = useState<RecordSection | null>(null);
+  const close = useCallback(() => {
+    if (section !== null) sectionOpener(section)?.focus();
+    setSection(null);
+  }, [section]);
+  const toggle = useCallback(
+    (verb: RecordToggle) => {
+      if (sectionToggle(section) === verb) {
+        setSection(null);
+        return;
+      }
+      if (verb === "deposit") {
+        setSection({ kind: "deposit" });
+        return;
+      }
+      // A verb opens on the first wallet that holds its exit; the section's From changes it.
+      const exit = exits.find(({ parSource }) => parSource === TOGGLE_SOURCES[verb]);
+      if (exit !== undefined) {
+        setSection({ kind: "withdraw", source: exit.parSource, position: exit.position });
+      }
+    },
+    [exits, section]
+  );
+  return { section, open: setSection, close, toggle };
+}
+
+/**
+ * Opens the section a link names, as Strategies links here: `?withdraw=` or `?redeem=` with a
+ * position id, or `?deposit=1`. A position's link waits for the positions read; one this member
+ * cannot act on (a viewer, a strategy closed to deposits, a position without that exit) opens
+ * nothing. Either way the parameter leaves the URL, so a reload or Back opens nothing again.
+ *
+ * @returns Whether a link waits on its section, whose place the record holds meanwhile.
+ */
+function useRecordActionLink({
+  canDeposit,
+  canWrite,
+  exits,
+  open,
+  positionsRead,
+}: {
+  canDeposit: boolean;
+  canWrite: boolean;
+  exits: readonly StrategyRecordExit[];
+  open: (section: RecordSection) => void;
+  /** Whether the positions read has answered, with positions or an error. */
+  positionsRead: boolean;
+}): boolean {
+  const withdraw = useDashboardSearchParam(EARN_ACTION_PARAMS.withdraw);
+  const redeem = useDashboardSearchParam(EARN_ACTION_PARAMS.redeem);
+  const deposit = useDashboardSearchParam(EARN_ACTION_PARAMS.deposit);
+  const positionId = withdraw ?? redeem;
+  const linked = positionId !== null || deposit !== null;
+  const ready = !canWrite || positionId === null || positionsRead;
+  const resolve = useEffectEvent(() => {
+    replaceDashboardSearchParams({
+      [EARN_ACTION_PARAMS.withdraw]: null,
+      [EARN_ACTION_PARAMS.redeem]: null,
+      [EARN_ACTION_PARAMS.deposit]: null,
+    });
+    if (!canWrite) return;
+    if (positionId === null) {
+      if (canDeposit) open({ kind: "deposit" });
+      return;
+    }
+    const source = withdraw === null ? "intermediate" : "shares";
+    const exit = exits.find(
+      (candidate) => candidate.position.id === positionId && candidate.parSource === source
+    );
+    if (exit !== undefined) open({ kind: "withdraw", source, position: exit.position });
+  });
+  useEffect(() => {
+    // `open` sets the section state of the record calling this hook, which a link opens once the
+    // positions read answers, then leaves the URL: no child state moves to a parent.
+    // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent
+    if (linked && ready) resolve();
+  }, [linked, ready]);
+  return canWrite && linked;
+}
+
+/**
+ * What each request's Get shares back does: it answers the route choice already waiting on the
+ * position (`earnRouteChoicesByPosition`), else prepares the recovery's withdrawal, whose answer
+ * offers the recovery route; either opens in place. A member who cannot write gets neither.
+ */
+function useSharesBack({
+  canWrite,
+  open,
+  operations,
+  positionsRead,
+  strategyPositions,
+}: {
+  canWrite: boolean;
+  open: (section: RecordSection) => void;
+  operations: EarnOperationsFeed["operations"];
+  positionsRead: boolean;
+  strategyPositions: readonly EarnVaultPosition[];
+}) {
+  const routeChoices = useMemo(() => earnRouteChoicesByPosition(operations ?? []), [operations]);
+  return (request: StrategyRecordRequest): SharesBack | undefined => {
+    if (!canWrite || request.state !== "ready") return undefined;
+    // The feed can answer before positions do; the button's place is held meanwhile, so the
+    // row keeps its height when it lands.
+    if (!positionsRead) return SHARES_BACK_PENDING;
+    const position = strategyPositions.find(({ id }) => id === request.positionId);
+    if (position === undefined) return undefined;
+    const adopt = routeChoices.get(position.id);
+    return {
+      kind: "offered",
+      positionId: position.id,
+      onPress: () => open({ kind: "recover", position, adopt }),
+    };
+  };
+}
+
+/** Why the strategy takes no deposit: the band's word, and its sentence behind the (i). */
+function recordClosedReason(
+  availability: EarnVaultDepositAvailability,
+  strategy: HoldingsStrategy,
+  t: Translate
+): { label: string; hint: string } {
+  return {
+    label: earnDepositAvailabilityLabel(availability, HOLDINGS_AVAILABILITY_LABELS, strategy, t),
+    hint: earnDepositAvailabilityLabel(availability, EARN_DEPOSIT_AVAILABILITY_HINTS, strategy, t),
+  };
+}
+
 function StrategyRecordBody({
+  canImportFireblocks,
   ended,
   feedPending,
-  onDeposit,
-  onRecover,
-  onReview,
-  onWithdraw,
+  holdings,
+  onUpdated,
   operations,
   providerAccess,
+  ready,
   strategy,
   summary,
 }: {
+  canImportFireblocks: boolean;
   ended: EarnOperationsFeed["ended"];
   /** Whether the shared feed has yet to answer: no read and no error. */
   feedPending: boolean;
-  onDeposit: (strategy: HoldingsStrategy) => void;
-  /** Opens the withdrawal that returns a position's set-aside shares (`openWithdrawalRecovery`). */
-  onRecover: (position: EarnVaultPosition) => void;
-  onReview: (operation: Operation) => void;
-  onWithdraw: (position: EarnVaultPosition, parSource?: EarnVaultParRedemptionSource) => void;
+  /** What the project holds in the strategy (`strategyRecordHoldings`). */
+  holdings: StrategyRecordHoldings;
+  onUpdated: (operation: Operation) => void;
   operations: EarnOperationsFeed["operations"];
   providerAccess: EarnProviderAccess | null;
+  /** Whether the record shows: until then it sets only its title, beside the route's skeleton. */
+  ready: boolean;
   strategy: HoldingsStrategy;
   summary: HoldingsSummary;
 }) {
@@ -427,10 +654,6 @@ function StrategyRecordBody({
   const { sdpEnvironment } = useDashboardWorkspace();
   const { balances, shelf } = summary;
   const { positions, positionsError, wallets } = balances;
-  const holdings = strategyRecordHoldings(
-    strategy,
-    strategyRecordReads(summary, operations, feedPending)
-  );
   const strategyPositions = useMemo(
     () => strategyRecordPositions(strategy, positions),
     [positions, strategy]
@@ -448,32 +671,20 @@ function StrategyRecordBody({
     () => strategyRecordRequests(knownOperations, strategy, strategyPositions),
     [knownOperations, strategy, strategyPositions]
   );
-  // Get shares back answers a route choice already waiting on the position (one Needs action
-  // names), else opens the recovery's withdrawal, whose preparation offers the recovery route.
-  // A member who cannot write gets neither.
-  const needsYou = useEarnNeedsYouItems(operations);
-  const routeChoices = useMemo(() => {
-    const byPosition = new Map<string, Operation>();
-    for (const { operation, reason } of needsYou) {
-      if (reason !== "choose_route") continue;
-      for (const id of earnWithdrawalPositionIds(operation)) byPosition.set(id, operation);
-    }
-    return byPosition;
-  }, [needsYou]);
-  const sharesBack = (request: StrategyRecordRequest): SharesBack | undefined => {
-    if (!canWrite || request.state !== "ready") return undefined;
-    // The feed can answer before positions do; the button's place is held meanwhile, so the
-    // row keeps its height when it lands.
-    if (positions === undefined && !positionsError) return SHARES_BACK_PENDING;
-    if (request.positionId === undefined) return undefined;
-    const choice = routeChoices.get(request.positionId);
-    if (choice !== undefined) return { kind: "offered", onPress: () => onReview(choice) };
-    const position = strategyPositions.find(({ id }) => id === request.positionId);
-    return position === undefined
-      ? undefined
-      : { kind: "offered", onPress: () => onRecover(position) };
-  };
   const availability = recordDepositAvailability(strategy, sdpEnvironment, providerAccess);
+  const canDeposit = availability === "available";
+  const positionsRead = positions !== undefined || Boolean(positionsError);
+  const { section, open, close, toggle } = useRecordSection(exits);
+  // While the open section has a request in flight, nothing opens another or closes it.
+  const [sectionPending, setSectionPending] = useState(false);
+  const linkPending = useRecordActionLink({ canDeposit, canWrite, exits, open, positionsRead });
+  const sharesBack = useSharesBack({
+    canWrite,
+    open,
+    operations,
+    positionsRead,
+    strategyPositions,
+  });
   const state = strategyRecordState(availability, holdings, withdrawals);
   const incoming = strategyRecordIncoming(operations, strategy);
   const lastTransaction = strategyRecordLastTransaction(knownOperations, strategy, positionIds);
@@ -482,6 +693,10 @@ function StrategyRecordBody({
   const walletById = useMemo(
     () => new Map((wallets ?? []).map((wallet) => [wallet.id, wallet] as const)),
     [wallets]
+  );
+  const walletName = useCallback(
+    (walletId: string) => recordWalletName(walletId, walletById, t),
+    [t, walletById]
   );
   const withdrawing = state.kind === "withdrawing";
   // On the project's own shelf, Embed can offer it to customers; a preview row cannot.
@@ -492,63 +707,72 @@ function StrategyRecordBody({
     [asset?.mint, asset?.symbol]
   );
   const holdingsLoading = holdings.kind === "loading";
+  const openVerb = sectionToggle(section);
+  const sectionOpen = section !== null;
   const actions = useMemo(() => {
     if (!canWrite) return undefined;
-    // Closed to deposits, the actions wait on the holdings for a way out; a phone gives them a
-    // row of their own, so a block holds it meanwhile.
-    if (availability !== "available" && holdingsLoading) return <HeaderActionSkeleton />;
+    // The actions show with the record, and closed to deposits they wait on the holdings for a
+    // way out; a phone gives them a row of their own, so the route's block holds it meanwhile.
+    if (!ready || (!canDeposit && holdingsLoading)) return <HeaderActionSkeleton />;
     return (
       <StrategyRecordActions
-        canDeposit={availability === "available"}
-        closedReason={
-          availability === "available"
-            ? undefined
-            : {
-                label: earnDepositAvailabilityLabel(
-                  availability,
-                  HOLDINGS_AVAILABILITY_LABELS,
-                  strategy,
-                  t
-                ),
-                hint: earnDepositAvailabilityLabel(
-                  availability,
-                  EARN_DEPOSIT_AVAILABILITY_HINTS,
-                  strategy,
-                  t
-                ),
-              }
-        }
+        canDeposit={canDeposit}
+        closedReason={canDeposit ? undefined : recordClosedReason(availability, strategy, t)}
         exits={exits}
-        onDeposit={() => onDeposit(strategy)}
-        onWithdraw={onWithdraw}
-        walletName={(walletId) => recordWalletName(walletId, walletById, t)}
+        onToggle={toggle}
+        open={openVerb}
+        pending={sectionPending}
+        sectionOpen={sectionOpen}
         withdrawing={withdrawing}
       />
     );
   }, [
     availability,
+    canDeposit,
     canWrite,
     exits,
     holdingsLoading,
-    onDeposit,
-    onWithdraw,
+    openVerb,
+    ready,
+    sectionOpen,
+    sectionPending,
     strategy,
     t,
-    walletById,
+    toggle,
     withdrawing,
   ]);
+  usePreloadSections(canWrite && ready);
 
+  const title = <DashboardPageTitle actions={actions} mark={mark} title={strategy.name} />;
+  if (!ready) return title;
   return (
     <>
-      <DashboardPageTitle actions={actions} mark={mark} title={strategy.name} />
+      {title}
       <div className="-mt-1" data-strategy-record-body>
         <RecordStack>
-          <StrategyRecordBand
-            feedPending={feedPending}
-            holdings={holdings}
-            state={state}
-            strategy={strategy}
-          />
+          {/* The band and the section it opens over are one block, so the space between them
+              opens and closes with the section. */}
+          <div className="flex min-w-0 flex-col">
+            <StrategyRecordBand
+              feedPending={feedPending}
+              holdings={holdings}
+              state={state}
+              strategy={strategy}
+            />
+            <EarnSectionReveal open={section !== null || linkPending}>
+              <RecordSectionSlot
+                canImportFireblocks={canImportFireblocks}
+                exits={exits}
+                onClose={close}
+                onPendingChange={setSectionPending}
+                onUpdated={onUpdated}
+                operations={operations}
+                section={section}
+                strategy={strategy}
+                walletName={walletName}
+              />
+            </EarnSectionReveal>
+          </div>
           <StrategyRecordHoldingsBlock
             apy={facts.apy}
             holdings={holdings}
@@ -557,17 +781,15 @@ function StrategyRecordBody({
           />
           {requests.length > 0 ? (
             <StrategyRecordRequests
+              pending={sectionPending}
               requests={requests}
               sharesBack={sharesBack}
               strategy={strategy}
-              walletName={(walletId) => recordWalletName(walletId, walletById, t)}
+              walletName={walletName}
             />
           ) : null}
           {holdings.kind === "held" && holdings.position.wallets.length > 1 ? (
-            <StrategyRecordWallets
-              position={holdings.position}
-              walletName={(walletId) => recordWalletName(walletId, walletById, t)}
-            />
+            <StrategyRecordWallets position={holdings.position} walletName={walletName} />
           ) : null}
           <StrategyRecordDetails
             facts={facts}
@@ -595,55 +817,163 @@ function StrategyRecordBody({
 }
 
 /**
+ * Loads the sections' code once the record shows for a member who can act, so the first press
+ * opens one at once.
+ */
+function usePreloadSections(enabled: boolean) {
+  useEffect(() => (enabled ? preloadEarnSectionsWhenIdle() : undefined), [enabled]);
+}
+
+/**
+ * The section's place under the band: the open section, or its footprint while a link that opens
+ * one waits on the positions. Another section taking its place fades in, as a flow's next step
+ * does, while the frame around it eases to its height.
+ */
+function RecordSectionSlot({
+  section,
+  ...props
+}: Omit<Parameters<typeof RecordActionSection>[0], "section"> & {
+  section: RecordSection | null;
+}) {
+  const key = section === null ? "pending" : sectionKey(section);
+  const fadeRef = useStepFade<HTMLDivElement>(key);
+  return (
+    <div className="pt-8 md:pt-16" ref={fadeRef}>
+      {section === null ? (
+        <EarnActionSectionSkeleton />
+      ) : (
+        <RecordActionSection {...props} key={key} section={section} />
+      )}
+    </div>
+  );
+}
+
+/**
+ * The open section, under the band: the deposit, the withdrawal from the position it opened on
+ * (any wallet holding the same exit can be picked under From), or Get shares back. Its heading
+ * takes focus as it opens.
+ */
+function RecordActionSection({
+  canImportFireblocks,
+  exits,
+  onClose,
+  onPendingChange,
+  onUpdated,
+  operations,
+  section,
+  strategy,
+  walletName,
+}: {
+  canImportFireblocks: boolean;
+  exits: readonly StrategyRecordExit[];
+  onClose: () => void;
+  /** Told while the section has a request in flight. */
+  onPendingChange: (pending: boolean) => void;
+  onUpdated: (operation: Operation) => void;
+  operations: EarnOperationsFeed["operations"];
+  section: RecordSection;
+  strategy: HoldingsStrategy;
+  walletName: (walletId: string) => string;
+}) {
+  if (section.kind === "deposit") {
+    return (
+      <LazyEarnDepositSection
+        canImportFireblocks={canImportFireblocks}
+        headingRef={focusEarnSectionHeading}
+        onClose={onClose}
+        onPendingChange={onPendingChange}
+        onUpdated={onUpdated}
+        strategy={strategy}
+      />
+    );
+  }
+  const shared = {
+    headingRef: focusEarnSectionHeading,
+    onClose,
+    onPendingChange,
+    onUpdated,
+    operations,
+    strategy: { name: strategy.name, provider: strategy.provider, shareMint: strategy.shareMint },
+    walletName,
+  };
+  if (section.kind === "recover") {
+    return (
+      <LazyEarnWithdrawSection
+        {...shared}
+        initialPosition={section.position}
+        positions={[section.position]}
+        recover={{ adopt: section.adopt }}
+        source="shares"
+      />
+    );
+  }
+  return (
+    <LazyEarnWithdrawSection
+      {...shared}
+      initialPosition={section.position}
+      positions={exits
+        .filter(({ parSource }) => parSource === section.source)
+        .map(({ position }) => position)}
+      source={section.source}
+    />
+  );
+}
+
+/**
  * The record's header actions: Withdraw (Withdraw more while a withdrawal is under way) where
  * the project holds the strategy, Redeem where it holds a par intermediate, and Deposit while the
- * strategy takes deposits, else why it takes none. A verb with several wallets behind it asks
- * which one.
+ * strategy takes deposits, else why it takes none. Each opens its section under the band and
+ * closes it pressed again; Deposit steps back to an outline while any section is open. All wait
+ * while the open section has a request in flight.
  */
 function StrategyRecordActions({
   canDeposit,
   closedReason,
   exits,
-  onDeposit,
-  onWithdraw,
-  walletName,
+  onToggle,
+  open,
+  pending,
+  sectionOpen,
   withdrawing,
 }: {
   canDeposit: boolean;
   /** Why the strategy takes no deposit: the band's word, and its sentence behind the (i). */
   closedReason: { label: string; hint: string } | undefined;
   exits: readonly StrategyRecordExit[];
-  onDeposit: () => void;
-  onWithdraw: (position: EarnVaultPosition, parSource?: EarnVaultParRedemptionSource) => void;
-  walletName: (walletId: string) => string;
+  onToggle: (verb: RecordToggle) => void;
+  /** The verb whose section is open. */
+  open: RecordToggle | undefined;
+  /** The open section has a request in flight. */
+  pending: boolean;
+  /** Whether any section is open, Get shares back included. */
+  sectionOpen: boolean;
   withdrawing: boolean;
 }) {
   const t = useTranslations();
-  const redeem = exits.filter(({ parSource }) => parSource === "intermediate");
-  const withdraw = exits.filter(({ parSource }) => parSource === "shares");
+  const redeems = exits.some(({ parSource }) => parSource === "intermediate");
+  const withdraws = exits.some(({ parSource }) => parSource === "shares");
+  const toggle = { onToggle, open, pending };
   // The header sets its action slot with no gap of its own.
   return (
     <div className="flex items-center gap-2">
-      <StrategyRecordExitButton
-        exits={redeem}
-        label={t("DashboardMarkets.treasury.redeemIntermediate")}
-        onWithdraw={onWithdraw}
-        walletName={walletName}
-      />
-      <StrategyRecordExitButton
-        exits={withdraw}
-        label={t(
-          withdrawing
-            ? "DashboardMarkets.treasury.withdrawMore"
-            : "DashboardMarkets.treasury.withdraw"
-        )}
-        onWithdraw={onWithdraw}
-        walletName={walletName}
-      />
+      {redeems ? (
+        <RecordToggleButton {...toggle} verb="redeem">
+          {t("DashboardMarkets.treasury.redeemIntermediate")}
+        </RecordToggleButton>
+      ) : null}
+      {withdraws ? (
+        <RecordToggleButton {...toggle} verb="withdraw">
+          {t(
+            withdrawing
+              ? "DashboardMarkets.treasury.withdrawMore"
+              : "DashboardMarkets.treasury.withdraw"
+          )}
+        </RecordToggleButton>
+      ) : null}
       {canDeposit ? (
-        <Button className={HEADER_ACTION_SIZE_CLASS} onClick={onDeposit} size="sm" type="button">
+        <RecordToggleButton {...toggle} primary={!sectionOpen} verb="deposit">
           {t("DashboardMarkets.treasury.deposit")}
-        </Button>
+        </RecordToggleButton>
       ) : closedReason ? (
         // A header action's height, so the slot the route held keeps its size on a phone.
         <span
@@ -658,61 +988,41 @@ function StrategyRecordActions({
   );
 }
 
-/** One exit verb: a button for one wallet, a menu of wallets for several, nothing for none. */
-function StrategyRecordExitButton({
-  exits,
-  label,
-  onWithdraw,
-  walletName,
+/** One header verb, pressed while its section is open. */
+function RecordToggleButton({
+  children,
+  onToggle,
+  open,
+  pending,
+  primary = false,
+  verb,
 }: {
-  exits: readonly StrategyRecordExit[];
-  label: string;
-  onWithdraw: (position: EarnVaultPosition, parSource?: EarnVaultParRedemptionSource) => void;
-  walletName: (walletId: string) => string;
+  children: ReactNode;
+  onToggle: (verb: RecordToggle) => void;
+  open: RecordToggle | undefined;
+  /** The open section has a request in flight. */
+  pending: boolean;
+  /** The page's one filled action, while no section is open. */
+  primary?: boolean;
+  verb: RecordToggle;
 }) {
-  const t = useTranslations();
-  const [only] = exits;
-  if (only === undefined) return null;
-  if (exits.length === 1) {
-    return (
-      <Button
-        className={HEADER_ACTION_SIZE_CLASS}
-        onClick={() => onWithdraw(only.position, only.parSource)}
-        size="sm"
-        type="button"
-        variant="outline"
-      >
-        {label}
-      </Button>
-    );
-  }
+  // Pointing at a verb loads its section's code, ahead of the press that opens it.
+  const preload = verb === "deposit" ? preloadEarnDepositSection : preloadEarnWithdrawSection;
   return (
-    <DropdownMenu modal={false}>
-      <DropdownMenuTrigger asChild>
-        <Button
-          className={HEADER_ACTION_SIZE_CLASS}
-          iconRight={<ChevronDownIcon aria-hidden="true" className="size-4" />}
-          size="sm"
-          type="button"
-          variant="outline"
-        >
-          {label}
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuLabel>{t("DashboardMarkets.strategyRecord.chooseWallet")}</DropdownMenuLabel>
-        {exits.map((exit) => (
-          <DropdownMenuItem
-            key={exit.key}
-            onSelect={() => onWithdraw(exit.position, exit.parSource)}
-          >
-            {t("DashboardMarkets.strategyRecord.withdrawFrom", {
-              wallet: walletName(exit.position.custodyWalletId),
-            })}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <Button
+      aria-pressed={open === verb}
+      className={cn(HEADER_ACTION_SIZE_CLASS, "aria-pressed:bg-fill-subtle")}
+      data-earn-action-toggle={verb}
+      disabled={pending}
+      onClick={() => onToggle(verb)}
+      onFocus={preload}
+      onPointerEnter={preload}
+      size="sm"
+      type="button"
+      variant={primary ? "default" : "outline"}
+    >
+      {children}
+    </Button>
   );
 }
 
@@ -1195,14 +1505,6 @@ function StrategyRecordWallets({
   );
 }
 
-/** A request's amount: the token amount asked, with its ticker, else shares or everything. */
-function requestAmount(operation: Operation, locale: string, t: Translate): string {
-  const token = movementTokenAmount(operation);
-  return token
-    ? formatTickerAmount(token.value, token.mint, locale)
-    : formatIntentAmount(operation.intent, locale, t);
-}
-
 const REQUEST_STATE_TONES = {
   ready: "attention",
   waiting: "progress",
@@ -1266,11 +1568,14 @@ function requestLine(
  * where its shares went. A row opens nothing: Activity lists the same movements.
  */
 function StrategyRecordRequests({
+  pending,
   requests,
   sharesBack,
   strategy,
   walletName,
 }: {
+  /** The open section has a request in flight, so Get shares back waits. */
+  pending: boolean;
   requests: readonly StrategyRecordRequest[];
   /** What Get shares back does for a request, undefined where it offers none. */
   sharesBack: (request: StrategyRecordRequest) => SharesBack | undefined;
@@ -1299,7 +1604,7 @@ function StrategyRecordRequests({
               key={operation.id}
             >
               <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-body text-primary tabular-nums @2xl:col-start-1">
-                {requestAmount(operation, locale, t)}
+                {formatMovementTickerAmount(operation, locale, t)}
                 <StatusText className="text-meta" tone={REQUEST_STATE_TONES[state]}>
                   {t(REQUEST_STATE_WORDS[state])}
                 </StatusText>
@@ -1310,7 +1615,14 @@ function StrategyRecordRequests({
               {getBack ? (
                 <span className="mt-2 justify-self-start @2xl:col-start-2 @2xl:row-span-2 @2xl:row-start-1 @2xl:mt-0 @2xl:self-center @2xl:justify-self-end">
                   {getBack.kind === "offered" ? (
-                    <Button onClick={getBack.onPress} size="sm" type="button" variant="outline">
+                    <Button
+                      data-earn-shares-back={getBack.positionId}
+                      disabled={pending}
+                      onClick={getBack.onPress}
+                      size="sm"
+                      type="button"
+                      variant="outline"
+                    >
                       {t("DashboardMarkets.strategyRecord.getSharesBack")}
                     </Button>
                   ) : (

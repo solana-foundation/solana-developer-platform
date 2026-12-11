@@ -3,7 +3,11 @@
  * across instances, beside the mainnet cluster's health from status.solana.com. The whole path,
  * from the dashboard hook to the upstream reads: docs/architecture/network-figures.md.
  */
-import type { NetworkHealthReading, NetworkSnapshot } from "@sdp/types/network-metrics";
+import {
+  type NetworkHealthReading,
+  type NetworkSnapshot,
+  networkSnapshotSchema,
+} from "@sdp/types/network-metrics";
 import { DATA_API_REQUEST_TIMEOUT_MS, fetchDataApiMetrics } from "@/lib/data-api/client";
 import { providerUnavailable } from "@/lib/errors";
 import { createRefreshingCache } from "@/lib/refreshing-cache";
@@ -20,7 +24,8 @@ const HOUR_MS = 60 * MINUTE_MS;
 // up to two days old still serves while the API is down, carrying its own `asOf` so the Overview
 // dates it.
 const readingsCache = createRefreshingCache<NetworkReadings>({
-  key: "network:readings:v2",
+  key: "network:readings:v3",
+  valueSchema: networkSnapshotSchema.omit({ health: true }),
   freshForMs: 3 * HOUR_MS,
   servableForMs: 45 * HOUR_MS,
   retryAfterMs: 5 * MINUTE_MS,
@@ -31,7 +36,8 @@ const readingsCache = createRefreshingCache<NetworkReadings>({
 // served at most 3 minutes old: with the dashboard refetching every 5 and dropping a reading past
 // 10, a working badge never lapses between refreshes.
 const healthCache = createRefreshingCache<NetworkHealthReading | null>({
-  key: "network:health:v2",
+  key: "network:health:v3",
+  valueSchema: networkSnapshotSchema.shape.health,
   freshForMs: 2 * MINUTE_MS,
   servableForMs: MINUTE_MS,
   retryAfterMs: MINUTE_MS,

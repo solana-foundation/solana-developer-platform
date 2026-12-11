@@ -5,6 +5,7 @@ import { type ReactNode, useState, useSyncExternalStore } from "react";
 import { cn } from "./cn";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
@@ -137,8 +138,8 @@ export function FilterMenu({
   );
 }
 
-export interface FilterMenuOption {
-  value: string;
+export interface FilterMenuOption<T extends string = string> {
+  value: T;
   label: string;
 }
 
@@ -175,5 +176,39 @@ export function FilterMenuOptions({
         </DropdownMenuRadioItem>
       ))}
     </DropdownMenuRadioGroup>
+  );
+}
+
+export function FilterMenuChecks<T extends string>({
+  values,
+  options,
+  onChange,
+}: {
+  values: readonly T[];
+  options: readonly FilterMenuOption<T>[];
+  onChange: (values: T[]) => void;
+}) {
+  return (
+    <>
+      {options.map((option) => (
+        <DropdownMenuCheckboxItem
+          key={option.value}
+          checked={values.includes(option.value)}
+          onSelect={(event) => event.preventDefault()}
+          onCheckedChange={(checked) =>
+            onChange(
+              options
+                .map((candidate) => candidate.value)
+                .filter((value) =>
+                  value === option.value ? checked === true : values.includes(value)
+                )
+            )
+          }
+          className="text-body font-normal"
+        >
+          {option.label}
+        </DropdownMenuCheckboxItem>
+      ))}
+    </>
   );
 }

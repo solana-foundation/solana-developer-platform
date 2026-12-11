@@ -106,6 +106,24 @@ export function generatedFireblocksKey(text: string): string | null {
   return keyOnly === null ? null : keyOnly.apiSecretPem;
 }
 
+export const fireblocksApiKeySchema = fireblocksPayload.shape.apiKey;
+
+export type GeneratedKeyCredential =
+  | { kind: "credential"; credential: ProviderCredential }
+  | { kind: "not_generated_key" }
+  | { kind: "unusable" };
+
+export function generatedKeyCredential(text: string, apiKey: string): GeneratedKeyCredential {
+  const apiSecretPem = generatedFireblocksKey(text);
+  if (apiSecretPem === null) return { kind: "not_generated_key" };
+  const privateKey = fireblocksKey(apiSecretPem);
+  if (privateKey === null) return { kind: "unusable" };
+  return {
+    kind: "credential",
+    credential: { provider: "fireblocks", fireblocks: { apiKey, privateKey } },
+  };
+}
+
 /**
  * The credential a stored payload holds for `cluster`, or null when it does not parse as
  * `provider`'s or was stored for another cluster's asset. Other keys older payloads carry

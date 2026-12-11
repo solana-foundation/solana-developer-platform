@@ -1,6 +1,7 @@
 import { apiTestSupport } from "@sdp/api/test-support";
 import { API_KEY_GRANTABLE_ACTIONS } from "@sdp/types/actions";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { z } from "zod";
 import {
   cleanupIntegrationSuite,
   createFundedIntegrationWallet,
@@ -14,38 +15,19 @@ import {
 
 const { TEST_PROJECT } = apiTestSupport;
 
-type WalletListResponse = {
-  data: {
-    wallets: Array<{
-      walletId: string;
-      publicKey: string;
-    }>;
-  };
-};
-
-type CreateApiKeyResponse = {
-  data: {
-    apiKey: {
-      id: string;
-      key: string;
-      name: string;
-    };
-  };
-};
-
-type RotateApiKeyResponse = {
-  data: {
-    apiKey: {
-      id: string;
-      key: string;
-      name: string;
-    };
-    previousKey: {
-      id: string;
-      rotationDeadline: string;
-    };
-  };
-};
+const walletIdsResponse = z.object({
+  data: z.object({ wallets: z.array(z.object({ walletId: z.string() })) }),
+});
+const issuedKeyResponse = z.object({
+  data: z.object({ apiKey: z.object({ id: z.string(), key: z.string() }) }),
+});
+const rotateResponse = z.object({
+  data: z.object({
+    apiKey: z.object({ key: z.string() }),
+    previousKey: z.object({ id: z.string() }),
+  }),
+});
+const errorResponse = z.object({ error: z.object({ code: z.string() }) });
 
 describe.skipIf(!SOLANA_CONFIGURED || !RUN_INTEGRATION_TESTS)("API Key Rotation Lifecycle", () => {
   let apiKeyHash: string;
@@ -66,13 +48,17 @@ describe.skipIf(!SOLANA_CONFIGURED || !RUN_INTEGRATION_TESTS)("API Key Rotation 
     adminRequest = await requestAsOrganizationAdmin();
   });
 
-  it("rotates a selected-wallet key, keeps both until the old one is revoked, then only the new one", {
+  it("rotates a selected-wallet key: the old key stops at once and the new one sees the wallet", {
     timeout: 240000,
   }, async () => {
     const wallet = await createFundedIntegrationWallet({
       label: "Rotation Wallet",
       fundLamports: 5_000_000,
     });
+    const listedWalletIds = async (response: Response) => {
+      expect(response.status).toBe(200);
+      return walletIdsResponse.parse(await response.json()).data.wallets.map((w) => w.walletId);
+    };
 
     const createKeyRes = await adminRequest(`/v1/projects/${TEST_PROJECT.id}/api-keys`, {
       method: "POST",
@@ -88,57 +74,25 @@ describe.skipIf(!SOLANA_CONFIGURED || !RUN_INTEGRATION_TESTS)("API Key Rotation 
     });
 
     expect(createKeyRes.status).toBe(201);
-    const created = (await createKeyRes.json()) as CreateApiKeyResponse;
-    const originalKey = created.data.apiKey;
+    const originalKey = issuedKeyResponse.parse(await createKeyRes.json()).data.apiKey;
     const originalKeyRequest = requestWithApiKey(originalKey.key);
-
-    const originalWalletsRes = await originalKeyRequest("/v1/wallets");
-    expect(originalWalletsRes.status).toBe(200);
-    const originalWallets = (await originalWalletsRes.json()) as WalletListResponse;
-    expect(originalWallets.data.wallets.some((entry) => entry.walletId === wallet.walletId)).toBe(
-      true
+    expect(await listedWalletIds(await originalKeyRequest("/v1/wallets"))).toContain(
+      wallet.walletId
     );
 
     const rotateRes = await adminRequest(`/v1/api-keys/${originalKey.id}/rotate`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        gracePeriodHours: 24,
-      }),
     });
 
     expect(rotateRes.status).toBe(201);
-    const rotation = (await rotateRes.json()) as RotateApiKeyResponse;
-    expect(rotation.data.previousKey.id).toBe(originalKey.id);
-    expect(rotation.data.previousKey.rotationDeadline).toBeTruthy();
+    const rotation = rotateResponse.parse(await rotateRes.json()).data;
+    expect(rotation.previousKey.id).toBe(originalKey.id);
 
-    const rotatedKeyRequest = requestWithApiKey(rotation.data.apiKey.key);
-    const rotatedWalletsRes = await rotatedKeyRequest("/v1/wallets");
-    expect(rotatedWalletsRes.status).toBe(200);
-
-    const preRevokeOldKeyRes = await originalKeyRequest("/v1/wallets");
-    expect(preRevokeOldKeyRes.status).toBe(200);
-
-    const revokeRes = await adminRequest(`/v1/api-keys/${originalKey.id}`, {
-      method: "DELETE",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        confirmation: originalKey.name,
-      }),
-    });
-
-    expect(revokeRes.status).toBe(200);
-
-    const postRevokeOldKeyRes = await originalKeyRequest("/v1/wallets");
-    expect(postRevokeOldKeyRes.status).toBe(401);
-    const revokedBody = (await postRevokeOldKeyRes.json()) as { error: { code: string } };
-    expect(revokedBody.error.code).toBe("REVOKED_API_KEY");
-
-    // Retiring the predecessor early leaves its replacement working.
-    expect((await rotatedKeyRequest("/v1/wallets")).status).toBe(200);
+    const oldKeyRes = await originalKeyRequest("/v1/wallets");
+    expect(oldKeyRes.status).toBe(401);
+    expect(errorResponse.parse(await oldKeyRes.json()).error.code).toBe("REVOKED_API_KEY");
+    expect(
+      await listedWalletIds(await requestWithApiKey(rotation.apiKey.key)("/v1/wallets"))
+    ).toContain(wallet.walletId);
   });
 });

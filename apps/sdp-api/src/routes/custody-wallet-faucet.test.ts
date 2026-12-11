@@ -4,7 +4,7 @@ import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { HUMAN_SESSION_REQUIRED_MESSAGE } from "@/middleware/human-session";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { seedProjectApiKey } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import { clerkAdminHeaders } from "@/test/helpers/clerk-member";
 import {
   installClusterRpcResponder,
@@ -34,11 +34,7 @@ const CONFIRMED_STATUS = {
   confirmationStatus: "confirmed",
   err: null,
 } as const satisfies StubSignatureStatus;
-const API_KEY = {
-  id: "key_custody_wallet_faucet",
-  raw: "sk_test_custody_wallet_faucet",
-  prefix: "sk_test_cwf",
-};
+const API_KEY = testApiKey("key_custody_wallet_faucet");
 
 const errorSchema = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
 

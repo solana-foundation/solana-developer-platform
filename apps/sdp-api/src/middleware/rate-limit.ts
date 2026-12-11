@@ -1,4 +1,3 @@
-import type { RateLimitTier } from "@sdp/types/api-keys";
 import type { Context, Next } from "hono";
 import { routePath } from "hono/route";
 import { presentsApiKey } from "@/lib/api-key-format";
@@ -13,12 +12,8 @@ import { matchesFreePath } from "./path-match";
 /** Length of every rate limit window; counter buckets align to it. */
 export const RATE_LIMIT_WINDOW_MS = 60_000;
 
-/** Maximum admitted requests per window, per API key, by tier. */
-export const RATE_LIMIT_TIERS = {
-  standard: 100,
-  elevated: 500,
-  unlimited: 10_000,
-} as const satisfies Record<RateLimitTier, number>;
+/** Maximum admitted requests per window, per API key. */
+export const API_KEY_MAX_REQUESTS = 100;
 
 /** Maximum admitted requests per window, per client IP, for a request without a credential. */
 export const ANONYMOUS_MAX_REQUESTS = 20;
@@ -35,12 +30,15 @@ export const DASHBOARD_ACTOR_MAX_REQUESTS = 300;
  * Per-IP ceiling for requests that present an API key on a path where API-key
  * authentication runs (AUTHENTICATED_PATHS). Keyed traffic gets its
  * real limit per key id after auth (enforceRateLimit in the auth middleware),
- * so the anonymous limit must not apply — it would cap every tier at 20/min
+ * so the anonymous limit must not apply — it would cap every key at 20/min
  * per IP. The key is unverified at this point, so a high IP ceiling still
  * bounds invalid-key spray (a fresh hash per request) against the DB read in
  * auth. Anywhere else a presented key is never checked, so it buys nothing.
+ * Valid keys behind one address share this ceiling, so it is set apart from
+ * the per-key limit and far above it: many keys on one NAT address each keep
+ * their own full quota.
  */
-export const KEYED_IP_BACKSTOP_MAX_REQUESTS = Math.max(...Object.values(RATE_LIMIT_TIERS)) * 5;
+export const KEYED_IP_BACKSTOP_MAX_REQUESTS = 50_000;
 
 /**
  * The mounts whose routers authenticate the caller, matched as segment
@@ -76,11 +74,10 @@ export function payLinkStatusIdentifier(clientIp: string): string {
 
 /**
  * Per-key-hash flood guard the auth middleware applies before it reads the
- * key's row: the highest tier, since the key's own tier is not known until
- * that read. It bounds the DB reads one credential, valid or not, can cost.
- * The key's tier is then enforced per key id against the row's tier.
+ * key's row. It bounds the DB reads one credential, valid or not, can cost;
+ * the key's own limit is then enforced per key id.
  */
-export const API_KEY_PRE_READ_MAX_REQUESTS = Math.max(...Object.values(RATE_LIMIT_TIERS));
+export const API_KEY_PRE_READ_MAX_REQUESTS = API_KEY_MAX_REQUESTS;
 
 /**
  * The flood guard's counter: one key hash from one client address. An
@@ -354,7 +351,7 @@ export const payLinkStatusFallback = new InProcessRateLimiter(
  * @param identifier - Counter scope: client IP for anonymous traffic, API key
  *   id for keyed traffic.
  * @param maxRequests - Maximum admitted requests per window; the auth
- *   middleware passes RATE_LIMIT_TIERS[key.rateLimitTier].
+ *   middleware passes API_KEY_MAX_REQUESTS.
  * @param options - failClosed: reject with 503 instead of admitting when the
  *   counter store is unavailable.
  * @returns Resolves once the request is admitted and the counter incremented.

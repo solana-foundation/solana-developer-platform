@@ -5,6 +5,7 @@ import {
   decimalStringFromNumber,
   divideDecimalAmounts,
   multiplyDecimalAmounts,
+  prorateDecimalAmount,
   subtractDecimalAmounts,
   sumDecimalAmounts,
   sumSignedDecimalAmounts,
@@ -126,6 +127,26 @@ describe("divideDecimalAmounts", () => {
         (error) => error instanceof SdpPaymentsError && error.statusCode === 400
       );
     }
+  });
+});
+
+describe("prorateDecimalAmount", () => {
+  it("keeps an exact share at the amount's scale", () => {
+    assert.equal(prorateDecimalAmount("10.00", "1", "2"), "5");
+    assert.equal(prorateDecimalAmount("10.00", "3", "3"), "10");
+  });
+
+  it("rounds down at the amount's scale, never up past the share", () => {
+    assert.equal(prorateDecimalAmount("10.00", "1", "3"), "3.33");
+    assert.equal(prorateDecimalAmount("10.00", "2", "3"), "6.66");
+    // 10 × 1.5 / 2.25 is 6.666…, across share and value scales.
+    assert.equal(prorateDecimalAmount("10.000000", "1.5", "2.25"), "6.666666");
+  });
+
+  it("returns undefined for a zero whole or an invalid figure", () => {
+    assert.equal(prorateDecimalAmount("10", "0", "0.00"), undefined);
+    assert.equal(prorateDecimalAmount("10", "1", "three"), undefined);
+    assert.equal(prorateDecimalAmount("-10", "1", "2"), undefined);
   });
 });
 

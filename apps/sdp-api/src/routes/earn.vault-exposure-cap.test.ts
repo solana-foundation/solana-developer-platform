@@ -1,5 +1,4 @@
 import { KaminoVaultDirectClient } from "@sdp/kamino/client";
-import { hashString } from "@sdp/payments/hash";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { blockhash } from "@solana/kit";
@@ -11,6 +10,7 @@ import * as earnMovements from "@/db/repositories/earn-movements.repository";
 import { app } from "@/index";
 import * as vaultExecution from "@/services/earn/vault-execution.service";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
+import { testApiKey, testApiKeyHash } from "@/test/helpers/api-keys";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { admitToTestEarnShelf, resetTestEarnShelf } from "@/test/helpers/earn-shelf";
 import { env } from "@/test/helpers/env";
@@ -32,14 +32,13 @@ const OTHER_ORG = { id: "org_earn_cap_other", name: "Earn Cap Other Org", slug: 
 const TEST_PROJECT = { id: "prj_test_earn_cap", slug: "test-earn-cap-project" };
 const OTHER_PROJECT = { id: "prj_test_earn_cap_other", slug: "test-earn-cap-other" };
 const TEST_USER = { id: "usr_earn_cap", email: "earn-cap@example.com" };
-const TEST_API_KEY = { id: "key_earn_cap", raw: "sk_test_earn_cap", prefix: "sk_test_ear" };
+const TEST_API_KEY = testApiKey("key_earn_cap");
 const TEST_SEEDED_API_KEY: SeededApiKey = {
   id: TEST_API_KEY.id,
   organizationId: TEST_ORG.id,
   projectId: TEST_PROJECT.id,
   grants: ALL_API_KEY_GRANTS,
   environment: "sandbox",
-  rateLimitTier: "standard",
   allowedIps: null,
   status: "active",
   expiresAt: null,
@@ -57,8 +56,8 @@ let originalCapsEnforced: string | undefined;
 let build: MockInstance<KaminoVaultDirectClient["buildVaultDeposit"]>;
 
 async function seedAuth(): Promise<void> {
-  const keyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
-  await seedApiKeyRow(env, keyHash, TEST_SEEDED_API_KEY);
+  const keyHash = await testApiKeyHash(env, TEST_API_KEY);
+  await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
 
   const settings = "{}";
   await getDb(env).batch([
@@ -90,8 +89,9 @@ async function seedAuth(): Promise<void> {
     getDb(env)
       .prepare(
         `INSERT INTO api_keys
-           (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status)
-         VALUES (?, ?, ?, ?, 'Earn Cap Test Key', ?, ?, ?, 'active')`
+           (id, organization_id, project_id, created_by, name, key_prefix, public_id, key_hash,
+            grants, status)
+         VALUES (?, ?, ?, ?, 'Earn Cap Test Key', ?, ?, ?, ?, 'active')`
       )
       .bind(
         TEST_API_KEY.id,
@@ -99,6 +99,7 @@ async function seedAuth(): Promise<void> {
         TEST_PROJECT.id,
         TEST_USER.id,
         TEST_API_KEY.prefix,
+        TEST_API_KEY.publicId,
         keyHash,
         ALL_API_KEY_GRANTS
       ),

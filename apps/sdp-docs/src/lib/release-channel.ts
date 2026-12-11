@@ -1,5 +1,4 @@
 import type { ActionModule, ActionVerb } from "@sdp/types/actions";
-import type { RateLimitTier } from "@sdp/types/api-keys";
 import type {
   CustodyMode,
   CustodyProvider,
@@ -43,7 +42,7 @@ export type PublicSurface = {
   /** The API's rate limits, which `<RateLimitTable />` shows (apps/sdp-api/src/middleware/rate-limit.ts). */
   rateLimits: {
     windowSeconds: number;
-    apiKeyTiers: Readonly<Record<RateLimitTier, number>>;
+    perApiKey: number;
     unauthenticatedPerIp: number;
   };
 };

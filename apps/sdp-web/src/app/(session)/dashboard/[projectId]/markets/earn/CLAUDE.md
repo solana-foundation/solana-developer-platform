@@ -6,7 +6,7 @@ them and `earnTabHref` links to one; no other route serves a tab, and a `?tab=`
 naming none of them (a stale `?tab=cash`) opens Strategies. Each strategy also
 has a record page (see Strategy record). Strategies and Activity are views of
 one holdings workspace (`EarnHoldingsWorkspace`),
-kept mounted across them so an open dialog and its reads survive a switch.
+kept mounted across them so an open review and its reads survive a switch.
 Customers shows external-wallet holdings. Embed (`?tab=integration`) uses
 this project's shelf and the same OpenAPI-generated request examples as the
 Embedded Yield guide. Link the guide only when the release channel publishes
@@ -14,10 +14,10 @@ Earn. The key notice checks for an active project key with Earn Execute access.
 The server renders the requested tab. The holdings
 workspace starts its RPC-backed reads on Strategies and Activity.
 The Strategies summary carries the stablecoins available to deposit. The
-deposit dialog's From lists Create a wallet to custody managers, and Import
-wallets from Fireblocks only where that connection page opens: the pages pass
-the page's own gate (`custodyConnectionPageOpens`, `src/lib`) as
-`canImportFireblocks`.
+deposit section's From lists Create a wallet to custody managers, and Import
+wallets from Fireblocks only where that connection page opens: the record page
+passes its own gate (`custodyConnectionPageOpens`, `src/lib`) as
+`canImportFireblocks`; the Earn page opens no deposit and reads none.
 A link to a sibling tab is a `DashboardTabLink`, which switches in place like
 the header strip. Every tab shares the core Earn API. New money uses
 `/v1/earn/discovery`, `/positions`, `/deposit`, `/withdraw`, then the shared
@@ -63,7 +63,12 @@ top-up finds its row by wallet and strategy (`earnTopUpPosition`). Every
 Available strategies and Active positions row links to its strategy's record
 (`EarnStrategyRecordRow`: the strategy cell's link covers the row, and controls
 in other cells sit above it with `EARN_ROW_CONTROL`); No longer offered rows
-stay plain, since no shelf lists their strategy. Available strategies
+stay plain, since no shelf lists their strategy. A row's Deposit, Withdraw or
+Redeem links to the record with `?deposit=1`, `?withdraw=<position id>` or
+`?redeem=<position id>` (`EARN_ACTION_PARAMS`, `earnStrategyHref`), which opens
+that section there, and hovering or focusing it loads the section's code. A No
+longer offered row has no record, so its exit opens the withdraw section under
+the table (`HoldingsExitSection`). Available strategies
 (`holdings-strategies.tsx`) works out each row once
 (`holdings-strategy-list.ts`). Filter (Holding, Asset class, Provider), the sort
 select and search only narrow and reorder those rows in the same table, 25 a
@@ -135,27 +140,40 @@ both shared with the route skeleton.
 `strategy-record.ts`. It makes Strategies' reads and no others:
 `useHoldingsSummary`, both shelves (`useHoldingsCatalogueShelves`, so a Sandbox
 project's mainnet preview rows have records too) and the shared feed. A strategy
-no shelf lists reads not found once every shelf has answered. The lookup and the
-dialogs read each shelf's last answer (`lastReadStrategies`), so a strategy the
-record found stays while a later read of its shelf fails, and the failed view
-shows only when no shelf's last answer lists it. The route config
+no shelf lists reads not found once every shelf has answered. The lookup reads
+each shelf's last answer (`lastReadStrategies`), so a strategy the record found
+stays while a later read of its shelf fails, and the failed view shows only when
+no shelf's last answer lists it; a failed or not-found answer stays while Try
+again reads the shelves again (`useRecordLookup`), rather than going blank.
+Until the strategy, its holdings and the feed have all answered, the record
+shows one skeleton, the route's own (`StrategyRecordSkeletonContent`), then the
+whole record at once; once shown it stays, and a later read refreshes only the
+block it feeds. The route config
 holds the title, mark and back link and, for a member who can write, a skeleton
 in the action slot (`actionPlaceholder`) until the page sets its own, so the
 header keeps its height on a phone. A title set without actions drops that
 skeleton, so the not-found and failed views set an invisible one as theirs.
 
-The header offers Withdraw (Redeem for a par intermediate, a wallet menu when
-several hold it) where the project holds the strategy and Deposit while it takes
-deposits, else the reason it takes none with its (i), which also keeps the
-phone's action row. A member who cannot write sees no actions and no recovery.
-The dialogs are the holdings workspace's (`earn-holdings-dialog.tsx`). The
-blocks: the state band, Position (the APY alone when nothing is held),
-Withdrawal requests, By wallet (more than one wallet), Details and Questions. A
-missing fact reads Not published yet or Could not read, never 0 or a dash;
-Earned and Deposited, which the API withholds while a movement settles, read
-Waiting for settlement while one waits on its provider (`settlingStrategyKeys`).
-Until the feed first answers, the band holds its place and those two refresh,
-since only the feed tells which movement is under way.
+The header offers Withdraw (Redeem for a par intermediate) where the project
+holds the strategy and Deposit while it takes deposits, else the reason it takes
+none with its (i), which also keeps the phone's action row. A member who cannot
+write sees no actions and no recovery. Each verb opens its section in place
+under the state band (`EarnDepositSection`, `EarnWithdrawSection`, split by
+`earn-section-preload.ts`, preloaded once the record is idle) and closes it
+pressed again; one section is open at a time, a withdrawal opens on the first
+wallet holding its exit, and closing one hands focus back to the control that
+opened it. A link's parameter (see Strategies tab) opens its section once the
+positions read names the position, then leaves the URL; one this member can't
+act on opens nothing. The blocks: the state band, Position (the APY alone when
+nothing is held), Withdrawal requests, By wallet (more than one wallet), Details
+and Questions. A missing fact reads Not published yet or Could not read, never 0
+or a dash; Earned and Deposited, which the API withholds while a movement
+settles, read Waiting for settlement while one waits on its provider
+(`settlingStrategyKeys`). While a targeted read withholds the summary, Deposited
+sums the strategy's open positions' own `costBasis` (`withheldCostBasis`), which
+the summary's total equals, so it shows as soon as a deposit lands. Earned waits
+for the next full read: the summary counts a holding two positions claim at its
+value once, and the API holds `earned` back for 30 s after a movement anyway.
 
 Withdrawal requests lists the strategy's custody requests only
 (`strategyRecordRequests`), each in the state the API last recorded
@@ -163,12 +181,14 @@ Withdrawal requests lists the strategy's custody requests only
 ready (`expired_cancelable`, with `sharesRecoverableAfter`), Waiting for payment
 (from `paymentCanStartAt`), Checking the outcome (`closed_or_unknown`, which
 promises neither payment nor return), Returning shares (`cancelling`), then
-Shares returned. A ready request offers a member who can write Get shares back:
-the route choice Needs action already names for its position, else the withdraw
-dialog with All selected. A recovery is never requested up front, so that
-preparation answers `select_option` with the recovery beside the open exits,
-even for a position still holding shares, and nothing moves until the member
-picks one. Only a row with the button says to get the shares back, and its place
+Shares returned. A ready request offers a member who can write Get shares back,
+which opens the withdraw section in place: it adopts the route choice already
+waiting on its position (`earnRouteChoicesByPosition`), else prepares All as it
+opens (`earnWithdrawalRecoveryRequest`). A recovery is never requested up front, so
+SDP answers `select_option` with the recovery beside any open exit, even for a
+position still holding shares; a lone recovery is prepared for review, since the
+member asked for it, and nothing moves until they submit it. Only a row with the
+button says to get the shares back, and its place
 is held until positions read. Rows open nothing, since Activity lists the same
 movements. In Details, Deployed's allocation and Liquidity's redemption schedule
 open in place, Last transaction links to the explorer on the strategy's
@@ -178,7 +198,7 @@ them (`termsUrl`). Timing answers live in Questions. Veda's
 it as one (`shareLock`) and it never stands in for when a withdrawal pays:
 Questions states the lock, and every Liquidity label
 (`earnStrategyLiquidityLabel`, on Details, Strategies and the Embed picker)
-reads it as a lock, never T+N. The deposit dialog's Pay with lists the
+reads it as a lock, never T+N. The deposit section's Pay with lists the
 strategy's token, then each stablecoin the chosen wallet holds that Jupiter can
 swap in the same transaction (`walletFundingMints`), so neither the band nor
 Questions promises a swap.
@@ -189,12 +209,42 @@ Questions promises a swap.
   `earn-response-schemas.ts` validates reads; shared operation schemas validate
   writes and polling. `earn-dashboard-client.ts` binds that client to the
   dashboard's routes, and `earn-operations.ts` polls operations.
-- `earn-transaction-modal.tsx` collects intent, shows current operation terms,
-  then requires explicit submission. A funding swap reads as the Route row:
+- Deposit and withdraw are sections on the record page
+  (`earn-deposit-section.tsx`, `earn-withdraw-section.tsx`), never dialogs.
+  Each collects intent, prepares it in place (`useEarnSectionOperation`), shows
+  the current operation terms, then requires a press of its own to submit; the
+  request and its retry fingerprint come from `earn-deposit-request.ts` and
+  `earn-withdraw-request.ts`. While any of its requests runs (a preparation, a
+  press, a renewal), its fields and Cancel wait, and `onPendingChange` holds
+  the record's header verbs, Get shares back and the holdings exit toggles with
+  them. While locked, `edit` and `switchPosition` ignore changes: Base UI's
+  Select calls `onValueChange`, even disabled, once a read drops its chosen
+  item, and that edit would drop the operation whose answer is on its way.
+  While a section holds a request (`inputsHeld`: terms under review, or a
+  request in flight), its fields show what Submit sends, since a submit whose
+  answer was lost retries under those terms: Pay with keeps the token the
+  amount was entered in (`depositPayment`), its swap and tolerance with it, a
+  withdrawal's amount keeps its unit (`earnWithdrawLimitIn`), and From keeps
+  listing its wallet or position as last read, so no select settles on its own.
+  The read-driven resets below wait until an edit lets the terms go. Once
+  submitted, the outcome
+  (`earn-section-outcome.ts`, worded from the movement's word, as Activity's)
+  takes the form's place, never a toast. A funding swap reads as the Route row:
   the quoted output, then the encoded deposit amount, both from the current
   action's `terms.swap`; no swap fee row until the quote carries one. The
-  fields come from `earn-transaction-fields.tsx`, which the withdraw dialog
-  shares, so keep them free of deposit logic.
+  fields come from `earn-transaction-fields.tsx`, which both sections share, so
+  keep them free of deposit logic.
+- The withdraw section's From the position of lists each wallet that holds the
+  strategy, and changing it clears the amount, as does a read that changes
+  what the position counts in (a token value gone unread leaves shares), so
+  typed digits never change meaning. Amount, Max and the hint read
+  the live position (`earnWithdrawLimit`): Max takes the free shares, All once
+  every share is free, and the hint says what is free and what is already on
+  its way out. Redeem counts wYLDS, named by the copy since the token list
+  doesn't, and has no All: Max sends the free amount. The summary
+  (`earn-withdraw-summary.tsx`) draws the prepared route's rows: an instant
+  exit's proceeds, tolerance and minimum received; a queued exit's dates in
+  UTC, a missing one read as unknown.
 - A deposit's tolerance follows how it funds (`defaultDepositSlippageBps`):
   Jupiter's default for a swap, else `depositSlippage.defaultToleranceBps`,
   else none sent. A choice holds only while the deposit funds the same way.
@@ -203,7 +253,9 @@ Questions promises a swap.
 - Max, the available hint and the over-balance block read the wallet list's
   balances (`earn-deposit-funding.ts`); a balance that did not read blocks
   nothing, since the API checks what it builds. The list revalidates when the
-  dialog mounts once its 10 s dedupe has passed, so the dialog adds no read.
+  section mounts once its 10 s dedupe has passed, so the section adds no read.
+  A read that takes away the token chosen under Pay with clears a typed amount,
+  whose digits would otherwise count in the token that replaces it.
 - The consent line (`useEarnDepositConsent`) names Clerk's organization and
   the country its mainnet access request recorded, read once per organization.
   It holds Deposit while it reads and falls back to general words. Paid by SDP
@@ -236,11 +288,11 @@ Recent and foreground work shares one `operationIds` batch per second, capped
 at 100 IDs per request and scoped to the dashboard cache. Recent work stays hot
 for 30 seconds, then backs off to five seconds until two minutes and stops.
 The active feed stays at 15 seconds; explicitly reopening restores a fast watch. Never add per-row poll timers.
-Open dialogs subscribe to that same feed cache for provider-settlement updates;
+Open reviews and sections subscribe to that same feed cache for provider-settlement updates;
 they must not freeze after their fast watch stops or add another provider poller.
 Stop an ID's automatic watch after three successful batch reads omit it. Keep
 its last financial status and scope the unavailable error to that operation.
-Stale feed data cannot restart the watch; explicitly reopening the dialog can.
+Stale feed data cannot restart the watch; explicitly reopening the review can.
 Network failures retain backoff and never count as missing rows.
 
 The default activity view polls active work and the newest 50 movement history
@@ -309,32 +361,54 @@ A queued exit that escrows every share drops its position from the holdings
 table while the request stays open, expired included, and its operation stays
 `wait`. The holdings workspace keeps those positions as `withdrawalRecovery`,
 so the settling movement's review offers Recovery options beside Close, which
-replaces the review with the withdraw dialog, All selected, whose preparation
-returns any recovery route or the API's refusal. A viewer gets none. Active
+replaces the review with the recovery dialog (`EarnWithdrawalRecoveryModal`): it
+prepares All as it opens, and its answer offers any recovery route or the API's
+refusal. A request that ended unpaid offers it too while its position still
+holds shares (`reviewRecoveryPosition`): off the shelf, no record offers Get
+shares back. It stays a dialog because the position can be off the shelf, with
+no record page, and a hidden provider never traps an exit. A viewer gets none. Active
 positions on Strategies, which no longer lists the position, links to that
 movement's Activity row by the same rule (`firstRecoverableWithdrawal`), unless
-Needs action already lists a recovery its owner opened for that position.
+Needs action already shows a row for that position: its unpaid request, or a
+recovery its owner opened.
 
 Needs action (`earn-needs-you.ts`, read through `useEarnNeedsYouItems`, which
 lists nothing for a member who cannot write, and drawn by `EarnNeedsYouBlock`
-under the Strategies summary and on the Markets overview)
-lists what waits on a person,
-derived from the operations feed with no store of its own, where only the latest
-attempt counts: the latest deposit from a wallet into a strategy failed (one its
-owner cancelled does not count), or the latest withdrawal from a position waits
-on a recovery route (`select_option`). An item leaves on the read that resolves
-it or brings a newer attempt. A preparation closed unsigned is not listed:
-closing the dialog leaves it `prepared`, and nothing moved. A failed deposit
-links to its strategy's record, where Deposit is, while a shelf lists the
-strategy, else to its Activity row; a route to choose links to Activity, which
-opens its review. The Strategies tab label counts the items (`useHeaderTabCount`) while the holdings workspace
-is mounted, so on Strategies and Activity;
-Customers and Integration never read the feed and show none. The feed holds the
-newest page of history and any older page a reader loaded, so an older failure
-appears only once Activity loads its page. PRO-2711 adds one row per expired
-`resourceRef.id` from `result.withdrawalRequest`, with the wait measured from
-`sharesRecoverableAfter`. Only the label says Needs action. Files, components
-and message keys keep `needsYou`.
+under the Strategies summary and on the Markets overview) lists what waits on a
+person, derived from the operations feed with no store of its own:
+
+- Each custody withdrawal whose provider request ended unpaid
+  (`expiredWithdrawalRequest`: `expired_cancelable`, the record's Shares ready),
+  one row per request whatever came after it on its position, waiting since
+  `sharesRecoverableAfter`, which the API sets before a request can expire. It
+  leaves once its shares are returning or back; an owner wallet's request is its
+  owner's.
+- The latest deposit from a wallet into a strategy failed, or expired
+  unconfirmed (one its owner cancelled does not count).
+- The latest withdrawal from a position waits on a recovery route
+  (`select_option`), unless an unpaid request lists the position: that row
+  stands for it and carries the choice (`routeChoice`), which Get shares back
+  takes up (`earnRouteChoicesByPosition`).
+
+An item leaves on the read that resolves it or brings a newer attempt. A
+preparation closed unsigned is not listed: closing its section or review leaves
+it `prepared`, and nothing moved. A row opens its strategy's record, where
+Deposit and Get shares back are, while a shelf lists the strategy, else its
+Activity row, or for an unpaid request the route choice it carries; a route to
+choose opens Activity, which opens its review.
+Strategies heads the block with its count ("2 actions required") and names each
+row's kind (Withdrawal not paid, Deposit failed, Deposit expired, Route needed)
+beside a chevron; the Markets overview keeps "Needs action" and its count over
+plain rows. Past five rows the footer reads Show all activity, never a count:
+Activity has no Needs action filter. Amounts carry their ticker
+(`formatMovementTickerAmount`), and lines name their wallet
+(`earnMovementWallet`), so the block waits for the wallet list. Waits round to
+the minute or hour (90 minutes reads 2h). The Strategies tab label counts the
+items (`useHeaderTabCount`) while the holdings workspace
+is mounted, so on Strategies and Activity; Customers and Integration never read
+the feed and show none. The feed holds the newest page of history and any older
+page a reader loaded, so an older failure appears only once Activity loads its
+page. Files, components and message keys keep `needsYou`.
 
 The read stamp in the tab row (`TabRowReadStamp`: the Wallets row's `ReadStamp`,
 worded as the read's age) shows when positions last read and is the one refresh
@@ -342,9 +416,10 @@ on Strategies and Activity: positions and wallets once each, both shelves,
 whose errors say to refresh, and the activity feed with Activity's filtered
 reads.
 
-Persist retry keys before sending. A lost response retries the same request
-and exact signed bytes. Wire amounts stay fixed across an ambiguous retry,
-including an intermediate-token All amount; live quotes and balances cannot
+Persist retry keys before sending (`earn-operation-keys.ts`, which stores each
+request with its key and refuses to send one the browser can't keep). A lost
+response retries the same request and exact signed bytes. Wire amounts stay
+fixed across an ambiguous retry, Max's included; live quotes and balances cannot
 change the retained request. Do not prepare another transaction because an RPC read
 is missing or a signature expired. Show cancellation only when the API returns
 `canCancel: true`. It discards an unsubmitted preparation. Once `/submit` has
@@ -365,7 +440,9 @@ returned minimum-slot read context until both snapshots succeed. Coalesce
 completions and refresh only affected positions and wallets. That targeted read
 cannot certify the portfolio summary, so `useEarnVaultPositions` withholds it
 until the next poll (15 s once any position exists) and carries the last
-certified one as `lastCertifiedSummary`; it never adds a read. The API also
+certified one as `lastCertifiedSummary`; it never adds a read (the record
+states its strategy's Deposited from the positions meanwhile, see Strategy
+record). The API also
 withholds `earned` for 30 s after a movement settles, and only then does a
 token total keep its `costBasis` and `tokenValue`. `holdingsEarnedPending`
 reads both waits, and a null `costBasis` in the carried summary as one too (it
@@ -430,10 +507,15 @@ separately.
 
 Use `@sdp/design-tokens`, shared UI primitives and the established row, summary
 and table blocks. Keep Inter, status as words and `tabular-nums` for numbers;
-monospace is only for code. A note under a field or above a dialog's actions is
+monospace is only for code. A note under a field or above a section's actions is
 `text-meta text-secondary`: Tailwind emits nothing for a size the token scale
-lacks, so `text-caption` left those notes at the inherited 16px. Use
-`EARN_TRANSACTION_MODAL_FRAME` for action modals. Input steps are forms; money
+lacks, so `text-caption` left those notes at the inherited 16px. Deposit and
+withdraw never open a dialog; the review and recovery dialogs use
+`EARN_TRANSACTION_MODAL_FRAME`. A section opens and closes by easing its height
+(`EarnSectionReveal`, `earn-action-section.tsx`), at once under reduced motion.
+Its exit reports to `AnimatePresence` a microtask later: an exit that ends
+inside the child's own layout effect runs before `AnimatePresence` counts it,
+so the report is ignored and the section never leaves. Input steps are forms; money
 execution requires its own button and never submits on Enter. A `TableCell` reads in the secondary ink unless it
 names its own (the theme maps its default `text-text-high` there), and the
 design sets names and amounts in full ink, so those cells say `text-primary`.
@@ -447,6 +529,10 @@ report is stated as a gap, never an invented or zero figure.
 
 An amount in the strategy's own share mint reads as shares
 (`formatShareAmount`); every other mint formats as itself, never as shares.
+A review (its rows, a section's summary and the route cards) states amounts
+in the units of the button that sends them (`formatReviewAmount`): a token
+quantity to six places, never dollars to the cent, which would read 0.994999
+USDC as $0.99 and hide the tolerance. Lists and totals keep dollars.
 Only statuses `isSdpProgressOperationStatus` (`@sdp/types/operations`) names
 pulse; provider settlement can take days and stays still.
 
