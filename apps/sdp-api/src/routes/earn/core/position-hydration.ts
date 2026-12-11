@@ -9,6 +9,10 @@ import { getAuth } from "@/lib/auth";
 import { internalError } from "@/lib/errors";
 import type { AppContext } from "@/routes/earn/context";
 import {
+  earnPositionPageKey,
+  earnPositionTimestamp,
+} from "@/routes/earn/handlers/vault-position-cursor";
+import {
   closeEmptyHydratedPositions,
   type HydratedVaultPositionValue,
   hydratedHoldingTokenValue,
@@ -52,8 +56,8 @@ export async function hydrateEarnPositionRows(
       shareMint: row.share_mint,
       shareAtaRentFunder: row.share_ata_rent_funder,
       costBasisKnown: row.cost_basis_known !== false,
-      createdAt: row.created_at,
-      closedAt: row.closed_at,
+      createdAt: earnPositionPageKey(row).createdAt,
+      closedAt: earnPositionTimestamp(row.closed_at),
       updatedAt: row.updated_at,
     };
   });
@@ -153,12 +157,12 @@ export function projectEarnCorePosition(
     label: row.display_label,
     tokenMint: holding.tokenMint,
     shareMint: holding.shareMint,
-    createdAt: input.discovered ? null : row.created_at,
+    createdAt: input.discovered ? null : holding.createdAt,
     discovered: input.discovered || undefined,
     costBasisKnown: row.cost_basis_known !== false,
     costBasis,
     earned,
-    closedAt: row.closed_at,
+    closedAt: earnPositionTimestamp(row.closed_at),
     feeSponsored: row.custody_wallet_id !== null && input.feeSponsored,
     shares: live?.shares,
     withdrawableShares: live?.withdrawableShares,

@@ -566,7 +566,12 @@ current status instead of treating a new key as a recovery action.
 
 An answer from the original record (a same-key retry after a `5xx` or the 24-hour window) reflects its current state. A recurring-payment lifecycle action may still be mid-transition; poll `GET /v1/payments/recurring-payments/{id}` until it settles.
 
-An update left `updating` does not finish in the background. Retry its `PATCH` with the same key. Until the interrupted attempt is 15 minutes old, the retry gets `409 IDEMPOTENCY_KEY_IN_FLIGHT` with `Retry-After`. After that, it resumes from the last recorded step without resending one the chain shows landed.
+An update left `updating` does not finish in the background. Retry its `PATCH`
+with the same key. While the update is in flight, the retry gets
+`409 IDEMPOTENCY_KEY_IN_FLIGHT`. Follow `Retry-After` when present. If SDP cannot
+read the update timestamp, it omits the header, so back off before retrying.
+Once SDP can confirm the interrupted update is 15 minutes old, the retry resumes
+from the last recorded step without resending one the chain shows landed.
 
 ## Retention
 
@@ -1741,6 +1746,12 @@ Use a position's `id` as the `positionId` when you
 `ownerAddress`, the list covers every position your key can see in the
 project. See [position filters](/docs/reference/api/earn/list-earn-core-positions).
 
+Start without a cursor to sort holdings by creation time, newest first, with
+ties broken by position ID. SDP returns `createdAt` in UTC with milliseconds on
+position lists, detail reads, and summary positions. Tracked holdings with
+unreadable creation times remain visible at the end of the list and return
+`createdAt: null`.
+
 The list leaves out a holding once SDP closes it: after a full exit, or when a
 read finds it empty with nothing pending. Pages still fill up: when `hasMore` is
 `true`, the page has `limit` holdings. Pass its `nextCursor` as `before` to
@@ -1800,6 +1811,8 @@ opened outside SDP, in strategies Earn integrates. You withdraw from them the
 same way. `discovery.unavailableStrategyCount` counts strategies SDP couldn't
 read. Their balances are unknown, not zero. Holdings found this way have no
 purchase history, so their `costBasisKnown` is `false`.
+SDP sorts discovered holdings by the strategy's catalogue timestamp when
+available. They still return `createdAt: null`.
 
 Withdrawing from a discovered holding starts tracking it. It stays listed while
 it holds a balance, even if the withdrawal fails. If SDP already tracks the
@@ -20081,7 +20094,7 @@ Creates an outbound recurring payment intent. Activation and collection are adde
 
     - **`recurringPayment`** · `object` · required
 
-      Outbound recurring payment record.
+      Outbound recurring payment record. Fresh responses use UTC with milliseconds for collection times.
 
       - **`id`** · `string` · required · example `prp_example`
 
@@ -20191,11 +20204,11 @@ Creates an outbound recurring payment intent. Activation and collection are adde
 
       - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        ISO 8601 timestamp.
+        Creation time in UTC with milliseconds.
 
       - **`updatedAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        ISO 8601 timestamp.
+        Last update timestamp. Echo the exact string as `expectedUpdatedAt` when editing this version.
 
     - **`tokenApproval`** · `object`
 
@@ -20563,11 +20576,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        ISO 8601 timestamp.
+        Creation time in UTC with milliseconds.
 
       - **`updatedAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        ISO 8601 timestamp.
+        Last update timestamp. Echo the exact string as `expectedUpdatedAt` when editing this version.
 
     - **`total`** · `integer` · required
 
@@ -20727,7 +20740,7 @@ Pending records are updated directly. Active metadata and due-date edits are app
 
 Send `expectedUpdatedAt` from the version you reviewed to make the edit apply to that version only: when the recurring payment has changed since, the edit returns `409` `RECURRING_PAYMENT_CHANGED` and changes nothing.
 
-Requires an `Idempotency-Key`, because an edit can sign and broadcast a replacement subscription. A same-key retry of a completed edit replays its answer. A retry of an interrupted edit gets `409` `IDEMPOTENCY_KEY_IN_FLIGHT` with `Retry-After` until the attempt is stale, then resumes from the last step SDP recorded. If a step was sent but not yet recorded when the edit was interrupted, which is rare, the retry can fail or send that step again, so read the recurring payment with `GET` before editing it again.
+Requires an `Idempotency-Key`, because an edit can sign and broadcast a replacement subscription. A same-key retry of a completed edit replays its answer. A retry of an interrupted edit gets `409` `IDEMPOTENCY_KEY_IN_FLIGHT` until the attempt is stale, then resumes from the last step SDP recorded. SDP sends `Retry-After` in seconds when it can read the stored update timestamp. If a step was sent but not yet recorded when the edit was interrupted, which is rare, the retry can fail or send that step again, so read the recurring payment with `GET` before editing it again.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurring.execute` action.
 
@@ -20799,7 +20812,7 @@ Updates a recurring payment. Pending payments are edited directly. Active metada
 
     - **`recurringPayment`** · `object` · required
 
-      Outbound recurring payment record.
+      Outbound recurring payment record. Fresh responses use UTC with milliseconds for collection times.
 
       - **`id`** · `string` · required · example `prp_example`
 
@@ -20909,11 +20922,11 @@ Updates a recurring payment. Pending payments are edited directly. Active metada
 
       - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        ISO 8601 timestamp.
+        Creation time in UTC with milliseconds.
 
       - **`updatedAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        ISO 8601 timestamp.
+        Last update timestamp. Echo the exact string as `expectedUpdatedAt` when editing this version.
 
     - **`tokenApproval`** · `object`
 
@@ -21172,7 +21185,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`recurringPayment`** · `object` · required
 
-      Outbound recurring payment record.
+      Outbound recurring payment record. Fresh responses use UTC with milliseconds for collection times.
 
       - **`id`** · `string` · required · example `prp_example`
 
@@ -21282,11 +21295,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        ISO 8601 timestamp.
+        Creation time in UTC with milliseconds.
 
       - **`updatedAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        ISO 8601 timestamp.
+        Last update timestamp. Echo the exact string as `expectedUpdatedAt` when editing this version.
 
     - **`tokenApproval`** · `object`
 
@@ -21505,7 +21518,7 @@ Optional precondition for activating a recurring payment.
 
     - **`recurringPayment`** · `object` · required
 
-      Outbound recurring payment record.
+      Outbound recurring payment record. Fresh responses use UTC with milliseconds for collection times.
 
       - **`id`** · `string` · required · example `prp_example`
 
@@ -21615,11 +21628,11 @@ Optional precondition for activating a recurring payment.
 
       - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        ISO 8601 timestamp.
+        Creation time in UTC with milliseconds.
 
       - **`updatedAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        ISO 8601 timestamp.
+        Last update timestamp. Echo the exact string as `expectedUpdatedAt` when editing this version.
 
     - **`tokenApproval`** · `object`
 
@@ -21858,7 +21871,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`recurringPayment`** · `object` · required
 
-      Outbound recurring payment record.
+      Outbound recurring payment record. Fresh responses use UTC with milliseconds for collection times.
 
       - **`id`** · `string` · required · example `prp_example`
 
@@ -21968,11 +21981,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        ISO 8601 timestamp.
+        Creation time in UTC with milliseconds.
 
       - **`updatedAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        ISO 8601 timestamp.
+        Last update timestamp. Echo the exact string as `expectedUpdatedAt` when editing this version.
 
     - **`tokenApproval`** · `object`
 
@@ -22208,7 +22221,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`recurringPayment`** · `object` · required
 
-      Outbound recurring payment record.
+      Outbound recurring payment record. Fresh responses use UTC with milliseconds for collection times.
 
       - **`id`** · `string` · required · example `prp_example`
 
@@ -22318,15 +22331,15 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        ISO 8601 timestamp.
+        Creation time in UTC with milliseconds.
 
       - **`updatedAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        ISO 8601 timestamp.
+        Last update timestamp. Echo the exact string as `expectedUpdatedAt` when editing this version.
 
     - **`collectionAttempt`** · `object` · required
 
-      Recurring payment collection attempt record.
+      Recurring payment collection attempt record. Fresh responses use UTC with milliseconds for timestamps.
 
       - **`id`** · `string` · required · example `psca_example`
 
@@ -22378,7 +22391,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`metadata`** · `object` · required
 
-        Provider/job metadata for the attempt.
+        Provider and job metadata for the attempt. When present, `retryAfterAt` uses UTC with milliseconds in fresh responses.
 
         One of:
 
@@ -22436,7 +22449,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`transfer`** · `object` · required
 
-      Transfer transaction record.
+      Transfer transaction record. Fresh responses use UTC with milliseconds for timestamps.
 
       - **`fireblocks`** · `object`
 
@@ -22968,7 +22981,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`recurringPayment`** · `object` · required
 
-      Outbound recurring payment record.
+      Outbound recurring payment record. Fresh responses use UTC with milliseconds for collection times.
 
       - **`id`** · `string` · required · example `prp_example`
 
@@ -23078,11 +23091,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        ISO 8601 timestamp.
+        Creation time in UTC with milliseconds.
 
       - **`updatedAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        ISO 8601 timestamp.
+        Last update timestamp. Echo the exact string as `expectedUpdatedAt` when editing this version.
 
     - **`tokenApproval`** · `object`
 
@@ -23368,7 +23381,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`metadata`** · `object` · required
 
-        Provider/job metadata for the attempt.
+        Provider and job metadata for the attempt. When present, `retryAfterAt` uses UTC with milliseconds in fresh responses.
 
         One of:
 
@@ -24169,7 +24182,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
   - **`data`** · `object` · required
 
-    A payment request. Reads never carry its link token.
+    A payment request. Fresh responses use UTC with milliseconds for timestamps. Reads never carry its link token.
 
     - **`id`** · `string` · required · example `preq_example`
 
@@ -24566,7 +24579,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
   - **`data`** · `object` · required
 
-    A payment request. Reads never carry its link token.
+    A payment request. Fresh responses use UTC with milliseconds for timestamps. Reads never carry its link token.
 
     - **`id`** · `string` · required · example `preq_example`
 
@@ -24888,7 +24901,7 @@ Creates an SDP subscription plan record. Prepare the on-chain Solana subscriptio
 
     - **`subscriptionPlan`** · `object` · required
 
-      Recurring payment subscription plan record.
+      Recurring payment subscription plan record. Fresh responses use UTC with milliseconds for creation and update times.
 
       - **`id`** · `string` · required · example `psp_example`
 
@@ -25430,7 +25443,7 @@ Optional overrides used when preparing the Solana subscriptions create-plan tran
 
     - **`subscriptionPlan`** · `object` · required
 
-      Recurring payment subscription plan record.
+      Recurring payment subscription plan record. Fresh responses use UTC with milliseconds for creation and update times.
 
       - **`id`** · `string` · required · example `psp_example`
 
@@ -25725,7 +25738,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`subscriptionPlan`** · `object` · required
 
-      Recurring payment subscription plan record.
+      Recurring payment subscription plan record. Fresh responses use UTC with milliseconds for creation and update times.
 
       - **`id`** · `string` · required · example `psp_example`
 
@@ -25979,7 +25992,7 @@ Updates mutable SDP subscription plan fields.
 
     - **`subscriptionPlan`** · `object` · required
 
-      Recurring payment subscription plan record.
+      Recurring payment subscription plan record. Fresh responses use UTC with milliseconds for creation and update times.
 
       - **`id`** · `string` · required · example `psp_example`
 
@@ -26259,7 +26272,7 @@ Creates a pending SDP subscription record tied to a counterparty. Lifecycle, sch
 
     - **`subscription`** · `object` · required
 
-      Recurring payment subscription record.
+      Recurring payment subscription record. Fresh responses use UTC with milliseconds for timestamps.
 
       - **`id`** · `string` · required · example `psub_example`
 
@@ -26499,6 +26512,8 @@ Source: https://platform.solana.com/docs/reference/api/payments/list-payment-sub
 
 `GET /v1/payments/subscriptions`
 
+`dueBefore` includes subscriptions whose next collection is due at or before that instant.
+
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurring.read` action.
 
 ## Query parameters
@@ -26512,6 +26527,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
   Subscription status.
 
 - **`dueBefore`** · `string` · format `date-time`
+
+  Inclusive upper bound for the next collection due time. Include `Z` or a UTC offset.
 
 - **`page`** · `integer` · greater than 0 · default `1`
 
@@ -26778,7 +26795,7 @@ Inputs for preparing the subscriber-signed Solana subscription authorization tra
 
     - **`subscription`** · `object` · required
 
-      Recurring payment subscription record.
+      Recurring payment subscription record. Fresh responses use UTC with milliseconds for timestamps.
 
       - **`id`** · `string` · required · example `psub_example`
 
@@ -27075,7 +27092,7 @@ Empty request body for preparing subscriber-signed subscription lifecycle transa
 
     - **`subscription`** · `object` · required
 
-      Recurring payment subscription record.
+      Recurring payment subscription record. Fresh responses use UTC with milliseconds for timestamps.
 
       - **`id`** · `string` · required · example `psub_example`
 
@@ -27346,7 +27363,7 @@ Empty request body for preparing subscriber-signed subscription lifecycle transa
 
     - **`subscription`** · `object` · required
 
-      Recurring payment subscription record.
+      Recurring payment subscription record. Fresh responses use UTC with milliseconds for timestamps.
 
       - **`id`** · `string` · required · example `psub_example`
 
@@ -27625,7 +27642,7 @@ Inputs for preparing the collector-signed Solana subscriptions transfer transact
 
     - **`subscription`** · `object` · required
 
-      Recurring payment subscription record.
+      Recurring payment subscription record. Fresh responses use UTC with milliseconds for timestamps.
 
       - **`id`** · `string` · required · example `psub_example`
 
@@ -27719,7 +27736,7 @@ Inputs for preparing the collector-signed Solana subscriptions transfer transact
 
     - **`collectionAttempt`** · `object`
 
-      Recurring payment collection attempt record.
+      Recurring payment collection attempt record. Fresh responses use UTC with milliseconds for timestamps.
 
       - **`id`** · `string` · required · example `psca_example`
 
@@ -27771,7 +27788,7 @@ Inputs for preparing the collector-signed Solana subscriptions transfer transact
 
       - **`metadata`** · `object` · required
 
-        Provider/job metadata for the attempt.
+        Provider and job metadata for the attempt. When present, `retryAfterAt` uses UTC with milliseconds in fresh responses.
 
         One of:
 
@@ -28029,7 +28046,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`subscription`** · `object` · required
 
-      Recurring payment subscription record.
+      Recurring payment subscription record. Fresh responses use UTC with milliseconds for timestamps.
 
       - **`id`** · `string` · required · example `psub_example`
 
@@ -28311,7 +28328,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`metadata`** · `object` · required
 
-        Provider/job metadata for the attempt.
+        Provider and job metadata for the attempt. When present, `retryAfterAt` uses UTC with milliseconds in fresh responses.
 
         One of:
 
@@ -35341,6 +35358,8 @@ Source: https://platform.solana.com/docs/reference/api/earn/list-earn-core-posit
 
 Pass ownerAddress for one wallet or walletId for one SDP custody wallet. Without either, sourceType=address or sourceType=wallet narrows the page. With one owner filter, discover=true adds the wallet's holdings in integrated strategies that SDP didn't open, without importing ownership or inventing acquisition history. SDP leaves out a live value it can't read instead of showing zero. Each position reports costBasis, its net principal, and earned, its live value minus that principal. Both are in the deposit token and null whenever SDP can't state them exactly. includeSummary=true totals everything the filter selects, and costBasisKnown and costBasisCoverage mark where earnings history is unknown. Shares in a pending queued withdrawal leave shares, tokenValue and the totals, so follow them through the withdrawal operation. A held intermediate token stays visible as parIntermediate. A holding drops out once SDP closes it: after a full exit, or when a read finds it empty with nothing pending. Pages still fill up: hasMore=true means limit holdings and a non-null nextCursor.
 
+Start without a cursor to sort by creation time in UTC milliseconds, newest first, with ties broken by position ID. Tracked holdings with unreadable creation times appear last. Discovered holdings use the strategy's catalogue timestamp for sorting when it is readable, and return createdAt as null.
+
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
 ## Query parameters
@@ -35411,9 +35430,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`createdAt`** · `string | null` · required · format `date-time`
 
-      - **`closedAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
+        Creation time in UTC with milliseconds. Null for a discovered holding or when SDP cannot read the creation time.
 
-        ISO 8601 timestamp.
+      - **`closedAt`** · `string | null` · required · format `date-time`
+
+        Closure time in UTC with milliseconds, when known.
 
       - **`shares`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
@@ -35545,9 +35566,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`createdAt`** · `string | null` · required · format `date-time`
 
-          - **`closedAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
+            Creation time in UTC with milliseconds. Null for a discovered holding or when SDP cannot read the creation time.
 
-            ISO 8601 timestamp.
+          - **`closedAt`** · `string | null` · required · format `date-time`
+
+            Closure time in UTC with milliseconds, when known.
 
           - **`shares`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
@@ -35853,9 +35876,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`createdAt`** · `string | null` · required · format `date-time`
 
-    - **`closedAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
+      Creation time in UTC with milliseconds. Null for a discovered holding or when SDP cannot read the creation time.
 
-      ISO 8601 timestamp.
+    - **`closedAt`** · `string | null` · required · format `date-time`
+
+      Closure time in UTC with milliseconds, when known.
 
     - **`shares`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
@@ -40983,6 +41008,10 @@ Every transfer SDP sends or records is a `Transfer`. The fields most flows use:
 | `slot`, `blockTime`, `confirmedAt` | The slot the transaction landed in, its block time, and when SDP saw it land. `blockTime` is often `null` on transfers SDP sends. |
 | `fee` | The network fee in lamports, when known. |
 | `error` | Why the transfer failed. |
+
+SDP returns timestamps on transfers, transfer batches and recipients, payment
+requests, subscription plans, and collection attempts in UTC with milliseconds,
+such as `2026-12-31T22:00:00.000Z`.
 
 An outbound transfer starts at `processing`, and a successful `POST` usually answers `finalized`. See [Verifying a payment](/docs/payments/accept-verification#status-lifecycle) for every status and what it means.
 

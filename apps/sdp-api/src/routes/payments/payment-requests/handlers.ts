@@ -5,6 +5,7 @@ import type {
   PaymentRequest,
   PaymentRequestLink,
 } from "@sdp/types/payments";
+import { normalizeNullableStoredTimestamp, normalizeStoredTimestamp } from "@sdp/types/timestamps";
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import type { PaymentRequestRow } from "@/db/repositories/payment-requests.repository";
 import { createPaymentRequestsRepository } from "@/db/repositories/repository-factory";
@@ -44,14 +45,17 @@ function mapPaymentRequest(row: PaymentRequestRow): PaymentRequest {
     expiresAt: row.expires_at,
     fulfilledByTransferId: row.fulfilled_by_transfer_id,
     paidLate: row.paid_late,
-    lastCheckedAt: row.last_verified_at,
+    lastCheckedAt: normalizeNullableStoredTimestamp(row.last_verified_at),
     canceledByApiKeyId: row.canceled_by_api_key_id,
     canceledByUserId: row.canceled_by_user_id,
-    canceledAt: row.canceled_at,
-    lifecycle: row.lifecycle,
+    canceledAt: normalizeNullableStoredTimestamp(row.canceled_at),
+    lifecycle: row.lifecycle.map((event) => ({
+      ...event,
+      at: normalizeStoredTimestamp(event.at),
+    })),
     createdBy: row.created_by,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
+    createdAt: normalizeStoredTimestamp(row.created_at),
+    updatedAt: normalizeStoredTimestamp(row.updated_at),
   };
 }
 
@@ -157,7 +161,8 @@ export async function createPaymentRequest(
  * 409. The response is the record a read returns, never the link token.
  *
  * A same-key retry after a 5xx reruns rather than replays (`serverErrors: "rerun"`): the cancel
- * is a compare-and-set on its own row, a canceled request answers 200, and a 5xx wrote nothing.
+ * is a compare-and-set on its own row, so a response failure after commit can read the canceled
+ * request again without another mutation.
  *
  * @param c - The request context, after `authorizeExistingPaymentRequest` loaded the request.
  * @returns The canceled payment request.

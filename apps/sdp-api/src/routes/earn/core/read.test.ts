@@ -16,6 +16,7 @@ import {
 } from "@/db/repositories/earn-movements.repository";
 import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositories/earn-wallet-transactions.repository";
 import { app } from "@/index";
+import { encodeKeysetCursor } from "@/lib/keyset-cursor";
 import {
   earnDiscoveryResponseSchema,
   earnPositionsResponseSchema,
@@ -539,6 +540,102 @@ describe("Earn core read contracts", () => {
     ).json()) as { data: EarnPositionsResponse };
     expect(next.data.positions.map((position) => position.id)).toEqual([second.id]);
     expect(next.data.hasMore).toBe(false);
+  });
+
+  it("pages mixed stored clocks by UTC instant and preserves old cursor walks", async () => {
+    const walletId = await seedWallet();
+    const newest = await seedPosition({
+      reference: "newest-clock",
+      walletId,
+      createdAt: "2026-11-17 23:00:00-13:00",
+    });
+    const legacyBound = "2026-11-18T11:00:00.000Z";
+    const anchor = await seedPosition({ reference: "legacy-bound", createdAt: legacyBound });
+    const nextDay = await seedPosition({
+      reference: "next-day-wall-clock",
+      walletId,
+      createdAt: "2026-11-19T00:30:00+14:00",
+    });
+    const tiedOffset = await seedPosition({
+      reference: "offset-tie",
+      walletId,
+      createdAt: "2026-11-18T05:00:00-05:00",
+    });
+    const tiedLegacy = await seedPosition({
+      reference: "legacy-clock-tie",
+      createdAt: "2026-11-18 10:00:00",
+    });
+    const unreadableWallet = await seedPosition({
+      reference: "unreadable-wallet-clock",
+      walletId,
+      createdAt: "unreadable-wallet-clock",
+    });
+    const unreadableAddress = await seedPosition({
+      reference: "unreadable-address-clock",
+      createdAt: "unreadable-address-clock",
+    });
+
+    const readPage = async (before: string | null, includeSummary = false) => {
+      const query = new URLSearchParams({ limit: "1" });
+      if (before !== null) query.set("before", before);
+      if (includeSummary) query.set("includeSummary", "true");
+      const response = await get(`positions?${query}`);
+      expect(response.status).toBe(200);
+      return earnPositionsResponseSchema.parse(await response.json()).data;
+    };
+    const byIdDescending = [tiedOffset.id, tiedLegacy.id].sort().reverse();
+    const unreadableIds = [unreadableWallet.id, unreadableAddress.id].sort().reverse();
+    const expected = [
+      { id: newest.id, createdAt: "2026-11-18T12:00:00.000Z" },
+      { id: anchor.id, createdAt: legacyBound },
+      { id: nextDay.id, createdAt: "2026-11-18T10:30:00.000Z" },
+      ...byIdDescending.map((id) => ({ id, createdAt: "2026-11-18T10:00:00.000Z" })),
+      ...unreadableIds.map((id) => ({ id, createdAt: null })),
+    ];
+    let before: string | null = null;
+    for (const [index, position] of expected.entries()) {
+      const page = await readPage(before);
+      expect(page.positions).toMatchObject([position]);
+      const hasMore = index < expected.length - 1;
+      expect(page.hasMore).toBe(hasMore);
+      if (hasMore) expect(page.nextCursor).toMatch(/^v2\./);
+      else expect(page.nextCursor).toBeNull();
+      if (position.createdAt === null && page.nextCursor !== null) {
+        const summary = await readPage(page.nextCursor, true);
+        expect(summary.positions).toMatchObject(expected.slice(-1));
+        expect(summary.summary?.positionCount).toBe(expected.length);
+        expect(summary.nextCursor).toBeNull();
+      }
+      before = page.nextCursor;
+    }
+
+    const detail = await get(`positions/${newest.id}`);
+    expect(detail.status).toBe(200);
+    expect(await detail.json()).toMatchObject({ data: expected[0] });
+
+    // The later local date was already seen in the old text order. The
+    // earliest local date still follows this legacy cursor despite being
+    // the newest UTC instant.
+    before = encodeKeysetCursor(legacyBound, anchor.id);
+    const legacyRows = [tiedOffset.id, tiedLegacy.id, newest.id];
+    for (const [index, id] of legacyRows.entries()) {
+      const page = await readPage(before);
+      expect(page.positions.map((position) => position.id)).toEqual([id]);
+      const hasMore = index < legacyRows.length - 1;
+      expect(page.hasMore).toBe(hasMore);
+      if (hasMore) {
+        expect(page.nextCursor).not.toBeNull();
+        expect(page.nextCursor).not.toMatch(/^v2\./);
+      } else {
+        expect(page.nextCursor).toBeNull();
+      }
+      before = page.nextCursor;
+    }
+
+    const fromUnreadable = await readPage(
+      encodeKeysetCursor("unreadable-wallet-clock", unreadableWallet.id)
+    );
+    expect(fromUnreadable.positions).toMatchObject([{ id: unreadableAddress.id, createdAt: null }]);
   });
 
   it.each([
