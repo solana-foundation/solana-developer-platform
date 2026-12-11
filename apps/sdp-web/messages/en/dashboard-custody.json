@@ -363,6 +363,8 @@
     "apiKeyWalletsHint": "Limit access to wallets for this API key.",
     "apiKeyWalletsAll": "All wallets in this project",
     "apiKeyWalletsRestrict": "Restrict wallet access",
+    "apiKeyWalletsSelectVisible": "Select all",
+    "apiKeyWalletsClearVisible": "Clear",
     "apiKeyExpiresOn": "Expires on {date}",
     "apiKeyWalletsAllNote": "All {total} wallets, and any added later.",
     "apiKeyWalletsAllNoteOne": "The 1 wallet, and any added later.",
