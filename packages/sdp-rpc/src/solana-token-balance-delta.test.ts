@@ -163,12 +163,13 @@ test("getTransaction surfaces the block time, null when the RPC has none", async
   assert.equal((await read())?.blockTime, null);
 });
 
-for (const { name, meta, known } of [
-  { name: "null metadata", meta: null, known: false },
+for (const { name, meta, known, tokenBalancesKnown } of [
+  { name: "null metadata", meta: null, known: false, tokenBalancesKnown: false },
   {
     name: "successful execution",
     meta: jsonParsedTransactionMeta({ err: null, preTokenBalances: [], postTokenBalances: [] }),
     known: true,
+    tokenBalancesKnown: true,
   },
   {
     name: "successful execution without token metadata",
@@ -178,6 +179,7 @@ for (const { name, meta, known } of [
       postTokenBalances: undefined,
     },
     known: true,
+    tokenBalancesKnown: false,
   },
   {
     name: "failed execution",
@@ -187,6 +189,7 @@ for (const { name, meta, known } of [
       postTokenBalances: [],
     }),
     known: true,
+    tokenBalancesKnown: true,
   },
 ]) {
   test(`getTransaction identifies ${name}`, async () => {
@@ -200,10 +203,12 @@ for (const { name, meta, known } of [
 
     assert.ok(parsed);
     assert.equal(parsed.executionResultKnown, known);
-    assert.equal(
-      parsed.tokenBalancesKnown,
-      meta?.preTokenBalances != null && meta.postTokenBalances != null
-    );
+    // Pinned per case rather than recomputed from `meta`: re-deriving it with
+    // production's own expression (`meta?.preTokenBalances != null && ...`)
+    // would make this assertion unable to fail. A mutation that reports the
+    // balances known when either side is absent — or unknown when both are
+    // present — fails the null-metadata and without-token-metadata cases.
+    assert.equal(parsed.tokenBalancesKnown, tokenBalancesKnown);
     assert.ok(Array.isArray(parsed.preTokenBalances));
     assert.ok(Array.isArray(parsed.postTokenBalances));
   });

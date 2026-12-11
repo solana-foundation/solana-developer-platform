@@ -33,12 +33,23 @@ describe("i18n messages", () => {
     expect(isAppLocale("de")).toBe(false);
   });
 
-  it("resolves typed catalog entries", async () => {
+  it("resolves typed catalog entries", { timeout: 30_000 }, async () => {
     expect(translate(getMessages("en"), "Home.trySdp")).toBe("Try SDP");
-    expect(translate(await loadMessages("es"), "Home.contactUs")).toBe("Contáctanos");
-    expect(translate(await loadMessages("fr"), "Home.contactUs")).toBe("Nous contacter");
-    expect(translate(await loadMessages("pt"), "Home.contactUs")).toBe("Fale conosco");
-    expect(translate(await loadMessages("vi"), "Home.contactUs")).toBe("Liên hệ");
+    // The localized catalogs load as async chunks, so their module transform
+    // (istanbul-instrumented, ~1.5 MB of JSON) lands inside this test. Under
+    // the full suite's parallel workers that has blown the 5s default twice,
+    // so the budget matches the work — and the four independent loads run
+    // together instead of paying their slow tail sequentially.
+    const [es, fr, pt, vi] = await Promise.all([
+      loadMessages("es"),
+      loadMessages("fr"),
+      loadMessages("pt"),
+      loadMessages("vi"),
+    ]);
+    expect(translate(es, "Home.contactUs")).toBe("Contáctanos");
+    expect(translate(fr, "Home.contactUs")).toBe("Nous contacter");
+    expect(translate(pt, "Home.contactUs")).toBe("Fale conosco");
+    expect(translate(vi, "Home.contactUs")).toBe("Liên hệ");
   });
 
   it("keeps the English catalog synchronous and localized catalogs behind loadMessages", () => {

@@ -1,4 +1,3 @@
-import { getAssociatedTokenAddress, getSplAssetVaultAddress } from "@heliuslabs/zolana/addresses";
 import { ASSOCIATED_TOKEN_PROGRAM_ID, SPL_TOKEN_PROGRAM_ID } from "@heliuslabs/zolana/interface";
 import { address } from "@solana/kit";
 import { describe, expect, it } from "vitest";
@@ -8,6 +7,14 @@ import { resolveWithdrawalSettlement } from "./settlement.js";
 const PAYER = address("GsbwXfJraMomNxBcjK1DiP5Mth8ZmQpDUFTmKfhtiHgo");
 const RECIPIENT = address("6Ecs4vFmtiZ7WeQMWZibhFPQF3q3Pmqrb7CQGRJJKQTM");
 const USDC = address(SDP_USDC_MINT);
+// Pinned to the addresses the canonical derivations yield (recorded once from
+// the SPL ATA derivation and zolana's spl_asset_vault PDA, each cross-checked
+// against a manual re-derivation over the same seeds). Deriving the
+// expectations in-test through the same helpers the resolver calls would let
+// a seed or program-id drift cancel out on both sides; pinned literals fail
+// instead.
+const RECIPIENT_USDC_ATA = address("6FwqhRTaTATgZWXXbXmdARGMc4R9ek4qUX8WZFzCsZd4");
+const USDC_SPL_ASSET_VAULT = address("3e7Eqsgt8WMCSmgN3t1j7KDSBmDkryH5DUZxFXwadAmf");
 
 describe("resolveWithdrawalSettlement", () => {
   it.each([
@@ -31,11 +38,6 @@ describe("resolveWithdrawalSettlement", () => {
   });
 
   it("settles USDC through its vault and the recipient's associated token account", async () => {
-    const [expectedAta, expectedVault] = await Promise.all([
-      getAssociatedTokenAddress(RECIPIENT, USDC, SPL_TOKEN_PROGRAM_ID),
-      getSplAssetVaultAddress(USDC),
-    ]);
-
     const settlement = await resolveWithdrawalSettlement({
       payer: PAYER,
       recipient: RECIPIENT,
@@ -44,15 +46,15 @@ describe("resolveWithdrawalSettlement", () => {
 
     expect(settlement.target).toEqual({
       kind: "spl",
-      recipientTokenAccount: expectedAta,
-      splTokenInterface: expectedVault,
+      recipientTokenAccount: RECIPIENT_USDC_ATA,
+      splTokenInterface: USDC_SPL_ASSET_VAULT,
       splInterfaceBump: expect.any(Number),
     });
     expect(settlement.accounts).toEqual({
       kind: "spl",
       mint: USDC,
-      splTokenInterface: expectedVault,
-      recipientTokenAccount: expectedAta,
+      splTokenInterface: USDC_SPL_ASSET_VAULT,
+      recipientTokenAccount: RECIPIENT_USDC_ATA,
       tokenProgram: SPL_TOKEN_PROGRAM_ID,
     });
   });
@@ -79,7 +81,6 @@ describe("resolveWithdrawalSettlement", () => {
       recipient: RECIPIENT,
       asset: USDC,
     });
-    const expectedAta = await getAssociatedTokenAddress(RECIPIENT, USDC, SPL_TOKEN_PROGRAM_ID);
 
     expect(setup).toHaveLength(1);
     const create = setup[0];
@@ -89,7 +90,7 @@ describe("resolveWithdrawalSettlement", () => {
     expect(create?.data).toEqual(Uint8Array.of(1));
     expect(create?.accounts?.map((account) => account.address)).toEqual([
       PAYER,
-      expectedAta,
+      RECIPIENT_USDC_ATA,
       RECIPIENT,
       USDC,
       "11111111111111111111111111111111",
