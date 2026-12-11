@@ -32,7 +32,7 @@ import { SECRET_CONTAINER_PROVIDERS_SQL } from "./provider-credential-secret-cle
 
 const UNENDED = `(${sqlLiteralList(PROVIDER_CREDENTIAL_UNENDED_STATUSES)})`;
 const OPEN_CSR_KEY = `csr.status IN (${sqlLiteralList(FIREBLOCKS_CSR_OPEN_STATUSES)})
-  AND csr.provider_credential_id IS NOT NULL AND sdp_parse_timestamp(csr.expires_at) > clock_timestamp()`;
+  AND csr.provider_credential_id IS NOT NULL AND sdp_try_parse_timestamp(csr.expires_at) > clock_timestamp()`;
 const RINGS_SETTLED = `(${sqlLiteralList(HELIUS_RINGS_SETTLED_OPERATION_STATUSES)})`;
 const RINGS_IN_PROGRESS = `(${sqlLiteralList(HELIUS_RINGS_IN_PROGRESS_OPERATION_STATUSES)})`;
 const OPERATION_TERMINAL = `(${sqlLiteralList(TERMINAL_OPERATION_STATUSES)})`;
@@ -49,7 +49,7 @@ const HOLDS_SECRETS = `(
       (pc.storage_backend = 'encrypted_db' AND pc.encrypted_secret_payload IS NOT NULL)
       OR (pc.storage_backend = 'gcp_secret_manager' AND pc.provider IN ${SECRET_CONTAINER_PROVIDERS_SQL}
         AND (pc.status IN ${UNENDED}
-          OR (pc.status = 'retired' AND sdp_parse_timestamp(pc.secret_retention_expires_at) > clock_timestamp())))
+          OR (pc.status = 'retired' AND sdp_try_parse_timestamp(pc.secret_retention_expires_at) > clock_timestamp())))
       OR (pc.storage_backend = 'gcp_secret_manager' AND pc.provider NOT IN ${SECRET_CONTAINER_PROVIDERS_SQL}
         AND pc.secret_version_ref IS NOT NULL)))
   OR EXISTS (SELECT 1 FROM custody_connections c
@@ -87,14 +87,14 @@ const AWAITS_CUSTODY_WORK = `(
       AND (op.outer_tx_signature IS NOT NULL OR op.signed_transaction IS NOT NULL
         OR op.submission_started_at IS NOT NULL
         OR (op.state IN ${RINGS_IN_PROGRESS}
-          AND op.updated_at::timestamptz > clock_timestamp() - ${RINGS_PREPARATION_WINDOW})))
+          AND (sdp_try_parse_timestamp(op.updated_at) <= clock_timestamp() - ${RINGS_PREPARATION_WINDOW}) IS NOT TRUE)))
 )`;
 
 // Time since the soft delete. 0259 backfilled deleted_at; only an organization
 // the previous image deleted during that rollout falls back to its last
 // update, which the deletion set.
 const WAITING_MS = `floor(extract(epoch FROM
-  clock_timestamp() - sdp_parse_timestamp(COALESCE(o.deleted_at, o.updated_at))) * 1000)`;
+  clock_timestamp() - sdp_try_parse_timestamp(COALESCE(o.deleted_at, o.updated_at))) * 1000)`;
 
 export interface DeletedOrganizationProposal {
   id: string;
@@ -140,7 +140,7 @@ export class DeletedOrganizationSecretsStore {
        JOIN organizations o ON o.id = cp.organization_id AND o.status = 'deleted'
        WHERE cp.organization_id = ? AND cp.kind = 'sign_only' AND cp.provider = 'fireblocks'
          AND cp.status = 'active' AND cp.provider_phase IN (${ACTIVE_PHASES_SQL})
-       ORDER BY cp.created_at, cp.id`,
+       ORDER BY sdp_try_parse_timestamp(cp.created_at), cp.id`,
       [organizationId]
     );
   }
@@ -187,14 +187,14 @@ export class DeletedOrganizationSecretsStore {
       );
       // The organization lock serializes retirements without blocking the
       // foreign-key checks those inserts take on it.
-      const state = await tx.queryOne<{ awaits: boolean; waiting_ms: string }>(
+      const state = await tx.queryOne<{ awaits: boolean; waiting_ms: string | null }>(
         `SELECT ${AWAITS_CUSTODY_WORK} AS awaits, ${WAITING_MS} AS waiting_ms
          FROM organizations o WHERE o.id = ? AND o.status = 'deleted' FOR NO KEY UPDATE`,
         [organizationId]
       );
       if (!state) return { outcome: "not_deleted" };
       if (state.awaits)
-        return { outcome: "awaiting_custody_work", waitingMs: Number(state.waiting_ms) };
+        return { outcome: "awaiting_custody_work", waitingMs: Number(state.waiting_ms ?? 0) };
       return { outcome: "retired", retired: await retireWithin(tx, organizationId) };
     });
   }
@@ -263,7 +263,7 @@ async function retireWithin(
        updated_at = sdp_iso_now()
      WHERE organization_id = ? AND source = 'stored' AND storage_backend = 'gcp_secret_manager'
        AND provider IN ${SECRET_CONTAINER_PROVIDERS_SQL} AND status = 'retired'
-       AND sdp_parse_timestamp(secret_retention_expires_at) > clock_timestamp()`,
+       AND sdp_try_parse_timestamp(secret_retention_expires_at) > clock_timestamp()`,
     [organizationId]
   );
   // Scan the organization's containers on the next tick rather than at their

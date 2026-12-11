@@ -1,7 +1,8 @@
 import type { ByokCustodyProvider, ProviderCredentialStatus } from "@sdp/types/custody";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getDb } from "@/db/client";
+import { asTransactionalClient, getDb } from "@/db/client";
 import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
+import { DeletedOrganizationSecretsStore } from "@/services/stores/deleted-organization-secrets.store";
 import { TEST_CUSTODY_PUBLIC_KEY } from "@/test/fixtures/custody";
 import { testCredentialFingerprint } from "@/test/helpers/custody-connections";
 import { env as baseEnv } from "@/test/helpers/env";
@@ -279,6 +280,33 @@ beforeEach(async () => {
 });
 
 describe("retireOrganizationSecrets", () => {
+  it("holds unreadable deadlines without aborting retirement for valid secrets", async () => {
+    await seedSecrets();
+    await markDeleted();
+    await db().execute(
+      "UPDATE provider_credentials SET secret_retention_expires_at = 'unreadable' WHERE id = 'cred_privy_retired'"
+    );
+    await db().execute(
+      "UPDATE fireblocks_csr_requests SET expires_at = 'unreadable' WHERE id = 'csr_deleted'"
+    );
+
+    expect(await retireDeletedOrganizationSecrets(env)).toEqual({
+      retired: 1,
+      waiting: 0,
+      failed: 0,
+    });
+    expect(await credentials()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "cred_privy_db", encrypted_secret_payload: null }),
+        expect.objectContaining({
+          id: "cred_privy_retired",
+          secret_retention_expires_at: "unreadable",
+        }),
+      ])
+    );
+    expect(await csrRow()).toMatchObject({ status: "active", expires_at: "unreadable" });
+  });
+
   it("leaves an organization that is not deleted untouched", async () => {
     await seedSecrets();
     const before = await credentials();
@@ -621,14 +649,29 @@ describe("retireOrganizationSecrets", () => {
     expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({
       outcome: "awaiting_custody_work",
     });
+    await db().execute(
+      "UPDATE helius_rings_operations SET updated_at = 'unreadable' WHERE id = 'hrop_draft'"
+    );
+    await db().execute("UPDATE organizations SET deleted_at = 'unreadable' WHERE id = ?", [ORG]);
+    expect(await retireDeletedOrganizationSecrets(env)).toEqual({
+      retired: 0,
+      waiting: 1,
+      failed: 0,
+    });
     // A crash left it behind and nothing advances it: no bytes, so no chain to
     // reconcile against, and the wait ends.
     await db().execute(
       `UPDATE helius_rings_operations
-          SET updated_at = to_char(timezone('UTC', now() - interval '31 minutes'), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+          SET updated_at = to_char(timezone('UTC', now() - interval '31 minutes'), 'YYYY-MM-DD HH24:MI:SS')
         WHERE id = 'hrop_draft'`
     );
-    expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({ outcome: "retired" });
+    await db().transaction(async (tx) => {
+      await tx.queryOne("SELECT set_config('TimeZone', ?, true)", [
+        Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ]);
+      const store = new DeletedOrganizationSecretsStore(asTransactionalClient(tx));
+      expect(await store.retire(ORG)).toMatchObject({ outcome: "retired" });
+    });
   });
 });
 

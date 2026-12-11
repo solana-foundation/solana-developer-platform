@@ -122,6 +122,79 @@ describe("daily growth summary", () => {
     expect(growth.lastSevenDays).toEqual({ organizations: 2, signups: 4, mainnetRequests: 1 });
   });
 
+  it("uses half-open UTC days for listings and totals across stored offsets", async () => {
+    const fixtures = [
+      { key: "start", name: "At start", createdAt: "2026-11-15T20:00:00-04:00" },
+      { key: "end", name: "At end", createdAt: "2026-11-16T22:00:00-02:00" },
+      { key: "previous", name: "Previous UTC day", createdAt: "2026-11-16T00:30:00+01:00" },
+      { key: "bad", name: "Unreadable clock", createdAt: "2026-11-16 99:00:00" },
+    ];
+    for (const { key, name, createdAt } of fixtures) {
+      const user = `usr_grow_${key}`;
+      await seedUser(user, `${key}@other.example`, createdAt);
+      await seedOrganization(`org_grow_${key}`, name, createdAt, user);
+    }
+    await seedOrganization("org_before_week", "Before week", "2026-11-09 00:00:00");
+    const requests = [
+      ["org_before_week", "2026-11-09T23:00:00-01:00"],
+      ["org_grow_end", "2026-11-16T22:00:00-02:00"],
+    ] as const;
+    for (const [id, requestedAt] of requests) {
+      await getDb(env)
+        .prepare(
+          `UPDATE organizations SET mainnet_requested_at = ?,
+                  mainnet_requested_by_user_id = 'usr_grow_old',
+                  jurisdiction_country_code = 'SG', terms_accepted_version = '2026-11-03'
+            WHERE id = ?`
+        )
+        .bind(requestedAt, id)
+        .run();
+    }
+
+    const growth = await readDailyGrowth(env, DAY);
+
+    expect(growth.organizations).toEqual([
+      { id: "org_grow_start", name: "At start", adminEmail: "start@other.example" },
+      { id: "org_grow_acme", name: "Acme <!channel>", adminEmail: "ada@acme.example" },
+    ]);
+    expect(growth.signups.map(({ email }) => email)).toEqual([
+      "start@other.example",
+      "ada@acme.example",
+      "bob@other.example",
+    ]);
+    expect(growth.signups[0]?.organization).toEqual({ name: "At start", relation: "created" });
+    expect(growth.previousDay).toEqual({ organizations: 2, signups: 2 });
+    expect(growth.lastSevenDays).toEqual({ organizations: 4, signups: 5, mainnetRequests: 1 });
+  });
+
+  it("attributes organizations using the earliest readable membership instant", async () => {
+    await seedUser("usr_grow_li", "li@acme.example", "2026-11-16 11:00:00");
+    const db = getDb(env);
+    await db
+      .prepare("UPDATE organization_members SET created_at = ? WHERE id = 'mem_org_grow_acme'")
+      .bind("2026-11-16T01:00:00+01:00")
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO organization_members (id, organization_id, user_id, role, status, created_at)
+         VALUES ('mem_grow_li', 'org_grow_acme', 'usr_grow_li', 'admin', 'active', ?),
+                ('mem_grow_bob', 'org_grow_acme', 'usr_grow_bob', 'admin', 'active', ?)`
+      )
+      .bind("2026-11-16 00:00:01", "2026-11-16 99:00:00")
+      .run();
+
+    const growth = await readDailyGrowth(env, DAY);
+
+    expect(growth.organizations[0]?.adminEmail).toBe("ada@acme.example");
+    expect(
+      growth.signups.map(({ email, organization }) => [email, organization?.relation])
+    ).toEqual([
+      ["ada@acme.example", "created"],
+      ["li@acme.example", "joined"],
+      ["bob@other.example", undefined],
+    ]);
+  });
+
   it("escapes names, caps each list, and shows the change from the day before", () => {
     const message = dailyGrowthMessage({
       day: DAY,

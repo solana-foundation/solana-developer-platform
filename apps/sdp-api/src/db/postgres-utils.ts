@@ -29,6 +29,10 @@ export function appendStoredTimestampRange(
   column:
     | "candidate.updated_at"
     | "created_at"
+    | "discharged_at"
+    | "expires_at"
+    | "mainnet_requested_at"
+    | "next_attempt_at"
     | "pt.confirmed_at"
     | "pt.created_at"
     | "pt.updated_at"

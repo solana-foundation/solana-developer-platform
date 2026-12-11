@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getDb } from "@/db/client";
+import { getConnectionString, getDb } from "@/db/client";
 import { createSystemAuditService } from "@/services/audit.service";
 import { pseudonymousEmail } from "@/services/data-retention-policy";
 import { env } from "@/test/helpers/env";
@@ -74,6 +74,69 @@ describe("account PII retention", () => {
       });
     }
   );
+
+  it("uses the same readable UTC cutoff for reporting and scrubbing", async () => {
+    const now = new Date("2026-04-07T10:00:00.000Z");
+    const atCutoff = "2026-03-08T11:00:00+01:00";
+    const afterCutoff = "2026-03-08 10:00:00.001";
+    const unreadable = "2026-03-07 99:00:00";
+    const db = getDb(env);
+    const invitations = [
+      { id: "inv_due", expiry: atCutoff, creation: atCutoff, acceptance: atCutoff },
+      { id: "inv_too_recent", expiry: afterCutoff, creation: atCutoff, acceptance: null },
+      { id: "inv_bad_expiry", expiry: unreadable, creation: atCutoff, acceptance: null },
+      { id: "inv_bad_creation", expiry: atCutoff, creation: unreadable, acceptance: null },
+      { id: "inv_bad_acceptance", expiry: atCutoff, creation: atCutoff, acceptance: unreadable },
+    ];
+    for (const { id, expiry, creation, acceptance } of invitations) {
+      await seedExpiredInvitation(id, 100);
+      await db.execute(
+        `UPDATE invitations SET expires_at = ?, created_at = ?, accepted_at = ? WHERE id = ?`,
+        [expiry, creation, acceptance, id]
+      );
+    }
+
+    for (const { id, createdAt } of [
+      { id: "aalt_due", createdAt: atCutoff },
+      { id: "aalt_too_recent", createdAt: afterCutoff },
+      { id: "aalt_bad_clock", createdAt: unreadable },
+    ]) {
+      await db.execute(
+        `INSERT INTO admin_alerts (id, organization_id, kind, source_key, details, occurred_at, created_at)
+         VALUES (?, ?, 'member_removed', ?, '{"actor":"Personal data"}'::jsonb, ?, ?)`,
+        [id, ORG.id, id, atCutoff, createdAt]
+      );
+      await db.execute(
+        `INSERT INTO admin_alert_deliveries (alert_id, organization_id, user_id, email, status, created_at)
+         VALUES (?, ?, ?, ?, 'sent', ?)`,
+        [id, ORG.id, OWNER.userId, OWNER.email, createdAt]
+      );
+    }
+
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const databaseUrl = new URL(getConnectionString(env));
+    databaseUrl.searchParams.set("options", `-c TimeZone=${zone}`);
+    const zonedEnv = { ...env, DATABASE_URL: databaseUrl.href };
+    expect(await getDb(zonedEnv).queryOne("SELECT current_setting('TimeZone') AS zone")).toEqual({
+      zone,
+    });
+
+    const counts = { invitations: 1, alerts: 1, deliveries: 1, capped: false };
+    expect(await pruneAccountPii(zonedEnv, now)).toEqual({ mode: "dry-run", ...counts });
+    policy.enforce = true;
+    expect(await pruneAccountPii(zonedEnv, now)).toEqual({ mode: "enforce", ...counts });
+    expect(
+      await db.queryMany("SELECT id FROM invitations WHERE pii_pseudonymized_at IS NOT NULL")
+    ).toEqual([{ id: "inv_due" }]);
+    expect(
+      await db.queryMany("SELECT id FROM admin_alerts WHERE details->>'actor' IS NULL")
+    ).toEqual([{ id: "aalt_due" }]);
+    expect(
+      await db.queryMany("SELECT alert_id FROM admin_alert_deliveries WHERE email <> ?", [
+        OWNER.email,
+      ])
+    ).toEqual([{ alert_id: "aalt_due" }]);
+  });
 
   it("approved enforcement scrubs expired invitations once and preserves recent invitations and audit history", async () => {
     policy.enforce = true;

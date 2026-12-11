@@ -24,7 +24,7 @@ import { createPostgresDvpTradeRepository } from "./dvp-trade.repository.postgre
 const TEST_PROJECT_ID = "prj_dvp_repo_test";
 const CUSTODY_WALLET_ID = "cwlt_dvp_repo_test";
 const OTHER_CUSTODY_WALLET_ID = "cwlt_dvp_repo_other";
-const DST_TEST_ZONE = "America/Los_Angeles";
+const TEST_SESSION_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 // The public keys seeded into custody_wallets below. A wallet-scoped read
 // now admits trades where a bound wallet's public key is a PARTY
@@ -637,7 +637,7 @@ describe("DvpTradeRepository (postgres)", () => {
       })
     );
     const listed = await getDb(env).transaction(async (tx) => {
-      await tx.queryOne("SELECT set_config('TimeZone', ?, true)", [DST_TEST_ZONE]);
+      await tx.queryOne("SELECT set_config('TimeZone', ?, true)", [TEST_SESSION_ZONE]);
       await tx.execute(`
         UPDATE dvp_trades
            SET status = 'settled',
@@ -793,7 +793,7 @@ describe("DvpTradeRepository (postgres)", () => {
       }
 
       const listed = await getDb(env).transaction(async (tx) => {
-        await tx.queryOne("SELECT set_config('TimeZone', ?, true)", [DST_TEST_ZONE]);
+        await tx.queryOne("SELECT set_config('TimeZone', ?, true)", [TEST_SESSION_ZONE]);
         const transactionRepo = createPostgresDvpTradeRepository(asTransactionalClient(tx));
         return transactionRepo.listOpenForReconciliation({
           environment: "sandbox",

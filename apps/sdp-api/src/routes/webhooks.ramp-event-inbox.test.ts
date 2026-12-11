@@ -462,6 +462,51 @@ describe("Ramp webhook event inbox", () => {
     expect(redelivery.row.id).not.toBe(discharged.row.id);
   });
 
+  it("archives at the UTC cutoff and keeps newer or unreadable discharge times", async () => {
+    const db = getDb(env);
+    const events = createPostgresRampWebhookEventsRepository(db);
+    const ids = new Map<string, string>();
+    for (const { key, dischargedAt } of [
+      { key: "before", dischargedAt: "2026-06-18T23:59:59.999Z" },
+      { key: "at", dischargedAt: "2026-06-19T01:00:00+01:00" },
+      { key: "after", dischargedAt: "2026-06-19 00:00:00.001" },
+      { key: "unreadable", dischargedAt: "2026-06-18 25:00:00" },
+    ]) {
+      const { row } = await events.insertVerifiedEvent({
+        provider: "stripe",
+        environment: "sandbox",
+        rawBody: "{}",
+        providerEventId: `evt_retention_${key}`,
+      });
+      await events.dischargeEvent(row.id, "ignored");
+      await db.execute("UPDATE ramp_webhook_events SET discharged_at = ? WHERE id = ?", [
+        dischargedAt,
+        row.id,
+      ]);
+      ids.set(key, row.id);
+    }
+
+    await db.transaction(async (tx) => {
+      await tx.queryOne("SELECT set_config('TimeZone', ?, true)", [
+        Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ]);
+      const repository = createPostgresRampWebhookEventsRepository(asTransactionalClient(tx));
+      const cutoff = "2026-06-19T00:00:00.000Z";
+      expect(await repository.archiveDischarged(cutoff, 1)).toBe(1);
+      expect(
+        await tx.queryMany("SELECT id FROM ramp_webhook_events WHERE status = 'archived'")
+      ).toEqual([{ id: ids.get("before") }]);
+      expect(await repository.archiveDischarged(cutoff, 10)).toBe(1);
+      const retained = await tx.queryMany<{ id: string }>(
+        "SELECT id FROM ramp_webhook_events WHERE status = 'discharged'"
+      );
+      expect(retained.map(({ id }) => id)).toEqual(
+        expect.arrayContaining([ids.get("after"), ids.get("unreadable")])
+      );
+      expect(retained).toHaveLength(2);
+    });
+  });
+
   it("persists the event before acking even when the background apply never runs", async () => {
     const applySpy = vi
       .spyOn(replayJobs, "applyStoredRampWebhookEvent")
