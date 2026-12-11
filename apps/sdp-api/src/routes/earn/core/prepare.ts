@@ -332,14 +332,14 @@ async function custodySigning(
   { actor, source }: AuthorizedEarnPreparation,
   movement: MovementOf<"earn">,
   provider: string,
-  sponsored = true
+  swapFundedDeposit = false
 ): Promise<{ custodyWalletId?: string; fee?: VaultFeeMode }> {
   if (source.wallet === null) return {};
   const custodyWalletId = source.wallet.id;
-  if (!sponsored) return { custodyWalletId };
   const fee = await resolveVaultSponsorship(c.env, {
     movement,
     provider,
+    swapFundedDeposit,
     ...preparationContext(actor),
     walletId: custodyWalletId,
     deadline: createVaultDeadline(),
@@ -380,8 +380,7 @@ async function prepareDepositAction(
     amount: intent.amount.value,
     slippageBps: intent.slippageBps ?? policy?.defaultToleranceBps ?? DEFAULT_DEPOSIT_SLIPPAGE_BPS,
     feePayer: intent.feePayer,
-    // Swap-funded deposits use the caller's fee payer or the owner.
-    ...(await custodySigning(c, resolved, "earn.deposit", provider, swap === null)),
+    ...(await custodySigning(c, resolved, "earn.deposit", provider, swap !== null)),
     swap: swap ?? undefined,
   });
   const terms = emptyTerms();

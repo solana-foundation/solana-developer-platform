@@ -2,7 +2,7 @@ import { KORA_ENV_KEYS } from "@sdp/fee-payment";
 import type { FeePaymentEnv } from "@sdp/fee-payment/port";
 import { CUSTODY_MODES, type CustodyMode, type CustodyProvider } from "@sdp/types/custody";
 import type { MovementOf } from "@sdp/types/movements";
-import type { RampProviderId } from "@sdp/types/provider-access";
+import type { EarnProviderId, RampProviderId } from "@sdp/types/provider-access";
 import {
   isCustodyProviderInReleaseChannel,
   isModuleInReleaseChannel,
@@ -152,10 +152,22 @@ export function isEarnHastraDexExitConfigured(
 export type EarnVaultSponsorshipEnv = Pick<Env, "EARN_VAULT_FEE_SPONSORSHIP_ENABLED"> &
   FeePaymentEnv;
 
+type EarnSponsorshipPath = MovementOf<"earn"> | "swap_funded_deposit";
+
 /**
- * Select sponsorship in the movement's cluster. Mainnet Kora's Earn policy
- * covers direct Kamino movements. The signing boundary applies project
- * authorization and spend limits when a movement uses sponsorship.
+ * Mainnet Earn paths admitted by the reviewed Kora policy. Before adding a
+ * path, verify the full transaction against Kora, including rent and any
+ * required user payment (PRO-2664).
+ */
+const MAINNET_EARN_SPONSORSHIP: readonly {
+  provider: EarnProviderId;
+  paths: readonly EarnSponsorshipPath[];
+}[] = [{ provider: "kamino", paths: ["earn.deposit", "earn.withdraw"] }];
+
+/**
+ * Select sponsorship in the movement's cluster. A swap-funded deposit has
+ * its own eligibility because its transaction includes an additional route.
+ * The signing boundary applies project authorization and spend limits.
  */
 export function isEarnVaultSponsorshipEnabled(
   env: EarnVaultSponsorshipEnv,
@@ -163,15 +175,16 @@ export function isEarnVaultSponsorshipEnabled(
     cluster: SolanaCluster;
     provider: string;
     movement: MovementOf<"earn">;
+    swapFundedDeposit?: boolean;
   }
 ): boolean {
   if (!isTruthyFlag(env.EARN_VAULT_FEE_SPONSORSHIP_ENABLED)) return false;
   if (!env[KORA_ENV_KEYS[scope.cluster].serviceUrl]?.trim()) return false;
-  if (scope.cluster === "devnet") return true;
+  const path = scope.swapFundedDeposit ? "swap_funded_deposit" : scope.movement;
+  if (scope.cluster === "devnet") return path !== "swap_funded_deposit";
 
-  return (
-    scope.provider === "kamino" &&
-    (scope.movement === "earn.deposit" || scope.movement === "earn.withdraw")
+  return MAINNET_EARN_SPONSORSHIP.some(
+    ({ provider, paths }) => provider === scope.provider && paths.includes(path)
   );
 }
 

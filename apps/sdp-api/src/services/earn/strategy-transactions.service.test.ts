@@ -65,6 +65,7 @@ async function preparedProviderTransaction(owner: string): Promise<PreparedStrat
     fee_mode: "wallet",
     fee_payer: null,
     movement: "earn.withdraw",
+    swapFundedDeposit: false,
   };
 }
 
@@ -73,7 +74,10 @@ beforeEach(() => {
 });
 
 describe("prepared strategy custody signing", () => {
-  it("checks the stored provider against the mainnet window before sponsor signing", async () => {
+  it.each([
+    { provider: "plume", movement: "earn.withdraw", swapFundedDeposit: false },
+    { provider: "kamino", movement: "earn.deposit", swapFundedDeposit: true },
+  ] as const)("refuses unapproved $provider $movement before sponsor signing", async (path) => {
     const owner = await generateKeyPairSigner();
     const built = await preparedProviderTransaction(owner.address);
     const windowEnv = {
@@ -87,7 +91,7 @@ describe("prepared strategy custody signing", () => {
         sponsorPreparedStrategyTransaction(
           windowEnv,
           scope,
-          { ...built, fee_mode: "sponsored", fee_payer: owner.address },
+          { ...built, ...path, fee_mode: "sponsored", fee_payer: owner.address },
           built.unsigned_transaction
         )
       )

@@ -67,7 +67,7 @@ export type PreparedStrategySigningTarget = Pick<
   | "last_valid_block_height"
   | "fee_mode"
   | "fee_payer"
-> & { movement: MovementOf<"earn"> };
+> & { movement: MovementOf<"earn">; swapFundedDeposit: boolean };
 
 /** Add the admitted owner signature to the exact message shown at preparation. */
 export async function signPreparedStrategyTransaction(
@@ -151,6 +151,7 @@ export async function sponsorPreparedStrategyTransaction(
     deadline,
     movement: built.movement,
     provider: built.provider,
+    swapFundedDeposit: built.swapFundedDeposit,
   });
   if (fee.kind !== "sponsored" || fee.sponsor !== built.fee_payer) {
     throw conflict("Prepared strategy sponsorship changed; refresh before signing");

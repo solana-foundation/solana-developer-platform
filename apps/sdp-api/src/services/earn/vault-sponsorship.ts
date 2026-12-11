@@ -59,6 +59,7 @@ export interface ResolveVaultSponsorshipInput {
   /** The movement the sponsored transaction serves (HOO-1955). */
   movement: MovementOf<"earn">;
   provider: string;
+  swapFundedDeposit?: boolean;
   organizationId: string;
   projectId: string;
   /** Custody wallet id, used as the sponsorship quota actor. */
@@ -90,6 +91,7 @@ export async function resolveVaultSponsorship(
       cluster,
       provider: input.provider,
       movement: input.movement,
+      swapFundedDeposit: input.swapFundedDeposit,
     })
   ) {
     return { kind: "wallet-pays" };

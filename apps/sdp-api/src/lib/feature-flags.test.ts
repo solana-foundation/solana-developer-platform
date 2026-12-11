@@ -168,6 +168,7 @@ describe("isEarnVaultSponsorshipEnabled", () => {
       isEarnVaultSponsorshipEnabled(env, { ...mainnet, movement: "earn.queued_withdraw_cancel" })
     ).toBe(false);
     expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, provider: "veda" })).toBe(false);
+    expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, swapFundedDeposit: true })).toBe(false);
   });
 
   it("uses the devnet flag and endpoint independently of the mainnet window", () => {
@@ -177,6 +178,7 @@ describe("isEarnVaultSponsorshipEnabled", () => {
       provider: "veda",
     } as const;
     expect(isEarnVaultSponsorshipEnabled(env, devnet)).toBe(true);
+    expect(isEarnVaultSponsorshipEnabled(env, { ...devnet, swapFundedDeposit: true })).toBe(false);
     expect(isEarnVaultSponsorshipEnabled({ ...env, KORA_DEVNET_URL: undefined }, devnet)).toBe(
       false
     );

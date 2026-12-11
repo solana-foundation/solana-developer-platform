@@ -848,6 +848,12 @@ and withdrawals across eligible projects. Preparation and worker signing apply
 the same policy. Each sponsored signature requires custody authorization and a
 reservation under the shared sponsorship budgets. Other exits remain wallet-paid.
 
+`MAINNET_EARN_SPONSORSHIP` declares the verified provider and path pairs. Add a
+pair after confirming Kora can sign the full transaction and any required
+user payment is enforced (PRO-2664). Swap-funded deposits have their own entry.
+The worker compares the recorded funding mint with the prepared deposit mint
+to apply the same decision as preparation.
+
 Production defaults to wallet-paid. Set `EARN_VAULT_FEE_SPONSORSHIP_ENABLED` on
 both the API and the operation worker during the approved window (PRO-2006).
 Record the starting flag, live Kora policy and effective budgets before opening
