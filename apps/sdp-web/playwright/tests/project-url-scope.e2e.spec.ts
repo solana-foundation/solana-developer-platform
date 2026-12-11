@@ -21,7 +21,7 @@ test.describe
       await page.goto(projectHref(projects.sandbox, "/dashboard/api-keys"));
       const productionTab = await page.context().newPage();
       await productionTab.goto(projectHref(projects.production, "/dashboard/api-keys"));
-      await expect(productionTab.getByText("No API keys yet")).toBeVisible();
+      await expect(productionTab.getByText("You haven’t created an API key yet")).toBeVisible();
 
       await page.getByRole("link", { name: "Create key", exact: true }).click();
       await page.getByLabel("Name").fill(keyName);
@@ -32,7 +32,7 @@ test.describe
       await page.goto(projectHref(projects.sandbox, "/dashboard/api-keys"));
       await expect(page.getByRole("row", { name: keyName })).toBeVisible({ timeout: 120_000 });
       await productionTab.reload();
-      await expect(productionTab.getByText("No API keys yet")).toBeVisible();
+      await expect(productionTab.getByText("You haven’t created an API key yet")).toBeVisible();
       await expect(productionTab.getByRole("row", { name: keyName })).toHaveCount(0);
     });
 
