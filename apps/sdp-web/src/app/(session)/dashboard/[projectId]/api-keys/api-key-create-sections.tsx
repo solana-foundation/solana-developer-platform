@@ -212,13 +212,14 @@ function parseWalletScope(value: string | null): ApiKeyWalletScope {
 function walletScopeNote(
   scope: ApiKeyWalletScope,
   selected: number,
-  signing: number,
   total: number,
   t: Translate
 ): string {
   switch (scope) {
     case "all":
-      return t("DashboardCustody.apiKeyWalletsCanSign", { signing, total });
+      return total === 1
+        ? t("DashboardCustody.apiKeyWalletsAllNoteOne")
+        : t("DashboardCustody.apiKeyWalletsAllNote", { total });
     case "selected":
       return selected === 1
         ? t("DashboardCustody.apiKeyWalletsSelectedCountOne", { total })
@@ -245,7 +246,6 @@ export function ApiKeyWalletsSection({
 }) {
   const t = useTranslations();
   const noteId = useId();
-  const signing = wallets.filter((wallet) => wallet.isRuntimeExecutionAllowed).length;
   return (
     <fieldset>
       <SectionLegend
@@ -264,7 +264,7 @@ export function ApiKeyWalletsSection({
         <SelectItem value="selected">{t("DashboardCustody.apiKeyWalletsRestrict")}</SelectItem>
       </Select>
       <p id={noteId} className="mt-2 min-h-5 text-sm text-secondary">
-        {walletScopeNote(walletScope, selectedWalletIds.length, signing, wallets.length, t)}
+        {walletScopeNote(walletScope, selectedWalletIds.length, wallets.length, t)}
       </p>
       <AnimatePresence initial={false}>
         {walletScope === "selected" ? (
