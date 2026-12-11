@@ -172,6 +172,27 @@ describe("Plume cached offering details", () => {
     );
   });
 
+  it("ignores default USDC vaults on other chains and rejects two on Plume", async () => {
+    const data = fixture();
+    data.info.nestVaults.push({
+      asset: "USDC",
+      default: true,
+      nestVaultAddress: "0xmonad",
+      chainAssets: [
+        { chainId: 143, assetAddress: "0xmonadasset" },
+        { chainId: 43114, assetAddress: "0xavaxasset" },
+      ],
+    });
+    serve(data);
+    const result = await client.readStrategyComposition(vault.shareMint);
+    assert.equal(result.withdrawalMinimumHours, 24);
+    data.info.nestVaults[1].chainAssets.push({ chainId: PLUME_CHAIN_ID, assetAddress: "0xother" });
+    await assert.rejects(
+      client.readStrategyComposition(vault.shareMint),
+      /default redemption window is unavailable/
+    );
+  });
+
   it("rejects decreasing commitments instead of presenting them as cumulative", async () => {
     const data = fixture();
     data.schedule[1].liquidityUsd = 10;
