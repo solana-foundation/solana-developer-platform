@@ -472,6 +472,16 @@ describe("asynchronous operation execution", () => {
     };
   }
 
+  it("observes an old Managed signed attempt without opening another execution", async () => {
+    const handle = asyncProvider(null);
+    claim.attempt.signedTransaction = signed;
+    await advance();
+    expect(handle.create).not.toHaveBeenCalled();
+    expect(handle.prepare).not.toHaveBeenCalled();
+    expect(mocks.sign).not.toHaveBeenCalled();
+    expect(mocks.sponsor).not.toHaveBeenCalled();
+  });
+
   it("does not start async custody after a new operation loses authority", async () => {
     claim.attempt.executionRequestedAt = new Date().toISOString();
     const handle = asyncProvider(null);
