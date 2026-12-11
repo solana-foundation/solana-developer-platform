@@ -4,7 +4,9 @@
 -- fee-payer signature and broadcasts, so a signer cannot change the fee payer, blockhash or
 -- instructions. A submit claims a `built` row as `submitting` before the sponsor signs and records
 -- it `submitted` with the signed bytes. A build is live while `built` or `submitting`, until its
--- blockhash expires; a subscription has at most one live build per operation.
+-- blockhash expires; a subscription has at most one live build per operation. Instants are
+-- timestamptz at millisecond precision, the precision the API reads back, so a value read from a
+-- row matches it again in an update guard.
 CREATE TABLE payment_subscription_prepared_transactions (
     id TEXT PRIMARY KEY,
     organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
@@ -24,10 +26,10 @@ CREATE TABLE payment_subscription_prepared_transactions (
     error TEXT,
     created_by TEXT,
     initiated_by_key_id TEXT,
-    submitted_at TEXT,
-    finished_at TEXT,
-    created_at TEXT NOT NULL DEFAULT sdp_iso_now(),
-    updated_at TEXT NOT NULL DEFAULT sdp_iso_now(),
+    submitted_at TIMESTAMPTZ,
+    finished_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT date_trunc('milliseconds', now()),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT date_trunc('milliseconds', now()),
     CONSTRAINT payment_subscription_prepared_transactions_submitted_check
         CHECK (status IN ('built', 'submitting', 'expired')
             OR (signed_transaction IS NOT NULL AND signature IS NOT NULL))

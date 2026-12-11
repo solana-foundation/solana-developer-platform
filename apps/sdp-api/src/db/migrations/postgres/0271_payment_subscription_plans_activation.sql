@@ -14,7 +14,7 @@ ALTER TABLE payment_subscription_plans
     ADD COLUMN program_plan_created_at TEXT,
     ADD COLUMN activation_signature TEXT,
     ADD COLUMN activation_last_valid_block_height NUMERIC,
-    ADD COLUMN activated_at TEXT,
+    ADD COLUMN activated_at TIMESTAMPTZ,
     ADD COLUMN recurring_owned BOOLEAN NOT NULL DEFAULT false,
     ADD CONSTRAINT payment_subscription_plans_destination_one_check
         CHECK (num_nonnulls(destination_counterparty_account_id, destination_wallet_id) <= 1)

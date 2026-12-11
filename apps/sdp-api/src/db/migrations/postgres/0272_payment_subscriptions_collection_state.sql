@@ -14,7 +14,7 @@
 ALTER TABLE payment_subscriptions
     ADD COLUMN paused_reason TEXT,
     ADD COLUMN failed_collection_attempts INTEGER NOT NULL DEFAULT 0,
-    ADD COLUMN last_reconciled_at TEXT,
+    ADD COLUMN last_reconciled_at TIMESTAMPTZ,
     ADD COLUMN recurring_owned BOOLEAN NOT NULL DEFAULT false,
     ADD CONSTRAINT payment_subscriptions_paused_reason_check
         CHECK (paused_reason IN (
