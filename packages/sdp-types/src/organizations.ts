@@ -69,6 +69,36 @@ export function memberStatusMayMoveMoney(status: string): boolean {
 }
 
 /**
+ * Where restoring a creator's lost Clerk membership to one Clerk user stands
+ * (ADR 0012), on `organization_members.clerk_membership_restoration_status`
+ * beside the Clerk user it names. `claimed` is committed before Clerk is asked
+ * to add the membership; `confirmed` once Clerk holds it. A Clerk user whose
+ * restoration is confirmed is never restored again.
+ */
+export const CLERK_MEMBERSHIP_RESTORATION_STATUSES = ["claimed", "confirmed"] as const;
+export type ClerkMembershipRestorationStatus =
+  (typeof CLERK_MEMBERSHIP_RESTORATION_STATUSES)[number];
+
+/**
+ * The restoration statuses each may move to. A claim is confirmed by its own
+ * Clerk user; `claimed` is entered again only by another Clerk user's claim.
+ */
+export const CLERK_MEMBERSHIP_RESTORATION_TRANSITIONS = {
+  claimed: ["confirmed", "claimed"],
+  confirmed: ["claimed"],
+} as const satisfies Record<
+  ClerkMembershipRestorationStatus,
+  readonly ClerkMembershipRestorationStatus[]
+>;
+
+/** Takes the raw column. */
+export function isClerkMembershipRestorationStatus(
+  value: string
+): value is ClerkMembershipRestorationStatus {
+  return CLERK_MEMBERSHIP_RESTORATION_STATUSES.some((status) => status === value);
+}
+
+/**
  * `details.reason` on the 403 that refuses a credential of a suspended
  * organization (HOO-2009), from an API key or a dashboard session alike, so
  * neither blames the key nor tells a member they were never admitted. A
@@ -93,8 +123,9 @@ export type InvitationStatus = (typeof INVITATION_STATUSES)[number];
 export const INVITATION_EXPIRED_REASON = "invitation_expired";
 /**
  * `details.reason` on the 409 that refuses a person who already created an
- * organization they still belong to; `details.organizationName` names it, so
- * the dashboard can offer to open it (repeating the request with that name).
+ * organization they still belong to; `details.organizationName` and
+ * `details.organizationId` name it, so the dashboard can offer to open it
+ * (repeating the request with that `organizationId`).
  */
 export const ORGANIZATION_ALREADY_CREATED_REASON = "organization_already_created";
 /**

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { normalizeDecimalString } from "@sdp/types/idempotency";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { conflict } from "@/lib/errors";
 
@@ -78,7 +79,7 @@ const ABANDONED_RESERVATION_AFTER_MS = 10 * 60 * 1000;
 export function isAbandonedReservation(row: { status: string; updated_at: string }): boolean {
   return (
     row.status === "pending" &&
-    Date.now() - Date.parse(row.updated_at) >= ABANDONED_RESERVATION_AFTER_MS
+    Date.now() - parseStoredTimestamp(row.updated_at) >= ABANDONED_RESERVATION_AFTER_MS
   );
 }
 

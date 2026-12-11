@@ -90,7 +90,15 @@ calls admin can always write memberships.
   asks to create an organization: if Clerk answers 404 for the organization in
   their slot (active, or provisioning once mapped), SDP mirrors the deletion (the same writes the webhook makes) and
   the slot is free. Any other Clerk failure deletes nothing.
-- Repeating organization creation under the creator's organization name, while
-  SDP still admits them, restores their Clerk membership if Clerk lost it. The
-  dashboard offers this when creation is refused because they already created
-  one.
+- Repeating organization creation for the creator's organization, while SDP
+  still admits them, restores their Clerk membership only when their Clerk
+  user was linked after they were admitted: the membership went with a deleted
+  Clerk account, and once per Clerk user (`CLERK_MEMBERSHIP_RESTORATION_STATUSES`:
+  claimed before Clerk is asked, confirmed once Clerk holds it; a claim left
+  unconfirmed is finished by a request within five minutes, then reads as a
+  removal). If the Clerk user SDP admitted (or
+  already restored) lacks it, an operator removed it in Clerk; that removal is
+  mirrored and the request refused. The dashboard
+  offers this when creation is refused because they already created one, and
+  names the organization by id, so a request to open it never creates
+  another.

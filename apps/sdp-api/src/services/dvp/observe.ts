@@ -11,6 +11,7 @@
  */
 
 import type { DvpSettlementAvailability, DvpTradeStatus } from "@sdp/types/dvp";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import type { DvpTradeRow } from "@/db/repositories/dvp-trade.repository";
 import type { DvpCloseResolution } from "./closing-transaction";
 
@@ -117,7 +118,7 @@ function deriveMissingTradeAccountStatus(
     if (trade.createSignature === null && trade.createLastValidBlockHeight === null) {
       // Nothing was signed, so nothing can be on chain. The grace period only
       // protects a live request that is still waiting for Kora.
-      const orphaned = nowMs - Date.parse(trade.createdAt) >= DVP_CREATE_CLAIM_GRACE_MS;
+      const orphaned = nowMs - parseStoredTimestamp(trade.createdAt) >= DVP_CREATE_CLAIM_GRACE_MS;
       return orphaned ? "create_failed" : "creating";
     }
     const expiry = trade.createLastValidBlockHeight;
