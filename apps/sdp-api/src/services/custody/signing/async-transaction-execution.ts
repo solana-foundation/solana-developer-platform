@@ -10,6 +10,8 @@ import type { CustodyAsyncTransactionBinding } from "@sdp/types/custody-async-tr
 import type { MovementId } from "@sdp/types/movements";
 import {
   type Address,
+  type AddressesByLookupTableAddress,
+  getBase64Encoder,
   getBase64EncodedWireTransaction,
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
@@ -61,7 +63,7 @@ export function asyncTransactionFingerprint(transaction: Transaction): string {
 }
 
 function decode(row: CustodyAsyncTransactionRow): Transaction {
-  return getTransactionDecoder().decode(Buffer.from(row.unsigned_transaction, "base64"));
+  return getTransactionDecoder().decode(getBase64Encoder().encode(row.unsigned_transaction));
 }
 
 /**
@@ -77,7 +79,7 @@ export async function advanceAsyncCustodyTransaction(input: {
   allowCreate: boolean;
   cancelRequested: boolean;
   /** Lookup-table contents kept beside the row, for verifying the requested message after its tables close. */
-  resolvedLookupAccounts: Record<string, string[]> | null;
+  resolvedLookupAccounts: AddressesByLookupTableAddress;
   reserve: ((transaction: DatabaseExecutor, executionId: string) => Promise<void>) | null;
 }): Promise<CustodyAsyncTransactionRow> {
   const repo = input.repository;

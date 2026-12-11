@@ -10,7 +10,7 @@ import {
   custodyAsyncVerificationSchema,
 } from "@sdp/types/custody-async-transactions";
 import { isMovementId, type MovementId } from "@sdp/types/movements";
-import type { AddressesByLookupTableAddress } from "@solana/kit";
+import { address, type AddressesByLookupTableAddress } from "@solana/kit";
 import { z } from "zod";
 import { asTransactionalClient, type DatabaseClient, type DatabaseExecutor } from "@/db/client";
 import { conflict, internalError } from "@/lib/errors";
@@ -36,10 +36,7 @@ const rowSchema = z
     fingerprint: z.string(),
     principal: moneyPrincipalSchema.nullable(),
     /** Lookup-table contents persisted at prepare time, for verifying the requested message after its tables close. */
-    resolved_lookup_accounts: z
-      .record(z.string(), z.array(z.string()))
-      .transform((value) => value as AddressesByLookupTableAddress)
-      .nullable(),
+    resolved_lookup_accounts: z.record(z.string().transform(address), z.array(z.string().transform(address))),
     status: z.enum(CUSTODY_ASYNC_TRANSACTION_STATUSES),
     provider_transaction_id: z.string().nullable(),
     provider_status: z.string().nullable(),
@@ -52,13 +49,6 @@ const rowSchema = z
   })
   .and(custodyAsyncVerificationSchema);
 export type CustodyAsyncTransactionRow = z.infer<typeof rowSchema>;
-
-/**
- * Every refusal recorded on a completed row stores its reason behind this prefix, so a later pass
- * can tell a provider execution SDP never approved from an on-chain failure.
- */
-export const CUSTODY_EXECUTION_REFUSAL_PREFIX =
-  "The custody provider executed a transaction SDP did not approve: ";
 
 /** One immutable request identity; an unanswered create is recovered by external id, never repeated. */
 export class CustodyAsyncTransactionsRepository {
@@ -98,7 +88,7 @@ export class CustodyAsyncTransactionsRepository {
     fingerprint: string;
     approvalDeadline: Date;
     principal: MoneyPrincipal | null;
-    resolvedLookupAccounts: Record<string, string[]> | null;
+    resolvedLookupAccounts: AddressesByLookupTableAddress;
     reserve: ((transaction: DatabaseExecutor, executionId: string) => Promise<void>) | null;
   }): Promise<CustodyAsyncTransactionRow> {
     await this.db.transaction(async (transaction) => {
@@ -135,9 +125,7 @@ export class CustodyAsyncTransactionsRepository {
           input.fingerprint,
           input.approvalDeadline.toISOString(),
           JSON.stringify(input.principal),
-          input.resolvedLookupAccounts === null
-            ? null
-            : JSON.stringify(input.resolvedLookupAccounts),
+          JSON.stringify(input.resolvedLookupAccounts),
         ]
       );
       if (inserted !== null && input.reserve !== null)
@@ -176,7 +164,7 @@ export class CustodyAsyncTransactionsRepository {
     if (!targets.includes(observation.phase)) return;
     await this.db.execute(
       `UPDATE custody_async_transactions SET status = ?, provider_transaction_id = ?,
-       provider_status = ?, signature = ?, error = ?, last_polled_at = now(),
+       provider_status = ?, signature = ?, error = ?,
        version = version + 1, updated_at = now()
        WHERE organization_id = ? AND project_id = ? AND environment = ? AND external_id = ?
        AND version = ? AND status = ?`,
@@ -225,7 +213,7 @@ export class CustodyAsyncTransactionsRepository {
     error: string
   ): Promise<CustodyAsyncTransactionRow> {
     await this.db.execute(
-      `UPDATE custody_async_transactions SET verification_status = 'failed',
+      `UPDATE custody_async_transactions SET verification_status = 'refused',
       error = ?, version = version + 1, updated_at = now()
       WHERE organization_id = ? AND project_id = ? AND environment = ? AND external_id = ?
       AND status = 'completed' AND verification_status = 'unverified'`,
