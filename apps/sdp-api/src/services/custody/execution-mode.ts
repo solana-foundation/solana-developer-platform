@@ -7,7 +7,7 @@ import type { Env } from "@/types/env";
 /**
  * The movements a provider that cannot sign synchronously may execute itself. Everything else —
  * sponsored fee payments, drains and one-off exits — keeps the synchronous lane, where the
- * provider refuses to sign at its definition.
+ * signing and sponsorship waists refuse providers without synchronous capability.
  */
 const ASYNC_EXECUTION_MOVEMENTS: ReadonlySet<MovementId> = new Set<MovementId>([
   "earn.deposit",

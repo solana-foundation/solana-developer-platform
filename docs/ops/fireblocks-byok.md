@@ -234,8 +234,8 @@ Fireblocks' `SIGNED`, broadcasting and unfamiliar states remain in progress. On
 `COMPLETED`, SDP reads a successful finalized chain receipt, permits only the nonce
 and compute-budget changes, and verifies every value-bearing instruction and fee
 payer against the stored request. Chain bytes are retained for accounting only.
-The observed nonce-consumption height bounds the accounting record; recovery never
-rebroadcasts a signature owned by the async ledger. Provider completion alone does
+Execution height is recorded separately from the prepared build's validation cutoff;
+recovery never rebroadcasts a signature owned by the async ledger. Provider completion alone does
 not establish an Earn payout.
 
 Both the signer waist and sponsor boundary reject async-only wallets with
