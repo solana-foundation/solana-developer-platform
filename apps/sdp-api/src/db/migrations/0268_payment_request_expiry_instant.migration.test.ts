@@ -57,6 +57,37 @@ function run(operation: "check" | "backfill") {
   );
 }
 
+it("rolls back native creates that would lose their expiry to the old mirror", async () => {
+  await client.query(migrationSql);
+  const { wallet } = await runWithTenantDatabaseIdentity(tenant, () =>
+    seedManagedCustodyWallet(runtime, { ...tenant, provider: "local" })
+  );
+  const repo = createPostgresPaymentRequestsRepository(runtime);
+
+  await expect(
+    runWithTenantDatabaseIdentity(tenant, () =>
+      repo.createPaymentRequest({
+        organizationId: tenant.organizationId,
+        projectId: tenant.projectId,
+        custodyWalletId: wallet.id,
+        walletId: wallet.walletId,
+        destinationAddress: wallet.publicKey,
+        token: "USDC",
+        amount: "10",
+        expiresAt: BASE,
+        createdBy: tenant.userId,
+      })
+    )
+  ).rejects.toThrow("payment request expiry did not round-trip through the compatibility mirror");
+  expect(
+    (
+      await client.query("SELECT id FROM payment_requests WHERE project_id = $1", [
+        tenant.projectId,
+      ])
+    ).rows
+  ).toEqual([]);
+});
+
 it("mirrors old writes, resumes after a locked batch, and verifies instants as the runtime role", async () => {
   await seedRequests("request_0268_", 500, BASE);
   await seedRequests("offset_0268_", 1, "2026-03-08T03:30:00.001-07:00");
@@ -70,7 +101,9 @@ it("mirrors old writes, resumes after a locked batch, and verifies instants as t
     });
   const before = await readLegacy();
 
-  await client.query("SET TimeZone TO 'America/Los_Angeles'");
+  await client.query("SELECT set_config('TimeZone', $1, false)", [
+    Intl.DateTimeFormat().resolvedOptions().timeZone,
+  ]);
   await client.query(migrationSql);
   await seedRequests("completed_0268_", 7500, BASE);
   await client.query(readFileSync(path.join(MIGRATIONS_DIR, indexMigrationFile), "utf8"));

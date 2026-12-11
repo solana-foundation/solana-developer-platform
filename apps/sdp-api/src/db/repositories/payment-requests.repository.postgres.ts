@@ -314,49 +314,60 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
       const id = generatePaymentRequestId();
       const publicToken = generatePaymentRequestPublicToken();
       const reference = await generatePaymentRequestReference();
+      const expiry = normalizeNullableStoredTimestamp(input.expiresAt);
 
-      const row = await db
-        .prepare(
-          `INSERT INTO payment_requests (
-             id,
-             public_token,
-             organization_id,
-             project_id,
-             custody_wallet_id,
-             wallet_id,
-             destination_address,
-             token,
-             amount,
-             reference,
-             expires_at,
-             created_by,
-             lifecycle
-           ) VALUES (
-             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-             jsonb_build_array(jsonb_build_object('status', 'awaiting_payment', 'at', sdp_iso_now()))
-           )
-           RETURNING ${PAYMENT_REQUEST_COLUMNS}`
-        )
-        .bind(
-          id,
-          publicToken,
-          input.organizationId,
-          input.projectId,
-          input.custodyWalletId,
-          input.walletId,
-          input.destinationAddress,
-          input.token,
-          input.amount,
-          reference,
-          normalizeNullableStoredTimestamp(input.expiresAt),
-          input.createdBy
-        )
-        .first<Record<string, unknown>>();
+      return db.transaction(async (tx) => {
+        const row = await tx
+          .prepare(
+            `INSERT INTO payment_requests (
+               id,
+               public_token,
+               organization_id,
+               project_id,
+               custody_wallet_id,
+               wallet_id,
+               destination_address,
+               token,
+               amount,
+               reference,
+               expires_at_ts,
+               created_by,
+               lifecycle
+             ) VALUES (
+               ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, sdp_parse_timestamp(?), ?,
+               jsonb_build_array(jsonb_build_object('status', 'awaiting_payment', 'at', sdp_iso_now()))
+             )
+             RETURNING ${paymentRequestColumns.join(", ")},
+               sdp_format_timestamp(expires_at_ts) AS expires_at, payment_requests.expires_at AS legacy_expiry`
+          )
+          .bind(
+            id,
+            publicToken,
+            input.organizationId,
+            input.projectId,
+            input.custodyWalletId,
+            input.walletId,
+            input.destinationAddress,
+            input.token,
+            input.amount,
+            reference,
+            expiry,
+            input.createdBy
+          )
+          .first<Record<string, unknown>>();
 
-      if (!row) {
-        throw internalError("payment_requests INSERT ... RETURNING returned no row");
-      }
-      return mapPaymentRequestRow(row);
+        if (!row) {
+          throw internalError("payment_requests INSERT ... RETURNING returned no row");
+        }
+        // The text-first trigger would discard a native expiry and leave the
+        // request payable indefinitely. Require both columns before committing.
+        if (row.expires_at !== expiry || row.legacy_expiry !== expiry) {
+          throw internalError(
+            "payment request expiry did not round-trip through the compatibility mirror"
+          );
+        }
+        return mapPaymentRequestRow(row);
+      });
     },
 
     async markPaymentRequest(input: MarkPaymentRequestInput) {
