@@ -18,6 +18,7 @@ import {
   API_KEY_ACCESS_PRESETS,
   API_KEY_NAME_MAX_LENGTH,
   type ApiKeyAccessPreset,
+  type ApiKeyAccessRole,
   type ApiKeyExpiryChoice,
   type ApiKeyExpiryResolution,
   accessPresetGrants,
@@ -61,21 +62,15 @@ function ChoiceRow({
   checked: boolean;
   title: string;
   note?: string;
-  onSelect: (() => void) | null;
+  onSelect: () => void;
 }) {
   return (
-    <label
-      className={cn(
-        "flex items-center gap-4 border-b border-border-subtle px-5 py-4 last:border-b-0",
-        onSelect === null ? "cursor-default" : "cursor-pointer"
-      )}
-    >
+    <label className="flex cursor-pointer items-center gap-4 border-b border-border-subtle px-5 py-4 last:border-b-0">
       <input
         type="radio"
         name={name}
         checked={checked}
-        disabled={onSelect === null}
-        onChange={onSelect === null ? undefined : onSelect}
+        onChange={onSelect}
         className="peer sr-only"
       />
       <span
@@ -159,6 +154,13 @@ function permissionCountLabel(count: number, t: Translate): string {
     : t("DashboardCustody.apiKeyRoleCustomCount", { count });
 }
 
+function parseAccessRole(value: string | null): ApiKeyAccessRole {
+  if (value === "custom") return "custom";
+  const preset = API_KEY_ACCESS_PRESETS.find((candidate) => candidate === value);
+  if (preset === undefined) throw new Error(`Unknown API key access role: ${String(value)}`);
+  return preset;
+}
+
 export function ApiKeyAccessSection({
   offered,
   grants,
@@ -171,6 +173,7 @@ export function ApiKeyAccessSection({
   const t = useTranslations();
   const [gridOpen, setGridOpen] = useState(false);
   const gridId = useId();
+  const noteId = useId();
   const role = accessRoleOf(grants, offered);
   const permissionCount = offered.filter((action) => grantsCoverAction(grants, action)).length;
   return (
@@ -179,34 +182,37 @@ export function ApiKeyAccessSection({
         label={t("DashboardCustody.apiKeyAccessLabel")}
         hint={t("DashboardCustody.apiKeyAccessHint")}
       />
-      <ChoiceGroup>
-        {API_KEY_ACCESS_PRESETS.map((preset) => {
-          const copy = accessPresetCopy(preset, t);
-          return (
-            <ChoiceRow
-              key={preset}
-              name="api-key-access-role"
-              checked={role === preset}
-              title={copy.title}
-              note={copy.note}
-              onSelect={() => onChange(accessPresetGrants(preset, offered))}
-            />
-          );
-        })}
+      <Select
+        id="api-key-access-role"
+        ariaLabel={t("DashboardCustody.apiKeyAccessLabel")}
+        ariaDescribedBy={noteId}
+        size="xl"
+        value={role}
+        onValueChange={(value) => {
+          const next = parseAccessRole(value);
+          if (next !== "custom") onChange(accessPresetGrants(next, offered));
+        }}
+      >
+        {API_KEY_ACCESS_PRESETS.map((preset) => (
+          <SelectItem key={preset} value={preset}>
+            {accessPresetCopy(preset, t).title}
+          </SelectItem>
+        ))}
         {role === "custom" ? (
-          <ChoiceRow
-            name="api-key-access-role"
-            checked
-            title={t("DashboardCustody.apiKeyRoleCustom")}
-            note={permissionCountLabel(permissionCount, t)}
-            onSelect={null}
-          />
+          <SelectItem value="custom" disabled>
+            {t("DashboardCustody.apiKeyRoleCustom")}
+          </SelectItem>
         ) : null}
-      </ChoiceGroup>
-      <div className="mt-3 flex justify-end">
+      </Select>
+      <div className="mt-2 flex min-h-5 items-center justify-between gap-4">
+        <p id={noteId} className="min-w-0 text-sm text-secondary">
+          {role === "custom"
+            ? permissionCountLabel(permissionCount, t)
+            : accessPresetCopy(role, t).note}
+        </p>
         <button
           type="button"
-          className="flex items-center gap-1 text-body text-primary transition-colors hover:text-secondary"
+          className="flex shrink-0 items-center gap-1 text-sm text-primary transition-colors hover:text-secondary"
           aria-expanded={gridOpen}
           aria-controls={gridId}
           onClick={() => setGridOpen((open) => !open)}
