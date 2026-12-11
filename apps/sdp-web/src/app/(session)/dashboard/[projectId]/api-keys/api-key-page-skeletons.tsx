@@ -15,7 +15,7 @@ const API_KEY_WALLET_ROW_IDS = ["api-key-wallet-scope-1", "api-key-wallet-scope-
 
 export function ApiKeysTableSkeleton() {
   return (
-    <div aria-busy="true" data-loading-api-key-table>
+    <div aria-busy="true">
       <div className="flex items-center gap-4 border-b border-border-default py-3">
         <SkeletonBlock className="h-3 w-10" />
         <SkeletonBlock className="ml-auto hidden h-3 w-16 @2xl/api-keys:block" />
@@ -134,10 +134,7 @@ export function ApiKeyAuthoringSkeleton() {
         </div>
       </div>
 
-      <div
-        className="shrink-0 border-t border-border-subtle bg-surface px-4 py-4 md:px-6"
-        data-loading-action-bar
-      >
+      <div className="shrink-0 border-t border-border-subtle bg-surface px-4 py-4 md:px-6">
         <div className="mx-auto flex w-full max-w-flow items-center justify-end gap-4">
           <SkeletonBlock className="h-10 w-20 rounded-[10px]" />
           <SkeletonBlock className="h-10 w-24 rounded-[10px]" />

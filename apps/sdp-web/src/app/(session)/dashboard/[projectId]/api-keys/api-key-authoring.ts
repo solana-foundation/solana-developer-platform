@@ -28,17 +28,6 @@ export interface ApiKeyAuthoringDraft {
   allowedIps: string;
 }
 
-export function createApiKeyAuthoringDraft(): ApiKeyAuthoringDraft {
-  return {
-    name: "",
-    expiresAt: "",
-    walletScope: "all",
-    selectedWalletIds: [],
-    grants: [],
-    allowedIps: "",
-  };
-}
-
 /**
  * The actions this deployment lets a key be granted: every grantable action
  * whose routes run in its release channel (`core` always does). Computed on
@@ -188,7 +177,7 @@ function grantsIncludeExecute(grants: readonly Action[]): boolean {
  * that can execute starts on Selected wallets, so it signs with nothing it
  * was not given (HOO-2099); a read-only key starts on All.
  */
-export function defaultWalletScopeForGrants(grants: readonly Action[]): ApiKeyWalletScope {
+function defaultWalletScopeForGrants(grants: readonly Action[]): ApiKeyWalletScope {
   return grantsIncludeExecute(grants) ? "selected" : "all";
 }
 
