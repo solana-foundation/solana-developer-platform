@@ -254,6 +254,22 @@ function EarnActivityToolbar({
  * it started. A row still moving opens its review; one that has ended opens its strategy's
  * record, and stays a plain row when no shelf lists the strategy.
  */
+function ActivityCancel({
+  operation,
+  onReview,
+}: {
+  operation: Operation;
+  onReview: (operation: Operation) => void;
+}) {
+  const canWrite = useCanWrite();
+  const t = useTranslations();
+  return canWrite ? (
+    <Button size="sm" variant="outline" type="button" onClick={() => onReview(operation)}>
+      {t("DashboardEarn.core.cancel")}
+    </Button>
+  ) : null;
+}
+
 function EarnActivityRowView({
   linked,
   onReview,
@@ -275,7 +291,6 @@ function EarnActivityRowView({
     // Shown: the link is spent, so switching back to Activity later does not mark the row again.
     replaceDashboardSearchParams({ [EARN_MOVEMENT_PARAM]: null });
   }, [linked]);
-  const canWrite = useCanWrite();
   const { operation } = row;
   const pending = !isEarnOperationTerminal(operation);
   const record = pending ? undefined : row.record;
@@ -326,10 +341,8 @@ function EarnActivityRowView({
         <span className="block min-w-0" ref={anchorRef}>
           {opener}
         </span>
-        {pending && operation.canCancel && canWrite ? (
-          <Button size="sm" variant="outline" type="button" onClick={() => onReview(operation)}>
-            {t("DashboardEarn.core.cancel")}
-          </Button>
+        {pending && operation.canCancel ? (
+          <ActivityCancel operation={operation} onReview={onReview} />
         ) : null}
       </TableCell>
       <TableCell
