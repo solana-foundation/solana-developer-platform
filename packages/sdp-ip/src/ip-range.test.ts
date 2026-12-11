@@ -26,6 +26,15 @@ describe("isValidIpRange", () => {
       "203.0.113.0/24/extra",
       " 203.0.113.0/24",
       "fe80::1%eth0",
+      // An IPv4 octet past 255: three digits parse, so only the range check rejects it.
+      "999.0.0.1",
+      "256.1.1.1",
+      // An embedded IPv4 quad is valid only in the final group of the address.
+      "1.2.3.4:42::",
+      "::1.2.3.4:42",
+      // One elision only, and the elision must stand for at least one group.
+      "1::2::3",
+      "::1:2:3:4:5:6:7:8",
     ]) {
       assert.equal(isValidIpRange(value), false, value);
     }
@@ -44,6 +53,8 @@ describe("canonicalizeIpRange", () => {
       ["203.0.113.5/0", "0.0.0.0/0"],
       // RFC 5952 form: lowercase, no leading zeros, longest zero run elided.
       ["2001:0DB8:0000:0000:0000:0000:0000:0042", "2001:db8::42"],
+      // Two runs of the same length elide the leftmost one.
+      ["2001:db8:0:0:1:0:0:1", "2001:db8::1:0:0:1"],
       ["2001:db8:1:0:0:0:0:0/48", "2001:db8:1::/48"],
       ["2001:db8::42/64", "2001:db8::/64"],
       ["::", "::"],
@@ -70,6 +81,11 @@ describe("canonicalizeIpRange", () => {
       " 203.0.113.0/24",
       "fe80::1%eth0",
       "010.0.0.1",
+      "999.0.0.1",
+      "1.2.3.4:42::",
+      "::1.2.3.4:42",
+      "1::2::3",
+      "::1:2:3:4:5:6:7:8",
     ]) {
       assert.equal(canonicalizeIpRange(value), null, value);
     }
