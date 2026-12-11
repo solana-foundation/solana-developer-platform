@@ -915,7 +915,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Build unsigned subscription cancel transaction",
     operationId: "buildPaymentSubscriptionCancelUnsignedTransaction",
     description:
-      "Builds the transaction the subscriber signs to cancel an `active` or `paused` subscription; submit it like an authorization, and SDP pays the fee. The cancel takes effect at the end of the current period: until then SDP may still collect that period and the subscriber may resume, and the subscription is `canceling`. After it, the subscription is `canceled` and the subscriber cannot subscribe to the plan again. A subscription a recurring payment owns answers 409.",
+      "Builds the transaction the subscriber signs to cancel an `active` or `paused` subscription; submit it like an authorization, and SDP pays the fee. The cancel takes effect at the end of the current period: until then SDP may still collect that period and the subscriber may resume, and the subscription is `canceling`. After it, the subscription is `canceled` and the subscriber cannot subscribe to the plan again. A subscription a recurring payment owns answers 404.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,
@@ -942,7 +942,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Build unsigned subscription resume transaction",
     operationId: "buildPaymentSubscriptionResumeUnsignedTransaction",
     description:
-      "Builds the transaction the subscriber signs to resume a `canceling` subscription before its cancel takes effect; submit it like an authorization. Once the period has ended the program refuses a resume, and this answers 409. A subscription a recurring payment owns answers 409.",
+      "Builds the transaction the subscriber signs to resume a `canceling` subscription before its cancel takes effect; submit it like an authorization. Once the period has ended the program refuses a resume, and this answers 409. A subscription a recurring payment owns answers 404.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,
@@ -969,7 +969,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Cancel subscription",
     operationId: "cancelPaymentSubscription",
     description:
-      "Stops the subscription for the merchant: SDP never collects from it again, and any build not yet submitted expires. It signs nothing: the subscriber's delegation stays on chain until they cancel it, and the program still lets the plan's owner wallet or its collector wallet pull from it, though SDP sends no collection for a canceled subscription. A canceled subscription answers as it is. A subscription a recurring payment owns answers 409.",
+      "Stops the subscription for the merchant: SDP never collects from it again, and any build not yet submitted expires. It signs nothing: the subscriber's delegation stays on chain until they cancel it, and the program still lets the plan's owner wallet or its collector wallet pull from it, though SDP sends no collection for a canceled subscription. A canceled subscription answers as it is. A subscription a recurring payment owns answers 404.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,

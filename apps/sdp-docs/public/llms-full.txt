@@ -27564,7 +27564,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/build-payment-su
 
 `POST /v1/payments/subscriptions/{subscriptionId}/cancel/build-unsigned-transaction`
 
-The cancel takes effect at the end of the current period: until then SDP may still collect that period and the subscriber may resume, and the subscription is `canceling`. After it, the subscription is `canceled` and the subscriber cannot subscribe to the plan again. A subscription a recurring payment owns answers 409.
+The cancel takes effect at the end of the current period: until then SDP may still collect that period and the subscriber may resume, and the subscription is `canceling`. After it, the subscription is `canceled` and the subscriber cannot subscribe to the plan again. A subscription a recurring payment owns answers 404.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
@@ -27891,7 +27891,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/build-payment-su
 
 `POST /v1/payments/subscriptions/{subscriptionId}/resume/build-unsigned-transaction`
 
-Once the period has ended the program refuses a resume, and this answers 409. A subscription a recurring payment owns answers 409.
+Once the period has ended the program refuses a resume, and this answers 409. A subscription a recurring payment owns answers 404.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
@@ -28218,7 +28218,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/cancel-payment-s
 
 `POST /v1/payments/subscriptions/{subscriptionId}/cancel`
 
-It signs nothing: the subscriber's delegation stays on chain until they cancel it, and the program still lets the plan's owner wallet or its collector wallet pull from it, though SDP sends no collection for a canceled subscription. A canceled subscription answers as it is. A subscription a recurring payment owns answers 409.
+It signs nothing: the subscriber's delegation stays on chain until they cancel it, and the program still lets the plan's owner wallet or its collector wallet pull from it, though SDP sends no collection for a canceled subscription. A canceled subscription answers as it is. A subscription a recurring payment owns answers 404.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
