@@ -365,6 +365,7 @@
     "apiKeyWalletsLabel": "Wallets",
     "apiKeyWalletsHint": "The wallets SDP may sign with for this key.",
     "apiKeyWalletsAll": "All wallets in this project",
+    "apiKeyWalletsRestrict": "Restrict wallet access",
     "apiKeyWalletsCanSign": "{signing} of {total} can sign",
     "apiKeyWalletsSelectedCount": "{count} of {total} selected",
     "apiKeyWalletsSelectedCountOne": "1 of {total} selected",

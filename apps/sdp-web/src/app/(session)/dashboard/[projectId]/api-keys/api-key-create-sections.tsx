@@ -261,7 +261,7 @@ export function ApiKeyWalletsSection({
         onValueChange={(value) => onScopeChange(parseWalletScope(value))}
       >
         <SelectItem value="all">{t("DashboardCustody.apiKeyWalletsAll")}</SelectItem>
-        <SelectItem value="selected">{t("DashboardCustody.selectedWallets")}</SelectItem>
+        <SelectItem value="selected">{t("DashboardCustody.apiKeyWalletsRestrict")}</SelectItem>
       </Select>
       <p id={noteId} className="mt-2 min-h-5 text-sm text-secondary">
         {walletScopeNote(walletScope, selectedWalletIds.length, signing, wallets.length, t)}
