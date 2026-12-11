@@ -23,6 +23,7 @@
 
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { getSignatureStatuses, type SignatureStatusInfo } from "@sdp/rpc/solana";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import type { Signature } from "@solana/kit";
 import type {
   PrivateChannelDepositRepository,
@@ -43,6 +44,11 @@ import type { Env } from "@/types/env";
 
 const STUCK_AFTER_MS = 5 * 60 * 1000;
 const MAX_PER_RUN = 100;
+
+function isStale(deposit: PrivateChannelDepositRow, now: number): boolean {
+  // An unreadable clock cannot establish that the sending request has stopped.
+  return now - parseStoredTimestamp(deposit.updated_at) > STUCK_AFTER_MS;
+}
 
 export async function trackPendingDeposits(env: Env): Promise<void> {
   const repo = createPrivateChannelDepositRepository(env);
@@ -126,7 +132,7 @@ export async function trackPendingDeposits(env: Env): Promise<void> {
         // carries one belongs to a request that died mid-send: the transaction
         // may be on chain. Promote it and let the submitted reconciliation ask
         // the chain, instead of failing a deposit that may have executed.
-        if (now - Date.parse(deposit.updated_at) <= STUCK_AFTER_MS) {
+        if (!isStale(deposit, now)) {
           continue;
         }
         const promoted = await repo.updateDeposit({
@@ -237,7 +243,7 @@ async function failStale(
   reason: string,
   guard: { expectedSignatureAbsent?: boolean } = {}
 ): Promise<void> {
-  if (now - Date.parse(deposit.updated_at) <= STUCK_AFTER_MS) {
+  if (!isStale(deposit, now)) {
     return;
   }
   const failed = await repo.updateDeposit({
@@ -264,7 +270,7 @@ async function applySubmittedVerdict(
 ): Promise<void> {
   if (!status) {
     // Not found on chain; if it's been a while, treat the tx as dropped.
-    if (now - Date.parse(deposit.updated_at) > STUCK_AFTER_MS) {
+    if (isStale(deposit, now)) {
       const reason = "Deposit transaction not found on chain.";
       const failed = await repo.updateDeposit({
         id: deposit.id,

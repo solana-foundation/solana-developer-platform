@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { normalizeStoredTimestamp } from "@sdp/types/timestamps";
 import type { DatabaseClient as AppDb, DatabaseExecutor } from "@/db/client";
 import {
   currentDatabaseIdentity,
@@ -140,6 +141,16 @@ function mapPolicy(row: PolicyRow): SponsorshipBudgetPolicy {
     updatedAt: row.updated_at,
   };
 }
+
+const RECONCILIATION_COLUMNS = `id, status, signature, signed_transaction, reserved_lamports,
+  actual_lamports, attempt, network, organization_id, project_id, fee_payer,
+  provider_config_fingerprint, last_valid_block_height, hour_bucket, day_bucket,
+  miss_count, updated_at, redis_settled_at`;
+const RECONCILIATION_ACTIVE = "status IN ('reserved', 'signed', 'submitted')";
+const RECONCILIATION_REDIS = "(status IN ('committed', 'released') AND redis_settled_at IS NULL)";
+const RECONCILIATION_INSTANT = "sdp_try_parse_timestamp(updated_at)";
+// The legacy branch matches the predicate of idx_sponsorship_budget_reservations_legacy_reconcile.
+const RECONCILIATION_LEGACY = `updated_at IS DISTINCT FROM sdp_format_timestamp(${RECONCILIATION_INSTANT})`;
 
 export class SponsorshipBudgetRepository {
   constructor(private readonly db: AppDb) {}
@@ -697,6 +708,7 @@ export class SponsorshipBudgetRepository {
     updatedBefore: string,
     limit = 250
   ): Promise<SponsorshipReconciliationReservation[]> {
+    const cutoff = normalizeStoredTimestamp(updatedBefore);
     const rows = await this.db.queryMany<{
       id: string;
       status: SponsorshipReservationStatus;
@@ -717,19 +729,23 @@ export class SponsorshipBudgetRepository {
       updated_at: string;
       redis_settled_at: string | null;
     }>(
-      `SELECT id, status, signature, signed_transaction, reserved_lamports, actual_lamports,
-              attempt, network,
-              organization_id, project_id, fee_payer, provider_config_fingerprint,
-              last_valid_block_height, hour_bucket, day_bucket,
-              miss_count, updated_at, redis_settled_at
-       FROM sponsorship_budget_reservations
-       WHERE network = ? AND (
-         (status IN ('reserved', 'signed', 'submitted') AND updated_at <= ?)
-         OR (status IN ('committed', 'released') AND redis_settled_at IS NULL)
-       )
-       ORDER BY updated_at, id
+      `SELECT ${RECONCILIATION_COLUMNS} FROM (
+         (SELECT ${RECONCILIATION_COLUMNS} FROM sponsorship_budget_reservations
+          WHERE network = ? AND NOT (${RECONCILIATION_LEGACY})
+            AND ((${RECONCILIATION_ACTIVE} AND updated_at <= ?) OR ${RECONCILIATION_REDIS})
+          ORDER BY updated_at, id
+          LIMIT ?)
+         UNION ALL
+         (SELECT ${RECONCILIATION_COLUMNS} FROM sponsorship_budget_reservations
+          WHERE network = ? AND (${RECONCILIATION_ACTIVE} OR ${RECONCILIATION_REDIS})
+            AND ${RECONCILIATION_LEGACY}
+            AND (NOT (${RECONCILIATION_ACTIVE}) OR ${RECONCILIATION_INSTANT} <= ?::timestamptz)
+          ORDER BY ${RECONCILIATION_INSTANT} NULLS LAST, id
+          LIMIT ?)
+       ) candidates
+       ORDER BY ${RECONCILIATION_INSTANT} NULLS LAST, id
        LIMIT ?`,
-      [network, updatedBefore, limit]
+      [network, cutoff, limit, network, cutoff, limit, limit]
     );
     return rows.map((row) => ({
       id: row.id,

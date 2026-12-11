@@ -14,6 +14,7 @@ import {
 } from "@sdp/types/provider-access";
 import { z } from "zod";
 import type { DatabaseClient as AppDb } from "@/db/client";
+import { appendStoredTimestampRange } from "@/db/postgres-utils";
 
 function generateRampWebhookEventId(): string {
   return `rwe_${crypto.randomUUID()}`;
@@ -313,22 +314,31 @@ export function createPostgresRampWebhookEventsRepository(db: AppDb): RampWebhoo
     },
 
     async claimReplayable(input) {
+      const ageClauses: string[] = [];
+      const ageValues: unknown[] = [];
+      appendStoredTimestampRange(
+        "created_at",
+        { from: undefined, to: input.createdBefore },
+        ageClauses,
+        ageValues
+      );
       const result = await db
         .prepare(
           `UPDATE ramp_webhook_events
              SET attempts = attempts + 1, updated_at = sdp_iso_now()
            WHERE id IN (
              SELECT id FROM ramp_webhook_events
-              WHERE status = 'pending' AND created_at <= ? AND updated_at <= ? AND attempts < ?
+              WHERE status = 'pending' AND ${ageClauses.join(" AND ")}
+                AND sdp_try_parse_timestamp(updated_at) <= ?::timestamptz AND attempts < ?
                 AND provider = ANY(?::text[]) AND provider <> ALL(?::text[]) AND environment = ANY(?::text[])
-              ORDER BY created_at ASC
+              ORDER BY sdp_try_parse_timestamp(created_at) ASC, id ASC
               LIMIT ?
               FOR UPDATE SKIP LOCKED
            )
            RETURNING *`
         )
         .bind(
-          input.createdBefore,
+          ...ageValues,
           input.createdBefore,
           input.maxAttempts,
           KNOWN_PROVIDERS,
@@ -345,7 +355,8 @@ export function createPostgresRampWebhookEventsRepository(db: AppDb): RampWebhoo
         .prepare(
           `UPDATE ramp_webhook_events
              SET status = 'failed', parked_app_revision = ?, updated_at = sdp_iso_now()
-           WHERE status = 'pending' AND attempts >= ? AND updated_at <= ?
+           WHERE status = 'pending' AND attempts >= ?
+             AND sdp_try_parse_timestamp(updated_at) <= ?::timestamptz
              AND provider = ANY(?::text[]) AND provider <> ALL(?::text[]) AND environment = ANY(?::text[])
            RETURNING *`
         )
@@ -375,7 +386,7 @@ export function createPostgresRampWebhookEventsRepository(db: AppDb): RampWebhoo
              SELECT id FROM ramp_webhook_events
               WHERE status = 'failed' AND NOT terminal AND parked_app_revision IS DISTINCT FROM ?
                 AND provider = ANY(?::text[]) AND provider <> ALL(?::text[]) AND environment = ANY(?::text[])
-              ORDER BY created_at ASC
+              ORDER BY sdp_try_parse_timestamp(created_at) ASC NULLS LAST, id ASC
               LIMIT 100
               FOR UPDATE SKIP LOCKED
            )

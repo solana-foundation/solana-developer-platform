@@ -74,7 +74,7 @@ describe("observeDvpTradeIfStale", () => {
   });
 
   it("re-reads an open trade whose last reading has aged out", async () => {
-    const result = await observeInSandbox(trade());
+    const result = await observeInSandbox(trade({ observedAt: "2026-09-03 20:59:00" }));
 
     expect(readDvpTradeObservation).toHaveBeenCalledTimes(1);
     expect(result.status).toBe("funded");
@@ -83,7 +83,7 @@ describe("observeDvpTradeIfStale", () => {
   // The pairing with the page's poll interval is the whole cost control: most
   // polls must be answered from the row, not from the cluster.
   it("answers from the row when the reading is recent", async () => {
-    await observeInSandbox(trade({ observedAt: new Date(NOW - 1_000).toISOString() }));
+    await observeInSandbox(trade({ observedAt: "2026-09-03 20:59:59" }));
 
     expect(readDvpTradeObservation).not.toHaveBeenCalled();
   });

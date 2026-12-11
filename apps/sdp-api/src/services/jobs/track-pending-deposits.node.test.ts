@@ -194,7 +194,12 @@ describe("trackPendingDeposits", () => {
 
   it("fails a pending deposit that never got broadcast past the stale window", async () => {
     depositRepo.listNonTerminal.mockResolvedValueOnce([
-      depositRow({ id: "d5", status: "pending", signature: null, updated_at: STALE_ISO }),
+      depositRow({
+        id: "d5",
+        status: "pending",
+        signature: null,
+        updated_at: "2026-07-16 23:54:59.999",
+      }),
     ]);
 
     await trackInSandbox();
@@ -202,6 +207,23 @@ describe("trackPendingDeposits", () => {
     expect(depositRepo.updateDeposit).toHaveBeenCalledWith(
       expect.objectContaining({ id: "d5", status: "failed", expectedStatus: "pending" })
     );
+  });
+
+  it("keeps pending deposits with unreadable ages or an age at the cutoff", async () => {
+    depositRepo.listNonTerminal.mockResolvedValueOnce([
+      depositRow({
+        id: "at_cutoff",
+        status: "pending",
+        signature: null,
+        updated_at: "2026-07-16 23:55:00",
+      }),
+      depositRow({ id: "unknown", status: "pending", signature: null, updated_at: "unreadable" }),
+      depositRow({ id: "signed", status: "pending", signature: "sig", updated_at: "unreadable" }),
+    ]);
+
+    await trackInSandbox();
+
+    expect(depositRepo.updateDeposit).not.toHaveBeenCalled();
   });
 
   it("promotes a stale pending deposit that carries a signature and asks the chain", async () => {
