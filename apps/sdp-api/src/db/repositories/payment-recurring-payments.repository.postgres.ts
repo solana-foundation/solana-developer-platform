@@ -17,6 +17,7 @@ import {
 } from "@sdp/types/payments";
 import { z } from "zod";
 import type { DatabaseExecutor } from "@/db/client";
+import { appendStoredTimestampRange } from "@/db/postgres-utils";
 import { AppError, conflict } from "@/lib/errors";
 import type {
   ClaimedRecurringPaymentRow,
@@ -364,28 +365,46 @@ export function createPostgresPaymentRecurringPaymentsRepository(
 ): PaymentRecurringPaymentsRepository {
   return {
     async listStaleLifecyclePayments({ environment, staleBefore, limit }) {
+      const bounds: string[] = [];
+      const values: unknown[] = [];
+      appendStoredTimestampRange(
+        "rp.updated_at",
+        { from: undefined, to: staleBefore },
+        bounds,
+        values
+      );
       const result = await db
         .prepare(
           `SELECT rp.* FROM payment_recurring_payments rp
            JOIN projects p ON p.id = rp.project_id
           WHERE p.environment = ?
             AND rp.status = ANY(?::text[])
-            AND rp.updated_at <= ? ORDER BY rp.updated_at ASC LIMIT ?`
+            AND ${bounds.join(" AND ")}
+          ORDER BY sdp_try_parse_timestamp(rp.updated_at), rp.id LIMIT ?`
         )
-        .bind(environment, [...RECURRING_PAYMENT_STATUSES_RECOVERABLE_BY_CRON], staleBefore, limit)
+        .bind(environment, [...RECURRING_PAYMENT_STATUSES_RECOVERABLE_BY_CRON], ...values, limit)
         .all<Record<string, unknown>>();
       return result.rows.map(mapRecurringPaymentRow);
     },
     async listStaleUpdatePayments({ environment, staleBefore, limit }) {
+      const bounds: string[] = [];
+      const values: unknown[] = [];
+      appendStoredTimestampRange(
+        "rp.updated_at",
+        { from: undefined, to: staleBefore },
+        bounds,
+        values
+      );
       const result = await db
         .prepare(
           `SELECT rp.organization_id, rp.project_id, rp.id, rp.updated_at,
-                COUNT(*) OVER () AS stale_count, MIN(rp.updated_at) OVER () AS oldest_updated_at
+                COUNT(*) OVER () AS stale_count,
+                sdp_format_timestamp(MIN(sdp_try_parse_timestamp(rp.updated_at)) OVER ()) AS oldest_updated_at
            FROM payment_recurring_payments rp JOIN projects p ON p.id = rp.project_id
-          WHERE p.environment = ? AND rp.status = 'updating' AND rp.updated_at <= ?
-          ORDER BY rp.updated_at DESC, rp.id DESC LIMIT ?`
+          WHERE p.environment = ? AND rp.status = 'updating' AND ${bounds.join(" AND ")}
+          ORDER BY sdp_try_parse_timestamp(rp.updated_at) DESC, rp.id DESC LIMIT ?`
         )
-        .bind(environment, staleBefore, limit)
+        .bind(environment, ...values, limit)
         .all<Record<string, unknown>>();
       return result.rows.map(
         (row): StalePaymentRecurringPaymentUpdateRow => staleUpdateRowSchema.parse(row)
@@ -396,7 +415,10 @@ export function createPostgresPaymentRecurringPaymentsRepository(
         .prepare(
           `SELECT * FROM (
            SELECT rp.*, a.updated_at AS attempt_updated_at,
-                  ROW_NUMBER() OVER (PARTITION BY rp.id ORDER BY CASE WHEN a.status = 'confirmed' THEN 0 ELSE 1 END, a.updated_at ASC) AS attempt_rank
+                  ROW_NUMBER() OVER (
+                    PARTITION BY rp.id ORDER BY CASE WHEN a.status = 'confirmed' THEN 0 ELSE 1 END,
+                    sdp_try_parse_timestamp(a.updated_at) NULLS LAST, a.id
+                  ) AS attempt_rank
              FROM payment_recurring_payments rp
              JOIN payment_subscription_collection_attempts a
                ON a.organization_id = rp.organization_id AND a.project_id = rp.project_id
@@ -406,8 +428,10 @@ export function createPostgresPaymentRecurringPaymentsRepository(
               AND rp.status = ANY(?::text[])
               AND rp.next_collection_due_at IS NOT NULL
               AND a.status = ANY(?::text[])
-              AND ((a.status = 'processing' AND a.updated_at <= ?) OR (rp.status = 'active' AND a.status = 'confirmed'))
-         ) recoverable_attempts WHERE attempt_rank = 1 ORDER BY attempt_updated_at ASC LIMIT ?`
+              AND ((a.status = 'processing' AND sdp_try_parse_timestamp(a.updated_at) <= ?::timestamptz)
+                OR (rp.status = 'active' AND a.status = 'confirmed'))
+         ) recoverable_attempts WHERE attempt_rank = 1
+          ORDER BY sdp_try_parse_timestamp(attempt_updated_at) NULLS LAST, id LIMIT ?`
         )
         .bind(
           environment,
@@ -420,11 +444,19 @@ export function createPostgresPaymentRecurringPaymentsRepository(
       return result.rows.map(mapRecoverableCollectionRecurringPaymentRow);
     },
     async listDueCollectionPayments({ environment, dueBefore, retryBefore, limit }) {
+      const bounds: string[] = [];
+      const values: unknown[] = [];
+      appendStoredTimestampRange(
+        "rp.next_collection_due_at",
+        { from: undefined, to: dueBefore },
+        bounds,
+        values
+      );
       const result = await db
         .prepare(
           `SELECT rp.* FROM payment_recurring_payments rp
            JOIN projects p ON p.id = rp.project_id
-          WHERE p.environment = ? AND rp.status = 'active' AND rp.next_collection_due_at IS NOT NULL AND rp.next_collection_due_at <= ?
+          WHERE p.environment = ? AND rp.status = 'active' AND ${bounds.join(" AND ")}
             AND NOT EXISTS (SELECT 1 FROM payment_subscription_collection_attempts active_attempt
               WHERE active_attempt.organization_id = rp.organization_id AND active_attempt.project_id = rp.project_id
                 AND active_attempt.subscription_id = rp.subscription_id AND active_attempt.due_at = rp.next_collection_due_at
@@ -432,12 +464,13 @@ export function createPostgresPaymentRecurringPaymentsRepository(
             AND NOT EXISTS (SELECT 1 FROM payment_subscription_collection_attempts failed_attempt
               WHERE failed_attempt.organization_id = rp.organization_id AND failed_attempt.project_id = rp.project_id
                 AND failed_attempt.subscription_id = rp.subscription_id AND failed_attempt.due_at = rp.next_collection_due_at
-                AND failed_attempt.status = 'failed' AND failed_attempt.updated_at > ?)
-          ORDER BY rp.next_collection_due_at ASC LIMIT ?`
+                AND failed_attempt.status = 'failed'
+                AND (sdp_try_parse_timestamp(failed_attempt.updated_at) <= ?::timestamptz) IS NOT TRUE)
+          ORDER BY sdp_try_parse_timestamp(rp.next_collection_due_at), rp.id LIMIT ?`
         )
         .bind(
           environment,
-          dueBefore,
+          ...values,
           [...COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE],
           retryBefore,
           limit
@@ -689,7 +722,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
               AND project_id = ?
               AND (
                 status = 'pending_activation'
-                OR (status = 'activating' AND ?::text IS NOT NULL AND updated_at <= ?)
+                OR (status = 'activating' AND sdp_try_parse_timestamp(updated_at) <= ?::timestamptz)
               )
               AND (?::text IS NULL OR updated_at = ?)
           RETURNING *`
@@ -700,7 +733,6 @@ export function createPostgresPaymentRecurringPaymentsRepository(
           params.recurringPaymentId,
           params.organizationId,
           params.projectId,
-          staleBefore,
           staleBefore,
           params.expectedUpdatedAt ?? null,
           params.expectedUpdatedAt ?? null
@@ -862,7 +894,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
               AND project_id = ?
               AND (
                 (status = ? AND paused_reason IS NOT DISTINCT FROM ?::text)
-                OR (?::text IS NULL AND status = ? AND updated_at <= ?)
+                OR (?::text IS NULL AND status = ? AND sdp_try_parse_timestamp(updated_at) <= ?::timestamptz)
               )
           RETURNING *`
         )
@@ -970,7 +1002,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
               AND project_id = ?
               AND (
                 status = 'active'
-                OR (status = 'updating' AND ?::text IS NOT NULL AND updated_at <= ?)
+                OR (status = 'updating' AND sdp_try_parse_timestamp(updated_at) <= ?::timestamptz)
               )
           RETURNING *`
         )
@@ -980,7 +1012,6 @@ export function createPostgresPaymentRecurringPaymentsRepository(
           input.recurringPaymentId,
           input.organizationId,
           input.projectId,
-          staleBefore,
           staleBefore
         )
         .first<Record<string, unknown>>();

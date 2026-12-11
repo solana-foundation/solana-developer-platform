@@ -24,9 +24,9 @@ export function paymentRequestExpiryTextSql(qualifier: "" | "pr." = ""): string 
   return `COALESCE(sdp_format_timestamp(${qualifier}expires_at_ts), ${qualifier}expires_at)`;
 }
 
-/** Add inclusive instant bounds to indexed creation timestamps stored as text. */
+/** Add inclusive instant bounds to indexed timestamps stored as text. */
 export function appendStoredTimestampRange(
-  column: "created_at" | "pt.created_at",
+  column: "created_at" | "pt.created_at" | "rp.next_collection_due_at" | "rp.updated_at",
   range: { from: string | undefined; to: string | undefined },
   clauses: string[],
   values: unknown[]
