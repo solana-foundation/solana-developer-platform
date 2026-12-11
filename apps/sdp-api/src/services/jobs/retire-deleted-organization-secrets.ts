@@ -60,6 +60,12 @@ export async function retireOrganizationSecrets(
         "deleted_organization_secrets_retired"
       );
       break;
+    case "blocked_by_unreadable_deadlines":
+      getLogger().warn(
+        { organizationId, ...retirement.retired },
+        "deleted_organization_secrets_blocked_by_unreadable_deadlines"
+      );
+      break;
     case "awaiting_custody_work": {
       getLogger().info(
         { organizationId, waitingMs: retirement.waitingMs },
@@ -100,6 +106,7 @@ export async function retireDeletedOrganizationSecrets(
         case "awaiting_custody_work":
           result.waiting += 1;
           break;
+        case "blocked_by_unreadable_deadlines":
         case "not_deleted":
           break;
         default: {
@@ -119,12 +126,16 @@ export async function retireDeletedOrganizationSecrets(
   // past a day warns however many organizations are queued. A wait whose start
   // is unreadable may already be past a day, so it warns too. A proposal or
   // operation that never reaches a terminal result is what alerting keys on.
-  const { waiting, oldestWaitingMs, unknownWaits } = await store.waitingSummary();
-  if (waiting > 0) {
-    const log = { waiting, oldestWaitingMs, unknownWaits };
-    if (unknownWaits > 0 || (oldestWaitingMs !== null && oldestWaitingMs > WAIT_WARNING_MS))
-      getLogger().warn(log, "deleted_organization_secrets_wait_summary");
-    else getLogger().info(log, "deleted_organization_secrets_wait_summary");
+  const summary = await store.waitingSummary();
+  const { waiting, oldestWaitingMs, unknownWaits, blockedByUnreadableDeadlines } = summary;
+  if (
+    blockedByUnreadableDeadlines > 0 ||
+    unknownWaits > 0 ||
+    (oldestWaitingMs !== null && oldestWaitingMs > WAIT_WARNING_MS)
+  ) {
+    getLogger().warn(summary, "deleted_organization_secrets_wait_summary");
+  } else if (waiting > 0) {
+    getLogger().info(summary, "deleted_organization_secrets_wait_summary");
   }
   return result;
 }

@@ -281,32 +281,61 @@ beforeEach(async () => {
 });
 
 describe("retireOrganizationSecrets", () => {
-  it("holds unreadable deadlines without aborting retirement for valid secrets", async () => {
-    await seedSecrets();
-    await markDeleted();
-    await db().execute(
-      "UPDATE provider_credentials SET secret_retention_expires_at = 'unreadable' WHERE id = 'cred_privy_retired'"
-    );
-    await db().execute(
-      "UPDATE fireblocks_csr_requests SET expires_at = 'unreadable' WHERE id = 'csr_deleted'"
-    );
+  it.each([
+    {
+      secret: "CSR key",
+      corruptDeadline:
+        "UPDATE fireblocks_csr_requests SET expires_at = 'unreadable' WHERE id = 'csr_deleted'",
+      readDeadline:
+        "SELECT expires_at AS deadline FROM fireblocks_csr_requests WHERE id = 'csr_deleted'",
+    },
+    {
+      secret: "retired credential",
+      corruptDeadline:
+        "UPDATE provider_credentials SET secret_retention_expires_at = 'unreadable' WHERE id = 'cred_privy_retired'",
+      readDeadline:
+        "SELECT secret_retention_expires_at AS deadline FROM provider_credentials WHERE id = 'cred_privy_retired'",
+    },
+  ])(
+    "warns about a $secret with an unreadable deadline while retiring valid secrets",
+    async ({ corruptDeadline, readDeadline }) => {
+      await seedSecrets();
+      await markDeleted();
+      await db().execute(corruptDeadline);
 
-    expect(await retireDeletedOrganizationSecrets(env)).toEqual({
-      retired: 1,
-      waiting: 0,
-      failed: 0,
-    });
-    expect(await credentials()).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ id: "cred_privy_db", encrypted_secret_payload: null }),
-        expect.objectContaining({
-          id: "cred_privy_retired",
-          secret_retention_expires_at: "unreadable",
-        }),
-      ])
-    );
-    expect(await csrRow()).toMatchObject({ status: "active", expires_at: "unreadable" });
-  });
+      const info = vi.spyOn(getLogger(), "info");
+      const warn = vi.spyOn(getLogger(), "warn");
+      expect(await retireDeletedOrganizationSecrets(env)).toEqual({
+        retired: 0,
+        waiting: 0,
+        failed: 0,
+      });
+      expect(info).not.toHaveBeenCalledWith(
+        expect.anything(),
+        "deleted_organization_secrets_retired"
+      );
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({ organizationId: ORG }),
+        "deleted_organization_secrets_blocked_by_unreadable_deadlines"
+      );
+      expect(await credentials()).toContainEqual(
+        expect.objectContaining({ id: "cred_privy_db", encrypted_secret_payload: null })
+      );
+
+      // The held secret remains visible after all actionable work moved.
+      warn.mockClear();
+      expect(await retireDeletedOrganizationSecrets(env)).toEqual({
+        retired: 0,
+        waiting: 0,
+        failed: 0,
+      });
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        { waiting: 0, oldestWaitingMs: null, unknownWaits: 0, blockedByUnreadableDeadlines: 1 },
+        "deleted_organization_secrets_wait_summary"
+      );
+      expect(await db().queryOne(readDeadline)).toEqual({ deadline: "unreadable" });
+    }
+  );
 
   it("leaves an organization that is not deleted untouched", async () => {
     await seedSecrets();
@@ -668,7 +697,7 @@ describe("retireOrganizationSecrets", () => {
       "deleted_organization_secrets_awaiting_custody_work"
     );
     expect(warn).toHaveBeenCalledWith(
-      { waiting: 1, oldestWaitingMs: null, unknownWaits: 1 },
+      { waiting: 1, oldestWaitingMs: null, unknownWaits: 1, blockedByUnreadableDeadlines: 0 },
       "deleted_organization_secrets_wait_summary"
     );
     // A crash left it behind and nothing advances it: no bytes, so no chain to

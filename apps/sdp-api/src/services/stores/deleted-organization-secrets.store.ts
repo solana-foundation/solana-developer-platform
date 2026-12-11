@@ -32,7 +32,10 @@ import { SECRET_CONTAINER_PROVIDERS_SQL } from "./provider-credential-secret-cle
 
 const UNENDED = `(${sqlLiteralList(PROVIDER_CREDENTIAL_UNENDED_STATUSES)})`;
 const OPEN_CSR_KEY = `csr.status IN (${sqlLiteralList(FIREBLOCKS_CSR_OPEN_STATUSES)})
-  AND csr.provider_credential_id IS NOT NULL AND sdp_try_parse_timestamp(csr.expires_at) > clock_timestamp()`;
+  AND csr.provider_credential_id IS NOT NULL`;
+const LIVE_CSR_KEY = `${OPEN_CSR_KEY} AND sdp_try_parse_timestamp(csr.expires_at) > clock_timestamp()`;
+const CONTAINER_CREDENTIAL = `pc.storage_backend = 'gcp_secret_manager'
+  AND pc.provider IN ${SECRET_CONTAINER_PROVIDERS_SQL}`;
 const RINGS_SETTLED = `(${sqlLiteralList(HELIUS_RINGS_SETTLED_OPERATION_STATUSES)})`;
 const RINGS_IN_PROGRESS = `(${sqlLiteralList(HELIUS_RINGS_IN_PROGRESS_OPERATION_STATUSES)})`;
 const OPERATION_TERMINAL = `(${sqlLiteralList(TERMINAL_OPERATION_STATUSES)})`;
@@ -47,7 +50,7 @@ const HOLDS_SECRETS = `(
   EXISTS (SELECT 1 FROM provider_credentials pc
     WHERE pc.organization_id = o.id AND pc.source = 'stored' AND (
       (pc.storage_backend = 'encrypted_db' AND pc.encrypted_secret_payload IS NOT NULL)
-      OR (pc.storage_backend = 'gcp_secret_manager' AND pc.provider IN ${SECRET_CONTAINER_PROVIDERS_SQL}
+      OR (${CONTAINER_CREDENTIAL}
         AND (pc.status IN ${UNENDED}
           OR (pc.status = 'retired' AND sdp_try_parse_timestamp(pc.secret_retention_expires_at) > clock_timestamp())))
       OR (pc.storage_backend = 'gcp_secret_manager' AND pc.provider NOT IN ${SECRET_CONTAINER_PROVIDERS_SQL}
@@ -57,9 +60,21 @@ const HOLDS_SECRETS = `(
   OR EXISTS (SELECT 1 FROM helius_rings_connections h
     WHERE h.organization_id = o.id AND h.status <> 'deactivated')
   OR EXISTS (SELECT 1 FROM fireblocks_csr_requests csr
-    WHERE csr.organization_id = o.id AND ${OPEN_CSR_KEY})
+    WHERE csr.organization_id = o.id AND ${LIVE_CSR_KEY})
   OR EXISTS (SELECT 1 FROM private_channel_users pcu
     WHERE pcu.organization_id = o.id AND pcu.spc_credential_ciphertext IS NOT NULL)
+)`;
+
+// These deadlines hold their secrets without taking a slot from actionable
+// retirement work. A NULL retention marker can already be cleared.
+const HAS_UNREADABLE_SECRET_DEADLINE = `(
+  EXISTS (SELECT 1 FROM fireblocks_csr_requests csr
+    WHERE csr.organization_id = o.id AND ${OPEN_CSR_KEY}
+      AND sdp_try_parse_timestamp(csr.expires_at) IS NULL)
+  OR EXISTS (SELECT 1 FROM provider_credentials pc
+    WHERE pc.organization_id = o.id AND pc.source = 'stored' AND ${CONTAINER_CREDENTIAL}
+      AND pc.status = 'retired' AND pc.secret_retention_expires_at IS NOT NULL
+      AND sdp_try_parse_timestamp(pc.secret_retention_expires_at) IS NULL)
 )`;
 
 // Retirement waits for every piece of work that still needs the org's
@@ -111,7 +126,10 @@ export interface RetiredOrganizationSecrets {
 }
 
 export type OrganizationSecretRetirement =
-  | { outcome: "retired"; retired: RetiredOrganizationSecrets }
+  | {
+      outcome: "retired" | "blocked_by_unreadable_deadlines";
+      retired: RetiredOrganizationSecrets;
+    }
   /** `waitingMs` counts from the soft delete; null when that time is unreadable. */
   | { outcome: "awaiting_custody_work"; waitingMs: number | null }
   | { outcome: "not_deleted" };
@@ -165,8 +183,8 @@ export class DeletedOrganizationSecretsStore {
    * Move every secret the organization holds into its terminal state, in one
    * transaction. Idempotent, and a no-op unless the organization is deleted.
    *
-   * @returns What moved, or why nothing did: the organization is not deleted,
-   *   or still has custody work that needs its Credentials or Connections.
+   * @returns What moved and whether unreadable deadlines are still holding
+   *   secrets, or why the organization could not start retirement.
    */
   retire(organizationId: string): Promise<OrganizationSecretRetirement> {
     return this.db.transaction(async (tx) => {
@@ -188,8 +206,13 @@ export class DeletedOrganizationSecretsStore {
       );
       // The organization lock serializes retirements without blocking the
       // foreign-key checks those inserts take on it.
-      const state = await tx.queryOne<{ awaits: boolean; waiting_ms: string | null }>(
-        `SELECT ${AWAITS_CUSTODY_WORK} AS awaits, ${WAITING_MS} AS waiting_ms
+      const state = await tx.queryOne<{
+        awaits: boolean;
+        waiting_ms: string | null;
+        has_unreadable_deadlines: boolean;
+      }>(
+        `SELECT ${AWAITS_CUSTODY_WORK} AS awaits, ${WAITING_MS} AS waiting_ms,
+           ${HAS_UNREADABLE_SECRET_DEADLINE} AS has_unreadable_deadlines
          FROM organizations o WHERE o.id = ? AND o.status = 'deleted' FOR NO KEY UPDATE`,
         [organizationId]
       );
@@ -199,27 +222,33 @@ export class DeletedOrganizationSecretsStore {
           outcome: "awaiting_custody_work",
           waitingMs: state.waiting_ms === null ? null : Number(state.waiting_ms),
         };
-      return { outcome: "retired", retired: await retireWithin(tx, organizationId) };
+      return {
+        outcome: state.has_unreadable_deadlines ? "blocked_by_unreadable_deadlines" : "retired",
+        retired: await retireWithin(tx, organizationId),
+      };
     });
   }
 
   /**
-   * Every deleted organization still waiting on custody work, however many
-   * the sweep's batch reaches: how many, the longest wait with a readable
-   * start, and how many waits have an unreadable one.
+   * Count custody waits and organizations with unreadable secret deadlines
+   * across all deleted organizations, including those outside the sweep batch.
    */
   async waitingSummary(): Promise<{
     waiting: number;
     oldestWaitingMs: number | null;
     unknownWaits: number;
+    blockedByUnreadableDeadlines: number;
   }> {
     const row = await this.db.queryOne<{
       waiting: number;
       oldest_waiting_ms: string | null;
       unknown_waits: number;
+      blocked_by_unreadable_deadlines: number;
     }>(
       `SELECT count(*)::int AS waiting, max(${WAITING_MS})::text AS oldest_waiting_ms,
-         (count(*) FILTER (WHERE ${WAIT_START} IS NULL))::int AS unknown_waits
+         (count(*) FILTER (WHERE ${WAIT_START} IS NULL))::int AS unknown_waits,
+         (SELECT count(*)::int FROM organizations o
+          WHERE o.status = 'deleted' AND ${HAS_UNREADABLE_SECRET_DEADLINE}) AS blocked_by_unreadable_deadlines
        FROM organizations o
        WHERE o.status = 'deleted' AND ${HOLDS_SECRETS} AND ${AWAITS_CUSTODY_WORK}`
     );
@@ -230,6 +259,7 @@ export class DeletedOrganizationSecretsStore {
       waiting: row.waiting,
       oldestWaitingMs: row.oldest_waiting_ms === null ? null : Number(row.oldest_waiting_ms),
       unknownWaits: row.unknown_waits,
+      blockedByUnreadableDeadlines: row.blocked_by_unreadable_deadlines,
     };
   }
 }
@@ -330,7 +360,7 @@ async function retireWithin(
 
   const csrKeys = await tx.execute(
     `UPDATE fireblocks_csr_requests csr SET expires_at = sdp_iso_now()
-     WHERE csr.organization_id = ? AND ${OPEN_CSR_KEY}`,
+     WHERE csr.organization_id = ? AND ${LIVE_CSR_KEY}`,
     [organizationId]
   );
   const privateChannelCredentials = await tx.execute(
