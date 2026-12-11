@@ -207,7 +207,11 @@ function executedMessageLookupTables(
 ): AddressesByLookupTableAddress {
   const tables: AddressesByLookupTableAddress = {};
   if (message.version !== 0 || message.addressTableLookups === undefined) return tables;
-  if (loaded === null) return tables;
+  if (loaded === null) throw serviceUnavailable("Waiting for finalized lookup-account metadata");
+  const writableCount = message.addressTableLookups.reduce((count, lookup) => count + lookup.writableIndexes.length, 0);
+  const readonlyCount = message.addressTableLookups.reduce((count, lookup) => count + lookup.readonlyIndexes.length, 0);
+  if (loaded.writable.length !== writableCount || loaded.readonly.length !== readonlyCount)
+    throw serviceUnavailable("Finalized lookup-account metadata is incomplete");
   let writableOffset = 0;
   let readonlyOffset = 0;
   for (const lookup of message.addressTableLookups) {

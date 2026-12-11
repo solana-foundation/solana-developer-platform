@@ -9,7 +9,7 @@
 -- contents are checked to be objects, not arrays or scalars.
 --
 -- Blocking: custody_async_transactions holds one row per accepted async
--- execution and the column is nullable, so the add takes only a brief lock.
+-- execution. The constant empty-object default adds no table rewrite.
 
 SET LOCAL lock_timeout = '5s';
 
