@@ -691,7 +691,7 @@ export class CustodyRuntimeTargets {
     const { organizationId, projectId, custodyWalletId } = wallet;
     const target = await this.resolveExactWalletRecord(organizationId, projectId, custodyWalletId);
     this.assertRuntimeExecutionAllowed(target, custodyWalletId);
-    if (custodyExecutionMode(target.provider, movement) === "async")
+    if (!CUSTODY_PROVIDER_CAPABILITIES[target.provider].supportsSynchronousSigning)
       throw badRequest("This custody provider requires async transaction execution", {
         reason: "async_custody_required",
         provider: target.provider,
@@ -843,6 +843,9 @@ export class CustodyRuntimeTargets {
       } else {
         if (!hasCustodyDefinition(target.provider))
           throw conflict("Custody provider has no async implementation");
+        if (creates) await assertManagedCustodyUseAllowed(this.db, {
+          organizationId: wallet.organizationId, projectId: wallet.projectId, provider: target.provider,
+        });
         access = managedAccess(this.env, target.provider);
         account = { mode: "managed" };
       }

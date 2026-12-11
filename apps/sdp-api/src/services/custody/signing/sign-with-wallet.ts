@@ -8,13 +8,12 @@ import {
 } from "@sdp/custody/outcome";
 import type { SignRequest } from "@sdp/custody/provider";
 import { SigningError } from "@sdp/custody/signing";
-import type { CustodyProvider } from "@sdp/types/custody";
+import { CUSTODY_PROVIDER_CAPABILITIES, type CustodyProvider } from "@sdp/types/custody";
 import type { MovementId } from "@sdp/types/movements";
 import { getAbortablePromise, type SignatureBytes } from "@solana/kit";
 import { custodyPolicyRefused, signingBlocked } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { describeError } from "@/runtime/money-path-events";
-import { custodyExecutionMode } from "@/services/custody/execution-mode";
 
 /** How often a Custody Proposal is read while the request waits for its signature. */
 const PROPOSAL_READ_INTERVAL_MS = 1_000;
@@ -92,7 +91,7 @@ export async function signWithWallet(
 ): Promise<SignatureBytes> {
   // A movement the provider executes itself never signs here; everything else signs even for a
   // provider whose only other lane is async, and meets the provider's own refusal if it cannot.
-  if (custodyExecutionMode(options.provider, options.movement) === "async")
+  if (!CUSTODY_PROVIDER_CAPABILITIES[options.provider].supportsSynchronousSigning)
     throw new SigningError("Custody provider requires async execution", "INVALID_REQUEST");
   if (client.sign) {
     return signatureOf(await client.sign(request, options.signal), options.provider);
