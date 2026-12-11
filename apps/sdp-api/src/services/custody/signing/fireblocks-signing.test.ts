@@ -336,7 +336,7 @@ describe("Fireblocks executes asynchronously", () => {
     expect(providerFetch.mock.calls.map((args) => new Request(...args).method)).toEqual(["GET"]);
   });
 
-  it("refuses an expired create with an unknown outcome when the provider cannot find it", async () => {
+  it("keeps an expired create with an unknown outcome open when the provider cannot find it", async () => {
     const input = await setup(BYOK_WALLET);
     providerFetch
       .mockImplementationOnce(async () =>
@@ -345,11 +345,9 @@ describe("Fireblocks executes asynchronously", () => {
       .mockRejectedValueOnce(new Error("Lost response"));
     await expect(advanceAsyncCustodyTransaction(input)).rejects.toThrow();
     vi.spyOn(Date, "now").mockReturnValue(input.approvalDeadline.getTime());
-    // The provider create is idempotent by external id, so a POST that left would still be
-    // findable: not-found past the deadline ends the attempt as one that never sent.
     expect(await advanceAsyncCustodyTransaction(input)).toMatchObject({
-      status: "failed",
-      error: "not_sent",
+      status: "submitting",
+      error: null,
     });
     expect(
       providerFetch.mock.calls.filter((args) => new Request(...args).method === "POST")
