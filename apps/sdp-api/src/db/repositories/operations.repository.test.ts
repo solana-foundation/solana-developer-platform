@@ -100,6 +100,55 @@ const signed = {
 };
 
 describe("durable operations repository", () => {
+  it("serializes cancellation with the bounded async dispatch", async () => {
+    const claim = await createClaim();
+    await repository().requestExecution(scope, claim);
+    const entered = deferred<void>();
+    const finish = deferred<void>();
+    const dispatch = repository().withClaimLock(scope, claim, async (operation) => {
+      expect(operation.cancelRequestedAt).toBeNull();
+      entered.resolve();
+      await finish.promise;
+      return "provider accepted";
+    });
+    await entered.promise;
+    const cancellation = repository().requestCancellation(scope, claim.operation.id);
+    try {
+      await vi.waitFor(async () => {
+        const row = await getDb(env).queryOne<{ waiting: boolean }>(
+          `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+            AND wait_event_type = 'Lock' AND query LIKE '%UPDATE operations SET cancel_requested_at%') AS waiting`
+        );
+        expect(row?.waiting).toBe(true);
+      });
+    } finally {
+      finish.resolve();
+    }
+    expect(await dispatch).toBe("provider accepted");
+    expect((await cancellation).cancelRequestedAt).not.toBeNull();
+    await repository().withClaimLock(scope, claim, async (operation) => {
+      expect(operation.cancelRequestedAt).not.toBeNull();
+    });
+  });
+
+  it("wakes cancellation immediately and preserves it when the stale worker releases", async () => {
+    const claim = await createClaim();
+    await repository().requestExecution(scope, claim);
+    await getDb(env).execute(
+      "UPDATE operations SET next_check_at = now() + interval '5 minutes', recovery_check_count = 5 WHERE id = ?",
+      [claim.operation.id]
+    );
+    await repository().requestCancellation(scope, claim.operation.id);
+    expect(await repository().releaseRecovery(scope, claim)).toBe(true);
+    const due = await getDb(env).queryOne<{ due: boolean }>(
+      "SELECT next_check_at <= now() AS due FROM operations WHERE id = ?",
+      [claim.operation.id]
+    );
+    expect(due?.due).toBe(true);
+    const recovered = await repository().claimRecovery(scope, claim.operation.id);
+    expect(recovered?.operation.cancelRequestedAt).not.toBeNull();
+  });
+
   beforeEach(async () => {
     await seedTestDatabase(env);
     const db = getDb(env);

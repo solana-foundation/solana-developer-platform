@@ -318,6 +318,15 @@ async function readProjectedPartnerDepositVolume(
   return projectedVolume.parse(row).projected;
 }
 
+function actionAfterCancellation(
+  action: OperationNextAction | null,
+  cancelRequestedAt: string | null
+): OperationNextAction | null {
+  if (cancelRequestedAt !== null && action?.type === "sign_in_provider")
+    return { type: "wait", reason: "Waiting for custody cancellation" };
+  return action;
+}
+
 function parseRecord(value: unknown): OperationRecord {
   const row = rowSchema.parse(value);
   const operation = operationSchema.parse({
@@ -328,7 +337,7 @@ function parseRecord(value: unknown): OperationRecord {
     intent: row.intent,
     actionId: row.action_id,
     version: row.action_version,
-    nextAction: row.next_action,
+    nextAction: actionAfterCancellation(row.next_action, row.cancel_requested_at),
     terms: {
       ...row.terms,
       // A rollback image can refresh an action without writing the new column.
@@ -489,6 +498,32 @@ export function createOperationsRepository(db: DatabaseClient) {
       [id, ...scopeValues(scope)]
     );
   }
+  async function recordCancellationWithin(tx: DatabaseExecutor, scope: OperationScope, id: string) {
+    const row = await tx.queryOne(
+      `UPDATE operations SET cancel_requested_at = COALESCE(cancel_requested_at, sdp_iso_now()),
+        next_check_at = now(), recovery_check_count = 0,
+        next_action = CASE WHEN next_action ->> 'type' = 'sign_in_provider'
+          THEN ?::jsonb ELSE next_action END, updated_at = sdp_iso_now()
+       WHERE id = ? AND ${scopeSql}
+         AND status NOT IN (${sqlLiteralList(TERMINAL_OPERATION_STATUSES)})
+       RETURNING ${OPERATION_COLUMNS}`,
+      [
+        JSON.stringify({ type: "wait", reason: "Waiting for custody cancellation" }),
+        id,
+        ...scopeValues(scope),
+      ]
+    );
+    if (row === null) return (await requireRecord(tx, scope, id, false)).operation;
+    await wakeRecovery(tx, scope, id);
+    await notifyChangeWithin(tx, {
+      environment: scope.environment,
+      projectId: scope.projectId,
+      kind: "operation",
+      id,
+    });
+    return parseRecord(row).operation;
+  }
+
   async function releaseAsyncLeaseWithin(
     tx: DatabaseExecutor,
     scope: OperationScope,
@@ -1123,6 +1158,15 @@ export function createOperationsRepository(db: DatabaseClient) {
       });
     },
 
+    /** The durable custody claim already exists; hold cancellation's lock across its bounded create. */
+    async withClaimLock<T>(
+      scope: OperationScope,
+      claim: OperationClaim,
+      work: (operation: Operation) => Promise<T>
+    ): Promise<T> {
+      return db.transaction(async (tx) => work((await requireClaim(tx, scope, claim)).operation));
+    },
+
     /**
      * Atomically assign the async lane and legacy observation/dispatch fences before create.
      * Only an unsigned, unbound sync attempt can enter this lane. An existing async attempt
@@ -1182,7 +1226,9 @@ export function createOperationsRepository(db: DatabaseClient) {
           throw conflict("Operation settlement resource changed");
         const nextAction = isTerminalOperationStatus(update.status)
           ? null
-          : operationNextActionForWriteSchema.nullable().parse(update.nextAction);
+          : operationNextActionForWriteSchema
+              .nullable()
+              .parse(actionAfterCancellation(update.nextAction, before.cancelRequestedAt));
         const resourceRef = operationReferenceSchema.nullable().parse(update.resourceRef);
         const error = operationSchema.shape.error.parse(update.error);
         const changed = await tx.queryOne(
@@ -1224,14 +1270,7 @@ export function createOperationsRepository(db: DatabaseClient) {
 
     /** Cancellation records intent; no acknowledgement is projected as a terminal outcome. */
     async requestCancellation(scope: OperationScope, id: string): Promise<Operation> {
-      const row = await db.queryOne(
-        `UPDATE operations SET cancel_requested_at = COALESCE(cancel_requested_at, sdp_iso_now()),
-           updated_at = sdp_iso_now() WHERE id = ? AND ${scopeSql}
-           AND status NOT IN (${sqlLiteralList(TERMINAL_OPERATION_STATUSES)}) RETURNING ${OPERATION_COLUMNS}`,
-        [id, ...scopeValues(scope)]
-      );
-      if (row !== null) return parseRecord(row).operation;
-      return (await requireRecord(db, scope, id, false)).operation;
+      return db.transaction((tx) => recordCancellationWithin(tx, scope, id));
     },
 
     /** The operation lock serializes pre-submit cancellation with durable acceptance. */
@@ -1240,13 +1279,7 @@ export function createOperationsRepository(db: DatabaseClient) {
         const row = await requireRecord(tx, scope, id, true);
         const attempt = await currentAttempt(tx, scope, row.operation);
         if (attempt?.executionLane === "async" && row.operation.canCancel) {
-          await tx.execute(
-            `UPDATE operations SET cancel_requested_at = COALESCE(cancel_requested_at, sdp_iso_now())
-            WHERE id = ? AND ${scopeSql}`,
-            [id, ...scopeValues(scope)]
-          );
-          await wakeRecovery(tx, scope, id);
-          return (await requireRecord(tx, scope, id, false)).operation;
+          return recordCancellationWithin(tx, scope, id);
         }
         await assertUnsubmitted(tx, scope, row);
         if (row.operation.status === "cancelled") return row.operation;
@@ -1360,16 +1393,20 @@ export function createOperationsRepository(db: DatabaseClient) {
         (await db.execute(
           `UPDATE operations SET claim_token = NULL, claim_until = NULL,
            next_check_at = now() + make_interval(secs => CASE
+             WHEN cancel_requested_at IS DISTINCT FROM ?::text THEN 0
              WHEN ${RECENT_OPERATION_EXECUTION_SQL} THEN 2
              WHEN status <> ? THEN 15 ELSE
              LEAST(CASE WHEN next_action ->> 'type' = 'sign_in_provider' THEN 60 ELSE 300 END,
                15 * power(2, LEAST(recovery_check_count, 5))) END),
-           recovery_check_count = CASE WHEN status <> ? THEN 0
+           recovery_check_count = CASE WHEN cancel_requested_at IS DISTINCT FROM ?::text THEN 0
+             WHEN status <> ? THEN 0
              WHEN ${RECENT_OPERATION_EXECUTION_SQL} THEN recovery_check_count
              ELSE LEAST(recovery_check_count + 1, 5) END
          WHERE id = ? AND ${scopeSql} AND claim_token = ? AND fence = ? AND claim_until > now()`,
           [
+            claim.operation.cancelRequestedAt,
             claim.operation.status,
+            claim.operation.cancelRequestedAt,
             claim.operation.status,
             claim.operation.id,
             ...scopeValues(scope),

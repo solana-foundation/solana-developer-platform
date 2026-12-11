@@ -16,6 +16,7 @@ import { getLogger } from "@/runtime/logger";
 import { createOperationsService } from "@/services/operations.service";
 import type { Env } from "@/types/env";
 import {
+  AsyncTransactionNotSentError,
   advanceAsyncCustodyTransaction,
   type CustodyAsyncTransactionHandle,
 } from "./async-transaction-execution";
@@ -116,10 +117,21 @@ export async function advanceAsyncOperation(input: {
     // lookup tables close, so they persist beside the prepared build.
     resolvedLookupAccounts = await resolveRequestedLookupTables(input.unsignedTransaction);
   }
+  const dispatchHandle: CustodyAsyncTransactionHandle = {
+    ...handle,
+    create: (...args) =>
+      service.repository.withClaimLock(scope, claim, async (current) => {
+        if (current.cancelRequestedAt !== null)
+          throw new AsyncTransactionNotSentError(
+            conflict("Custody execution was cancelled before dispatch")
+          );
+        return handle.create(...args);
+      }),
+  };
   const progress = () =>
     advanceAsyncCustodyTransaction({
       repository,
-      handle,
+      handle: dispatchHandle,
       externalId: claim.attempt.id,
       transaction: getTransactionDecoder().decode(
         getBase64Encoder().encode(input.unsignedTransaction)
@@ -205,6 +217,7 @@ async function operationAdmission(
       execution_id: row.id,
       error_name: cause instanceof Error ? cause.name : "UnknownError",
     });
-    return { allowed: false, error };
+    // An outage is not a refusal. A prior recovery error cannot authorize cancellation.
+    return { allowed: false, error: null };
   }
 }

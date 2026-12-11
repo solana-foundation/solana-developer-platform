@@ -26,6 +26,7 @@ import { createOperationsRepository } from "@/db/repositories/operations.reposit
 import { runAsMoneyPrincipal } from "@/lib/money-principal";
 import { approvalDeadlines } from "@/routes/operations/approval-deadlines";
 import * as admittedSigner from "@/services/custody/signing/admitted-signer";
+import { advanceAsyncOperation } from "@/services/custody/signing/async-operation-execution";
 import {
   advanceAsyncCustodyTransaction,
   asyncTransactionFingerprint,
@@ -148,15 +149,17 @@ function transaction(memo = "approved economic input") {
   );
 }
 function answer(status: string) {
-  return fromProvider({
+  const response = {
     id: "provider-1",
     status,
     externalTxId: providerId,
     operation: "PROGRAM_CALL",
     assetId: "SOL_TEST",
     source: { type: "VAULT_ACCOUNT", id: "42" },
-    txHash: status === "COMPLETED" ? chainSignature : undefined,
-  });
+  };
+  return status === "COMPLETED"
+    ? fromProvider({ ...response, txHash: chainSignature })
+    : fromProvider(response);
 }
 async function setup(walletId: string) {
   const handle = await new CustodyRuntimeTargets(getDb(env), env).asyncTransactionHandle<"earn">(
@@ -179,6 +182,71 @@ async function setup(walletId: string) {
 }
 
 describe("Fireblocks executes asynchronously", () => {
+  it("refuses a stale worker create when cancellation won the prepared operation lock", async () => {
+    const db = getDb(env);
+    const operations = createOperationsRepository(db);
+    const operationScope = { ...scope, environment: "sandbox" as const };
+    const { record } = await operations.createOrReplay({
+      ...operationScope,
+      source: { walletId: BYOK_WALLET },
+      intent: { kind: "earn.withdraw", positionId: "position", amount: { kind: "all" } },
+      principal: { kind: "member", userId: "usr_async" },
+      requestKey: "cancel-before-dispatch",
+      fingerprint: "action",
+      prepared: {
+        nextAction: { type: "submit" },
+        terms: { expiresAt: null, estimate: null, minimum: null, fees: null, options: [] },
+        buildRef: { kind: "earn.strategy_transaction", id: "build" },
+      },
+    });
+    const claim = await operations.claimAction(
+      operationScope,
+      record.operation.id,
+      record.operation
+    );
+    await operations.requestExecution(operationScope, claim);
+    const input = await setup(BYOK_WALLET);
+    const binding = await input.handle.prepare();
+    const unsignedTransaction = getBase64EncodedWireTransaction(input.transaction);
+    await input.repository.prepare({
+      externalId: claim.attempt.id,
+      custodyWalletId: BYOK_WALLET,
+      movement: "earn.withdraw",
+      binding,
+      unsignedTransaction,
+      fingerprint: asyncTransactionFingerprint(input.transaction),
+      principal: null,
+      resolvedLookupAccounts: {},
+      approvalDeadline: input.approvalDeadline,
+      reserve: async (tx) => {
+        await operations.markAsyncDispatchStarted(operationScope, claim, tx);
+      },
+    });
+    await operations.cancelPreparation(operationScope, record.operation.id);
+    expect(claim.operation.cancelRequestedAt).toBeNull();
+    await advanceAsyncOperation({
+      env,
+      scope: operationScope,
+      claim,
+      handle: input.handle,
+      unsignedTransaction,
+      approvalDeadline: () => input.approvalDeadline,
+      admit: async () => ({ allowed: true }),
+      reserve: async () => {
+        throw new Error("Already reserved");
+      },
+      settle: async () => {
+        throw new Error("No execution expected");
+      },
+      refuse: () => null,
+    });
+    expect(await input.repository.get(claim.attempt.id)).toMatchObject({
+      status: "failed",
+      error: "not_sent",
+    });
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
   it("negotiates deadlines and cancels an accepted operation without releasing its lease early", async () => {
     const db = getDb(env);
     const operations = createOperationsRepository(db);
@@ -245,7 +313,11 @@ describe("Fireblocks executes asynchronously", () => {
     expect(modern.operation.nextAction.expiresAt).toBe(pending.approval_deadline.toISOString());
     expect(modern.operation.canCancel).toBe(true);
     const cancellation = await operations.cancelPreparation(operationScope, claim.operation.id);
-    expect(cancellation).toMatchObject({ status: "awaiting_signature", canCancel: false });
+    expect(cancellation).toMatchObject({
+      status: "awaiting_signature",
+      canCancel: false,
+      nextAction: { type: "wait" },
+    });
     expect(cancellation.cancelRequestedAt).not.toBeNull();
     const stopping = { ...input, allowCreate: false, cancelRequested: true };
     expect(await advanceAsyncCustodyTransaction(stopping)).toMatchObject({ status: "pending" });

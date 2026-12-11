@@ -413,6 +413,27 @@ function walletBuild() {
 }
 
 describe("asynchronous operation execution", () => {
+  it("keeps a pending approval after consecutive transient recovery and admission failures", async () => {
+    claim.operation.error = { code: "SERVICE_UNAVAILABLE", message: "Provider read timed out" };
+    const row = pendingAsyncRow();
+    const handle = asyncProvider(row);
+    mocks.moneyAdmission.mockRejectedValue(new Error("Eligibility unavailable"));
+    vi.mocked(handle.read).mockResolvedValue({
+      phase: "pending",
+      providerId: "provider-id",
+      providerStatus: "PENDING_AUTHORIZATION",
+      providerSubStatus: null,
+    });
+    vi.spyOn(CustodyAsyncTransactionsRepository.prototype, "observe").mockResolvedValue(undefined);
+    expect(await advance()).toMatchObject({
+      status: "awaiting_signature",
+      error: null,
+      nextAction: { type: "sign_in_provider" },
+    });
+    expect(handle.cancel).not.toHaveBeenCalled();
+    expect(handle.create).not.toHaveBeenCalled();
+  });
+
   it("interprets legacy acceptance clocks as UTC outside UTC", async () => {
     const handle = asyncProvider(null);
     claim.attempt.executionRequestedAt = "2026-12-10 12:00:00";
