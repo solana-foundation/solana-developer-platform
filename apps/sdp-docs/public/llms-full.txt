@@ -342,7 +342,8 @@ Every API route performs exactly one **action**, named `module.verb`, and a key 
 | `payment_requests` | `payment_requests.read`, `payment_requests.manage` | Payment requests and their payment links |
 | `counterparties` | `counterparties.read`, `counterparties.manage`, `counterparties.execute` | Counterparties, their accounts, and provider requirements |
 | `transactions` | `transactions.read` | The unified transaction list; each row also needs the read of its own module |
-| `recurring` | `recurring.read`, `recurring.manage`, `recurring.execute` | Recurring payments and their collection attempts; on experimental, also subscription plans and subscriptions |
+| `recurring` | `recurring.read`, `recurring.manage`, `recurring.execute` | Recurring payments and their collection attempts |
+| `subscriptions` | `subscriptions.read`, `subscriptions.execute` | Subscription plans, subscriptions and their collection attempts |
 | `wallets` | `wallets.read`, `wallets.manage`, `wallets.execute` | Custody wallets and their balances |
 | `integrations` | `integrations.read` | The integrations catalog and its providers |
 | `onramp` | `onramp.read`, `onramp.execute` | On-ramp currencies, estimates and quotes |
@@ -22352,9 +22353,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
         ISO 8601 timestamp.
 
-      - **`status`** · `string` · required · one of `pending`, `processing`, `confirmed`, `failed`, `skipped` · example `pending`
+      - **`status`** · `string` · required · one of `pending`, `processing`, `sent`, `confirmed`, `failed`, `skipped` · example `pending`
 
-        Collection attempt status.
+        Collection attempt status. `sent` means the collection's signed transaction was saved for broadcast and has not settled; it becomes `confirmed` or `failed`.
 
       - **`signature`** · `string | null` · required
 
@@ -23288,9 +23289,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 ## Query parameters
 
-- **`status`** · `string` · one of `pending`, `processing`, `confirmed`, `failed`, `skipped` · example `pending`
+- **`status`** · `string` · one of `pending`, `processing`, `sent`, `confirmed`, `failed`, `skipped` · example `pending`
 
-  Collection attempt status.
+  Collection attempt status. `sent` means the collection's signed transaction was saved for broadcast and has not settled; it becomes `confirmed` or `failed`.
 
 - **`page`** · `integer` · greater than 0 · default `1`
 
@@ -23342,9 +23343,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
         ISO 8601 timestamp.
 
-      - **`status`** · `string` · required · one of `pending`, `processing`, `confirmed`, `failed`, `skipped` · example `pending`
+      - **`status`** · `string` · required · one of `pending`, `processing`, `sent`, `confirmed`, `failed`, `skipped` · example `pending`
 
-        Collection attempt status.
+        Collection attempt status. `sent` means the collection's signed transaction was saved for broadcast and has not settled; it becomes `confirmed` or `failed`.
 
       - **`signature`** · `string | null` · required
 
@@ -24812,7 +24813,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/create-payment-s
 
 This stores SDP backend state and Solana subscriptions program identifiers; it does not by itself create the on-chain plan.
 
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurring.manage` action.
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
 ## Headers
 
@@ -24864,7 +24865,7 @@ Creates an SDP subscription plan record. Prepare the on-chain Solana subscriptio
 
 - **`status`** · `string` · one of `draft`, `active`, `archived` · example `active`
 
-  Subscription plan status.
+  Subscription plan status to record. `activating` and `activation_sent` are set only by SDP.
 
 ## Responses
 
@@ -24932,9 +24933,9 @@ Creates an SDP subscription plan record. Prepare the on-chain Solana subscriptio
 
         Optional plan metadata URI.
 
-      - **`status`** · `string` · required · one of `draft`, `active`, `archived` · example `active`
+      - **`status`** · `string` · required · one of `draft`, `activating`, `activation_sent`, `active`, `archived` · example `active`
 
-        Subscription plan status.
+        Subscription plan status. `activating` means SDP has claimed the draft while custody signs its creation; `activation_sent` means that creation was sent and may land. Either becomes `active` once SDP reads the plan back with its terms, or returns to `draft` if the creation is never sent, never lands, or cannot be settled.
 
       - **`createdBy`** · `string | null` · required
 
@@ -24990,7 +24991,7 @@ Creates an SDP subscription plan record. Prepare the on-chain Solana subscriptio
 
   Same fields as `400`.
 
-- **`403`** Forbidden. Requires the `recurring.manage` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+- **`403`** Forbidden. Requires the `subscriptions.execute` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
 
   Same fields as `400`.
 
@@ -25119,9 +25120,9 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscription-plans",
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: recurring.manage",
+    "message": "Missing action: subscriptions.execute",
     "details": {
-      "action": "recurring.manage"
+      "action": "subscriptions.execute"
     }
   },
   "meta": {
@@ -25141,13 +25142,13 @@ Source: https://platform.solana.com/docs/reference/api/payments/list-payment-sub
 
 `GET /v1/payments/subscription-plans`
 
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurring.read` action.
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.read` action.
 
 ## Query parameters
 
-- **`status`** · `string` · one of `draft`, `active`, `archived` · example `active`
+- **`status`** · `string` · one of `draft`, `activating`, `activation_sent`, `active`, `archived` · example `active`
 
-  Subscription plan status.
+  Subscription plan status. `activating` means SDP has claimed the draft while custody signs its creation; `activation_sent` means that creation was sent and may land. Either becomes `active` once SDP reads the plan back with its terms, or returns to `draft` if the creation is never sent, never lands, or cannot be settled.
 
 - **`page`** · `integer` · greater than 0 · default `1`
 
@@ -25217,9 +25218,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
         Optional plan metadata URI.
 
-      - **`status`** · `string` · required · one of `draft`, `active`, `archived` · example `active`
+      - **`status`** · `string` · required · one of `draft`, `activating`, `activation_sent`, `active`, `archived` · example `active`
 
-        Subscription plan status.
+        Subscription plan status. `activating` means SDP has claimed the draft while custody signs its creation; `activation_sent` means that creation was sent and may land. Either becomes `active` once SDP reads the plan back with its terms, or returns to `draft` if the creation is never sent, never lands, or cannot be settled.
 
       - **`createdBy`** · `string | null` · required
 
@@ -25281,7 +25282,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
   Same fields as `400`.
 
-- **`403`** Forbidden. Requires the `recurring.read` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+- **`403`** Forbidden. Requires the `subscriptions.read` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
 
   Same fields as `400`.
 
@@ -25354,9 +25355,9 @@ r = requests.get("https://sdp-api.solana.com/v1/payments/subscription-plans",
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: recurring.read",
+    "message": "Missing action: subscriptions.read",
     "details": {
-      "action": "recurring.read"
+      "action": "subscriptions.read"
     }
   },
   "meta": {
@@ -25378,7 +25379,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/build-payment-su
 
 This derives and stores the plan PDA but does not submit the transaction.
 
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurring.manage` action.
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
 ## Path parameters
 
@@ -25474,9 +25475,9 @@ Optional overrides used when preparing the Solana subscriptions create-plan tran
 
         Optional plan metadata URI.
 
-      - **`status`** · `string` · required · one of `draft`, `active`, `archived` · example `active`
+      - **`status`** · `string` · required · one of `draft`, `activating`, `activation_sent`, `active`, `archived` · example `active`
 
-        Subscription plan status.
+        Subscription plan status. `activating` means SDP has claimed the draft while custody signs its creation; `activation_sent` means that creation was sent and may land. Either becomes `active` once SDP reads the plan back with its terms, or returns to `draft` if the creation is never sent, never lands, or cannot be settled.
 
       - **`createdBy`** · `string | null` · required
 
@@ -25556,7 +25557,7 @@ Optional overrides used when preparing the Solana subscriptions create-plan tran
 
   Same fields as `400`.
 
-- **`403`** Forbidden. Requires the `recurring.manage` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+- **`403`** Forbidden. Requires the `subscriptions.execute` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
 
   Same fields as `400`.
 
@@ -25673,9 +25674,9 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscription-plans/psp
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: recurring.manage",
+    "message": "Missing action: subscriptions.execute",
     "details": {
-      "action": "recurring.manage"
+      "action": "subscriptions.execute"
     }
   },
   "meta": {
@@ -25695,7 +25696,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/get-payment-subs
 
 `GET /v1/payments/subscription-plans/{planId}`
 
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurring.read` action.
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.read` action.
 
 ## Path parameters
 
@@ -25769,9 +25770,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
         Optional plan metadata URI.
 
-      - **`status`** · `string` · required · one of `draft`, `active`, `archived` · example `active`
+      - **`status`** · `string` · required · one of `draft`, `activating`, `activation_sent`, `active`, `archived` · example `active`
 
-        Subscription plan status.
+        Subscription plan status. `activating` means SDP has claimed the draft while custody signs its creation; `activation_sent` means that creation was sent and may land. Either becomes `active` once SDP reads the plan back with its terms, or returns to `draft` if the creation is never sent, never lands, or cannot be settled.
 
       - **`createdBy`** · `string | null` · required
 
@@ -25823,7 +25824,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       Request identifier for tracing.
 
-- **`403`** Forbidden. Requires the `recurring.read` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+- **`403`** Forbidden. Requires the `subscriptions.read` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
 
   Same fields as `401`.
 
@@ -25895,9 +25896,9 @@ r = requests.get("https://sdp-api.solana.com/v1/payments/subscription-plans/psp_
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: recurring.read",
+    "message": "Missing action: subscriptions.read",
     "details": {
-      "action": "recurring.read"
+      "action": "subscriptions.read"
     }
   },
   "meta": {
@@ -25917,7 +25918,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/update-payment-s
 
 `PATCH /v1/payments/subscription-plans/{planId}`
 
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurring.execute` action.
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
 ## Path parameters
 
@@ -25955,7 +25956,7 @@ Updates mutable SDP subscription plan fields.
 
 - **`status`** · `string` · one of `draft`, `active`, `archived` · example `active`
 
-  Subscription plan status.
+  Subscription plan status to record. `activating` and `activation_sent` are set only by SDP.
 
 ## Responses
 
@@ -26023,9 +26024,9 @@ Updates mutable SDP subscription plan fields.
 
         Optional plan metadata URI.
 
-      - **`status`** · `string` · required · one of `draft`, `active`, `archived` · example `active`
+      - **`status`** · `string` · required · one of `draft`, `activating`, `activation_sent`, `active`, `archived` · example `active`
 
-        Subscription plan status.
+        Subscription plan status. `activating` means SDP has claimed the draft while custody signs its creation; `activation_sent` means that creation was sent and may land. Either becomes `active` once SDP reads the plan back with its terms, or returns to `draft` if the creation is never sent, never lands, or cannot be settled.
 
       - **`createdBy`** · `string | null` · required
 
@@ -26081,7 +26082,7 @@ Updates mutable SDP subscription plan fields.
 
   Same fields as `400`.
 
-- **`403`** Forbidden. Requires the `recurring.execute` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+- **`403`** Forbidden. Requires the `subscriptions.execute` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
 
   Same fields as `400`.
 
@@ -26185,9 +26186,9 @@ r = requests.patch("https://sdp-api.solana.com/v1/payments/subscription-plans/ps
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: recurring.execute",
+    "message": "Missing action: subscriptions.execute",
     "details": {
-      "action": "recurring.execute"
+      "action": "subscriptions.execute"
     }
   },
   "meta": {
@@ -26211,7 +26212,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/create-payment-s
 
 The customer must still sign the Solana subscription authorization transaction. The subscriber must be the customer's own wallet: a subscriber that is one of the organization's SDP wallets answers 409, because to pay on a schedule from an SDP wallet you create a recurring payment, which keeps the wallet's token approval bounded.
 
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurring.manage` action.
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
 ## Headers
 
@@ -26289,9 +26290,9 @@ Creates a pending SDP subscription record tied to a counterparty. Lifecycle, sch
 
         Customer authorization transaction signature.
 
-      - **`status`** · `string` · required · one of `pending_authorization`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
+      - **`status`** · `string` · required · one of `pending_authorization`, `authorizing`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
 
-        Subscription status.
+        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails or expires.
 
       - **`currentPeriodStartAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
@@ -26361,7 +26362,7 @@ Creates a pending SDP subscription record tied to a counterparty. Lifecycle, sch
 
   Same fields as `400`.
 
-- **`403`** Forbidden. Requires the `recurring.manage` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+- **`403`** Forbidden. Requires the `subscriptions.execute` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
 
   Same fields as `400`.
 
@@ -26465,9 +26466,9 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions",
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: recurring.manage",
+    "message": "Missing action: subscriptions.execute",
     "details": {
-      "action": "recurring.manage"
+      "action": "subscriptions.execute"
     }
   },
   "meta": {
@@ -26487,7 +26488,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/list-payment-sub
 
 `GET /v1/payments/subscriptions`
 
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurring.read` action.
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.read` action.
 
 ## Query parameters
 
@@ -26495,9 +26496,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 - **`counterpartyId`** · `string` · min length 1
 
-- **`status`** · `string` · one of `pending_authorization`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
+- **`status`** · `string` · one of `pending_authorization`, `authorizing`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
 
-  Subscription status.
+  Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails or expires.
 
 - **`dueBefore`** · `string` · format `date-time`
 
@@ -26555,9 +26556,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
         Customer authorization transaction signature.
 
-      - **`status`** · `string` · required · one of `pending_authorization`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
+      - **`status`** · `string` · required · one of `pending_authorization`, `authorizing`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
 
-        Subscription status.
+        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails or expires.
 
       - **`currentPeriodStartAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
@@ -26633,7 +26634,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
   Same fields as `400`.
 
-- **`403`** Forbidden. Requires the `recurring.read` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+- **`403`** Forbidden. Requires the `subscriptions.read` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
 
   Same fields as `400`.
 
@@ -26706,9 +26707,9 @@ r = requests.get("https://sdp-api.solana.com/v1/payments/subscriptions",
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: recurring.read",
+    "message": "Missing action: subscriptions.read",
     "details": {
-      "action": "recurring.read"
+      "action": "subscriptions.read"
     }
   },
   "meta": {
@@ -26730,7 +26731,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/build-payment-su
 
 The transaction must still be signed and submitted by the client. A subscriber that is one of the organization's SDP wallets answers 409: pay from an SDP wallet through a recurring payment.
 
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurring.execute` action.
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
 ## Path parameters
 
@@ -26808,9 +26809,9 @@ Inputs for preparing the subscriber-signed Solana subscription authorization tra
 
         Customer authorization transaction signature.
 
-      - **`status`** · `string` · required · one of `pending_authorization`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
+      - **`status`** · `string` · required · one of `pending_authorization`, `authorizing`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
 
-        Subscription status.
+        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails or expires.
 
       - **`currentPeriodStartAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
@@ -26908,7 +26909,7 @@ Inputs for preparing the subscriber-signed Solana subscription authorization tra
 
   Same fields as `400`.
 
-- **`403`** Forbidden. Requires the `recurring.execute` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+- **`403`** Forbidden. Requires the `subscriptions.execute` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
 
   Same fields as `400`.
 
@@ -27015,9 +27016,9 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: recurring.execute",
+    "message": "Missing action: subscriptions.execute",
     "details": {
-      "action": "recurring.execute"
+      "action": "subscriptions.execute"
     }
   },
   "meta": {
@@ -27039,7 +27040,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/build-payment-su
 
 The transaction must still be signed and submitted by the client.
 
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurring.manage` action.
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
 ## Path parameters
 
@@ -27105,9 +27106,9 @@ Empty request body for preparing subscriber-signed subscription lifecycle transa
 
         Customer authorization transaction signature.
 
-      - **`status`** · `string` · required · one of `pending_authorization`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
+      - **`status`** · `string` · required · one of `pending_authorization`, `authorizing`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
 
-        Subscription status.
+        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails or expires.
 
       - **`currentPeriodStartAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
@@ -27197,7 +27198,7 @@ Empty request body for preparing subscriber-signed subscription lifecycle transa
 
   Same fields as `400`.
 
-- **`403`** Forbidden. Requires the `recurring.manage` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+- **`403`** Forbidden. Requires the `subscriptions.execute` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
 
   Same fields as `400`.
 
@@ -27286,9 +27287,9 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: recurring.manage",
+    "message": "Missing action: subscriptions.execute",
     "details": {
-      "action": "recurring.manage"
+      "action": "subscriptions.execute"
     }
   },
   "meta": {
@@ -27310,7 +27311,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/build-payment-su
 
 The transaction must still be signed and submitted by the client. A subscription that belongs to a recurring payment answers 409: a recurring payment's cancel is final.
 
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurring.execute` action.
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
 ## Path parameters
 
@@ -27376,9 +27377,9 @@ Empty request body for preparing subscriber-signed subscription lifecycle transa
 
         Customer authorization transaction signature.
 
-      - **`status`** · `string` · required · one of `pending_authorization`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
+      - **`status`** · `string` · required · one of `pending_authorization`, `authorizing`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
 
-        Subscription status.
+        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails or expires.
 
       - **`currentPeriodStartAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
@@ -27468,7 +27469,7 @@ Empty request body for preparing subscriber-signed subscription lifecycle transa
 
   Same fields as `400`.
 
-- **`403`** Forbidden. Requires the `recurring.execute` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+- **`403`** Forbidden. Requires the `subscriptions.execute` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
 
   Same fields as `400`.
 
@@ -27561,9 +27562,9 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: recurring.execute",
+    "message": "Missing action: subscriptions.execute",
     "details": {
-      "action": "recurring.execute"
+      "action": "subscriptions.execute"
     }
   },
   "meta": {
@@ -27585,7 +27586,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/build-payment-su
 
 The transaction must still be signed and submitted by the collector/fee-payer flow. A subscription that belongs to a recurring payment, or whose subscriber is one of the organization's SDP wallets, answers 409: SDP collects from an SDP wallet only through a recurring payment.
 
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurring.execute` action.
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
 ## Path parameters
 
@@ -27655,9 +27656,9 @@ Inputs for preparing the collector-signed Solana subscriptions transfer transact
 
         Customer authorization transaction signature.
 
-      - **`status`** · `string` · required · one of `pending_authorization`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
+      - **`status`** · `string` · required · one of `pending_authorization`, `authorizing`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
 
-        Subscription status.
+        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails or expires.
 
       - **`currentPeriodStartAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
@@ -27745,9 +27746,9 @@ Inputs for preparing the collector-signed Solana subscriptions transfer transact
 
         ISO 8601 timestamp.
 
-      - **`status`** · `string` · required · one of `pending`, `processing`, `confirmed`, `failed`, `skipped` · example `pending`
+      - **`status`** · `string` · required · one of `pending`, `processing`, `sent`, `confirmed`, `failed`, `skipped` · example `pending`
 
-        Collection attempt status.
+        Collection attempt status. `sent` means the collection's signed transaction was saved for broadcast and has not settled; it becomes `confirmed` or `failed`.
 
       - **`signature`** · `string | null` · required
 
@@ -27857,7 +27858,7 @@ Inputs for preparing the collector-signed Solana subscriptions transfer transact
 
   Same fields as `400`.
 
-- **`403`** Forbidden. Requires the `recurring.execute` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+- **`403`** Forbidden. Requires the `subscriptions.execute` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
 
   Same fields as `400`.
 
@@ -27977,9 +27978,9 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: recurring.execute",
+    "message": "Missing action: subscriptions.execute",
     "details": {
-      "action": "recurring.execute"
+      "action": "subscriptions.execute"
     }
   },
   "meta": {
@@ -27999,7 +28000,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/get-payment-subs
 
 `GET /v1/payments/subscriptions/{subscriptionId}`
 
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurring.read` action.
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.read` action.
 
 ## Path parameters
 
@@ -28059,9 +28060,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
         Customer authorization transaction signature.
 
-      - **`status`** · `string` · required · one of `pending_authorization`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
+      - **`status`** · `string` · required · one of `pending_authorization`, `authorizing`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
 
-        Subscription status.
+        Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails or expires.
 
       - **`currentPeriodStartAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
@@ -28127,7 +28128,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       Request identifier for tracing.
 
-- **`403`** Forbidden. Requires the `recurring.read` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+- **`403`** Forbidden. Requires the `subscriptions.read` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
 
   Same fields as `401`.
 
@@ -28199,9 +28200,9 @@ r = requests.get("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exam
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: recurring.read",
+    "message": "Missing action: subscriptions.read",
     "details": {
-      "action": "recurring.read"
+      "action": "subscriptions.read"
     }
   },
   "meta": {
@@ -28221,7 +28222,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/list-payment-sub
 
 `GET /v1/payments/subscriptions/{subscriptionId}/collection-attempts`
 
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurring.read` action.
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.read` action.
 
 ## Path parameters
 
@@ -28231,9 +28232,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 ## Query parameters
 
-- **`status`** · `string` · one of `pending`, `processing`, `confirmed`, `failed`, `skipped` · example `pending`
+- **`status`** · `string` · one of `pending`, `processing`, `sent`, `confirmed`, `failed`, `skipped` · example `pending`
 
-  Collection attempt status.
+  Collection attempt status. `sent` means the collection's signed transaction was saved for broadcast and has not settled; it becomes `confirmed` or `failed`.
 
 - **`page`** · `integer` · greater than 0 · default `1`
 
@@ -28285,9 +28286,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
         ISO 8601 timestamp.
 
-      - **`status`** · `string` · required · one of `pending`, `processing`, `confirmed`, `failed`, `skipped` · example `pending`
+      - **`status`** · `string` · required · one of `pending`, `processing`, `sent`, `confirmed`, `failed`, `skipped` · example `pending`
 
-        Collection attempt status.
+        Collection attempt status. `sent` means the collection's signed transaction was saved for broadcast and has not settled; it becomes `confirmed` or `failed`.
 
       - **`signature`** · `string | null` · required
 
@@ -28403,7 +28404,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
   Same fields as `400`.
 
-- **`403`** Forbidden. Requires the `recurring.read` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+- **`403`** Forbidden. Requires the `subscriptions.read` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
 
   Same fields as `400`.
 
@@ -28481,9 +28482,9 @@ r = requests.get("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exam
 {
   "error": {
     "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: recurring.read",
+    "message": "Missing action: subscriptions.read",
     "details": {
-      "action": "recurring.read"
+      "action": "subscriptions.read"
     }
   },
   "meta": {

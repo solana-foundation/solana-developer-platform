@@ -2478,7 +2478,7 @@
           {
             "key": "status",
             "label": "status",
-            "description": "Collection attempt status.",
+            "description": "Collection attempt status. `sent` means the collection's signed transaction was saved for broadcast and has not settled; it becomes `confirmed` or `failed`.",
             "defaultValue": "pending",
             "required": false,
             "kind": "select",
@@ -2490,6 +2490,10 @@
               {
                 "label": "processing",
                 "value": "processing"
+              },
+              {
+                "label": "sent",
+                "value": "sent"
               },
               {
                 "label": "confirmed",
@@ -2619,7 +2623,7 @@
           {
             "key": "status",
             "label": "status",
-            "description": "Subscription plan status.",
+            "description": "Subscription plan status. `activating` means SDP has claimed the draft while custody signs its creation; `activation_sent` means that creation was sent and may land. Either becomes `active` once SDP reads the plan back with its terms, or returns to `draft` if the creation is never sent, never lands, or cannot be settled.",
             "defaultValue": "active",
             "required": false,
             "kind": "select",
@@ -2627,6 +2631,14 @@
               {
                 "label": "draft",
                 "value": "draft"
+              },
+              {
+                "label": "activating",
+                "value": "activating"
+              },
+              {
+                "label": "activation_sent",
+                "value": "activation_sent"
               },
               {
                 "label": "active",
@@ -2932,7 +2944,7 @@
           {
             "key": "status",
             "label": "status",
-            "description": "Subscription status.",
+            "description": "Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails or expires.",
             "defaultValue": "active",
             "required": false,
             "kind": "select",
@@ -2940,6 +2952,10 @@
               {
                 "label": "pending_authorization",
                 "value": "pending_authorization"
+              },
+              {
+                "label": "authorizing",
+                "value": "authorizing"
               },
               {
                 "label": "active",
@@ -3365,7 +3381,7 @@
           {
             "key": "status",
             "label": "status",
-            "description": "Collection attempt status.",
+            "description": "Collection attempt status. `sent` means the collection's signed transaction was saved for broadcast and has not settled; it becomes `confirmed` or `failed`.",
             "defaultValue": "pending",
             "required": false,
             "kind": "select",
@@ -3377,6 +3393,10 @@
               {
                 "label": "processing",
                 "value": "processing"
+              },
+              {
+                "label": "sent",
+                "value": "sent"
               },
               {
                 "label": "confirmed",
@@ -8583,6 +8603,12 @@
     },
     "recurring.execute": {
       "module": "recurring_payments"
+    },
+    "subscriptions.read": {
+      "module": "subscriptions"
+    },
+    "subscriptions.execute": {
+      "module": "subscriptions"
     },
     "wallets.read": {
       "module": "custody"

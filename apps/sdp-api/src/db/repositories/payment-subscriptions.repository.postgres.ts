@@ -1,6 +1,7 @@
 import {
   COLLECTION_ATTEMPT_STATUSES_ANSWERING_IDEMPOTENCY_KEY,
   PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES,
+  PAYMENT_SUBSCRIPTION_PAUSE_REASONS,
   PAYMENT_SUBSCRIPTION_PLAN_STATUSES,
   PAYMENT_SUBSCRIPTION_STATUSES,
   paymentSubscriptionCollectionAttemptMetadataSchema,
@@ -45,6 +46,13 @@ const planRowSchema = z.object({
   puller_address: z.string().nullable(),
   metadata_uri: z.string().nullable(),
   status: z.enum(PAYMENT_SUBSCRIPTION_PLAN_STATUSES),
+  destination_counterparty_account_id: z.string().nullable(),
+  destination_wallet_id: z.string().nullable(),
+  program_plan_created_at: z.string().nullable(),
+  activation_signature: z.string().nullable(),
+  // NUMERIC comes back from pg as a string.
+  activation_last_valid_block_height: z.string().nullable(),
+  activated_at: z.string().nullable(),
   created_by: z.string().nullable(),
   created_at: z.string(),
   updated_at: z.string(),
@@ -65,6 +73,9 @@ const subscriptionRowSchema = z.object({
   next_collection_due_at: z.string().nullable(),
   cancel_at: z.string().nullable(),
   canceled_at: z.string().nullable(),
+  paused_reason: z.enum(PAYMENT_SUBSCRIPTION_PAUSE_REASONS).nullable(),
+  failed_collection_attempts: z.number().int(),
+  last_reconciled_at: z.string().nullable(),
   created_by: z.string().nullable(),
   created_at: z.string(),
   updated_at: z.string(),
@@ -88,14 +99,20 @@ const attemptRowSchema = z.object({
 });
 
 // Explicit projections: a `*` statement cached on a connection fails with
-// "cached plan must not change result type" once a migration adds a column.
+// "cached plan must not change result type" once a migration adds a column. A timestamptz column
+// is read back as UTC text with milliseconds (`sdp_format_timestamp`), as the API emits it.
 const PLAN_COLUMNS = `id, organization_id, project_id, owner_wallet_id, owner_address, token,
        amount, period_hours, program_plan_id, plan_pda, destination_address, puller_wallet_id,
-       puller_address, metadata_uri, status, created_by, created_at, updated_at`;
+       puller_address, metadata_uri, status, destination_counterparty_account_id,
+       destination_wallet_id, program_plan_created_at, activation_signature,
+       activation_last_valid_block_height, sdp_format_timestamp(activated_at) AS activated_at,
+       created_by, created_at, updated_at`;
 const SUBSCRIPTION_COLUMNS = `id, organization_id, project_id, plan_id, counterparty_id,
        subscriber_address, subscriber_token_account, subscription_pda,
        subscription_authority_address, authorization_signature, status, current_period_start_at,
-       next_collection_due_at, cancel_at, canceled_at, created_by, created_at, updated_at`;
+       next_collection_due_at, cancel_at, canceled_at, paused_reason, failed_collection_attempts,
+       sdp_format_timestamp(last_reconciled_at) AS last_reconciled_at, created_by, created_at,
+       updated_at`;
 const ATTEMPT_COLUMN_NAMES = [
   "id",
   "organization_id",
@@ -193,6 +210,42 @@ async function getAttemptByIdInternal(
   return row ? mapAttemptRow(row) : null;
 }
 
+/**
+ * Whether a recurring payment owns the subscription `ref` names: it was created as one (marked in
+ * its insert, before any link exists), it points at it, or an update attempt created or replaced
+ * it. The one predicate the direct routes use to leave those rows out of every read, so a
+ * recurring record needs `recurring.read`.
+ */
+function recurringOwnsSubscription(ref: string): string {
+  return `(${ref}.recurring_owned
+           OR EXISTS (SELECT 1 FROM payment_recurring_payments owner
+                    WHERE owner.subscription_id = ${ref}.id
+                      AND owner.organization_id = ${ref}.organization_id
+                      AND owner.project_id = ${ref}.project_id)
+           OR EXISTS (SELECT 1 FROM payment_recurring_payment_update_attempts linked
+                       WHERE (linked.new_subscription_id = ${ref}.id
+                              OR linked.old_subscription_id = ${ref}.id)
+                         AND linked.organization_id = ${ref}.organization_id
+                         AND linked.project_id = ${ref}.project_id))`;
+}
+
+/**
+ * Whether a recurring payment uses the plan `ref` names: it was created as one (marked in its
+ * insert), it is the current plan, or the old or new plan of an update attempt that replaced it;
+ * see {@link recurringOwnsSubscription}.
+ */
+function recurringUsesPlan(ref: string): string {
+  return `(${ref}.recurring_owned
+           OR EXISTS (SELECT 1 FROM payment_recurring_payments owner
+                    WHERE owner.plan_id = ${ref}.id
+                      AND owner.organization_id = ${ref}.organization_id
+                      AND owner.project_id = ${ref}.project_id)
+           OR EXISTS (SELECT 1 FROM payment_recurring_payment_update_attempts linked
+                       WHERE (linked.new_plan_id = ${ref}.id OR linked.old_plan_id = ${ref}.id)
+                         AND linked.organization_id = ${ref}.organization_id
+                         AND linked.project_id = ${ref}.project_id))`;
+}
+
 export function createPostgresPaymentSubscriptionsRepository(
   db: DatabaseExecutor
 ): PaymentSubscriptionsRepository {
@@ -216,10 +269,11 @@ export function createPostgresPaymentSubscriptionsRepository(
              puller_address,
              metadata_uri,
              status,
+             recurring_owned,
              created_by,
              created_at,
              updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT DO NOTHING`
         )
         .bind(
@@ -238,6 +292,7 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.pullerAddress,
           input.metadataUri,
           input.status,
+          input.recurringOwned,
           input.createdBy,
           input.createdAt,
           input.updatedAt
@@ -311,6 +366,9 @@ export function createPostgresPaymentSubscriptionsRepository(
         clauses.push("status = ?");
         values.push(params.status);
       }
+      if (params.directOnly) {
+        clauses.push(`NOT ${recurringUsesPlan("payment_subscription_plans")}`);
+      }
 
       const whereClause = clauses.join(" AND ");
       const [rows, countRow] = await Promise.all([
@@ -357,10 +415,11 @@ export function createPostgresPaymentSubscriptionsRepository(
              status,
              current_period_start_at,
              next_collection_due_at,
+             recurring_owned,
              created_by,
              created_at,
              updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (organization_id, project_id, plan_id, counterparty_id) DO NOTHING`
         )
         .bind(
@@ -377,6 +436,7 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.status,
           input.currentPeriodStartAt,
           input.nextCollectionDueAt,
+          input.recurringOwned,
           input.createdBy,
           input.createdAt,
           input.updatedAt
@@ -456,31 +516,25 @@ export function createPostgresPaymentSubscriptionsRepository(
     },
 
     async isRecurringPaymentSubscription(params) {
+      // A subscription that is not there is not a recurring payment's.
       const row = await db.queryOne<{ owned: boolean }>(
-        `SELECT EXISTS (
-                  SELECT 1 FROM payment_recurring_payments owner
-                   WHERE owner.subscription_id = ?
-                     AND owner.organization_id = ?
-                     AND owner.project_id = ?)
-             OR EXISTS (
-                  SELECT 1 FROM payment_recurring_payment_update_attempts linked
-                   WHERE (linked.new_subscription_id = ? OR linked.old_subscription_id = ?)
-                     AND linked.organization_id = ?
-                     AND linked.project_id = ?) AS owned`,
-        [
-          params.subscriptionId,
-          params.organizationId,
-          params.projectId,
-          params.subscriptionId,
-          params.subscriptionId,
-          params.organizationId,
-          params.projectId,
-        ]
+        `SELECT ${recurringOwnsSubscription("s")} AS owned
+           FROM payment_subscriptions s
+          WHERE s.id = ? AND s.organization_id = ? AND s.project_id = ?`,
+        [params.subscriptionId, params.organizationId, params.projectId]
       );
-      if (row === null) {
-        throw internalError("Failed to read whether a recurring payment owns the subscription");
-      }
-      return row.owned;
+      return row?.owned === true;
+    },
+
+    async isRecurringPaymentPlan(params) {
+      // A plan that is not there is not a recurring payment's.
+      const row = await db.queryOne<{ owned: boolean }>(
+        `SELECT ${recurringUsesPlan("plan")} AS owned
+           FROM payment_subscription_plans plan
+          WHERE plan.id = ? AND plan.organization_id = ? AND plan.project_id = ?`,
+        [params.planId, params.organizationId, params.projectId]
+      );
+      return row?.owned === true;
     },
 
     getSubscriptionById(params) {
@@ -547,6 +601,9 @@ export function createPostgresPaymentSubscriptionsRepository(
       if (params.dueBefore) {
         clauses.push("next_collection_due_at <= ?");
         values.push(params.dueBefore);
+      }
+      if (params.directOnly) {
+        clauses.push(`NOT ${recurringOwnsSubscription("payment_subscriptions")}`);
       }
 
       const whereClause = clauses.join(" AND ");

@@ -47,6 +47,7 @@ import {
 import {
   createSubscriptionPlanSchema as createSubscriptionPlanSchemaBase,
   listSubscriptionPlansQuerySchema as listSubscriptionPlansQuerySchemaBase,
+  paymentSubscriptionPlanCallerStatusSchema as paymentSubscriptionPlanCallerStatusSchemaBase,
   paymentSubscriptionPlanStatusSchema as paymentSubscriptionPlanStatusSchemaBase,
   prepareSubscriptionPlanCreateSchema as prepareSubscriptionPlanCreateSchemaBase,
   subscriptionPlanIdParamsSchema as subscriptionPlanIdParamsSchemaBase,
@@ -668,19 +669,31 @@ const transferBatchEstimateSchema = z
   .openapi({ description: "Transfer batch estimate." });
 
 const paymentSubscriptionPlanStatusSchema = withOpenApi(paymentSubscriptionPlanStatusSchemaBase, {
-  description: "Subscription plan status.",
+  description:
+    "Subscription plan status. `activating` means SDP has claimed the draft while custody signs its creation; `activation_sent` means that creation was sent and may land. Either becomes `active` once SDP reads the plan back with its terms, or returns to `draft` if the creation is never sent, never lands, or cannot be settled.",
   example: "active",
 });
 
+const paymentSubscriptionPlanCallerStatusSchema = withOpenApi(
+  paymentSubscriptionPlanCallerStatusSchemaBase,
+  {
+    description:
+      "Subscription plan status to record. `activating` and `activation_sent` are set only by SDP.",
+    example: "active",
+  }
+);
+
 const paymentSubscriptionStatusSchema = withOpenApi(paymentSubscriptionStatusSchemaBase, {
-  description: "Subscription status.",
+  description:
+    "Subscription status. `authorizing` means the subscriber's authorization was submitted through SDP and has not settled; it becomes `active` once SDP reads the delegation on chain, or returns to `pending_authorization` if the transaction fails or expires.",
   example: "active",
 });
 
 const paymentSubscriptionCollectionAttemptStatusSchema = withOpenApi(
   paymentSubscriptionCollectionAttemptStatusSchemaBase,
   {
-    description: "Collection attempt status.",
+    description:
+      "Collection attempt status. `sent` means the collection's signed transaction was saved for broadcast and has not settled; it becomes `confirmed` or `failed`.",
     example: "pending",
   }
 );
@@ -1152,7 +1165,7 @@ export const createSubscriptionPlanRequestSchema = createSubscriptionPlanSchemaB
       description: "Optional plan metadata URI.",
       example: "https://example.com/subscriptions/monthly-usdc.json",
     }),
-    status: paymentSubscriptionPlanStatusSchema.optional(),
+    status: paymentSubscriptionPlanCallerStatusSchema.optional(),
   })
   .openapi({
     description:
@@ -1175,7 +1188,7 @@ export const updateSubscriptionPlanRequestSchema = updateSubscriptionPlanSchemaB
     metadataUri: withOpenApi(updateSubscriptionPlanSchemaBase.shape.metadataUri, {
       description: "Plan metadata URI, or null to clear it.",
     }),
-    status: paymentSubscriptionPlanStatusSchema.optional(),
+    status: paymentSubscriptionPlanCallerStatusSchema.optional(),
   })
   .openapi({ description: "Updates mutable SDP subscription plan fields." });
 

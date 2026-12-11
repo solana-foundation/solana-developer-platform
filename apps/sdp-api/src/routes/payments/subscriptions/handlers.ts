@@ -135,15 +135,12 @@ async function getSubscriptionWithPlan(
   const auth = getAuth(c);
   const projectId = requireProjectId(c);
   const repo = getPaymentSubscriptionsRepository(c);
-  const subscription = await repo.getSubscriptionById({
+  // A recurring payment's subscription is a 404 here, so no build ever serves one.
+  const subscription = await getDirectSubscription(c, {
     subscriptionId,
     organizationId: auth.organizationId,
     projectId,
   });
-
-  if (!subscription) {
-    throw notFound("Subscription");
-  }
 
   const plan = await repo.getPlanById({
     planId: subscription.plan_id,
@@ -214,6 +211,7 @@ export const createSubscription = async (
   const createdBy = await resolveCreatorUserId(c);
 
   const subscription = await repo.createSubscription({
+    recurringOwned: false,
     id: `psub_${crypto.randomUUID()}`,
     organizationId: auth.organizationId,
     projectId,
@@ -339,6 +337,7 @@ export const listSubscriptions = async (c: AppContext) => {
     counterpartyId,
     status,
     dueBefore,
+    directOnly: true,
     limit: pageSize,
     offset: (page - 1) * pageSize,
   });
@@ -353,6 +352,25 @@ export const listSubscriptions = async (c: AppContext) => {
   return success(c, response);
 };
 
+/**
+ * A subscription the direct routes may read: one a recurring payment owns is a 404 here, as the
+ * list leaves it out, so its record and history need `recurring.read`.
+ */
+async function getDirectSubscription(
+  c: AppContext,
+  key: { subscriptionId: string; organizationId: string; projectId: string }
+): Promise<PaymentSubscriptionRow> {
+  const repo = getPaymentSubscriptionsRepository(c);
+  const [subscription, owned] = await Promise.all([
+    repo.getSubscriptionById(key),
+    repo.isRecurringPaymentSubscription(key),
+  ]);
+  if (!subscription || owned) {
+    throw notFound("Subscription");
+  }
+  return subscription;
+}
+
 export const getSubscription = async (c: AppContext) => {
   const auth = getAuth(c);
   const projectId = requireProjectId(c);
@@ -362,17 +380,11 @@ export const getSubscription = async (c: AppContext) => {
     throw badRequestParams();
   }
 
-  const repo = getPaymentSubscriptionsRepository(c);
-  const subscription = await repo.getSubscriptionById({
+  const subscription = await getDirectSubscription(c, {
     subscriptionId: params.data.subscriptionId,
     organizationId: auth.organizationId,
     projectId,
   });
-
-  if (!subscription) {
-    throw notFound("Subscription");
-  }
-
   const response: PaymentSubscriptionResponse = { subscription: mapSubscription(subscription) };
   return success(c, response);
 };
@@ -528,14 +540,11 @@ export const listSubscriptionCollectionAttempts = async (c: AppContext) => {
 
   return respondWithCollectionAttemptsPage(c, async (page) => {
     const repo = getPaymentSubscriptionsRepository(c);
-    const subscription = await repo.getSubscriptionById({
+    await getDirectSubscription(c, {
       subscriptionId: params.data.subscriptionId,
       organizationId: auth.organizationId,
       projectId,
     });
-    if (!subscription) {
-      throw notFound("Subscription");
-    }
     return repo.listCollectionAttempts({
       organizationId: auth.organizationId,
       projectId,

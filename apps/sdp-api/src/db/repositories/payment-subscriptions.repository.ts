@@ -1,7 +1,10 @@
 import type {
   PaymentSubscriptionCollectionAttemptMetadata,
   PaymentSubscriptionCollectionAttemptStatus,
+  PaymentSubscriptionPauseReason,
   PaymentSubscriptionPlanStatus,
+  PaymentSubscriptionPreparedTransactionOperation,
+  PaymentSubscriptionPreparedTransactionStatus,
   PaymentSubscriptionStatus,
 } from "@sdp/types/payments";
 
@@ -21,6 +24,14 @@ export interface PaymentSubscriptionPlanRow {
   puller_address: string | null;
   metadata_uri: string | null;
   status: PaymentSubscriptionPlanStatus;
+  /** Direct plans: the address-book entry the plan pays into (at most one of the two). */
+  destination_counterparty_account_id: string | null;
+  destination_wallet_id: string | null;
+  /** Direct plans: the chain's `terms.createdAt`, read back after `createPlan` lands. */
+  program_plan_created_at: string | null;
+  activation_signature: string | null;
+  activation_last_valid_block_height: string | null;
+  activated_at: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -42,7 +53,35 @@ export interface PaymentSubscriptionRow {
   next_collection_due_at: string | null;
   cancel_at: string | null;
   canceled_at: string | null;
+  /** Why SDP paused a direct subscription; null for one a recurring payment owns. */
+  paused_reason: PaymentSubscriptionPauseReason | null;
+  failed_collection_attempts: number;
+  last_reconciled_at: string | null;
   created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** One row of `payment_subscription_prepared_transactions` (migration 0273). */
+export interface PaymentSubscriptionPreparedTransactionRow {
+  id: string;
+  organization_id: string;
+  project_id: string;
+  subscription_id: string;
+  operation: PaymentSubscriptionPreparedTransactionOperation;
+  subscriber_address: string;
+  fee_payer: string;
+  unsigned_transaction: string;
+  last_valid_block_height: string;
+  status: PaymentSubscriptionPreparedTransactionStatus;
+  signed_transaction: string | null;
+  signature: string | null;
+  request_id: string | null;
+  error: string | null;
+  created_by: string | null;
+  initiated_by_key_id: string | null;
+  submitted_at: string | null;
+  finished_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -81,6 +120,8 @@ export interface CreatePaymentSubscriptionPlanInput {
   pullerAddress: string | null;
   metadataUri: string | null;
   status: PaymentSubscriptionPlanStatus;
+  /** A recurring payment creates it: the direct routes never show or change it. */
+  recurringOwned: boolean;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
@@ -103,6 +144,8 @@ export interface ListPaymentSubscriptionPlansInput {
   organizationId: string;
   projectId: string;
   status?: PaymentSubscriptionPlanStatus;
+  /** Leave out plans a recurring payment uses (the direct-subscription routes). */
+  directOnly?: boolean;
   limit: number;
   offset: number;
 }
@@ -121,6 +164,8 @@ export interface CreatePaymentSubscriptionInput {
   status: PaymentSubscriptionStatus;
   currentPeriodStartAt: string | null;
   nextCollectionDueAt: string | null;
+  /** A recurring payment creates it: the direct routes never show or change it. */
+  recurringOwned: boolean;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
@@ -152,6 +197,8 @@ export interface ListPaymentSubscriptionsInput {
   subscriberAddress?: string;
   status?: PaymentSubscriptionStatus;
   dueBefore?: string;
+  /** Leave out subscriptions a recurring payment owns (the direct-subscription routes). */
+  directOnly?: boolean;
   limit: number;
   offset: number;
 }
@@ -252,6 +299,12 @@ export interface PaymentSubscriptionsRepository {
    */
   isRecurringPaymentSubscription(params: {
     subscriptionId: string;
+    organizationId: string;
+    projectId: string;
+  }): Promise<boolean>;
+  /** Whether a recurring payment uses the plan; the direct-subscription routes leave it alone. */
+  isRecurringPaymentPlan(params: {
+    planId: string;
     organizationId: string;
     projectId: string;
   }): Promise<boolean>;

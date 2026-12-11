@@ -73,6 +73,10 @@
       "verbs": ["read", "manage", "execute"]
     },
     {
+      "module": "subscriptions",
+      "verbs": ["read", "execute"]
+    },
+    {
       "module": "wallets",
       "verbs": ["read", "manage", "execute"]
     },

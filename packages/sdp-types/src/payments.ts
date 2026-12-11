@@ -784,11 +784,29 @@ export interface PaymentTransferBatchEstimateEnvelope {
   };
 }
 
-export const PAYMENT_SUBSCRIPTION_PLAN_STATUSES = ["draft", "active", "archived"] as const;
+/**
+ * Where a subscription plan stands (PRO-2493). `activating` is SDP's claim on a direct draft while
+ * custody signs `createPlan`, before any send is saved; `activation_sent` holds a saved
+ * `createPlan` send that may land. See {@link PAYMENT_SUBSCRIPTION_PLAN_TRANSITIONS}.
+ */
+export const PAYMENT_SUBSCRIPTION_PLAN_STATUSES = [
+  "draft",
+  "activating",
+  "activation_sent",
+  "active",
+  "archived",
+] as const;
 export type PaymentSubscriptionPlanStatus = (typeof PAYMENT_SUBSCRIPTION_PLAN_STATUSES)[number];
 
+/**
+ * Where a subscription stands. `authorizing` means the subscriber's authorize transaction was
+ * submitted through SDP and has not settled; see {@link PAYMENT_SUBSCRIPTION_TRANSITIONS}.
+ * `expired` is legacy: nothing writes it, direct or recurring, and it stays in the tuple only
+ * because rows written before may hold it.
+ */
 export const PAYMENT_SUBSCRIPTION_STATUSES = [
   "pending_authorization",
+  "authorizing",
   "active",
   "paused",
   "canceling",
@@ -797,15 +815,371 @@ export const PAYMENT_SUBSCRIPTION_STATUSES = [
 ] as const;
 export type PaymentSubscriptionStatus = (typeof PAYMENT_SUBSCRIPTION_STATUSES)[number];
 
+/**
+ * Where a collection attempt stands. `sent` means its signed transfer was saved, just before it
+ * is broadcast, and has not settled; see {@link PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_TRANSITIONS}.
+ */
 export const PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES = [
   "pending",
   "processing",
+  "sent",
   "confirmed",
   "failed",
   "skipped",
 ] as const;
 export type PaymentSubscriptionCollectionAttemptStatus =
   (typeof PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES)[number];
+
+/** Why SDP paused a direct subscription; mirrors `payment_subscriptions_paused_reason_check`. */
+export const RECURRING_PAYMENT_PAUSE_REASONS = [
+  "custody_policy_refused",
+  "failed_attempts",
+  "destination_unavailable",
+] as const;
+export type RecurringPaymentPauseReason = (typeof RECURRING_PAYMENT_PAUSE_REASONS)[number];
+/**
+ * Why SDP paused a direct subscription: a recurring payment's reasons, plus
+ * `custody_approval_required` when the collector's signing kept waiting for a person.
+ */
+export const PAYMENT_SUBSCRIPTION_PAUSE_REASONS = [
+  ...RECURRING_PAYMENT_PAUSE_REASONS,
+  "custody_approval_required",
+] as const;
+export type PaymentSubscriptionPauseReason = (typeof PAYMENT_SUBSCRIPTION_PAUSE_REASONS)[number];
+
+/** What a transaction SDP builds for a direct subscription's subscriber does. */
+export const PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_OPERATIONS = [
+  "authorize",
+  "cancel",
+  "resume",
+] as const;
+export type PaymentSubscriptionPreparedTransactionOperation =
+  (typeof PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_OPERATIONS)[number];
+
+/** Where a subscriber's prepared transaction stands; mirrors its table's status check. */
+export const PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES = [
+  "built",
+  "submitting",
+  "submitted",
+  "confirmed",
+  "failed",
+  "expired",
+] as const;
+export type PaymentSubscriptionPreparedTransactionStatus =
+  (typeof PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES)[number];
+
+/** The statuses a lifecycle's table lets a row move to `target` from, in tuple order. */
+function transitionSources<Status extends string>(
+  statuses: readonly Status[],
+  transitions: Record<Status, readonly Status[]>,
+  target: Status
+): Status[] {
+  return statuses.filter((from) => transitions[from].some((to) => to === target));
+}
+
+/** Whether a lifecycle's table lists the move from `from` to `to`. */
+function isListedTransition<Status extends string>(
+  transitions: Record<Status, readonly Status[]>,
+  from: Status,
+  to: Status
+): boolean {
+  return transitions[from].some((candidate) => candidate === to);
+}
+
+/**
+ * Who finishes or undoes a row left in an in-flight status, and how long after the row last
+ * changed it counts as abandoned. `owners` names the cron jobs (their `name`) that recover it.
+ */
+export interface SubscriptionInFlightStatusOwner {
+  owners: readonly string[];
+  staleAfterMs: number;
+}
+
+/**
+ * The moves a subscription plan's status makes (PRO-2493). A direct draft is claimed into
+ * `activating` while custody signs `createPlan`, and is `activation_sent` once that send is
+ * saved. It leaves either for `active` once the plan account reads back with its terms, or goes
+ * back to `draft` when the claim is released before a send was saved, the send is proven never
+ * to land, or recovery cannot settle it in time. A recurring payment's plan goes from `draft` to
+ * `active` in its own activation, which its recurring row claims. Nothing leaves `archived`.
+ */
+export const PAYMENT_SUBSCRIPTION_PLAN_TRANSITIONS = {
+  draft: ["activating", "active", "archived"],
+  activating: ["activation_sent", "draft", "active"],
+  activation_sent: ["active", "draft"],
+  active: ["archived"],
+  archived: [],
+} as const satisfies Record<
+  PaymentSubscriptionPlanStatus,
+  readonly PaymentSubscriptionPlanStatus[]
+>;
+
+/** The plan statuses nothing moves out of. */
+export const PAYMENT_SUBSCRIPTION_PLAN_TERMINAL_STATUSES = [
+  "archived",
+] as const satisfies readonly PaymentSubscriptionPlanStatus[];
+
+/**
+ * A plan an activation left in flight. The reconciler releases an `activating` claim to `draft`
+ * (nothing was sent), and settles an `activation_sent` plan from the chain: `active` when the plan
+ * account reads back with the row's terms, `draft` once the send is proven never to land, or once
+ * the account cannot be adopted past this timeout.
+ */
+export const PAYMENT_SUBSCRIPTION_PLAN_IN_FLIGHT_STATUSES = {
+  activating: { owners: ["reconcile-subscriptions"], staleAfterMs: 15 * 60 * 1000 },
+  activation_sent: { owners: ["reconcile-subscriptions"], staleAfterMs: 15 * 60 * 1000 },
+} as const satisfies Partial<
+  Record<PaymentSubscriptionPlanStatus, SubscriptionInFlightStatusOwner>
+>;
+
+/**
+ * The plan statuses no job holds: a plan rests in these until an API call moves it (activate,
+ * archive), or a recurring payment's own activation does.
+ */
+export const PAYMENT_SUBSCRIPTION_PLAN_RESTING_STATUSES = [
+  "draft",
+  "active",
+] as const satisfies readonly PaymentSubscriptionPlanStatus[];
+
+export function isPaymentSubscriptionPlanTransition(
+  from: PaymentSubscriptionPlanStatus,
+  to: PaymentSubscriptionPlanStatus
+): boolean {
+  return isListedTransition(PAYMENT_SUBSCRIPTION_PLAN_TRANSITIONS, from, to);
+}
+
+/** The plan statuses {@link PAYMENT_SUBSCRIPTION_PLAN_TRANSITIONS} moves to `target` from. */
+export function paymentSubscriptionPlanSourcesOf(
+  target: PaymentSubscriptionPlanStatus
+): PaymentSubscriptionPlanStatus[] {
+  return transitionSources(
+    PAYMENT_SUBSCRIPTION_PLAN_STATUSES,
+    PAYMENT_SUBSCRIPTION_PLAN_TRANSITIONS,
+    target
+  );
+}
+
+/**
+ * The plan statuses a caller may name when it creates or edits a plan record: every status but
+ * one SDP holds while a job is in flight (`activating`, `activation_sent`).
+ */
+export const PAYMENT_SUBSCRIPTION_PLAN_CALLER_STATUSES = [
+  "draft",
+  "active",
+  "archived",
+] as const satisfies readonly PaymentSubscriptionPlanStatus[];
+
+/**
+ * The moves a subscriber's prepared transaction makes (PRO-2493). A submit claims a `built` row
+ * into `submitting` before the sponsor signs, and records it `submitted` with the signed bytes;
+ * a claim freed before anything was sent goes back to `built`, as does a send the RPC refused
+ * outright. The reconciler finishes a submitted row `confirmed` or `failed`. A build whose
+ * blockhash passed is `expired`. `built` and `submitting` are the live build of an operation.
+ */
+export const PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_TRANSITIONS = {
+  built: ["submitting", "expired"],
+  submitting: ["submitted", "built", "expired"],
+  submitted: ["confirmed", "failed", "built"],
+  confirmed: [],
+  failed: [],
+  expired: [],
+} as const satisfies Record<
+  PaymentSubscriptionPreparedTransactionStatus,
+  readonly PaymentSubscriptionPreparedTransactionStatus[]
+>;
+
+/** The prepared-transaction statuses nothing moves out of. */
+export const PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_TERMINAL_STATUSES = [
+  "confirmed",
+  "failed",
+  "expired",
+] as const satisfies readonly PaymentSubscriptionPreparedTransactionStatus[];
+
+/**
+ * A build a submit left in flight. A `submitting` claim whose submit died is taken over by the
+ * next submit of the same bytes, and expired by the reconciler once its blockhash has passed. A
+ * `submitted` send is read by the reconciler on every run, rebroadcast while its blockhash is
+ * valid, and finished `confirmed` or `failed`; its blockhash window bounds it, so past this
+ * timeout its saved send reads landed or expired.
+ */
+export const PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_IN_FLIGHT_STATUSES = {
+  submitting: { owners: ["reconcile-subscriptions"], staleAfterMs: 120_000 },
+  submitted: { owners: ["reconcile-subscriptions"], staleAfterMs: 120_000 },
+} as const satisfies Partial<
+  Record<PaymentSubscriptionPreparedTransactionStatus, SubscriptionInFlightStatusOwner>
+>;
+
+/**
+ * The prepared-transaction statuses no job holds: a `built` row waits for its subscriber to sign
+ * and submit it; the next submit or build of its operation expires it once its blockhash passed.
+ */
+export const PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_RESTING_STATUSES = [
+  "built",
+] as const satisfies readonly PaymentSubscriptionPreparedTransactionStatus[];
+
+/** The prepared-transaction statuses that hold an operation's one live build. */
+export const PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_LIVE_STATUSES = [
+  "built",
+  "submitting",
+] as const satisfies readonly PaymentSubscriptionPreparedTransactionStatus[];
+
+export function isPaymentSubscriptionPreparedTransactionTransition(
+  from: PaymentSubscriptionPreparedTransactionStatus,
+  to: PaymentSubscriptionPreparedTransactionStatus
+): boolean {
+  return isListedTransition(PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_TRANSITIONS, from, to);
+}
+
+/** The prepared-transaction statuses its table moves to `target` from. */
+export function paymentSubscriptionPreparedTransactionSourcesOf(
+  target: PaymentSubscriptionPreparedTransactionStatus
+): PaymentSubscriptionPreparedTransactionStatus[] {
+  return transitionSources(
+    PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES,
+    PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_TRANSITIONS,
+    target
+  );
+}
+
+/**
+ * The moves a subscription's status makes, for direct subscriptions and recurring payments'
+ * alike. A pending subscription is `authorizing` once its subscriber's authorize transaction is
+ * submitted through SDP, and goes back to `pending_authorization` if that transaction fails or
+ * expires. Its delegation on chain settles a pending or authorizing one `active`, or `canceling`
+ * or `canceled` when the subscriber already canceled it. A running one is paused by SDP and
+ * resumed, canceled by its subscriber (`canceling` until the period ends) or resumed on chain,
+ * and canceled by the merchant or once its end passes. Nothing leaves `canceled` or `expired`.
+ * Rewriting a row's current status is not a move.
+ */
+export const PAYMENT_SUBSCRIPTION_TRANSITIONS = {
+  pending_authorization: ["authorizing", "active", "canceling", "canceled"],
+  authorizing: ["pending_authorization", "active", "canceling", "canceled"],
+  active: ["paused", "canceling", "canceled"],
+  paused: ["active", "canceling", "canceled"],
+  canceling: ["active", "paused", "canceled"],
+  canceled: [],
+  expired: [],
+} as const satisfies Record<PaymentSubscriptionStatus, readonly PaymentSubscriptionStatus[]>;
+
+/** A subscription in these is over: nothing collects from, resumes or cancels it again. */
+export const PAYMENT_SUBSCRIPTION_TERMINAL_STATUSES = [
+  "canceled",
+  "expired",
+] as const satisfies readonly PaymentSubscriptionStatus[];
+
+/**
+ * A subscription whose authorize transaction is in flight: the reconciler settles it from the
+ * chain, or returns it to `pending_authorization` once the transaction failed or expired, or once
+ * it is still unproven, or landed with other delegation terms, past this timeout.
+ */
+export const PAYMENT_SUBSCRIPTION_IN_FLIGHT_STATUSES = {
+  authorizing: { owners: ["reconcile-subscriptions"], staleAfterMs: 15 * 60 * 1000 },
+} as const satisfies Partial<Record<PaymentSubscriptionStatus, SubscriptionInFlightStatusOwner>>;
+
+/**
+ * The subscription statuses no job holds. Each waits for an API call (authorize, cancel, resume),
+ * or for its delegation on chain, which the reconciler reads; collection reads `active` and
+ * `canceling` but never moves them on its own.
+ */
+export const PAYMENT_SUBSCRIPTION_RESTING_STATUSES = [
+  "pending_authorization",
+  "active",
+  "paused",
+  "canceling",
+] as const satisfies readonly PaymentSubscriptionStatus[];
+
+export function isPaymentSubscriptionTransition(
+  from: PaymentSubscriptionStatus,
+  to: PaymentSubscriptionStatus
+): boolean {
+  return isListedTransition(PAYMENT_SUBSCRIPTION_TRANSITIONS, from, to);
+}
+
+/** The subscription statuses its table moves to `target` from. */
+export function paymentSubscriptionSourcesOf(
+  target: PaymentSubscriptionStatus
+): PaymentSubscriptionStatus[] {
+  return transitionSources(PAYMENT_SUBSCRIPTION_STATUSES, PAYMENT_SUBSCRIPTION_TRANSITIONS, target);
+}
+
+/**
+ * The moves a collection attempt's status makes, for direct subscriptions and recurring
+ * payments' alike. A `pending` attempt is claimed `processing` while its transfer is signed, and
+ * is `sent` once the signed transfer is saved, before it is broadcast. It settles `confirmed` or
+ * `failed`, or `skipped` when the period is passed over before anything is sent. Nothing leaves
+ * `confirmed`, `failed` or `skipped`. Rewriting a row's current status is not a move.
+ */
+export const PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_TRANSITIONS = {
+  pending: ["processing", "confirmed", "failed", "skipped"],
+  processing: ["sent", "confirmed", "failed", "skipped"],
+  sent: ["confirmed", "failed"],
+  confirmed: [],
+  failed: [],
+  skipped: [],
+} as const satisfies Record<
+  PaymentSubscriptionCollectionAttemptStatus,
+  readonly PaymentSubscriptionCollectionAttemptStatus[]
+>;
+
+/** The collection-attempt statuses nothing moves out of. */
+export const PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_TERMINAL_STATUSES = [
+  "confirmed",
+  "failed",
+  "skipped",
+] as const satisfies readonly PaymentSubscriptionCollectionAttemptStatus[];
+
+/**
+ * Collection attempts a collector left unsettled: a collect job recovers one once it has not
+ * changed for {@link RECURRING_PAYMENT_COLLECTION_CONFIG}'s `staleAfterMs`. A recurring payment's
+ * attempts are its collector's; a direct subscription's are the direct collector's, or, where
+ * that is switched off, its recovery job's. Only a direct collection is ever `sent`.
+ */
+export const PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_IN_FLIGHT_STATUSES = {
+  pending: {
+    owners: [
+      "collect-recurring-payments",
+      "collect-subscriptions",
+      "recover-subscription-collections",
+    ],
+    staleAfterMs: RECURRING_PAYMENT_COLLECTION_CONFIG.staleAfterMs,
+  },
+  processing: {
+    owners: [
+      "collect-recurring-payments",
+      "collect-subscriptions",
+      "recover-subscription-collections",
+    ],
+    staleAfterMs: RECURRING_PAYMENT_COLLECTION_CONFIG.staleAfterMs,
+  },
+  sent: {
+    owners: ["collect-subscriptions", "recover-subscription-collections"],
+    staleAfterMs: RECURRING_PAYMENT_COLLECTION_CONFIG.staleAfterMs,
+  },
+} as const satisfies Partial<
+  Record<PaymentSubscriptionCollectionAttemptStatus, SubscriptionInFlightStatusOwner>
+>;
+
+/** No collection-attempt status rests: every unsettled one is in flight. */
+export const PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_RESTING_STATUSES =
+  [] as const satisfies readonly PaymentSubscriptionCollectionAttemptStatus[];
+
+export function isPaymentSubscriptionCollectionAttemptTransition(
+  from: PaymentSubscriptionCollectionAttemptStatus,
+  to: PaymentSubscriptionCollectionAttemptStatus
+): boolean {
+  return isListedTransition(PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_TRANSITIONS, from, to);
+}
+
+/** The collection-attempt statuses its table moves to `target` from. */
+export function paymentSubscriptionCollectionAttemptSourcesOf(
+  target: PaymentSubscriptionCollectionAttemptStatus
+): PaymentSubscriptionCollectionAttemptStatus[] {
+  return transitionSources(
+    PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES,
+    PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_TRANSITIONS,
+    target
+  );
+}
 
 const collectionAttemptMetadataBaseSchema = z.object({
   recurringPaymentId: z.string(),
@@ -855,12 +1229,6 @@ export type UnpausedRecurringPaymentStatus = Exclude<PaymentRecurringPaymentStat
  * collection failures, or an unavailable counterparty or account. The database
  * checks these values and requires a reason exactly while the row is paused.
  */
-export const RECURRING_PAYMENT_PAUSE_REASONS = [
-  "custody_policy_refused",
-  "failed_attempts",
-  "destination_unavailable",
-] as const;
-export type RecurringPaymentPauseReason = (typeof RECURRING_PAYMENT_PAUSE_REASONS)[number];
 
 export const PAYMENT_RECURRING_PAYMENT_ATTEMPT_STATUSES = [
   "processing",
@@ -979,6 +1347,7 @@ export function doesRecurringPaymentStatusRequireReactivation(
 export const COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE = [
   "pending",
   "processing",
+  "sent",
   "confirmed",
 ] as const satisfies readonly PaymentSubscriptionCollectionAttemptStatus[];
 /**
@@ -990,6 +1359,7 @@ export const COLLECTION_ATTEMPT_STATUSES_ANSWERING_IDEMPOTENCY_KEY =
   COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE;
 export const COLLECTION_ATTEMPT_STATUSES_WITH_SUBMITTED_TRANSFER = [
   "processing",
+  "sent",
   "confirmed",
 ] as const satisfies readonly PaymentSubscriptionCollectionAttemptStatus[];
 /**
@@ -999,6 +1369,7 @@ export const COLLECTION_ATTEMPT_STATUSES_WITH_SUBMITTED_TRANSFER = [
 export const IN_FLIGHT_COLLECTION_ATTEMPT_STATUSES = [
   "pending",
   "processing",
+  "sent",
 ] as const satisfies readonly PaymentSubscriptionCollectionAttemptStatus[];
 export const FAILED_COLLECTION_ATTEMPT_STATUSES = [
   "failed",
@@ -1009,8 +1380,8 @@ export const FAILED_COLLECTION_ATTEMPT_STATUSES = [
  * itself, as a recovery re-settling the same attempt does.
  */
 export const COLLECTION_ATTEMPT_STATUSES_SETTLING_TO = {
-  confirmed: ["pending", "processing", "confirmed"],
-  failed: ["pending", "processing", "failed"],
+  confirmed: ["pending", "processing", "sent", "confirmed"],
+  failed: ["pending", "processing", "sent", "failed"],
 } as const satisfies Record<string, readonly PaymentSubscriptionCollectionAttemptStatus[]>;
 export const COLLECTION_ATTEMPT_INITIAL_STATUSES = [
   "processing",
@@ -1210,8 +1581,8 @@ export function isMoneyMovementStatus(status: string): status is MoneyMovementSt
 /**
  * Statuses that mean a money movement is still under way (APE-461): a
  * transfer not yet in a terminal or successful status (pending, processing,
- * awaiting payment, settling; a batch and a collection attempt use the same
- * in-flight names), a recurring schedule mid-transition (the statuses the cron
+ * awaiting payment, settling; a batch uses the same in-flight names), a
+ * collection attempt not yet settled (pending, processing, sent), a recurring schedule mid-transition (the statuses the cron
  * recovers, plus the update's processing status), and a private-channel
  * transfer without a verdict (APE-593). While an answer shows one, a client
  * keeps the request's Idempotency-Key.
@@ -1223,6 +1594,7 @@ export const NON_FINAL_MONEY_MOVEMENT_STATUSES: readonly MoneyMovementStatus[] =
     ),
     ...RECURRING_PAYMENT_STATUSES_RECOVERABLE_BY_CRON,
     RECURRING_PAYMENT_UPDATE_TRANSITION.processingStatus,
+    ...IN_FLIGHT_COLLECTION_ATTEMPT_STATUSES,
     ...PRIVATE_CHANNEL_TRANSACTION_STATUSES.filter(
       (status) => !isPrivateChannelDepositTerminal(status)
     ),

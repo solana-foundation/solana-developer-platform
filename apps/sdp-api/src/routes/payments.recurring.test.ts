@@ -4053,10 +4053,11 @@ describe("Payments routes — recurring", () => {
   });
 
   it.each([
+    ["cancel/build-unsigned-transaction", {}],
     ["resume/build-unsigned-transaction", {}],
     ["collect/build-unsigned-transaction", { receiverTokenAccount: TEST_SOLANA_ADDRESSES.wallet3 }],
   ] as const)(
-    "refuses the standalone %s route for a recurring payment's subscription",
+    "answers 404 on the standalone %s route for a recurring payment's subscription",
     async (route, body) => {
       const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
 
@@ -4066,17 +4067,110 @@ describe("Payments routes — recurring", () => {
         env
       );
 
-      expect(res.status).toBe(409);
-      expect(await res.json()).toEqual({
-        error: {
-          code: "CONFLICT",
-          message:
-            "This subscription belongs to a recurring payment. Manage it through /v1/payments/recurring-payments instead.",
-        },
-        meta: { requestId: expect.stringMatching(/^req_/) },
-      });
+      expect(res.status).toBe(404);
     }
   );
+
+  it("answers 404 on the direct read routes for a recurring payment's subscription and plan", async () => {
+    const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
+    const read = (path: string) =>
+      app.request(path, { method: "GET", headers: RECURRING_HEADERS }, env);
+
+    const reads = await Promise.all([
+      read(`/v1/payments/subscriptions/${activated.subscriptionId}`),
+      read(`/v1/payments/subscriptions/${activated.subscriptionId}/collection-attempts`),
+      read(`/v1/payments/subscription-plans/${activated.planId}`),
+    ]);
+
+    expect(reads.map((res) => res.status)).toEqual([404, 404, 404]);
+  });
+
+  it("keeps a recurring payment's replacement plan out of the direct plan routes", async () => {
+    const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
+    // A replacement's new plan is linked only through its update attempt until it is current.
+    await getDb(env)
+      .prepare(
+        `INSERT INTO payment_subscription_plans (
+           id, organization_id, project_id, owner_wallet_id, owner_address, token, amount,
+           period_hours, program_plan_id, plan_pda, destination_address, puller_wallet_id,
+           puller_address, metadata_uri, status, created_by, created_at, updated_at
+         )
+         SELECT 'psp_replacement', organization_id, project_id, owner_wallet_id, owner_address,
+                token, amount, period_hours, program_plan_id || '1', NULL, destination_address,
+                puller_wallet_id, puller_address, metadata_uri, 'draft', created_by, created_at,
+                updated_at
+           FROM payment_subscription_plans WHERE id = ?`
+      )
+      .bind(activated.planId)
+      .run();
+    await getDb(env)
+      .prepare(
+        `INSERT INTO payment_recurring_payment_update_attempts (
+           id, organization_id, project_id, recurring_payment_id, mode, status, stage, new_plan_id
+         ) VALUES ('prpu_replacement_plan', ?, ?, ?, 'replacement', 'processing', 'claim', ?)`
+      )
+      .bind(TEST_ORG.id, TEST_PROJECT.id, activated.id, "psp_replacement")
+      .run();
+
+    const detail = await app.request(
+      "/v1/payments/subscription-plans/psp_replacement",
+      { method: "GET", headers: RECURRING_HEADERS },
+      env
+    );
+    const list = await app.request(
+      "/v1/payments/subscription-plans",
+      { method: "GET", headers: RECURRING_HEADERS },
+      env
+    );
+
+    expect(detail.status).toBe(404);
+    expect(
+      z
+        .object({ data: z.object({ subscriptionPlans: z.array(z.object({ id: z.string() })) }) })
+        .parse(await list.json())
+        .data.subscriptionPlans.map((plan) => plan.id)
+    ).not.toContain("psp_replacement");
+  });
+
+  it("keeps a recurring payment's plan out of the direct plan routes, so none can archive it", async () => {
+    const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
+    const call = (method: string, path: string, body?: unknown) =>
+      app.request(
+        path,
+        {
+          method,
+          headers: RECURRING_HEADERS,
+          body: body === undefined ? undefined : JSON.stringify(body),
+        },
+        env
+      );
+
+    const archive = await call("PATCH", `/v1/payments/subscription-plans/${activated.planId}`, {
+      status: "archived",
+    });
+    const plans = await call("GET", "/v1/payments/subscription-plans");
+    const subscriptions = await call("GET", "/v1/payments/subscriptions");
+
+    expect(archive.status).toBe(404);
+    const planIds = z
+      .object({ data: z.object({ subscriptionPlans: z.array(z.object({ id: z.string() })) }) })
+      .parse(await plans.json())
+      .data.subscriptionPlans.map((plan) => plan.id);
+    const subscriptionIds = z
+      .object({ data: z.object({ subscriptions: z.array(z.object({ id: z.string() })) }) })
+      .parse(await subscriptions.json())
+      .data.subscriptions.map((subscription) => subscription.id);
+    expect(planIds).not.toContain(activated.planId);
+    expect(subscriptionIds).not.toContain(activated.subscriptionId);
+    expect(
+      (
+        await getDb(env)
+          .prepare("SELECT status FROM payment_subscription_plans WHERE id = ?")
+          .bind(activated.planId)
+          .first<{ status: string }>()
+      )?.status
+    ).not.toBe("archived");
+  });
 
   it.each(RECURRING_PAYMENT_LIFECYCLE_TRANSITIONS.cancel.claimableStatuses)(
     "puts a %s schedule back when its cancel fails subscription validation",
@@ -4897,6 +4991,7 @@ describe("Payments routes — recurring", () => {
     const delayedTokenAccount = TEST_SOLANA_ADDRESSES.wallet3;
 
     await repo.createPlan({
+      recurringOwned: false,
       id: planId,
       organizationId: TEST_ORG.id,
       projectId: TEST_PROJECT.id,
@@ -4917,6 +5012,7 @@ describe("Payments routes — recurring", () => {
       updatedAt: now,
     });
     await repo.createSubscription({
+      recurringOwned: false,
       id: subscriptionId,
       organizationId: TEST_ORG.id,
       projectId: TEST_PROJECT.id,

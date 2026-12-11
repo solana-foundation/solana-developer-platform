@@ -175,8 +175,8 @@ export const DOCS_ACTION_MODULES = {
   payment_requests: "Payment requests and their payment links",
   counterparties: "Counterparties, their accounts, and provider requirements",
   transactions: "The unified transaction list; each row also needs the read of its own module",
-  recurring:
-    "Recurring payments and their collection attempts; on experimental, also subscription plans and subscriptions",
+  recurring: "Recurring payments and their collection attempts",
+  subscriptions: "Subscription plans, subscriptions and their collection attempts",
   wallets: "Custody wallets and their balances",
   api_keys: "API keys",
   projects: "Projects",
