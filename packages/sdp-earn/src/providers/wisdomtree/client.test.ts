@@ -232,6 +232,11 @@ describe("listStrategies", () => {
     ["missing AUM", { ...fundNav, aum: null }],
     ["unsupported AUM scale", { ...fundNav, aum: fundNav.sharesOutstanding }],
     ["negative AUM", { ...fundNav, aum: -1 }],
+    ["zero AUM with nonzero shares", { ...fundNav, aum: 0 }],
+    [
+      "underflowed implied AUM",
+      { ...fundNav, aum: 0, nav: Number.MIN_VALUE, sharesOutstanding: 0.1 },
+    ],
     ["out-of-range USD AUM", { ...fundNav, aum: 1e13, sharesOutstanding: 1e9, nav: 1e7 }],
   ] as const) {
     it(`refuses DataSpan ${label} without replacing the snapshot`, async () => {

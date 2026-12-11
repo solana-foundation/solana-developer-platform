@@ -53,12 +53,14 @@ export async function readWisdomTreeFundAumUsd(apiKey: string, ticker: string): 
   // identify the scale. Persist the scaled AUM, never the comparison value.
   if (aum === 0 && sharesOutstanding === 0) return 0;
   const impliedAum = nav * sharesOutstanding;
-  const [tvlUsd, ...otherMatches] = AUM_SCALES.map((scale) => aum * scale).filter(
+  // The positive scales are 1,000x apart, so at most one fits the tolerance.
+  const tvlUsd = AUM_SCALES.map((scale) => aum * scale).find(
     (candidate) =>
+      candidate > 0 &&
       candidate <= Number.MAX_SAFE_INTEGER &&
       Math.abs(candidate - impliedAum) <= impliedAum * AUM_ROUNDING_TOLERANCE
   );
-  if (tvlUsd === undefined || otherMatches.length > 0) {
+  if (tvlUsd === undefined) {
     throw providerUnavailable("WisdomTree DataSpan AUM units do not reconcile to issuer NAV");
   }
   return tvlUsd;
