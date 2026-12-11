@@ -134,7 +134,7 @@ function EarnReviewDialogFrame({
  * @param props.canAct - Whether the member may act on it. A member who cannot write gets the
  *   review and Close: no submission, refresh, route choice, cancellation or recovery.
  * @param props.onRecover - Opens the recovery of a position whose shares a provider request
- *   holds (`recoverableWithdrawalPosition`); absent offers no recovery.
+ *   holds (`reviewRecoveryPosition`); absent offers no recovery.
  * @returns The review dialog.
  */
 export function EarnOperationReviewModal({
@@ -524,7 +524,7 @@ function EarnOperationActions({
     operation.nextAction?.type !== "submit"
   ) {
     // Accepted work with nothing left to decide: the dialog can close while it carries on. A
-    // provider request holding every share can still be recovered from here.
+    // provider request holding every share, or one that ended unpaid, can be recovered from here.
     return onDone ? (
       <div className="flex items-center justify-between gap-3 pt-4">
         <p className="text-meta text-secondary">{t("DashboardEarn.core.continuesInActivity")}</p>

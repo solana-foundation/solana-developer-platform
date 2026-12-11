@@ -714,7 +714,11 @@ describe("Clerk webhooks", () => {
   // after the old account's deletion had cleared them.
   it("links a new Clerk account to a fresh person when a deletion of the old one commits first", async () => {
     await seedKnownOrganization();
-    stubClerkBackend(env);
+    // Clerk no longer has the old account, which the new one's sign-up checks first.
+    stubClerkBackend(env).answer({
+      status: 404,
+      body: { errors: [{ code: "resource_not_found" }] },
+    });
     const pseudonym = `deleted+${KNOWN_ADMIN.userId}@users.invalid`;
     let commitDeletion = () => {};
     const deletionHeld = new Promise<void>((resolve) => {
@@ -775,6 +779,62 @@ describe("Clerk webhooks", () => {
   });
 
   // Regression: sign-in wrote the mapping without the deletion's lock or check.
+  it.each([
+    { case: "Clerk deleted without a user.deleted reaching SDP", oldExists: false },
+    { case: "Clerk still has", oldExists: true },
+  ])(
+    "user.created for a new Clerk user first checks an earlier one $case",
+    async ({ oldExists }) => {
+      await seedKnownOrganization();
+      const clerk = stubClerkBackend(env);
+      clerk.answer(
+        oldExists
+          ? { status: 200, body: { id: OLD_CLERK_USER_ID } }
+          : { status: 404, body: { errors: [{ code: "resource_not_found" }] } }
+      );
+
+      const response = await simulateClerkWebhook({
+        type: "user.created",
+        data: {
+          id: NEW_CLERK_USER_ID,
+          primary_email_address_id: "email_signup",
+          email_addresses: [
+            {
+              id: "email_signup",
+              email_address: KNOWN_ADMIN.email,
+              verification: { status: "verified" },
+            },
+          ],
+        },
+      });
+
+      expect(response.status).toBe(200);
+      expect(clerk.requests).toEqual([
+        { method: "GET", path: `/users/${OLD_CLERK_USER_ID}`, body: null },
+      ]);
+      const linked = await getDb(env).queryOne<{ user_id: string }>(
+        "SELECT user_id FROM auth_user_identities WHERE provider = 'clerk' AND provider_user_id = ?",
+        [NEW_CLERK_USER_ID]
+      );
+      const adminMembership = (await knownOrganizationMemberships()).find(
+        (membership) => membership.user_id === KNOWN_ADMIN.userId
+      );
+      if (oldExists) {
+        expect(linked?.user_id).toBe(KNOWN_ADMIN.userId);
+        expect(adminMembership).toMatchObject({ status: "active" });
+      } else {
+        expect(linked?.user_id).toBeDefined();
+        expect(linked?.user_id).not.toBe(KNOWN_ADMIN.userId);
+        expect(adminMembership).toMatchObject({ status: "removed" });
+        expect(
+          await getDb(env).queryOne("SELECT email, status FROM users WHERE id = ?", [
+            KNOWN_ADMIN.userId,
+          ])
+        ).toEqual({ email: `deleted+${KNOWN_ADMIN.userId}@users.invalid`, status: "deleted" });
+      }
+    }
+  );
+
   it("refuses to link a Clerk user Clerk deleted, as a sign-in that raced its deletion would", async () => {
     await getDb(env).execute("INSERT INTO clerk_deleted_users (clerk_user_id) VALUES (?)", [
       "clerk_user_deleted_before_signin",

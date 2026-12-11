@@ -90,6 +90,37 @@ describe("CreateOrganizationForm", () => {
     );
   });
 
+  it("shows the organization the person already created and opens it under its own name", async () => {
+    const user = userEvent.setup();
+    const error = vi.spyOn(toast, "error");
+    const create = vi
+      .spyOn(createOrganizationActions, "createOrganization")
+      .mockResolvedValueOnce({
+        ok: false,
+        error: "You have already created an organization",
+        alreadyCreated: { organizationName: "Acme Labs" },
+      })
+      .mockResolvedValueOnce({ ok: true, clerkOrganizationId: "org_acme_labs" });
+    renderForm();
+
+    await user.type(screen.getByRole("textbox", { name: "Organization name" }), "Second Labs");
+    await user.click(screen.getByRole("button", { name: "Create organization" }));
+
+    expect(
+      await screen.findByText(
+        "You already created Acme Labs. Each person creates one organization."
+      )
+    ).toBeTruthy();
+    expect(error).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Create organization" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Open Acme Labs" }));
+
+    await waitFor(() => expect(dashboardRouter.refresh).toHaveBeenCalledOnce());
+    expect(create.mock.calls).toEqual([["Second Labs"], ["Acme Labs"]]);
+    expect(mocks.setActive).toHaveBeenCalledWith({ organization: "org_acme_labs" });
+  });
+
   it("clears Clerk's active organization before creating one", async () => {
     const user = userEvent.setup();
     mocks.session.organization = { id: "org_refused" };

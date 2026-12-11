@@ -164,44 +164,50 @@ vi.mock("@/contexts/dashboard-workspace-context", () => ({
   }),
 }));
 
-vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets", () => ({
-  useEarnFundingWallets: () => ({
-    error: mocks.walletsError ? new Error("wallets unavailable") : undefined,
-    isLoading: false,
-    refreshBalances: mocks.refreshWalletBalances,
-    refresh: mocks.refreshWallets,
-    wallets: [
-      {
-        id: "cwlt_live",
-        isRuntimeExecutionAllowed: true,
-        walletId: "privy_live",
-        publicKey: "LiveWallet111111111111111111111111111111111",
-        label: "Operating treasury",
-        purpose: null,
-        status: "active",
-        createdAt: "2026-08-18T00:00:00.000Z",
-        provider: "privy",
-        balances: mocks.walletBalances,
-      },
-      ...(mocks.secondWalletBalances
-        ? [
-            {
-              id: "cwlt_second",
-              isRuntimeExecutionAllowed: true,
-              walletId: "privy_second",
-              publicKey: "SecondWallet1111111111111111111111111111111",
-              label: "Reserve treasury",
-              purpose: null,
-              status: "active",
-              createdAt: "2026-08-18T00:00:00.000Z",
-              provider: "privy",
-              balances: mocks.secondWalletBalances,
-            },
-          ]
-        : []),
-    ],
-  }),
-}));
+vi.mock(
+  "@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets")
+    >()),
+    useEarnFundingWallets: () => ({
+      error: mocks.walletsError ? new Error("wallets unavailable") : undefined,
+      isLoading: false,
+      refreshBalances: mocks.refreshWalletBalances,
+      refresh: mocks.refreshWallets,
+      wallets: [
+        {
+          id: "cwlt_live",
+          isRuntimeExecutionAllowed: true,
+          walletId: "privy_live",
+          publicKey: "LiveWallet111111111111111111111111111111111",
+          label: "Operating treasury",
+          purpose: null,
+          status: "active",
+          createdAt: "2026-08-18T00:00:00.000Z",
+          provider: "privy",
+          balances: mocks.walletBalances,
+        },
+        ...(mocks.secondWalletBalances
+          ? [
+              {
+                id: "cwlt_second",
+                isRuntimeExecutionAllowed: true,
+                walletId: "privy_second",
+                publicKey: "SecondWallet1111111111111111111111111111111",
+                label: "Reserve treasury",
+                purpose: null,
+                status: "active",
+                createdAt: "2026-08-18T00:00:00.000Z",
+                provider: "privy",
+                balances: mocks.secondWalletBalances,
+              },
+            ]
+          : []),
+      ],
+    }),
+  })
+);
 
 vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (importOriginal) => ({
   ...(await importOriginal<
@@ -641,6 +647,9 @@ function liveExit(overrides: Partial<Operation> = {}): Operation {
     ...overrides,
   };
 }
+
+/** The Strategies Needs action block's heading, which counts what waits ("2 actions required"). */
+const NEEDS_ACTION_HEADING = /^\d+ actions? required$/;
 
 /** A deposit into the live strategy from the live wallet, past its broadcast. */
 function liveDeposit(status: Operation["status"]): Operation {
@@ -1276,7 +1285,8 @@ describe("EarnHoldingsWorkspace", () => {
     expect(document.activeElement).toBe(within(exit).getByRole("heading"));
     expect(screen.queryByRole("dialog")).toBeNull();
 
-    // The row still offers its own exit, so a review of an exit from it offers no recovery.
+    // The row still offers its own exit, so a review of an open request from it offers no
+    // recovery.
     view.rerender(workspaceElement("movements"));
     act(() => coreFeed?.onReview(escrowedExit()));
     await waitFor(() => expect(mocks.review?.operation.id).toBe("escrowed-exit"));
@@ -1942,21 +1952,21 @@ describe("EarnHoldingsWorkspace", () => {
 
   it("lists a failed deposit under Needs action until a newer attempt replaces it", async () => {
     renderWorkspace();
-    expect(screen.queryByRole("heading", { name: /^Needs action/ })).toBeNull();
+    expect(screen.queryByRole("heading", { name: NEEDS_ACTION_HEADING })).toBeNull();
 
     await publishFeed([failedDeposit()]);
-    const block = screen
-      .getByRole("heading", { name: "Needs action 1 waiting" })
-      .closest("section");
+    const block = screen.getByRole("heading", { name: "1 action required" }).closest("section");
     if (!block) throw new Error("Expected the Needs action block");
     // Deposit is on the strategy's record, so the failure opens it.
     const row = within(block).getByRole("link");
     expect(row.getAttribute("href")).toBe(
       "/dashboard/prj_test_sandbox/markets/earn/earn_strategy_live"
     );
-    expect(row.textContent).toContain(
-      "Steakhouse USDCThe wallet was short of SOL for the fee.$400.00"
-    );
+    expect(within(row).getByText("Steakhouse USDC")).toBeTruthy();
+    // Beside the name, or under the amount in a narrow container.
+    expect(within(row).getAllByText("Deposit failed")).toHaveLength(2);
+    expect(within(row).getByText("400.00 USDC")).toBeTruthy();
+    expect(within(row).getByText("The wallet was short of SOL for the fee.")).toBeTruthy();
 
     // The next read carries the retry, so the failure leaves without a reload.
     await publishFeed([
@@ -1968,14 +1978,14 @@ describe("EarnHoldingsWorkspace", () => {
       }),
       failedDeposit(),
     ]);
-    expect(screen.queryByRole("heading", { name: /^Needs action/ })).toBeNull();
+    expect(screen.queryByRole("heading", { name: NEEDS_ACTION_HEADING })).toBeNull();
   });
 
   it("shows a viewer no Needs action, since each item waits on an action", async () => {
     mocks.canWrite = false;
     renderWorkspace();
     await publishFeed([failedDeposit()]);
-    expect(screen.queryByRole("heading", { name: /^Needs action/ })).toBeNull();
+    expect(screen.queryByRole("heading", { name: NEEDS_ACTION_HEADING })).toBeNull();
     expect(tabCounts.get("strategies")).toBeNull();
   });
 
@@ -2019,14 +2029,117 @@ describe("EarnHoldingsWorkspace", () => {
       createdAt: "2026-11-20T00:00:00Z",
     };
     await publishFeed([recovery, escrowedExit()]);
-    const block = screen
-      .getByRole("heading", { name: "Needs action 1 waiting" })
-      .closest("section");
+    const block = screen.getByRole("heading", { name: "1 action required" }).closest("section");
     if (!block) throw new Error("Expected the Needs action block");
     expect(within(block).getByRole("link").getAttribute("href")).toBe(
       "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=chosen-recovery"
     );
     expect(screen.queryByRole("link", { name: "Recovery options" })).toBeNull();
+  });
+
+  it("lists an unpaid request under Needs action, which takes the escrowed exit's link", async () => {
+    renderWorkspace();
+    const exit = escrowedExit();
+    const unpaid: Operation = {
+      ...exit,
+      result: exit.result && {
+        ...exit.result,
+        withdrawalRequest: {
+          status: "expired_cancelable",
+          paymentCanStartAt: "2026-11-18T00:00:00Z",
+          sharesRecoverableAfter: "2026-11-25T00:00:00Z",
+        },
+      },
+    };
+    // A route choice the owner left open on its position is the same action: one row.
+    const recovery: Operation = {
+      ...exit,
+      id: "chosen-recovery",
+      status: "prepared",
+      nextAction: { type: "select_option" },
+      resourceRef: null,
+      result: null,
+      createdAt: "2026-11-26T00:00:00Z",
+    };
+    await publishFeed([recovery, unpaid]);
+    const block = screen.getByRole("heading", { name: "1 action required" }).closest("section");
+    if (!block) throw new Error("Expected the Needs action block");
+    const row = within(block).getByRole("link");
+    // No shelf lists the exited position's strategy, so there is no record: the row opens the
+    // route choice waiting on its position, whose review offers the recovery.
+    expect(row.getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=chosen-recovery"
+    );
+    expect(within(row).getAllByText("Withdrawal not paid")).toHaveLength(2);
+    expect(
+      within(row).getByText("Operating treasury was not paid by Nov 25, 2026. Get the shares back.")
+    ).toBeTruthy();
+    expect(tabCounts.get("strategies")).toEqual({ count: 1, label: "needs action" });
+    expect(screen.queryByRole("link", { name: "Recovery options" })).toBeNull();
+  });
+
+  it("answers an unpaid request off the shelf while its position still holds shares", async () => {
+    const view = renderWorkspace();
+    // The retired position keeps 5 shares under No longer offered, which has no record. A request
+    // for the rest ended unpaid, and no route choice waits on the position yet.
+    const unpaid = liveExit({
+      id: "retired-unpaid",
+      intent: {
+        kind: "earn.withdraw",
+        positionId: "earn_vault_position_retired",
+        amount: { kind: "all" },
+      },
+      result: {
+        positionId: "earn_vault_position_retired",
+        signature: "signature",
+        source: { walletId: "cwlt_live" },
+        settledAmount: null,
+        settlementOutcome: null,
+        withdrawalRequest: {
+          status: "expired_cancelable",
+          paymentCanStartAt: "2026-11-18T00:00:00Z",
+          sharesRecoverableAfter: "2026-11-25T00:00:00Z",
+        },
+      },
+    });
+    await publishFeed([unpaid]);
+    expect(within(section("1 action required")).getByRole("link").getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=retired-unpaid"
+    );
+
+    // The request's review offers Recovery options, though the position keeps its own exit.
+    view.rerender(workspaceElement("movements"));
+    act(() => coreFeed?.onReview(unpaid));
+    await waitFor(() =>
+      expect(screen.getByRole("dialog").textContent).toBe("Review retired-unpaid")
+    );
+    const recover = mocks.review?.onRecover;
+    if (!recover) throw new Error("Expected Recovery options");
+    act(() => recover());
+    await waitFor(() =>
+      expect(screen.getByRole("dialog").textContent).toBe("Recover Retired provider vault")
+    );
+    expect(mocks.recovery?.position.id).toBe("earn_vault_position_retired");
+    expect(mocks.recovery?.fromOperationId).toBe("retired-unpaid");
+    act(() => mocks.recovery?.onClose());
+
+    // Once a route choice waits on the position, the row opens that choice instead.
+    view.rerender(workspaceElement("strategies"));
+    await publishFeed([
+      liveExit({
+        id: "retired-choice",
+        intent: unpaid.intent,
+        status: "prepared",
+        nextAction: { type: "select_option" },
+        resourceRef: null,
+        result: null,
+        createdAt: "2026-11-26T00:00:00Z",
+      }),
+      unpaid,
+    ]);
+    expect(within(section("1 action required")).getByRole("link").getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=retired-choice"
+    );
   });
 
   it("keeps the escrowed exit's link when its recovery sits past the rows Needs action shows", async () => {
@@ -2052,9 +2165,7 @@ describe("EarnHoldingsWorkspace", () => {
       createdAt: "2026-11-20T00:00:00Z",
     };
     await publishFeed([recovery, ...failures, escrowedExit()]);
-    const block = screen
-      .getByRole("heading", { name: "Needs action 6 waiting" })
-      .closest("section");
+    const block = screen.getByRole("heading", { name: "6 actions required" }).closest("section");
     if (!block) throw new Error("Expected the Needs action block");
     // The tab counts every item, as the block's title does, not only the rows it shows.
     expect(tabCounts.get("strategies")).toEqual({ count: 6, label: "need action" });
@@ -2100,7 +2211,8 @@ describe("EarnHoldingsWorkspace", () => {
     expect(mocks.review?.name).toBe("Steakhouse USDC");
     expect(mocks.review?.shareMint).toBe(SHARE_MINT);
     expect(mocks.review?.canAct).toBe(true);
-    // The live position keeps its own exit, so its review offers no recovery.
+    // The live position keeps its own exit, so its review offers no recovery while the request
+    // is open.
     expect(mocks.review?.onRecover).toBeUndefined();
 
     // The workspace stays mounted across its tabs, so the open review survives a switch.
