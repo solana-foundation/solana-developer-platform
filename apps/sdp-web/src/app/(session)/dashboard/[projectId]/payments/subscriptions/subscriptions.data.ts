@@ -620,7 +620,7 @@ export function fetchSubscriptionCollectionAttempts(
   request: SdpApiClient["request"],
   subscriptionId: string,
   t: Translate,
-  page = 1
+  page: number
 ) {
   return readServer(
     request,
