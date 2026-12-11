@@ -69,7 +69,8 @@ export const STUCK_PROCESSING_AFTER_MS = 5 * 60 * 1000;
 // A landed transaction reaches confirmed in about a second and finalized in
 // about 13s, so a row younger than this that reads processed_only or
 // error_unfinalized is still settling, not unresolved: it rotates and logs at
-// info instead of raising the paging event.
+// info instead of raising the paging event. The cron runs every minute, so a
+// row that is truly stuck pages one to two passes after submit.
 export const UNRESOLVED_SETTLING_GRACE_MS = 60 * 1000;
 // getSignatureStatuses accepts at most 256 signatures per call.
 const MAX_SIGNATURES_PER_BATCH = 256;
@@ -994,7 +995,8 @@ async function rotateProcessingTransfer(
  * @param transfer - The row this pass could not settle.
  * @param nowIso - This pass's timestamp.
  * @param unresolved - Why it stays processing.
- * @returns True for `processed_only` or `error_unfinalized` on a row submitted inside the grace.
+ * @returns True for `processed_only` or `error_unfinalized` on a row whose submit started inside
+ * the grace; a row with no submit time is never treated as settling.
  */
 function isStillSettling(
   transfer: PaymentTransferRow,
@@ -1004,8 +1006,10 @@ function isStillSettling(
   if (unresolved.reason !== "processed_only" && unresolved.reason !== "error_unfinalized") {
     return false;
   }
-  const submittedAt = Date.parse(transfer.submission_started_at ?? transfer.created_at);
-  return Date.parse(nowIso) - submittedAt < UNRESOLVED_SETTLING_GRACE_MS;
+  if (transfer.submission_started_at === null) return false;
+  return (
+    Date.parse(nowIso) - Date.parse(transfer.submission_started_at) < UNRESOLVED_SETTLING_GRACE_MS
+  );
 }
 
 /**
