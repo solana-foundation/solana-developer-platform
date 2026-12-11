@@ -6422,23 +6422,45 @@ describe("Payments routes — recurring", () => {
       ).toEqual(new Set(["mainnet-beta"]));
     });
 
-    it("collects each environment's due schedule on its own cluster in one tick", async () => {
+    it("collects historical timestamps at the due instant on each environment's cluster", async () => {
       const sandboxSchedule = await activateRecurringPaymentForTest(RECURRING_HEADERS);
       await seedProductionSource();
       const productionSchedule = await activateProductionUsdcSchedule();
-      const now = new Date();
-      for (const schedule of [sandboxSchedule, productionSchedule]) {
+      const now = new Date(Math.floor(Date.now() / 1000) * 1000);
+      const due = now.toISOString();
+      const schedules = [
+        { schedule: sandboxSchedule, dueAt: due.slice(0, 19).replace("T", " ") },
+        { schedule: productionSchedule, dueAt: due.replace(".000Z", "Z") },
+      ];
+      for (const { schedule, dueAt } of schedules) {
         await setRecurringCollectionDue({
           recurringPaymentId: schedule.id,
           subscriptionId: schedule.subscriptionId,
-          dueAt: new Date(now.getTime() - 60 * 1000).toISOString(),
+          dueAt,
         });
       }
 
       const requestsBefore = recurringExecution.rpc.requests.length;
       await runInEachClusterScope(async () => {
+        await collectDueRecurringPayments(env, new Date(now.getTime() - 1));
+        for (const { schedule } of schedules) {
+          expect(await collectionAttempts(schedule.subscriptionId)).toEqual([]);
+        }
         await collectDueRecurringPayments(env, now);
       });
+      for (const { schedule, dueAt } of schedules) {
+        const cycle = await getDb(env).queryOne<{
+          due_at: string;
+          current_period_start_at: string;
+        }>(
+          `SELECT attempt.due_at, subscription.current_period_start_at
+             FROM payment_subscription_collection_attempts attempt
+             JOIN payment_subscriptions subscription ON subscription.id = attempt.subscription_id
+            WHERE subscription.id = ?`,
+          [schedule.subscriptionId]
+        );
+        expect(cycle).toEqual({ due_at: dueAt, current_period_start_at: due });
+      }
 
       const tokenSupplyReads = recurringExecution.rpc.requests
         .slice(requestsBefore)

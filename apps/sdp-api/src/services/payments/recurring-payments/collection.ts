@@ -21,6 +21,7 @@ import {
   RECURRING_PAYMENT_COLLECTION_CONFIG,
   type RecurringPaymentPauseReason,
 } from "@sdp/types/payments";
+import { normalizeStoredTimestamp, parseStoredTimestamp } from "@sdp/types/timestamps";
 import {
   AccountRole,
   type Address,
@@ -146,8 +147,7 @@ function assertCollectibleRecurringPayment(
 }
 
 function isStaleCollectionAttempt(row: PaymentSubscriptionCollectionAttemptRow): boolean {
-  const updatedAt = new Date(row.updated_at).getTime();
-  return Number.isFinite(updatedAt) && updatedAt <= Date.now() - COLLECTION_STALE_AFTER_MS;
+  return parseStoredTimestamp(row.updated_at) <= Date.now() - COLLECTION_STALE_AFTER_MS;
 }
 
 function validatedStoredCollectionSignature(input: {
@@ -608,7 +608,7 @@ async function lockOpenCollectionCycle(
           AND source_address = ?
           AND subscription_id = ?
           AND next_collection_due_at = ?
-          AND next_collection_due_at <= ?
+          AND sdp_try_parse_timestamp(next_collection_due_at) <= ?::timestamptz
         FOR UPDATE`
     )
     .bind(
@@ -848,8 +848,9 @@ async function hasRecentCollectionFailure(
     subscriptionId: input.recurringPayment.subscription_id,
     dueAt: input.recurringPayment.next_collection_due_at,
     statuses: FAILED_COLLECTION_ATTEMPT_STATUSES,
+    updatedAfterOrUnreadable: retryBefore,
   });
-  return recentFailure !== null && recentFailure.updated_at > retryBefore;
+  return recentFailure !== null;
 }
 
 /**
@@ -1441,7 +1442,7 @@ async function finalizeRecurringPaymentCollection(input: {
         subscriptionId: input.subscription.id,
         organizationId: input.organizationId,
         projectId: input.projectId,
-        currentPeriodStartAt: dueAt,
+        currentPeriodStartAt: normalizeStoredTimestamp(dueAt),
         nextCollectionDueAt: nextDueAt,
         expectedNextCollectionDueAt: dueAt,
         expectedStatus: "active",
@@ -2138,7 +2139,11 @@ export async function collectRecurringPayment(input: {
       throw error;
     }
 
-    if (new Date(dueAt).getTime() > Date.now()) {
+    const dueTime = parseStoredTimestamp(dueAt);
+    if (!Number.isFinite(dueTime)) {
+      throw internalError("Recurring payment has an invalid collection deadline");
+    }
+    if (dueTime > Date.parse(nowIso)) {
       throw badRequest("Recurring payment collection is not due yet");
     }
 
