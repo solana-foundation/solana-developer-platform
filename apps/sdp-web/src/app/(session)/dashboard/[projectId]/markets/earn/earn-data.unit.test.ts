@@ -266,6 +266,7 @@ describe("fetchEarnVaultPositions", () => {
           summary,
           hasMore: false,
           nextCursor: null,
+          coverage: "sdp_tracked_positions",
         },
       })
     );
@@ -278,7 +279,12 @@ describe("fetchEarnVaultPositions", () => {
   });
 
   it("requires the API to acknowledge every confirmed movement on the balance read", async () => {
-    const data = { positions: [vaultPosition("vault_1")], hasMore: false, nextCursor: null };
+    const data = {
+      positions: [vaultPosition("vault_1")],
+      hasMore: false,
+      nextCursor: null,
+      coverage: "sdp_tracked_positions",
+    };
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(Response.json({ data }))
@@ -311,11 +317,13 @@ describe("fetchEarnVaultPositions", () => {
         ),
         hasMore: true,
         nextCursor: "cursor_1",
+        coverage: "sdp_tracked_positions",
       },
       {
         positions: [vaultPosition("vault_2", "kamino")],
         hasMore: false,
         nextCursor: null,
+        coverage: "sdp_tracked_positions",
       },
     ];
     const fetchMock = vi.fn(
@@ -346,7 +354,12 @@ describe("fetchEarnVaultPositions", () => {
       async (_input: RequestInfo | URL, _init?: RequestInit) =>
         new Response(
           JSON.stringify({
-            data: { positions: [vaultPosition("vault_1")], hasMore: true, nextCursor: null },
+            data: {
+              positions: [vaultPosition("vault_1")],
+              hasMore: true,
+              nextCursor: null,
+              coverage: "sdp_tracked_positions",
+            },
           }),
           { headers: { "Content-Type": "application/json" } }
         )
@@ -370,6 +383,7 @@ describe("fetchEarnVaultPositions", () => {
             positions: Array.from({ length: 100 }, () => vaultPosition(`vault_${current}`)),
             hasMore: true,
             nextCursor: `cursor_${current}`,
+            coverage: "sdp_tracked_positions",
           },
         }),
         { headers: { "Content-Type": "application/json" } }
@@ -397,6 +411,7 @@ describe("fetchEarnVaultPositions", () => {
             positions: Array.from({ length: 100 }, () => vaultPosition(`vault_${current}`)),
             hasMore: current < 19,
             nextCursor: current < 19 ? `cursor_${current}` : null,
+            coverage: "sdp_tracked_positions",
           },
         }),
         { headers: { "Content-Type": "application/json" } }
@@ -417,6 +432,7 @@ describe("fetchEarnVaultPositions", () => {
               positions: Array.from({ length: 100 }, () => vaultPosition("vault_1")),
               hasMore: true,
               nextCursor: "same_cursor",
+              coverage: "sdp_tracked_positions",
             },
           }),
           { headers: { "Content-Type": "application/json" } }
@@ -428,6 +444,49 @@ describe("fetchEarnVaultPositions", () => {
       "Vault positions pagination did not advance"
     );
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses a page that omits its coverage mark instead of rendering it", async () => {
+    // The poll path used to trust the body without the schema every other
+    // positions read applies; a page missing the contract could render.
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            data: {
+              positions: [vaultPosition("vault_1")],
+              hasMore: false,
+              nextCursor: null,
+            },
+          }),
+          { headers: { "Content-Type": "application/json" } }
+        )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(fetchEarnVaultPositions()).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a page whose position rows drift from the contract", async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            data: {
+              positions: [{ ...vaultPosition("vault_1"), feeSponsored: null }],
+              hasMore: false,
+              nextCursor: null,
+              coverage: "sdp_tracked_positions",
+            },
+          }),
+          { headers: { "Content-Type": "application/json" } }
+        )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(fetchEarnVaultPositions()).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -654,6 +713,7 @@ describe("batched confirmation reads", () => {
           hasMore: false,
           nextCursor: null,
           balanceReadContext: { afterMovementIds: batch, minimumSlot: slots.shift() },
+          coverage: "sdp_tracked_positions",
         },
       });
     });
@@ -675,7 +735,12 @@ describe("batched confirmation reads", () => {
       const batch =
         new URL(input, "https://example.test").searchParams.get("afterMovementIds")?.split(",") ??
         [];
-      const page = { positions: [vaultPosition("a")], hasMore: false, nextCursor: null };
+      const page = {
+        positions: [vaultPosition("a")],
+        hasMore: false,
+        nextCursor: null,
+        coverage: "sdp_tracked_positions",
+      };
       // Only the full first batch proves its movements; the second answers without evidence.
       return Response.json({
         data:
@@ -707,6 +772,7 @@ describe("batched confirmation reads", () => {
             hasMore: false,
             nextCursor: null,
             balanceReadContext: { afterMovementIds: batch, minimumSlot: 200 },
+            coverage: "sdp_tracked_positions",
           },
         });
       })
@@ -735,6 +801,7 @@ it("limits concurrent confirmation batches to two while draining a large backlog
         hasMore: false,
         nextCursor: null,
         balanceReadContext: { afterMovementIds: batch, minimumSlot: 200 },
+        coverage: "sdp_tracked_positions",
       },
     });
   });

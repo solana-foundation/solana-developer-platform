@@ -394,6 +394,7 @@ it("recovers more than 100 outstanding pairs through bounded HTTP reads", async 
           hasMore: false,
           nextCursor: null,
           balanceReadContext: { afterMovementIds: ids, minimumSlot: 101 },
+          coverage: "sdp_tracked_positions",
         },
       });
     })

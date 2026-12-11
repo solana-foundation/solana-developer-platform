@@ -66,9 +66,12 @@ function stubPositionReads() {
                 ...holding,
                 source: { walletId: holding.custodyWalletId },
                 costBasisKnown: true,
+                costBasis: null,
+                earned: null,
               })),
               hasMore: false,
               nextCursor: null,
+              coverage: "sdp_tracked_positions",
               ...(query.get("includeSummary") === "true" && { summary }),
             };
             // A read naming movements answers with the context that proves them.

@@ -56,7 +56,17 @@ export async function prepareEarnOperation(
   intent: OperationIntent
 ): Promise<Operation> {
   const kept = durableKey(fingerprint, () => JSON.stringify({ key: crypto.randomUUID(), intent }));
-  const retained = restorePreparation(kept);
+  let retained: z.infer<typeof preparationClaimSchema>;
+  try {
+    retained = restorePreparation(kept);
+  } catch (error) {
+    // A claim whose stored preparation cannot be parsed would stay claimed for
+    // the whole kept window — including the input-less recovery press that
+    // needs it. Release it so the next press mints a fresh claim, the way
+    // createActionMemo.valueFor recovers a value its schema rejects.
+    operationKeys.release(fingerprint, kept);
+    throw error;
+  }
   let operation: Operation;
   if (retained.intent.kind === "earn.deposit") {
     const { kind: _, ...body } = retained.intent;

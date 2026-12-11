@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
-import { earnCoreSummarySchema } from "@/lib/earn-response-schemas";
+import { earnPositionsResponseSchema } from "@/lib/earn-response-schemas";
 import { useCadencedSWR } from "@/lib/use-cadenced-swr";
 import { earnQueryKeys } from "./earn-query-key";
 import { earnVaultHoldingValue } from "./earn-vault-holding";
@@ -133,13 +133,6 @@ export function useEarnStrategies(options?: {
   return { strategies: data, error, isLoading, refresh };
 }
 
-/** The keyset page both live-position collections return. */
-interface PositionPage<Position> {
-  positions: Position[];
-  hasMore: boolean;
-  nextCursor: string | null;
-}
-
 /**
  * The cursor-paging loop every keyset-paged earn read shares. There is one
  * copy on purpose: the guard ladder here is what stops a bad server from
@@ -191,14 +184,14 @@ export async function fetchAllCursorPages<T>(input: {
  * Reads every page of one live-position collection over the shared cursor
  * pager.
  */
-async function fetchAllPositionPages<Position>(
+async function fetchAllPositionPages(
   path: (query: URLSearchParams) => string,
   subject: string,
   afterMovementIds: readonly string[] = [],
   observeMinimumSlot?: (slot: number) => void,
   observeSummary?: (summary: EarnCorePositionSummary) => void
-): Promise<Position[]> {
-  return fetchAllCursorPages<Position>({
+): Promise<EarnCorePosition[]> {
+  return fetchAllCursorPages<EarnCorePosition>({
     subject,
     pageSize: EARN_PAGE_SIZE,
     async fetchPage(before) {
@@ -207,25 +200,24 @@ async function fetchAllPositionPages<Position>(
       if (afterMovementIds.length > 0) query.set("afterMovementIds", afterMovementIds.join(","));
       if (!before && observeSummary) query.set("includeSummary", "true");
 
-      const body = await requestJsonOk<{
-        data: PositionPage<Position> & { balanceReadContext?: unknown; summary?: unknown };
-      }>(path(query));
-      if (!before && observeSummary) {
-        const summary = earnCoreSummarySchema.safeParse(body.data.summary);
-        if (summary.success) observeSummary(summary.data);
-      }
+      // The same schema every other positions read parses: runtime validation
+      // keeps an invalid or older response from hiding holdings, so a drifted
+      // page is a failed read, never a portfolio rendered from it.
+      const body = await requestJsonOk<{ data: unknown }>(path(query));
+      const page = earnPositionsResponseSchema.parse(body.data);
+      if (!before && observeSummary && page.summary) observeSummary(page.summary);
       if (afterMovementIds.length > 0) {
-        const context = earnBalanceReadContextSchema.safeParse(body.data.balanceReadContext);
-        const acknowledgedMovements = new Set(context.success ? context.data.afterMovementIds : []);
-        if (!context.success || afterMovementIds.some((id) => !acknowledgedMovements.has(id))) {
+        const context = page.balanceReadContext;
+        const acknowledgedMovements = new Set(context?.afterMovementIds ?? []);
+        if (!context || afterMovementIds.some((id) => !acknowledgedMovements.has(id))) {
           throw new Error("Vault position read did not establish confirmation freshness");
         }
-        observeMinimumSlot?.(context.data.minimumSlot);
+        observeMinimumSlot?.(context.minimumSlot);
       }
       return {
-        items: body.data.positions,
-        hasMore: body.data.hasMore,
-        nextCursor: body.data.nextCursor,
+        items: page.positions,
+        hasMore: page.hasMore,
+        nextCursor: page.nextCursor,
       };
     },
   });
@@ -241,7 +233,7 @@ export async function fetchEarnVaultPositions(
   observeMinimumSlot?: (slot: number) => void,
   observeSummary?: (summary: EarnCorePositionSummary) => void
 ): Promise<EarnCustodyPosition[]> {
-  const positions = await fetchAllPositionPages<import("@sdp/types/earn-core").EarnCorePosition>(
+  const positions = await fetchAllPositionPages(
     (query) => `/api/dashboard/markets/earn/positions?sourceType=wallet&${query}`,
     "Vault positions",
     afterMovementIds,

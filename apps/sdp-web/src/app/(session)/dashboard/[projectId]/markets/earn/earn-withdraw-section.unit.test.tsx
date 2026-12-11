@@ -590,6 +590,29 @@ describe("Earn withdraw retries", () => {
     expect(screen.getByText(/saved preparation is unavailable/)).toBeDefined();
   });
 
+  it("releases a corrupted preparation so the next submit can prepare a fresh one", async () => {
+    mocks.withdraw.mockRejectedValueOnce(new Error("Response outcome unknown"));
+    mocks.withdraw.mockResolvedValue(withdrawal());
+    renderWithdraw({ source: "intermediate", initialPosition: intermediatePosition("10") });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Max" })));
+    await act(async () => fireEvent.submit(withdrawForm()));
+    const claimsKey = "sdp:idempotency-claims:v2:sdp:earn:core-actions:v1";
+    const stored = sessionStorage.getItem(claimsKey);
+    expect(stored).not.toBeNull();
+    const entries = JSON.parse(stored ?? "[]") as Array<{ id: string; value: string }>;
+    for (const entry of entries) entry.value = "corrupted";
+    sessionStorage.setItem(claimsKey, JSON.stringify(entries));
+    await act(async () => fireEvent.submit(withdrawForm()));
+    expect(mocks.withdraw).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/saved preparation is unavailable/)).toBeDefined();
+    // The failed press released the claim it could not read, so the next one
+    // mints a fresh key and prepares again instead of staying stuck for the
+    // kept window.
+    await act(async () => fireEvent.submit(withdrawForm()));
+    expect(mocks.withdraw).toHaveBeenCalledTimes(2);
+    expect(mocks.withdraw.mock.calls[1]?.[1]).not.toBe(mocks.withdraw.mock.calls[0]?.[1]);
+  });
+
   it("retires the saved preparation only after a successful response", async () => {
     mocks.withdraw.mockResolvedValue(withdrawal());
     const view = renderWithdraw({
