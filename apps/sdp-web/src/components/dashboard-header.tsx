@@ -10,6 +10,7 @@ import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { ACCOUNT_TABS } from "@/app/(session)/dashboard/[projectId]/account/account-tabs";
 import { API_KEY_DETAIL_TABS } from "@/app/(session)/dashboard/[projectId]/api-keys/api-key-detail-tabs";
+import { NewApiKeySubline } from "@/app/(session)/dashboard/[projectId]/api-keys/api-key-new-subline";
 import {
   INTEGRATION_FAMILY_COPY_KEYS,
   type IntegrationSectionFamily,
@@ -947,12 +948,13 @@ function getAccessControlPageConfig(
     };
   }
   if (pathname === "/dashboard/api-keys/new") {
-    return actionPageConfig({
+    return {
       title: t("Shared.dashboardShell.newApiKey"),
-      backHref: "/dashboard/api-keys",
-      backLabel: t("Shared.dashboardShell.backToApiKeys"),
+      subline: <NewApiKeySubline />,
       contentWidthClass: "max-w-none",
-    });
+      headerWidthClass: "max-w-flow",
+      backAction: { href: "/dashboard/api-keys", label: t("Shared.dashboardShell.apiKeys") },
+    };
   }
   if (/^\/dashboard\/api-keys\/[^/]+$/.test(pathname)) {
     return {

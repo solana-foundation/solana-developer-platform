@@ -12,31 +12,6 @@ import { useTranslations } from "@/i18n/provider";
 import { invalidAllowedIps } from "@/lib/ip-allowlist-input";
 import { walletDisplayName } from "./api-key-presentation";
 
-export function ApiKeyNameField({
-  value,
-  onChange,
-  className,
-}: {
-  value: string;
-  onChange: (name: string) => void;
-  className?: string;
-}) {
-  const t = useTranslations();
-  return (
-    <div className={className}>
-      <Label htmlFor="api-key-name">{t("DashboardCustody.nameLabel")}</Label>
-      <Input
-        id="api-key-name"
-        className="mt-2"
-        value={value}
-        onChange={(event) => onChange(event.currentTarget.value)}
-        placeholder={t("DashboardCustody.namePlaceholder")}
-        autoFocus
-      />
-    </div>
-  );
-}
-
 export function ApiKeyExpiryField({
   value,
   onChange,
@@ -147,16 +122,14 @@ export type ApiKeyWalletAccessChange =
   | { walletScope: ApiKeyWalletScope }
   | { selectedWalletIds: string[] };
 
-export function ApiKeyWalletAccessFields({
-  walletScope,
+export function ApiKeyWalletPicker({
   selectedWalletIds,
   wallets,
   onChange,
 }: {
-  walletScope: ApiKeyWalletScope;
   selectedWalletIds: readonly string[];
   wallets: readonly PaymentsDashboardWallet[];
-  onChange: (change: ApiKeyWalletAccessChange) => void;
+  onChange: (selectedWalletIds: string[]) => void;
 }) {
   const t = useTranslations();
   const [search, setSearch] = useState("");
@@ -170,12 +143,64 @@ export function ApiKeyWalletAccessFields({
       .includes(query);
   });
   const toggleWallet = (walletId: string) => {
-    onChange({
-      selectedWalletIds: selectedIds.has(walletId)
+    onChange(
+      selectedIds.has(walletId)
         ? selectedWalletIds.filter((item) => item !== walletId)
-        : [...selectedWalletIds, walletId],
-    });
+        : [...selectedWalletIds, walletId]
+    );
   };
+
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-3">
+        <Label htmlFor="api-key-wallet-search">
+          {t("DashboardCustody.apiKeySelectedWalletCount", {
+            count: selectedWallets.length,
+          })}
+        </Label>
+      </div>
+      <div className="relative mt-2">
+        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" />
+        <Input
+          id="api-key-wallet-search"
+          value={search}
+          onChange={(event) => setSearch(event.currentTarget.value)}
+          placeholder={t("DashboardCustody.apiKeySearchWallets")}
+          className="pl-9"
+        />
+      </div>
+      <div className="mt-2 max-h-72 overflow-y-auto rounded-lg border border-border-default">
+        {filteredWallets.length > 0 ? (
+          filteredWallets.map((wallet) => (
+            <WalletRow
+              key={wallet.id}
+              wallet={wallet}
+              checked={selectedIds.has(wallet.id)}
+              onToggle={() => toggleWallet(wallet.id)}
+            />
+          ))
+        ) : (
+          <p className="p-4 text-sm text-secondary">
+            {t("DashboardCustody.apiKeyNoWalletSearchResults")}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function ApiKeyWalletAccessFields({
+  walletScope,
+  selectedWalletIds,
+  wallets,
+  onChange,
+}: {
+  walletScope: ApiKeyWalletScope;
+  selectedWalletIds: readonly string[];
+  wallets: readonly PaymentsDashboardWallet[];
+  onChange: (change: ApiKeyWalletAccessChange) => void;
+}) {
+  const t = useTranslations();
 
   return (
     <div>
@@ -217,39 +242,11 @@ export function ApiKeyWalletAccessFields({
       </div>
       {walletScope === "selected" ? (
         <div className="mt-4">
-          <div className="flex items-center justify-between gap-3">
-            <Label htmlFor="api-key-wallet-search">
-              {t("DashboardCustody.apiKeySelectedWalletCount", {
-                count: selectedWallets.length,
-              })}
-            </Label>
-          </div>
-          <div className="relative mt-2">
-            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" />
-            <Input
-              id="api-key-wallet-search"
-              value={search}
-              onChange={(event) => setSearch(event.currentTarget.value)}
-              placeholder={t("DashboardCustody.apiKeySearchWallets")}
-              className="pl-9"
-            />
-          </div>
-          <div className="mt-2 max-h-72 overflow-y-auto rounded-lg border border-border-default">
-            {filteredWallets.length > 0 ? (
-              filteredWallets.map((wallet) => (
-                <WalletRow
-                  key={wallet.id}
-                  wallet={wallet}
-                  checked={selectedIds.has(wallet.id)}
-                  onToggle={() => toggleWallet(wallet.id)}
-                />
-              ))
-            ) : (
-              <p className="p-4 text-sm text-secondary">
-                {t("DashboardCustody.apiKeyNoWalletSearchResults")}
-              </p>
-            )}
-          </div>
+          <ApiKeyWalletPicker
+            selectedWalletIds={selectedWalletIds}
+            wallets={wallets}
+            onChange={(ids) => onChange({ selectedWalletIds: ids })}
+          />
         </div>
       ) : null}
     </div>
