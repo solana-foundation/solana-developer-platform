@@ -1441,7 +1441,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                -- already raises the live position value. Either way the
                -- ledger withholds it, so an in-flight deposit never counts
                -- as yield. Failed and cancelled executions settle nothing.
-               SELECT COALESCE(direct.position_id, queued.position_id),
+               SELECT COALESCE(direct.position_id, queued.position_id, pending_position.id),
                       0::numeric,
                       0,
                       0::numeric,
@@ -1473,9 +1473,18 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                       AND queued.organization_id = attempt.organization_id
                       AND queued.project_id = attempt.project_id
                       AND queued.environment = attempt.environment
+                 LEFT JOIN earn_positions pending_position
+                       ON direct.position_id IS NULL AND direct.direction = 'deposit'
+                      AND pending_position.kind = 'vault_direct'
+                      AND pending_position.organization_id = execution.organization_id
+                      AND pending_position.project_id IS NOT DISTINCT FROM execution.project_id
+                      AND pending_position.environment = execution.environment
+                      AND pending_position.provider = direct.provider
+                      AND pending_position.vault_address = direct.vault_address
+                      AND pending_position.custody_wallet_id = execution.custody_wallet_id
                 WHERE execution.organization_id = ?
                   AND execution.environment = ?
-                  AND COALESCE(direct.position_id, queued.position_id) = ANY(?::text[])
+                  AND COALESCE(direct.position_id, queued.position_id, pending_position.id) = ANY(?::text[])
             )
            SELECT position_id,
                   COALESCE(SUM(finalized_deposits), 0)::text AS finalized_deposits,
