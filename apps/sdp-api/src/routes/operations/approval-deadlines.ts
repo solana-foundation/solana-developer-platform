@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getDb } from "@/db/client";
 import type { OperationScope } from "@/db/repositories/operations.repository";
 import type { AppContext } from "@/routes/earn/context";
+import { custodyApprovalInstructions } from "@/services/custody/signing/approval-instructions";
 
 /** Negotiate new response fields while old API and dashboard readers drain. Stored JSON stays compatible. */
 export async function approvalDeadlines(
@@ -36,6 +37,13 @@ export async function approvalDeadlines(
     const expiresAt = deadlines.get(operation.id);
     if (operation.nextAction?.type !== "sign_in_provider" || expiresAt === undefined)
       return operation;
-    return { ...operation, nextAction: { ...operation.nextAction, expiresAt } };
+    return {
+      ...operation,
+      nextAction: {
+        ...operation.nextAction,
+        instructions: custodyApprovalInstructions(null),
+        expiresAt,
+      },
+    };
   });
 }

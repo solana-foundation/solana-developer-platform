@@ -15,6 +15,7 @@ import { conflict, custodyPolicyRefusalMessage } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { createOperationsService } from "@/services/operations.service";
 import type { Env } from "@/types/env";
+import { custodyApprovalInstructions } from "./approval-instructions";
 import {
   AsyncTransactionNotSentError,
   advanceAsyncCustodyTransaction,
@@ -65,7 +66,7 @@ function pendingAction(
     handoffUrl: null,
     // GET decorates this action for clients that negotiate custody-deadline support.
     // Persisted JSON remains readable by the previous strict reader.
-    instructions: `Approve this transaction with your custody provider before ${row.approval_deadline.toISOString()}`,
+    instructions: custodyApprovalInstructions(row.approval_deadline),
   };
 }
 

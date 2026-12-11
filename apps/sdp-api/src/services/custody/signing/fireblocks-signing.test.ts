@@ -33,6 +33,7 @@ import { createOperationsRepository } from "@/db/repositories/operations.reposit
 import { runAsMoneyPrincipal } from "@/lib/money-principal";
 import { approvalDeadlines } from "@/routes/operations/approval-deadlines";
 import * as admittedSigner from "@/services/custody/signing/admitted-signer";
+import { custodyApprovalInstructions } from "@/services/custody/signing/approval-instructions";
 import { advanceAsyncOperation } from "@/services/custody/signing/async-operation-execution";
 import {
   advanceAsyncCustodyTransaction,
@@ -466,7 +467,7 @@ describe("Fireblocks executes asynchronously", () => {
         type: "sign_in_provider",
         provider: "fireblocks",
         providerTransactionId: "provider-1",
-        instructions: "Approve",
+        instructions: custodyApprovalInstructions(pending.approval_deadline),
         handoffUrl: null,
       },
     });
@@ -479,10 +480,16 @@ describe("Fireblocks executes asynchronously", () => {
     });
     const legacy = await (await app.request("/", {}, env)).json();
     expect(legacy.operation.nextAction).not.toHaveProperty("expiresAt");
+    expect(legacy.operation.nextAction.instructions).toContain(
+      pending.approval_deadline.toISOString()
+    );
     const modern = await (
       await app.request("/", { headers: { "sdp-operation-features": "custody-deadline" } }, env)
     ).json();
     expect(modern.operation.nextAction.expiresAt).toBe(pending.approval_deadline.toISOString());
+    expect(modern.operation.nextAction.instructions).toBe(
+      "Approve this transaction with your custody provider"
+    );
     expect(modern.operation.canCancel).toBe(true);
     const cancellation = await operations.cancelPreparation(operationScope, claim.operation.id);
     expect(cancellation).toMatchObject({
