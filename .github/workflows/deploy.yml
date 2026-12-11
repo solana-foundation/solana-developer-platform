@@ -181,7 +181,7 @@ jobs:
               text: ("*" + $marker + "* — services: `" + $services + "` · targets: `" + $targets + "`"),
               attachments: [{
                 color: $color,
-                blocks: [
+                blocks: ([
                   {type:"section", text:{type:"mrkdwn", text:("*" + $marker + "*")}},
                   {type:"section", fields:[
                     {type:"mrkdwn",text:("*Services:*\n`"+$services+"`")},
@@ -191,7 +191,7 @@ jobs:
                   ]}
                 ] + (if $approval_url == "" then [] else
                   [{type:"section", text:{type:"mrkdwn", text:("*Approve prod:* <"+$approval_url+"|Apply pending migrations to prod>")}}]
-                end)
+                end))
               }]
             }')
           curl -sS --fail-with-body -X POST -H 'Content-Type: application/json' --data "$PAYLOAD" "$SLACK" || true
