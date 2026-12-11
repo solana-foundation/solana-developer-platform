@@ -31,6 +31,7 @@ import {
   type FireblocksGeneratedKeyAccess,
 } from "./custody-sender";
 import { type ProposalTracking, signingTimedOut, signWithWallet } from "./sign-with-wallet";
+import { SigningDeadlineError } from "./signing-timeout";
 
 export interface WalletSignerInput {
   wallet: WalletRef;
@@ -245,7 +246,19 @@ async function walletSigner({
  * failure, and every other failure, answers as an unexpected error, as it did before SDP had its
  * own client. Read before the batch is aborted.
  */
-function throwApiError(cause: unknown, signal: AbortSignal): never {
+export function throwApiError(cause: unknown, signal: AbortSignal): never {
+  // The batch's own bound ran out: its deadline error is the answer, so callers can tell nobody
+  // signed in time from a provider failure, whichever of the two rejections arrived first.
+  const deadline = signal.aborted && signal.reason instanceof SigningDeadlineError;
+  if (
+    deadline &&
+    (cause === signal.reason ||
+      (cause instanceof ProviderCallError &&
+        cause.kind === "no_answer" &&
+        cause.cause === signal.reason))
+  ) {
+    throw signal.reason;
+  }
   if (
     cause instanceof ProviderCallError &&
     cause.kind === "no_answer" &&

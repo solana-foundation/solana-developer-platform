@@ -73,6 +73,28 @@ export function warnIfCustodySigningBudgetCapped(env: SigningBudgetEnv): void {
   }
 }
 
+/**
+ * The local signing bound ran out before the custody provider returned a signature. It keeps the
+ * `NETWORK_ERROR` code, so every caller that handles a timeout as a provider failure is unchanged.
+ */
+export class SigningDeadlineError extends SigningError {
+  constructor(message: string) {
+    super(message, "NETWORK_ERROR");
+    this.name = "SigningDeadlineError";
+  }
+}
+
+/**
+ * Whether custody signing failed because nobody signed in time: the call's bound ran out before
+ * the provider returned a signature, as when a proposal is still waiting for approval.
+ *
+ * @param error - What a custody signing call rejected with.
+ * @returns True when the signing bound ran out.
+ */
+export function isCustodySigningDeadline(error: unknown): boolean {
+  return error instanceof SigningDeadlineError;
+}
+
 function withSigningTimeout<T>(
   operation: (signal: AbortSignal) => Promise<T>,
   timeoutMs: number,
@@ -83,10 +105,7 @@ function withSigningTimeout<T>(
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
-      const error = new SigningError(
-        `Custody signing timed out after ${timeoutMs}ms`,
-        "NETWORK_ERROR"
-      );
+      const error = new SigningDeadlineError(`Custody signing timed out after ${timeoutMs}ms`);
       reject(error);
       controller.abort(error);
     }, timeoutMs);

@@ -293,7 +293,6 @@ export const activateSubscriptionPlanRoute = async (
   const plan = getAuthorized<PaymentSubscriptionPlanRow>(c);
   const { wallets } = await resolveScope(c);
   const ownerWallet = resolveWallet(wallets, plan.owner_wallet_id);
-  // The collector must still be one of the project's active wallets.
   const pullerWallet =
     plan.puller_wallet_id === null ? null : resolveWallet(wallets, plan.puller_wallet_id);
   const activated = await activateSubscriptionPlan({

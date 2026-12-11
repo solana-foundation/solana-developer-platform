@@ -1,5 +1,9 @@
 import {
   COLLECTION_ATTEMPT_STATUSES_ANSWERING_IDEMPOTENCY_KEY,
+  COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE,
+  DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES,
+  IN_FLIGHT_COLLECTION_ATTEMPT_STATUSES,
+  isPaymentSubscriptionCollectionAttemptTransition,
   isPaymentSubscriptionPlanTransition,
   isPaymentSubscriptionPreparedTransactionTransition,
   isPaymentSubscriptionTransition,
@@ -13,10 +17,12 @@ import {
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES,
   PAYMENT_SUBSCRIPTION_RUNNING_STATUSES,
   PAYMENT_SUBSCRIPTION_STATUSES,
+  type PaymentSubscriptionCollectionAttemptStatus,
   type PaymentSubscriptionPlanStatus,
   type PaymentSubscriptionPreparedTransactionStatus,
   type PaymentSubscriptionStatus,
   paymentSubscriptionCollectionAttemptMetadataSchema,
+  paymentSubscriptionCollectionAttemptSourcesOf,
   paymentSubscriptionPlanSourcesOf,
   paymentSubscriptionPreparedTransactionSourcesOf,
   paymentSubscriptionSourcesOf,
@@ -72,6 +78,7 @@ const planRowSchema = z.object({
   activation_last_valid_block_height: z.string().nullable(),
   activation_claimed_at: z.string().nullable(),
   activated_at: z.string().nullable(),
+  puller_custody_wallet_id: z.string().nullable(),
   created_by: z.string().nullable(),
   created_at: z.string(),
   updated_at: z.string(),
@@ -111,6 +118,8 @@ const attemptRowSchema = z.object({
   attempted_at: z.string().nullable(),
   status: z.enum(PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_STATUSES),
   signature: z.string().nullable(),
+  // NUMERIC comes back from pg as a string.
+  last_valid_block_height: z.string().nullable(),
   error: z.string().nullable(),
   metadata: paymentSubscriptionCollectionAttemptMetadataSchema,
   created_at: z.string(),
@@ -125,7 +134,8 @@ const PLAN_COLUMNS = `id, organization_id, project_id, owner_wallet_id, owner_ad
        puller_address, metadata_uri, status, destination_counterparty_account_id,
        destination_wallet_id, program_plan_created_at, activation_signature,
        activation_last_valid_block_height, sdp_format_timestamp(activation_claimed_at) AS activation_claimed_at,
-       sdp_format_timestamp(activated_at) AS activated_at, created_by, created_at, updated_at`;
+       sdp_format_timestamp(activated_at) AS activated_at, puller_custody_wallet_id, created_by,
+       created_at, updated_at`;
 const SUBSCRIPTION_COLUMNS = `id, organization_id, project_id, plan_id, counterparty_id,
        subscriber_address, subscriber_token_account, subscription_pda,
        subscription_authority_address, authorization_signature, status, current_period_start_at,
@@ -165,6 +175,7 @@ const ATTEMPT_COLUMN_NAMES = [
   "created_at",
   "updated_at",
   "idempotency_key",
+  "last_valid_block_height",
 ] as const;
 const ATTEMPT_COLUMNS = ATTEMPT_COLUMN_NAMES.join(", ");
 const ATTEMPT_ALIAS_COLUMNS = ATTEMPT_COLUMN_NAMES.map((column) => `attempt.${column}`).join(", ");
@@ -291,6 +302,21 @@ function assertSubscriptionMove(from: PaymentSubscriptionStatus, to: PaymentSubs
   if (from !== to && !isPaymentSubscriptionTransition(from, to)) {
     throw internalError(`A subscription cannot move from ${from} to ${to}`);
   }
+}
+
+/**
+ * The statuses an attempt update may write `to` over: `expected` when the caller names the status
+ * it read, which must be a listed move, else every listed source plus `to` itself.
+ */
+function collectionAttemptWritableFrom(
+  to: PaymentSubscriptionCollectionAttemptStatus,
+  expected: PaymentSubscriptionCollectionAttemptStatus | undefined
+): PaymentSubscriptionCollectionAttemptStatus[] {
+  if (expected === undefined) return [...paymentSubscriptionCollectionAttemptSourcesOf(to), to];
+  if (expected !== to && !isPaymentSubscriptionCollectionAttemptTransition(expected, to)) {
+    throw internalError(`A collection attempt cannot move from ${expected} to ${to}`);
+  }
+  return [expected];
 }
 
 /** Runs `run` in one database transaction; already in one when built over a transaction. */
@@ -898,6 +924,145 @@ export function createPostgresPaymentSubscriptionsRepository(
       );
     },
 
+    async listDueDirectSubscriptions({ environment, dueBefore, retryBefore, limit }) {
+      const result = await db
+        .prepare(
+          `SELECT ${qualified(SUBSCRIPTION_COLUMNS, "s")} FROM payment_subscriptions s
+             JOIN projects p ON p.id = s.project_id
+             JOIN payment_subscription_plans plan
+               ON plan.id = s.plan_id AND plan.organization_id = s.organization_id
+              AND plan.project_id = s.project_id
+            WHERE p.environment = ?
+              AND s.status = ANY(?::text[])
+              AND s.next_collection_due_at IS NOT NULL AND s.next_collection_due_at <= ?
+              AND plan.status = 'active' AND plan.puller_custody_wallet_id IS NOT NULL
+              -- Only while the collector is usable, as CustodyRuntimeTargets reads it: an
+              -- unusable one would hold its rows at the head of every batch.
+              AND EXISTS (
+                    SELECT 1 FROM custody_wallets w
+                      LEFT JOIN custody_connections conn ON conn.id = w.custody_connection_id
+                     WHERE w.id = plan.puller_custody_wallet_id
+                       AND w.status = 'active'
+                       AND w.organization_id = s.organization_id
+                       AND w.project_id = s.project_id
+                       AND w.public_key = plan.puller_address
+                       -- A Managed wallet has no Connection; a wallet on a Connection needs it active.
+                       AND (w.custody_connection_id IS NULL OR conn.status = 'active'))
+              AND NOT EXISTS (
+                    SELECT 1 FROM payment_recurring_payments owner
+                     WHERE owner.subscription_id = s.id
+                       AND owner.organization_id = s.organization_id
+                       AND owner.project_id = s.project_id)
+              AND NOT EXISTS (
+                    SELECT 1 FROM payment_subscription_collection_attempts active_attempt
+                     WHERE active_attempt.organization_id = s.organization_id
+                       AND active_attempt.project_id = s.project_id
+                       AND active_attempt.subscription_id = s.id
+                       AND active_attempt.due_at = s.next_collection_due_at
+                       AND active_attempt.status = ANY(?::text[]))
+              AND NOT EXISTS (
+                    SELECT 1 FROM payment_subscription_collection_attempts failed_attempt
+                     WHERE failed_attempt.organization_id = s.organization_id
+                       AND failed_attempt.project_id = s.project_id
+                       AND failed_attempt.subscription_id = s.id
+                       AND failed_attempt.due_at = s.next_collection_due_at
+                       AND failed_attempt.status = 'failed'
+                       AND failed_attempt.updated_at > ?)
+              AND (s.collection_retry_at IS NULL OR s.collection_retry_at <= ?::timestamptz)
+            ORDER BY s.next_collection_due_at ASC, s.id ASC
+            LIMIT ?`
+        )
+        .bind(
+          environment,
+          [...DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES],
+          dueBefore,
+          [...COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE],
+          retryBefore,
+          dueBefore,
+          limit
+        )
+        .all<Record<string, unknown>>();
+      return result.rows.map(mapSubscriptionRow);
+    },
+
+    async deferDirectCollection({ subscriptionId, organizationId, projectId, retryAt }) {
+      // A scheduling write: the subscription's public updated_at stays as it was.
+      await db
+        .prepare(
+          `UPDATE payment_subscriptions SET collection_retry_at = ?::timestamptz
+            WHERE id = ? AND organization_id = ? AND project_id = ?`
+        )
+        .bind(retryAt, subscriptionId, organizationId, projectId)
+        .run();
+    },
+
+    async listRecoverableDirectCollections({ environment, staleBefore, limit }) {
+      const result = await db
+        .prepare(
+          `SELECT ${qualified(SUBSCRIPTION_COLUMNS, "s")} FROM payment_subscriptions s
+             JOIN projects p ON p.id = s.project_id
+             JOIN payment_subscription_plans plan
+               ON plan.id = s.plan_id AND plan.organization_id = s.organization_id
+              AND plan.project_id = s.project_id
+             JOIN payment_subscription_collection_attempts held
+               ON held.organization_id = s.organization_id AND held.project_id = s.project_id
+              AND held.subscription_id = s.id AND held.due_at = s.next_collection_due_at
+            WHERE p.environment = ?
+              AND s.status = ANY(?::text[])
+              AND plan.status = 'active' AND plan.puller_custody_wallet_id IS NOT NULL
+              AND NOT EXISTS (
+                    SELECT 1 FROM payment_recurring_payments owner
+                     WHERE owner.subscription_id = s.id
+                       AND owner.organization_id = s.organization_id
+                       AND owner.project_id = s.project_id)
+              AND ((held.status = ANY(?::text[]) AND held.updated_at <= ?)
+                   OR held.status = 'confirmed')
+            ORDER BY held.updated_at ASC, s.id ASC
+            LIMIT ?`
+        )
+        .bind(
+          environment,
+          [...DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES],
+          [...IN_FLIGHT_COLLECTION_ATTEMPT_STATUSES],
+          staleBefore,
+          limit
+        )
+        .all<Record<string, unknown>>();
+      return result.rows.map(mapSubscriptionRow);
+    },
+
+    async listOrphanedDirectCollectionSends({ environment, staleBefore, limit }) {
+      const result = await db
+        .prepare(
+          `SELECT ${qualified(ATTEMPT_COLUMNS, "held")} FROM payment_subscription_collection_attempts held
+             JOIN projects p ON p.id = held.project_id
+             JOIN payment_subscriptions s
+               ON s.id = held.subscription_id AND s.organization_id = held.organization_id
+              AND s.project_id = held.project_id
+             JOIN payment_subscription_plans plan
+               ON plan.id = s.plan_id AND plan.organization_id = s.organization_id
+              AND plan.project_id = s.project_id
+            WHERE p.environment = ?
+              AND (held.metadata ->> 'direct') = 'true'
+              AND held.status = ANY(?::text[])
+              AND held.updated_at <= ?
+              AND NOT (s.status = ANY(?::text[])
+                       AND plan.status = 'active'
+                       AND s.next_collection_due_at IS NOT DISTINCT FROM held.due_at)
+            ORDER BY held.updated_at ASC, held.id ASC
+            LIMIT ?`
+        )
+        .bind(
+          environment,
+          [...IN_FLIGHT_COLLECTION_ATTEMPT_STATUSES],
+          staleBefore,
+          [...DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES],
+          limit
+        )
+        .all<AttemptQueryRow>();
+      return result.rows.map(mapAttemptRow);
+    },
+
     async listStaleSubmittingPreparedTransactions({ environment, claimedBefore, limit }) {
       const result = await db
         .prepare(
@@ -1019,8 +1184,8 @@ export function createPostgresPaymentSubscriptionsRepository(
       return updateDirectPlan(
         db,
         params,
-        "status = 'activating', activation_claimed_at = ?, updated_at = ?",
-        [params.claimedAt, params.claimedAt],
+        "status = 'activating', activation_claimed_at = ?, puller_custody_wallet_id = ?, updated_at = ?",
+        [params.claimedAt, params.pullerCustodyWalletId, params.claimedAt],
         `plan.updated_at = ? AND (${guard.sql}
          OR (plan.status = 'activating' AND plan.activation_claimed_at < ?))`,
         [params.expectedUpdatedAt, ...guard.values, params.staleBefore]
@@ -1074,9 +1239,15 @@ export function createPostgresPaymentSubscriptionsRepository(
       return updateDirectPlan(
         db,
         params,
-        `status = 'active', plan_pda = ?, program_plan_created_at = ?, activated_at = ?,
-         updated_at = ?`,
-        [params.planPda, params.programPlanCreatedAt, params.activatedAt, params.activatedAt],
+        `status = 'active', plan_pda = ?, program_plan_created_at = ?, puller_custody_wallet_id = ?,
+         activated_at = ?, updated_at = ?`,
+        [
+          params.planPda,
+          params.programPlanCreatedAt,
+          params.pullerCustodyWalletId,
+          params.activatedAt,
+          params.activatedAt,
+        ],
         `${guard.sql} AND plan.updated_at = ?`,
         [...guard.values, params.expectedUpdatedAt]
       );
@@ -1239,8 +1410,9 @@ export function createPostgresPaymentSubscriptionsRepository(
                     CASE WHEN ?::boolean THEN ? ELSE authorization_signature END,
                   status = COALESCE(?, status),
                   -- A reason is kept only while the subscription stays paused.
-                  paused_reason = CASE WHEN COALESCE(?::text, status) = 'paused'
-                                       THEN paused_reason ELSE NULL END,
+                  paused_reason = CASE WHEN COALESCE(?::text, status) <> 'paused' THEN NULL
+                                       WHEN ?::boolean THEN ?
+                                       ELSE paused_reason END,
                   current_period_start_at =
                     CASE WHEN ?::boolean THEN ? ELSE current_period_start_at END,
                   next_collection_due_at =
@@ -1248,6 +1420,7 @@ export function createPostgresPaymentSubscriptionsRepository(
                   cancel_at = CASE WHEN ?::boolean THEN ? ELSE cancel_at END,
                   canceled_at = CASE WHEN ?::boolean THEN ? ELSE canceled_at END,
                   last_reconciled_at = CASE WHEN ?::boolean THEN ?::timestamptz ELSE last_reconciled_at END,
+                  failed_collection_attempts = COALESCE(?::integer, failed_collection_attempts),
                   updated_at = ?
             WHERE id = ?
               AND organization_id = ?
@@ -1283,6 +1456,8 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.authorizationSignature ?? null,
           input.status ?? null,
           input.status ?? null,
+          input.pausedReason !== undefined,
+          input.pausedReason ?? null,
           input.currentPeriodStartAt !== undefined,
           input.currentPeriodStartAt ?? null,
           input.nextCollectionDueAt !== undefined,
@@ -1293,6 +1468,7 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.canceledAt ?? null,
           input.lastReconciledAt !== undefined,
           input.lastReconciledAt ?? null,
+          input.failedCollectionAttempts ?? null,
           input.updatedAt,
           input.subscriptionId,
           input.organizationId,
@@ -1501,6 +1677,28 @@ export function createPostgresPaymentSubscriptionsRepository(
       return row ? mapAttemptRow(row) : null;
     },
 
+    async findDirectCollectionAttemptByIdempotencyKey({
+      organizationId,
+      projectId,
+      idempotencyKey,
+    }) {
+      // Every status answers: migration 0281 keeps one direct attempt per key.
+      const row = await db
+        .prepare(
+          `SELECT ${ATTEMPT_COLUMNS}
+             FROM payment_subscription_collection_attempts
+            WHERE organization_id = ?
+              AND project_id = ?
+              AND idempotency_key = ?
+              AND (metadata ->> 'direct') = 'true'
+            ORDER BY created_at DESC, id DESC
+            LIMIT 1`
+        )
+        .bind(organizationId, projectId, idempotencyKey)
+        .first<AttemptQueryRow>();
+      return row ? mapAttemptRow(row) : null;
+    },
+
     async adoptCollectionAttemptIdempotencyKey({
       attemptId,
       organizationId,
@@ -1523,26 +1721,43 @@ export function createPostgresPaymentSubscriptionsRepository(
     },
 
     async updateCollectionAttempt(input: UpdatePaymentSubscriptionCollectionAttemptInput) {
+      // A status write is a move the table lists; a write that keeps the status may still name it.
+      const guardedFrom =
+        input.status !== undefined
+          ? collectionAttemptWritableFrom(input.status, input.expectedStatus)
+          : input.expectedStatus !== undefined
+            ? [input.expectedStatus]
+            : null;
       const row = await db
         .prepare(
-          `UPDATE payment_subscription_collection_attempts
+          `UPDATE payment_subscription_collection_attempts attempt
               SET transfer_id = CASE WHEN ?::boolean THEN ? ELSE transfer_id END,
                   attempted_at = CASE WHEN ?::boolean THEN ? ELSE attempted_at END,
                   status = COALESCE(?, status),
                   signature = CASE WHEN ?::boolean THEN ? ELSE signature END,
+                  last_valid_block_height =
+                    CASE WHEN ?::boolean THEN ?::numeric ELSE last_valid_block_height END,
                   error = CASE WHEN ?::boolean THEN ? ELSE error END,
                   metadata = CASE WHEN ?::boolean THEN ?::jsonb ELSE metadata END,
+                  due_at = COALESCE(?::text, due_at),
                   updated_at = ?
             WHERE id = ?
               AND organization_id = ?
               AND project_id = ?
+              AND (?::text[] IS NULL OR status = ANY(?::text[]))
               AND (
-                ?::text IS NULL
-                OR ?::text = status
-                OR (?::text = 'processing' AND status = 'pending')
-                OR (?::text = 'confirmed' AND status IN ('pending', 'processing'))
-                OR (?::text = 'failed' AND status IN ('pending', 'processing'))
-              )
+                    ?::text IS NULL
+                    OR ?::text = attempt.due_at
+                    OR NOT EXISTS (
+                         SELECT 1 FROM payment_subscription_collection_attempts held
+                          WHERE held.organization_id = attempt.organization_id
+                            AND held.project_id = attempt.project_id
+                            AND held.subscription_id = attempt.subscription_id
+                            AND held.due_at = ?::text
+                            AND held.id <> attempt.id
+                            AND held.status = ANY(?::text[])
+                       )
+                  )
           RETURNING ${ATTEMPT_COLUMNS}`
         )
         .bind(
@@ -1553,22 +1768,72 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.status ?? null,
           input.signature !== undefined,
           input.signature ?? null,
+          input.lastValidBlockHeight !== undefined,
+          input.lastValidBlockHeight ?? null,
           input.error !== undefined,
           input.error ?? null,
           input.metadata !== undefined,
           JSON.stringify(input.metadata ?? {}),
+          input.dueAt ?? null,
           input.updatedAt,
           input.attemptId,
           input.organizationId,
           input.projectId,
-          input.status ?? null,
-          input.status ?? null,
-          input.status ?? null,
-          input.status ?? null,
-          input.status ?? null
+          guardedFrom,
+          guardedFrom,
+          input.dueAt ?? null,
+          input.dueAt ?? null,
+          input.dueAt ?? null,
+          [...COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE]
         )
         .first<AttemptQueryRow>();
 
+      return row ? mapAttemptRow(row) : null;
+    },
+
+    async recordDirectCollectionSend(params) {
+      const guard = statusMoveGuard(
+        "collection attempt",
+        isPaymentSubscriptionCollectionAttemptTransition,
+        paymentSubscriptionCollectionAttemptSourcesOf("sent"),
+        "sent",
+        "attempt.status"
+      );
+      const row = await db
+        .prepare(
+          `UPDATE payment_subscription_collection_attempts attempt
+              SET status = 'sent', signature = ?, last_valid_block_height = ?::numeric,
+                  updated_at = ?
+            WHERE attempt.id = ?
+              AND attempt.organization_id = ?
+              AND attempt.project_id = ?
+              AND attempt.subscription_id = ?
+              AND ${guard.sql}
+              AND EXISTS (
+                    SELECT 1 FROM payment_subscriptions s
+                      JOIN payment_subscription_plans plan
+                        ON plan.id = s.plan_id AND plan.organization_id = s.organization_id
+                       AND plan.project_id = s.project_id
+                     WHERE s.id = attempt.subscription_id
+                       AND s.organization_id = attempt.organization_id
+                       AND s.project_id = attempt.project_id
+                       AND s.status = ANY(?::text[])
+                       AND plan.status = 'active'
+                       AND ${DIRECT_PLAN_DESTINATION_LIVE})
+          RETURNING ${ATTEMPT_ALIAS_COLUMNS}`
+        )
+        .bind(
+          params.signature,
+          params.lastValidBlockHeight,
+          params.updatedAt,
+          params.attemptId,
+          params.organizationId,
+          params.projectId,
+          params.subscriptionId,
+          ...guard.values,
+          [...DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES]
+        )
+        .first<AttemptQueryRow>();
       return row ? mapAttemptRow(row) : null;
     },
 

@@ -651,6 +651,7 @@ describe("MOVEMENTS starts", () => {
       "recurring.resume": ["recurring.execute"],
       "subscriptions.plan_activate": ["subscriptions.execute"],
       "subscriptions.authorize": ["subscriptions.execute"],
+      "subscriptions.collect": ["subscriptions.execute"],
       "subscriptions.resume": ["subscriptions.execute"],
       "issuance.authority": [
         "issuance.manage",
@@ -872,6 +873,53 @@ describe("decidePrincipal", () => {
     expect(decide(mandate("activating"), WALLET, "recurring.activate")).toEqual({
       admitted: true,
     });
+  });
+
+  it("admits a subscription mandate only for its collection, live row, active plan and collector", () => {
+    const subscription = (
+      overrides: Partial<
+        NonNullable<Extract<MoneyPrincipalFacts, { kind: "subscription_mandate" }>["subscription"]>
+      > = {}
+    ): MoneyPrincipalFacts => ({
+      kind: "subscription_mandate",
+      subscription: {
+        status: "active",
+        planStatus: "active",
+        pullerCustodyWalletId: WALLET.custodyWalletId,
+        recurringOwned: false,
+        ...overrides,
+      },
+    });
+    const refused = (reason: string) => ({ admitted: false, reason });
+    expect(decide(subscription(), WALLET, "subscriptions.collect")).toEqual({ admitted: true });
+    expect(decide(subscription({ status: "canceling" }), WALLET, "subscriptions.collect")).toEqual({
+      admitted: true,
+    });
+    for (const status of ["paused", "canceled", "pending_authorization", "expired"]) {
+      expect(decide(subscription({ status }), WALLET, "subscriptions.collect")).toEqual(
+        refused("principal_not_live")
+      );
+    }
+    expect(
+      decide(subscription({ planStatus: "archived" }), WALLET, "subscriptions.collect")
+    ).toEqual(refused("principal_not_live"));
+    expect(decide(subscription({ recurringOwned: true }), WALLET, "subscriptions.collect")).toEqual(
+      refused("principal_not_live")
+    );
+    // Only its own movement: never a recurring collection, a transfer or a plan's creation.
+    for (const movement of [
+      "recurring.collect",
+      "payments.transfer",
+      "subscriptions.plan_activate",
+    ] as const) {
+      expect(decide(subscription(), WALLET, movement)).toEqual(refused("principal_not_live"));
+    }
+    expect(
+      decide(subscription(), { custodyWalletId: "cwlt_other" }, "subscriptions.collect")
+    ).toEqual(refused("wallet_out_of_scope"));
+    expect(
+      decide({ kind: "subscription_mandate", subscription: null }, WALLET, "subscriptions.collect")
+    ).toEqual(refused("principal_not_live"));
   });
 
   it("admits a payment link only for its open request's sponsorship", () => {

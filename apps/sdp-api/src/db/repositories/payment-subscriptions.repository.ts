@@ -34,6 +34,8 @@ export interface PaymentSubscriptionPlanRow {
   /** Direct plans: set while an activation holds the right to ask custody to sign. */
   activation_claimed_at: string | null;
   activated_at: string | null;
+  /** The custody wallet that collects, fixed when the plan is activated. */
+  puller_custody_wallet_id: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -128,6 +130,8 @@ export interface PaymentSubscriptionCollectionAttemptRow {
   attempted_at: string | null;
   status: PaymentSubscriptionCollectionAttemptStatus;
   signature: string | null;
+  /** Direct subscriptions: the expiry of the blockhash `signature` was signed with. */
+  last_valid_block_height: string | null;
   error: string | null;
   metadata: PaymentSubscriptionCollectionAttemptMetadata;
   created_at: string;
@@ -245,6 +249,9 @@ export interface UpdatePaymentSubscriptionInput {
   canceledAt?: string | null;
   /** When SDP last read the delegation from chain (direct subscriptions). */
   lastReconciledAt?: string | null;
+  /** Direct subscriptions: why SDP paused it, and the current period's failed collections. */
+  pausedReason?: PaymentSubscriptionPauseReason | null;
+  failedCollectionAttempts?: number;
   /**
    * The authorize build this write answers for. When set, the write matches nothing once a newer
    * authorize build for the subscription is submitting, submitted or confirmed: an older attempt
@@ -294,10 +301,27 @@ export interface UpdatePaymentSubscriptionCollectionAttemptInput {
   projectId: string;
   transferId?: string | null;
   attemptedAt?: string | null;
+  /**
+   * A move the collection-attempt transition table lists; without `expectedStatus` the write
+   * applies from any listed source of it, or over it.
+   */
   status?: PaymentSubscriptionCollectionAttemptStatus;
+  /**
+   * The status the caller read: the write applies only while the attempt still has it, and a
+   * `status` it names must be a listed move from it, or the write throws before any SQL runs.
+   */
+  expectedStatus?: PaymentSubscriptionCollectionAttemptStatus;
   signature?: string | null;
+  /** Saved and cleared with a direct collection's `signature`. */
+  lastValidBlockHeight?: string | null;
   error?: string | null;
   metadata?: PaymentSubscriptionCollectionAttemptMetadata;
+  /**
+   * Moves the attempt to another period: a direct pull the chain charged to the period after the
+   * one it was built for. The write matches nothing while another pending, processing, sent or confirmed
+   * attempt of the subscription holds that period, so it never takes another attempt's period.
+   */
+  dueAt?: string;
   updatedAt: string;
 }
 
@@ -390,12 +414,18 @@ export interface PaymentSubscriptionsRepository {
    */
   isDirectPlanDestinationLive(params: DirectPlanKey): Promise<boolean>;
   /**
-   * `draft` to `activating` before its owner wallet signs, stamping `activation_claimed_at`, while
-   * the row is the version the activation read. An `activating` plan (which has no saved send)
-   * whose claim is older than `staleBefore` is claimed again; an `activation_sent` one never is.
+   * `draft` to `activating` before its owner wallet signs, stamping `activation_claimed_at` and
+   * the collector custody wallet the activation resolved, while the row is the version the
+   * activation read. An `activating` plan (which has no saved send) whose claim is older than
+   * `staleBefore` is claimed again; an `activation_sent` one never is.
    */
   claimPlanActivation(
-    params: DirectPlanKey & { expectedUpdatedAt: string; claimedAt: string; staleBefore: string }
+    params: DirectPlanKey & {
+      expectedUpdatedAt: string;
+      claimedAt: string;
+      staleBefore: string;
+      pullerCustodyWalletId: string;
+    }
   ): Promise<PaymentSubscriptionPlanRow | null>;
   /** `activating` back to `draft` when this activation ends before saving a send. */
   releasePlanActivationClaim(
@@ -433,6 +463,7 @@ export interface PaymentSubscriptionsRepository {
       expectedUpdatedAt: string;
       planPda: string;
       programPlanCreatedAt: string;
+      pullerCustodyWalletId: string;
       activatedAt: string;
     }
   ): Promise<PaymentSubscriptionPlanRow | null>;
@@ -460,6 +491,48 @@ export interface PaymentSubscriptionsRepository {
    * Transactions SDP built for a direct subscription's subscriber to sign (migration 0273). Each
    * write is a compare-and-swap on the row's status and returns null when it matched nothing.
    */
+  /**
+   * Direct subscriptions in an environment due a collection: `active` or `canceling`, due by
+   * `dueBefore`, with an active plan, no collection in flight for the due period, no failed one
+   * since `retryBefore` and no deferral past `dueBefore`. None a recurring payment owns.
+   */
+  listDueDirectSubscriptions(params: {
+    environment: string;
+    dueBefore: string;
+    retryBefore: string;
+    limit: number;
+  }): Promise<PaymentSubscriptionRow[]>;
+  /**
+   * Leaves a due subscription out of the due scan until `retryAt`, after a collection pass failed
+   * before recording an attempt. A scheduling write: it leaves `updated_at` alone.
+   */
+  deferDirectCollection(params: {
+    subscriptionId: string;
+    organizationId: string;
+    projectId: string;
+    retryAt: string;
+  }): Promise<void>;
+  /**
+   * Direct subscriptions in an environment whose due period an attempt still holds: one
+   * in flight (`processing` or `sent`) since before `staleBefore` (its run may have died), or a `confirmed` one whose
+   * due time never moved on. The due list leaves both out, so only recovery reaches them.
+   */
+  listRecoverableDirectCollections(params: {
+    environment: string;
+    staleBefore: string;
+    limit: number;
+  }): Promise<PaymentSubscriptionRow[]>;
+  /**
+   * Direct collection attempts in an environment left in flight (`processing`, or `sent` with a
+   * saved send) since before `staleBefore`, but no longer hold their subscription's due period: the subscription
+   * ended, its plan was archived, or its due time moved on. The held-period recovery never
+   * reaches them, so these are settled from the chain on their own.
+   */
+  listOrphanedDirectCollectionSends(params: {
+    environment: string;
+    staleBefore: string;
+    limit: number;
+  }): Promise<PaymentSubscriptionCollectionAttemptRow[]>;
   /**
    * Builds in an environment left `submitting` by a claim older than `claimedBefore`, for the
    * reconciler to expire once their blockhash passed.
@@ -624,8 +697,17 @@ export interface PaymentSubscriptionsRepository {
   createCollectionAttempt(
     input: CreatePaymentSubscriptionCollectionAttemptInput
   ): Promise<PaymentSubscriptionCollectionAttemptRow | null>;
-  /** The live (pending, processing or confirmed) attempt a collect request's key created. */
+  /** The live (pending, processing, sent or confirmed) attempt a collect request's key created. */
   findCollectionAttemptByIdempotencyKey(params: {
+    organizationId: string;
+    projectId: string;
+    idempotencyKey: string;
+  }): Promise<PaymentSubscriptionCollectionAttemptRow | null>;
+  /**
+   * A direct subscription's attempt under a collect's Idempotency-Key, in any status: a failed or
+   * skipped one answers the key too (migration 0281), so a retry never charges another period.
+   */
+  findDirectCollectionAttemptByIdempotencyKey(params: {
     organizationId: string;
     projectId: string;
     idempotencyKey: string;
@@ -647,6 +729,21 @@ export interface PaymentSubscriptionsRepository {
   updateCollectionAttempt(
     input: UpdatePaymentSubscriptionCollectionAttemptInput
   ): Promise<PaymentSubscriptionCollectionAttemptRow | null>;
+  /**
+   * Saves a direct collection's signed send before it is broadcast and moves the attempt
+   * `processing` to `sent`, only while it is `processing`, its subscription is still collectible, its plan still
+   * `active` and its destination still live: a merchant cancel, a plan archive or a destination
+   * archive that landed while it signed stops the broadcast.
+   */
+  recordDirectCollectionSend(params: {
+    attemptId: string;
+    organizationId: string;
+    projectId: string;
+    subscriptionId: string;
+    signature: string;
+    lastValidBlockHeight: string;
+    updatedAt: string;
+  }): Promise<PaymentSubscriptionCollectionAttemptRow | null>;
   listCollectionAttempts(
     params: ListPaymentSubscriptionCollectionAttemptsInput
   ): Promise<ListPaymentSubscriptionCollectionAttemptsResult>;

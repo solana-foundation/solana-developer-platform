@@ -5,12 +5,7 @@ import {
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
 } from "@solana/kit";
-import {
-  getTransferSubscriptionInstructionDataDecoder,
-  identifySubscriptionsInstruction,
-  SUBSCRIPTIONS_PROGRAM_ADDRESS,
-  SubscriptionsInstruction,
-} from "@solana/subscriptions";
+import { identifySubscriptionsInstruction } from "@solana/subscriptions";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { createPostgresCounterpartiesRepository } from "@/db/repositories/counterparty.repository.postgres";
@@ -24,7 +19,6 @@ import {
   paymentSubscriptionPlanResponseSchema,
   paymentSubscriptionPreparedTransactionResponseSchema,
   paymentSubscriptionResponseSchema,
-  preparePaymentSubscriptionCollectionResponseSchema,
 } from "@/openapi/schemas/payments";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { epochInfoResult, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
@@ -153,6 +147,13 @@ async function getSubscription(subscriptionId: string): Promise<PaymentSubscript
  * it reads it back; the plan-activation service tests cover that.
  */
 async function activatePlan(planId: string): Promise<PaymentSubscriptionPlan> {
+  const plan = await getPlan(planId);
+  const puller = required(
+    await getDb(env)
+      .prepare("SELECT id FROM custody_wallets WHERE wallet_id = ?")
+      .bind(plan.pullerWalletId ?? plan.ownerWalletId)
+      .first<{ id: string }>()
+  );
   const repo = createPostgresPaymentSubscriptionsRepository(getDb(env));
   const key = { planId, organizationId: TEST_ORG.id, projectId: TEST_PROJECT.id };
   const draft = required(await repo.getPlanById(key));
@@ -162,6 +163,7 @@ async function activatePlan(planId: string): Promise<PaymentSubscriptionPlan> {
       expectedUpdatedAt: draft.updated_at,
       planPda: PLAN_PDA,
       programPlanCreatedAt: "1770000000",
+      pullerCustodyWalletId: puller.id,
       activatedAt: new Date().toISOString(),
     })
   );
@@ -225,28 +227,6 @@ function decodePrepared(prepared: { serialized: string }) {
       identifySubscriptionsInstruction(data),
     ]),
   };
-}
-
-function expectPrepared(
-  prepared: {
-    serialized: string;
-    blockhash: string;
-    lastValidBlockHeight: string;
-    requiredSigners: string[];
-  },
-  expected: { signer: string; instructions: SubscriptionsInstruction[] }
-) {
-  expect(prepared).toMatchObject({
-    blockhash: "EkSnNWid2cvwEVnVx9aBqawnmiCNiDgp3gUdkDPTKN1N",
-    lastValidBlockHeight: "1000",
-    requiredSigners: [expected.signer, TEST_MOCK_FEE_PAYER],
-  });
-  const decoded = decodePrepared(prepared);
-  expect(decoded.signers).toEqual(new Set([expected.signer, TEST_MOCK_FEE_PAYER]));
-  expect(decoded.kinds).toEqual(
-    expected.instructions.map((kind) => [SUBSCRIPTIONS_PROGRAM_ADDRESS, kind])
-  );
-  return decoded;
 }
 
 describe("Payments routes — subscriptions", () => {
@@ -354,6 +334,7 @@ describe("Payments routes — subscriptions", () => {
         expectedUpdatedAt: draft.updated_at,
         claimedAt: new Date().toISOString(),
         staleBefore: "2026-01-01T00:00:00.000Z",
+        pullerCustodyWalletId: "cwlt_test",
       })
     );
 
@@ -589,9 +570,9 @@ describe("Payments routes — subscriptions", () => {
     await markAuthorized(created.id);
     const collectRes = await send(
       "POST",
-      `${SUBSCRIPTIONS}/${created.id}/collect/build-unsigned-transaction`,
-      { receiverTokenAccount: RECEIVER },
-      null
+      `${SUBSCRIPTIONS}/${created.id}/collect`,
+      {},
+      "collect-custody-subscriber"
     );
 
     expect(authorizeRes.status).toBe(409);
@@ -748,51 +729,135 @@ describe("Payments routes — subscriptions", () => {
     expect((await resume()).status).toBe(409);
   });
 
-  it("prepares a collection of the plan's amount for the puller, only while subscription and plan are active", async () => {
-    const plan = await createPlan();
+  it("collects only under an Idempotency-Key, takes no fields, and refuses a period not yet due or a plan no longer active", async () => {
+    const plan = await createPlan({ destination: { type: "wallet", walletId: TEST_WALLET_ID } });
     await updatePlan(plan.id, { pullerWalletId: await seedPullerWallet() });
     await activatePlan(plan.id);
     const subscription = await subscribe(plan.id);
-    const collect = (body: Record<string, unknown>) =>
-      send(
-        "POST",
-        `${SUBSCRIPTIONS}/${subscription.id}/collect/build-unsigned-transaction`,
-        body,
-        null
-      );
-
-    const pendingRes = await collect({ receiverTokenAccount: OWNER });
-    expect(pendingRes.status).toBe(400);
-    expect(await errorOf(pendingRes)).toEqual({
-      code: "BAD_REQUEST",
-      message: "Subscription must be active before collection",
-    });
-
     await markAuthorized(subscription.id);
-    const amountRes = await collect({ receiverTokenAccount: OWNER, amount: "10.50" });
-    expect(amountRes.status).toBe(400);
-    expect((await errorOf(amountRes)).code).toBe("BAD_REQUEST");
+    const collect = (body: Record<string, unknown>, key: string | null) =>
+      send("POST", `${SUBSCRIPTIONS}/${subscription.id}/collect`, body, key);
 
-    const res = await collect({ receiverTokenAccount: OWNER });
-    expect(res.status).toBe(200);
-    const decoded = expectPrepared(
-      successResponseSchema(preparePaymentSubscriptionCollectionResponseSchema).parse(
-        await res.json()
-      ).data.preparedTransaction,
-      { signer: PULLER, instructions: [SubscriptionsInstruction.TransferSubscription] }
-    );
-    const [transfer] = decoded.instructions;
-    expect(
-      getTransferSubscriptionInstructionDataDecoder().decode(required(transfer).data).transferData
-    ).toEqual({ amount: 25_000_000n, delegator: SUBSCRIBER, mint: DEVNET_USDC_MINT });
+    const unkeyed = await collect({}, null);
+    const amountOverride = await collect({ amount: "10.50" }, "collect-amount-override");
+    await getDb(env)
+      .prepare("UPDATE payment_subscriptions SET next_collection_due_at = ? WHERE id = ?")
+      .bind(new Date(Date.now() + 3_600_000).toISOString(), subscription.id)
+      .run();
+    const notDue = await collect({}, "collect-not-due");
+
+    expect(unkeyed.status).toBe(400);
+    expect(amountOverride.status).toBe(400);
+    expect(notDue.status).toBe(409);
+    expect((await errorOf(notDue)).message).toContain("no collection due");
 
     await updatePlan(plan.id, { status: "archived" });
-    const archivedRes = await collect({ receiverTokenAccount: OWNER });
-    expect(archivedRes.status).toBe(400);
-    expect(await errorOf(archivedRes)).toEqual({
-      code: "BAD_REQUEST",
-      message: "Subscription plan must be active before collection",
+    const archived = await collect({}, "collect-archived-plan");
+    expect(archived.status).toBe(409);
+    const attempts = await createPostgresPaymentSubscriptionsRepository(
+      getDb(env)
+    ).listCollectionAttempts({
+      organizationId: TEST_ORG.id,
+      projectId: TEST_PROJECT.id,
+      subscriptionId: subscription.id,
+      limit: 10,
+      offset: 0,
     });
+    expect(attempts.total).toBe(0);
+
+    // Unpause answers a subscription that is not paused as it is.
+    const unpause = await send("POST", `${SUBSCRIPTIONS}/${subscription.id}/unpause`, {}, null);
+    expect(unpause.status).toBe(200);
+  });
+
+  it("refuses collect by a selected-wallet key outside the plan's collector wallet, writing nothing", async () => {
+    const plan = await createPlan({ destination: { type: "wallet", walletId: TEST_WALLET_ID } });
+    await activatePlan(plan.id);
+    const subscription = await subscribe(plan.id);
+    await markAuthorized(subscription.id);
+    await seedCachedKey({ walletScope: "selected", walletIds: [] });
+
+    const res = await send(
+      "POST",
+      `${SUBSCRIPTIONS}/${subscription.id}/collect`,
+      {},
+      "collect-out-of-scope"
+    );
+
+    expect(res.status).toBe(403);
+    await expect(res.json()).resolves.toMatchObject({
+      error: { code: "FORBIDDEN", details: { reason: "wallet_out_of_scope" } },
+    });
+    const attempts = await createPostgresPaymentSubscriptionsRepository(
+      getDb(env)
+    ).listCollectionAttempts({
+      organizationId: TEST_ORG.id,
+      projectId: TEST_PROJECT.id,
+      subscriptionId: subscription.id,
+      limit: 10,
+      offset: 0,
+    });
+    expect(attempts.total).toBe(0);
+  });
+
+  it("refuses unpause by a selected-wallet key outside the plan's collector wallet", async () => {
+    const plan = await createPlan({ destination: { type: "wallet", walletId: TEST_WALLET_ID } });
+    await activatePlan(plan.id);
+    const subscription = await subscribe(plan.id);
+    await markAuthorized(subscription.id);
+    await seedCachedKey({ walletScope: "selected", walletIds: [] });
+
+    const res = await send("POST", `${SUBSCRIPTIONS}/${subscription.id}/unpause`, {}, null);
+
+    expect(res.status).toBe(403);
+    await expect(res.json()).resolves.toMatchObject({
+      error: { code: "FORBIDDEN", details: { reason: "wallet_out_of_scope" } },
+    });
+  });
+
+  it("unpauses a subscription with a pending cancel to canceling, and answers a retry as it is", async () => {
+    const plan = await createPlan({ destination: { type: "wallet", walletId: TEST_WALLET_ID } });
+    await activatePlan(plan.id);
+    const subscription = await subscribe(plan.id);
+    await markAuthorized(subscription.id);
+    await getDb(env)
+      .prepare(
+        "UPDATE payment_subscriptions SET status = 'paused', paused_reason = 'failed_attempts', cancel_at = ? WHERE id = ?"
+      )
+      .bind(new Date(Date.now() + 86_400_000).toISOString(), subscription.id)
+      .run();
+    const unpause = () => send("POST", `${SUBSCRIPTIONS}/${subscription.id}/unpause`, {}, null);
+
+    const first = await unpause();
+    const retry = await unpause();
+
+    expect(first.status).toBe(200);
+    expect(retry.status).toBe(200);
+    expect((await getSubscription(subscription.id)).status).toBe("canceling");
+  });
+
+  it("refuses unpause by a key that may only read subscriptions", async () => {
+    const plan = await createPlan({ destination: { type: "wallet", walletId: TEST_WALLET_ID } });
+    await activatePlan(plan.id);
+    const subscription = await subscribe(plan.id);
+    await seedCachedKey({ grants: ["subscriptions.read"] });
+
+    const res = await send("POST", `${SUBSCRIPTIONS}/${subscription.id}/unpause`, {}, null);
+
+    expect(res.status).toBe(403);
+  });
+
+  it("refuses activation by a selected-wallet key outside the plan's owner or collector wallet", async () => {
+    const plan = await createPlan({ destination: { type: "wallet", walletId: TEST_WALLET_ID } });
+    await seedCachedKey({ walletScope: "selected", walletIds: [] });
+
+    const res = await send("POST", `${PLANS}/${plan.id}/activate`, {}, "activate-out-of-scope");
+
+    expect(res.status).toBe(403);
+    await expect(res.json()).resolves.toMatchObject({
+      error: { code: "FORBIDDEN", details: { reason: "wallet_out_of_scope" } },
+    });
+    expect((await getPlan(plan.id)).status).toBe("draft");
   });
 
   it("answers 404 for another project's plans and subscriptions and lists none of them", async () => {

@@ -1154,13 +1154,14 @@ export function paymentSubscriptionSourcesOf(
  * The moves a collection attempt's status makes, for direct subscriptions and recurring
  * payments' alike. A `pending` attempt is claimed `processing` while its transfer is signed, and
  * is `sent` once the signed transfer is saved, before it is broadcast. It settles `confirmed` or
- * `failed`, or `skipped` when the period is passed over before anything is sent. Nothing leaves
- * `confirmed`, `failed` or `skipped`. Rewriting a row's current status is not a move.
+ * `failed`, or `skipped` when the period is passed over before anything is sent. A send the RPC
+ * refused before broadcasting it is cleared back to `processing`. Nothing leaves `confirmed`,
+ * `failed` or `skipped`. Rewriting a row's current status is not a move.
  */
 export const PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_TRANSITIONS = {
   pending: ["processing", "confirmed", "failed", "skipped"],
   processing: ["sent", "confirmed", "failed", "skipped"],
-  sent: ["confirmed", "failed"],
+  sent: ["processing", "confirmed", "failed"],
   confirmed: [],
   failed: [],
   skipped: [],
@@ -1233,7 +1234,7 @@ const collectionAttemptMetadataBaseSchema = z.object({
   recurringPaymentId: z.string(),
   initiatedByKeyId: z.string().nullable(),
 });
-export const paymentSubscriptionCollectionAttemptMetadataSchema = z.discriminatedUnion("source", [
+const recurringCollectionAttemptMetadataVariants = [
   collectionAttemptMetadataBaseSchema.extend({ source: z.literal("manual") }),
   collectionAttemptMetadataBaseSchema.extend({ source: z.literal("automated") }),
   collectionAttemptMetadataBaseSchema.extend({
@@ -1248,7 +1249,44 @@ export const paymentSubscriptionCollectionAttemptMetadataSchema = z.discriminate
     initialSource: z.enum(["manual", "automated"]),
     transferId: z.string(),
   }),
+] as const;
+
+/** A recurring payment's collection attempt. */
+export const recurringCollectionAttemptMetadataSchema = z.discriminatedUnion(
+  "source",
+  recurringCollectionAttemptMetadataVariants
+);
+export type RecurringCollectionAttemptMetadata = z.infer<
+  typeof recurringCollectionAttemptMetadataSchema
+>;
+
+/**
+ * A direct subscription's collection attempt (PRO-2493), which no recurring payment owns. Its
+ * `source` is how it started, one the attempts table's check already allows; `direct` marks it.
+ */
+export const directCollectionAttemptMetadataSchema = z.object({
+  source: z.enum(["manual", "automated"]),
+  direct: z.literal(true),
+  initiatedByKeyId: z.string().nullable(),
+  /**
+   * Set on the `skipped` attempt a keyed collect records when the chain shows its period already
+   * pulled, so a retry of that request answers `already_collected` again.
+   */
+  alreadyCollected: z.literal(true).optional(),
+});
+
+/** Any row of `payment_subscription_collection_attempts`. */
+export const paymentSubscriptionCollectionAttemptMetadataSchema = z.union([
+  directCollectionAttemptMetadataSchema,
+  recurringCollectionAttemptMetadataSchema,
 ]);
+
+/** Whether an attempt belongs to a recurring payment rather than a direct subscription. */
+export function isRecurringCollectionAttemptMetadata(
+  metadata: PaymentSubscriptionCollectionAttemptMetadata
+): metadata is RecurringCollectionAttemptMetadata {
+  return !("direct" in metadata);
+}
 export type PaymentSubscriptionCollectionAttemptMetadata = z.infer<
   typeof paymentSubscriptionCollectionAttemptMetadataSchema
 >;
@@ -1400,7 +1438,7 @@ export const COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE = [
 ] as const satisfies readonly PaymentSubscriptionCollectionAttemptStatus[];
 /**
  * The collection attempts that answer a keyed collect (HOO-1918): a live one,
- * as migration 0135's unique index covers. A failed or skipped attempt answers
+ * as migration 0273's unique index covers. A failed or skipped attempt answers
  * nothing, so the same key runs again.
  */
 export const COLLECTION_ATTEMPT_STATUSES_ANSWERING_IDEMPOTENCY_KEY =
@@ -1431,6 +1469,16 @@ export const COLLECTION_ATTEMPT_STATUSES_SETTLING_TO = {
   confirmed: ["pending", "processing", "sent", "confirmed"],
   failed: ["pending", "processing", "sent", "failed"],
 } as const satisfies Record<string, readonly PaymentSubscriptionCollectionAttemptStatus[]>;
+/** A direct subscription SDP collects from: running, or canceled by its subscriber but not ended. */
+export const DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES = [
+  "active",
+  "canceling",
+] as const satisfies readonly PaymentSubscriptionStatus[];
+
+/** Whether SDP collects from a direct subscription in `status`. */
+export function isDirectSubscriptionCollectible(status: PaymentSubscriptionStatus): boolean {
+  return DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES.some((candidate) => candidate === status);
+}
 export const COLLECTION_ATTEMPT_INITIAL_STATUSES = [
   "processing",
   "failed",
@@ -2085,10 +2133,15 @@ export interface PaymentSubscriptionCollectionAttemptResponse {
   collectionAttempt: PaymentSubscriptionCollectionAttempt;
 }
 
-export interface PreparePaymentSubscriptionCollectionResponse {
+/** A direct subscription's collect (PRO-2493): what happened, and the attempt it wrote. */
+export interface PaymentSubscriptionCollectionResponse {
   subscription: PaymentSubscription;
-  preparedTransaction: PreparedPaymentSubscriptionTransaction;
-  collectionAttempt?: PaymentSubscriptionCollectionAttempt;
+  /**
+   * Null when nothing was attempted: the subscription ended, or an unkeyed collect found the period
+   * already collected. A keyed collect that finds it already collected records a `skipped` attempt.
+   */
+  collectionAttempt: PaymentSubscriptionCollectionAttempt | null;
+  outcome: "collected" | "already_collected" | "skipped" | "ended" | "failed";
 }
 
 export interface ListPaymentSubscriptionCollectionAttemptsResponse {

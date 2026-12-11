@@ -57,7 +57,6 @@ import {
   createSubscriptionSchema as createSubscriptionSchemaBase,
   listSubscriptionsQuerySchema as listSubscriptionsQuerySchemaBase,
   paymentSubscriptionStatusSchema as paymentSubscriptionStatusSchemaBase,
-  prepareSubscriptionCollectionSchema as prepareSubscriptionCollectionSchemaBase,
   subscriptionIdParamsSchema as subscriptionIdParamsSchemaBase,
 } from "@/routes/payments/subscriptions/schemas";
 import {
@@ -87,7 +86,6 @@ import {
   walletIdParamSchema,
   withOpenApi,
 } from "./base";
-import { preparedTransactionSchema } from "./issuance";
 
 const tokenAmountSchema = z.string().openapi({
   description: "Token amount in UI units (decimal string).",
@@ -1256,17 +1254,6 @@ export const paymentSubscriptionPlanResponseSchema = z
   })
   .openapi({ description: "Subscription plan response payload." });
 
-const preparedSubscriptionTransactionSchema = preparedTransactionSchema
-  .extend({
-    requiredSigners: z.array(solanaAddressSchema).openapi({
-      description:
-        "Addresses that must sign the prepared transaction. This includes the sponsored fee payer when the transaction uses one.",
-    }),
-  })
-  .openapi({
-    description: "Unsigned Solana subscriptions transaction payload for client-side signing.",
-  });
-
 export const paymentSubscriptionPlanListResponseSchema = z
   .object({
     subscriptionPlans: z.array(paymentSubscriptionPlanSchema),
@@ -1439,31 +1426,29 @@ const paymentSubscriptionCollectionAttemptSchema = z
     createdAt: isoDateTimeSchema,
     updatedAt: isoDateTimeSchema,
   })
-  .openapi({ description: "Recurring payment collection attempt record." });
-
-export const prepareSubscriptionCollectionRequestSchema = prepareSubscriptionCollectionSchemaBase
-  .extend({
-    receiverTokenAccount: withOpenApi(
-      prepareSubscriptionCollectionSchemaBase.shape.receiverTokenAccount,
-      {
-        description:
-          "Receiver token account for the pulled subscription payment. It must be allowed by the on-chain plan.",
-        example: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
-      }
-    ),
-  })
   .openapi({
     description:
-      "Inputs for preparing the collector-signed Solana subscriptions transfer transaction. The amount is always derived from the stored plan.",
+      "A collection attempt, for a recurring payment's subscription or a direct subscription (`metadata.direct` is `true`).",
   });
 
-export const preparePaymentSubscriptionCollectionResponseSchema = z
+export const collectSubscriptionRequestSchema = z.object({}).strict().openapi({
+  description:
+    "Takes no fields: the plan fixes the amount, the collector wallet and the destination.",
+});
+
+export const paymentSubscriptionCollectionResponseSchema = z
   .object({
     subscription: paymentSubscriptionSchema,
-    preparedTransaction: preparedSubscriptionTransactionSchema,
-    collectionAttempt: paymentSubscriptionCollectionAttemptSchema.optional(),
+    collectionAttempt: paymentSubscriptionCollectionAttemptSchema.nullable().openapi({
+      description:
+        "The attempt this collect wrote. Null when nothing was attempted: the subscription ended, or the period was already collected. A collect with an `Idempotency-Key` that finds the period already collected records a `skipped` attempt, so a retry answers `already_collected` again.",
+    }),
+    outcome: z.enum(["collected", "already_collected", "skipped", "ended", "failed"]).openapi({
+      description:
+        "`collected`: one period's amount was pulled into the plan's destination. `already_collected`: the chain shows this period was pulled. `skipped`: money admission refused it, and the period is skipped, never caught up. `ended`: the subscriber's cancel takes effect before this period. `failed`: the pull failed; it is retried, and the subscription pauses after five failures.",
+    }),
   })
-  .openapi({ description: "Prepared subscription collection response payload." });
+  .openapi({ description: "A direct subscription's collect." });
 
 export const paymentSubscriptionCollectionAttemptListResponseSchema = z
   .object({

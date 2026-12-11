@@ -4057,7 +4057,7 @@ describe("Payments routes — recurring", () => {
     ["cancel/build-unsigned-transaction", {}],
     ["resume/build-unsigned-transaction", {}],
     ["cancel", {}],
-    ["collect/build-unsigned-transaction", { receiverTokenAccount: TEST_SOLANA_ADDRESSES.wallet3 }],
+    ["collect", {}],
   ] as const)(
     "answers 404 on the standalone %s route for a recurring payment's subscription",
     async (route, body) => {
@@ -4065,7 +4065,12 @@ describe("Payments routes — recurring", () => {
 
       const res = await app.request(
         `/v1/payments/subscriptions/${activated.subscriptionId}/${route}`,
-        { method: "POST", headers: RECURRING_HEADERS, body: JSON.stringify(body) },
+        {
+          method: "POST",
+          // Collect requires a key; the others accept one.
+          headers: { ...RECURRING_HEADERS, "Idempotency-Key": `standalone-${route}` },
+          body: JSON.stringify(body),
+        },
         env
       );
 

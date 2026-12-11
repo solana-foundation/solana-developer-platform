@@ -8,6 +8,7 @@ import {
   activateSubscriptionPlanRequestSchema,
   buildSubscriptionTransactionRequestSchema,
   cancelSubscriptionRequestSchema,
+  collectSubscriptionRequestSchema,
   createOnrampQuoteRequestSchema,
   createPaymentRequestRequestSchema,
   createRecurringPaymentRequestSchema,
@@ -32,7 +33,6 @@ import {
   paymentTransferBatchIdParamsSchema,
   paymentTransferIdParamsSchema,
   paymentWalletIdParamsSchema,
-  prepareSubscriptionCollectionRequestSchema,
   simulateSandboxTransferRequestSchema,
   submitSubscriptionTransactionRequestSchema,
   updateRecurringPaymentRequestSchema,
@@ -52,12 +52,12 @@ import {
   paymentRequestListResponse,
   paymentRequestResponse,
   paymentSubscriptionCollectionAttemptListResponse,
+  paymentSubscriptionCollectionResponse,
   paymentSubscriptionListResponse,
   paymentSubscriptionPlanListResponse,
   paymentSubscriptionPlanResponse,
   paymentSubscriptionPreparedTransactionResponse,
   paymentSubscriptionResponse,
-  preparePaymentSubscriptionCollectionResponse,
   transferBatchEstimateResponse,
   transferBatchListResponse,
   transferBatchResponse,
@@ -990,27 +990,55 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
 
   registry.registerPath({
     method: "post",
-    path: "/v1/payments/subscriptions/{subscriptionId}/collect/build-unsigned-transaction",
+    path: "/v1/payments/subscriptions/{subscriptionId}/collect",
     tags: ["Payments"],
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
-    summary: "Build unsigned subscription collection transaction",
-    operationId: "buildPaymentSubscriptionCollectionUnsignedTransaction",
+    summary: "Collect subscription",
+    operationId: "collectPaymentSubscription",
     description:
-      "Prepares the collector-signed Solana subscriptions transfer transaction for an active subscription. The transaction must still be signed and submitted by the collector/fee-payer flow. A subscription that belongs to a recurring payment, or whose subscriber is one of the organization's SDP wallets, answers 409: SDP collects from an SDP wallet only through a recurring payment.",
+      "Collects the subscription's due period now, the same pull SDP's collection job makes on schedule: the plan's collector wallet signs, SDP sponsors the fee, and the program pulls at most the plan amount into the plan's destination. Only a due `active` or `canceling` subscription can be collected; a `canceling` one until its cancel takes effect. A period that went uncollected is gone, not owed. Requires an Idempotency-Key: a retry is answered from the attempt it wrote and never pulls a second period. A subscription a recurring payment owns, or one paid from an SDP wallet, answers 409.",
     security: [{ apiKeyAuth: [] }],
     request: {
+      headers: keyRequiredRerunHeaders,
       params: paymentSubscriptionIdParamsSchema,
       body: {
-        required: true,
-        content: jsonContent(prepareSubscriptionCollectionRequestSchema),
+        required: false,
+        content: jsonContent(collectSubscriptionRequestSchema),
       },
     },
     responses: {
       200: {
-        description: "Subscription collection prepared",
-        content: jsonContent(preparePaymentSubscriptionCollectionResponse),
+        description: "Collect result",
+        content: jsonContent(paymentSubscriptionCollectionResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 429, 500, 503]),
+    },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/v1/payments/subscriptions/{subscriptionId}/unpause",
+    tags: ["Payments"],
+    [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
+    summary: "Unpause subscription",
+    operationId: "unpausePaymentSubscription",
+    description:
+      "Resumes collections on a subscription SDP paused. Its `pausedReason` says why: `failed_attempts` (five failed collections in a row, across periods, until one succeeds), `custody_policy_refused` (the collector's custody policy refused to sign), `custody_approval_required` (the same limit, reached when the collector's custody did not sign in time because it was waiting for a person to approve) or `destination_unavailable` (the plan's destination was archived). One paused for its destination answers 409 while that destination stays unavailable: archive the plan and create a new one. The next collection is due at once. An `active` subscription answers as it is. A subscription the subscriber canceled is not paused; it cannot be unpaused.",
+    security: [{ apiKeyAuth: [] }],
+    request: {
+      headers: keyAcceptedRerunHeaders,
+      params: paymentSubscriptionIdParamsSchema,
+      body: {
+        required: false,
+        content: jsonContent(cancelSubscriptionRequestSchema),
+      },
+    },
+    responses: {
+      200: {
+        description: "Subscription active",
+        content: jsonContent(paymentSubscriptionResponse),
+      },
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500]),
     },
   });
 

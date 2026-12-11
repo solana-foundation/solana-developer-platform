@@ -853,7 +853,8 @@ jobs:
             kora_mode: docker
             test_files: src/tests/direct-subscriptions.test.ts
             rpc_provider: alchemy
-            custody_provider: local
+            # A plan's owner and puller must be different keys, and local custody has only one.
+            custody_provider: privy
           - name: Surfpool / Token and Payment Flows (Kora)
             provider: surfpool
             kora_mode: docker

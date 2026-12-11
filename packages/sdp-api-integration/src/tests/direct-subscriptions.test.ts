@@ -27,7 +27,7 @@ import { env } from "#env-impl";
  * then picks up a cancel that took effect.
  */
 
-const { reconcileSubscriptions } = apiTestSupport;
+const { collectDueDirectSubscriptions, reconcileSubscriptions } = apiTestSupport;
 
 const USDC = address(WELL_KNOWN_TOKENS.USDC.mints.devnet.address);
 const PERIOD_HOURS = 1;
@@ -96,6 +96,41 @@ async function chainTimeMs(): Promise<number> {
   return z.number().parse(await call("getBlockTime", [slot])) * 1000;
 }
 
+/** The owner's USDC in base units, across its token accounts for the mint. */
+async function usdcBalance(owner: string): Promise<bigint> {
+  const response = await fetch(env.SOLANA_RPC_URL ?? "", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "getTokenAccountsByOwner",
+      params: [owner, { mint: USDC }, { encoding: "jsonParsed", commitment: "confirmed" }],
+    }),
+  });
+  const body = z
+    .object({
+      result: z.object({
+        value: z.array(
+          z.object({
+            account: z.object({
+              data: z.object({
+                parsed: z.object({
+                  info: z.object({ tokenAmount: z.object({ amount: z.string() }) }),
+                }),
+              }),
+            }),
+          })
+        ),
+      }),
+    })
+    .parse(await response.json());
+  return body.result.value.reduce(
+    (total, entry) => total + BigInt(entry.account.data.parsed.info.tokenAmount.amount),
+    0n
+  );
+}
+
 async function post(path: string, body: Record<string, unknown>, expectedStatus: number) {
   const response = await api(path, {
     method: "POST",
@@ -128,6 +163,8 @@ async function signAndSubmit(
 
 describe.skipIf(!RUN_INTEGRATION_TESTS)("direct subscriptions (Surfpool)", () => {
   let ownerWalletId: string;
+  let pullerWalletId: string;
+  let ownerAddress: ReturnType<typeof address>;
   let subscriber: KeyPairSigner;
   let counterpartyId: string;
 
@@ -138,6 +175,11 @@ describe.skipIf(!RUN_INTEGRATION_TESTS)("direct subscriptions (Surfpool)", () =>
       fundLamports: 50_000_000,
     });
     ownerWalletId = owner.walletId;
+    ownerAddress = address(owner.publicKey);
+    // The puller only signs pulls; Kora pays their fees, so it needs no SOL of its own.
+    pullerWalletId = (
+      await createFundedIntegrationWallet({ label: "Direct subscription puller", fundLamports: 0 })
+    ).walletId;
     subscriber = await generateKeyPairSigner();
     await surfnetCheat("surfnet_setTokenAccount", [
       subscriber.address,
@@ -165,6 +207,7 @@ describe.skipIf(!RUN_INTEGRATION_TESTS)("direct subscriptions (Surfpool)", () =>
         "/v1/payments/subscription-plans",
         {
           ownerWalletId,
+          pullerWalletId,
           token: USDC,
           amount: "1",
           periodHours: PERIOD_HOURS,
@@ -225,6 +268,53 @@ describe.skipIf(!RUN_INTEGRATION_TESTS)("direct subscriptions (Surfpool)", () =>
     );
     expect(balance.result.value).toBe(0);
 
+    // Collection: the plan's collector pulls one period into the plan's destination, once.
+    const ownerUsdcBefore = await usdcBalance(ownerAddress);
+    const collectSchema = z.object({
+      data: z.object({
+        subscription: subscriptionSchema,
+        collectionAttempt: z.object({ id: z.string(), status: z.string() }).nullable(),
+        outcome: z.string(),
+      }),
+    });
+    const collect = async (key: string, expectedStatus = 200) => {
+      const response = await api(`/v1/payments/subscriptions/${pending.id}/collect`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+        body: JSON.stringify({}),
+        timeoutMs: 180_000,
+      });
+      expect(response.status, await response.clone().text()).toBe(expectedStatus);
+      return response.json();
+    };
+    const first = collectSchema.parse(await collect("collect-first"));
+    expect(first.data).toMatchObject({
+      outcome: "collected",
+      collectionAttempt: { status: "confirmed" },
+    });
+    // The same key answers from its attempt; a new key finds nothing due this period.
+    const replayed = collectSchema.parse(await collect("collect-first"));
+    expect(replayed.data.collectionAttempt?.id).toBe(first.data.collectionAttempt?.id);
+    await collect("collect-second", 409);
+    expect(await usdcBalance(ownerAddress)).toBe(ownerUsdcBefore + 1_000_000n);
+    expect(await usdcBalance(subscriber.address)).toBe(99_000_000n);
+
+    // The next period: the collection job pulls it on schedule, as the subscription's mandate.
+    // The travel target, not a block time read back: Surfpool 1.7+ moves the Clock without
+    // confirming a block, so the confirmed slot's block time is still the old one.
+    const chainNow = (await chainTimeMs()) + (PERIOD_HOURS * 60 + 5) * 60_000;
+    await surfnetCheat("surfnet_timeTravel", [{ absoluteTimestamp: chainNow }]);
+    vi.useFakeTimers({ now: chainNow, toFake: ["Date"] });
+    try {
+      const [run] = (await collectDueDirectSubscriptions(env, new Date(chainNow))).filter(
+        (entry) => entry.collected > 0
+      );
+      expect(run?.collected).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await usdcBalance(ownerAddress)).toBe(ownerUsdcBefore + 2_000_000n);
+
     const cancel = preparedSchema.parse(
       await post(
         `/v1/payments/subscriptions/${pending.id}/cancel/build-unsigned-transaction`,
@@ -255,7 +345,8 @@ describe.skipIf(!RUN_INTEGRATION_TESTS)("direct subscriptions (Surfpool)", () =>
       )
     );
     await signAndSubmit(subscriber, pending.id, finalCancel);
-    const travelTo = (await chainTimeMs()) + (PERIOD_HOURS * 60 + 10) * 60_000;
+    // From the later of the last travel and the last confirmed block, for the same reason.
+    const travelTo = Math.max(await chainTimeMs(), chainNow) + (PERIOD_HOURS * 60 + 10) * 60_000;
     await surfnetCheat("surfnet_timeTravel", [{ absoluteTimestamp: travelTo }]);
     // The reconciler compares the delegation's end with the API's clock; Surfpool moved only the
     // chain's, so the API's clock follows it for this one run. It takes the travel target, not a

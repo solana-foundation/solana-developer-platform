@@ -119,6 +119,11 @@ export function isEarnEnabled(env: Pick<Env, "SDP_RELEASE_CHANNEL">): boolean {
   return isModuleAvailable(env, "earn", SDP_RAMP_PROVIDER_MATURITY);
 }
 
+/** Whether the deployment's release channel offers direct subscriptions (PRO-2493). */
+export function isSubscriptionsEnabled(env: Pick<Env, "SDP_RELEASE_CHANNEL">): boolean {
+  return isModuleAvailable(env, "subscriptions", SDP_RAMP_PROVIDER_MATURITY);
+}
+
 /**
  * Whether the rollout switch for Hastra's optional PRIME -> wYLDS -> Jupiter
  * -> USDC exit is on. Off by default, so par redemption is Hastra's only route.

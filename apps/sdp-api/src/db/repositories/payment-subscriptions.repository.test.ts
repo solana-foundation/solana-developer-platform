@@ -277,6 +277,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         expectedUpdatedAt: draft.updated_at,
         claimedAt: first,
         staleBefore: "2026-12-07T11:45:00.000Z",
+        pullerCustodyWalletId: "cwlt_test",
       })
     );
     expect(claimed).toMatchObject({ status: "activating", activation_claimed_at: first });
@@ -287,6 +288,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         expectedUpdatedAt: claimed.updated_at,
         claimedAt: "2026-12-07T12:01:00.000Z",
         staleBefore: "2026-12-07T11:46:00.000Z",
+        pullerCustodyWalletId: "cwlt_test",
       })
     ).toBeNull();
     // Only the holder frees it.
@@ -303,6 +305,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         expectedUpdatedAt: claimed.updated_at,
         claimedAt: "2026-12-07T12:20:00.000Z",
         staleBefore: "2026-12-07T12:05:00.000Z",
+        pullerCustodyWalletId: "cwlt_test",
       })
     );
     expect(takenOver).toMatchObject({ status: "activating" });
@@ -333,6 +336,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         expectedUpdatedAt: draft.updated_at,
         claimedAt,
         staleBefore: "2026-12-07T11:45:00.000Z",
+        pullerCustodyWalletId: "cwlt_test",
       })
     );
     const archive = () =>
@@ -375,6 +379,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         expectedUpdatedAt: seeded.updated_at,
         claimedAt,
         staleBefore: "2026-11-16T00:00:00.000Z",
+        pullerCustodyWalletId: "cwlt_test",
       })
     );
     const updatedAt = new Date().toISOString();
@@ -424,6 +429,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         expectedUpdatedAt: saved.updated_at,
         claimedAt: new Date().toISOString(),
         staleBefore: "2999-01-01T00:00:00.000Z",
+        pullerCustodyWalletId: "cwlt_test",
       })
     ).toBeNull();
     // A send in flight fixed the plan's terms.
@@ -454,14 +460,18 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         expectedUpdatedAt: seeded.updated_at,
         claimedAt: new Date().toISOString(),
         staleBefore: "2026-11-16T00:00:00.000Z",
+        pullerCustodyWalletId: "cwlt_test",
       })
     );
+    // The claim saves the collector the activation resolved.
+    expect(claimed.puller_custody_wallet_id).toBe("cwlt_test");
     expect(
       await repo.markPlanActive({
         ...key("psp_direct_activating"),
         expectedUpdatedAt: claimed.updated_at,
         planPda: "PlanPda2222222222222222222222222222222222",
         programPlanCreatedAt: "1770000000",
+        pullerCustodyWalletId: "cwlt_test",
         activatedAt: new Date().toISOString(),
       })
     ).toMatchObject({ status: "active" });
@@ -474,6 +484,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         expectedUpdatedAt: "2026-11-16T00:00:00.000Z",
         planPda: "PlanPda1111111111111111111111111111111111",
         programPlanCreatedAt: "1770000000",
+        pullerCustodyWalletId: "cwlt_test",
         activatedAt,
       })
     ).toBeNull();
@@ -483,6 +494,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         expectedUpdatedAt: draft.updated_at,
         planPda: "PlanPda1111111111111111111111111111111111",
         programPlanCreatedAt: "1770000000",
+        pullerCustodyWalletId: "cwlt_test",
         activatedAt,
       })
     );
@@ -493,6 +505,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         expectedUpdatedAt: active.updated_at,
         planPda: "PlanPda1111111111111111111111111111111111",
         programPlanCreatedAt: "1770000000",
+        pullerCustodyWalletId: "cwlt_test",
         activatedAt,
       })
     ).toBeNull();
@@ -572,6 +585,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         expectedUpdatedAt: draft.updated_at,
         claimedAt,
         staleBefore: "2026-11-16T00:00:00.000Z",
+        pullerCustodyWalletId: "cwlt_test",
       });
     }
     const sentDraft = await seedDraft("psp_direct_stale_sent");
@@ -582,6 +596,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         expectedUpdatedAt: sentDraft.updated_at,
         claimedAt: sentClaimedAt,
         staleBefore: "2026-11-16T00:00:00.000Z",
+        pullerCustodyWalletId: "cwlt_test",
       })
     );
     required(
@@ -672,6 +687,511 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
     expect(
       await repo.updateDraftPlan({ ...key(planRow.plan_id), metadataUri: "x", updatedAt })
     ).toBeNull();
+  });
+});
+
+describe("PaymentSubscriptionsRepository direct collections (postgres)", () => {
+  const COLLECTION_PROJECT_ID = "prj_direct_collection_test";
+  const DUE = "2026-12-01T00:00:00.000Z";
+  let repo: PaymentSubscriptionsRepository;
+  let tenant: SubscriptionAuthorityTenant;
+  let environment: string;
+
+  beforeAll(async () => {
+    await seedTestDatabase(env);
+  });
+
+  afterAll(async () => {
+    await seedTestDatabase(env);
+  });
+
+  beforeEach(async () => {
+    tenant = await seedSubscriptionAuthorityTenant({
+      projectId: COLLECTION_PROJECT_ID,
+      custodyWalletId: "cwlt_direct_collection_test",
+      providerWalletId: "wallet_direct_collection_test",
+      walletAddress: TEST_SOLANA_ADDRESSES.wallet1,
+    });
+    repo = createPostgresPaymentSubscriptionsRepository(getDb(env));
+    environment = required(
+      await getDb(env)
+        .prepare("SELECT environment FROM projects WHERE id = ?")
+        .bind(COLLECTION_PROJECT_ID)
+        .first<{ environment: string }>()
+    ).environment;
+  });
+
+  /** An active direct subscription due at DUE, on a plan with a collector wallet. */
+  async function seedDirect(): Promise<string> {
+    const { subscriptionId } = await seedAuthoritySubscription(tenant, {
+      authority: TEST_SOLANA_ADDRESSES.wallet2,
+      tokenMint: WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
+      status: "active",
+      changedAt: "2026-11-01T00:00:00.000Z",
+      recurring: null,
+    });
+    await getDb(env).execute(
+      // A direct plan pays a live destination: the saved send's guard checks it.
+      `UPDATE payment_subscription_plans
+          SET puller_custody_wallet_id = ?, destination_counterparty_account_id = ?,
+              puller_address = (SELECT public_key FROM custody_wallets WHERE id = ?),
+              destination_address = (
+                SELECT COALESCE(address, details ->> 'address')
+                  FROM counterparty_accounts WHERE id = ?)
+        WHERE id = (SELECT plan_id FROM payment_subscriptions WHERE id = ?)`,
+      [
+        tenant.custodyWalletId,
+        tenant.counterpartyAccountId,
+        tenant.custodyWalletId,
+        tenant.counterpartyAccountId,
+        subscriptionId,
+      ]
+    );
+    await getDb(env).execute(
+      "UPDATE payment_subscriptions SET next_collection_due_at = ? WHERE id = ?",
+      [DUE, subscriptionId]
+    );
+    return subscriptionId;
+  }
+
+  async function seedDirectAttempt(input: {
+    id: string;
+    subscriptionId: string;
+    status: PaymentSubscriptionCollectionAttemptStatus;
+    updatedAt: string;
+    dueAt?: string;
+  }) {
+    return required(
+      await repo.createCollectionAttempt({
+        id: input.id,
+        organizationId: TEST_ORG.id,
+        projectId: COLLECTION_PROJECT_ID,
+        subscriptionId: input.subscriptionId,
+        transferId: null,
+        token: WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
+        amount: "1",
+        dueAt: input.dueAt ?? DUE,
+        attemptedAt: input.updatedAt,
+        status: input.status,
+        signature: null,
+        error: null,
+        metadata: { source: "automated", direct: true, initiatedByKeyId: null },
+        createdAt: input.updatedAt,
+        updatedAt: input.updatedAt,
+      })
+    );
+  }
+
+  const attemptKey = (attemptId: string) => ({
+    attemptId,
+    organizationId: TEST_ORG.id,
+    projectId: COLLECTION_PROJECT_ID,
+  });
+
+  it("records a refused period as skipped from processing, and nothing leaves a settled attempt", async () => {
+    const subscriptionId = await seedDirect();
+    await seedDirectAttempt({
+      id: "psca_direct_skip",
+      subscriptionId,
+      status: "processing",
+      updatedAt: DUE,
+    });
+    const updatedAt = new Date().toISOString();
+    expect(
+      await repo.updateCollectionAttempt({
+        ...attemptKey("psca_direct_skip"),
+        status: "skipped",
+        error: "refused",
+        updatedAt,
+      })
+    ).toMatchObject({ status: "skipped", error: "refused" });
+    for (const status of ["processing", "confirmed", "failed"] as const) {
+      expect(
+        await repo.updateCollectionAttempt({ ...attemptKey("psca_direct_skip"), status, updatedAt })
+      ).toBeNull();
+    }
+  });
+
+  it("moves an attempt to the period the chain charged, unless another live attempt holds it", async () => {
+    const NEXT = "2026-12-01T01:00:00.000Z";
+    const subscriptionId = await seedDirect();
+    await seedDirectAttempt({
+      id: "psca_direct_move",
+      subscriptionId,
+      status: "processing",
+      updatedAt: DUE,
+    });
+    const updatedAt = new Date().toISOString();
+    expect(
+      await repo.updateCollectionAttempt({
+        ...attemptKey("psca_direct_move"),
+        status: "confirmed",
+        dueAt: NEXT,
+        updatedAt,
+      })
+    ).toMatchObject({ status: "confirmed", due_at: NEXT });
+
+    const held = await seedDirect();
+    await seedDirectAttempt({
+      id: "psca_direct_held_due",
+      subscriptionId: held,
+      status: "processing",
+      updatedAt: DUE,
+    });
+    await seedDirectAttempt({
+      id: "psca_direct_held_next",
+      subscriptionId: held,
+      status: "confirmed",
+      updatedAt: DUE,
+      dueAt: NEXT,
+    });
+    expect(
+      await repo.updateCollectionAttempt({
+        ...attemptKey("psca_direct_held_due"),
+        status: "confirmed",
+        dueAt: NEXT,
+        updatedAt,
+      })
+    ).toBeNull();
+    expect(
+      await repo.getCollectionAttemptByDue({
+        organizationId: TEST_ORG.id,
+        projectId: COLLECTION_PROJECT_ID,
+        subscriptionId: held,
+        dueAt: DUE,
+      })
+    ).toMatchObject({ id: "psca_direct_held_due", status: "processing" });
+    // A failed attempt in that period holds nothing.
+    await getDb(env).execute(
+      "UPDATE payment_subscription_collection_attempts SET status = 'failed' WHERE id = ?",
+      ["psca_direct_held_next"]
+    );
+    expect(
+      await repo.updateCollectionAttempt({
+        ...attemptKey("psca_direct_held_due"),
+        status: "confirmed",
+        dueAt: NEXT,
+        updatedAt,
+      })
+    ).toMatchObject({ status: "confirmed", due_at: NEXT });
+  });
+
+  /** Saves a send on a seeded `processing` attempt, moving it `sent`. */
+  async function recordSend(attemptId: string, subscriptionId: string, signature: string) {
+    return repo.recordDirectCollectionSend({
+      ...attemptKey(attemptId),
+      subscriptionId,
+      signature,
+      lastValidBlockHeight: "150",
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  it("moves processing to sent with the send's signature and blockhash expiry, once", async () => {
+    const subscriptionId = await seedDirect();
+    await seedDirectAttempt({
+      id: "psca_direct_send",
+      subscriptionId,
+      status: "processing",
+      updatedAt: DUE,
+    });
+    expect(await recordSend("psca_direct_send", subscriptionId, "sig_direct_send")).toMatchObject({
+      status: "sent",
+      signature: "sig_direct_send",
+      last_valid_block_height: "150",
+    });
+    // Only a `processing` attempt saves a send: a second one matches nothing.
+    expect(await recordSend("psca_direct_send", subscriptionId, "sig_direct_other")).toBeNull();
+  });
+
+  it("clears a refused send back to processing, and refuses an unlisted move", async () => {
+    const subscriptionId = await seedDirect();
+    await seedDirectAttempt({
+      id: "psca_direct_clear",
+      subscriptionId,
+      status: "processing",
+      updatedAt: DUE,
+    });
+    required(await recordSend("psca_direct_clear", subscriptionId, "sig_direct_clear"));
+    const updatedAt = new Date().toISOString();
+    await expect(
+      repo.updateCollectionAttempt({
+        ...attemptKey("psca_direct_clear"),
+        status: "skipped",
+        expectedStatus: "sent",
+        updatedAt,
+      })
+    ).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+    // A sent attempt is never skipped: the period may already be paid.
+    expect(
+      await repo.updateCollectionAttempt({
+        ...attemptKey("psca_direct_clear"),
+        status: "skipped",
+        updatedAt,
+      })
+    ).toBeNull();
+    // A clear names the status it read, so one that moved on matches nothing.
+    expect(
+      await repo.updateCollectionAttempt({
+        ...attemptKey("psca_direct_clear"),
+        status: "processing",
+        expectedStatus: "pending",
+        signature: null,
+        updatedAt,
+      })
+    ).toBeNull();
+    expect(
+      await repo.updateCollectionAttempt({
+        ...attemptKey("psca_direct_clear"),
+        status: "processing",
+        expectedStatus: "sent",
+        signature: null,
+        lastValidBlockHeight: null,
+        updatedAt,
+      })
+    ).toMatchObject({ status: "processing", signature: null, last_valid_block_height: null });
+  });
+
+  it("settles a sent attempt confirmed or failed", async () => {
+    const subscriptionId = await seedDirect();
+    for (const [id, status, dueAt] of [
+      ["psca_direct_sent_confirmed", "confirmed", DUE],
+      ["psca_direct_sent_failed", "failed", "2026-12-01T01:00:00.000Z"],
+    ] as const) {
+      await seedDirectAttempt({ id, subscriptionId, status: "processing", updatedAt: DUE, dueAt });
+      required(await recordSend(id, subscriptionId, `sig_${id}`));
+      expect(
+        await repo.updateCollectionAttempt({
+          ...attemptKey(id),
+          status,
+          updatedAt: new Date().toISOString(),
+        })
+      ).toMatchObject({ status, signature: `sig_${id}` });
+    }
+  });
+
+  it("refuses a second live attempt for a period or a key while one is sent", async () => {
+    const subscriptionId = await seedDirect();
+    const create = (id: string, dueAt: string, idempotencyKey: string | null) =>
+      repo.createCollectionAttempt({
+        id,
+        organizationId: TEST_ORG.id,
+        projectId: COLLECTION_PROJECT_ID,
+        subscriptionId,
+        transferId: null,
+        token: WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
+        amount: "1",
+        dueAt,
+        attemptedAt: DUE,
+        status: "processing",
+        signature: null,
+        error: null,
+        // Recurring-shaped, so 0281's direct key index stays out of it: only 0282 and 0283 apply.
+        metadata: { source: "manual", recurringPaymentId: "prp_live_sent", initiatedByKeyId: null },
+        createdAt: DUE,
+        updatedAt: DUE,
+        idempotencyKey,
+      });
+    required(await create("psca_live_sent", DUE, "key_live_sent"));
+    await getDb(env).execute(
+      "UPDATE payment_subscription_collection_attempts SET status = 'sent', signature = ? WHERE id = ?",
+      ["sig_live_sent", "psca_live_sent"]
+    );
+    expect(await create("psca_live_same_due", DUE, null)).toBeNull();
+    expect(
+      await create("psca_live_same_key", "2026-12-01T01:00:00.000Z", "key_live_sent")
+    ).toBeNull();
+  });
+
+  it("offers recovery a stale in-flight attempt or a confirmed one holding the due period, and only those", async () => {
+    const staleBefore = "2026-12-01T01:00:00.000Z";
+    const stale = await seedDirect();
+    await seedDirectAttempt({
+      id: "psca_direct_stale",
+      subscriptionId: stale,
+      status: "processing",
+      updatedAt: "2026-12-01T00:30:00.000Z",
+    });
+    const staleSent = await seedDirect();
+    await seedDirectAttempt({
+      id: "psca_direct_stale_sent",
+      subscriptionId: staleSent,
+      status: "processing",
+      updatedAt: "2026-12-01T00:20:00.000Z",
+    });
+    required(await recordSend("psca_direct_stale_sent", staleSent, "sig_direct_stale_sent"));
+    await getDb(env).execute(
+      "UPDATE payment_subscription_collection_attempts SET updated_at = ? WHERE id = ?",
+      ["2026-12-01T00:20:00.000Z", "psca_direct_stale_sent"]
+    );
+    const confirmed = await seedDirect();
+    await seedDirectAttempt({
+      id: "psca_direct_confirmed",
+      subscriptionId: confirmed,
+      status: "confirmed",
+      updatedAt: "2026-12-01T01:30:00.000Z",
+    });
+    const fresh = await seedDirect();
+    await seedDirectAttempt({
+      id: "psca_direct_fresh",
+      subscriptionId: fresh,
+      status: "processing",
+      updatedAt: "2026-12-01T01:30:00.000Z",
+    });
+    const failed = await seedDirect();
+    await seedDirectAttempt({
+      id: "psca_direct_failed",
+      subscriptionId: failed,
+      status: "failed",
+      updatedAt: "2026-12-01T00:30:00.000Z",
+    });
+
+    const recoverable = await repo.listRecoverableDirectCollections({
+      environment,
+      staleBefore,
+      limit: 10,
+    });
+    expect(recoverable.map((row) => row.id)).toEqual([staleSent, stale, confirmed]);
+    // The due list leaves every held period out, and offers the failed one once its backoff ends.
+    const due = await repo.listDueDirectSubscriptions({
+      environment,
+      dueBefore: "2026-12-01T02:00:00.000Z",
+      retryBefore: "2026-12-01T01:00:00.000Z",
+      limit: 10,
+    });
+    expect(due.map((row) => row.id)).toEqual([failed]);
+  });
+
+  it("answers a direct collect's key with its attempt in any status, failed and skipped included", async () => {
+    const subscriptionId = await seedDirect();
+    const tenantKey = { organizationId: TEST_ORG.id, projectId: COLLECTION_PROJECT_ID };
+    for (const [id, status] of [
+      ["psca_key_failed", "failed"],
+      ["psca_key_skipped", "skipped"],
+    ] as const) {
+      await seedDirectAttempt({ id, subscriptionId, status, updatedAt: DUE });
+      expect(
+        await repo.adoptCollectionAttemptIdempotencyKey({
+          attemptId: id,
+          ...tenantKey,
+          idempotencyKey: `key_${id}`,
+        })
+      ).toBe(true);
+      expect(
+        await repo.findDirectCollectionAttemptByIdempotencyKey({
+          ...tenantKey,
+          idempotencyKey: `key_${id}`,
+        })
+      ).toMatchObject({ id, status });
+      // The recurring lookup still leaves settled failures out.
+      expect(
+        await repo.findCollectionAttemptByIdempotencyKey({
+          ...tenantKey,
+          idempotencyKey: `key_${id}`,
+        })
+      ).toBeNull();
+    }
+  });
+
+  it("saves a collection send only under the attempt's own subscription", async () => {
+    const subscriptionId = await seedDirect();
+    await seedDirectAttempt({
+      id: "psca_parent",
+      subscriptionId,
+      status: "processing",
+      updatedAt: DUE,
+    });
+    const send = (parent: string) =>
+      repo.recordDirectCollectionSend({
+        attemptId: "psca_parent",
+        organizationId: TEST_ORG.id,
+        projectId: COLLECTION_PROJECT_ID,
+        subscriptionId: parent,
+        signature: "sig_parent",
+        lastValidBlockHeight: "150",
+        updatedAt: DUE,
+      });
+    expect(await send("psub_another")).toBeNull();
+    expect(await send(subscriptionId)).toMatchObject({ signature: "sig_parent" });
+  });
+
+  it("lists a stale sent attempt once its subscription no longer holds the period", async () => {
+    const subscriptionId = await seedDirect();
+    await seedDirectAttempt({
+      id: "psca_orphan",
+      subscriptionId,
+      status: "processing",
+      updatedAt: "2026-12-01T00:10:00.000Z",
+    });
+    required(await recordSend("psca_orphan", subscriptionId, "sig_orphan"));
+    await getDb(env).execute(
+      "UPDATE payment_subscription_collection_attempts SET updated_at = ? WHERE id = ?",
+      ["2026-12-01T00:10:00.000Z", "psca_orphan"]
+    );
+    const listOrphans = async () =>
+      (
+        await repo.listOrphanedDirectCollectionSends({
+          environment,
+          staleBefore: "2026-12-01T01:00:00.000Z",
+          limit: 10,
+        })
+      ).map((row) => row.id);
+    // Still the due period of a collectible subscription: held-period recovery owns it.
+    expect(await listOrphans()).toEqual([]);
+    await getDb(env).execute(
+      "UPDATE payment_subscriptions SET status = 'canceled', next_collection_due_at = NULL WHERE id = ?",
+      [subscriptionId]
+    );
+    expect(await listOrphans()).toEqual(["psca_orphan"]);
+  });
+
+  it("leaves a subscription out of the due list while its collector wallet is unusable", async () => {
+    const subscriptionId = await seedDirect();
+    const listDue = async () =>
+      (
+        await repo.listDueDirectSubscriptions({
+          environment,
+          dueBefore: "2026-12-01T02:00:00.000Z",
+          retryBefore: "2026-12-01T01:00:00.000Z",
+          limit: 10,
+        })
+      ).map((row) => row.id);
+    expect(await listDue()).toEqual([subscriptionId]);
+    await getDb(env).execute("UPDATE custody_wallets SET status = 'inactive' WHERE id = ?", [
+      tenant.custodyWalletId,
+    ]);
+    expect(await listDue()).toEqual([]);
+  });
+
+  it("leaves a deferred subscription out of the due list until its retry time", async () => {
+    const subscriptionId = await seedDirect();
+    const listDue = async (dueBefore: string) =>
+      (
+        await repo.listDueDirectSubscriptions({
+          environment,
+          dueBefore,
+          retryBefore: "2026-12-01T01:00:00.000Z",
+          limit: 10,
+        })
+      ).map((row) => row.id);
+    const before = await getDb(env).queryOne<{ updated_at: string }>(
+      "SELECT updated_at FROM payment_subscriptions WHERE id = ?",
+      [subscriptionId]
+    );
+    await repo.deferDirectCollection({
+      subscriptionId,
+      organizationId: TEST_ORG.id,
+      projectId: tenant.projectId,
+      retryAt: "2026-12-01T02:30:00.000Z",
+    });
+    expect(await listDue("2026-12-01T02:00:00.000Z")).toEqual([]);
+    expect(await listDue("2026-12-01T02:30:00.000Z")).toEqual([subscriptionId]);
+    // A scheduling write: the subscription's public updated_at is unchanged.
+    const after = await getDb(env).queryOne<{ updated_at: string }>(
+      "SELECT updated_at FROM payment_subscriptions WHERE id = ?",
+      [subscriptionId]
+    );
+    expect(after?.updated_at).toBe(before?.updated_at);
   });
 });
 

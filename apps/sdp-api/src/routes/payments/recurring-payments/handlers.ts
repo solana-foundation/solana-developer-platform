@@ -6,6 +6,7 @@ import {
   isEditableRecurringPaymentStatus,
   isInFlightRecurringPaymentAttemptStatus,
   isPendingActivationRecurringPaymentStatus,
+  isRecurringCollectionAttemptMetadata,
   type ListPaymentRecurringPaymentsResponse,
   type PaymentRecurringPayment,
   type PaymentRecurringPaymentCollectionResponse,
@@ -299,7 +300,10 @@ export async function findRecurringPaymentCollectReplay(
   });
   if (attempt === null) return null;
   const { recurringPayment } = input.authorized;
-  if (attempt.metadata.recurringPaymentId !== recurringPayment.id) {
+  if (
+    !isRecurringCollectionAttemptMetadata(attempt.metadata) ||
+    attempt.metadata.recurringPaymentId !== recurringPayment.id
+  ) {
     // Another request's row: refused unstored, so that request's own retry
     // is still answered from it.
     markIdempotencyRecordMismatch(c);

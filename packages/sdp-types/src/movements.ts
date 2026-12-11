@@ -25,7 +25,11 @@
 import type { Action } from "./actions";
 import type { CustodyWalletPurpose } from "./custody";
 import type { HeliusRingsOperationType } from "./helius-rings";
-import type { PaymentRecurringPaymentStatus, PaymentRequestStatus } from "./payments";
+import type {
+  PaymentRecurringPaymentStatus,
+  PaymentRequestStatus,
+  PaymentSubscriptionStatus,
+} from "./payments";
 import type { SdpModule } from "./release-channels";
 
 export type MovementKind = "start" | "exit";
@@ -131,6 +135,15 @@ export const MOVEMENTS = {
    * the sponsor paying fee and rent.
    */
   "subscriptions.authorize": {
+    module: "subscriptions",
+    kind: "start",
+    actions: ["subscriptions.execute"],
+  },
+  /**
+   * A direct subscription's collection (PRO-2493): the plan's collector custody wallet signs the
+   * program's pull of one period's amount from the subscriber into the plan's fixed destination.
+   */
+  "subscriptions.collect": {
     module: "subscriptions",
     kind: "start",
     actions: ["subscriptions.execute"],
@@ -301,6 +314,16 @@ export const MANDATE_MOVEMENT_STATUSES = {
   "recurring.collect": ["active"],
   "recurring.activate": ["activating"],
 } as const satisfies Partial<Record<StartMovementId, readonly PaymentRecurringPaymentStatus[]>>;
+
+/**
+ * A direct subscription is a mandate too (PRO-2493): the collection job signs as the
+ * subscription, admitted by its own row, never by whoever created it. It collects while the
+ * subscription is `active`, and while it is `canceling`, until the subscriber's cancel takes
+ * effect at the end of the period. A key's revocation does not stop it.
+ */
+export const SUBSCRIPTION_MANDATE_MOVEMENT_STATUSES = {
+  "subscriptions.collect": ["active", "canceling"],
+} as const satisfies Partial<Record<StartMovementId, readonly PaymentSubscriptionStatus[]>>;
 
 /**
  * A `/pay` link signs only its own sponsored payment, and only while the

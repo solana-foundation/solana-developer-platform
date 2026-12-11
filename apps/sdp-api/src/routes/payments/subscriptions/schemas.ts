@@ -35,6 +35,9 @@ export const submitSubscriptionTransactionSchema = z
 /** The merchant's cancel takes no fields. */
 export const cancelSubscriptionSchema = z.object({}).strict();
 
+/** Unpause takes no fields. */
+export const unpauseSubscriptionSchema = z.object({}).strict();
+
 export const listSubscriptionsQuerySchema = z.object({
   planId: z.string().min(1).optional(),
   counterpartyId: z.string().min(1).optional(),
@@ -44,8 +47,7 @@ export const listSubscriptionsQuerySchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 });
 
-export const prepareSubscriptionCollectionSchema = z
-  .object({
-    receiverTokenAccount: solanaAddressSchema("receiverTokenAccount"),
-  })
-  .strict();
+/**
+ * Manual collect takes no fields: the plan fixes the amount, the collector and the destination.
+ */
+export const collectSubscriptionSchema = z.object({}).strict();

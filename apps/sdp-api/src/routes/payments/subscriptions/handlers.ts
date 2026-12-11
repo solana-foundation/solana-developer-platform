@@ -1,43 +1,52 @@
 import type { CounterpartyRow } from "@sdp/payments/counterparty";
-import { assertValidAddress } from "@sdp/solana/address";
-import type {
-  ListPaymentSubscriptionsResponse,
-  PaymentSubscription,
-  PaymentSubscriptionPreparedTransaction,
-  PaymentSubscriptionPreparedTransactionResponse,
-  PaymentSubscriptionResponse,
-  PreparePaymentSubscriptionCollectionResponse,
-} from "@sdp/types/payments";
-import { createNoopSigner } from "@solana/kit";
 import {
-  findSubscriptionDelegationPda,
-  getTransferSubscriptionOverlayInstructionAsync,
-} from "@solana/subscriptions";
+  isRecurringCollectionAttemptMetadata,
+  type ListPaymentSubscriptionsResponse,
+  type PaymentSubscription,
+  type PaymentSubscriptionCollectionResponse,
+  type PaymentSubscriptionPreparedTransaction,
+  type PaymentSubscriptionPreparedTransactionResponse,
+  type PaymentSubscriptionResponse,
+} from "@sdp/types/payments";
 import { z } from "zod";
+import { getDb } from "@/db/client";
 import type {
+  PaymentSubscriptionCollectionAttemptRow,
   PaymentSubscriptionPlanRow,
   PaymentSubscriptionPreparedTransactionRow,
   PaymentSubscriptionRow,
 } from "@/db/repositories/payment-subscriptions.repository";
 import { getAuth, requireProjectId } from "@/lib/auth";
 import { resolveCreatorUserId } from "@/lib/creator";
-import { badRequest, badRequestParams, badRequestQuery, conflict, notFound } from "@/lib/errors";
+import {
+  badRequest,
+  badRequestParams,
+  badRequestQuery,
+  conflict,
+  idempotencyKeyReused,
+  internalError,
+  notFound,
+} from "@/lib/errors";
+import { assertMoneyStartAdmitted } from "@/lib/money-admission";
 import { created, success } from "@/lib/response";
 import { getAuthorized } from "@/middleware/authorize";
-import { getIdempotencyClaim } from "@/middleware/idempotency";
+import {
+  getIdempotencyClaim,
+  getIdempotencyRecordKey,
+  markIdempotencyRecordMismatch,
+} from "@/middleware/idempotency";
+import type { MovementStepInput, RecordAnswer } from "@/middleware/movement-steps";
 import type { ValidatedBodyContext } from "@/middleware/validate";
 import { type AppContext, getPaymentSubscriptionsRepository } from "@/routes/payments/context";
-import { respondWithCollectionAttemptsPage } from "@/routes/payments/mappers";
+import {
+  mapCollectionAttemptRow,
+  respondWithCollectionAttemptsPage,
+} from "@/routes/payments/mappers";
 import {
   isOrganizationCustodyWalletAddress,
   resolveScope,
-  resolveWallet,
+  resolveWalletByCustodyWalletId,
 } from "@/routes/payments/wallets";
-import {
-  buildPreparedSubscriptionTransaction,
-  derivePlanAddresses,
-  resolvePlanRuntime,
-} from "@/services/payments/recurring-payments/shared";
 import {
   buildSubscriptionAuthorization,
   type PreparedSubscriptionOperation,
@@ -45,23 +54,26 @@ import {
   submitSubscriptionPreparedTransaction,
 } from "@/services/payments/subscriptions/authorization";
 import {
+  collectDirectSubscription,
+  type DirectCollectionOutcome,
+  destinationUnavailable,
+  directCollectionTransaction,
+} from "@/services/payments/subscriptions/collection";
+import {
   buildSubscriptionCancel,
   buildSubscriptionResume,
   cancelSubscriptionForMerchant,
   reconcileDirectSubscription,
 } from "@/services/payments/subscriptions/lifecycle";
 import {
-  resolveRequestSponsorshipScope,
-  resolveSponsoredFeePayer,
-} from "@/services/sponsorship.service";
-import {
   type buildSubscriptionTransactionSchema,
   type cancelSubscriptionSchema,
+  type collectSubscriptionSchema,
   type createSubscriptionSchema,
   listSubscriptionsQuerySchema,
-  type prepareSubscriptionCollectionSchema,
   type submitSubscriptionTransactionSchema,
   subscriptionIdParamsSchema,
+  type unpauseSubscriptionSchema,
 } from "./schemas";
 
 function mapSubscription(row: PaymentSubscriptionRow): PaymentSubscription {
@@ -432,61 +444,181 @@ export const cancelSubscriptionRoute = async (
   return success(c, response);
 };
 
-export const prepareSubscriptionCollection = async (
-  c: ValidatedBodyContext<typeof prepareSubscriptionCollectionSchema>
-) => {
-  const params = subscriptionIdParamsSchema.safeParse(c.req.param());
-
-  if (!params.success) {
-    throw badRequestParams();
-  }
-
-  const body = c.req.valid("json");
-
-  const { plan, subscription } = await getSubscriptionWithPlan(c, params.data.subscriptionId);
-  await assertStandaloneSubscription(c, subscription);
-  // One authorized before the create-time refusal: a recurring collect from the same wallet now
-  // resets the shared allowance to zero, so its pull would fail on chain.
-  await refuseCustodyWalletSubscriber(c, subscription.subscriber_address);
-  if (subscription.status !== "active") {
-    throw badRequest("Subscription must be active before collection");
-  }
-  if (plan.status !== "active") {
-    throw badRequest("Subscription plan must be active before collection");
-  }
-
-  const scope = await resolveScope(c);
-  const callerWallet = resolveWallet(scope.wallets, plan.puller_wallet_id ?? plan.owner_wallet_id);
-
-  const { amountBaseUnits, mint, tokenProgram } = await resolvePlanRuntime(plan);
-  const { planPda } = await derivePlanAddresses(plan);
-  const subscriber = assertValidAddress(subscription.subscriber_address, "subscriberAddress");
-  const [derivedSubscriptionPda] = await findSubscriptionDelegationPda({ planPda, subscriber });
-  const subscriptionPda = subscription.subscription_pda
-    ? assertValidAddress(subscription.subscription_pda, "subscriptionPda")
-    : derivedSubscriptionPda;
-  const receiverAta = assertValidAddress(body.receiverTokenAccount, "receiverTokenAccount");
-  const caller = assertValidAddress(callerWallet.publicKey, "caller");
-  const instruction = await getTransferSubscriptionOverlayInstructionAsync({
-    amount: amountBaseUnits,
-    caller: createNoopSigner(caller),
-    delegator: subscriber,
-    planPda,
-    receiverAta,
-    subscriptionPda,
-    tokenMint: mint,
-    tokenProgram,
-  });
-  const preparedTransaction = await buildPreparedSubscriptionTransaction(
-    await resolveSponsoredFeePayer(c.env, resolveRequestSponsorshipScope(c)),
-    [instruction],
-    [caller]
-  );
-  const response: PreparePaymentSubscriptionCollectionResponse = {
+function collectionResponse(
+  subscription: PaymentSubscriptionRow,
+  attempt: PaymentSubscriptionCollectionAttemptRow | null,
+  outcome: DirectCollectionOutcome
+): PaymentSubscriptionCollectionResponse {
+  return {
     subscription: mapSubscription(subscription),
-    preparedTransaction,
+    collectionAttempt: attempt === null ? null : mapCollectionAttemptRow(attempt),
+    outcome,
   };
+}
 
+/**
+ * Collects the subscription's due period now (PRO-2493): the same pull the collection job makes,
+ * signed by the plan's collector wallet, admitted as the caller.
+ */
+export const collectSubscriptionRoute = async (
+  c: ValidatedBodyContext<typeof collectSubscriptionSchema>
+) => {
+  const subscription = getAuthorized<PaymentSubscriptionRow>(c);
+  await assertStandaloneSubscription(c, subscription);
+  // An SDP wallet pays on a schedule only through a recurring payment.
+  await refuseCustodyWalletSubscriber(c, subscription.subscriber_address);
+  if (
+    subscription.next_collection_due_at === null ||
+    Date.parse(subscription.next_collection_due_at) > Date.now()
+  ) {
+    throw conflict("The subscription has no collection due yet");
+  }
+  const { plan } = await getSubscriptionWithPlan(c, subscription.id);
+  if (plan.puller_custody_wallet_id === null) {
+    throw conflict("The subscription's plan has no collector wallet");
+  }
+  const pullerWallet = resolveWalletByCustodyWalletId(
+    (await resolveScope(c)).wallets,
+    plan.puller_custody_wallet_id
+  );
+  const auth = getAuth(c);
+  const result = await collectDirectSubscription({
+    env: c.env,
+    repo: getPaymentSubscriptionsRepository(c),
+    inTransaction: directCollectionTransaction(getDb(c.env)),
+    subscription,
+    plan,
+    pullerWallet,
+    trigger: "manual",
+    initiatedByKeyId: auth.authType === "api_key" ? auth.id : null,
+    idempotencyKey: getIdempotencyRecordKey(c) ?? null,
+    admitStart: () =>
+      assertMoneyStartAdmitted(
+        c.env,
+        { organizationId: subscription.organization_id, projectId: subscription.project_id },
+        { surface: "http", movement: "subscriptions.collect", subjectId: subscription.id },
+        { custodyWalletId: pullerWallet.id }
+      ),
+  });
+  return success(c, collectionResponse(result.subscription, result.attempt, result.outcome));
+};
+
+/**
+ * Collect, answered from the attempt its key claimed: a retry returns the period it collected
+ * and never pulls a second one.
+ */
+export async function findSubscriptionCollectReplay(
+  c: AppContext,
+  _input: MovementStepInput<PaymentSubscriptionRow>,
+  idempotencyKey: string
+): Promise<RecordAnswer | null> {
+  const subscription = getAuthorized<PaymentSubscriptionRow>(c);
+  const repo = getPaymentSubscriptionsRepository(c);
+  const [direct, other] = await Promise.all([
+    repo.findDirectCollectionAttemptByIdempotencyKey({
+      organizationId: subscription.organization_id,
+      projectId: subscription.project_id,
+      idempotencyKey,
+    }),
+    repo.findCollectionAttemptByIdempotencyKey({
+      organizationId: subscription.organization_id,
+      projectId: subscription.project_id,
+      idempotencyKey,
+    }),
+  ]);
+  const attempt = direct ?? other;
+  if (attempt === null) return null;
+  if (
+    isRecurringCollectionAttemptMetadata(attempt.metadata) ||
+    attempt.subscription_id !== subscription.id
+  ) {
+    markIdempotencyRecordMismatch(c);
+    throw idempotencyKeyReused();
+  }
+  const outcome =
+    attempt.status === "skipped" && attempt.metadata.alreadyCollected === true
+      ? "already_collected"
+      : replayedCollectionOutcome(attempt.status);
+  if (outcome === null) return null;
+  return {
+    fingerprint: null,
+    respond: () => success(c, collectionResponse(subscription, attempt, outcome)),
+  };
+}
+
+/**
+ * What a keyed collect's attempt answers, or null while it is unsettled: the request runs again
+ * and resolves that attempt from the chain, or refuses while it is in flight.
+ */
+function replayedCollectionOutcome(
+  status: PaymentSubscriptionCollectionAttemptRow["status"]
+): DirectCollectionOutcome | null {
+  switch (status) {
+    case "confirmed":
+      return "collected";
+    case "skipped":
+      return "skipped";
+    case "failed":
+      return "failed";
+    case "pending":
+    case "processing":
+    case "sent":
+      return null;
+    default: {
+      const exhaustive: never = status;
+      throw internalError(`Unknown collection attempt status: ${exhaustive}`);
+    }
+  }
+}
+
+/**
+ * Resumes collections on a subscription SDP paused after failed collections: the next period's
+ * collection is due at once. A subscription the subscriber canceled is not this route's.
+ */
+export const unpauseSubscriptionRoute = async (
+  c: ValidatedBodyContext<typeof unpauseSubscriptionSchema>
+) => {
+  const subscription = getAuthorized<PaymentSubscriptionRow>(c);
+  await assertStandaloneSubscription(c, subscription);
+  // Running already answers as it is: a retry of an unpause that landed finds it `active`, or
+  // `canceling` when the subscriber's cancel was pending.
+  if (subscription.status === "active" || subscription.status === "canceling") {
+    return success(c, { subscription: mapSubscription(subscription) });
+  }
+  if (subscription.status !== "paused") {
+    throw conflict("Only a paused subscription can be unpaused");
+  }
+  const repo = getPaymentSubscriptionsRepository(c);
+  const plan = await repo.getPlanById({
+    planId: subscription.plan_id,
+    organizationId: subscription.organization_id,
+    projectId: subscription.project_id,
+  });
+  if (plan?.status !== "active") {
+    throw conflict("The subscription's plan must be active");
+  }
+  // A subscription paused for its destination stays paused until the plan pays somewhere live.
+  const destinationLive = await repo.isDirectPlanDestinationLive({
+    planId: subscription.plan_id,
+    organizationId: subscription.organization_id,
+    projectId: subscription.project_id,
+  });
+  if (!destinationLive) throw destinationUnavailable();
+  const now = new Date().toISOString();
+  const unpaused = await repo.updateSubscription({
+    subscriptionId: subscription.id,
+    organizationId: subscription.organization_id,
+    projectId: subscription.project_id,
+    // A cancel the subscriber made while it was paused still ends it at the period's end.
+    status: subscription.cancel_at === null ? "active" : "canceling",
+    pausedReason: null,
+    failedCollectionAttempts: 0,
+    nextCollectionDueAt: now,
+    expectedStatus: "paused",
+    updatedAt: now,
+  });
+  if (!unpaused) throw conflict("Subscription changed concurrently");
+  const response: PaymentSubscriptionResponse = { subscription: mapSubscription(unpaused) };
   return success(c, response);
 };
 
