@@ -110,9 +110,12 @@ Fireblocks as well.
 
 ## Cancel a pending proposal
 
-For an async operation, use its `nextAction.providerTransactionId` to find the
-matching transaction in Fireblocks and request cancellation there. Approval and
-broadcast can race cancellation. Wait for a final result before creating a replacement.
+For an async operation with `canCancel: true`, open its Earn activity review and
+choose **Cancel**, or call `POST /v1/operations/{operationId}/cancel` with an
+`Idempotency-Key` and `earn.manage`. The approval prompt clears while SDP tracks the
+cancellation. You can also use `nextAction.providerTransactionId` to find and cancel
+the transaction in Fireblocks. Approval and broadcast can race cancellation.
+Wait for a final result before creating a replacement.
 
 The wallet's **Fireblocks approvals** panel continues to show native transfer
 proposals and historical sign-only signing requests. **Cancel proposal** requests

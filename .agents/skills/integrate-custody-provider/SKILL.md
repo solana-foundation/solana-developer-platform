@@ -23,7 +23,10 @@ a provider name in a module worker or construct adapters outside the waist.
 `supportsSynchronousSigning` permits signed bytes to return for SDP submission.
 `supportsAsyncTransactions` exposes provider-owned async execution through
 `asyncTransactionHandle`. An async provider implements `asyncTransaction.create`,
-`read`, `cancel` and `verifyExecution`. The shared executor owns reservation, one
+`read`, `cancel` and `verifyExecution`, and declares `additionalTransactionBytes`
+for provider-added instructions, accounts and signatures. Builders reserve that
+packet space before approval; this does not give SDP nonce-management ownership.
+The shared executor owns reservation, one
 claimed create, immutable identity and recovery; the module worker owns scheduling
 and economic admission. Supply an absolute approval deadline from the accepted action and its reviewed terms. The executor preserves it across retries and requests best-effort cancellation on expiry while continuing observation. Fireblocks uses this path in both custody modes. Its
 legacy `proposal` handler is read/cancel only and refuses new sign-only requests.

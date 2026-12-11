@@ -208,15 +208,27 @@ address lookup, sponsorship signature or SDP submission runs for this path.
 The row and any pending Earn deposit-exposure reservation commit before the create
 is claimed. The row id is the provider's permanent `externalTxId`. A timeout or
 unknown response remains `submitting` and is recovered by that id; it never sends
-another create. The operation worker is the mover for these rows. A missing read
+another create. A new claim starts with `create_started = false`, then commits true
+before entering the provider create boundary. A claim still false can end on cancellation
+or expiry without guessing whether a POST arrived; its compare-and-set prevents a
+suspended original worker from sending later. Historical null values and true values
+remain uncertain. The operation worker is the mover for these rows. A missing read
 retains the original request rather than inferring nonexecution from the input
 blockhash. The approval deadline is stored before provider submission. Earn allows
 24 hours from accepted submit, five minutes for a swap-funded deposit, or less if
 the reviewed terms expire earlier. After the deadline the worker requests cancellation
 on its next cancellable observation and continues reconciling until terminal evidence.
+Cancellation immediately removes the approval prompt and wakes recovery. The ledger
+claims each cancel POST; acknowledgements are polled without another POST, while
+declined or ambiguous attempts retry at least five minutes apart. A transient admission
+outage keeps observing; a stale recovery error cannot turn it into a cancellation.
 
 The wallet overview warns below 0.01 native SOL using the existing balance read
-(zero extra RPCs). This is an advisory fee and rent buffer.
+(zero extra RPCs). This is an advisory fee and rent buffer. Position detail and list
+responses also report wallet-paid fees for async custodians, even for an otherwise
+sponsored strategy. Earn reserves provider-added packet space before its existing
+compact-route retry (204 bytes for Fireblocks nonce accounts, signature and encoding
+overhead); a base transaction fitting 1,232 bytes alone is insufficient.
 
 Fireblocks alone manages durable nonces. SDP neither tracks the nonce account as
 a separate record nor advances or invalidates it. Cancellation is best effort via
@@ -233,7 +245,11 @@ The provider adapter maps status and verifies its permitted transaction transfor
 Fireblocks' `SIGNED`, broadcasting and unfamiliar states remain in progress. On
 `COMPLETED`, SDP reads a successful finalized chain receipt, permits only the nonce
 and compute-budget changes, and verifies every value-bearing instruction and fee
-payer against the stored request. Chain bytes are retained for accounting only.
+payer against the stored request. Chain bytes, finalized slot, block time and inclusion
+height are retained for accounting only. Queued redemptions reuse verified creation
+evidence and still read current closure history. No second creation-history read is
+required after RPC history pruning. Refused redemption-release receipts retain their
+occupied-address fence pending investigation.
 Execution height is recorded separately from the prepared build's validation cutoff;
 recovery never rebroadcasts a signature owned by the async ledger. Provider completion alone does
 not establish an Earn payout.
@@ -250,6 +266,14 @@ Historical sign-only rows remain readable and cancellable. The old reconciliatio
 cron drains those rows; the operation worker observes or cancels a legacy attempt
 without creating a replacement. Already returned signed bytes are observation-only.
 Native BYOK `TRANSFER` retains its existing asynchronous flow.
+
+Open async execution also has a database guard against connection deactivation, so
+rolling back to an older organization-retirement worker cannot retire its BYOK keys.
+These guards deliberately retain keys for an unresolved request after organization deletion.
+A missing provider lookup after a possibly sent create, even days after its deadline,
+requires investigation through the bound workspace. Do not delete the ledger, release its
+reservation, retire its credential, or create a replacement merely because reads return 404.
+A grace period cannot invalidate a Fireblocks-managed durable nonce.
 
 An accepted provider execution can outlive SDP permission revocation. Recovery
 rechecks the original operation authority and requests best-effort cancellation
@@ -729,7 +753,17 @@ transaction IDs and timestamps from a designated hot sandbox workspace:
    the same execution without another POST.
 3. Request cancellation during approval and during signing; retain acknowledgement
    and final outcome separately. Verify a racing settled execution is still recorded.
-4. Repeat the supported path with the production workspace's SOL policies before release.
+4. Measure actual finalized program-call fees on devnet for ordinary, swap-funded and
+   queued-redemption transactions under the intended workspace policies. Record the
+   transaction signature, `meta.fee` in lamports, workspace/policy, transaction kind and
+   measurement time. Compare fees with the 1,000,000-lamport receipt ceiling and retain
+   a documented margin. The vault's rent needs are additional. This measurement has
+   **not** been performed by the mocked test suite.
+5. If fees approach or exceed the ceiling, hold release and review a provider-enforced
+   fee cap or an accounting outcome that records authorized value movement separately
+   from excessive fees. The current request has no pre-broadcast fee cap; after landing,
+   over-ceiling receipts are refused and retain evidence/exposure for investigation.
+6. Repeat the supported path with the production workspace's SOL policies before release.
 
 ## Stable-train requirements coverage
 

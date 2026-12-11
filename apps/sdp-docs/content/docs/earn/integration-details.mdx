@@ -67,8 +67,11 @@ SDP does not use its fee sponsor or broadcast the provider's transaction.
 The prepared transaction's recent blockhash is not an approval deadline for this
 mode. An uncertain create is recovered under its original provider identity;
 repeating `/submit`, refreshing, or changing the transaction cannot replace it.
-SDP verifies the finalized execution before recording the settlement result.
-Pending deposits reserve exposure before provider acceptance.
+
+SDP verifies the finalized execution before recording the settlement result and
+retains the receipt for recovery. Pending deposits reserve exposure before provider
+acceptance. A claim proven never sent can end on cancellation or expiry. When SDP
+cannot prove that, a missing provider lookup and elapsed time do not release the hold.
 
 For a queued withdrawal, the custody transaction creates the withdrawal request.
 Keep polling while Earn waits for payment. A later withdrawal cancellation ends
@@ -87,7 +90,12 @@ Cancellation is best effort. A transaction that lands can still settle.
 
 While `canCancel` is true, call `/v1/operations/{operationId}/cancel` with an
 Idempotency-Key and `earn.manage`. The activity row opens a review with **Cancel**.
-A pending cancellation continues to show its status until the provider ends it.
+Requesting cancellation clears the approval prompt immediately. SDP keeps showing
+the operation's status until the provider ends it. Acknowledged cancellation requests
+are polled; declined or uncertain attempts retry at least five minutes apart.
+
+If a queued withdrawal's address reservation is no longer available before submission,
+the operation ends with `TRANSACTION_EXPIRED` before proposing anything. Prepare new terms.
 A `CUSTODY_EXECUTION_REFUSED` result requires investigation. SDP retains its exposure
 reservation because the landed transaction differed from the approved execution.
 

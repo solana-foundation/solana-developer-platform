@@ -52,9 +52,14 @@ input blockhash; instructions, accounts and payer remain immutable.
 - Concurrent identical requests share the unique reservation. Only one wins the
   `prepared → submitting` claim and may create at the provider.
 - A different payload under that identity fails before another provider call.
-- A crash before the claim leaves prepared work. A crash after the claim, timeout,
-  malformed reply or 5xx can mean acceptance: recovery reads the original external
-  id and never repeats the create. A missing lookup stays open.
+- A crash before the claim leaves prepared work. New claims commit `create_started = false`
+  and commit `true` before entering the provider create boundary. A cancelled or expired
+  claim still marked false is provably unsent and ends through a compare-and-set that
+  prevents a suspended dispatcher from sending later. Historical null values are unknown.
+- Once create may have started, a crash, timeout, malformed reply or 5xx can mean
+  acceptance: recovery reads the original external id and never repeats the create.
+  Missing lookup plus elapsed time, even past a grace period, cannot prove nonexecution.
+  These ambiguous requests retain their exposure and credential holds for investigation.
 - A definite pre-create refusal ends execution. Cancellation or failure is
   recorded only from a normalized terminal outcome.
 - Request timeout and input-blockhash expiry neither revoke accepted execution
@@ -75,12 +80,16 @@ Every async program-call workflow supplies an absolute approval deadline. Earn s
 the clock at the accepted submit and takes the earlier of the reviewed terms' expiry
 and its maximum age (24 hours, or five minutes for a swap-funded deposit). The custody
 row stores the deadline at reservation. Restarts, polls and cancel attempts preserve it.
+Unreadable acceptance or terms timestamps refuse preparation instead of removing the cutoff.
 A worker skips new execution after the cutoff. The custody client also checks before
 dispatching the create, including after any read-only vault preflight.
 
 On the first reconciliation at or after the deadline, SDP asks the provider to cancel
 a known cancellable request. Pending, executing and uncertain submissions remain open
-until a terminal provider outcome. A cancel acknowledgement or elapsed time cannot
+until a terminal provider outcome. A cancellation request immediately replaces the approval
+prompt with a wait and wakes reconciliation. A durable claim serializes cancel POSTs;
+acknowledged requests are only polled, and declined or ambiguous attempts retry at least
+five minutes apart. A cancel acknowledgement or elapsed time cannot
 release exposure or authorize a replacement. A late successful execution follows the
 usual finalized receipt verification and accounting path.
 
@@ -104,8 +113,13 @@ Fireblocks may add its first nonce instruction and alter compute-budget
 instructions; value-bearing instructions and fee payer must match. Extra required
 signatures are refused before create because lifetime replacement invalidates them.
 
-Finalized bytes and execution height are cached for accounting only. Legacy
-validators still receive the prepared build's original block-height cutoff;
+Finalized bytes, execution height, slot and block time are cached for accounting only.
+Queued redemptions reuse this verified creation evidence; they still read current closure
+history before reclaiming a request address. This removes one redundant finalized
+`getTransaction` per async creation/recovery and avoids dependence on pruned creation history.
+The initial receipt verification uses one transaction read and one inclusion-block read;
+cached verification uses neither. Live closure-history reads remain necessary.
+Legacy validators still receive the prepared build's original block-height cutoff;
 execution height is stored separately. Neither height is an approval deadline
 for the durable request. Recovery checks async signature ownership before any
 local resubmission. Kora is never part of this path.
@@ -121,7 +135,12 @@ separate gateway chain; their signing migration is outside this launch.
 Follow [the custody provider guide](../../.agents/skills/integrate-custody-provider/SKILL.md)
 for credentials, registration and definitions. Implement `asyncTransaction.create`,
 `read`, `cancel` and `verifyExecution`, declare the shared capabilities, and supply
-the provider's status translator. Account binding, durable identity, Managed/BYOK
+the provider's status translator and `additionalTransactionBytes` allowance.
+Earn includes that allowance in its existing compact-route retry before simulation;
+the custody client checks it again before create. Fireblocks reserves 204 bytes for nonce
+accounts, a possible distinct nonce-authority signature and encoding overhead.
+This reserves packet space only; SDP neither creates nor manages the nonce.
+Account binding, durable identity, Managed/BYOK
 routing, error handling and operation scheduling are reused.
 
 Submission ownership stays explicit. This `asyncTransaction` contract covers
@@ -135,18 +154,28 @@ recorded in [ADR 0007](../decisions/0007-money-admission.md).
 ## Shared driver and Payments adoption
 
 `services/custody/signing/async-operation-execution.ts` drives the request lifecycle.
-Its module hooks supply `admit`, `reserve`, `settle` and `refuse`. Earn supplies
+Its module hooks supply `admit`, `reserve`, `settle`, `refuse` and transactional terminal
+`finish`. Earn owns its queued-request lease cleanup in that hook. Earn supplies
 eligibility, vault exposure, queued-withdrawal leases and domain accounting.
 The shared driver owns lookup snapshots, the atomic operation-attempt fence,
 provider progress, cancellation, approval deadlines and uncertain-create recovery.
 
-Transfer batches can adopt the driver with one immutable execution per batch
+Adoption has an architectural prerequisite: this driver currently requires
+`OperationClaim`, operation attempts, the recorded principal and the operations
+submission/cancellation fence. Neither Payments batch execution nor recurring
+collections currently satisfies that contract. First migrate each flow onto the
+operations framework, or extract and test an equivalent shared fence interface.
+Then explicitly admit its movement in `ASYNC_EXECUTION_MOVEMENTS`; that set contains
+only Earn movements in this launch. Implementing hooks alone does not enable Payments.
+
+After that prerequisite, transfer batches use one immutable execution per batch
 transaction. Their reserve hook must freeze recipients and amounts, reserve the
 payment budget, and commit batch ownership before provider submission. Their
 settle hook records each verified transfer exactly once, including partial-batch
 outcomes. Cancellation operates on each pending execution.
 
-Recurring payments can adopt it with one execution per collection occurrence.
+After the same operations/fence migration, recurring payments use one execution per
+collection occurrence.
 Freeze its amount, mint, recipient and subscription version in the reservation.
 Use the earlier of the collection terms' expiry and its declared maximum age.
 Changing a subscription stops future occurrences and requests best-effort
@@ -174,19 +203,32 @@ async-capable worker to resume accounting.
 
 Stored `sign_in_provider` JSON omits `expiresAt` for previous strict readers.
 Clients negotiate `sdp-operation-features: custody-deadline` on GET to receive
-the field. The dashboard proxy requests it, and the instruction text includes
-the UTC cutoff. Old and new readers can overlap during deployment.
+the field. The dashboard proxy requests it and renders the deadline in the member's
+locale/time zone. Negotiated instruction text omits the duplicate UTC cutoff; legacy
+readers retain it in prose. Browser CORS permits the negotiation header.
+Old and new readers can overlap during deployment.
 
 A finalized execution that fails instruction, payer or fee verification records
 `refused` and emits `sdp_api_custody_async_verification_refused` at fatal severity.
 Its exposure and unresolved withdrawal lease stay held for investigation.
 A finalized on-chain failure records `failed` and releases pending exposure.
 The receipt fee ceiling is 1,000,000 lamports (0.001 SOL), checked after inclusion.
+The request does not enforce a pre-broadcast fee cap. Live fee measurements against the
+intended workspace remain a release gate; mocked receipts do not establish real fees.
+An over-ceiling landed transaction remains refused with its evidence and holds retained
+for investigation, rather than being labelled proof of nonexecution.
 
 PDA leases survive approval expiry until authoritative nonexecution or request
-recording. Terminal operation transitions release eligible leases in the same
-transaction. Pending deposits and unrecorded successful receipts suppress earned
-amounts. Proven on-chain failures stop suppressing them.
+recording. Reservation extension and expiry cleanup lock the same reservation row;
+a missing lease refuses before provider create. Refused finalized redemption-release
+transactions retain the occupied-address fence, since release may have executed.
+Connection deactivation has a database guard while async work is unresolved, so
+a previous secret-retirement worker cannot destroy the recovery credential.
+Terminal operation transitions release eligible leases in the same transaction. Pending deposits and unrecorded successful receipts suppress earned
+amounts. Repeat deposits without a build position id resolve their canonical
+wallet/vault position for this hold. Proven on-chain failures stop suppressing them.
+Position fee-sponsorship projections follow the same custody capability as the fee
+waist: a Fireblocks vault pays its own SOL fees even on an eligible strategy.
 
 The worker re-reads open work about every two seconds for the first two minutes.
 Unchanged provider approval waits then back off from 15 to 60 seconds. Other
