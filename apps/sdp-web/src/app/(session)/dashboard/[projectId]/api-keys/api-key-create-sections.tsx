@@ -119,10 +119,12 @@ function parseAccessRole(value: string | null): ApiKeyAccessRole {
 export function ApiKeyAccessSection({
   offered,
   grants,
+  disabled,
   onChange,
 }: {
   offered: readonly Action[];
   grants: readonly Action[];
+  disabled: boolean;
   onChange: (grants: Action[]) => void;
 }) {
   const t = useTranslations();
@@ -142,6 +144,7 @@ export function ApiKeyAccessSection({
         ariaLabel={t("DashboardCustody.apiKeyAccessLabel")}
         ariaDescribedBy={noteId}
         size="xl"
+        disabled={disabled}
         value={role}
         onValueChange={(value) => {
           const next = parseAccessRole(value);
@@ -215,12 +218,14 @@ export function ApiKeyWalletsSection({
   walletScope,
   selectedWalletIds,
   wallets,
+  disabled,
   onScopeChange,
   onSelectedWalletsChange,
 }: {
   walletScope: ApiKeyWalletScope;
   selectedWalletIds: readonly string[];
   wallets: readonly PaymentsDashboardWallet[];
+  disabled: boolean;
   onScopeChange: (scope: ApiKeyWalletScope) => void;
   onSelectedWalletsChange: (selectedWalletIds: string[]) => void;
 }) {
@@ -235,6 +240,7 @@ export function ApiKeyWalletsSection({
         id="api-key-wallet-scope"
         ariaLabel={t("DashboardCustody.apiKeyWalletsLabel")}
         size="xl"
+        disabled={disabled}
         value={walletScope}
         onValueChange={(value) => onScopeChange(parseWalletScope(value))}
       >
@@ -332,27 +338,6 @@ function expiryOptionLabel(option: ExpiryOption, t: Translate): string {
   }
 }
 
-export function apiKeyExpiryError(
-  expiry: ApiKeyExpiryResolution | null,
-  t: Translate
-): string | null {
-  if (expiry === null) return null;
-  switch (expiry.kind) {
-    case "invalid":
-      return t("DashboardCustody.invalidExpirationDate");
-    case "notInFuture":
-      return t("DashboardCustody.apiKeyExpiryNotInFuture");
-    case "at":
-    case "never":
-    case "unset":
-      return null;
-    default: {
-      const unknownExpiry: never = expiry;
-      throw new Error(`Unknown API key expiry: ${JSON.stringify(unknownExpiry)}`);
-    }
-  }
-}
-
 function expiryDateLabel(locale: string, timeZone: string, expiresAt: string): string {
   const label = formatDateTime(locale, timeZone, expiresAt);
   if (label === null) throw new Error(`Unreadable API key expiry: ${expiresAt}`);
@@ -362,10 +347,12 @@ function expiryDateLabel(locale: string, timeZone: string, expiresAt: string): s
 export function ApiKeyExpirySection({
   choice,
   expiry,
+  disabled,
   onChange,
 }: {
   choice: ApiKeyExpiryChoice;
   expiry: ApiKeyExpiryResolution | null;
+  disabled: boolean;
   onChange: (choice: ApiKeyExpiryChoice) => void;
 }) {
   const t = useTranslations();
@@ -381,6 +368,7 @@ export function ApiKeyExpirySection({
         id="api-key-expiry"
         ariaLabel={t("DashboardCustody.apiKeyExpiresLabel")}
         size="xl"
+        disabled={disabled}
         value={expiryOptionOf(choice)}
         onValueChange={(value) => onChange(expiryChoiceFor(parseExpiryOption(value), choice))}
       >

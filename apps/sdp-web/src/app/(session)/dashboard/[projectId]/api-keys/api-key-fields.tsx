@@ -199,6 +199,9 @@ export function ApiKeyWalletPicker({
           type="search"
           value={search}
           onChange={(event) => setSearch(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") event.preventDefault();
+          }}
           placeholder={t("DashboardCustody.apiKeySearchWallets")}
           autoComplete="off"
           className="h-12 min-w-0 flex-1 bg-transparent text-body text-primary outline-none placeholder:text-tertiary"

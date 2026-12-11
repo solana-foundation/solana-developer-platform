@@ -29,10 +29,10 @@ import {
   ApiKeyNameSection,
   ApiKeySecuritySection,
   ApiKeyWalletsSection,
-  apiKeyExpiryError,
 } from "./api-key-create-sections";
 import { API_KEY_NEW_TABS } from "./api-key-detail-tabs";
 import { type ApiKeyDraftFailure, createApiKey, type IssuedApiKey } from "./api-key-mutations";
+import { apiKeyExpiryError } from "./api-key-presentation";
 import { API_KEYS_PAGE_PATH, fetchApiKeyWalletsClient } from "./api-keys.data";
 import { apiKeysQueryKeys, evictApiKeys } from "./api-keys-query-key";
 import { GeneratedApiKeyModal } from "./generated-key-modal";
@@ -58,6 +58,18 @@ function submitLocked(stage: SubmitStage): boolean {
       throw new Error(`Unknown submit stage: ${String(unknownStage)}`);
     }
   }
+}
+
+function footerNotice(
+  stage: SubmitStage,
+  expiryError: string | null,
+  allowedIpsInvalidOffTab: boolean,
+  t: ReturnType<typeof useTranslations>
+): string | null {
+  if (stage.kind === "failed") return stage.error;
+  if (expiryError !== null) return expiryError;
+  if (allowedIpsInvalidOffTab) return t("DashboardCustody.apiKeySecurityAllowedIpsInvalid");
+  return null;
 }
 
 const EMPTY_STEP = [{ label: "", title: "" }];
@@ -92,6 +104,12 @@ export function ApiKeyAuthoringWorkspace({
   const expiryError = apiKeyExpiryError(expiry, t);
   const canCreate = now !== null && apiKeyCreateDraft(form, now).kind === "ready";
   const isPending = submitLocked(stage);
+  const footerMessage = footerNotice(
+    stage,
+    expiryError,
+    activeTab.id !== "security" && invalidAllowedIps(form.allowedIps).length > 0,
+    t
+  );
 
   const update = (patch: Partial<ApiKeyCreateForm>) =>
     setForm((current) => ({ ...current, ...patch }));
@@ -163,17 +181,9 @@ export function ApiKeyAuthoringWorkspace({
         hideProgress
         footer={
           <div className="flex items-center justify-end gap-4 [--button-padding-x-lg:1rem]">
-            {stage.kind === "failed" ? (
+            {footerMessage !== null ? (
               <p role="alert" className="mr-auto min-w-0 text-sm text-error">
-                {stage.error}
-              </p>
-            ) : expiryError !== null ? (
-              <p role="alert" className="mr-auto min-w-0 text-sm text-error">
-                {expiryError}
-              </p>
-            ) : activeTab.id !== "security" && invalidAllowedIps(form.allowedIps).length > 0 ? (
-              <p role="alert" className="mr-auto min-w-0 text-sm text-error">
-                {t("DashboardCustody.apiKeySecurityAllowedIpsInvalid")}
+                {footerMessage}
               </p>
             ) : null}
             <Button
@@ -192,52 +202,63 @@ export function ApiKeyAuthoringWorkspace({
       >
         <form
           id={formId}
-          className="flex flex-col gap-10"
           onSubmit={(event) => {
             event.preventDefault();
             handleCreate();
           }}
         >
-          {(() => {
-            switch (activeTab.id) {
-              case "details":
-                return (
-                  <>
-                    <div className="grid gap-6 sm:grid-cols-[minmax(0,1fr)_16rem] sm:gap-8">
-                      <ApiKeyNameSection value={form.name} onChange={(name) => update({ name })} />
-                      <ApiKeyExpirySection
-                        choice={form.expiry}
-                        expiry={expiry}
-                        onChange={(choice) => update({ expiry: choice })}
+          <fieldset disabled={isPending} className="flex min-w-0 flex-col gap-10">
+            {(() => {
+              switch (activeTab.id) {
+                case "details":
+                  return (
+                    <>
+                      <div className="grid gap-6 sm:grid-cols-[minmax(0,1fr)_16rem] sm:gap-8">
+                        <ApiKeyNameSection
+                          value={form.name}
+                          onChange={(name) => update({ name })}
+                        />
+                        <ApiKeyExpirySection
+                          choice={form.expiry}
+                          expiry={expiry}
+                          disabled={isPending}
+                          onChange={(choice) => update({ expiry: choice })}
+                        />
+                      </div>
+                      <ApiKeyAccessSection
+                        offered={offeredActions}
+                        grants={form.grants}
+                        disabled={isPending}
+                        onChange={(grants) => update({ grants })}
                       />
-                    </div>
-                    <ApiKeyAccessSection
-                      offered={offeredActions}
-                      grants={form.grants}
-                      onChange={(grants) => update({ grants })}
+                      <ApiKeyWalletsSection
+                        walletScope={walletScopeOf(form.walletScope, form.grants)}
+                        selectedWalletIds={form.selectedWalletIds}
+                        wallets={wallets}
+                        disabled={isPending}
+                        onScopeChange={(scope) =>
+                          update({ walletScope: { kind: "chosen", scope } })
+                        }
+                        onSelectedWalletsChange={(selectedWalletIds) =>
+                          update({ selectedWalletIds })
+                        }
+                      />
+                    </>
+                  );
+                case "security":
+                  return (
+                    <ApiKeySecuritySection
+                      allowedIps={form.allowedIps}
+                      onChange={(allowedIps) => update({ allowedIps })}
                     />
-                    <ApiKeyWalletsSection
-                      walletScope={walletScopeOf(form.walletScope, form.grants)}
-                      selectedWalletIds={form.selectedWalletIds}
-                      wallets={wallets}
-                      onScopeChange={(scope) => update({ walletScope: { kind: "chosen", scope } })}
-                      onSelectedWalletsChange={(selectedWalletIds) => update({ selectedWalletIds })}
-                    />
-                  </>
-                );
-              case "security":
-                return (
-                  <ApiKeySecuritySection
-                    allowedIps={form.allowedIps}
-                    onChange={(allowedIps) => update({ allowedIps })}
-                  />
-                );
-              default: {
-                const unknownTab: never = activeTab;
-                throw new Error(`Unknown new API key tab: ${JSON.stringify(unknownTab)}`);
+                  );
+                default: {
+                  const unknownTab: never = activeTab;
+                  throw new Error(`Unknown new API key tab: ${JSON.stringify(unknownTab)}`);
+                }
               }
-            }
-          })()}
+            })()}
+          </fieldset>
         </form>
       </WizardFrame>
       {stage.kind === "showingSecret" ? (
