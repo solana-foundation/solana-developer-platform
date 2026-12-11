@@ -3,6 +3,18 @@ ALTER TABLE operation_attempts ADD COLUMN execution_lane TEXT NOT NULL DEFAULT '
 ALTER TABLE operation_attempts ADD CONSTRAINT operation_attempts_execution_lane_check
   CHECK (execution_lane IN ('sync', 'async')) NOT VALID;
 
+-- Recover the prior PR implementation's committed dispatch fence, including a crash
+-- before it inserted the custody row. This is a one-time migration of that legacy format.
+UPDATE operation_attempts attempt SET execution_lane = 'async', observation_only = TRUE
+WHERE EXISTS (SELECT 1 FROM custody_async_transactions execution
+  WHERE execution.external_id = attempt.id AND execution.organization_id = attempt.organization_id
+    AND execution.project_id = attempt.project_id AND execution.environment = attempt.environment)
+ OR (attempt.dispatch_started_at IS NOT NULL AND attempt.proposal_binding IS NULL
+   AND attempt.signed_transaction IS NULL AND EXISTS (
+     SELECT 1 FROM operations operation JOIN custody_wallets wallet
+       ON wallet.id = operation.source ->> 'walletId' AND wallet.organization_id = operation.organization_id
+     WHERE operation.id = attempt.operation_id AND wallet.provider = 'fireblocks'));
+
 -- A rollback worker must never bind a sign-only request to provider-owned work.
 CREATE FUNCTION protect_async_operation_attempt() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

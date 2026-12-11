@@ -104,7 +104,7 @@ export class CustodyAsyncTransactionsRepository {
       if (input.binding.account.mode === "byok") {
         const locked = await db.queryOne<{ one: number }>(
           `SELECT 1 AS one FROM custody_connections
-           WHERE id = ? AND organization_id = ? AND project_id = ? FOR SHARE`,
+           WHERE id = ? AND organization_id = ? AND project_id = ? AND status = 'active' FOR SHARE`,
           [input.binding.account.connectionId, this.scope.organizationId, this.scope.projectId]
         );
         if (locked === null) throw conflict("Custody Connection is unavailable");

@@ -45,6 +45,10 @@ export const CUSTODY_ASYNC_OPEN_STATUSES = [
 
 export const CUSTODY_ASYNC_ENDED_STATUSES = ["failed", "cancelled"] as const satisfies readonly CustodyAsyncTransactionStatus[];
 
+export function isOpenCustodyAsyncTransaction(status: CustodyAsyncTransactionStatus): boolean {
+  return CUSTODY_ASYNC_OPEN_STATUSES.some((value) => value === status);
+}
+
 export const CUSTODY_EXECUTION_LANES = ["sync", "async"] as const;
 
 /** Successful verification is immutable and caches the exact finalized evidence. */

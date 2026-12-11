@@ -190,7 +190,8 @@ async function operationAdmission(
   error: Operation["error"],
   admit: () => Promise<AsyncAdmission>
 ): Promise<AsyncAdmission> {
-  if (expired || row?.status === "completed") return { allowed: false, error };
+  if (expired || row?.status === "completed")
+    return { allowed: false, error: error?.code === "CUSTODY_APPROVAL_EXPIRED" ? null : error };
   if (row === null || row.status === "prepared") return admit();
   try {
     return await admit();

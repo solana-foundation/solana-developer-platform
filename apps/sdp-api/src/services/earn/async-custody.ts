@@ -116,12 +116,7 @@ export function reserveAsyncEarnDeposit(
   };
 }
 
-/**
- * Holds a queued withdrawal's PDA lease for an execution the custody provider owns. No SDP
- * broadcast height protects the nonce — the provider submits on its own schedule — so the lease
- * runs to the approval deadline with its height released, which the expired-lease reclaim and
- * the build cleanup both read. Past the deadline both are self-healing again.
- */
+/** Hold the PDA beyond approval expiry until nonexecution or request recording releases it. */
 export function holdQueuedWithdrawalPdaLease(buildId: string) {
   return async (transaction: DatabaseExecutor) => {
     const db = asTransactionalClient(transaction);
@@ -135,11 +130,3 @@ export function holdQueuedWithdrawalPdaLease(buildId: string) {
   };
 }
 
-/** Frees a held PDA lease once its execution ends without landing, so a new build may claim the nonce. */
-export async function releaseQueuedWithdrawalPdaLease(env: Env, buildId: string): Promise<void> {
-  await getDb(env).execute(
-    `DELETE FROM earn_vault_withdrawal_request_pda_leases
-      WHERE lease_token = ? AND NOT occupied`,
-    [buildId]
-  );
-}

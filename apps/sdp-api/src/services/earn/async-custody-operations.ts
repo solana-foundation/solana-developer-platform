@@ -19,12 +19,7 @@ import type { Env } from "@/types/env";
 import { holdQueuedWithdrawalPdaLease, reserveAsyncEarnDeposit } from "./async-custody";
 import type { PreparedStrategySigningTarget } from "./strategy-transactions.service";
 
-/**
- * The async lane's ownership fence: a dispatch mark over an attempt with neither signed bytes nor
- * a proposal binding. Only {@link advanceAsyncEarnOperation} marks that state — a legacy signing
- * pass always persists a binding before its own dispatch mark — so a claim in this state belongs
- * to the custody ledger, and a signing pass that reaches it must stall, never sign or propose.
- */
+/** The explicit execution lane owns recovery independently of stored receipt bytes. */
 export function isAsyncOwnedAttempt(attempt: OperationClaim["attempt"]): boolean {
   return attempt.executionLane === "async";
 }

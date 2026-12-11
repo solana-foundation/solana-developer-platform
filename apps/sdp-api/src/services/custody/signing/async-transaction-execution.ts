@@ -6,7 +6,7 @@ import {
   ProviderCallError,
 } from "@sdp/custody/outcome";
 import type { CustodyProvider } from "@sdp/types/custody";
-import type { CustodyAsyncTransactionBinding } from "@sdp/types/custody-async-transactions";
+import { isOpenCustodyAsyncTransaction, type CustodyAsyncTransactionBinding } from "@sdp/types/custody-async-transactions";
 import type { MovementId } from "@sdp/types/movements";
 import {
   type Address,
@@ -192,7 +192,7 @@ async function observeAsyncTransaction(
   }
   await repository.observe(row, observation);
   const current = await requireRow(repository, row.external_id);
-  if (Date.now() >= current.approval_deadline.getTime())
+  if (isOpenCustodyAsyncTransaction(current.status) && Date.now() >= current.approval_deadline.getTime())
     getLogger().warn({
       event: "sdp_api_custody_async_overdue",
       execution_id: row.id,

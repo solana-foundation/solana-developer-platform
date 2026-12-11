@@ -1134,8 +1134,8 @@ export function createOperationsRepository(db: DatabaseClient) {
           throw conflict("Operation cancellation was requested");
         const attempt = await currentAttempt(tx, scope, row.operation);
         if (attempt === null) throw internalError("Operation attempt is missing");
-        if (attempt.observationOnly) throw conflict("Operation attempt permits observation only");
         if (attempt.executionLane === "async") return true;
+        if (attempt.observationOnly) throw conflict("Operation attempt permits observation only");
         if (attempt.dispatchStartedAt !== null) return false;
         if (attempt.signedTransaction !== null || attempt.proposalBinding !== null)
           throw conflict("A bound or signed attempt has no async execution to start");
