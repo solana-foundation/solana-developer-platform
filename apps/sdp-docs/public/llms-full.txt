@@ -2454,6 +2454,11 @@ caps or an unreadable exposure figure block new deposits.
 
 ## Fees and rates
 
+`feeSponsored` on a strategy indicates whether SDP can sponsor a custody-wallet
+deposit in the strategy's deposit token for your project. On a position it
+indicates whether SDP can sponsor a custody-wallet withdrawal. Use the prepared
+operation's `terms.fees` to show the actual payer when available.
+
 For a funding swap, compare `terms.inputAmount` with
 `terms.swap.quotedOutput` to show the quoted conversion. Show
 `terms.swap.depositAmount` as the amount the transaction sets aside for the
@@ -35098,7 +35103,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`feeSponsored`** · `boolean` · required
 
-        Whether the configured paymaster can sponsor a wallet movement on this strategy. Preparation resolves the selected source's actual fee policy.
+        Whether SDP can sponsor a custody-wallet deposit in the strategy's deposit token for your project. Check the prepared operation's terms.fees for the actual payer.
 
       - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
@@ -35438,6 +35443,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
           Value in the position's deposit token (`tokenMint`).
 
       - **`feeSponsored`** · `boolean` · required
+
+        Whether SDP can sponsor a custody-wallet withdrawal from this position for your project. Check the prepared operation's terms.fees for the actual payer.
 
       - **`source`** · `object` · required
 
@@ -35878,6 +35885,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
         Value in the position's deposit token (`tokenMint`).
 
     - **`feeSponsored`** · `boolean` · required
+
+      Whether SDP can sponsor a custody-wallet withdrawal from this position for your project. Check the prepared operation's terms.fees for the actual payer.
 
     - **`source`** · `object` · required
 

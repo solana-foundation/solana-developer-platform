@@ -113,6 +113,7 @@ export async function readEarnDiscovery(
   c: AppContext,
   query: z.output<typeof earnDashboardDiscoveryQuerySchema>
 ): Promise<EarnDiscoveryResponse> {
+  const projectId = requireProjectId(c);
   const { rows, total, environment } = await readEarnStrategyPage(c, query, {
     includeCatalogueOnly: query.includeCatalogueOnly === true,
   });
@@ -155,7 +156,7 @@ export async function readEarnDiscovery(
       const onShelf = isStrategyRowOnShelf(row);
       const inRegion = regionAvailable(row);
       return {
-        ...mapToEarnStrategy(row, environment, c.env),
+        ...mapToEarnStrategy(row, { environment, projectId }, c.env),
         composition: compositions.get(row.id),
         rate: {
           value: row.current_apy,
@@ -327,7 +328,10 @@ export async function readEarnPositions(
     wallets
       .map(({ id, publicKey }) => [id, publicKey] as const)
       .sort(([left], [right]) => left.localeCompare(right)),
-    isEarnVaultSponsorshipEnabled(c.env, cluster),
+    c.env.EARN_VAULT_FEE_SPONSORSHIP_ENABLED,
+    c.env.EARN_MAINNET_SPONSORSHIP_PROJECT_ID,
+    Boolean(c.env.KORA_DEVNET_URL?.trim()),
+    Boolean(c.env.KORA_MAINNET_URL?.trim()),
   ]);
   let reads = inFlightPositionSummaries.get(c.env);
   if (!reads) {
@@ -459,7 +463,6 @@ async function loadEarnPositions(
       : observedRows;
   const visible = eligible.slice(0, query.limit);
   const hasMore = page.hasMore || eligible.length > query.limit;
-  const feeSponsored = isEarnVaultSponsorshipEnabled(c.env, cluster);
   const [principals, strategies] = await Promise.all([
     // After every live read, so each movement those reads reflect has a ledger row.
     readSettledPrincipals(
@@ -477,7 +480,12 @@ async function loadEarnPositions(
     if (!holding) throw internalError("Earn position is missing its instrument identity");
     return projectEarnCorePosition(row, holding, live.get(row.id), {
       discovered: discoveredIds.has(row.id),
-      feeSponsored,
+      feeSponsored: isEarnVaultSponsorshipEnabled(c.env, {
+        cluster,
+        projectId,
+        provider: row.provider,
+        movement: "earn.withdraw",
+      }),
       strategyIds,
       principal: settledPrincipalOf(principals, row.id),
     });

@@ -31,11 +31,13 @@ const hastraRow: EarnStrategyRow = {
   updated_at: "2026-09-22T00:00:00.000Z",
 };
 
+const productionProject = { environment: "production", projectId: "prj_earn_read" } as const;
+
 describe("mapToEarnStrategy Hastra withdrawal metadata", () => {
   it("publishes no DEX floor by default or when the Jupiter key is missing", () => {
-    expect(mapToEarnStrategy(hastraRow, "production", {}).withdrawalSlippage).toBeNull();
+    expect(mapToEarnStrategy(hastraRow, productionProject, {}).withdrawalSlippage).toBeNull();
     expect(
-      mapToEarnStrategy(hastraRow, "production", {
+      mapToEarnStrategy(hastraRow, productionProject, {
         EARN_HASTRA_DEX_EXIT_ENABLED: "true",
       }).withdrawalSlippage
     ).toBeNull();
@@ -43,11 +45,33 @@ describe("mapToEarnStrategy Hastra withdrawal metadata", () => {
 
   it("publishes the DEX floor only when the optional rail is fully configured", () => {
     expect(
-      mapToEarnStrategy(hastraRow, "production", {
+      mapToEarnStrategy(hastraRow, productionProject, {
         EARN_HASTRA_DEX_EXIT_ENABLED: "true",
         JUPITER_SWAP_API_KEY: "jup_test_key",
       }).withdrawalSlippage
     ).toEqual({ quoteRequired: true, defaultToleranceBps: 50 });
+  });
+});
+
+describe("mapToEarnStrategy sponsorship metadata", () => {
+  it("advertises the mainnet window only for the eligible project and strategy", () => {
+    const env = {
+      EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
+      EARN_MAINNET_SPONSORSHIP_PROJECT_ID: productionProject.projectId,
+      KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
+    };
+    const kaminoRow = { ...hastraRow, provider: "kamino" };
+
+    expect(mapToEarnStrategy(kaminoRow, productionProject, env).feeSponsored).toBe(true);
+    expect(mapToEarnStrategy(hastraRow, productionProject, env).feeSponsored).toBe(false);
+    expect(
+      mapToEarnStrategy(kaminoRow, { ...productionProject, projectId: "prj_other" }, env)
+        .feeSponsored
+    ).toBe(false);
+    expect(
+      mapToEarnStrategy(kaminoRow, { ...productionProject, environment: "sandbox" }, env)
+        .feeSponsored
+    ).toBe(false);
   });
 });
 
@@ -147,7 +171,7 @@ describe("strategy participation metadata", () => {
     (participation) => {
       const strategy = mapToEarnStrategy(
         { ...hastraRow, provider: "wisdomtree", risk_metadata: { participation } },
-        "production",
+        productionProject,
         {}
       );
       expect(strategy).toMatchObject(earnStrategyParticipation("wisdomtree"));

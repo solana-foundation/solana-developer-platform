@@ -58,6 +58,7 @@ export type VaultFeeMode =
 export interface ResolveVaultSponsorshipInput {
   /** The movement the sponsored transaction serves (HOO-1955). */
   movement: MovementOf<"earn">;
+  provider: string;
   organizationId: string;
   projectId: string;
   /** Custody wallet id, used as the sponsorship quota actor. */
@@ -75,19 +76,15 @@ export interface ResolveVaultSponsorshipInput {
  *
  * The movement executes on the open cluster scope's cluster, never the
  * process's default network, and the sponsor reads the same scope. Fail-closed
- * by construction: an unset flag, or a cluster with no paymaster configured,
- * answers `wallet-pays`, so turning sponsorship off (or on, per cluster) is a
- * configuration change and never a code change. Provider construction goes
- * through the shared sponsorship boundary rather than a raw adapter, so
- * managed deployments keep the budget reservation and the Kora usage identity
- * that boundary owns; bypassing it would spend the fee payer's lamports
- * without any budget seeing it.
+ * by construction: an ineligible movement answers `wallet-pays` before Kora
+ * is called. The shared sponsorship boundary owns the budget reservation and
+ * Kora usage identity in managed deployments.
  */
 export async function resolveVaultSponsorship(
   env: Env,
   input: ResolveVaultSponsorshipInput
 ): Promise<VaultFeeMode> {
-  if (!isEarnVaultSponsorshipEnabled(env, currentClusterScope().cluster)) {
+  if (!isEarnVaultSponsorshipEnabled(env, { ...input, cluster: currentClusterScope().cluster })) {
     return { kind: "wallet-pays" };
   }
 

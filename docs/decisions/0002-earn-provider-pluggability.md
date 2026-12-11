@@ -840,31 +840,21 @@ So the exit now closes the account and returns the rent to whoever paid it:
   created. (That also means V1 forfeits farm rewards, which is a separate
   question from who pays.)
 
-### Devnet only, and the cluster gate is exit safety
+### Sponsorship scope and exit safety
 
-`isEarnVaultSponsorshipEnabled(env, cluster)` takes the cluster rather than
-reading one deployment-global boolean, because a global flag would be unsafe
-here. One API process serves both clusters, and vault **withdrawals are
-deliberately not environment-gated** under the exit-safety rule above. A global
-flag would therefore flip mainnet exits to sponsored at the instant devnet
-deposits were enabled, against a mainnet Kora whose
-`fee_payer_policy.system.allow_create_account` is false and a mainnet budget
-policy that is seeded disabled: a 5xx on a customer's money-OUT path, the one
-failure this ADR rules out. The policy flag is the durable leg of that argument,
-not the allowlist: sdp-infra#64 puts the mainnet Kamino ids in place while
-leaving the policy shut.
+`isEarnVaultSponsorshipEnabled` checks the movement's cluster and requires a
+configured Kora endpoint for that cluster. A mainnet window also requires an
+approved project ID and covers direct Kamino custody deposits and exits. This
+keeps existing withdrawals usable through wallet payment when their project or
+provider falls outside the window.
 
-**To open mainnet**, three things land together and none is a flag flip: the
-Kamino ids reach `kora.mainnet.toml`'s `allowed_programs`
-([sdp-infra#64](https://github.com/solana-foundation/sdp-infra/pull/64), open as
-of this addendum, and it writes both cluster configs at once so the two cannot
-drift); `allow_create_account` is opened there, deferred until compensated
-pricing ships; and `sbp_mainnet_global.enabled` is turned on. One
-trap worth naming: opening the mainnet policy **without** lowering
-`max_allowed_lamports` from 10,000,000 would push the reservation to 10,005,000,
-past the seeded per-transaction budget, and deny **all** sponsorship, payments
-and issuance included. devnet's 9,900,000 exists precisely to leave that
-headroom.
+Set `EARN_VAULT_FEE_SPONSORSHIP_ENABLED` and
+`EARN_MAINNET_SPONSORSHIP_PROJECT_ID` on both the API and the operation worker
+for the approved window (PRO-2006). Before opening it, verify the live Kora
+policy and effective mainnet budgets. The budget reserves the network fee plus
+Kora's maximum lamport outflow, so the sum must fit the effective per-transaction
+limit. Finish or resolve the window's signing attempts before turning the flag
+off. Preparation and worker signing both check the scope.
 
 ### How a future provider inherits this
 

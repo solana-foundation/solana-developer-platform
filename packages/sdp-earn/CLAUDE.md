@@ -80,8 +80,8 @@ DATABASE_URL=postgresql://sdp:sdp@127.0.0.1:5433/sdp pnpm db:seed:local
   unless named in `DOPPLER_PRESERVE_ENV`.
 - **Environment** comes from the credential's project: an API key's, or the
   dashboard session's selected project.
-- **Sponsored vault movements** (`EARN_VAULT_FEE_SPONSORSHIP_ENABLED=true`, API
-  only) additionally need a Kora to sign against: `pnpm kora:local:up`, which
+- **Sponsored vault movements** use `EARN_VAULT_FEE_SPONSORSHIP_ENABLED=true`
+  on the API and operation worker. For local devnet, run `pnpm kora:local:up`, which
   hands the API `KORA_DEVNET_URL` via `.secrets/kora-local/api.env`. `infra/kora/kora.toml` already carries the Kamino program
   ids, every devnet Earn deposit mint in `allowed_tokens` (wSOL first) and
   `allow_create_account = true`, so the harness needs no edit (deployed devnet
@@ -222,7 +222,7 @@ dashboard follows discovery's answer. Its header has the rules, and
 | No Ondo rows in discovery                                                                                       | Ondo is off the Earn shelf (`EARN_SHELF`). Sync still stores its mainnet row and sandbox mirror; held positions and exits remain available. See the Ondo section below                                                                                                                                                                                                                                                                                                |
 | The Ondo pass fails with `Ondo assets API listed no usdy entry` or `Ondo USDY apy is not a non-negative number` | `ondo.finance/api/v1/assets` changed shape (the `usdy` entry or its numeric `apy` percent). Check the live body; the row keeps its last figures until fixed                                                                                                                                                                                                                                                                                                           |
 | No Ondo row in the sandbox MIRROR either, on a deployment with no mainnet RPC                                   | the production pass needs a mainnet RPC: the catalogue sync hands every on-chain read the preferred endpoint of the requested cluster's managed pool (`ctx.catalogueRpcUrl`, read by `resolveCatalogueRpcUrl`), with no process-default fallback. With no `SOLANA_RPC_<PROVIDER>_MAINNET_API_KEY_URL` the pass is a steady-state skip and the mirror converges to empty. A devnet-only beta mirrors only the keyless Kamino and Jupiter Lend; a local stack sets one. |
-| Deposit fails: "cannot pay the network fee" (raw `InvalidAccountForFee` or `AccountNotFound`)                   | the fee payer holds no SOL. SDP sponsors only custody-wallet movements, only where `EARN_VAULT_FEE_SPONSORSHIP_ENABLED` is set and the cluster has a Kora (ADR 0002, exit safety), and never a swap-funded deposit. Unsponsored, the caller's `feePayer` pays when named, else the source wallet. solana-core 4.5 (devnet) reports an unfunded payer as `InvalidAccountForFee`                                                                                        |
+| Deposit fails: "cannot pay the network fee" (raw `InvalidAccountForFee` or `AccountNotFound`)                   | the fee payer holds no SOL. Check the prepared operation's `terms.fees` for the payer. See ADR 0002 for the custody sponsorship scope, including the project-scoped mainnet window. The caller's `feePayer` or source wallet pays when wallet-funded. solana-core 4.5 (devnet) reports an unfunded payer as `InvalidAccountForFee`.                                                                                                                                |
 
 ## Ondo — a TOKEN-HOLDING strategy, no vault program at all
 

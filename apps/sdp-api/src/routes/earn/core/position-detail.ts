@@ -169,7 +169,12 @@ export async function readEarnPosition(
   row = current;
   const position = projectEarnCorePosition(row, holding, value, {
     discovered,
-    feeSponsored: isEarnVaultSponsorshipEnabled(c.env, cluster),
+    feeSponsored: isEarnVaultSponsorshipEnabled(c.env, {
+      cluster,
+      projectId,
+      provider: row.provider,
+      movement: "earn.withdraw",
+    }),
     strategyIds: earnStrategyIdsByInstrument(strategies),
     principal: settledPrincipalOf(principals, row.id),
   });

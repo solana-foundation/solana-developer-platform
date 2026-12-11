@@ -239,6 +239,11 @@ caps or an unreadable exposure figure block new deposits.
 
 ## Fees and rates
 
+`feeSponsored` on a strategy indicates whether SDP can sponsor a custody-wallet
+deposit in the strategy's deposit token for your project. On a position it
+indicates whether SDP can sponsor a custody-wallet withdrawal. Use the prepared
+operation's `terms.fees` to show the actual payer when available.
+
 For a funding swap, compare `terms.inputAmount` with
 `terms.swap.quotedOutput` to show the quoted conversion. Show
 `terms.swap.depositAmount` as the amount the transaction sets aside for the

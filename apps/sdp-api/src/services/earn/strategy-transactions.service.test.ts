@@ -1,3 +1,4 @@
+import { runInClusterScope } from "@sdp/rpc/scope";
 import {
   AccountRole,
   address,
@@ -18,6 +19,7 @@ import { env } from "@/test/helpers/env";
 import {
   type PreparedStrategySigningTarget,
   signPreparedStrategyTransaction,
+  sponsorPreparedStrategyTransaction,
 } from "./strategy-transactions.service";
 import { verifySignedWalletTransaction } from "./vault-wallet.service";
 
@@ -71,6 +73,31 @@ beforeEach(() => {
 });
 
 describe("prepared strategy custody signing", () => {
+  it("checks the stored provider against the mainnet window before sponsor signing", async () => {
+    const owner = await generateKeyPairSigner();
+    const built = await preparedProviderTransaction(owner.address);
+    const windowEnv = {
+      ...env,
+      EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
+      EARN_MAINNET_SPONSORSHIP_PROJECT_ID: scope.projectId,
+      KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
+    };
+
+    await expect(
+      runInClusterScope({ projectId: scope.projectId, environment: "production" }, () =>
+        sponsorPreparedStrategyTransaction(
+          windowEnv,
+          scope,
+          { ...built, fee_mode: "sponsored", fee_payer: owner.address },
+          built.unsigned_transaction
+        )
+      )
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: "Prepared strategy sponsorship changed; refresh before signing",
+    });
+  });
+
   it("signs the exact prepared message while preserving every provider signature", async () => {
     const owner = await generateKeyPairSigner();
     resolveSigner.mockResolvedValue(owner);

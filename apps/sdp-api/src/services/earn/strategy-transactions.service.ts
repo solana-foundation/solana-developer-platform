@@ -150,6 +150,7 @@ export async function sponsorPreparedStrategyTransaction(
     walletId: scope.custodyWalletId,
     deadline,
     movement: built.movement,
+    provider: built.provider,
   });
   if (fee.kind !== "sponsored" || fee.sponsor !== built.fee_payer) {
     throw conflict("Prepared strategy sponsorship changed; refresh before signing");
