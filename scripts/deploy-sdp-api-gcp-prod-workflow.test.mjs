@@ -419,7 +419,12 @@ test("the orchestrator sends every continuous merge to prod", () => {
   );
   assert.match(
     prodJob,
-    /gh workflow run apply-prod-migrations\.yml --repo "\$\{\{ github\.repository \}\}" --ref main -f image_sha="\$\{\{ github\.sha \}\}"/
+    /inputs: \{image_sha: \$sha\}, return_run_details: true\}[\s\S]*?gh api --method POST "repos\/\$\{GITHUB_REPOSITORY\}\/actions\/workflows\/apply-prod-migrations\.yml\/dispatches" --input -/
+  );
+  // The deploy message links the held commit's approval run, so no one has to find it by hand.
+  assert.match(
+    orchestrator,
+    /notify-end:[\s\S]*?APPROVAL_URL: \$\{\{ needs\.request-schema-approval\.outputs\.approval_url \}\}[\s\S]*?\*Approve prod:\* <"\+\$approval_url\+"\|Apply pending migrations to prod>/
   );
   assert.match(
     orchestrator,
