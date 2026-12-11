@@ -409,6 +409,22 @@ jobs:
         working-directory: apps/sdp-api
         run: pnpm exec vitest run --merge-reports --coverage
 
+      - name: Verify timestamp boundaries across time zones
+        working-directory: apps/sdp-api
+        run: |
+          set -euo pipefail
+          # Exercise UTC, daylight-saving transitions, and a fractional-hour offset.
+          for zone in UTC America/Los_Angeles Asia/Kathmandu; do
+            echo "::group::Timestamp checks in $zone"
+            TZ="$zone" pnpm exec vitest run \
+              src/cron/runner.node.test.ts \
+              src/db/migrations/0267_timestamp_helpers.migration.test.ts \
+              src/db/repositories/dvp-trade.repository.test.ts \
+              src/services/dvp/leg-action-idempotency.test.ts \
+              src/services/jobs/prune-account-pii.test.ts
+            echo "::endgroup::"
+          done
+
   test_embedded_yield_example:
     name: Unit Tests (embedded-yield-bank)
     needs: unit_test_scope

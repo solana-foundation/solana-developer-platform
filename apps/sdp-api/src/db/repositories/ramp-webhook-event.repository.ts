@@ -265,6 +265,14 @@ export function createPostgresRampWebhookEventsRepository(db: AppDb): RampWebhoo
     },
 
     async archiveDischarged(before, limit) {
+      const ageClauses: string[] = [];
+      const ageValues: unknown[] = [];
+      appendStoredTimestampRange(
+        "discharged_at",
+        { from: undefined, to: before },
+        ageClauses,
+        ageValues
+      );
       const result = await db
         .prepare(
           `UPDATE ramp_webhook_events
@@ -272,12 +280,12 @@ export function createPostgresRampWebhookEventsRepository(db: AppDb): RampWebhoo
                provider_event_id = NULL, updated_at = sdp_iso_now()
            WHERE id IN (
              SELECT id FROM ramp_webhook_events
-             WHERE status = 'discharged' AND discharged_at <= ?
-             ORDER BY discharged_at ASC
+             WHERE status = 'discharged' AND ${ageClauses.join(" AND ")}
+             ORDER BY sdp_try_parse_timestamp(discharged_at), id
              LIMIT ? FOR UPDATE SKIP LOCKED
            ) RETURNING id`
         )
-        .bind(before, limit)
+        .bind(...ageValues, limit)
         .all<{ id: string }>();
       return result.results.length;
     },

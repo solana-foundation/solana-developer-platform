@@ -3,6 +3,7 @@ import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { SDP_ENVIRONMENTS, type SdpEnvironment } from "@sdp/types/api-keys";
 import type { CronRunStatus } from "@sdp/types/cron-runs";
+import type { TaskOptions } from "node-cron";
 import {
   afterEach,
   beforeEach,
@@ -32,10 +33,12 @@ import { fireblocksProposalsCron } from "./fireblocks-proposals";
 import { pendingTransfersCron } from "./pending-transfers";
 import { CRON_RUN_EVENT, type CronRegistration } from "./run-event";
 import { assertCronConfig, CRON_DEFINITIONS, type CronHandle, startCron } from "./runner";
+import { slackDailyGrowthCron } from "./slack-daily-growth";
 
 interface ScheduledFake {
   expression: string;
   fire: () => void;
+  options?: TaskOptions;
   stop: Mock<() => void>;
 }
 
@@ -67,8 +70,8 @@ const scheduler = vi.hoisted(() => {
 });
 
 vi.mock("node-cron", () => ({
-  schedule: (expression: string, fire: () => void) => {
-    const task = { expression, fire, stop: vi.fn<() => void>() };
+  schedule: (expression: string, fire: () => void, options?: TaskOptions) => {
+    const task = { expression, fire, options, stop: vi.fn<() => void>() };
     scheduler.tasks.push(task);
     return task;
   },
@@ -328,7 +331,35 @@ describe("startCron", () => {
     }));
     expect(registered).toHaveLength(expected.length);
     expect(registered).toEqual(expect.arrayContaining(expected));
+    expect(scheduler.tasks.map(({ options }) => options?.timezone)).toEqual(
+      scheduler.tasks.map(() => "UTC")
+    );
   });
+
+  it.each(["2026-03-07", "2026-03-08", "2026-10-31", "2026-11-01"])(
+    "fires the first daily report slot at 15:00 UTC on %s",
+    async (day) => {
+      vi.useFakeTimers({ now: new Date(`${day}T14:59:59.000Z`) });
+      const { schedule } = await vi.importActual<typeof import("node-cron")>("node-cron");
+      const worker = await startWorker();
+      const registration = required(
+        worker.registrations.get(registrationKey(slackDailyGrowthCron.name, null))
+      );
+      vi.mocked(slackDailyGrowthCron.run).mockClear();
+      const task = schedule(registration.expression, registration.fire, registration.options);
+
+      try {
+        expect(task.getNextRun()?.toISOString()).toBe(`${day}T15:00:00.000Z`);
+        await vi.advanceTimersByTimeAsync(1_010);
+        await worker.bg.awaitAll();
+        expect(slackDailyGrowthCron.run).toHaveBeenCalledTimes(1);
+        expect(task.getNextRun()?.toISOString()).toBe(`${day}T16:00:00.000Z`);
+      } finally {
+        await task.destroy();
+        await worker.handle.stop();
+      }
+    }
+  );
 
   it("registers no production work on a deployment that admits no production project", async () => {
     const worker = await startWorker({ ...env, SDP_ALLOW_PRODUCTION_PROJECTS: "false" });

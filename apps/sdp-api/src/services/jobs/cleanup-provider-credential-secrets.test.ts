@@ -141,6 +141,71 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
     expect((await credentialState("pcred_no_budget")).secret_retention_expires_at).not.toBeNull();
   });
 
+  it("keeps unreadable retention deadlines while cleaning valid encrypted and GCP credentials", async () => {
+    const expiredGcp = "pcred_valid_legacy_gcp";
+    const expiredDb = "pcred_valid_legacy_db";
+    const unknownGcp = "pcred_unknown_gcp";
+    const unknownDb = "pcred_unknown_db";
+    await insertCredential({
+      id: expiredGcp,
+      backend: "gcp_secret_manager",
+      retentionExpiresAt: "2020-01-01 00:00:00",
+    });
+    await insertCredential({ id: expiredDb, retentionExpiresAt: "2020-01-01T01:00:00+01:00" });
+    await insertCredential({
+      id: unknownGcp,
+      backend: "gcp_secret_manager",
+      retentionExpiresAt: "unreadable",
+    });
+    await insertCredential({ id: unknownDb, retentionExpiresAt: "unreadable" });
+    safeProxy.seedVersion(secretRefOf(expiredGcp));
+    safeProxy.seedVersion(secretRefOf(unknownGcp));
+
+    await expect(cleanupRetiredProviderCredentialSecrets(env)).resolves.toMatchObject({
+      cleaned: 2,
+      failed: 0,
+    });
+    expect(safeProxy.destroyed).toEqual([versionRefOf(expiredGcp)]);
+    expect((await credentialState(unknownGcp)).secret_retention_expires_at).toBe("unreadable");
+    expect((await credentialState(unknownDb)).encrypted_secret_payload).toBe("v2.ciphertext");
+  });
+
+  it("cancels only abandoned creations with a readable UTC age", async () => {
+    const id = "pcred_mixed_creations";
+    const legacyAgo = (minutes: number) =>
+      new Date(Date.now() - minutes * 60_000).toISOString().slice(0, -1).replace("T", " ");
+    await insertCredential({
+      id,
+      status: "creating",
+      backend: "gcp_secret_manager",
+      createdAt: legacyAgo(3),
+    });
+    for (const [otherId, createdAt] of [
+      ["pcred_fresh_creation", legacyAgo(1)],
+      ["pcred_unknown_creation", "unreadable"],
+    ]) {
+      await insertCredential({
+        id: otherId,
+        status: "creating",
+        backend: "gcp_secret_manager",
+        createdAt,
+      });
+    }
+
+    await getDb(env).transaction(async (tx) => {
+      await tx.queryOne("SELECT set_config('TimeZone', ?, true)", [
+        Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ]);
+      const store = new ProviderCredentialSecretCleanupStore(tx);
+      for (const candidate of await store.listDueContainers(new Date(), 25)) {
+        await store.cancelStaleCreations(candidate);
+      }
+    });
+    expect((await credentialState(id)).status).toBe("deactivated");
+    expect((await credentialState("pcred_fresh_creation")).status).toBe("creating");
+    expect((await credentialState("pcred_unknown_creation")).status).toBe("creating");
+  });
+
   it("retries destruction after failed initial validation despite its failed connection", async () => {
     const id = "pcred_rejected_initial";
     await insertCredential({ id, status: "failed_validation", backend: "gcp_secret_manager" });

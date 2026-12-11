@@ -1,5 +1,10 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import {
+  isStoredDeadlineReached,
+  normalizeStoredTimestamp,
+  timestampInputSchema,
+} from "@sdp/types/timestamps";
 import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { expectSqlstate, MIGRATIONS_DIR, openDatabaseBefore } from "@/test/helpers/migration-db";
@@ -18,7 +23,9 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await client.query("BEGIN");
-  await client.query("SET LOCAL TimeZone TO 'America/Los_Angeles'");
+  await client.query("SELECT set_config('TimeZone', $1, true)", [
+    Intl.DateTimeFormat().resolvedOptions().timeZone,
+  ]);
   await client.query("SET LOCAL DateStyle TO 'SQL, DMY'");
 });
 
@@ -73,6 +80,56 @@ describe("0267 timestamp helpers", () => {
     ]);
   });
 
+  it("agrees with application parsing at millisecond deadlines", async () => {
+    await client.query(migrationSql);
+    const cutoff = "2026-03-08T02:30:00.123Z";
+    const cutoffMs = Date.parse(cutoff);
+    const cases = [
+      {
+        stored: "2026-03-08T02:30:00Z",
+        normalized: "2026-03-08T02:30:00.000Z",
+        reached: true,
+        explicitOffset: true,
+      },
+      {
+        stored: "2026-03-08 02:30:00.1229999",
+        normalized: "2026-03-08T02:30:00.122Z",
+        reached: true,
+        explicitOffset: false,
+      },
+      {
+        stored: "2026-03-08T08:15:00.123+05:45",
+        normalized: cutoff,
+        reached: true,
+        explicitOffset: true,
+      },
+      {
+        stored: "2026-03-08T02:30:00.124Z",
+        normalized: "2026-03-08T02:30:00.124Z",
+        reached: false,
+        explicitOffset: true,
+      },
+    ];
+    const { rows } = await client.query(
+      `SELECT sdp_format_timestamp(sdp_parse_timestamp(stored)) AS normalized,
+              sdp_parse_timestamp(stored) <= $2::timestamptz AS reached
+         FROM unnest($1::text[]) WITH ORDINALITY AS samples(stored, ordinal)
+        ORDER BY ordinal`,
+      [cases.map(({ stored }) => stored), cutoff]
+    );
+    expect(rows).toEqual(cases.map(({ normalized, reached }) => ({ normalized, reached })));
+
+    for (const { stored, normalized, reached, explicitOffset } of cases) {
+      expect(normalizeStoredTimestamp(stored)).toBe(normalized);
+      expect(isStoredDeadlineReached(stored, cutoffMs)).toBe(reached);
+      if (explicitOffset) {
+        expect(timestampInputSchema.parse(stored)).toBe(normalized);
+      } else {
+        expect(timestampInputSchema.safeParse(stored).success).toBe(false);
+      }
+    }
+  });
+
   it("leaves bad stored dates out of tolerant reads while the strict parser still rejects them", async () => {
     await client.query(migrationSql);
 
@@ -123,6 +180,9 @@ describe("0267 timestamp helpers", () => {
   });
 
   it("checks legacy audit intent age in UTC without changing its ledger bytes", async () => {
+    // The old verifier must see the legacy UTC string as local time before
+    // switching to UTC. Use a fixed offset to reproduce that misread.
+    await client.query("SET LOCAL TIME ZONE INTERVAL '-08:00' HOUR TO MINUTE");
     const stored = await client.query<{
       created_at: string;
       ledger_sequence: string;
