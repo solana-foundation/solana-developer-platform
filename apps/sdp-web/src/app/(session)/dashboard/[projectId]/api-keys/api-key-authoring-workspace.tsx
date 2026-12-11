@@ -192,7 +192,7 @@ export function ApiKeyAuthoringWorkspace({
       >
         <form
           id={formId}
-          className="flex flex-col gap-10"
+          className="flex flex-col gap-6"
           onSubmit={(event) => {
             event.preventDefault();
             handleCreate();
@@ -203,7 +203,7 @@ export function ApiKeyAuthoringWorkspace({
               case "details":
                 return (
                   <>
-                    <div className="grid gap-10 sm:grid-cols-[minmax(0,1fr)_16rem] sm:gap-8">
+                    <div className="grid gap-6 sm:grid-cols-[minmax(0,1fr)_16rem] sm:gap-8">
                       <ApiKeyNameSection value={form.name} onChange={(name) => update({ name })} />
                       <ApiKeyExpirySection
                         choice={form.expiry}
