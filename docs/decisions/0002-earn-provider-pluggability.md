@@ -854,12 +854,9 @@ user payment is enforced (PRO-2664). Swap-funded deposits have their own entry.
 The worker compares the recorded funding mint with the prepared deposit mint
 to apply the same decision as preparation.
 
-Production defaults to wallet-paid. Set `EARN_VAULT_FEE_SPONSORSHIP_ENABLED` on
-both the API and the operation worker during the approved window (PRO-2006).
-Record the starting flag, live Kora policy and effective budgets before opening
-the window. The network fee plus Kora's maximum lamport outflow must fit
-the effective per-transaction limit. Finish or resolve pending signing attempts
-before restoring the recorded settings.
+Production defaults to wallet-paid. Follow the
+[Kora Earn runbook](https://github.com/solana-foundation/sdp-infra/blob/main/kora/OPERATIONS.md#earn-mainnet-sponsorship-window)
+to open the window, set a project budget, and restore the recorded settings.
 
 ### How a future provider inherits this
 
