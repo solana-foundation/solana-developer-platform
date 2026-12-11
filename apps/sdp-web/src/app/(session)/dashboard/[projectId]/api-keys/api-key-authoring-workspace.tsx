@@ -29,6 +29,7 @@ import {
   ApiKeyNameSection,
   ApiKeySecuritySection,
   ApiKeyWalletsSection,
+  apiKeyExpiryError,
 } from "./api-key-create-sections";
 import { API_KEY_NEW_TABS } from "./api-key-detail-tabs";
 import { type ApiKeyDraftFailure, createApiKey, type IssuedApiKey } from "./api-key-mutations";
@@ -88,6 +89,7 @@ export function ApiKeyAuthoringWorkspace({
   const [stage, setStage] = useState<SubmitStage>({ kind: "editing" });
   const now = useClientNow(EXPIRY_CLOCK_INTERVAL_MS);
   const expiry = now === null ? null : resolveApiKeyExpiry(form.expiry, now);
+  const expiryError = apiKeyExpiryError(expiry, t);
   const canCreate = now !== null && apiKeyCreateDraft(form, now).kind === "ready";
   const isPending = submitLocked(stage);
 
@@ -165,6 +167,10 @@ export function ApiKeyAuthoringWorkspace({
               <p role="alert" className="mr-auto min-w-0 text-sm text-error">
                 {stage.error}
               </p>
+            ) : expiryError !== null ? (
+              <p role="alert" className="mr-auto min-w-0 text-sm text-error">
+                {expiryError}
+              </p>
             ) : activeTab.id !== "security" && invalidAllowedIps(form.allowedIps).length > 0 ? (
               <p role="alert" className="mr-auto min-w-0 text-sm text-error">
                 {t("DashboardCustody.apiKeySecurityAllowedIpsInvalid")}
@@ -201,7 +207,6 @@ export function ApiKeyAuthoringWorkspace({
                       <ApiKeyNameSection value={form.name} onChange={(name) => update({ name })} />
                       <ApiKeyExpirySection
                         choice={form.expiry}
-                        expiry={expiry}
                         onChange={(choice) => update({ expiry: choice })}
                       />
                     </div>

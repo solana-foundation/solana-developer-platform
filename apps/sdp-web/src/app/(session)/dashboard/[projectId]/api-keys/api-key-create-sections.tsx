@@ -100,6 +100,8 @@ export function ApiKeyNameSection({
   onChange: (name: string) => void;
 }) {
   const t = useTranslations();
+  const subtitleId = useId();
+  const tooLong = apiKeyNameIssue(value) === "tooLong";
   return (
     <div>
       <Label htmlFor="api-key-name" className={SECTION_LABEL_CLASS}>
@@ -112,14 +114,14 @@ export function ApiKeyNameSection({
         value={value}
         onChange={(event) => onChange(event.currentTarget.value)}
         placeholder={t("DashboardCustody.apiKeyNamePlaceholder")}
-        error={
-          apiKeyNameIssue(value) === "tooLong"
-            ? t("DashboardCustody.apiKeyNameTooLong", { max: API_KEY_NAME_MAX_LENGTH })
-            : undefined
-        }
+        aria-invalid={tooLong}
+        aria-describedby={subtitleId}
         autoComplete="off"
         autoFocus
       />
+      <p id={subtitleId} role="alert" className="mt-2 min-h-5 text-sm text-error">
+        {tooLong ? t("DashboardCustody.apiKeyNameTooLong", { max: API_KEY_NAME_MAX_LENGTH }) : null}
+      </p>
     </div>
   );
 }
@@ -365,7 +367,10 @@ function expiryOptionLabel(option: ExpiryOption, t: Translate): string {
   }
 }
 
-function expiryError(expiry: ApiKeyExpiryResolution | null, t: Translate): string | null {
+export function apiKeyExpiryError(
+  expiry: ApiKeyExpiryResolution | null,
+  t: Translate
+): string | null {
   if (expiry === null) return null;
   switch (expiry.kind) {
     case "invalid":
@@ -385,15 +390,12 @@ function expiryError(expiry: ApiKeyExpiryResolution | null, t: Translate): strin
 
 export function ApiKeyExpirySection({
   choice,
-  expiry,
   onChange,
 }: {
   choice: ApiKeyExpiryChoice;
-  expiry: ApiKeyExpiryResolution | null;
   onChange: (choice: ApiKeyExpiryChoice) => void;
 }) {
   const t = useTranslations();
-  const error = expiryError(expiry, t);
   return (
     <fieldset>
       <SectionLegend
@@ -413,30 +415,24 @@ export function ApiKeyExpirySection({
           </SelectItem>
         ))}
       </Select>
-      <AnimatePresence initial={false}>
+      <div className="mt-2 flex min-h-5 items-center">
         {choice.kind === "custom" ? (
-          <HeightReveal key="custom-expiry">
-            <div className="pt-4">
-              <Label htmlFor="api-key-expiry-date" className="sr-only">
-                {t("DashboardCustody.apiKeyExpiryDateLabel")}
-              </Label>
-              <DateTimePicker
-                id="api-key-expiry-date"
-                disablePast
-                value={choice.wallTime === null ? "" : choice.wallTime}
-                onChange={(wallTime) =>
-                  onChange({ kind: "custom", wallTime: wallTime === "" ? null : wallTime })
-                }
-              />
-              {error === null ? null : (
-                <p role="alert" className="mt-2 text-sm text-error">
-                  {error}
-                </p>
-              )}
-            </div>
-          </HeightReveal>
+          <>
+            <Label htmlFor="api-key-expiry-date" className="sr-only">
+              {t("DashboardCustody.apiKeyExpiryDateLabel")}
+            </Label>
+            <DateTimePicker
+              id="api-key-expiry-date"
+              disablePast
+              className="h-5 min-h-0 border-b-0 px-0 py-0 text-sm focus-visible:underline"
+              value={choice.wallTime === null ? "" : choice.wallTime}
+              onChange={(wallTime) =>
+                onChange({ kind: "custom", wallTime: wallTime === "" ? null : wallTime })
+              }
+            />
+          </>
         ) : null}
-      </AnimatePresence>
+      </div>
     </fieldset>
   );
 }
