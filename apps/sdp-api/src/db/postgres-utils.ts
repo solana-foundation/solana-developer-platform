@@ -2,6 +2,10 @@ import type { DatabaseExecutor } from "./client";
 
 const POSTGRES_UNIQUE_VIOLATION = "23505";
 const DAY_MS = 86_400_000;
+const FIRST_WIRE_INSTANT = "TIMESTAMPTZ '0001-01-01 00:00:00+00 BC'";
+const AFTER_LAST_WIRE_INSTANT = "TIMESTAMPTZ '10000-01-01 00:00:00+00'";
+
+type StoredTimestampCursorColumn = "created_at" | "occurred_at";
 
 export function buildInClause(length: number): string {
   return Array.from({ length }, () => "?").join(", ");
@@ -65,15 +69,60 @@ export function appendStoredTimestampRange(
   ];
   for (const { instant, days, indexOperator, instantOperator } of bounds) {
     if (instant === undefined) continue;
-    const day = new Date(Date.parse(instant) + days * DAY_MS);
-    const year = day.getUTCFullYear();
-    if (year >= 0 && year <= 9999) {
+    const day = storedTimestampIndexDay(instant, days);
+    if (day !== undefined) {
       clauses.push(`${column} ${indexOperator} ?`);
-      values.push(day.toISOString().slice(0, 10));
+      values.push(day);
     }
     clauses.push(`sdp_try_parse_timestamp(${column}) ${instantOperator} ?::timestamptz`);
     values.push(instant);
   }
+}
+
+function storedTimestampIndexDay(instant: string, days: number): string | undefined {
+  const day = new Date(Date.parse(instant) + days * DAY_MS);
+  const year = day.getUTCFullYear();
+  return year >= 0 && year <= 9999 ? day.toISOString().slice(0, 10) : undefined;
+}
+
+/** Use alongside the exact cursor tuple to seek on the existing text index. */
+export function storedTimestampCursorUpperDay(instant: string): string | undefined {
+  // Keep the UTC cursor day and the following day for positive stored offsets.
+  return storedTimestampIndexDay(instant, 2);
+}
+
+/** Exclude unreadable instants and instants that cannot use a four-digit wire year. */
+export function storedTimestampWireRangeSql(column: StoredTimestampCursorColumn): string {
+  return `tstzrange(${FIRST_WIRE_INSTANT}, ${AFTER_LAST_WIRE_INSTANT}) @> sdp_try_parse_timestamp(${column})`;
+}
+
+/**
+ * Bound a chronological page using the existing text index. Apply the same
+ * eligibility predicates in both scans, bind their values twice, and use the
+ * same limit (including any lookahead row) in the seed and outer query.
+ */
+export function storedTimestampPageWindowSql(
+  table: "private_channel_events" | "unified_transactions",
+  column: StoredTimestampCursorColumn,
+  where: string
+): string {
+  // The oldest instant in any full page is a lower bound for the newest page.
+  // A short seed already contains every eligible row. Subtract 24 hours to
+  // keep offset spellings from the preceding date, including tied instants.
+  return `AND ${column} >= (
+           SELECT CASE WHEN min(instant) IS NOT NULL THEN
+             left(sdp_format_timestamp(GREATEST(
+               min(instant) - interval '24 hours', ${FIRST_WIRE_INSTANT}
+             )), 10)
+           END
+           FROM (
+             SELECT sdp_try_parse_timestamp(${column}) AS instant
+             FROM ${table}
+             WHERE ${where}
+             ORDER BY ${column} DESC
+             LIMIT ?
+           ) seed
+         )`;
 }
 
 export function isPostgresUniqueViolation(error: unknown): boolean {
