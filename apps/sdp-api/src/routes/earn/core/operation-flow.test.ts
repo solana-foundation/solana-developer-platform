@@ -1838,8 +1838,10 @@ describe("Earn core operation HTTP flow", () => {
         expect.objectContaining({
           tokenMint: TOKEN,
           swap: { sourceTokenMint: amount.mint, slippageBps: 2 },
-          ...(sourceType === "walletId" ? { fee: { kind: "wallet-pays" } } : {}),
         })
+      );
+      expect(mocks.build.mock.calls[0]?.[1].fee).toEqual(
+        sourceType === "walletId" ? { kind: "wallet-pays" } : undefined
       );
       expect(mocks.sign).not.toHaveBeenCalled();
       expect(mocks.transactionHandle).not.toHaveBeenCalled();
