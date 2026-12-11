@@ -47,11 +47,7 @@ export type AsyncAdmission = z.infer<typeof asyncAdmissionSchema>;
  * to the custody ledger, and a signing pass that reaches it must stall, never sign or propose.
  */
 export function isAsyncOwnedAttempt(attempt: OperationClaim["attempt"]): boolean {
-  return (
-    attempt.dispatchStartedAt !== null &&
-    attempt.proposalBinding === null &&
-    attempt.signedTransaction === null
-  );
+  return attempt.executionLane === "async";
 }
 
 const EARN_APPROVAL_WINDOW_MS = 24 * 60 * 60_000;
@@ -126,9 +122,17 @@ export async function advanceAsyncEarnOperation(input: {
   const approvalDeadline = existing?.approval_deadline ?? earnApprovalDeadline(claim);
   const expired = () => Date.now() >= approvalDeadline.getTime();
   // Even an unavailable admission dependency must not delay expiry cancellation or observation.
-  const admission: AsyncAdmission = expired()
-    ? { allowed: false, error: claim.attempt.observationOnly ? claim.operation.error : null }
-    : await input.admit();
+  let admission: AsyncAdmission = { allowed: false, error: claim.operation.error };
+  if (!expired()) {
+    if (existing === null || existing.status === "prepared") admission = await input.admit();
+    else if (existing.status !== "completed") {
+      try { admission = await input.admit(); }
+      catch (error) {
+        getLogger().warn({event: "sdp_api_custody_async_admission_unavailable", execution_id: existing.id,
+          error_name: error instanceof Error ? error.name : "UnknownError"});
+      }
+    }
+  }
   const refusal = admission.allowed ? null : admission.error;
   let resolvedLookupAccounts: Record<string, string[]> | null = null;
   if (existing === null && (!admission.allowed || expired()))
@@ -142,8 +146,6 @@ export async function advanceAsyncEarnOperation(input: {
     // The async lane's ownership fence, taken before the first provider call: from here a legacy
     // signing pass sees a dispatch mark over an unbound, unsigned attempt and stalls instead of
     // preparing its own proposal or signature over the same build.
-    if (!(await service.markAsyncDispatchStarted(scope, claim)))
-      throw conflict("This operation's execution was already claimed");
     // The requested half of a completed receipt verifies from these contents even after its
     // lookup tables close, so they persist beside the prepared build.
     resolvedLookupAccounts = await resolveRequestedLookupTables(
@@ -158,14 +160,25 @@ export async function advanceAsyncEarnOperation(input: {
     transaction: getTransactionDecoder().decode(Buffer.from(built.unsigned_transaction, "base64")),
     approvalDeadline,
     allowCreate: admission.allowed,
-    cancelRequested: claim.operation.cancelRequestedAt !== null || !admission.allowed,
+    cancelRequested: claim.operation.cancelRequestedAt !== null || (!admission.allowed && admission.error !== null),
     resolvedLookupAccounts,
-    reserve:
-      built.movement === "earn.deposit"
-        ? reserveAsyncEarnDeposit(env, scope, built.id)
-        : built.movement === "earn.queued_withdraw_request"
-          ? holdQueuedWithdrawalPdaLease(built.id, approvalDeadline)
-          : null,
+    reserve: async (transaction, executionId) => {
+      if (!(await service.repository.markAsyncDispatchStarted(scope, claim, transaction)))
+        throw conflict("This operation's execution was already claimed");
+      switch (built.movement) {
+        case "earn.deposit":
+          return reserveAsyncEarnDeposit(env, scope, built.id)(transaction, executionId);
+        case "earn.queued_withdraw_request":
+          return holdQueuedWithdrawalPdaLease(built.id, approvalDeadline)(transaction);
+        case "earn.withdraw":
+        case "earn.queued_withdraw_cancel":
+          return;
+        default: {
+          const exhaustive: never = built.movement;
+          throw internalError(`Unknown async Earn movement ${exhaustive}`);
+        }
+      }
+    },
   });
   // A queued withdrawal's PDA lease is held only while its execution can still land: when the
   // execution ends without settling, the nonce is free for the next build immediately, not at
@@ -186,7 +199,7 @@ export async function advanceAsyncEarnOperation(input: {
         status: "awaiting_signature",
         resourceRef: null,
         error: waitingError,
-        nextAction: pendingAction(row, admission.allowed && !approvalClosed),
+        nextAction: pendingAction(row, claim.operation.cancelRequestedAt === null && refusal === null && !approvalClosed),
       });
     case "cancelled": {
       const operation = await update({

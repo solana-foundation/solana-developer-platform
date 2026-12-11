@@ -27,6 +27,7 @@ import {
   SDP_PROGRESS_OPERATION_STATUSES,
   TERMINAL_OPERATION_STATUSES,
 } from "@sdp/types/operations";
+import { CUSTODY_EXECUTION_LANES } from "@sdp/types/custody-async-transactions";
 import {
   normalizeNullableStoredTimestamp,
   parseStoredTimestamp,
@@ -89,6 +90,7 @@ export interface OperationAttempt {
   signedTransaction: string | null;
   signature: string | null;
   lastValidBlockHeight: string | null;
+  executionLane: (typeof CUSTODY_EXECUTION_LANES)[number];
   dispatchStartedAt: string | null;
   executionRequestedAt: string | null;
   /** Audit admission is linked atomically with this action's queue request. */
@@ -237,6 +239,7 @@ const attemptRowSchema = z.object({
   signed_transaction: z.string().nullable(),
   signature: z.string().nullable(),
   last_valid_block_height: z.string().nullable(),
+  execution_lane: z.enum(CUSTODY_EXECUTION_LANES),
   dispatch_started_at: z.string().nullable(),
   execution_requested_at: z.string().nullable(),
   audit_intent_id: z.string().nullable(),
@@ -368,6 +371,7 @@ function parseAttempt(value: unknown): OperationAttempt {
     signedTransaction: row.signed_transaction,
     signature: row.signature,
     lastValidBlockHeight: row.last_valid_block_height,
+    executionLane: row.execution_lane,
     dispatchStartedAt: row.dispatch_started_at,
     executionRequestedAt: row.execution_requested_at,
     auditIntentId: row.audit_intent_id,
@@ -1092,25 +1096,26 @@ export function createOperationsRepository(db: DatabaseClient) {
      * never inherit an async execution's uncertain-outcome boundary. A false result means this
      * pass observes the row the first marker owns.
      */
-    async markAsyncDispatchStarted(scope: OperationScope, claim: OperationClaim): Promise<boolean> {
-      return db.transaction(async (tx) => {
+    async markAsyncDispatchStarted(scope: OperationScope, claim: OperationClaim, tx: DatabaseExecutor): Promise<boolean> {
+      {
         const row = await requireClaim(tx, scope, claim);
         if (row.operation.cancelRequestedAt !== null && row.actionPurpose === "execute")
           throw conflict("Operation cancellation was requested");
         const attempt = await currentAttempt(tx, scope, row.operation);
         if (attempt === null) throw internalError("Operation attempt is missing");
         if (attempt.observationOnly) throw conflict("Operation attempt permits observation only");
+        if (attempt.executionLane === "async") return true;
         if (attempt.dispatchStartedAt !== null) return false;
         if (attempt.signedTransaction !== null || attempt.proposalBinding !== null)
           throw conflict("A bound or signed attempt has no async execution to start");
         await wakeRecovery(tx, scope, claim.operation.id);
         return (
           (await tx.execute(
-            `UPDATE operation_attempts SET dispatch_started_at = sdp_iso_now() WHERE id = ? AND ${scopeSql} AND dispatch_started_at IS NULL AND proposal_binding IS NULL AND signed_transaction IS NULL`,
+            `UPDATE operation_attempts SET execution_lane = 'async', observation_only = TRUE, dispatch_started_at = sdp_iso_now() WHERE id = ? AND ${scopeSql} AND execution_lane = 'sync' AND dispatch_started_at IS NULL AND proposal_binding IS NULL AND signed_transaction IS NULL`,
             [attempt.id, ...scopeValues(scope)]
           )) === 1
         );
-      });
+      }
     },
 
     async transition(

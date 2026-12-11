@@ -79,6 +79,7 @@ describe("operation claim recovery", () => {
     { signedTransaction: null, dispatchStartedAt: null },
     {
       signedTransaction: "retained-signed-bytes",
+      executionLane: "sync",
       dispatchStartedAt: "already-started",
     },
   ])(
