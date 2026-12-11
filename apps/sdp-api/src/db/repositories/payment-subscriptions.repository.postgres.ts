@@ -505,13 +505,17 @@ export function createPostgresPaymentSubscriptionsRepository(
         clauses.push(`status IN (${params.statuses.map(() => "?").join(", ")})`);
         values.push(...params.statuses);
       }
+      if (params.updatedAfterOrUnreadable !== undefined) {
+        clauses.push("(sdp_try_parse_timestamp(updated_at) <= ?::timestamptz) IS NOT TRUE");
+        values.push(params.updatedAfterOrUnreadable);
+      }
 
       const row = await db
         .prepare(
           `SELECT ${ATTEMPT_COLUMNS}
              FROM payment_subscription_collection_attempts
             WHERE ${clauses.join(" AND ")}
-            ORDER BY updated_at DESC
+            ORDER BY sdp_try_parse_timestamp(updated_at) DESC NULLS LAST, id DESC
             LIMIT 1`
         )
         .bind(...values)

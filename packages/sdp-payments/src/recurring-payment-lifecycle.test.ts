@@ -84,6 +84,10 @@ describe("recurring payment schedule decisions", () => {
     assert.equal(getRecurringPaymentOperationStaleBefore(NOW), STALE);
     assert.equal(isRecurringPaymentOperationStale({ updatedAt: STALE, nowIso: NOW }), true);
     assert.equal(isRecurringPaymentOperationStale({ updatedAt: FRESH, nowIso: NOW }), false);
+    assert.equal(
+      isRecurringPaymentOperationStale({ updatedAt: "2026-07-01 11:45:00", nowIso: NOW }),
+      true
+    );
   });
 
   it("skips to the first boundary after now without catching up elapsed periods", () => {
@@ -165,5 +169,21 @@ describe("recurring payment schedule decisions", () => {
     );
     assert.equal(isCollectableRecurringPaymentStatus("active"), true);
     assert.equal(isCollectableRecurringPaymentStatus("canceled"), false);
+  });
+
+  it("uses UTC for legacy period starts and serializes new deadlines with milliseconds", () => {
+    const periodStartAt = "2026-07-01 10:00:00";
+    const nextDueAt = "2026-07-02T10:00:00.000Z";
+    assert.equal(nextRecurringPaymentCollectionDueAt(periodStartAt, 24), nextDueAt);
+    assert.equal(firstRecurringPaymentDueAfter(periodStartAt, 24, new Date(NOW)), nextDueAt);
+    assert.equal(hasRecurringPaymentAdvancedPastDueAt(nextDueAt, periodStartAt), true);
+    assert.deepEqual(
+      resolveRecurringPaymentCollectionSchedule({
+        request: { kind: "requested", dueAt: "2026-07-02T11:00:00+01:00", clampToMinimum: false },
+        periodStartAt,
+        periodHours: 24,
+      }),
+      { kind: "scheduled", nextCollectionDueAt: nextDueAt, minimumDueAt: nextDueAt, clamped: false }
+    );
   });
 });
