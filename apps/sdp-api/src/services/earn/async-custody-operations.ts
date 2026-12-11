@@ -1,7 +1,6 @@
-import { createClusterRpc } from "@sdp/rpc/factory";
 import { isTerminalCustodyProposalPhase } from "@sdp/types/custody-proposals";
 import type { Operation } from "@sdp/types/operations";
-import { getSignatureFromTransaction, getTransactionDecoder } from "@solana/kit";
+import { type AddressesByLookupTableAddress, getBase64Encoder, getSignatureFromTransaction, getTransactionDecoder } from "@solana/kit";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import {
@@ -24,7 +23,6 @@ import { createOperationsService } from "@/services/operations.service";
 import type { Env } from "@/types/env";
 import {
   holdQueuedWithdrawalPdaLease,
-  releaseQueuedWithdrawalPdaLease,
   reserveAsyncEarnDeposit,
 } from "./async-custody";
 import type { PreparedStrategySigningTarget } from "./strategy-transactions.service";
@@ -134,7 +132,7 @@ export async function advanceAsyncEarnOperation(input: {
     }
   }
   const refusal = admission.allowed ? null : admission.error;
-  let resolvedLookupAccounts: Record<string, string[]> | null = null;
+  let resolvedLookupAccounts: AddressesByLookupTableAddress = {};
   if (existing === null && (!admission.allowed || expired()))
     return update({
       status: "failed",
@@ -149,15 +147,14 @@ export async function advanceAsyncEarnOperation(input: {
     // The requested half of a completed receipt verifies from these contents even after its
     // lookup tables close, so they persist beside the prepared build.
     resolvedLookupAccounts = await resolveRequestedLookupTables(
-      built.unsigned_transaction,
-      createClusterRpc()
+      built.unsigned_transaction
     );
   }
   const row = await advanceAsyncCustodyTransaction({
     repository,
     handle,
     externalId: claim.attempt.id,
-    transaction: getTransactionDecoder().decode(Buffer.from(built.unsigned_transaction, "base64")),
+    transaction: getTransactionDecoder().decode(getBase64Encoder().encode(built.unsigned_transaction)),
     approvalDeadline,
     allowCreate: admission.allowed,
     cancelRequested: claim.operation.cancelRequestedAt !== null || (!admission.allowed && admission.error !== null),
@@ -169,7 +166,7 @@ export async function advanceAsyncEarnOperation(input: {
         case "earn.deposit":
           return reserveAsyncEarnDeposit(env, scope, built.id)(transaction, executionId);
         case "earn.queued_withdraw_request":
-          return holdQueuedWithdrawalPdaLease(built.id, approvalDeadline)(transaction);
+          return holdQueuedWithdrawalPdaLease(built.id)(transaction);
         case "earn.withdraw":
         case "earn.queued_withdraw_cancel":
           return;
@@ -180,14 +177,6 @@ export async function advanceAsyncEarnOperation(input: {
       }
     },
   });
-  // A queued withdrawal's PDA lease is held only while its execution can still land: when the
-  // execution ends without settling, the nonce is free for the next build immediately, not at
-  // the approval deadline.
-  const releasePdaLease =
-    built.movement === "earn.queued_withdraw_request" &&
-    (row.status === "failed" || row.status === "cancelled")
-      ? () => releaseQueuedWithdrawalPdaLease(env, built.id)
-      : null;
   const approvalClosed = Date.now() >= row.approval_deadline.getTime();
   const waitingError = refusal ?? (approvalClosed ? APPROVAL_EXPIRED : null);
   switch (row.status) {
@@ -208,7 +197,6 @@ export async function advanceAsyncEarnOperation(input: {
         nextAction: null,
         error: waitingError,
       });
-      await releasePdaLease?.();
       return operation;
     }
     case "failed": {
@@ -218,7 +206,6 @@ export async function advanceAsyncEarnOperation(input: {
         nextAction: null,
         error: refusal ?? custodyFailure(row),
       });
-      await releasePdaLease?.();
       return operation;
     }
     case "completed":
@@ -257,7 +244,7 @@ async function completedOutcome(
   try {
     const receipt = await verifiedAsyncTransactionReceipt(env, row);
     if (input.currentRelease) {
-      const decoded = getTransactionDecoder().decode(Buffer.from(receipt.transaction, "base64"));
+      const decoded = getTransactionDecoder().decode(getBase64Encoder().encode(receipt.transaction));
       await service.recordSignedAttempt(scope, claim, {
         signedTransaction: receipt.transaction,
         signature: getSignatureFromTransaction(decoded),

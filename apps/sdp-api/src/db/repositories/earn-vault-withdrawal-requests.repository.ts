@@ -1,3 +1,4 @@
+import { CUSTODY_ASYNC_OPEN_STATUSES } from "@sdp/types/custody-async-transactions";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import {
   EARN_CLOSED_VAULT_WITHDRAWAL_REQUEST_STATUSES,
@@ -1940,7 +1941,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
                         AND attempt.environment = execution.environment
                     WHERE attempt.build_ref ->> 'kind' = 'earn.queued_transaction'
                       AND attempt.build_ref ->> 'id' = b.id
-                      AND execution.status IN ('prepared', 'submitting', 'pending', 'executing')
+                      AND execution.status IN (${sqlLiteralList(CUSTODY_ASYNC_OPEN_STATUSES)})
                 )
               RETURNING r.id`
           )

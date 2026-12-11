@@ -1,4 +1,5 @@
 import { compareDecimalAmounts, isDecimalString } from "@sdp/solana/amount";
+import { CUSTODY_ASYNC_OPEN_STATUSES } from "@sdp/types/custody-async-transactions";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type {
   EarnExecutionModel,
@@ -1446,8 +1447,8 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                       0::numeric,
                       0,
                       0,
-                      CASE WHEN execution.status IN ('prepared', 'submitting', 'pending', 'executing')
-                                OR (execution.status = 'completed'
+                      CASE WHEN execution.status IN (${sqlLiteralList(CUSTODY_ASYNC_OPEN_STATUSES)})
+                                OR (execution.status = 'completed' AND execution.verification_status <> 'failed'
                                     AND (CASE WHEN queued.id IS NOT NULL
                                               THEN queued.consumed_action_id IS NULL
                                               ELSE direct.movement_id IS NULL END))

@@ -7,7 +7,7 @@ CREATE TABLE earn_async_deposit_reservations (
   provider TEXT NOT NULL,
   vault_address TEXT NOT NULL,
   amount NUMERIC NOT NULL CHECK (amount > 0),
-  status TEXT NOT NULL CHECK (status IN ('active','recorded','released')),
+  status TEXT NOT NULL CHECK (status IN ('active','recorded')),
   movement_id TEXT,
   CHECK ((status = 'recorded') = (movement_id IS NOT NULL))
 );

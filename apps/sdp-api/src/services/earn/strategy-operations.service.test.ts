@@ -458,7 +458,7 @@ describe("asynchronous operation execution", () => {
       verification_status: "unverified",
       verified_transaction: null,
       executed_block_height: null,
-      resolved_lookup_accounts: null,
+      resolved_lookup_accounts: {},
       error: null,
       version: 1,
       approval_deadline: new Date(Date.now() + 60_000),
