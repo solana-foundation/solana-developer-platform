@@ -5,7 +5,7 @@ ALTER TABLE operation_attempts ADD CONSTRAINT operation_attempts_execution_lane_
 
 -- Recover the prior PR implementation's committed dispatch fence, including a crash
 -- before it inserted the custody row. This is a one-time migration of that legacy format.
-UPDATE operation_attempts attempt SET execution_lane = 'async', observation_only = TRUE
+UPDATE operation_attempts attempt SET execution_lane = 'async'
 WHERE EXISTS (SELECT 1 FROM custody_async_transactions execution
   WHERE execution.external_id = attempt.id AND execution.organization_id = attempt.organization_id
     AND execution.project_id = attempt.project_id AND execution.environment = attempt.environment)

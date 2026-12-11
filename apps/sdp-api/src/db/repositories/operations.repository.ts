@@ -1130,11 +1130,17 @@ export function createOperationsRepository(db: DatabaseClient) {
     ): Promise<boolean> {
       {
         const row = await requireClaim(tx, scope, claim);
-        if (row.operation.cancelRequestedAt !== null && row.actionPurpose === "execute")
-          throw conflict("Operation cancellation was requested");
         const attempt = await currentAttempt(tx, scope, row.operation);
         if (attempt === null) throw internalError("Operation attempt is missing");
-        if (attempt.executionLane === "async") return true;
+        if (attempt.executionLane === "async") {
+          await tx.execute(
+            `UPDATE operation_attempts SET observation_only = TRUE WHERE id = ? AND ${scopeSql}`,
+            [attempt.id, ...scopeValues(scope)]
+          );
+          return true;
+        }
+        if (row.operation.cancelRequestedAt !== null && row.actionPurpose === "execute")
+          throw conflict("Operation cancellation was requested");
         if (attempt.observationOnly) throw conflict("Operation attempt permits observation only");
         if (attempt.dispatchStartedAt !== null) return false;
         if (attempt.signedTransaction !== null || attempt.proposalBinding !== null)
