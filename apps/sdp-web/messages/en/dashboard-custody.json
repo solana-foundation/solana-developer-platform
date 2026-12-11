@@ -354,11 +354,11 @@
     "apiKeyAccessHint": "What this key may do. Pick a role, or open What this includes to tick single permissions.",
     "apiKeyAccessWhatThisIncludes": "What this includes",
     "apiKeyRoleReadOnly": "Read only",
-    "apiKeyRoleReadOnlyNote": "Can view everything in this project.",
+    "apiKeyRoleReadOnlyNote": "Read: view records. Changes nothing.",
     "apiKeyRoleDeveloper": "Developer",
-    "apiKeyRoleDeveloperNote": "Can create and change records. Cannot move funds.",
+    "apiKeyRoleDeveloperNote": "Read + Manage: create, edit and cancel records. No onchain actions.",
     "apiKeyRoleAdmin": "Admin",
-    "apiKeyRoleAdminNote": "Can move real funds.",
+    "apiKeyRoleAdminNote": "Read + Manage + Execute: adds onchain actions and moving money.",
     "apiKeyRoleCustom": "Custom",
     "apiKeyRoleCustomCount": "{count} permissions",
     "apiKeyRoleCustomCountOne": "1 permission",
@@ -638,7 +638,7 @@
       },
       "execute": {
         "label": "Execute",
-        "description": "Irreversible or external actions: on-chain transactions, provider calls, moving money, and changing where money goes."
+        "description": "Irreversible or external actions: onchain transactions, provider calls, moving money, and changing where money goes."
       },
       "configure": {
         "label": "Configure",
