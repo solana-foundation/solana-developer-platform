@@ -106,6 +106,7 @@ export const RAMP_WEBHOOK_REFUSAL_REASONS = [
   "asset_mismatch",
   "settled_after_cancel",
   "provider_reference_conflict",
+  "provider_observation_unreadable",
   "moonpay_attempt_revived",
   "moonpay_failure_after_funding",
   "moonpay_terminal_conflict",

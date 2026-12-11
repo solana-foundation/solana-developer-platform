@@ -24,18 +24,40 @@ export function paymentRequestExpiryTextSql(qualifier: "" | "pr." = ""): string 
   return `COALESCE(sdp_format_timestamp(${qualifier}expires_at_ts), ${qualifier}expires_at)`;
 }
 
-/** Add inclusive instant bounds to indexed timestamps stored as text. */
+/** Add instant bounds (inclusive by default) to indexed timestamps stored as text. */
 export function appendStoredTimestampRange(
-  column: "created_at" | "pt.created_at" | "rp.next_collection_due_at" | "rp.updated_at",
-  range: { from: string | undefined; to: string | undefined },
+  column:
+    | "candidate.updated_at"
+    | "created_at"
+    | "pt.confirmed_at"
+    | "pt.created_at"
+    | "pt.updated_at"
+    | "rp.next_collection_due_at"
+    | "rp.updated_at",
+  range: {
+    from: string | undefined;
+    to: string | undefined;
+    exclusiveFrom?: boolean;
+    exclusiveTo?: boolean;
+  },
   clauses: string[],
   values: unknown[]
 ): void {
   // A stored offset can move the displayed date by a day. Widen the raw text
   // bounds so the existing indexes narrow candidates without losing matches.
   const bounds = [
-    { instant: range.from, days: -1, indexOperator: ">=", instantOperator: ">=" },
-    { instant: range.to, days: 2, indexOperator: "<", instantOperator: "<=" },
+    {
+      instant: range.from,
+      days: -1,
+      indexOperator: ">=",
+      instantOperator: range.exclusiveFrom ? ">" : ">=",
+    },
+    {
+      instant: range.to,
+      days: 2,
+      indexOperator: "<",
+      instantOperator: range.exclusiveTo ? "<" : "<=",
+    },
   ];
   for (const { instant, days, indexOperator, instantOperator } of bounds) {
     if (instant === undefined) continue;

@@ -237,22 +237,47 @@ describe("runDvpLegActionOnce", () => {
 
   // No attempt recorded means nothing was signed, so nothing was sent; once it
   // is too old to be a live request, the key is handed on.
-  it("hands on a key whose request died before signing, once it is stale", async () => {
-    const run = vi.fn(sends);
-    await getDb(env)
-      .prepare(
-        `INSERT INTO dvp_leg_action_requests
-           (id, organization_id, project_id, idempotency_key, fingerprint, action, trade_id, side, status, updated_at)
-         SELECT 'dvpla_abandoned', ?, ?, 'key-8', fingerprint, 'reclaim', ?, 'a', 'pending', '2026-01-01T00:00:00.000Z'
-           FROM (SELECT encode(sha256(?::bytea), 'hex') AS fingerprint) AS f`
-      )
-      .bind(ORG, PROJECT, TRADE_ID, JSON.stringify(["reclaim", TRADE_ID, "a", "cwlt_leg_action"]))
-      .run();
+  it.each([
+    { updatedAt: "2026-03-08 09:54:59.999", stale: true },
+    { updatedAt: "2026-03-08T10:54:59.999+01:00", stale: true },
+    { updatedAt: "2026-03-08 09:55:00", stale: false },
+    { updatedAt: "2026-03-08 09:55:00.001", stale: false },
+    { updatedAt: "1970-01-00", stale: false },
+  ])(
+    "retakes an unsigned key with updatedAt=$updatedAt only if its instant precedes the cutoff",
+    async ({ updatedAt, stale }) => {
+      const run = vi.fn(sends);
+      await getDb(env)
+        .prepare(
+          `INSERT INTO dvp_leg_action_requests
+             (id, organization_id, project_id, idempotency_key, fingerprint, action, trade_id, side, status, updated_at)
+           VALUES ('dvpla_abandoned', ?, ?, 'key-8', encode(sha256(?::bytea), 'hex'),
+             'reclaim', ?, 'a', 'pending', ?)`
+        )
+        .bind(
+          ORG,
+          PROJECT,
+          JSON.stringify(["reclaim", TRADE_ID, "a", "cwlt_leg_action"]),
+          TRADE_ID,
+          updatedAt
+        )
+        .run();
 
-    await expect(once("key-8", run)).resolves.toMatchObject({ replayed: false });
-    expect(run).toHaveBeenCalledTimes(1);
-    expect(readDvpFundingReceipt).not.toHaveBeenCalled();
-  });
+      const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-03-08T10:00:00.000Z"));
+      try {
+        const retry = once("key-8", run);
+        if (stale) {
+          await expect(retry).resolves.toMatchObject({ replayed: false });
+        } else {
+          await expect(retry).rejects.toThrow(/still being processed/);
+        }
+        expect(run).toHaveBeenCalledTimes(stale ? 1 : 0);
+        expect(readDvpFundingReceipt).not.toHaveBeenCalled();
+      } finally {
+        now.mockRestore();
+      }
+    }
+  );
 });
 
 const CLOSE_SCOPE: DvpCloseRequestScope = {

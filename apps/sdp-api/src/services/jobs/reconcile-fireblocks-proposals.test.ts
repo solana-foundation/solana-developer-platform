@@ -203,6 +203,30 @@ describe("Fireblocks reconciliation queue", () => {
     ).toBe(old);
   });
 
+  it("orders the hot queue and measures backlog age by mixed UTC and offset clocks", async () => {
+    await seedTransfers(3, "sandbox", "processing");
+    for (const [id, clock] of [
+      ["sandbox_processing_1", "2026-01-03T02:00:00+02:00"],
+      ["sandbox_processing_2", "2026-01-03 01:00:00"],
+      ["sandbox_processing_3", "0000-02-31 00:00:00"],
+    ]) {
+      await db().execute(
+        "UPDATE custody_proposals SET last_polled_at = ? WHERE payment_transfer_id = ?",
+        [clock, id]
+      );
+    }
+    // The throttle cannot release for the third row, so it leaves the first two
+    // eligible for the small batch.
+    expect((await queue().list("sandbox", 2)).map((candidate) => candidate.id)).toEqual([
+      "sandbox_processing_1",
+      "sandbox_processing_2",
+    ]);
+    expect(await queue().stats("sandbox", Date.parse("2026-01-05T00:00:00.000Z"))).toMatchObject({
+      pending: 3,
+      oldestUnpolledAgeMs: 4 * 86_400_000,
+    });
+  });
+
   it("reports row failures, continues the batch, and fails the cron instead of reporting healthy", async () => {
     await seedTransfers(3, "sandbox", "processing");
     vi.spyOn(transfers, "pollFireblocksTransfer")

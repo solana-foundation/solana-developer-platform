@@ -319,6 +319,10 @@ describe("CustodyProposalsRepository", () => {
     const { transfer } = await seedProposal("mid_create", {
       createdAt: new Date(Date.parse(NOW) - CUSTODY_PROPOSAL_DISCOVERY_GRACE_MS + 1).toISOString(),
     });
+    await getDb(env).execute("UPDATE payment_transfers SET created_at = ? WHERE id = ?", [
+      "2026-11-11 09:58:00.001",
+      transfer.id,
+    ]);
     await requestPendingProposalRecovery(getDb(env), {
       organizationId: ORGANIZATION.id,
       projectId,
@@ -355,12 +359,88 @@ describe("CustodyProposalsRepository", () => {
     const { transfer } = await seedProposal("old_unsent", {
       createdAt: new Date(Date.parse(NOW) - CUSTODY_PROPOSAL_DISCOVERY_GRACE_MS).toISOString(),
     });
-    expect(
-      await repo.claimForPoll({ ...identity(transfer.id), now: NOW, polledBefore: BEFORE })
-    ).not.toBeNull();
-    expect((await repo.claimDue(claimInput)).map((row) => row.payment_transfer_id)).toEqual([
-      transfer.id,
-    ]);
+    await getDb(env).transaction(async (tx) => {
+      await tx.queryOne("SELECT set_config('TimeZone', ?, true)", [
+        Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ]);
+      await tx.execute("UPDATE payment_transfers SET created_at = ? WHERE id = ?", [
+        "2026-11-11T10:58:00+01:00",
+        transfer.id,
+      ]);
+      const transactional = createPostgresCustodyProposalsRepository(tx);
+      expect(
+        await transactional.claimForPoll({
+          ...identity(transfer.id),
+          now: NOW,
+          polledBefore: BEFORE,
+        })
+      ).not.toBeNull();
+      expect(
+        (await transactional.claimDue(claimInput)).map((row) => row.payment_transfer_id)
+      ).toEqual([transfer.id]);
+    });
+  });
+
+  it("holds an unreadable unsent grace clock and claims other due proposals by instant", async () => {
+    await seedProposal("unreadable_creation", {});
+    await flag("unreadable_creation");
+    for (const id of ["older", "at_cutoff", "too_early", "unreadable_check"]) {
+      await seedProposal(id, { state: pendingState() });
+    }
+
+    await getDb(env).transaction(async (tx) => {
+      await tx.queryOne("SELECT set_config('TimeZone', ?, true)", [
+        Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ]);
+      await tx.execute("UPDATE payment_transfers SET created_at = ? WHERE id = ?", [
+        "0000-02-31 00:00:00",
+        "unreadable_creation",
+      ]);
+      for (const [id, nextCheck] of [
+        ["older", "2026-11-11T10:59:59.999+01:00"],
+        ["at_cutoff", "2026-11-11 10:00:00"],
+        ["too_early", "2026-11-11 10:00:00.001"],
+        ["unreadable_check", "0000-02-31 00:00:00"],
+      ]) {
+        await tx.execute(
+          "UPDATE custody_proposals SET next_check_at = ? WHERE payment_transfer_id = ?",
+          [nextCheck, id]
+        );
+      }
+
+      const transactional = createPostgresCustodyProposalsRepository(tx);
+      const claim = { ...claimInput, limit: 1 };
+      expect((await transactional.claimDue(claim)).map((row) => row.payment_transfer_id)).toEqual([
+        "older",
+      ]);
+      expect((await transactional.claimDue(claim)).map((row) => row.payment_transfer_id)).toEqual([
+        "at_cutoff",
+      ]);
+      expect(await transactional.claimDue(claim)).toEqual([]);
+    });
+  });
+
+  it("requires a readable poll clock strictly before the viewer throttle cutoff", async () => {
+    await seedProposal("viewer_cutoff", { state: pendingState() });
+    await getDb(env).transaction(async (tx) => {
+      await tx.queryOne("SELECT set_config('TimeZone', ?, true)", [
+        Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ]);
+      const transactional = createPostgresCustodyProposalsRepository(tx);
+      const claim = { ...identity("viewer_cutoff"), now: NOW, polledBefore: BEFORE };
+      for (const lastPoll of ["2026-11-11 09:59:00", "0000-02-31 00:00:00"]) {
+        await tx.execute(
+          "UPDATE custody_proposals SET last_polled_at = ? WHERE payment_transfer_id = ?",
+          [lastPoll, claim.transferId]
+        );
+        expect(await transactional.claimForPoll(claim)).toBeNull();
+      }
+      await tx.execute(
+        "UPDATE custody_proposals SET last_polled_at = ? WHERE payment_transfer_id = ?",
+        ["2026-11-11T10:58:59.999+01:00", claim.transferId]
+      );
+      expect(await transactional.claimForPoll(claim)).toMatchObject({ last_polled_at: NOW });
+    });
   });
 
   it("prioritizes revocations but reserves fair progress for ordinary proposals", async () => {
@@ -407,6 +487,8 @@ describe("CustodyProposalsRepository", () => {
   it("gives concurrent workers disjoint pages and skips locked proposals", async () => {
     for (const id of ["a", "b", "c", "d", "locked"])
       await seedProposal(id, { state: pendingState() });
+    await flag("locked");
+    await flag("a");
     const lock = await holdTransaction(getDb(env), async (tx) => {
       await tx.execute(
         "SELECT id FROM custody_proposals WHERE payment_transfer_id = 'locked' FOR UPDATE"

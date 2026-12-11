@@ -2,6 +2,7 @@ import type { PaymentTransferStatus } from "@sdp/types/payments";
 import { SOL_MINT, wellKnownMint } from "@sdp/types/well-known-tokens";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
+import { createPostgresPaymentsRepository } from "@/db/repositories/payments.repository.postgres";
 import type { ManagedRampKeysEnv } from "@/services/ramps/runtime";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -275,7 +276,13 @@ describe("sweepRampTransferStatuses", () => {
   });
 
   it("expires checkouts that went quiet past their horizon, withdrawing a sale's deposit", async () => {
-    await seedTransfer({ id: "xfr_quiet_buy", provider: "moonpay" });
+    await seedTransfer({
+      id: "xfr_quiet_buy",
+      provider: "moonpay",
+      updatedAt: minutesAgo(72 * 60 + 30)
+        .slice(0, -1)
+        .replace("T", " "),
+    });
     await seedTransfer({
       id: "xfr_quiet_sale",
       provider: "moonpay",
@@ -346,13 +353,62 @@ describe("sweepRampTransferStatuses", () => {
 
   it("keeps a checkout open inside its horizon and leaves webhooks their grace", async () => {
     await seedTransfer({ id: "xfr_recent", provider: "moonpay", updatedAt: minutesAgo(60) });
-    await seedTransfer({ id: "xfr_in_flight", provider: "moonpay", updatedAt: minutesAgo(2) });
+    await seedTransfer({
+      id: "xfr_in_flight",
+      provider: "moonpay",
+      updatedAt: minutesAgo(2).slice(0, -1).replace("T", " "),
+    });
 
     await sweep();
 
     expect(requestsTo("api.moonpay.com")).toBe(1);
     expect((await row("xfr_recent")).status).toBe("pending");
     expect((await row("xfr_in_flight")).provider_status_last_polled_at).toBeNull();
+  });
+
+  it("merges poll queues by instant and skips transfers already locked for a claim", async () => {
+    const db = getDb(env);
+    const repo = createPostgresPaymentsRepository(db);
+    const pollClocks = [
+      { id: "xfr_poll_legacy", polledAt: "2001-07-01T13:00:00+02:00" },
+      { id: "xfr_poll_canonical", polledAt: "2001-07-01T11:10:00.000Z" },
+      { id: "xfr_poll_next", polledAt: "2001-07-01T11:20:00.000Z" },
+      { id: "xfr_poll_boundary", polledAt: "2001-07-01 12:00:00" },
+    ];
+    for (const { id, polledAt } of pollClocks) {
+      await seedTransfer({
+        id,
+        provider: "moonpay",
+        updatedAt: "2001-06-30T12:00:00.000Z",
+      });
+      await db
+        .prepare("UPDATE payment_transfers SET provider_status_last_polled_at = ? WHERE id = ?")
+        .bind(polledAt, id)
+        .run();
+    }
+
+    const cutoff = "2001-07-01T12:00:00.000Z";
+    const claim = () =>
+      repo.claimRampTransferForStatusPull({
+        provider: "moonpay",
+        environments: ["sandbox"],
+        statuses: ["pending"],
+        updatedBefore: cutoff,
+        polledBefore: cutoff,
+        polledAt: cutoff,
+      });
+    expect((await claim())?.transfer.id).toBe("xfr_poll_legacy");
+    expect((await row("xfr_poll_canonical")).provider_status_last_polled_at).toBe(
+      "2001-07-01T11:10:00.000Z"
+    );
+    await db.transaction(async (tx) => {
+      await tx.queryOne("SELECT id FROM payment_transfers WHERE id = ? FOR UPDATE", [
+        "xfr_poll_canonical",
+      ]);
+      expect((await claim())?.transfer.id).toBe("xfr_poll_next");
+    });
+    expect((await claim())?.transfer.id).toBe("xfr_poll_canonical");
+    expect(await claim()).toBeNull();
   });
 
   it("never reads a failed pull or a refused event as absence", async () => {

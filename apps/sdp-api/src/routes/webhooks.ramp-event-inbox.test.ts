@@ -8,7 +8,7 @@ import { wellKnownMint } from "@sdp/types/well-known-tokens";
 import type { ExecutionContext } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "@/app";
-import { getDb } from "@/db/client";
+import { asTransactionalClient, getDb } from "@/db/client";
 import { createPostgresRampWebhookEventsRepository } from "@/db/repositories/ramp-webhook-event.repository";
 import { app } from "@/index";
 import * as replayJobs from "@/services/jobs/replay-ramp-webhook-events";
@@ -239,6 +239,46 @@ describe("Ramp webhook event inbox", () => {
         apply_outcome: "applied",
         raw_body: null,
       },
+    ]);
+  });
+
+  it("orders the same MoonPay transaction by instant across stored spellings", async () => {
+    const storedObservation = (observedAt: string) =>
+      getDb(env)
+        .prepare(
+          "UPDATE payment_transfers SET provider_reference = ?, provider_observed_at = ? WHERE id = ?"
+        )
+        .bind(MOONPAY_TRANSACTION_ID, observedAt, TRANSFER_ID)
+        .run();
+
+    await storedObservation("2026-06-18 11:00:00");
+    const equal = await sendMoonpayWebhook(completedPayload);
+    expect(equal.res.status).toBe(200);
+    expect(await readTransferStatus()).toBe("awaiting_payment");
+    expect(await readInboxRows()).toMatchObject([{ apply_outcome: "ignored" }]);
+
+    await storedObservation("2026-06-18T13:59:59+03:00");
+    const newer = await sendMoonpayWebhook(completedPayload);
+    expect(newer.res.status).toBe(200);
+    expect(await readTransferStatus()).toBe("settling");
+    expect(await readInboxRows()).toEqual(
+      expect.arrayContaining([expect.objectContaining({ apply_outcome: "applied" })])
+    );
+  });
+
+  it("holds the transfer when its last MoonPay observation is unreadable", async () => {
+    await getDb(env)
+      .prepare(
+        "UPDATE payment_transfers SET provider_reference = ?, provider_observed_at = ? WHERE id = ?"
+      )
+      .bind(MOONPAY_TRANSACTION_ID, "2026-02-31T00:00:00.000Z", TRANSFER_ID)
+      .run();
+
+    const { res } = await sendMoonpayWebhook(completedPayload);
+    expect(res.status).toBe(200);
+    expect(await readTransferStatus()).toBe("awaiting_payment");
+    expect(await readInboxRows()).toMatchObject([
+      { apply_outcome: "discarded", last_error: "provider_observation_unreadable" },
     ]);
   });
 
@@ -485,6 +525,44 @@ describe("Ramp webhook event inbox", () => {
     expect(applied).toBe(1);
     expect(await readTransferStatus()).toBe("settling");
     expect(await readInboxRows()).toMatchObject([{ status: "discharged" }]);
+  });
+
+  it("claims replayable events in UTC order and waits for both age cutoffs", async () => {
+    const db = getDb(env);
+    const cutoff = "2001-07-01T12:00:00.000Z";
+    await db.transaction(async (tx) => {
+      await tx.queryOne("SELECT set_config('TimeZone', ?, true)", [
+        Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ]);
+      const events = createPostgresRampWebhookEventsRepository(asTransactionalClient(tx));
+      const seed = async (createdAt: string, updatedAt: string) => {
+        const row = await events.insertEvent({
+          provider: "moonpay",
+          environment: "sandbox",
+          payload: completedPayload,
+        });
+        await tx.execute(
+          "UPDATE ramp_webhook_events SET created_at = ?, updated_at = ? WHERE id = ?",
+          [createdAt, updatedAt, row.id]
+        );
+        return row.id;
+      };
+      const first = await seed("2001-07-01T13:59:59+02:00", cutoff);
+      const second = await seed(cutoff, cutoff);
+      await seed("2001-07-01 11:00:00", "2001-07-01 12:00:00.001");
+      await seed("2001-07-01 11:00:00", "2001-02-31T00:00:00.000Z");
+      const claim = () =>
+        events.claimReplayable({
+          createdBefore: cutoff,
+          maxAttempts: RAMP_WEBHOOK_EVENT_MAX_ATTEMPTS,
+          limit: 1,
+          excludedProviders: [],
+          environments: ["sandbox"],
+        });
+      expect((await claim()).map((row) => row.id)).toEqual([first]);
+      expect((await claim()).map((row) => row.id)).toEqual([second]);
+      expect(await claim()).toEqual([]);
+    });
   });
 
   it("never replays a production event on a devnet-only deployment", async () => {
