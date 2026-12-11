@@ -37,7 +37,7 @@ async function readPlumeVaultsOnce(
   vaults: readonly PlumeVaultDeployment[],
   owner: string,
   usdc: string
-): Promise<ReadonlyMap<string, PlumeVaultRead>> {
+): Promise<ReadonlyMap<string, PromiseSettledResult<PlumeVaultRead>>> {
   let cached = verifiedMints.get(rpc);
   if (!cached) {
     cached = new Map();
@@ -61,12 +61,17 @@ async function readPlumeVaultsOnce(
     .getMultipleAccounts(addresses.map(address), { encoding: "base64", commitment: "confirmed" })
     .send();
   const accounts = new Map(addresses.map((key, index) => [key, result.value[index]]));
-  const readings = new Map(
-    plans.map((plan) => [plan.vault.shareMint, decodeVaultRead(accounts, plan, owner, usdc)])
-  );
+  const readings = new Map<string, PromiseSettledResult<PlumeVaultRead>>();
   const expiresAtMs = Date.now() + 300_000;
-  for (const { vault, needsMints } of plans) {
-    if (needsMints) mintCache.set(vault.shareMint, expiresAtMs);
+  for (const plan of plans) {
+    const { vault, needsMints } = plan;
+    try {
+      const value = decodeVaultRead(accounts, plan, owner, usdc);
+      readings.set(vault.shareMint, { status: "fulfilled", value });
+      if (needsMints) mintCache.set(vault.shareMint, expiresAtMs);
+    } catch (reason) {
+      readings.set(vault.shareMint, { status: "rejected", reason });
+    }
   }
   return readings;
 }
@@ -195,5 +200,6 @@ export async function readPlumeVault(
   const reading = readings.get(vault.shareMint);
   if (reading === undefined)
     throw new SdpPlumeError("VAULT_UNREADABLE", "Missing Plume vault read");
-  return reading;
+  if (reading.status === "rejected") throw reading.reason;
+  return reading.value;
 }

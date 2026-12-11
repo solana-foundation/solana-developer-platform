@@ -135,6 +135,13 @@ separate from Connect OAuth. One hourly NAV request per tradable fund adds one
 sequential HTTP round trip after Connect's products read. The seven-day yield
 stays unknown until its response units are verified.
 
+The December 10, 2026 WTGXX response reconciled at zero basis points. Its
+reported AUM of `714875.3789` scaled to `$714,875,378.90`. Before adding WTGXX
+to the shelf, verify that a credentialed catalogue refresh stores AUM for the
+latest market date. The seven-day window applies to incoming NAV, so an older
+stored AUM can remain after failed refreshes.
+[DataSpan NAV API](https://docs.wisdomtreeconnect.com/dataspan/nav)
+
 A provider outage does not replace a successful figure with zero or a cached
 failure. The last successful snapshot stays authoritative until a later
 successful snapshot replaces it; this policy does not promise live TVL between

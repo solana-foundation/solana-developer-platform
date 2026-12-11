@@ -134,28 +134,52 @@ describe("Plume RPC budget", () => {
     ]);
     expect(initial).toBe(repeated);
     expect(initial.size).toBe(2);
-    expect(initial.get(vault.shareMint)?.shares).toBe(10_000_000n);
-    expect(initial.get(nBnd.shareMint)?.shares).toBe(2_000_000n);
+    expect(initial.get(vault.shareMint)).toMatchObject({
+      status: "fulfilled",
+      value: { shares: 10_000_000n },
+    });
+    expect(initial.get(nBnd.shareMint)).toMatchObject({
+      status: "fulfilled",
+      value: { shares: 2_000_000n },
+    });
     expect(f.keyCounts).toEqual([9]);
     expect(new Set(f.batches[0]).size).toBe(9);
     expect(f.batches[0].filter((key) => key === usdc)).toHaveLength(1);
 
     f.setShares(3_000_000n, nBnd.shareMint);
     const next = await readPlumeVaults(f.rpc, [nBnd, vault], owner, usdc);
-    expect(next.get(nBnd.shareMint)?.shares).toBe(3_000_000n);
+    expect(next.get(nBnd.shareMint)).toMatchObject({
+      status: "fulfilled",
+      value: { shares: 3_000_000n },
+    });
     expect(f.keyCounts).toEqual([9, 6]);
     expect(f.batches[1]).not.toContain(usdc);
     expect(new Set(f.batches[1]).size).toBe(6);
   });
-  it("rejects a holding token for the other vault without caching the failed batch", async () => {
+  it("isolates a wrong-vault holding and caches only the successful vault proof", async () => {
     const f = await fixture([vault, nBnd]);
     f.setShares(2_000_000n, nBnd.shareMint, vault.shareMint);
-    await expect(readPlumeVaults(f.rpc, [vault, nBnd], owner, usdc)).rejects.toThrow(
-      "Plume holding identity differs from the requested wallet"
-    );
+    const readings = await readPlumeVaults(f.rpc, [vault, nBnd], owner, usdc);
+    expect(readings.get(vault.shareMint)).toMatchObject({
+      status: "fulfilled",
+      value: { shares: 10_000_000n },
+    });
+    expect(readings.get(nBnd.shareMint)).toMatchObject({
+      status: "rejected",
+      reason: {
+        code: "VAULT_UNREADABLE",
+        message: "Plume holding identity differs from the requested wallet",
+      },
+    });
     f.setShares(2_000_000n, nBnd.shareMint);
-    await readPlumeVaults(f.rpc, [vault, nBnd], owner, usdc);
-    expect(f.keyCounts).toEqual([9, 9]);
+    const next = await readPlumeVaults(f.rpc, [vault, nBnd], owner, usdc);
+    expect(next.get(nBnd.shareMint)).toMatchObject({
+      status: "fulfilled",
+      value: { shares: 2_000_000n },
+    });
+    expect(f.keyCounts).toEqual([9, 8]);
+    expect(f.batches[1]).toContain(nBnd.shareMint);
+    expect(f.batches[1]).not.toContain(vault.shareMint);
   });
   it("shares identical concurrent reads", async () => {
     const f = await fixture();

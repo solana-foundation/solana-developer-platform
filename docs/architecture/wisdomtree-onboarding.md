@@ -5,9 +5,10 @@
 The Earn onboarding link and wallet eligibility check become available once
 WTGXX is offered in the production project.
 
-1. Select **Start onboarding with WisdomTree Connect** or go directly to the
-   portal. Complete business KYB and register the funding wallet's Solana
-   address. [WisdomTree Connect](https://www.wisdomtreeconnect.com)
+1. Open **Deposit** and select **Start onboarding with WisdomTree Connect**
+   when prompted, or go directly to the portal. Complete business KYB and
+   register the funding wallet's Solana address.
+   [WisdomTree Connect](https://www.wisdomtreeconnect.com)
 2. Ask SDP to link the approved wallet to the business counterparty in that
    project. Share the project, counterparty and wallet references with SDP.
    Keep application documents in Connect.

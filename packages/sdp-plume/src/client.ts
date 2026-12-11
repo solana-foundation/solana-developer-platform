@@ -1,4 +1,8 @@
-import { SdpEarnError } from "@sdp/earn/errors";
+import {
+  type EarnVaultPositionReadFailure,
+  PartialEarnVaultPositionReadError,
+  SdpEarnError,
+} from "@sdp/earn/errors";
 import {
   plumeMintStatusSchema,
   plumePriceSchema,
@@ -247,8 +251,8 @@ export class PlumeVaultDirectClient
       input.owner,
       first.depositMint
     );
-    return Promise.all(
-      deployments.map(async ({ vault, depositMint }) => {
+    const results = await Promise.allSettled(
+      deployments.map(async ({ vault, depositMint }): Promise<EarnVaultPositionSnapshot> => {
         const [readings, price] = await Promise.all([
           states,
           plumeExecutionRequest(
@@ -259,7 +263,8 @@ export class PlumeVaultDirectClient
         const state = readings.get(vault.shareMint);
         if (state === undefined)
           throw new SdpPlumeError("VAULT_UNREADABLE", "Missing Plume vault read");
-        const shares = formatDecimalAmount(state.shares, vault.shareDecimals);
+        if (state.status === "rejected") throw state.reason;
+        const shares = formatDecimalAmount(state.value.shares, vault.shareDecimals);
         return {
           providerReference: vault.shareMint,
           owner: input.owner,
@@ -272,6 +277,21 @@ export class PlumeVaultDirectClient
         };
       })
     );
+
+    const snapshots: EarnVaultPositionSnapshot[] = [];
+    const failures: EarnVaultPositionReadFailure[] = [];
+    for (const [index, result] of results.entries()) {
+      if (result.status === "fulfilled") snapshots.push(result.value);
+      else
+        failures.push({
+          providerReference: deployments[index].vault.shareMint,
+          cause: result.reason,
+        });
+    }
+    const firstFailure = failures[0];
+    if (firstFailure === undefined) return snapshots;
+    if (snapshots.length === 0) throw firstFailure.cause;
+    throw new PartialEarnVaultPositionReadError(snapshots, failures);
   }
 
   readProviderSettlement(
@@ -355,7 +375,7 @@ export class PlumeVaultDirectClient
   }
 }
 
-function plumeExecutionRequest<T>(
+async function plumeExecutionRequest<T>(
   path: string,
   schema: z.ZodType<T>,
   body?: Record<string, string | number>
