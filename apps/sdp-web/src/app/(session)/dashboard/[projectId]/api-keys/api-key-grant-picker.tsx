@@ -3,7 +3,6 @@
 import { type Action, actionVerbOf } from "@sdp/types/actions";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
-import { ShieldCheck } from "lucide-react";
 import { useTranslations } from "@/i18n/provider";
 import {
   clearModuleGrants,
@@ -185,10 +184,6 @@ export function ApiKeyGrantGrid({
           {t("DashboardCustody.apiKeyGrantsRequired")}
         </p>
       ) : null}
-      <div className="mt-4 flex items-start gap-3 rounded-lg bg-fill-subtle p-3">
-        <ShieldCheck className="mt-0.5 size-4 shrink-0 text-tertiary" />
-        <p className="text-xs text-secondary">{t("DashboardCustody.apiKeyGrantsNotGrantable")}</p>
-      </div>
     </div>
   );
 }
