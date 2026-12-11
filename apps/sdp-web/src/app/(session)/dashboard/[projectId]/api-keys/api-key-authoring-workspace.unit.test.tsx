@@ -175,9 +175,9 @@ describe("ApiKeyAuthoringWorkspace access", () => {
 });
 
 describe("ApiKeyAuthoringWorkspace wallets", () => {
-  it("notes how many wallets can sign for All, and how many are ticked when restricted", async () => {
+  it("notes every wallet, signing or not, for All, and how many are ticked when restricted", async () => {
     const user = renderNamedKey();
-    expect(screen.getByText("1 of 2 can sign")).toBeTruthy();
+    expect(screen.getByText("All 2 wallets, and any added later.")).toBeTruthy();
 
     await pick(user, "Wallets", "Restrict wallet access");
     expect(screen.getByText("0 of 2 selected")).toBeTruthy();
