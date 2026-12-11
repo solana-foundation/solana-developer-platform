@@ -148,7 +148,7 @@ export const CAPABILITIES = [
   },
   {
     id: "custody-async-execution",
-    why: "Starts provider-owned execution of an already-signed transaction; only the custody runtime waist may.",
+    why: "Starts provider-owned execution of an unsigned transaction; only the custody runtime waist may.",
     symbols: [
       { file: `${API}/services/custody/signing/admitted-signer.ts`, name: "asyncTransactionsFor" },
     ],

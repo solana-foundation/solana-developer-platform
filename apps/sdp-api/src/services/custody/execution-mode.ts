@@ -58,7 +58,12 @@ export async function assertSynchronousCustodyWallet(
     movement: MovementId;
   }
 ): Promise<void> {
-  if ((await custodyWalletExecutionMode(env, scope)) === "async")
+  const wallet = await getDb(env).queryOne<{ provider: CustodyProvider }>(
+    "SELECT provider FROM custody_wallets WHERE id = ? AND organization_id = ? AND project_id = ?",
+    [scope.custodyWalletId, scope.organizationId, scope.projectId]
+  );
+  if (wallet === null) throw walletNotFound();
+  if (!CUSTODY_PROVIDER_CAPABILITIES[wallet.provider].supportsSynchronousSigning)
     throw badRequest("This custody provider requires async transaction execution", {
       reason: "async_custody_required",
     });

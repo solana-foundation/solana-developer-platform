@@ -115,7 +115,7 @@ const signProgramCall: AllowedEndpoint = {
     .looseObject({
       operation: z.literal("PROGRAM_CALL"),
       source: VAULT_SOURCE,
-      extraParameters: z.union([
+      extraParameters: z.discriminatedUnion("signOnly", [
         z.looseObject({ signOnly: z.literal(true) }),
         z.looseObject({ signOnly: z.literal(false), useDurableNonce: z.literal(true) }),
       ]),
