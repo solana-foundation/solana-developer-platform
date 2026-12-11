@@ -21,6 +21,7 @@ const protocolSecondTypes = {
   "earn_vault_withdrawal_requests.maturity_timestamp": "numeric",
   "earn_wallet_withdrawal_request_transactions.deadline_timestamp": "numeric",
   "earn_wallet_withdrawal_request_transactions.maturity_timestamp": "numeric",
+  "payment_subscription_plans.program_plan_created_at": "text",
   "private_channel_settlement_observations.block_time": "bigint",
 };
 
