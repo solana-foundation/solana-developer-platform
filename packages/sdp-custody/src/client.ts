@@ -473,7 +473,8 @@ export function createCustodyClient(
                 // A vault preflight may cross the cutoff. Only classify expiry as a
                 // definite refusal before the first mutation has left this client.
                 let mutationStarted = false;
-                const sendBeforeDeadline: Send = (outgoing) => {
+                const sendBeforeDeadline: Send = async (outgoing) => {
+                  if (!mutationStarted && outgoing.method === "POST") await hooks.admit();
                   if (!mutationStarted && !(Date.now() < approvalDeadline.getTime()))
                     throw new CustodyApprovalExpiredError();
                   if (outgoing.method === "POST") mutationStarted = true;

@@ -28,6 +28,7 @@ import {
   type ProviderCallRecord,
 } from "#/client";
 import {
+  AsyncCreateNotSentError,
   type Proposal,
   ProviderCallError,
   type SignResult,
@@ -491,6 +492,20 @@ describe("createCustodyClient", () => {
       });
     }
   );
+
+  it("rechecks async admission after the vault preflight and before its POST", async () => {
+    const admit = vi
+      .fn(ADMITTED)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("Permission revoked during vault preflight"));
+    const { hooks } = recorder(admit);
+    const { sent, client } = scenarioClient("async_transaction.create", hooks);
+    await expect(INVOKE["async_transaction.create"](client)).rejects.toBeInstanceOf(
+      AsyncCreateNotSentError
+    );
+    expect(admit).toHaveBeenCalledTimes(2);
+    expect(sent.map((request) => request.method)).toEqual(["GET"]);
+  });
 
   it.each([
     "wallet.sign",
