@@ -165,7 +165,7 @@ export function ApiKeyAccessSection({
         </p>
         <button
           type="button"
-          className="flex shrink-0 items-center gap-1 text-sm text-primary transition-colors hover:text-secondary"
+          className="flex shrink-0 items-center gap-1 text-sm font-medium text-primary transition-colors hover:text-secondary"
           aria-expanded={gridOpen}
           aria-controls={gridId}
           onClick={() => setGridOpen((open) => !open)}
