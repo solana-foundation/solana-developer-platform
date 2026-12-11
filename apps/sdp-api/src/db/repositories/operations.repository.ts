@@ -1124,10 +1124,9 @@ export function createOperationsRepository(db: DatabaseClient) {
     },
 
     /**
-     * The async lane's dispatch mark: only an attempt with neither signed bytes nor a proposal
-     * binding — a state only this lane produces — may take it, so a legacy signing pass can
-     * never inherit an async execution's uncertain-outcome boundary. A false result means this
-     * pass observes the row the first marker owns.
+     * Atomically assign the async lane and legacy observation/dispatch fences before create.
+     * Only an unsigned, unbound sync attempt can enter this lane. An existing async attempt
+     * may restore its observation fence after migration without opening a replacement.
      */
     async markAsyncDispatchStarted(
       scope: OperationScope,

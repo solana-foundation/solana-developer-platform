@@ -79,10 +79,9 @@ export async function verifiedAsyncTransactionReceipt(env: Env, row: CustodyAsyn
   const decoder = getCompiledTransactionMessageDecoder();
   const requestedMessage = decoder.decode(original.messageBytes);
   const executedMessage = decoder.decode(executed.messageBytes);
-  // The requested half resolves from the contents persisted at prepare time, which survive a
-  // table closing; a row prepared before that existed reads its tables live instead. The
-  // executed half rebuilds the provider's own loads from the receipt, which name every account
-  // the landed transaction used, so a closed table never blocks verification of either half.
+  // The requested half resolves from persisted prepare-time contents, which survive a table
+  // closing. The executed half uses the receipt's own loads, naming every account the landed
+  // transaction used. Neither half needs a live lookup-table read during recovery.
   const requestedAddresses = row.resolved_lookup_accounts;
   const executedAddresses = executedMessageLookupTables(
     executedMessage,
@@ -112,8 +111,8 @@ export async function verifiedAsyncTransactionReceipt(env: Env, row: CustodyAsyn
     .send();
   if (block === null || block.blockHeight === null)
     throw serviceUnavailable("Custody execution block is unavailable");
-  // A finalized nonce advance consumed this nonce at the inclusion height. This is an observed
-  // upper bound on its usability, never the input blockhash's approval deadline.
+  // Preserve the actual inclusion height as chain evidence. Legacy build validation retains
+  // its original cutoff; this observed height never becomes the request's approval deadline.
   const blockHeight = block.blockHeight.toString();
   const recorded = await repository.verified(row, wire, blockHeight);
   if (recorded.verification_status !== "verified")
@@ -184,7 +183,7 @@ export async function isAsyncCustodySignature(
 
 /**
  * The lookup-table contents a prepared message's accounts resolve through, for the execution row
- * to persist beside the build. Null when the message names no lookup table.
+ * to persist beside the build. Empty when the message names no lookup table.
  */
 export async function resolveRequestedLookupTables(
   unsignedTransaction: string
@@ -195,7 +194,7 @@ export async function resolveRequestedLookupTables(
   return lookupTableContents(message);
 }
 
-/** Reads a message's named tables live: the fallback for rows prepared before contents were kept. */
+/** Reads the requested message's named tables once, before reserving execution. */
 async function lookupTableContents(
   message: CompiledTransactionMessage
 ): Promise<AddressesByLookupTableAddress> {
