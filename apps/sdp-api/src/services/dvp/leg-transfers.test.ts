@@ -402,7 +402,13 @@ describe("syncDvpLegTransfers", () => {
 
   // An escrow address can outlive a trade. What happened there before this
   // trade existed is not this trade's history.
-  it("reads no further back than the trade's creation, less the create clock skew", async () => {
+  it("bounds escrow history by the trade's legacy UTC creation time and clock skew", async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv("TZ", "Asia/Tokyo");
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
     listSignatures.mockResolvedValueOnce([
       ...history([2]),
       // Four minutes before the row: inside the skew the close lookup allows.
@@ -413,7 +419,8 @@ describe("syncDvpLegTransfers", () => {
     served.set(sig(1), transaction({ post: "10" }));
     served.set(sig(2), transaction({ pre: "10", post: "30" }));
 
-    await syncDvpLegTransfers(reader, transfers, LEG, null, { remaining: 10 });
+    const leg = { ...LEG, createdAt: LEG.createdAt.slice(0, 19).replace("T", " ") };
+    await syncDvpLegTransfers(reader, transfers, leg, null, { remaining: 10 });
 
     expect(readTransaction.mock.calls.map(([requested]) => requested)).toEqual([sig(1), sig(2)]);
     expect(listSignatures).toHaveBeenCalledTimes(1);

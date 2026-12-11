@@ -25,6 +25,7 @@
 import { getSignatureStatuses, type SolanaRpc } from "@sdp/rpc/solana";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
 import { withTransientRpcRetry } from "@sdp/rpc/transient";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import {
   type Address,
   isAddress,
@@ -326,7 +327,7 @@ export interface DvpLegTransferBudget {
 
 /** The earliest block time, in Unix seconds, a transaction for this trade can carry. */
 function historyFloor(leg: DvpLegEscrow): bigint {
-  const createdAtMs = Date.parse(leg.createdAt);
+  const createdAtMs = parseStoredTimestamp(leg.createdAt);
   if (Number.isNaN(createdAtMs)) {
     throw new Error(`trade ${leg.tradeId} has an unreadable created_at`);
   }

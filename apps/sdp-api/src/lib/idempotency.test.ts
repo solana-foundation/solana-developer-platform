@@ -1,8 +1,9 @@
 import { canonicalJson } from "@sdp/types/idempotency";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppError } from "@/lib/errors";
 import {
   buildEarnVaultParRedemptionFingerprint,
+  isAbandonedReservation,
   normalizeForFingerprint,
   resolveIdempotencyReplay,
 } from "./idempotency";
@@ -35,6 +36,29 @@ describe("resolveIdempotencyReplay", () => {
     await expect(resolveIdempotencyReplay(async () => row, "fp")).rejects.toSatisfy(
       (error: unknown) => error instanceof AppError && error.code === "CONFLICT"
     );
+  });
+});
+
+describe("isAbandonedReservation", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it("uses UTC for a legacy update timestamp at the abandonment cutoff", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    const clock = vi.spyOn(Date, "now");
+    const row = { status: "pending", updated_at: "2026-01-02 03:04:05" };
+
+    clock.mockReturnValue(Date.parse("2026-01-02T03:14:04.999Z"));
+    expect(isAbandonedReservation(row)).toBe(false);
+
+    clock.mockReturnValue(Date.parse("2026-01-02T03:14:05.000Z"));
+    expect(isAbandonedReservation(row)).toBe(true);
+  });
+
+  it("keeps a reservation pending when its update timestamp is unreadable", () => {
+    expect(isAbandonedReservation({ status: "pending", updated_at: "invalid" })).toBe(false);
   });
 });
 
