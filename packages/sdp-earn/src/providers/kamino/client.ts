@@ -12,6 +12,7 @@ import type {
   ProviderStrategySnapshot,
 } from "#/types";
 import { KAMINO_API_URL, KAMINO_REQUEST_TIMEOUT_MS } from "./api";
+import { truncateKaminoApy } from "./apy-truncate";
 import { readKaminoComposition } from "./composition";
 import { listKaminoDevnetVaults } from "./devnet";
 
@@ -157,16 +158,6 @@ const KAMINO_METRICS_MAX_PAGES = 20;
 // --- Normalization helpers ---
 
 /**
- * Plain decimal, NO exponent — the shape `truncateKaminoApy` can slice.
- *
- * Deliberately narrower than what Kamino's numeric strings can be (see
- * `kaminoUsd`): a rate is truncated by string surgery, so `1e-7` has no digit
- * at the position the slice would cut and must be refused rather than
- * mis-read. Every `apy` observed on the live shelf is plain decimal.
- */
-const KAMINO_PLAIN_DECIMAL = /^-?\d+(\.\d+)?$/;
-
-/**
  * Parse a USD figure from Kamino, accepting the FULL numeric grammar it emits.
  *
  * Kamino serializes small balances in exponent form — `tokensAvailableUsd`
@@ -182,81 +173,6 @@ function kaminoUsd(value: string | null | undefined): number | undefined {
   if (!trimmed) return undefined;
   const parsed = Number(trimmed);
   return Number.isFinite(parsed) ? parsed : undefined;
-}
-
-/** APY decimal places kept. Six is a hundredth of a basis point — well past
- * anything a rate display or a yield calculation needs. */
-const APY_DECIMAL_PLACES = 6;
-
-/**
- * Add one unit at the last retained decimal place of a magnitude, carrying by
- * hand. `digits` is the integer part concatenated with the fractional part
- * padded to exactly `APY_DECIMAL_PLACES`, so "0012345" (0.012345) → "0012346",
- * and "0999999" (0.999999) → "1000000".
- *
- * Long addition on a string, because the whole point is that no float touches a
- * rate: `0.012345 + 0.000001` is not `0.012346` in a double.
- */
-function bumpLastPlace(digits: string): string {
-  const out = [...digits];
-  for (let i = out.length - 1; i >= 0; i -= 1) {
-    if (out[i] === "9") {
-      out[i] = "0";
-      continue;
-    }
-    out[i] = String(Number(out[i]) + 1);
-    return out.join("");
-  }
-  // Every digit carried — the magnitude gained a place (0.999999 → 1.000000).
-  return `1${out.join("")}`;
-}
-
-/**
- * Kamino sends rates as decimal strings up to 21 places
- * (`"0.05925349346419595"`). Cut them to `APY_DECIMAL_PLACES` by STRING
- * SURGERY, never by `Number()` — the package rule is that no float touches a
- * rate, and a round-trip through a double silently re-renders the tail it
- * cannot hold.
- *
- * The invariant is directional, not "truncate": **SDP never quotes a rate above
- * the one the provider reported.** For a positive rate that means dropping the
- * tail. For a NEGATIVE rate — four vaults on the current shelf report one, and a
- * vault genuinely losing value must not be shown as flat — dropping the tail
- * moves the number UP (`-0.0123456789` → `-0.012345`, and a sub-precision loss
- * → `0`), which is the opposite of the invariant. So a negative value with a
- * non-zero discarded tail is floored AWAY from zero instead: `-0.012346`, and
- * `-0.0000000001` → `-0.000001`, the smallest loss this precision can express.
- * A negative value whose tail is all zeros is already exact and is left alone.
- *
- * Anything unparseable answers undefined, which renders as "no rate yet" rather
- * than a fabricated 0%.
- */
-export function truncateKaminoApy(value: string | null | undefined): string | undefined {
-  const trimmed = value?.trim();
-  if (!trimmed || !KAMINO_PLAIN_DECIMAL.test(trimmed)) {
-    return undefined;
-  }
-  const point = trimmed.indexOf(".");
-  if (point === -1) {
-    return trimmed;
-  }
-
-  const negative = trimmed.startsWith("-");
-  const magnitude = negative ? trimmed.slice(1) : trimmed;
-  const [whole = "0", fraction = ""] = magnitude.split(".");
-  const kept = fraction.slice(0, APY_DECIMAL_PLACES);
-  const discarded = fraction.slice(APY_DECIMAL_PLACES);
-
-  let digits = whole + kept.padEnd(APY_DECIMAL_PLACES, "0");
-  if (negative && /[1-9]/.test(discarded)) {
-    digits = bumpLastPlace(digits);
-  }
-
-  const cut = digits.length - APY_DECIMAL_PLACES;
-  const rebuilt = `${digits.slice(0, cut)}.${digits.slice(cut)}`.replace(/\.?0+$/, "");
-  // A positive value smaller than the retained precision cuts to "" or "0";
-  // report the zero rather than an empty string or a signed zero.
-  return rebuilt === "" || rebuilt === "0" ? "0" : `${negative ? "-" : ""}${rebuilt}`;
 }
 
 /**

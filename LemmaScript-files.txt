@@ -1,0 +1,1 @@
+packages/sdp-earn/src/providers/kamino/apy-truncate.ts 120 --isolate-assertions
