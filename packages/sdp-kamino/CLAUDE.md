@@ -97,21 +97,15 @@ it sets the fee payer at compile time and signs post-compile via
 `signAsFeePayer(bytes)`. The field is `rentPayer` here to keep the two apart, and
 it defaults to the owner.
 
-**The sponsor may be named here on devnet, and PRO-1736 does exactly that.** This
-section used to forbid it; the reversal is deliberate, so the reasoning is
-recorded rather than dropped. The objection was that a sponsor would be billed for
-rent its `FeePayerPolicy` might refuse and that `sponsorship-budget.service.ts`
-did not account for. Both were verified against the deployed configuration:
+Eligible custody movements can use Kora as both fee payer and `rentPayer`.
+On mainnet this requires the approved project window in
+`docs/decisions/0002-earn-provider-pluggability.md`.
 
 - Kora gates fee-payer-funded ATA creation on one flag,
-  `fee_payer_policy.system.allow_create_account` (its
-  `validate_ata_create_instructions` returns early when true). devnet sets it
-  true; mainnet keeps it false and sdp-infra's `validate-policy.py` fails CI on
-  any `true` there.
-- The budget prices it, because that same flag is one of the authorities that
-  makes the per-transaction reservation `networkFee + max_allowed_lamports`
-  instead of the fee alone. devnet reserves ~9.9M lamports against ~2.04M of real
-  ATA rent, so it over-reserves.
+  `fee_payer_policy.system.allow_create_account`. Both managed cluster policies
+  allow it. The mainnet policy limits fee payer authority to account creation.
+- The budget reserves `networkFee + max_allowed_lamports` and reconciles actual
+  lamports after execution.
 
 Rent stays in the share ATA after an exit. A pre-build read and a
 recorded creation claim cannot prove who paid for its current instance:
