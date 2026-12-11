@@ -16,7 +16,6 @@ import { Fragment, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { shortenAddress } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import type { PaymentsIssuedTokenSymbol } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
-import { formatDateTime } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import { RecurringPaymentRunHistory } from "@/app/(session)/dashboard/[projectId]/payments/recurring/recurring-payment-collection-history";
 import { refreshIfOutcomeUnknown } from "@/app/(session)/dashboard/[projectId]/payments/recurring/recurring-payment-detail-state";
 import type { Translate } from "@/app/(session)/dashboard/[projectId]/payments/recurring/recurring-payments-shared";
@@ -35,6 +34,7 @@ import { useCanWrite } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
+import { formatDateTime } from "@/lib/date-format";
 import { explorerAddressUrl, explorerTxUrl } from "@/lib/explorer";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
@@ -97,7 +97,7 @@ function statusBand({
   timeZone: string;
   t: Translate;
 }): Band {
-  const next = formatDateTime(subscription.nextCollectionDueAt, locale, timeZone);
+  const next = formatDateTime(locale, timeZone, subscription.nextCollectionDueAt);
   switch (subscription.status) {
     case "pending_authorization":
       return { tone: "warn", body: t("DashboardPayments.subscriptions.band.pending") };
@@ -128,7 +128,7 @@ function statusBand({
         tone: "info",
         body: t("DashboardPayments.subscriptions.band.canceling", {
           date:
-            formatDateTime(subscription.cancelAt, locale, timeZone) ||
+            formatDateTime(locale, timeZone, subscription.cancelAt) ||
             t("DashboardPayments.subscriptions.periodEnd"),
         }),
       };
@@ -340,14 +340,14 @@ function WhatItCollectsBlock({
         </RecordLine>
         <RecordLine label={t("DashboardPayments.subscriptions.nextCollection")}>
           {subscription.nextCollectionDueAt ? (
-            formatDateTime(subscription.nextCollectionDueAt, locale, timeZone)
+            formatDateTime(locale, timeZone, subscription.nextCollectionDueAt)
           ) : (
             <span className="text-tertiary">{t("DashboardPayments.subscriptions.nothingDue")}</span>
           )}
         </RecordLine>
         {subscription.cancelAt || subscription.canceledAt ? (
           <RecordLine label={t("DashboardPayments.subscriptions.ends")}>
-            {formatDateTime(subscription.canceledAt ?? subscription.cancelAt, locale, timeZone)}
+            {formatDateTime(locale, timeZone, subscription.canceledAt ?? subscription.cancelAt)}
           </RecordLine>
         ) : null}
       </dl>
@@ -468,10 +468,10 @@ function SubscriptionRecordDetails({ subscription }: { subscription: PaymentSubs
         </dl>
         <dl>
           <RecordLine label={t("DashboardPayments.subscriptions.created")}>
-            {formatDateTime(subscription.createdAt, locale, timeZone)}
+            {formatDateTime(locale, timeZone, subscription.createdAt)}
           </RecordLine>
           <RecordLine label={t("DashboardPayments.subscriptions.updated")}>
-            {formatDateTime(subscription.updatedAt, locale, timeZone)}
+            {formatDateTime(locale, timeZone, subscription.updatedAt)}
           </RecordLine>
         </dl>
       </RecordColumns>

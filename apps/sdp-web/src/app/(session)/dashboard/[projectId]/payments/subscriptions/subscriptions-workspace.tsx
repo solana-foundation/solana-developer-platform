@@ -23,7 +23,6 @@ import { toast } from "sonner";
 import { z } from "zod";
 import { shortenAddress } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import type { PaymentsIssuedTokenSymbol } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
-import { formatDate } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import {
   PAYMENTS_TABLE_CELL,
   PAYMENTS_TABLE_HEAD,
@@ -34,6 +33,7 @@ import { RecordBlock, RecordStack } from "@/components/refresh-record";
 import { useCanWrite } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
+import { formatDate } from "@/lib/date-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { SubscriptionPlanCreateForm } from "./subscription-plan-create-form";
 import {
@@ -236,7 +236,7 @@ function PlansTable({
                     )}
                   >
                     {plan.activatedAt
-                      ? formatDate(plan.activatedAt, locale, timeZone)
+                      ? formatDate(locale, timeZone, plan.activatedAt)
                       : t("DashboardPayments.subscriptions.notActivated")}
                   </TableCell>
                   <TableCell className={cn(PAYMENTS_TABLE_CELL, "text-right")}>
@@ -376,7 +376,7 @@ function SubscriptionsTable({
                   )}
                 >
                   {subscription.nextCollectionDueAt
-                    ? formatDate(subscription.nextCollectionDueAt, locale, timeZone)
+                    ? formatDate(locale, timeZone, subscription.nextCollectionDueAt)
                     : t("DashboardPayments.subscriptions.nothingDue")}
                 </TableCell>
               </TableRow>
