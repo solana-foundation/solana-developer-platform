@@ -1086,9 +1086,15 @@ export function createOperationsRepository(db: DatabaseClient) {
         if (refusal !== undefined) {
           const error = operationSchema.shape.error.parse(refusal);
           await tx.execute(
-            `UPDATE operations SET error=?::jsonb, updated_at=sdp_iso_now()
+            `UPDATE operations SET error=?::jsonb, updated_at=sdp_iso_now(),
+              cancel_requested_at = CASE WHEN ? = 'async' THEN COALESCE(cancel_requested_at, sdp_iso_now()) ELSE cancel_requested_at END
             WHERE id=? AND ${scopeSql}`,
-            [JSON.stringify(error), claim.operation.id, ...scopeValues(scope)]
+            [
+              JSON.stringify(error),
+              attempt.executionLane,
+              claim.operation.id,
+              ...scopeValues(scope),
+            ]
           );
         }
         return parseAttempt(updated);

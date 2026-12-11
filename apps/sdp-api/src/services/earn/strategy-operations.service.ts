@@ -731,7 +731,12 @@ async function advanceActiveEarnOperation(
     signedTransaction,
     observeOnly,
     admit: async () => {
-      if (stopping) return { allowed: false, error: claim.operation.error };
+      if (
+        stopping ||
+        recordedDepositRefusal(claim.operation) !== null ||
+        claim.operation.error?.code === "SIGNING_REJECTED"
+      )
+        return { allowed: false, error: claim.operation.error };
       if (await admitNewEffect({ beforeBroadcast: true })) return { allowed: true };
       return { allowed: false, error: refusal ?? claim.operation.error ?? PERMISSION_WITHDRAWN };
     },

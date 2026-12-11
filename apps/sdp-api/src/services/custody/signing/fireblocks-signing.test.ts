@@ -18,9 +18,7 @@ import {
 import { getAdvanceNonceAccountInstruction } from "@solana-program/system";
 import { afterEach, aroundEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { asTransactionalClient, getDb } from "@/db/client";
-import {
-  CustodyAsyncTransactionsRepository,
-} from "@/db/repositories/custody-async-transactions.repository";
+import { CustodyAsyncTransactionsRepository } from "@/db/repositories/custody-async-transactions.repository";
 import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositories/earn-wallet-transactions.repository";
 import { runAsMoneyPrincipal } from "@/lib/money-principal";
 import {
@@ -32,6 +30,7 @@ import {
   verifiedAsyncTransactionReceipt,
 } from "@/services/custody/signing/async-transaction-receipt";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
+import * as admittedSigner from "@/services/custody/signing/admitted-signer";
 import { reserveAsyncEarnDeposit } from "@/services/earn/async-custody";
 import { createSponsorshipFeePayment } from "@/services/sponsorship.service";
 import { inSandboxScope, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
@@ -353,6 +352,13 @@ describe("Fireblocks executes asynchronously", () => {
     ).toHaveLength(1);
   });
 
+  it("records adapter setup failure as unsent before any provider call", async () => {
+    const input = await setup(BYOK_WALLET);
+    vi.spyOn(admittedSigner, "asyncTransactionsFor").mockRejectedValue(new Error("Sender setup failed"));
+    expect(await advanceAsyncCustodyTransaction(input)).toMatchObject({status: "failed", error: "not_sent"});
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
   it("rolls back the execution reservation if domain admission fails", async () => {
     const input = await setup(BYOK_WALLET);
     await expect(
@@ -567,56 +573,64 @@ describe("finalized async custody evidence", () => {
     expect(rpc.calls.map((call) => call.method)).not.toContain("sendTransaction");
   });
 
-  it("reserves Earn exposure before provider acceptance and counts concurrent replay only once", async () => {
-    const input = await setup(BYOK_WALLET);
-    const buildId = "earn_wallet_transaction_async";
-    await createPostgresEarnWalletTransactionsRepository(getDb(env)).create({
-      id: buildId,
-      ...scope,
-      environment: "sandbox",
-      provider: "veda",
-      custodyWalletId: BYOK_WALLET,
-      feeMode: "wallet",
-      direction: "deposit",
-      ownerAddress: WALLET.address,
-      vaultAddress: WALLET.address,
-      tokenMint: WALLET.address,
-      shareMint: WALLET.address,
-      label: "Async build",
-      denomination: WALLET.address,
-      amountRequested: "10",
-      createsShareAccount: false,
-      unsignedTransaction: getBase64EncodedWireTransaction(input.transaction),
-      lastValidBlockHeight: "1",
-    });
-    const reserved = { ...input, reserve: reserveAsyncEarnDeposit(env, scope, buildId) };
-    const results = await Promise.all([
-      advanceAsyncCustodyTransaction(reserved),
-      advanceAsyncCustodyTransaction(reserved),
-    ]);
-    expect(new Set(results.map((row) => row.id)).size).toBe(1);
-    const exposure = await getDb(env).queryOne<{ value: string }>(
-      "SELECT earn_vault_deposit_exposure(?, ?, ?)::text AS value",
-      ["sandbox", "veda", WALLET.address]
-    );
-    expect(exposure?.value).toBe("10");
-    expect(
-      providerFetch.mock.calls.filter((call) => new Request(...call).method === "POST")
-    ).toHaveLength(1);
-    providerFetch.mockImplementation(async (...args) =>
-      safeProxyRequest(new Request(...args)) === null ? rpcFetch(...args) : answer("CANCELLED")
-    );
-    await advanceAsyncCustodyTransaction({
-      ...reserved,
-      allowCreate: false,
-      cancelRequested: true,
-    });
-    const released = await getDb(env).queryOne<{ value: string }>(
-      "SELECT earn_vault_deposit_exposure(?, ?, ?)::text AS value",
-      ["sandbox", "veda", WALLET.address]
-    );
-    expect(released?.value).toBe("0");
-  });
+  it.each(["CANCELLED", "COMPLETED"])(
+    "preserves the correct exposure after %s and counts replay once",
+    async (outcome) => {
+      const input = await setup(BYOK_WALLET);
+      const buildId = "earn_wallet_transaction_async";
+      await createPostgresEarnWalletTransactionsRepository(getDb(env)).create({
+        id: buildId,
+        ...scope,
+        environment: "sandbox",
+        provider: "veda",
+        custodyWalletId: BYOK_WALLET,
+        feeMode: "wallet",
+        direction: "deposit",
+        ownerAddress: WALLET.address,
+        vaultAddress: WALLET.address,
+        tokenMint: WALLET.address,
+        shareMint: WALLET.address,
+        label: "Async build",
+        denomination: WALLET.address,
+        amountRequested: "10",
+        createsShareAccount: false,
+        unsignedTransaction: getBase64EncodedWireTransaction(input.transaction),
+        lastValidBlockHeight: "1",
+      });
+      const reserved = { ...input, reserve: reserveAsyncEarnDeposit(env, scope, buildId) };
+      const results = await Promise.all([
+        advanceAsyncCustodyTransaction(reserved),
+        advanceAsyncCustodyTransaction(reserved),
+      ]);
+      expect(new Set(results.map((row) => row.id)).size).toBe(1);
+      const exposure = await getDb(env).queryOne<{ value: string }>(
+        "SELECT earn_vault_deposit_exposure(?, ?, ?)::text AS value",
+        ["sandbox", "veda", WALLET.address]
+      );
+      expect(exposure?.value).toBe("10");
+      expect(
+        providerFetch.mock.calls.filter((call) => new Request(...call).method === "POST")
+      ).toHaveLength(1);
+      providerFetch.mockImplementation(async (...args) =>
+        safeProxyRequest(new Request(...args)) === null ? rpcFetch(...args) : answer(outcome)
+      );
+      await advanceAsyncCustodyTransaction({
+        ...reserved,
+        allowCreate: false,
+        cancelRequested: true,
+      });
+      if (outcome === "COMPLETED") {
+        const completed = await input.repository.get(input.externalId);
+        assert.isNotNull(completed);
+        await input.repository.verificationRefused(completed, "Economic instruction changed");
+      }
+      const released = await getDb(env).queryOne<{ value: string }>(
+        "SELECT earn_vault_deposit_exposure(?, ?, ?)::text AS value",
+        ["sandbox", "veda", WALLET.address]
+      );
+      expect(released?.value).toBe(outcome === "COMPLETED" ? "10" : "0");
+    }
+  );
 
   it("runs another custodian adapter through the same durable executor", async () => {
     await seedManagedCustodyWallet(getDb(env), {

@@ -843,9 +843,12 @@ export class CustodyRuntimeTargets {
       } else {
         if (!hasCustodyDefinition(target.provider))
           throw conflict("Custody provider has no async implementation");
-        if (creates) await assertManagedCustodyUseAllowed(this.db, {
-          organizationId: wallet.organizationId, projectId: wallet.projectId, provider: target.provider,
-        });
+        if (creates)
+          await assertManagedCustodyUseAllowed(this.db, {
+            organizationId: wallet.organizationId,
+            projectId: wallet.projectId,
+            provider: target.provider,
+          });
         access = managedAccess(this.env, target.provider);
         account = { mode: "managed" };
       }
@@ -896,7 +899,10 @@ export class CustodyRuntimeTargets {
         } catch (error) {
           throw new AsyncTransactionNotSentError(error);
         }
-        return (await clientFor(current)).create({
+        const calls = await clientFor(current).catch((cause: unknown) => {
+          throw new AsyncTransactionNotSentError(cause);
+        });
+        return calls.create({
           approvalDeadline,
           wallet: current.wallet,
           transaction,
