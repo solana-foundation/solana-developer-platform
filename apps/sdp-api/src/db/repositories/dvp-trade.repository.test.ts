@@ -2,7 +2,7 @@ import { DVP_SETTLEMENT_AVAILABILITY } from "@sdp/types/dvp";
 import { type Address, address, getBase58Decoder, signature } from "@solana/kit";
 import { generateKeyPairSigner } from "@solana/signers";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { getDb } from "@/db/client";
+import { asTransactionalClient, getDb } from "@/db/client";
 import { deriveDvpSettlementAvailability } from "@/services/dvp/observe";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
@@ -622,7 +622,6 @@ describe("DvpTradeRepository (postgres)", () => {
   });
 
   it("sweeps closed trades by close time and always includes open trades", async () => {
-    const db = getDb(env);
     await repo.create(tradeInsert({ id: "dvp_closed_old" }));
     await repo.create(
       tradeInsert({
@@ -636,35 +635,58 @@ describe("DvpTradeRepository (postgres)", () => {
         swapDvp: address("SwapP11111111111111111111111111111111111111"),
       })
     );
-    await db
-      .prepare(
-        `UPDATE dvp_trades
-            SET status = 'settled',
-                closed_at = CURRENT_TIMESTAMP - INTERVAL '8 days',
-                updated_at = sdp_iso_now()
-          WHERE id = 'dvp_closed_old'`
-      )
-      .run();
-    await db
-      .prepare(
-        `UPDATE dvp_trades
-            SET status = 'cancelled',
-                closed_at = CURRENT_TIMESTAMP - INTERVAL '6 days'
-          WHERE id = 'dvp_closed_recent'`
-      )
-      .run();
-    await db
-      .prepare(
-        `UPDATE dvp_trades
-            SET status = 'created',
-                updated_at = CURRENT_TIMESTAMP - INTERVAL '30 days'
-          WHERE id = 'dvp_open_old'`
-      )
-      .run();
+    const listed = await getDb(env).transaction(async (tx) => {
+      await tx.execute("SET LOCAL TIME ZONE 'America/Los_Angeles'");
+      await tx.execute(`
+        UPDATE dvp_trades
+           SET status = 'settled',
+               closed_at = to_char(
+                 (CURRENT_TIMESTAMP - INTERVAL '169 hours') AT TIME ZONE 'UTC',
+                 'YYYY-MM-DD HH24:MI:SS'
+               ),
+               updated_at = sdp_iso_now()
+         WHERE id = 'dvp_closed_old'
+      `);
+      await tx.execute(`
+        UPDATE dvp_trades
+           SET status = 'cancelled',
+               closed_at = sdp_format_timestamp(
+                 CURRENT_TIMESTAMP - INTERVAL '168 hours' + INTERVAL '1 millisecond'
+               )
+         WHERE id = 'dvp_closed_recent'
+      `);
+      await tx.execute(`
+        UPDATE dvp_trades
+           SET status = 'created',
+               updated_at = sdp_format_timestamp(CURRENT_TIMESTAMP - INTERVAL '30 days')
+         WHERE id = 'dvp_open_old'
+      `);
+      return createPostgresDvpTradeRepository(asTransactionalClient(tx)).listOpenForReconciliation({
+        environment: "sandbox",
+        limit: 10,
+      });
+    });
+
+    expect(listed.map((trade) => trade.id).sort()).toEqual(["dvp_closed_recent", "dvp_open_old"]);
+  });
+
+  it("sweeps valid work when a closed trade has an unreadable close time", async () => {
+    await repo.create(tradeInsert({ id: "dvp_open" }));
+    await repo.create(
+      tradeInsert({
+        id: "dvp_closed_bad_timestamp",
+        swapDvp: address("SwapR11111111111111111111111111111111111111"),
+      })
+    );
+    await getDb(env).execute(`
+      UPDATE dvp_trades
+         SET status = 'settled', closed_at = 'unreadable'
+       WHERE id = 'dvp_closed_bad_timestamp'
+    `);
 
     const listed = await repo.listOpenForReconciliation({ environment: "sandbox", limit: 10 });
 
-    expect(listed.map((trade) => trade.id).sort()).toEqual(["dvp_closed_recent", "dvp_open_old"]);
+    expect(listed.map((trade) => trade.id)).toEqual(["dvp_open"]);
   });
 
   it("sweeps only the requested environment's open trades", async () => {
@@ -721,8 +743,9 @@ describe("DvpTradeRepository (postgres)", () => {
         .prepare(
           `UPDATE dvp_trades
               SET status = ?, observed_at = ?, escrow_a_amount = ?, escrow_b_amount = ?,
-                  closed_at = CASE WHEN ?::int IS NULL THEN NULL
-                                   ELSE (CURRENT_TIMESTAMP - make_interval(days => ?::int))::text END
+                  closed_at = sdp_format_timestamp(
+                    CURRENT_TIMESTAMP - ?::int * INTERVAL '24 hours'
+                  )
             WHERE id = ?`
         )
         .bind(
@@ -731,7 +754,6 @@ describe("DvpTradeRepository (postgres)", () => {
           state.escrows?.[0] ?? null,
           state.escrows?.[1] ?? null,
           state.closedDaysAgo ?? null,
-          state.closedDaysAgo ?? null,
           id
         )
         .run();
@@ -739,6 +761,34 @@ describe("DvpTradeRepository (postgres)", () => {
 
     /** An expiry an hour ago, in unix seconds. */
     const RECENT_EXPIRY = String(Math.floor(Date.now() / 1000) - 3_600);
+
+    it("orders observations and creation times by instant within a lane", async () => {
+      await seedLaned("dvp_older", 0, {
+        status: "created",
+        observedAt: "2026-09-01T01:00:00.000Z",
+      });
+      await seedLaned("dvp_newer", 1, {
+        status: "created",
+        observedAt: "2026-09-01 02:00:00",
+      });
+      await seedLaned("dvp_created_first", 2, {
+        status: "created",
+        observedAt: "2026-09-01T04:00:00+02:00",
+      });
+      await getDb(env).execute(`
+        UPDATE dvp_trades
+           SET created_at = CASE id WHEN 'dvp_created_first' THEN '2026-08-31T23:00:00.000Z'
+                                                   ELSE '2026-08-31 23:30:00' END
+      `);
+
+      const listed = await repo.listOpenForReconciliation({ environment: "sandbox", limit: 3 });
+
+      expect(listed.map((trade) => trade.id)).toEqual([
+        "dvp_older",
+        "dvp_created_first",
+        "dvp_newer",
+      ]);
+    });
 
     it("gives expired and late-deposit work their share when live trades fill the limit", async () => {
       for (let index = 0; index < 6; index += 1) {
