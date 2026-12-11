@@ -127,23 +127,35 @@ const attemptRowSchema = z.object({
 });
 
 // Explicit projections: a `*` statement cached on a connection fails with
-// "cached plan must not change result type" once a migration adds a column.
+// "cached plan must not change result type" once a migration adds a column. A timestamptz column
+// is read back as UTC text with milliseconds (`sdp_format_timestamp`), as the API emits it.
 const PLAN_COLUMNS = `id, organization_id, project_id, owner_wallet_id, owner_address, token,
        amount, period_hours, program_plan_id, plan_pda, destination_address, puller_wallet_id,
        puller_address, metadata_uri, status, destination_counterparty_account_id,
        destination_wallet_id, program_plan_created_at, activation_signature,
-       activation_last_valid_block_height, activation_claimed_at, activated_at,
-       puller_custody_wallet_id, created_by, created_at, updated_at`;
+       activation_last_valid_block_height, sdp_format_timestamp(activation_claimed_at) AS activation_claimed_at,
+       sdp_format_timestamp(activated_at) AS activated_at, puller_custody_wallet_id, created_by,
+       created_at, updated_at`;
 const SUBSCRIPTION_COLUMNS = `id, organization_id, project_id, plan_id, counterparty_id,
        subscriber_address, subscriber_token_account, subscription_pda,
        subscription_authority_address, authorization_signature, status, current_period_start_at,
        next_collection_due_at, cancel_at, canceled_at, paused_reason, failed_collection_attempts,
-       last_reconciled_at, created_by, created_at, updated_at`;
-/** A column list qualified by a table alias, for a query that joins. */
+       sdp_format_timestamp(last_reconciled_at) AS last_reconciled_at, created_by, created_at,
+       updated_at`;
+/**
+ * A column list qualified by a table alias, for a query that joins. A projected timestamptz
+ * (`sdp_format_timestamp(column) AS column`) qualifies the column inside the call.
+ */
 function qualified(columns: string, alias: string): string {
   return columns
     .split(",")
-    .map((column) => `${alias}.${column.trim()}`)
+    .map((column) => {
+      const entry = column.trim();
+      const projected = /^sdp_format_timestamp\((\w+)\) AS (\w+)$/.exec(entry);
+      return projected
+        ? `sdp_format_timestamp(${alias}.${projected[1]}) AS ${projected[2]}`
+        : `${alias}.${entry}`;
+    })
     .join(", ");
 }
 const ATTEMPT_COLUMN_NAMES = [
@@ -421,6 +433,14 @@ const preparedTransactionRowSchema = z.object({
   updated_at: z.string(),
 });
 
+const PREPARED_TRANSACTION_COLUMNS = `id, organization_id, project_id, subscription_id, operation,
+       subscriber_address, fee_payer, unsigned_transaction, last_valid_block_height, status,
+       signed_transaction, signature, request_id, error, created_by, initiated_by_key_id,
+       sdp_format_timestamp(submitted_at) AS submitted_at,
+       sdp_format_timestamp(finished_at) AS finished_at,
+       sdp_format_timestamp(created_at) AS created_at,
+       sdp_format_timestamp(updated_at) AS updated_at`;
+
 function mapPreparedTransactionRow(
   row: Record<string, unknown>
 ): PaymentSubscriptionPreparedTransactionRow {
@@ -440,7 +460,7 @@ async function updatePreparedTransaction(
         SET ${set}
       WHERE id = ? AND organization_id = ? AND project_id = ? AND subscription_id = ?
         AND ${guard}
-      RETURNING *`,
+      RETURNING ${PREPARED_TRANSACTION_COLUMNS}`,
     [...setValues, key.id, key.organizationId, key.projectId, key.subscriptionId, ...guardValues]
   );
   return row === null ? null : mapPreparedTransactionRow(row);
@@ -673,7 +693,7 @@ export function createPostgresPaymentSubscriptionsRepository(
 
     async getLivePreparedTransaction(params) {
       const row = await db.queryOne<Record<string, unknown>>(
-        `SELECT * FROM payment_subscription_prepared_transactions
+        `SELECT ${PREPARED_TRANSACTION_COLUMNS} FROM payment_subscription_prepared_transactions
           WHERE organization_id = ? AND project_id = ? AND subscription_id = ? AND operation = ?
             AND status = ANY(?::text[])`,
         [
@@ -689,7 +709,7 @@ export function createPostgresPaymentSubscriptionsRepository(
 
     async getPreparedTransactionById(params) {
       const row = await db.queryOne<Record<string, unknown>>(
-        `SELECT * FROM payment_subscription_prepared_transactions
+        `SELECT ${PREPARED_TRANSACTION_COLUMNS} FROM payment_subscription_prepared_transactions
           WHERE id = ? AND organization_id = ? AND project_id = ? AND subscription_id = ?`,
         [params.id, params.organizationId, params.projectId, params.subscriptionId]
       );
@@ -719,7 +739,7 @@ export function createPostgresPaymentSubscriptionsRepository(
          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, 'built', ?, ?, ?, ?)
          ON CONFLICT (subscription_id, operation)
            WHERE status IN (${LIVE_PREPARED_TRANSACTION_STATUS_LIST}) DO NOTHING
-         RETURNING *`,
+         RETURNING ${PREPARED_TRANSACTION_COLUMNS}`,
         [
           input.id,
           input.organizationId,
@@ -819,7 +839,7 @@ export function createPostgresPaymentSubscriptionsRepository(
 
     async getLatestSentPreparedTransaction(params) {
       const row = await db.queryOne<Record<string, unknown>>(
-        `SELECT * FROM payment_subscription_prepared_transactions
+        `SELECT ${PREPARED_TRANSACTION_COLUMNS} FROM payment_subscription_prepared_transactions
           WHERE organization_id = ? AND project_id = ? AND subscription_id = ? AND operation = ?
             AND signature IS NOT NULL
           ORDER BY submitted_at DESC NULLS LAST, id DESC
@@ -860,7 +880,7 @@ export function createPostgresPaymentSubscriptionsRepository(
               AND tx.project_id = canceled.project_id
               AND tx.${expire.sql}
          )
-         SELECT ${SUBSCRIPTION_COLUMNS} FROM canceled`,
+         SELECT * FROM canceled`,
         [
           params.canceledAt,
           params.canceledAt,
@@ -1033,7 +1053,7 @@ export function createPostgresPaymentSubscriptionsRepository(
     async listStaleSubmittingPreparedTransactions({ environment, claimedBefore, limit }) {
       const result = await db
         .prepare(
-          `SELECT tx.* FROM payment_subscription_prepared_transactions tx
+          `SELECT ${qualified(PREPARED_TRANSACTION_COLUMNS, "tx")} FROM payment_subscription_prepared_transactions tx
              JOIN projects p ON p.id = tx.project_id
             WHERE p.environment = ? AND tx.status = 'submitting' AND tx.submitted_at < ?
             ORDER BY tx.submitted_at ASC, tx.id ASC
@@ -1047,7 +1067,7 @@ export function createPostgresPaymentSubscriptionsRepository(
     async listSubmittedPreparedTransactions({ environment, limit }) {
       const result = await db
         .prepare(
-          `SELECT tx.* FROM payment_subscription_prepared_transactions tx
+          `SELECT ${qualified(PREPARED_TRANSACTION_COLUMNS, "tx")} FROM payment_subscription_prepared_transactions tx
              JOIN projects p ON p.id = tx.project_id
             WHERE p.environment = ? AND tx.status = 'submitted'
             ORDER BY tx.updated_at ASC, tx.id ASC
@@ -1386,7 +1406,7 @@ export function createPostgresPaymentSubscriptionsRepository(
                     CASE WHEN ?::boolean THEN ? ELSE next_collection_due_at END,
                   cancel_at = CASE WHEN ?::boolean THEN ? ELSE cancel_at END,
                   canceled_at = CASE WHEN ?::boolean THEN ? ELSE canceled_at END,
-                  last_reconciled_at = CASE WHEN ?::boolean THEN ? ELSE last_reconciled_at END,
+                  last_reconciled_at = CASE WHEN ?::boolean THEN ?::timestamptz ELSE last_reconciled_at END,
                   failed_collection_attempts = COALESCE(?::integer, failed_collection_attempts),
                   updated_at = ?
             WHERE id = ?
