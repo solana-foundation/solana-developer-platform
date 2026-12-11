@@ -13,7 +13,9 @@ import { Select, SelectItem } from "@sdp/ui/select";
 import { ChevronDownIcon } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useId, useState } from "react";
-import { useTranslations } from "@/i18n/provider";
+import { useLocale, useTranslations } from "@/i18n/provider";
+import { useTimeZone } from "@/i18n/time-zone";
+import { formatDateTime } from "@/lib/date-format";
 import {
   API_KEY_ACCESS_PRESETS,
   API_KEY_NAME_MAX_LENGTH,
@@ -378,14 +380,24 @@ export function apiKeyExpiryError(
   }
 }
 
+function expiryDateLabel(locale: string, timeZone: string, expiresAt: string): string {
+  const label = formatDateTime(locale, timeZone, expiresAt);
+  if (label === null) throw new Error(`Unreadable API key expiry: ${expiresAt}`);
+  return label;
+}
+
 export function ApiKeyExpirySection({
   choice,
+  expiry,
   onChange,
 }: {
   choice: ApiKeyExpiryChoice;
+  expiry: ApiKeyExpiryResolution | null;
   onChange: (choice: ApiKeyExpiryChoice) => void;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
+  const timeZone = useTimeZone();
   return (
     <fieldset>
       <SectionLegend
@@ -421,6 +433,10 @@ export function ApiKeyExpirySection({
               }
             />
           </>
+        ) : expiry !== null && expiry.kind === "at" ? (
+          <p className="text-sm text-secondary">
+            {expiryDateLabel(locale, timeZone, expiry.expiresAt)}
+          </p>
         ) : null}
       </div>
     </fieldset>

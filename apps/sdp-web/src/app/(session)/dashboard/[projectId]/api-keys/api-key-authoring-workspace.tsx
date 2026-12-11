@@ -207,6 +207,7 @@ export function ApiKeyAuthoringWorkspace({
                       <ApiKeyNameSection value={form.name} onChange={(name) => update({ name })} />
                       <ApiKeyExpirySection
                         choice={form.expiry}
+                        expiry={expiry}
                         onChange={(choice) => update({ expiry: choice })}
                       />
                     </div>
