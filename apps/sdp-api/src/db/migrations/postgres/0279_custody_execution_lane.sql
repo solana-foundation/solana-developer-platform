@@ -27,7 +27,9 @@ END $$;
 CREATE TRIGGER protect_async_operation_attempt BEFORE UPDATE ON operation_attempts
   FOR EACH ROW EXECUTE FUNCTION protect_async_operation_attempt();
 
--- Older workers can observe the fence but cannot terminate the operation as an unsent sync tx.
+-- Older workers cannot terminate unresolved execution as an unsent sync transaction.
+-- After verified execution is handed to a matching domain reference on both records,
+-- the domain worker owns later outcomes such as withdrawal cancellation or supersession.
 CREATE FUNCTION protect_async_operation_outcome() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.status IN ('failed', 'cancelled') AND EXISTS (
@@ -36,7 +38,14 @@ BEGIN
       AND execution.project_id = attempt.project_id AND execution.environment = attempt.environment
     WHERE attempt.operation_id = OLD.id AND attempt.execution_lane = 'async'
       AND (execution.status IN ('prepared','submitting','pending','executing')
-        OR (execution.status = 'completed' AND execution.verification_status IN ('unverified','verified')))
+        OR (execution.status = 'completed' AND (
+          execution.verification_status = 'unverified'
+          OR (execution.verification_status = 'verified' AND (
+            attempt.resource_ref IS NULL
+            OR attempt.resource_ref IS DISTINCT FROM OLD.resource_ref
+            OR COALESCE(attempt.resource_ref ->> 'kind' LIKE 'custody.%', TRUE)
+          ))
+        )))
   ) THEN
     RAISE EXCEPTION 'Async custody execution still requires observation';
   END IF;
