@@ -130,6 +130,14 @@ export async function advanceAsyncCustodyTransaction(input: {
   }
   switch (row.status) {
     case "submitting":
+      if (row.create_started === false) {
+        // Only the new claim path writes false. Old workers leave null, and any create
+        // boundary writes true durably first. A CAS refusal fences the original worker.
+        if (input.cancelRequested || Date.now() >= row.approval_deadline.getTime())
+          await repo.refused(row, input.cancelRequested ? "not_sent" : "approval_expired");
+        return requireRow(repo, input.externalId);
+      }
+      return observeAsyncTransaction(repo, input.handle, row, input.cancelRequested);
     case "pending":
     case "executing":
       return observeAsyncTransaction(repo, input.handle, row, input.cancelRequested);
@@ -150,21 +158,29 @@ async function submitClaimedTransaction(
   handle: CustodyAsyncTransactionHandle,
   row: CustodyAsyncTransactionRow
 ) {
+  const started = await repository.beginCreate(row);
+  if (started === null) return requireRow(repository, row.external_id);
   let observation: AsyncTransaction;
   try {
-    observation = await handle.create(row.binding, row.id, decode(row), row.approval_deadline);
+    observation = await handle.create(
+      started.binding,
+      started.id,
+      decode(started),
+      started.approval_deadline
+    );
   } catch (error) {
     if (error instanceof CustodyApprovalExpiredError)
-      await repository.refused(row, "approval_expired");
+      await repository.refused(started, "approval_expired");
     // Both layers classify a create that provably sent nothing, so the attempt ends and a new
     // operation may start; once the request may have left, only observation answers it.
-    else if (error instanceof AsyncCreateNotSentError) await repository.refused(row, "not_sent");
+    else if (error instanceof AsyncCreateNotSentError)
+      await repository.refused(started, "not_sent");
     else if (error instanceof ProviderCallError && error.outcome === "refused")
-      await repository.refused(row, error.kind);
+      await repository.refused(started, error.kind);
     else throw error;
     return requireRow(repository, row.external_id);
   }
-  await repository.observe(row, observation);
+  await repository.observe(started, observation);
   return requireRow(repository, row.external_id);
 }
 

@@ -520,6 +520,7 @@ describe("asynchronous operation execution", () => {
       signature: null,
       verification_status: "unverified",
       finalized_context: null,
+      create_started: null,
       cancel_state: "not_requested",
       cancel_attempt: 0,
       cancel_requested_at: null,

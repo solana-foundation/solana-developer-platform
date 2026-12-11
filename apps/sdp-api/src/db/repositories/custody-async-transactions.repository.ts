@@ -58,6 +58,8 @@ const rowSchema = z
     version: z.number(),
     approval_deadline: z.coerce.date(),
     finalized_context: custodyFinalizedContextSchema.nullable(),
+    /** Null comes from an older dispatcher; false proves this claim has not entered handle.create. */
+    create_started: z.boolean().nullable(),
     cancel_state: z.enum(CUSTODY_ASYNC_CANCELLATION_STATUSES),
     cancel_attempt: z.number().int().nonnegative(),
     cancel_requested_at: z.coerce.date().nullable(),
@@ -162,12 +164,23 @@ export class CustodyAsyncTransactionsRepository {
   async claim(row: CustodyAsyncTransactionRow): Promise<boolean> {
     return (
       (await this.db.execute(
-        `UPDATE custody_async_transactions SET status = 'submitting', version = version + 1,
+        `UPDATE custody_async_transactions SET status = 'submitting', create_started = false, version = version + 1,
        updated_at = now() WHERE organization_id = ? AND project_id = ?
        AND environment = ? AND external_id = ? AND version = ? AND status = 'prepared'`,
         [...this.values(), row.external_id, row.version]
       )) === 1
     );
+  }
+
+  /** Commit before entering the provider create boundary; a lost claim can never send. */
+  async beginCreate(row: CustodyAsyncTransactionRow): Promise<CustodyAsyncTransactionRow | null> {
+    const changed = await this.db.execute(
+      `UPDATE custody_async_transactions SET create_started = true, version = version + 1,
+       updated_at = now() WHERE organization_id = ? AND project_id = ? AND environment = ?
+       AND external_id = ? AND version = ? AND status = 'submitting' AND create_started = false`,
+      [...this.values(), row.external_id, row.version]
+    );
+    return changed === 1 ? this.get(row.external_id) : null;
   }
 
   async observe(row: CustodyAsyncTransactionRow, observation: AsyncTransaction): Promise<void> {

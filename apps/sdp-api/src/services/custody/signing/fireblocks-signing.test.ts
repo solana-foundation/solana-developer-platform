@@ -18,6 +18,9 @@ import {
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
   signature,
+  type TransactionMessage,
+  type TransactionMessageWithBlockhashLifetime,
+  type TransactionMessageWithFeePayer,
 } from "@solana/kit";
 import { getAdvanceNonceAccountInstruction } from "@solana-program/system";
 import { Hono } from "hono";
@@ -581,6 +584,37 @@ describe("Fireblocks executes asynchronously", () => {
     }
   );
 
+  it.each(["cancel", "expiry"] as const)(
+    "ends a claim that crashed before entering create on %s, without guessing about a sent request",
+    async (stop) => {
+      const input = await setup(BYOK_WALLET);
+      const begin = vi
+        .spyOn(input.repository, "beginCreate")
+        .mockRejectedValueOnce(new Error("Process exited"));
+      await expect(advanceAsyncCustodyTransaction(input)).rejects.toThrow("Process exited");
+      begin.mockRestore();
+      const claimed = await input.repository.get(input.externalId);
+      assert.isNotNull(claimed);
+      expect(claimed).toMatchObject({ status: "submitting", create_started: false });
+      expect(await advanceAsyncCustodyTransaction(input)).toMatchObject({ status: "submitting" });
+      expect(providerFetch).not.toHaveBeenCalled();
+      if (stop === "expiry")
+        vi.spyOn(Date, "now").mockReturnValue(input.approvalDeadline.getTime());
+      expect(
+        await advanceAsyncCustodyTransaction({
+          ...input,
+          cancelRequested: stop === "cancel",
+        })
+      ).toMatchObject({
+        status: "failed",
+        error: stop === "cancel" ? "not_sent" : "approval_expired",
+      });
+      // A suspended original dispatcher loses its CAS and cannot enter create after recovery ends it.
+      expect(await input.repository.beginCreate(claimed)).toBeNull();
+      expect(providerFetch).not.toHaveBeenCalled();
+    }
+  );
+
   it("keeps an unknown create recoverable under its original identity and never repeats the POST", async () => {
     const input = await setup(BYOK_WALLET);
     providerFetch
@@ -799,7 +833,9 @@ it("budgets nonce accounts and a separate authority signature", async () => {
         message
       )
   );
-  let requested = ownerMessage;
+  let requested: TransactionMessage &
+    TransactionMessageWithFeePayer &
+    TransactionMessageWithBlockhashLifetime = ownerMessage;
   for (let i = 0; i < 63; i++) {
     requested = appendTransactionMessageInstruction(
       {
