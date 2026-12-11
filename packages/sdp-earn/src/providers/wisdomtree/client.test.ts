@@ -56,7 +56,7 @@ const fundNav = {
 /** Queue JSON replies; extra calls replay the last reply. */
 function stubConnectFetch(...replies: Array<{ status?: number; body: unknown }>) {
   let index = 0;
-  return mock.method(globalThis, "fetch", async () => {
+  return mock.method(globalThis, "fetch", async (..._args: Parameters<typeof fetch>) => {
     const reply = replies[Math.min(index, replies.length - 1)];
     index += 1;
     return jsonResponse(reply.status ?? 200, reply.body);
@@ -164,8 +164,8 @@ describe("listStrategies", () => {
     assert.equal(fetchMock.mock.callCount(), 2);
     assert.match(requestUrl(fetchMock, 0), /\/o\/token\/$/);
     assert.match(requestUrl(fetchMock, 1), /\/api\/orders\/products$/);
-    const productsInit = fetchMock.mock.calls[1].arguments[1] as RequestInit;
-    assert.equal(new Headers(productsInit.headers).get("authorization"), "Bearer bearer-token");
+    const productsInit = fetchMock.mock.calls[1].arguments[1];
+    assert.equal(new Headers(productsInit?.headers).get("authorization"), "Bearer bearer-token");
   });
 
   it("loads dated NAV and USD AUM from DataSpan using a separate credential", async () => {
@@ -180,7 +180,7 @@ describe("listStrategies", () => {
     const [snapshot] = await client.listStrategies(dataspanCtx);
     assert.deepEqual(snapshot?.riskMetadata, {
       curator: "wisdomtree",
-      tvlUsd: fundNav.aum * 1_000,
+      tvlUsd: 714_875_378.9,
     });
     assert.equal(snapshot?.currentApy, undefined);
     assert.equal(fetchMock.mock.callCount(), 3);
@@ -188,7 +188,8 @@ describe("listStrategies", () => {
       requestUrl(fetchMock, 2),
       "https://dataspanapi.wisdomtree.com/funddetails/nav/?ticker=WTGXX"
     );
-    const init = fetchMock.mock.calls[2].arguments[1] as RequestInit;
+    const init = fetchMock.mock.calls[2].arguments[1];
+    assert.ok(init);
     const headers = new Headers(init.headers);
     assert.equal(headers.get("x-wt-dataspan-key"), "fund-data-test-key");
     assert.equal(headers.get("authorization"), null);
@@ -205,6 +206,22 @@ describe("listStrategies", () => {
     const [snapshot] = await client.listStrategies(dataspanCtx);
     assert.equal(snapshot?.riskMetadata?.tvlUsd, 9_990_000);
   });
+
+  for (const [aum, tvlUsd] of [
+    [9_999, 9_999_000],
+    [10_001, 10_001_000],
+  ] as const) {
+    it(`accepts DataSpan AUM ${aum} at the one-basis-point tolerance boundary`, async () => {
+      mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-11T00:00:00Z") });
+      stubConnectFetch(
+        { body: tokenReply },
+        { body: tradableProducts },
+        { body: { ...fundNav, aum, sharesOutstanding: 10_000_000 } }
+      );
+      const [snapshot] = await client.listStrategies(dataspanCtx);
+      assert.equal(snapshot?.riskMetadata?.tvlUsd, tvlUsd);
+    });
+  }
 
   it("keeps an issuer-reported zero as zero", async () => {
     mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-11T00:00:00Z") });
@@ -231,6 +248,7 @@ describe("listStrategies", () => {
     ["future date", { ...fundNav, dt: "2026-12-12" }],
     ["missing AUM", { ...fundNav, aum: null }],
     ["unsupported AUM scale", { ...fundNav, aum: fundNav.sharesOutstanding }],
+    ["AUM above tolerance", { ...fundNav, aum: 10_001.000001, sharesOutstanding: 10_000_000 }],
     ["negative AUM", { ...fundNav, aum: -1 }],
     ["zero AUM with nonzero shares", { ...fundNav, aum: 0 }],
     [
@@ -238,6 +256,10 @@ describe("listStrategies", () => {
       { ...fundNav, aum: 0, nav: Number.MIN_VALUE, sharesOutstanding: 0.1 },
     ],
     ["out-of-range USD AUM", { ...fundNav, aum: 1e13, sharesOutstanding: 1e9, nav: 1e7 }],
+    [
+      "unsupported decimal precision",
+      { ...fundNav, nav: Number.MAX_SAFE_INTEGER, sharesOutstanding: 1e-50 },
+    ],
   ] as const) {
     it(`refuses DataSpan ${label} without replacing the snapshot`, async () => {
       mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-11T00:00:00Z") });
@@ -351,9 +373,7 @@ describe("listStrategies", () => {
 
     assert.equal(fetchMock.mock.callCount(), 4);
     assert.equal(
-      new Headers((fetchMock.mock.calls[3].arguments[1] as RequestInit).headers).get(
-        "authorization"
-      ),
+      new Headers(fetchMock.mock.calls[3].arguments[1]?.headers).get("authorization"),
       "Bearer fresh-token"
     );
   });
@@ -400,8 +420,8 @@ describe("checkDepositEligibility", () => {
     assert.match(requestUrl(fetchMock, 2), /\/api\/organizations\/org-guid\/wallets$/);
     assert.match(requestUrl(fetchMock, 3), /\/api\/orders\/products$/);
     for (const call of [1, 2, 3]) {
-      const init = fetchMock.mock.calls[call].arguments[1] as RequestInit;
-      assert.equal(new Headers(init.headers).get("authorization"), "Bearer bearer-token");
+      const init = fetchMock.mock.calls[call].arguments[1];
+      assert.equal(new Headers(init?.headers).get("authorization"), "Bearer bearer-token");
     }
   });
 

@@ -1,3 +1,9 @@
+import {
+  compareDecimalAmounts,
+  decimalStringFromNumber,
+  multiplyDecimalAmounts,
+} from "@sdp/payments/decimal";
+import { SdpPaymentsError } from "@sdp/payments/errors";
 import { z } from "zod";
 import { providerUnavailable } from "#/errors";
 import { providerFetch } from "#/fetch";
@@ -7,9 +13,11 @@ const REQUEST_TIMEOUT_MS = 10_000;
 const DAY_MS = 86_400_000;
 // NAV is struck on market days. A calendar week covers weekends and closures.
 const MAX_NAV_AGE_MS = 7 * DAY_MS;
-const AUM_SCALES = [1_000, 1_000_000] as const;
+const AUM_SCALES = ["1000", "1000000"] as const;
+const MAX_AUM_USD = decimalStringFromNumber(Number.MAX_SAFE_INTEGER);
 // Allow up to one basis point for rounding in the issuer's published NAV.
-const AUM_ROUNDING_TOLERANCE = 0.0001;
+const AUM_LOWER_FACTOR = "0.9999";
+const AUM_UPPER_FACTOR = "1.0001";
 
 const boundedAmount = z.number().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const fundNavSchema = z.object({
@@ -52,16 +60,29 @@ export async function readWisdomTreeFundAumUsd(apiKey: string, ticker: string): 
   // thousands. Compare the issuer's AUM with its same-date NAV and shares to
   // identify the scale. Persist the scaled AUM, never the comparison value.
   if (aum === 0 && sharesOutstanding === 0) return 0;
-  const impliedAum = nav * sharesOutstanding;
-  // The positive scales are 1,000x apart, so at most one fits the tolerance.
-  const tvlUsd = AUM_SCALES.map((scale) => aum * scale).find(
-    (candidate) =>
-      candidate > 0 &&
-      candidate <= Number.MAX_SAFE_INTEGER &&
-      Math.abs(candidate - impliedAum) <= impliedAum * AUM_ROUNDING_TOLERANCE
-  );
-  if (tvlUsd === undefined) {
-    throw providerUnavailable("WisdomTree DataSpan AUM units do not reconcile to issuer NAV");
+  try {
+    const impliedAum = multiplyDecimalAmounts(
+      decimalStringFromNumber(nav),
+      decimalStringFromNumber(sharesOutstanding)
+    );
+    const minimum = multiplyDecimalAmounts(impliedAum, AUM_LOWER_FACTOR);
+    const maximum = multiplyDecimalAmounts(impliedAum, AUM_UPPER_FACTOR);
+    const reportedAum = decimalStringFromNumber(aum);
+    // The positive scales are 1,000x apart, so at most one fits the tolerance.
+    for (const scale of AUM_SCALES) {
+      const candidate = multiplyDecimalAmounts(reportedAum, scale);
+      if (
+        compareDecimalAmounts(candidate, "0") > 0 &&
+        compareDecimalAmounts(candidate, MAX_AUM_USD) <= 0 &&
+        compareDecimalAmounts(candidate, minimum) >= 0 &&
+        compareDecimalAmounts(candidate, maximum) <= 0
+      ) {
+        return Number(candidate);
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof SdpPaymentsError) || error.code !== "BAD_REQUEST") throw error;
+    throw providerUnavailable("WisdomTree DataSpan AUM exceeds the supported decimal range");
   }
-  return tvlUsd;
+  throw providerUnavailable("WisdomTree DataSpan AUM units do not reconcile to issuer NAV");
 }
