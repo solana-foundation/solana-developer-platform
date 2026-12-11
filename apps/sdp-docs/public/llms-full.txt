@@ -1612,11 +1612,12 @@ See [all deposit parameters](/docs/reference/api/earn/prepare-earn-deposit).
 | `source.ownerAddress` | The wallet that signs and owns the position. |
 | `amount` | The `mint` you fund with, and `value` as a decimal string in whole tokens. `"10"` is 10 USDC, not base units. |
 | `slippageBps` | Optional, at the top level. `50` is 0.5%, at most `500`. Sets the share floor, `terms.minimum`, below the quote. Defaults to the strategy's `depositSlippage.defaultToleranceBps`. A strategy whose `depositSlippage` is `null` takes no floor. |
-| `feePayer` | Optional address that pays network fees and rent instead of the owner. It must also sign. |
+| `feePayer` | Optional [fee payer](/docs/earn/integration-details#fees-and-rates). Set it to the custody wallet's address to pay from that wallet, or name a co-signing partner for an owner-address deposit. |
 
 If a deposit funded in the strategy's deposit token can't fit in one Solana
 transaction, preparation returns `400 BAD_REQUEST` with `details.reason` set
-to `transaction_too_large`. If you set `feePayer`, retry without it.
+to `transaction_too_large`. If you named a separate partner as `feePayer`, retry
+without the partner address.
 
 On mainnet you can fund an atomically settling deposit with USDC, USDG, PYUSD or
 USDT. Set `amount.mint` to the token you fund with. If it differs from the
@@ -1931,6 +1932,10 @@ The prepared transaction's [network fee and payer](/docs/earn/integration-detail
 are in `terms.fees`. For a delayed exit this prices the transaction that opens
 the request or order. Final settlement happens later.
 
+A custody wallet can pay for any withdrawal or recovery it can prepare. Set
+`feePayer` to that wallet's Solana address. See
+[fee payment and retries](/docs/earn/integration-details#fees-and-rates).
+
 A queued withdrawal also carries its terms. `discountBps` is the discount a
 solver takes to fill it, already off its `amount`, and `fillWindowSeconds` is
 how long solvers have once it matures. If none fills it in time, the request
@@ -1968,7 +1973,8 @@ it. With no route open, `400 BAD_REQUEST` gives each route's reason.
 
 If SDP can't fit a withdrawal in one Solana transaction, it returns
 `400 BAD_REQUEST` with `details.reason` `transaction_too_large` before anything
-is signed. If you set `feePayer`, retry without it.
+is signed. If you named a separate partner as `feePayer`, retry without the
+partner address.
 
 ## Take another route
 
@@ -2458,6 +2464,14 @@ caps or an unreadable exposure figure block new deposits.
 deposit in the strategy's deposit token for your project. On a position it
 indicates whether SDP can sponsor a custody-wallet withdrawal. Use the prepared
 operation's `terms.fees` to show the actual payer when available.
+
+Set `feePayer` to the custody wallet's Solana address to pay network fees and
+account rent from that wallet. Omit it to use the configured payer. An
+owner-address operation can name a separate payer that also signs.
+
+After a final sponsorship refusal, a custody wallet with enough SOL can prepare
+again with its address as `feePayer` and a new `Idempotency-Key`. If the outcome
+is uncertain, [retry the original request](#retries-and-idempotency).
 
 For a funding swap, compare `terms.inputAmount` with
 `terms.swap.quotedOutput` to show the quoted conversion. Show
@@ -36132,6 +36146,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 - **`feePayer`** · `string` · min length 1 · max length 256
 
+  Optional Solana address that pays the network fee and any account rent. For a custody wallet, specify its own address to pay from that wallet, or omit to use the configured payer. An external wallet can name a separate payer that also signs.
+
 ## Responses
 
 - **`200`** Previously prepared operation
@@ -36468,7 +36484,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `200`.
 
-- **`400`** Bad request. If a deposit funded in the strategy's deposit token cannot fit in one Solana transaction, details.reason is transaction_too_large. If you set feePayer, retry without it.
+- **`400`** Bad request. If a deposit funded in the strategy's deposit token cannot fit in one Solana transaction, details.reason is transaction_too_large. If you named a separate partner as feePayer, retry without the partner address.
 
   - **`error`** · `object` · required
 
@@ -36777,7 +36793,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-withdra
 
 `POST /v1/earn/withdraw`
 
-The position sets the strategy and the owner. amount.kind is all, shares, token or intermediate. With amount.kind token, an amount above the position's live value, worth less than one share unit, or outside the supported range or precision returns 400 BAD_REQUEST. SDP prepares the best open route itself: the instant exit, else a delayed one (a provider order, a redemption at par or a queued withdrawal). terms.selectedOptionId names it, and intent.route keeps what the request asked for. terms.options lists it first, then every other route open right now, each with its settlement and estimate. To take another route, send its id as route (direct, provider_order, operator_redemption or solver_queue), or for an SDP custody wallet call POST /v1/operations/\{operationId\}/refresh with it as optionId. A named route that's closed returns 400 with its reason, and SDP never swaps in another. When the instant route's build finds the vault can't pay it right now, for any amount.kind but shares, the 400 has details.reason withdrawal_route_unavailable, details.route (the route tried) and details.routes, the other open routes to name instead. An exit SDP can't read returns 503 rather than falling back to a slower one. If SDP can't fit the withdrawal in one Solana transaction, preparation returns 400 BAD_REQUEST with details.reason transaction_too_large before anything is signed. With feePayer set, retry without it. nextAction is select_option only when the position holds a recovery, which pays nothing, so SDP doesn't pick for you. With amount.kind all, an expired solver escrow can offer a recovery option, even at a zero share balance. Recovery prepares a new transaction that returns the escrowed shares. Once it lands, the original withdrawal reads cancelled, with no payout. It checks up to three recorded requests, oldest first, and offers the first live escrow that can still be recovered, skipping closed requests and requests that are no longer expired. If all three are stale and more remain, the recovery option is left out and the other withdrawal routes still work. Preparation returns 503 SERVICE_UNAVAILABLE only when no route is left. A tracked operator_redemption request can offer release_current_redemption, even with no free shares or intermediate token. SDP never selects it for you, even when it's the only option. Selecting it authorizes releasing the wallet's current pending redemption when the transaction executes, including any replacement request. The release leaves the intermediate token available in the wallet, returns no shares, pays out no deposit token and never rewrites an older withdrawal. Its completed result has settlementOutcome recovered and settledAmount null, and position.parIntermediate reports the live balances. A release that never lands fails with TRANSACTION_EXPIRED once its blockhash expires. Preparing never signs or broadcasts anything. A queued request is not a payout, so track the operation through settlement.
+The position sets the strategy and the owner. amount.kind is all, shares, token or intermediate. With amount.kind token, an amount above the position's live value, worth less than one share unit, or outside the supported range or precision returns 400 BAD_REQUEST. SDP prepares the best open route itself: the instant exit, else a delayed one (a provider order, a redemption at par or a queued withdrawal). terms.selectedOptionId names it, and intent.route keeps what the request asked for. terms.options lists it first, then every other route open right now, each with its settlement and estimate. To take another route, send its id as route (direct, provider_order, operator_redemption or solver_queue), or for an SDP custody wallet call POST /v1/operations/\{operationId\}/refresh with it as optionId. A named route that's closed returns 400 with its reason, and SDP never swaps in another. When the instant route's build finds the vault can't pay it right now, for any amount.kind but shares, the 400 has details.reason withdrawal_route_unavailable, details.route (the route tried) and details.routes, the other open routes to name instead. An exit SDP can't read returns 503 rather than falling back to a slower one. If SDP can't fit the withdrawal in one Solana transaction, preparation returns 400 BAD_REQUEST with details.reason transaction_too_large before anything is signed. If you named a separate partner as feePayer, retry without the partner address. nextAction is select_option only when the position holds a recovery, which pays nothing, so SDP doesn't pick for you. With amount.kind all, an expired solver escrow can offer a recovery option, even at a zero share balance. Recovery prepares a new transaction that returns the escrowed shares. Once it lands, the original withdrawal reads cancelled, with no payout. It checks up to three recorded requests, oldest first, and offers the first live escrow that can still be recovered, skipping closed requests and requests that are no longer expired. If all three are stale and more remain, the recovery option is left out and the other withdrawal routes still work. Preparation returns 503 SERVICE_UNAVAILABLE only when no route is left. A tracked operator_redemption request can offer release_current_redemption, even with no free shares or intermediate token. SDP never selects it for you, even when it's the only option. Selecting it authorizes releasing the wallet's current pending redemption when the transaction executes, including any replacement request. The release leaves the intermediate token available in the wallet, returns no shares, pays out no deposit token and never rewrites an older withdrawal. Its completed result has settlementOutcome recovered and settledAmount null, and position.parIntermediate reports the live balances. A release that never lands fails with TRANSACTION_EXPIRED once its blockhash expires. Preparing never signs or broadcasts anything. A queued request is not a payout, so track the operation through settlement.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -36826,6 +36842,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 - **`slippageBps`** · `integer` · min 0 · max 500
 
 - **`feePayer`** · `string` · min length 1 · max length 256
+
+  Optional Solana address that pays the network fee and any account rent. For a custody wallet, specify its own address to pay from that wallet, or omit to use the configured payer. An external wallet can name a separate payer that also signs.
 
 - **`route`** · `string` · one of `direct`, `provider_order`, `operator_redemption`, `solver_queue`
 

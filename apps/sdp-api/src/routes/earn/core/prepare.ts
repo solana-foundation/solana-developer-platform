@@ -152,11 +152,13 @@ export async function resolveStrategySource(
   return { source, ownerAddress: wallet.publicKey, wallet };
 }
 
-/** A named fee payer co-signs an owner's transaction; a custody wallet keeps its configured one. */
+/** A custody wallet may choose to pay for itself. An owner may name a co-signer. */
 function assertFeePayer(feePayer: string | undefined, source: EarnStrategySource): void {
   if (feePayer === undefined) return;
   if (!isAddress(feePayer)) throw badRequest("feePayer must be a Solana address");
-  if (source.wallet !== null) throw badRequest("A custody wallet uses its configured fee payer");
+  if (source.wallet !== null && feePayer !== source.ownerAddress) {
+    throw badRequest("A custody wallet uses its configured fee payer");
+  }
 }
 
 /**
@@ -324,18 +326,21 @@ function preparationContext(actor: EarnOperationActor) {
 const DEFAULT_DEPOSIT_SLIPPAGE_BPS = 50;
 
 /**
- * A custody wallet signs through its provider, and SDP sponsors its fees where
- * policy allows. An owner address signs and pays for itself, so it adds nothing.
+ * Resolve fee payment once for all Earn builders. A custody wallet can pay
+ * explicitly or use the deployment's sponsorship policy.
  */
-async function custodySigning(
+async function strategySigning(
   c: AppContext,
-  { actor, source }: AuthorizedEarnPreparation,
+  { actor, intent, source }: AuthorizedEarnPreparation,
   movement: MovementOf<"earn">,
   provider: string,
   swapFundedDeposit = false
-): Promise<{ custodyWalletId?: string; fee?: VaultFeeMode }> {
-  if (source.wallet === null) return {};
+): Promise<{ custodyWalletId?: string; fee?: VaultFeeMode; feePayer?: string }> {
+  if (source.wallet === null) return { feePayer: intent.feePayer };
   const custodyWalletId = source.wallet.id;
+  if (intent.feePayer === source.ownerAddress) {
+    return { custodyWalletId, fee: { kind: "wallet-pays" } };
+  }
   const fee = await resolveVaultSponsorship(c.env, {
     movement,
     provider,
@@ -379,8 +384,7 @@ async function prepareDepositAction(
     label: strategy.name,
     amount: intent.amount.value,
     slippageBps: intent.slippageBps ?? policy?.defaultToleranceBps ?? DEFAULT_DEPOSIT_SLIPPAGE_BPS,
-    feePayer: intent.feePayer,
-    ...(await custodySigning(c, resolved, "earn.deposit", provider, swap !== null)),
+    ...(await strategySigning(c, resolved, "earn.deposit", provider, swap !== null)),
     swap: swap ?? undefined,
   });
   const terms = emptyTerms();
@@ -643,8 +647,7 @@ async function buildRecoveryAction(
       actor: preparationContext(actor),
       position: withdrawalAdapterPosition(position, source),
       ...selected.currentRedemptionRelease,
-      feePayer: intent.feePayer,
-      ...(await custodySigning(c, resolved, "earn.queued_withdraw_cancel", position.provider)),
+      ...(await strategySigning(c, resolved, "earn.queued_withdraw_cancel", position.provider)),
     });
     terms.inputAmount = null;
     terms.estimate = null;
@@ -659,8 +662,7 @@ async function buildRecoveryAction(
     position: withdrawalAdapterPosition(position, source),
     request: selected.recovery,
     proof: selected.recoveryProof,
-    feePayer: intent.feePayer,
-    ...(await custodySigning(c, resolved, "earn.queued_withdraw_cancel", position.provider)),
+    ...(await strategySigning(c, resolved, "earn.queued_withdraw_cancel", position.provider)),
   });
   terms.inputAmount = { mint: selected.recovery.share_mint, value: selected.recovery.shares };
   return preparedTransactionAction(source, built, terms, "earn.queued_transaction");
@@ -674,7 +676,7 @@ async function buildSelectedWithdrawalAction(
   selected: PreparedStrategyWithdrawalChoice,
   terms: OperationTerms
 ): Promise<PreparedOperationAction> {
-  const { intent, source, actor } = resolved;
+  const { source, actor } = resolved;
   const context = preparationContext(actor);
   const queuedPosition = withdrawalAdapterPosition(position, source);
   const { discovered, shares } = amounts;
@@ -686,8 +688,7 @@ async function buildSelectedWithdrawalAction(
       actor: context,
       position: queuedPosition,
       terms: selected.terms,
-      feePayer: intent.feePayer,
-      ...(await custodySigning(c, resolved, "earn.queued_withdraw_request", position.provider)),
+      ...(await strategySigning(c, resolved, "earn.queued_withdraw_request", position.provider)),
       discoveredStrategyId: discovered ? (position.strategy_id ?? undefined) : undefined,
     });
     if (built.build.quoted_assets !== null)
@@ -715,8 +716,7 @@ async function buildSelectedWithdrawalAction(
     shareAtaRentFunder: position.share_ata_rent_funder,
     shares,
     minAmountOut: terms.minimum?.value,
-    feePayer: intent.feePayer,
-    ...(await custodySigning(c, resolved, "earn.withdraw", position.provider)),
+    ...(await strategySigning(c, resolved, "earn.withdraw", position.provider)),
   });
   return preparedTransactionAction(source, built, terms, "earn.strategy_transaction");
 }

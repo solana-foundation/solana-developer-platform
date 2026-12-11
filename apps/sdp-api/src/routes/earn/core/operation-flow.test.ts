@@ -1982,8 +1982,13 @@ describe("Earn core operation HTTP flow", () => {
     }
   );
 
-  it("prepares an existing legacy custody position withdrawal and queues it without any inline signer", async () => {
+  it("prepares and queues a wallet-paid legacy custody exit with sponsorship enabled", async () => {
     mocks.withdrawalEnabled = true;
+    requestEnv = {
+      ...env,
+      EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
+      KORA_DEVNET_URL: "https://kora-devnet.mock.invalid",
+    };
     const walletId = await seedOperationCustodyWallet("core_operation_existing");
     const positionId = generateEarnPositionId();
     // Legacy rows have the original vault identity and no canonical strategy id.
@@ -1993,10 +1998,20 @@ describe("Earn core operation HTTP flow", () => {
       VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Existing holding', sdp_iso_now())`,
       [positionId, tenant.org.id, tenant.project.id, walletId, VAULT, SHARE, TOKEN]
     );
+    const body = { positionId, amount: { kind: "shares", value: "10" } };
+    const refused = await request(
+      "earn/withdraw",
+      "POST",
+      { ...body, feePayer: TOKEN },
+      "legacy-exit-foreign-payer"
+    );
+    expect(refused.status).toBe(400);
+    expect(mocks.withdrawBuild).not.toHaveBeenCalled();
+
     const prepared = await request(
       "earn/withdraw",
       "POST",
-      { positionId, amount: { kind: "shares", value: "10" } },
+      { ...body, feePayer: owner },
       "legacy-exit"
     );
     expect(prepared.status, await prepared.clone().text()).toBe(202);
@@ -2005,7 +2020,7 @@ describe("Earn core operation HTTP flow", () => {
       kind: "earn.withdraw",
       status: "prepared",
       nextAction: { type: "submit" },
-      intent: { positionId },
+      intent: { positionId, feePayer: owner },
       terms: {
         estimate: { mint: TOKEN, value: "9.9" },
         fees: [{ kind: OPERATION_NETWORK_FEE_KIND.wallet, mint: SOL_MINT, value: "0.000005001" }],
@@ -2013,14 +2028,16 @@ describe("Earn core operation HTTP flow", () => {
     });
     expect(mocks.quoteWithdrawal).toHaveBeenCalledTimes(1);
     expect(mocks.withdrawBuild).toHaveBeenCalledWith(
-      env,
+      requestEnv,
       expect.objectContaining({
         positionId,
         custodyWalletId: walletId,
         ownerAddress: owner,
         shares: "10",
+        fee: { kind: "wallet-pays" },
       })
     );
+    expect(mocks.withdrawBuild.mock.calls[0]?.[1].feePayer).toBeUndefined();
     expect(mocks.sign).not.toHaveBeenCalled();
     expect(mocks.transactionHandle).not.toHaveBeenCalled();
     const accepted = await request(

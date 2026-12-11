@@ -592,10 +592,8 @@ function EarnDepositAmountField({ form }: { form: EarnDepositForm }) {
 }
 
 /**
- * What the deposit comes to. Before Review: the tolerance, where the strategy takes one, who pays
- * the network fee and how a withdrawal pays. Once quoted: the swap's route, the shares it gets,
- * the tolerance, the fewest shares it accepts and the fees, from the terms under review. SDP pays
- * the network fee only where the strategy says so (`feeSponsored`) and the deposit swaps nothing.
+ * The deposit tolerance and withdrawal terms, plus the route, shares, minimum
+ * and costs from the prepared operation.
  */
 function EarnDepositSummary({
   form,
@@ -646,17 +644,7 @@ function EarnDepositSummary({
           {formatReviewAmount(operation.terms.minimum, strategy.shareMint, locale, t)}
         </DetailRow>
       ) : null}
-      {operation ? (
-        <EarnOperationCosts operation={operation} />
-      ) : (
-        <DetailRow fit="wrap" label={t("DashboardEarn.core.networkFee")}>
-          {t(
-            strategy.feeSponsored && form.swapOutputMint === undefined
-              ? "DashboardEarn.core.sdpPaysNetworkFee"
-              : "DashboardEarn.core.walletPaysNetworkFee"
-          )}
-        </DetailRow>
-      )}
+      {operation ? <EarnOperationCosts operation={operation} /> : null}
       {liquidity === undefined ? null : (
         <DetailRow fit="wrap" label={t("DashboardEarn.core.withdrawal")}>
           {liquidity}

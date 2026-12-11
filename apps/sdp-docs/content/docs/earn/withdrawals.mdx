@@ -53,6 +53,10 @@ The prepared transaction's [network fee and payer](/docs/earn/integration-detail
 are in `terms.fees`. For a delayed exit this prices the transaction that opens
 the request or order. Final settlement happens later.
 
+A custody wallet can pay for any withdrawal or recovery it can prepare. Set
+`feePayer` to that wallet's Solana address. See
+[fee payment and retries](/docs/earn/integration-details#fees-and-rates).
+
 A queued withdrawal also carries its terms. `discountBps` is the discount a
 solver takes to fill it, already off its `amount`, and `fillWindowSeconds` is
 how long solvers have once it matures. If none fills it in time, the request
@@ -90,7 +94,8 @@ it. With no route open, `400 BAD_REQUEST` gives each route's reason.
 
 If SDP can't fit a withdrawal in one Solana transaction, it returns
 `400 BAD_REQUEST` with `details.reason` `transaction_too_large` before anything
-is signed. If you set `feePayer`, retry without it.
+is signed. If you named a separate partner as `feePayer`, retry without the
+partner address.
 
 ## Take another route
 
