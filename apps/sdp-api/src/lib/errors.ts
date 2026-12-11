@@ -399,7 +399,10 @@ export function internalError(message?: string): AppError {
 }
 
 export function custodyExecutionRefused(): AppError {
-  return new AppError("CUSTODY_EXECUTION_REFUSED", "The custody provider executed a transaction SDP did not approve");
+  return new AppError(
+    "CUSTODY_EXECUTION_REFUSED",
+    "The custody provider executed a transaction SDP did not approve"
+  );
 }
 
 export function transactionFailed(message?: string, details?: Record<string, unknown>): AppError {

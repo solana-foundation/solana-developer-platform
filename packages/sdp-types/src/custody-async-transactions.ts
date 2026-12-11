@@ -43,7 +43,10 @@ export const CUSTODY_ASYNC_OPEN_STATUSES = [
   "executing",
 ] as const satisfies readonly CustodyAsyncTransactionStatus[];
 
-export const CUSTODY_ASYNC_ENDED_STATUSES = ["failed", "cancelled"] as const satisfies readonly CustodyAsyncTransactionStatus[];
+export const CUSTODY_ASYNC_ENDED_STATUSES = [
+  "failed",
+  "cancelled",
+] as const satisfies readonly CustodyAsyncTransactionStatus[];
 
 export function isOpenCustodyAsyncTransaction(status: CustodyAsyncTransactionStatus): boolean {
   return CUSTODY_ASYNC_OPEN_STATUSES.some((value) => value === status);

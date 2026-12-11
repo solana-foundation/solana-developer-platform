@@ -111,7 +111,8 @@ const signProgramCall: AllowedEndpoint = {
   requestHeaders: ["idempotency-key"],
   // Sign-only (the provider signs and returns the signature) and the durable-nonce variant (the
   // provider signs and broadcasts itself) are the two program-call forms SDP sends.
-  body: z.looseObject({ operation: z.literal("PROGRAM_CALL"),
+  body: z.looseObject({
+    operation: z.literal("PROGRAM_CALL"),
     extraParameters: z.discriminatedUnion("signOnly", [
       z.looseObject({ signOnly: z.literal(true) }),
       z.looseObject({ signOnly: z.literal(false), useDurableNonce: z.literal(true) }),
