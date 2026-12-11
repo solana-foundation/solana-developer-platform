@@ -135,11 +135,11 @@ afterEach(() => {
 describe("ApiKeyAuthoringWorkspace access", () => {
   it("opens the collapsed grid on the role's grants, and a single edit there shows Custom until a role is picked", async () => {
     const user = renderNamedKey();
-    const whatThisIncludes = screen.getByRole("button", { name: "What this includes" });
-    expect(whatThisIncludes.getAttribute("aria-expanded")).toBe("false");
+    const viewPermissions = screen.getByRole("button", { name: "View permissions" });
+    expect(viewPermissions.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByRole("checkbox")).toBeNull();
 
-    await user.click(whatThisIncludes);
+    await user.click(viewPermissions);
     expect(screen.getByRole("checkbox", { name: "Manage on Recurring payments" })).toHaveProperty(
       "checked",
       true
