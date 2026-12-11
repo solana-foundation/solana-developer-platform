@@ -252,7 +252,14 @@ export const EARN_PROVIDER_JURISDICTION_RULES = {
   },
   upshift: null,
   perena: null,
-  hastra: null,
+  hastra: {
+    // Hastra Terms of Use §1 (2026-12-10) bars US persons and named
+    // jurisdictions. The sanctions floor already covers CU, IR and KP.
+    // Crimea, Donetsk and Luhansk fall under UA in SDP's country-level rule.
+    prohibited: [...US_AND_TERRITORIES, "BY", "CF", "CD", "UA", "LY", "SO", "SD", "SS", "YE", "ZW"],
+    qualifiedOnly: [],
+    sources: [{ url: "https://hastra.io/terms", reviewedAt: "2026-12-11" }],
+  },
   // WisdomTree Connect onboarding (`/onboarding/wisdomtree`) runs KYC/KYB on
   // every owner, and deposits move only from an eligibility-checked wallet.
   wisdomtree: PROVIDER_RUNS_ELIGIBILITY,

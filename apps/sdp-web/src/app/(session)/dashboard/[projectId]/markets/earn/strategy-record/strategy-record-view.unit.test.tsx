@@ -25,6 +25,7 @@ import {
 } from "@/test/earn-funding-wallets";
 import { testEarnOperation, testEarnOperationsFeed } from "@/test/earn-operations";
 import { stubResizeObserver } from "@/test/resize-observer";
+import { FreshSWRCache } from "@/test/swr";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
 import { EarnStrategyRecord } from "./strategy-record-view";
 
@@ -77,6 +78,14 @@ function strategy(overrides: Partial<EarnCoreStrategy> = {}): EarnCoreStrategy {
     ...overrides,
   };
 }
+
+const issuerGated = strategy({
+  capabilities: {
+    deposit: true,
+    withdraw: true,
+    depositEligibilityOnboarding: { label: "Issuer Connect", url: "https://issuer.example" },
+  },
+});
 
 /** A strategy whose provider publishes nothing beyond its catalogue row. */
 function bareStrategy(): EarnCoreStrategy {
@@ -519,6 +528,52 @@ describe("EarnStrategyRecord", () => {
     expect(screen.getByText("6.2%")).toBeTruthy();
     expect(headerActions().queryByRole("button", { name: "Withdraw" })).toBeNull();
     expect(headerActions().getByRole("button", { name: "Deposit" })).toBeTruthy();
+    expect(within(band()).queryByRole("link", { name: /Start onboarding/ })).toBeNull();
+  });
+
+  it("links to the issuer in Deposit when no wallet is available", async () => {
+    const user = userEvent.setup();
+    const eligibility = vi.spyOn(earnDashboardClient, "depositEligibility");
+    stubFundingWallets();
+    mocks.shelves = shelves({ catalogueStrategies: [issuerGated] });
+    mocks.summary = summary({ balances: { positions: [], positionSummary: undefined } });
+    render(recordElement(), { wrapper: FreshSWRCache });
+
+    expect(screen.queryByRole("link", { name: /Start onboarding/ })).toBeNull();
+    await user.click(headerActions().getByRole("button", { name: "Deposit" }));
+    const deposit = await screen.findByRole("region", { name: "Deposit into Steakhouse USDC" });
+    const link = within(deposit).getByRole("link", {
+      name: "Start onboarding with Issuer Connect",
+    });
+    expect(link.getAttribute("href")).toBe("https://issuer.example");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(deposit.textContent).toContain(
+      "Deposits require an approved account and funding wallet with Issuer Connect."
+    );
+    expect(eligibility).not.toHaveBeenCalled();
+  });
+
+  it("offers no onboarding prompt for a wallet approved in Deposit", async () => {
+    const user = userEvent.setup();
+    const eligibility = vi
+      .spyOn(earnDashboardClient, "depositEligibility")
+      .mockResolvedValue({ eligible: true });
+    mocks.shelves = shelves({ catalogueStrategies: [issuerGated] });
+    render(recordElement(), { wrapper: FreshSWRCache });
+
+    expect(eligibility).not.toHaveBeenCalled();
+    expect(screen.queryByRole("link", { name: /Start onboarding/ })).toBeNull();
+    await user.click(headerActions().getByRole("button", { name: "Deposit" }));
+    const deposit = await screen.findByRole("region", { name: "Deposit into Steakhouse USDC" });
+    await user.type(within(deposit).getByLabelText("Amount"), "10");
+    expect(eligibility).toHaveBeenCalledExactlyOnceWith({
+      strategyId: issuerGated.id,
+      walletId: "wallet-1",
+    });
+    expect(within(deposit).getByRole("button", { name: "Review" }).hasAttribute("disabled")).toBe(
+      false
+    );
+    expect(screen.queryByRole("link", { name: /Start onboarding/ })).toBeNull();
   });
 
   it("states what a provider does not publish in words, never 0 or a dash", () => {

@@ -650,6 +650,22 @@ describe("Earn deposit section", () => {
 });
 
 describe("Earn deposit eligibility", () => {
+  it("offers issuer onboarding before a funding wallet is available", () => {
+    stubFundingWallets();
+    renderWithFreshCache(wisdomTree);
+
+    expect(eligibility()).toBe(
+      "Deposits require an approved account and funding wallet with WisdomTree Connect."
+    );
+    expect(
+      screen
+        .getByRole("link", { name: "Start onboarding with WisdomTree Connect" })
+        .getAttribute("href")
+    ).toBe("https://www.wisdomtreeconnect.com");
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+    expect(mocks.depositEligibility).not.toHaveBeenCalled();
+  });
+
   it("blocks preparation while checking and when unapproved, and allows an explicit recheck", async () => {
     const pending = Promise.withResolvers<{ eligible: boolean }>();
     mocks.depositEligibility.mockReturnValueOnce(pending.promise);
@@ -661,12 +677,15 @@ describe("Earn deposit eligibility", () => {
     expect(mocks.deposit).not.toHaveBeenCalled();
     await act(async () => pending.resolve({ eligible: false }));
     expect(eligibility()).toBe(
-      "This wallet is not cleared for deposits into this fund. Complete KYC/KYB and wallet whitelisting with the issuer before depositing."
+      "Complete onboarding with WisdomTree Connect, then contact SDP to link your approved wallet. Check again once it’s linked."
     );
     expect(review().hasAttribute("disabled")).toBe(true);
     mocks.depositEligibility.mockResolvedValueOnce({ eligible: true });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Check again" })));
     expect(review().hasAttribute("disabled")).toBe(false);
+    expect(
+      screen.queryByRole("link", { name: "Start onboarding with WisdomTree Connect" })
+    ).toBeNull();
     mocks.deposit.mockResolvedValueOnce(directDeposit());
     await act(async () => fireEvent.submit(depositForm()));
     expect(mocks.deposit).toHaveBeenCalledOnce();
@@ -677,7 +696,7 @@ describe("Earn deposit eligibility", () => {
     renderWithFreshCache(wisdomTree);
     await act(async () => {});
     expect(eligibility()).toBe(
-      "This wallet is not cleared for deposits into this fund. Complete KYC/KYB and wallet whitelisting with the issuer before depositing."
+      "Complete onboarding with WisdomTree Connect, then contact SDP to link your approved wallet. Check again once it’s linked."
     );
     const link = screen.getByRole("link", { name: "Start onboarding with WisdomTree Connect" });
     expect(link.getAttribute("href")).toBe("https://www.wisdomtreeconnect.com");

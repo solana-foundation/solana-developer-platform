@@ -1,4 +1,8 @@
-import { SdpEarnError } from "@sdp/earn/errors";
+import {
+  type EarnVaultPositionReadFailure,
+  PartialEarnVaultPositionReadError,
+  SdpEarnError,
+} from "@sdp/earn/errors";
 import {
   plumeMintStatusSchema,
   plumePriceSchema,
@@ -42,7 +46,7 @@ import {
   wellKnownMint,
 } from "@sdp/types/well-known-tokens";
 import type { z } from "zod";
-import { readPlumeVault } from "./chain";
+import { readPlumeVault, readPlumeVaults } from "./chain";
 import { SdpPlumeError } from "./errors";
 import { assertPlumeOperationActive, withPlumeOperation } from "./operation";
 import { admitPlumeTransaction } from "./plan";
@@ -202,7 +206,7 @@ export class PlumeVaultDirectClient
       throw new SdpPlumeError("WITHDRAW_REFUSED", "Insufficient Plume shares");
     const feePayer = input.rentPayer === undefined ? input.owner : input.rentPayer;
     const tx = await this.build(
-      mode === "standard" ? "/solana/nest/async-redeem/build-tx" : "/solana/nest/redeem/build-tx",
+      mode === "standard" ? vault.standardRedemptionBuildPath : "/solana/nest/redeem/build-tx",
       {
         nestVaultSlug: vault.slug,
         rawAmountNestToken: mode === "standard" ? value.atoms.toString() : Number(value.atoms),
@@ -238,18 +242,29 @@ export class PlumeVaultDirectClient
             (v) => v.shareMint
           )
         : input.providerReferences;
-    const rpc = createClusterRpc();
-    return Promise.all(
-      refs.map(async (reference) => {
-        const { vault, depositMint } = configuration(ctx, reference);
-        const [state, price] = await Promise.all([
-          readPlumeVault(rpc, vault, input.owner, depositMint),
+    const deployments = [...new Set(refs)].map((reference) => configuration(ctx, reference));
+    const first = deployments[0];
+    if (first === undefined) return [];
+    const states = readPlumeVaults(
+      createClusterRpc(),
+      deployments.map(({ vault }) => vault),
+      input.owner,
+      first.depositMint
+    );
+    const results = await Promise.allSettled(
+      deployments.map(async ({ vault, depositMint }): Promise<EarnVaultPositionSnapshot> => {
+        const [readings, price] = await Promise.all([
+          states,
           plumeExecutionRequest(
             `/vaults/${encodeURIComponent(vault.slug)}/price`,
             plumePriceSchema
           ),
         ]);
-        const shares = formatDecimalAmount(state.shares, vault.shareDecimals);
+        const state = readings.get(vault.shareMint);
+        if (state === undefined)
+          throw new SdpPlumeError("VAULT_UNREADABLE", "Missing Plume vault read");
+        if (state.status === "rejected") throw state.reason;
+        const shares = formatDecimalAmount(state.value.shares, vault.shareDecimals);
         return {
           providerReference: vault.shareMint,
           owner: input.owner,
@@ -262,6 +277,21 @@ export class PlumeVaultDirectClient
         };
       })
     );
+
+    const snapshots: EarnVaultPositionSnapshot[] = [];
+    const failures: EarnVaultPositionReadFailure[] = [];
+    for (const [index, result] of results.entries()) {
+      if (result.status === "fulfilled") snapshots.push(result.value);
+      else
+        failures.push({
+          providerReference: deployments[index].vault.shareMint,
+          cause: result.reason,
+        });
+    }
+    const firstFailure = failures[0];
+    if (firstFailure === undefined) return snapshots;
+    if (snapshots.length === 0) throw firstFailure.cause;
+    throw new PartialEarnVaultPositionReadError(snapshots, failures);
   }
 
   readProviderSettlement(
@@ -345,7 +375,7 @@ export class PlumeVaultDirectClient
   }
 }
 
-function plumeExecutionRequest<T>(
+async function plumeExecutionRequest<T>(
   path: string,
   schema: z.ZodType<T>,
   body?: Record<string, string | number>

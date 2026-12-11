@@ -11,7 +11,7 @@ import { PlumeEarnClient } from "./client";
  */
 function vaultInfoBody(
   vault: (typeof PLUME_VAULTS)[number],
-  overrides: { tvl?: number | null } = {}
+  overrides: { tvl?: number | null; targetApy?: number } = {}
 ) {
   return {
     slug: vault.slug,
@@ -31,7 +31,7 @@ function vaultInfoBody(
         cctpDepositEnabled: true,
       },
     ],
-    targetApy: null,
+    targetApy: overrides.targetApy ?? null,
     tvl: overrides.tvl === undefined ? 1234.5 : overrides.tvl,
   };
 }
@@ -39,11 +39,19 @@ function vaultInfoBody(
 const jsonResponse = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status });
 
-const vault = PLUME_VAULTS[0];
+const [nOpal, nBnd] = PLUME_VAULTS;
 const client = new PlumeEarnClient();
 const ctx = { env: {}, environment: "production" } as Parameters<
   PlumeEarnClient["listStrategies"]
 >[0];
+
+function mockVaultInfo(...bodies: ReturnType<typeof vaultInfoBody>[]) {
+  mock.method(globalThis, "fetch", async (input: string) => {
+    const body = bodies.find(({ slug }) => new URL(input).pathname === `/v1/vaults/${slug}`);
+    assert.ok(body, `Unexpected Plume request: ${input}`);
+    return jsonResponse(200, { data: body });
+  });
+}
 
 afterEach(() => {
   mock.restoreAll();
@@ -51,28 +59,49 @@ afterEach(() => {
 
 describe("Plume strategy sync", () => {
   it("parses the live listing: legacy V1 composers and nullable metadata", async () => {
-    mock.method(globalThis, "fetch", async () => jsonResponse(200, { data: vaultInfoBody(vault) }));
+    mockVaultInfo(vaultInfoBody(nOpal), vaultInfoBody(nBnd, { tvl: 10_101.35, targetApy: 0.042 }));
 
     const snapshots = await client.listStrategies(ctx);
-    assert.equal(snapshots.length, 1);
-    assert.equal(snapshots[0].providerReference, vault.shareMint);
-    assert.equal(snapshots[0].name, vault.name);
-    // TVL rides along as a JSON number — catalogue ranking and Treasury read
-    // `tvlUsd` as a number and reject strings.
-    assert.equal(snapshots[0].riskMetadata?.tvlUsd, 1234.5);
+    assert.deepEqual(
+      snapshots.map(({ providerReference, name, riskMetadata, currentApy }) => ({
+        providerReference,
+        name,
+        tvlUsd: riskMetadata?.tvlUsd,
+        currentApy,
+      })),
+      [
+        {
+          providerReference: nOpal.shareMint,
+          name: nOpal.name,
+          tvlUsd: 1234.5,
+          currentApy: undefined,
+        },
+        {
+          providerReference: nBnd.shareMint,
+          name: nBnd.name,
+          tvlUsd: 10_101.35,
+          currentApy: undefined,
+        },
+      ]
+    );
   });
   it("omits a null TVL instead of stringifying it", async () => {
-    const body = vaultInfoBody(vault, { tvl: null });
-    mock.method(globalThis, "fetch", async () => jsonResponse(200, { data: body }));
+    mockVaultInfo(vaultInfoBody(nOpal, { tvl: null }), vaultInfoBody(nBnd));
 
     const snapshots = await client.listStrategies(ctx);
-    assert.equal(snapshots.length, 1);
     assert.equal("tvlUsd" in (snapshots[0].riskMetadata ?? {}), false);
   });
   it("refuses a V2 composer whose chain metadata is missing", async () => {
-    const body = vaultInfoBody(vault);
+    const body = vaultInfoBody(nOpal);
     (body.nestComposers[1] as Record<string, unknown>).chainId = undefined;
-    mock.method(globalThis, "fetch", async () => jsonResponse(200, { data: body }));
+    mockVaultInfo(body, vaultInfoBody(nBnd));
+
+    await assert.rejects(client.listStrategies(ctx), /differs from its approved deployment/);
+  });
+  it("refuses nBND data reporting another vault's Solana mint", async () => {
+    const body = vaultInfoBody(nBnd);
+    body.solana.mintAddress = nOpal.shareMint;
+    mockVaultInfo(vaultInfoBody(nOpal), body);
 
     await assert.rejects(client.listStrategies(ctx), /differs from its approved deployment/);
   });
