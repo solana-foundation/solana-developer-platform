@@ -337,6 +337,7 @@ beforeEach(async () => {
       signedTransaction: null,
       signature: null,
       lastValidBlockHeight: null,
+      executionLane: "sync",
       dispatchStartedAt: null,
       executionRequestedAt: null,
       auditIntentId: null,

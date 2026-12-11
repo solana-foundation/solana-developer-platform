@@ -699,7 +699,7 @@ async function advanceActiveEarnOperation(
   let attempt = claim.attempt;
   let signedTransaction = attempt.signedTransaction;
   const stopping = claim.operation.cancelRequestedAt !== null;
-  let observeOnly = stopping || attempt.observationOnly;
+  let observeOnly = stopping || (attempt.observationOnly && attempt.executionLane !== "async");
   let refusal: EffectRefusal | null = null;
   async function admitNewEffect(options?: { beforeBroadcast: true }): Promise<boolean> {
     if (observeOnly) return false;
