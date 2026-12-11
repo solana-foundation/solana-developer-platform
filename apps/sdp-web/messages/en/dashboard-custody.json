@@ -366,6 +366,8 @@
     "apiKeyWalletsHint": "The wallets SDP may sign with for this key.",
     "apiKeyWalletsAll": "All wallets in this project",
     "apiKeyWalletsCanSign": "{signing} of {total} can sign",
+    "apiKeyWalletsSelectedCount": "{count} of {total} selected",
+    "apiKeyWalletsSelectedCountOne": "1 of {total} selected",
     "apiKeyExpiresLabel": "Expires",
     "apiKeyExpiresHint": "The key stops working at this time. You can change it later on the key's page.",
     "apiKeyExpiresIn30Days": "In 30 days",

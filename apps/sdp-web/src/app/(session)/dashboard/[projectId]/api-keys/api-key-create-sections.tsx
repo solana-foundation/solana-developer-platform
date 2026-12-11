@@ -12,7 +12,7 @@ import { Label } from "@sdp/ui/label";
 import { Select, SelectItem } from "@sdp/ui/select";
 import { ChevronDownIcon } from "lucide-react";
 import { AnimatePresence } from "motion/react";
-import { type ReactNode, useId, useState } from "react";
+import { useId, useState } from "react";
 import { useTranslations } from "@/i18n/provider";
 import {
   API_KEY_ACCESS_PRESETS,
@@ -40,50 +40,6 @@ function SectionLegend({ label, hint }: { label: string; hint: string }) {
         <InfoHint text={hint} className="-my-px" />
       </span>
     </legend>
-  );
-}
-
-function ChoiceGroup({ children }: { children: ReactNode }) {
-  return (
-    <div className="overflow-hidden rounded-card border border-border-default bg-surface-tile">
-      {children}
-    </div>
-  );
-}
-
-function ChoiceRow({
-  name,
-  checked,
-  title,
-  note,
-  onSelect,
-}: {
-  name: string;
-  checked: boolean;
-  title: string;
-  note?: string;
-  onSelect: () => void;
-}) {
-  return (
-    <label className="flex cursor-pointer items-center gap-4 border-b border-border-subtle px-5 py-4 last:border-b-0">
-      <input
-        type="radio"
-        name={name}
-        checked={checked}
-        onChange={onSelect}
-        className="peer sr-only"
-      />
-      <span
-        aria-hidden="true"
-        className={cn(
-          "size-5 shrink-0 rounded-full border border-border-strong transition-[border-width] motion-reduce:transition-none",
-          "peer-checked:border-[6px] peer-checked:border-primary",
-          "peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary"
-        )}
-      />
-      <span className="min-w-0 flex-1 text-nav text-primary">{title}</span>
-      {note ? <span className="shrink-0 text-right text-body text-secondary">{note}</span> : null}
-    </label>
   );
 }
 
@@ -243,6 +199,37 @@ export function ApiKeyAccessSection({
   );
 }
 
+function parseWalletScope(value: string | null): ApiKeyWalletScope {
+  switch (value) {
+    case "all":
+    case "selected":
+      return value;
+    default:
+      throw new Error(`Unknown API key wallet scope: ${String(value)}`);
+  }
+}
+
+function walletScopeNote(
+  scope: ApiKeyWalletScope,
+  selected: number,
+  signing: number,
+  total: number,
+  t: Translate
+): string {
+  switch (scope) {
+    case "all":
+      return t("DashboardCustody.apiKeyWalletsCanSign", { signing, total });
+    case "selected":
+      return selected === 1
+        ? t("DashboardCustody.apiKeyWalletsSelectedCountOne", { total })
+        : t("DashboardCustody.apiKeyWalletsSelectedCount", { count: selected, total });
+    default: {
+      const unknownScope: never = scope;
+      throw new Error(`Unknown API key wallet scope: ${String(unknownScope)}`);
+    }
+  }
+}
+
 export function ApiKeyWalletsSection({
   walletScope,
   selectedWalletIds,
@@ -257,6 +244,7 @@ export function ApiKeyWalletsSection({
   onSelectedWalletsChange: (selectedWalletIds: string[]) => void;
 }) {
   const t = useTranslations();
+  const noteId = useId();
   const signing = wallets.filter((wallet) => wallet.isRuntimeExecutionAllowed).length;
   return (
     <fieldset>
@@ -264,25 +252,24 @@ export function ApiKeyWalletsSection({
         label={t("DashboardCustody.apiKeyWalletsLabel")}
         hint={t("DashboardCustody.apiKeyWalletsHint")}
       />
-      <ChoiceGroup>
-        <ChoiceRow
-          name="api-key-wallet-scope"
-          checked={walletScope === "all"}
-          title={t("DashboardCustody.apiKeyWalletsAll")}
-          note={t("DashboardCustody.apiKeyWalletsCanSign", { signing, total: wallets.length })}
-          onSelect={() => onScopeChange("all")}
-        />
-        <ChoiceRow
-          name="api-key-wallet-scope"
-          checked={walletScope === "selected"}
-          title={t("DashboardCustody.selectedWallets")}
-          onSelect={() => onScopeChange("selected")}
-        />
-      </ChoiceGroup>
+      <Select
+        id="api-key-wallet-scope"
+        ariaLabel={t("DashboardCustody.apiKeyWalletsLabel")}
+        ariaDescribedBy={noteId}
+        size="xl"
+        value={walletScope}
+        onValueChange={(value) => onScopeChange(parseWalletScope(value))}
+      >
+        <SelectItem value="all">{t("DashboardCustody.apiKeyWalletsAll")}</SelectItem>
+        <SelectItem value="selected">{t("DashboardCustody.selectedWallets")}</SelectItem>
+      </Select>
+      <p id={noteId} className="mt-2 min-h-5 text-sm text-secondary">
+        {walletScopeNote(walletScope, selectedWalletIds.length, signing, wallets.length, t)}
+      </p>
       <AnimatePresence initial={false}>
         {walletScope === "selected" ? (
           <HeightReveal key="selected-wallets">
-            <div className="pt-4">
+            <div className="pt-2">
               <ApiKeyWalletPicker
                 selectedWalletIds={selectedWalletIds}
                 wallets={wallets}
