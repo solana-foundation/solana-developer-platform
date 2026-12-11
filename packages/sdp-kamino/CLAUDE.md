@@ -98,8 +98,8 @@ it sets the fee payer at compile time and signs post-compile via
 it defaults to the owner.
 
 Eligible custody movements can use Kora as both fee payer and `rentPayer`.
-On mainnet this requires the approved project window in
-`docs/decisions/0002-earn-provider-pluggability.md`.
+On mainnet this requires the deployment's sponsorship flag and Kora endpoint.
+See [ADR 0002](../../docs/decisions/0002-earn-provider-pluggability.md#sponsorship-scope-and-exit-safety).
 
 - Kora gates fee-payer-funded ATA creation on one flag,
   `fee_payer_policy.system.allow_create_account`. Both managed cluster policies

@@ -149,23 +149,18 @@ export function isEarnHastraDexExitConfigured(
 }
 
 /** Deployment configuration used to select the fee payer for Earn. */
-export type EarnVaultSponsorshipEnv = Pick<
-  Env,
-  "EARN_VAULT_FEE_SPONSORSHIP_ENABLED" | "EARN_MAINNET_SPONSORSHIP_PROJECT_ID"
-> &
+export type EarnVaultSponsorshipEnv = Pick<Env, "EARN_VAULT_FEE_SPONSORSHIP_ENABLED"> &
   FeePaymentEnv;
 
 /**
- * Select sponsorship in the movement's cluster. The bounded mainnet window
- * covers one approved project and Kamino's direct movements. Other projects
- * and providers keep a usable wallet-paid path when the window opens.
- * Workers check the authorized operation's project in their cluster-wide scope.
+ * Select sponsorship in the movement's cluster. Mainnet Kora's Earn policy
+ * covers direct Kamino movements. The signing boundary applies project
+ * authorization and spend limits when a movement uses sponsorship.
  */
 export function isEarnVaultSponsorshipEnabled(
   env: EarnVaultSponsorshipEnv,
   scope: {
     cluster: SolanaCluster;
-    projectId: string | null;
     provider: string;
     movement: MovementOf<"earn">;
   }
@@ -174,10 +169,7 @@ export function isEarnVaultSponsorshipEnabled(
   if (!env[KORA_ENV_KEYS[scope.cluster].serviceUrl]?.trim()) return false;
   if (scope.cluster === "devnet") return true;
 
-  const projectId = env.EARN_MAINNET_SPONSORSHIP_PROJECT_ID?.trim();
   return (
-    !!projectId &&
-    scope.projectId === projectId &&
     scope.provider === "kamino" &&
     (scope.movement === "earn.deposit" || scope.movement === "earn.withdraw")
   );

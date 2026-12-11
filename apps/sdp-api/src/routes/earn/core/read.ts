@@ -328,7 +328,6 @@ export async function readEarnPositions(
       .map(({ id, publicKey }) => [id, publicKey] as const)
       .sort(([left], [right]) => left.localeCompare(right)),
     c.env.EARN_VAULT_FEE_SPONSORSHIP_ENABLED,
-    c.env.EARN_MAINNET_SPONSORSHIP_PROJECT_ID,
     Boolean(c.env.KORA_DEVNET_URL?.trim()),
     Boolean(c.env.KORA_MAINNET_URL?.trim()),
   ]);
@@ -481,7 +480,6 @@ async function loadEarnPositions(
       discovered: discoveredIds.has(row.id),
       feeSponsored: isEarnVaultSponsorshipEnabled(c.env, {
         cluster,
-        projectId,
         provider: row.provider,
         movement: "earn.withdraw",
       }),

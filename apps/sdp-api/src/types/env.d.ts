@@ -268,8 +268,6 @@ export interface Env extends ManagedRpcEnv {
   DVP_SETTLEMENT_AUTHORITY?: string;
   // Enable Kora for eligible Earn vault fees and rent in the movement's cluster.
   EARN_VAULT_FEE_SPONSORSHIP_ENABLED?: string;
-  // Approved project for direct Kamino custody movements on mainnet.
-  EARN_MAINNET_SPONSORSHIP_PROJECT_ID?: string;
   // Whether the Earn volume caps (ADR 0004) refuse deposits. Unset or false is
   // shadow mode: evaluate and emit `sdp_api_earn_volume_cap_evaluated`, refuse
   // nothing. See `isEarnVolumeCapsEnforced`.

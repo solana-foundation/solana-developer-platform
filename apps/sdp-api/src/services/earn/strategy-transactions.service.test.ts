@@ -79,7 +79,6 @@ describe("prepared strategy custody signing", () => {
     const windowEnv = {
       ...env,
       EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
-      EARN_MAINNET_SPONSORSHIP_PROJECT_ID: scope.projectId,
       KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
     };
 

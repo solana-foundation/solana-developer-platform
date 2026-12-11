@@ -842,19 +842,18 @@ So the exit now closes the account and returns the rent to whoever paid it:
 
 ### Sponsorship scope and exit safety
 
-`isEarnVaultSponsorshipEnabled` checks the movement's cluster and requires a
-configured Kora endpoint for that cluster. A mainnet window also requires an
-approved project ID and covers direct Kamino custody deposits and exits. This
-keeps existing withdrawals usable through wallet payment when their project or
-provider falls outside the window.
+`isEarnVaultSponsorshipEnabled` requires the deployment flag and a Kora endpoint
+for the movement's cluster. On mainnet this covers direct Kamino custody deposits
+and withdrawals across eligible projects. Preparation and worker signing apply
+the same policy. Each sponsored signature requires custody authorization and a
+reservation under the shared sponsorship budgets. Other exits remain wallet-paid.
 
-Set `EARN_VAULT_FEE_SPONSORSHIP_ENABLED` and
-`EARN_MAINNET_SPONSORSHIP_PROJECT_ID` on both the API and the operation worker
-for the approved window (PRO-2006). Before opening it, verify the live Kora
-policy and effective mainnet budgets. The budget reserves the network fee plus
-Kora's maximum lamport outflow, so the sum must fit the effective per-transaction
-limit. Finish or resolve the window's signing attempts before turning the flag
-off. Preparation and worker signing both check the scope.
+Production defaults to wallet-paid. Set `EARN_VAULT_FEE_SPONSORSHIP_ENABLED` on
+both the API and the operation worker during the approved window (PRO-2006).
+Record the starting flag, live Kora policy and effective budgets before opening
+the window. The network fee plus Kora's maximum lamport outflow must fit
+the effective per-transaction limit. Finish or resolve pending signing attempts
+before restoring the recorded settings.
 
 ### How a future provider inherits this
 

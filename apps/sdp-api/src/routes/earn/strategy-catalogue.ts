@@ -125,7 +125,6 @@ export function mapToEarnStrategy(
       fundable &&
       isEarnVaultSponsorshipEnabled(env, {
         cluster: row.host_cluster,
-        projectId: currentClusterScope().projectId,
         provider: row.provider,
         movement: "earn.deposit",
       }),

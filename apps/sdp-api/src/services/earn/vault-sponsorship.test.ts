@@ -20,8 +20,7 @@ const WALLET_SCOPE = {
   actor: { type: "wallet", id: "cwlt_1" },
 } as const;
 
-const MAINNET_WINDOW = {
-  EARN_MAINNET_SPONSORSHIP_PROJECT_ID: WALLET_SCOPE.projectId,
+const MAINNET_KORA = {
   KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
 };
 
@@ -70,10 +69,7 @@ beforeEach(() => {
 
 describe("resolveVaultSponsorship", () => {
   it("sponsors devnet when the flag is on, resolving the sponsor once", async () => {
-    const { env, input } = scope({
-      ...MAINNET_WINDOW,
-      EARN_MAINNET_SPONSORSHIP_PROJECT_ID: "prj_2",
-    });
+    const { env, input } = scope(MAINNET_KORA);
 
     const fee = await resolveIn("sandbox", env, { ...input, provider: "veda" });
 
@@ -97,10 +93,7 @@ describe("resolveVaultSponsorship", () => {
   );
 
   it("keeps mainnet at wallet-pays while no mainnet paymaster is configured, flag on", async () => {
-    const { env, input } = scope({
-      ...MAINNET_WINDOW,
-      KORA_MAINNET_URL: undefined,
-    });
+    const { env, input } = scope();
 
     const fee = await resolveIn("production", env, input);
 
@@ -108,12 +101,12 @@ describe("resolveVaultSponsorship", () => {
     expect(createSponsorshipFeePayment).not.toHaveBeenCalled();
   });
 
-  it.each([undefined, "  ", "prj_2"])(
-    "keeps a mainnet withdrawal wallet-paid when the window project is %o",
-    async (projectId) => {
+  it.each([undefined, "false"])(
+    "keeps a mainnet withdrawal wallet-paid when the flag reads %o",
+    async (flag) => {
       const { env, input } = scope({
-        ...MAINNET_WINDOW,
-        EARN_MAINNET_SPONSORSHIP_PROJECT_ID: projectId,
+        ...MAINNET_KORA,
+        EARN_VAULT_FEE_SPONSORSHIP_ENABLED: flag,
       });
 
       const fee = await resolveIn("production", env, { ...input, movement: "earn.withdraw" });
@@ -124,7 +117,7 @@ describe("resolveVaultSponsorship", () => {
   );
 
   it("keeps a delisted provider's exit wallet-paid during the mainnet window", async () => {
-    const { env, input } = scope(MAINNET_WINDOW);
+    const { env, input } = scope(MAINNET_KORA);
 
     const fee = await resolveIn("production", env, {
       ...input,
@@ -137,9 +130,9 @@ describe("resolveVaultSponsorship", () => {
   });
 
   it.each(["earn.deposit", "earn.withdraw"] as const)(
-    "sponsors %s for the mainnet window project",
+    "sponsors %s when mainnet sponsorship is enabled",
     async (movement) => {
-      const { env, input } = scope(MAINNET_WINDOW);
+      const { env, input } = scope(MAINNET_KORA);
       const productionScope = { ...WALLET_SCOPE, environment: "production" } as const;
       resolveProjectSponsorshipScope.mockResolvedValue(productionScope);
 
@@ -152,23 +145,38 @@ describe("resolveVaultSponsorship", () => {
     }
   );
 
-  it("uses the operation project for mainnet sponsorship inside the worker's cluster scope", async () => {
-    const { env, input } = scope(MAINNET_WINDOW);
+  it("uses each operation's project and wallet for sponsorship inside the worker's cluster scope", async () => {
+    const { env, input } = scope(MAINNET_KORA);
     const productionScope = { ...WALLET_SCOPE, environment: "production" } as const;
-    resolveProjectSponsorshipScope.mockResolvedValue(productionScope);
+    const otherScope = {
+      environment: "production",
+      organizationId: "org_2",
+      projectId: "prj_2",
+      actor: { type: "wallet", id: "cwlt_2" },
+    } as const;
 
     await runInEnvironmentClusterScope("production", async () => {
-      const eligible = await resolveVaultSponsorship(env, input);
-      const other = await resolveVaultSponsorship(env, { ...input, projectId: "prj_2" });
+      for (const project of [productionScope, otherScope]) {
+        resolveProjectSponsorshipScope.mockResolvedValueOnce(project);
+        const fee = await resolveVaultSponsorship(env, {
+          ...input,
+          organizationId: project.organizationId,
+          projectId: project.projectId,
+          walletId: project.actor.id,
+        });
 
-      expect(eligible).toMatchObject({ kind: "sponsored", sponsor: SPONSOR });
-      expect(other).toEqual({ kind: "wallet-pays" });
+        expect(fee).toMatchObject({ kind: "sponsored", sponsor: SPONSOR });
+        expect(resolveProjectSponsorshipScope).toHaveBeenLastCalledWith(env, {
+          organizationId: project.organizationId,
+          projectId: project.projectId,
+          actor: project.actor,
+        });
+        expect(createSponsorshipFeePayment).toHaveBeenLastCalledWith(env, project, input.movement, {
+          custodyWalletId: project.actor.id,
+        });
+      }
     });
-    expect(resolveProjectSponsorshipScope).toHaveBeenCalledExactlyOnceWith(env, {
-      organizationId: input.organizationId,
-      projectId: input.projectId,
-      actor: { type: "wallet", id: input.walletId },
-    });
+    expect(createSponsorshipFeePayment).toHaveBeenCalledTimes(2);
   });
 
   it("goes through the shared sponsorship boundary, scoped to the custody wallet", async () => {

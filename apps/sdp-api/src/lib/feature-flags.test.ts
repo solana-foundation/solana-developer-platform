@@ -142,23 +142,24 @@ describe("isEarnVaultSponsorshipEnabled", () => {
     EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
     KORA_DEVNET_URL: "https://kora-devnet.mock.invalid",
     KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
-    EARN_MAINNET_SPONSORSHIP_PROJECT_ID: "prj_canary",
   };
   const mainnet = {
     cluster: "mainnet-beta",
-    projectId: env.EARN_MAINNET_SPONSORSHIP_PROJECT_ID,
     provider: "kamino",
     movement: "earn.deposit",
   } as const;
 
-  it("requires the flag and Kora for the movement's cluster", () => {
-    const disabled = { ...env, EARN_VAULT_FEE_SPONSORSHIP_ENABLED: undefined };
-    const noMainnetKora = { ...env, KORA_MAINNET_URL: undefined };
+  it.each([undefined, "false"])("keeps mainnet sponsorship off when the flag is %o", (flag) => {
+    const disabled = { ...env, EARN_VAULT_FEE_SPONSORSHIP_ENABLED: flag };
     expect(isEarnVaultSponsorshipEnabled(disabled, mainnet)).toBe(false);
+  });
+
+  it("requires Kora for the movement's cluster", () => {
+    const noMainnetKora = { ...env, KORA_MAINNET_URL: undefined };
     expect(isEarnVaultSponsorshipEnabled(noMainnetKora, mainnet)).toBe(false);
   });
 
-  it("limits mainnet to direct Kamino movements in the configured project", () => {
+  it("limits mainnet sponsorship to direct Kamino movements", () => {
     expect(isEarnVaultSponsorshipEnabled(env, mainnet)).toBe(true);
     expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, movement: "earn.withdraw" })).toBe(
       true
@@ -167,20 +168,12 @@ describe("isEarnVaultSponsorshipEnabled", () => {
       isEarnVaultSponsorshipEnabled(env, { ...mainnet, movement: "earn.queued_withdraw_cancel" })
     ).toBe(false);
     expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, provider: "veda" })).toBe(false);
-    expect(
-      isEarnVaultSponsorshipEnabled({ ...env, EARN_MAINNET_SPONSORSHIP_PROJECT_ID: " " }, mainnet)
-    ).toBe(false);
-  });
-
-  it.each(["prj_other", null])("refuses mainnet sponsorship for project %o", (projectId) => {
-    expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, projectId })).toBe(false);
   });
 
   it("uses the devnet flag and endpoint independently of the mainnet window", () => {
     const devnet = {
       ...mainnet,
       cluster: "devnet",
-      projectId: "prj_sandbox",
       provider: "veda",
     } as const;
     expect(isEarnVaultSponsorshipEnabled(env, devnet)).toBe(true);
