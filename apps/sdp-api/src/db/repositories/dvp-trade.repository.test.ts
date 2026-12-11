@@ -24,6 +24,7 @@ import { createPostgresDvpTradeRepository } from "./dvp-trade.repository.postgre
 const TEST_PROJECT_ID = "prj_dvp_repo_test";
 const CUSTODY_WALLET_ID = "cwlt_dvp_repo_test";
 const OTHER_CUSTODY_WALLET_ID = "cwlt_dvp_repo_other";
+const DST_TEST_ZONE = "America/Los_Angeles";
 
 // The public keys seeded into custody_wallets below. A wallet-scoped read
 // now admits trades where a bound wallet's public key is a PARTY
@@ -636,7 +637,7 @@ describe("DvpTradeRepository (postgres)", () => {
       })
     );
     const listed = await getDb(env).transaction(async (tx) => {
-      await tx.execute("SET LOCAL TIME ZONE 'America/Los_Angeles'");
+      await tx.queryOne("SELECT set_config('TimeZone', ?, true)", [DST_TEST_ZONE]);
       await tx.execute(`
         UPDATE dvp_trades
            SET status = 'settled',
@@ -727,7 +728,7 @@ describe("DvpTradeRepository (postgres)", () => {
         observedAt: string;
         escrows?: [string | null, string | null];
         expiryTimestamp?: string;
-        closedDaysAgo?: number;
+        closedAt?: string;
       }
     ) {
       await repo.create(
@@ -743,9 +744,7 @@ describe("DvpTradeRepository (postgres)", () => {
         .prepare(
           `UPDATE dvp_trades
               SET status = ?, observed_at = ?, escrow_a_amount = ?, escrow_b_amount = ?,
-                  closed_at = sdp_format_timestamp(
-                    CURRENT_TIMESTAMP - ?::int * INTERVAL '24 hours'
-                  )
+                  closed_at = ?
             WHERE id = ?`
         )
         .bind(
@@ -753,7 +752,7 @@ describe("DvpTradeRepository (postgres)", () => {
           state.observedAt,
           state.escrows?.[0] ?? null,
           state.escrows?.[1] ?? null,
-          state.closedDaysAgo ?? null,
+          state.closedAt ?? null,
           id
         )
         .run();
@@ -761,6 +760,53 @@ describe("DvpTradeRepository (postgres)", () => {
 
     /** An expiry an hour ago, in unix seconds. */
     const RECENT_EXPIRY = String(Math.floor(Date.now() / 1000) - 3_600);
+
+    it.each([
+      {
+        transition: "spring forward",
+        asOf: "2026-03-10T12:00:00.000Z",
+        cutoff: "2026-03-03T12:00:00.000Z",
+      },
+      {
+        transition: "fall back",
+        asOf: "2026-11-03T12:00:00.000Z",
+        cutoff: "2026-10-27T12:00:00.000Z",
+      },
+    ])("uses a 168-hour late-deposit window across $transition", async ({ asOf, cutoff }) => {
+      const cutoffMs = Date.parse(cutoff);
+      const beforeCutoffMs = cutoffMs - 1_000;
+      for (const [label, instantMs, index] of [
+        ["before", beforeCutoffMs, 0],
+        ["at", cutoffMs, 2],
+      ] as const) {
+        await seedLaned(`dvp_closed_${label}`, index, {
+          status: "settled",
+          observedAt: cutoff,
+          closedAt: new Date(instantMs).toISOString(),
+        });
+        await seedLaned(`dvp_empty_expired_${label}`, index + 1, {
+          status: "expired",
+          observedAt: cutoff,
+          escrows: ["0", "0"],
+          expiryTimestamp: String(instantMs / 1_000),
+        });
+      }
+
+      const listed = await getDb(env).transaction(async (tx) => {
+        await tx.queryOne("SELECT set_config('TimeZone', ?, true)", [DST_TEST_ZONE]);
+        const transactionRepo = createPostgresDvpTradeRepository(asTransactionalClient(tx));
+        return transactionRepo.listOpenForReconciliation({
+          environment: "sandbox",
+          limit: 10,
+          asOf: new Date(asOf),
+        });
+      });
+
+      expect(listed.map((trade) => trade.id).sort()).toEqual([
+        "dvp_closed_at",
+        "dvp_empty_expired_at",
+      ]);
+    });
 
     it("orders observations and creation times by instant within a lane", async () => {
       await seedLaned("dvp_older", 0, {
@@ -808,7 +854,7 @@ describe("DvpTradeRepository (postgres)", () => {
       await seedLaned("dvp_recently_settled", 11, {
         status: "settled",
         observedAt: "2026-09-10T00:00:00.000Z",
-        closedDaysAgo: 1,
+        closedAt: new Date().toISOString(),
       });
 
       const listed = await repo.listOpenForReconciliation({ environment: "sandbox", limit: 4 });

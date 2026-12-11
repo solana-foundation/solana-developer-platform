@@ -312,7 +312,7 @@ export function createPostgresDvpTradeRepository(db: AppDb): DvpTradeRepository 
       return row ? mapDvpTradeRow(row) : null;
     },
 
-    async listOpenForReconciliation({ environment, limit }) {
+    async listOpenForReconciliation({ environment, limit, asOf }) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 256) {
         throw new Error("listOpenForReconciliation limit must be an integer from 1 to 256");
       }
@@ -330,10 +330,11 @@ export function createPostgresDvpTradeRepository(db: AppDb): DvpTradeRepository 
       // not through to_timestamp, which throws on a u64 far-future expiry and
       // SQL does not promise to skip evaluating it for rows the OR has settled.
       // Use elapsed hours so both branches share the same cutoff across DST.
-      const lateDepositCutoff = "CURRENT_TIMESTAMP - INTERVAL '168 hours'";
       const result = await db
         .prepare(
-          `WITH laned AS (
+          `WITH cutoff AS (
+             SELECT COALESCE(?::timestamptz, CURRENT_TIMESTAMP) - INTERVAL '168 hours' AS instant
+           ), laned AS (
              SELECT t.*,
                     CASE
                       WHEN t.status IN ('creating', 'created', 'partially_funded', 'funded') THEN 0
@@ -349,7 +350,7 @@ export function createPostgresDvpTradeRepository(db: AppDb): DvpTradeRepository 
               WHERE p.environment = ?
                 AND (t.status IN ('creating', 'created', 'partially_funded', 'funded', 'expired')
                      OR (t.status IN ('settled', 'cancelled', 'rejected', 'closed_unknown')
-                         AND sdp_try_parse_timestamp(t.closed_at) >= ${lateDepositCutoff}))
+                         AND sdp_try_parse_timestamp(t.closed_at) >= (SELECT instant FROM cutoff)))
            ), ranked AS (
              SELECT laned.*,
                     ROW_NUMBER() OVER (
@@ -361,7 +362,7 @@ export function createPostgresDvpTradeRepository(db: AppDb): DvpTradeRepository 
                FROM laned
               WHERE lane <> 2
                  OR status <> 'expired'
-                 OR expiry_timestamp::numeric >= EXTRACT(EPOCH FROM ${lateDepositCutoff})
+                 OR expiry_timestamp::numeric >= EXTRACT(EPOCH FROM (SELECT instant FROM cutoff))
                  -- A close that went out but never confirmed still needs the
                  -- sweep to read what landed and release its lock, however long
                  -- ago the trade expired.
@@ -373,7 +374,7 @@ export function createPostgresDvpTradeRepository(db: AppDb): DvpTradeRepository 
                      lane ASC, lane_rank ASC
             LIMIT ?`
         )
-        .bind(environment, limit)
+        .bind(asOf?.toISOString() ?? null, environment, limit)
         .all<Record<string, unknown>>();
       return result.results.map((row) => mapDvpTradeRow(row));
     },
