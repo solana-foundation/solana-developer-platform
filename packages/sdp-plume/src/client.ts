@@ -42,7 +42,7 @@ import {
   wellKnownMint,
 } from "@sdp/types/well-known-tokens";
 import type { z } from "zod";
-import { readPlumeVault } from "./chain";
+import { readPlumeVault, readPlumeVaults } from "./chain";
 import { SdpPlumeError } from "./errors";
 import { assertPlumeOperationActive, withPlumeOperation } from "./operation";
 import { admitPlumeTransaction } from "./plan";
@@ -202,7 +202,7 @@ export class PlumeVaultDirectClient
       throw new SdpPlumeError("WITHDRAW_REFUSED", "Insufficient Plume shares");
     const feePayer = input.rentPayer === undefined ? input.owner : input.rentPayer;
     const tx = await this.build(
-      mode === "standard" ? "/solana/nest/async-redeem/build-tx" : "/solana/nest/redeem/build-tx",
+      mode === "standard" ? vault.standardRedemptionBuildPath : "/solana/nest/redeem/build-tx",
       {
         nestVaultSlug: vault.slug,
         rawAmountNestToken: mode === "standard" ? value.atoms.toString() : Number(value.atoms),
@@ -238,17 +238,27 @@ export class PlumeVaultDirectClient
             (v) => v.shareMint
           )
         : input.providerReferences;
-    const rpc = createClusterRpc();
+    const deployments = [...new Set(refs)].map((reference) => configuration(ctx, reference));
+    const first = deployments[0];
+    if (first === undefined) return [];
+    const states = readPlumeVaults(
+      createClusterRpc(),
+      deployments.map(({ vault }) => vault),
+      input.owner,
+      first.depositMint
+    );
     return Promise.all(
-      refs.map(async (reference) => {
-        const { vault, depositMint } = configuration(ctx, reference);
-        const [state, price] = await Promise.all([
-          readPlumeVault(rpc, vault, input.owner, depositMint),
+      deployments.map(async ({ vault, depositMint }) => {
+        const [readings, price] = await Promise.all([
+          states,
           plumeExecutionRequest(
             `/vaults/${encodeURIComponent(vault.slug)}/price`,
             plumePriceSchema
           ),
         ]);
+        const state = readings.get(vault.shareMint);
+        if (state === undefined)
+          throw new SdpPlumeError("VAULT_UNREADABLE", "Missing Plume vault read");
         const shares = formatDecimalAmount(state.shares, vault.shareDecimals);
         return {
           providerReference: vault.shareMint,

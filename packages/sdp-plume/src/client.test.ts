@@ -25,8 +25,8 @@ vi.spyOn(rpcFactory, "createClusterRpc").mockReturnValue(
 );
 
 const ctx = { env: {}, environment: "production" } as const;
-const vault = PLUME_VAULTS[0];
-if (!vault) throw new Error("Missing deployment fixture");
+const [vault, nBnd] = PLUME_VAULTS;
+if (!vault || !nBnd) throw new Error("Missing deployment fixture");
 const owner = "11111111111111111111111111111112";
 const base = { providerReference: vault.shareMint, owner };
 const production = <T>(operation: () => Promise<T>) =>
@@ -105,21 +105,27 @@ describe("Plume provider contract", () => {
       )
     ).rejects.toMatchObject({ code: "COMPLIANCE_APPROVAL_REQUIRED" });
   });
-  it.each(["standard", "instant"] as const)(
+  it.each([
+    ["nOPAL standard", vault, "standard", "/solana/nest/async-redeem/build-tx", "1500000"],
+    ["nBND standard", nBnd, "standard", "/solana/nest/async-redeem/request/build-tx", "1500000"],
+    ["nOPAL instant", vault, "instant", "/solana/nest/redeem/build-tx", 1500000],
+    ["nBND instant", nBnd, "instant", "/solana/nest/redeem/build-tx", 1500000],
+  ] as const)(
     "builds %s redemption with the documented amount wire type",
-    async (mode) => {
+    async (_name, deployment, mode, path, rawAmountNestToken) => {
       await production(() =>
         new PlumeVaultDirectClient().buildVaultWithdrawal(ctx, {
-          ...base,
+          providerReference: deployment.shareMint,
+          owner,
           shares: "1.5",
           redemptionMode: mode,
         })
       );
-      expect(request.mock.calls[0]?.[0]).toBe(
-        mode === "standard" ? "/solana/nest/async-redeem/build-tx" : "/solana/nest/redeem/build-tx"
-      );
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(request.mock.calls[0]?.[0]).toBe(path);
       expect(request.mock.calls[0]?.[2]).toMatchObject({
-        rawAmountNestToken: mode === "standard" ? "1500000" : 1500000,
+        nestVaultSlug: deployment.slug,
+        rawAmountNestToken,
         complianceVersion: "v1",
       });
     }

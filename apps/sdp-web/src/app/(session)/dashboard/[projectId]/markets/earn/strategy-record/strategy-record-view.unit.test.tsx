@@ -519,6 +519,27 @@ describe("EarnStrategyRecord", () => {
     expect(screen.getByText("6.2%")).toBeTruthy();
     expect(headerActions().queryByRole("button", { name: "Withdraw" })).toBeNull();
     expect(headerActions().getByRole("button", { name: "Deposit" })).toBeTruthy();
+    expect(within(band()).queryByRole("link", { name: /Start onboarding/ })).toBeNull();
+  });
+
+  it("links to the issuer before the user starts a deposit", () => {
+    const gated = strategy({
+      capabilities: {
+        deposit: true,
+        withdraw: true,
+        depositEligibilityOnboarding: { label: "Issuer Connect", url: "https://issuer.example" },
+      },
+    });
+    mocks.shelves = shelves({ catalogueStrategies: [gated] });
+    mocks.summary = summary({ balances: { positions: [], positionSummary: undefined } });
+    renderRecord();
+
+    const link = within(band()).getByRole("link", { name: "Start onboarding with Issuer Connect" });
+    expect(link.getAttribute("href")).toBe("https://issuer.example");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(band().textContent).toContain(
+      "Deposits require an approved account and funding wallet with Issuer Connect."
+    );
   });
 
   it("states what a provider does not publish in words, never 0 or a dash", () => {

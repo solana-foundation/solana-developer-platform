@@ -24,6 +24,7 @@
     "sponsorship:budget": "tsx scripts/sponsorship-budget.ts",
     "movement:control": "tsx scripts/project-movement-control.ts",
     "earn:redemption-release:recover": "tsx scripts/recover-redemption-release.ts",
+    "earn:wisdomtree:link-wallet": "tsx scripts/link-wisdomtree-wallet.ts",
     "mainnet-access": "tsx scripts/mainnet-access.ts",
     "keygen:local": "tsx scripts/generate-local-keypair.ts",
     "typecheck": "tsc --noEmit",

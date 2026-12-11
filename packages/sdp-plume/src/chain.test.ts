@@ -5,6 +5,7 @@ import {
   withRpcReadContext,
 } from "@sdp/rpc/read-context";
 import type { SolanaRpc } from "@sdp/rpc/solana";
+import { deriveAssociatedTokenAddress } from "@sdp/solana/address";
 import { PLUME_PROGRAMS, PLUME_VAULTS } from "@sdp/types/plume-programs";
 import { SPL_TOKEN_PROGRAMS, wellKnownMint } from "@sdp/types/well-known-tokens";
 import {
@@ -15,11 +16,11 @@ import {
 } from "@solana/kit";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { readPlumeVault } from "./chain";
+import { readPlumeVault, readPlumeVaults } from "./chain";
 
-const vault = PLUME_VAULTS[0],
+const [vault, nBnd] = PLUME_VAULTS,
   usdc = wellKnownMint("USDC", "mainnet-beta");
-if (!vault || !usdc) throw new Error("Missing pinned deployment fixture");
+if (!vault || !nBnd || !usdc) throw new Error("Missing pinned deployment fixture");
 const owner = "11111111111111111111111111111112",
   tokenProgram = SPL_TOKEN_PROGRAMS["spl-token"];
 const pubkey = (value: string) => Buffer.from(getAddressEncoder().encode(address(value)));
@@ -37,32 +38,37 @@ function mint() {
   bytes[45] = 1;
   return bytes;
 }
-function fixture() {
-  const deployment = vault,
-    depositMint = usdc;
-  if (!deployment || !depositMint) throw new Error("Missing fixture");
-  const store = Buffer.alloc(113);
-  Buffer.from([195, 215, 104, 134, 185, 195, 240, 114]).copy(store);
-  store.writeBigUInt64LE(1n, 9);
-  pubkey(deployment.shareMint).copy(store, 17);
-  pubkey(deployment.tokenEscrow).copy(store, 49);
-  pubkey(PLUME_PROGRAMS.endpoint).copy(store, 81);
-  let shares = 10_000_000n;
-  const keyCounts: number[] = [];
+async function fixture(deployments = [vault]) {
+  if (!usdc) throw new Error("Missing deposit mint fixture");
+  const accounts = new Map<string, { bytes: Buffer; program: string }>();
+  const shareAccounts = new Map<string, string>();
+  function setShares(shares: bigint, shareMint: string = vault.shareMint, accountMint = shareMint) {
+    const shareAta = shareAccounts.get(shareMint);
+    if (shareAta === undefined) throw new Error(`Unknown fixture mint ${shareMint}`);
+    accounts.set(shareAta, { bytes: token(accountMint, owner, shares), program: tokenProgram });
+  }
+  accounts.set(usdc, { bytes: mint(), program: tokenProgram });
+  for (const deployment of deployments) {
+    const store = Buffer.alloc(113);
+    Buffer.from([195, 215, 104, 134, 185, 195, 240, 114]).copy(store);
+    store.writeBigUInt64LE(1n, 9);
+    pubkey(deployment.shareMint).copy(store, 17);
+    pubkey(deployment.tokenEscrow).copy(store, 49);
+    pubkey(PLUME_PROGRAMS.endpoint).copy(store, 81);
+    accounts.set(deployment.oftStore, { bytes: store, program: PLUME_PROGRAMS.oft });
+    accounts.set(deployment.tokenEscrow, {
+      bytes: token(deployment.shareMint, deployment.oftStore, 100_000_000n),
+      program: tokenProgram,
+    });
+    accounts.set(deployment.shareMint, { bytes: mint(), program: tokenProgram });
+    shareAccounts.set(
+      deployment.shareMint,
+      await deriveAssociatedTokenAddress(owner, deployment.shareMint, tokenProgram)
+    );
+    setShares(10_000_000n, deployment.shareMint);
+  }
+  const batches: string[][] = [];
   let failNext = false;
-  const accountFor = (key: string): Buffer => {
-    switch (key) {
-      case deployment.oftStore:
-        return store;
-      case deployment.tokenEscrow:
-        return token(deployment.shareMint, deployment.oftStore, 100_000_000n);
-      case deployment.shareMint:
-      case depositMint:
-        return mint();
-      default:
-        return token(deployment.shareMint, owner, shares);
-    }
-  };
   const transport: RpcTransport = async <T>({
     payload,
   }: Parameters<RpcTransport>[0]): Promise<T> => {
@@ -74,7 +80,7 @@ function fixture() {
       })
       .parse(payload);
     const keys = z.array(z.string()).parse(p.params[0]);
-    keyCounts.push(keys.length);
+    batches.push(keys);
     if (failNext) {
       failNext = false;
       throw new Error("RPC unavailable");
@@ -82,13 +88,14 @@ function fixture() {
     const result = {
       context: { slot: 1n },
       value: keys.map((key) => {
-        const data = accountFor(key);
+        const account = accounts.get(key);
+        if (account === undefined) throw new Error(`Unexpected Plume fixture account ${key}`);
         return {
-          owner: key === deployment.oftStore ? PLUME_PROGRAMS.oft : tokenProgram,
-          data: [data.toString("base64"), "base64"],
+          owner: account.program,
+          data: [account.bytes.toString("base64"), "base64"],
           lamports: 1n,
           executable: false,
-          space: BigInt(data.length),
+          space: BigInt(account.bytes.length),
         };
       }),
     };
@@ -98,18 +105,19 @@ function fixture() {
   const rpc: SolanaRpc = createSolanaRpcFromTransport(withRpcReadContext(transport));
   return {
     rpc,
-    keyCounts,
+    batches,
+    get keyCounts() {
+      return batches.map((keys) => keys.length);
+    },
     failNext() {
       failNext = true;
     },
-    setShares: (value: bigint) => {
-      shares = value;
-    },
+    setShares,
   };
 }
 describe("Plume RPC budget", () => {
   it("batches five cold and three warm accounts while keeping holdings live", async () => {
-    const f = fixture();
+    const f = await fixture();
     const initial = await readPlumeVault(f.rpc, vault, owner, usdc);
     f.setShares(5_000_000n);
     const next = await readPlumeVault(f.rpc, vault, owner, usdc);
@@ -117,8 +125,40 @@ describe("Plume RPC budget", () => {
     expect(next.shares).toBe(5_000_000n);
     expect(f.keyCounts).toEqual([5, 3]);
   });
+  it("shares reordered duplicate requests and batches both vaults and USDC once", async () => {
+    const f = await fixture([vault, nBnd]);
+    f.setShares(2_000_000n, nBnd.shareMint);
+    const [initial, repeated] = await Promise.all([
+      readPlumeVaults(f.rpc, [vault, nBnd, nBnd], owner, usdc),
+      readPlumeVaults(f.rpc, [nBnd, vault], owner, usdc),
+    ]);
+    expect(initial).toBe(repeated);
+    expect(initial.size).toBe(2);
+    expect(initial.get(vault.shareMint)?.shares).toBe(10_000_000n);
+    expect(initial.get(nBnd.shareMint)?.shares).toBe(2_000_000n);
+    expect(f.keyCounts).toEqual([9]);
+    expect(new Set(f.batches[0]).size).toBe(9);
+    expect(f.batches[0].filter((key) => key === usdc)).toHaveLength(1);
+
+    f.setShares(3_000_000n, nBnd.shareMint);
+    const next = await readPlumeVaults(f.rpc, [nBnd, vault], owner, usdc);
+    expect(next.get(nBnd.shareMint)?.shares).toBe(3_000_000n);
+    expect(f.keyCounts).toEqual([9, 6]);
+    expect(f.batches[1]).not.toContain(usdc);
+    expect(new Set(f.batches[1]).size).toBe(6);
+  });
+  it("rejects a holding token for the other vault without caching the failed batch", async () => {
+    const f = await fixture([vault, nBnd]);
+    f.setShares(2_000_000n, nBnd.shareMint, vault.shareMint);
+    await expect(readPlumeVaults(f.rpc, [vault, nBnd], owner, usdc)).rejects.toThrow(
+      "Plume holding identity differs from the requested wallet"
+    );
+    f.setShares(2_000_000n, nBnd.shareMint);
+    await readPlumeVaults(f.rpc, [vault, nBnd], owner, usdc);
+    expect(f.keyCounts).toEqual([9, 9]);
+  });
   it("shares identical concurrent reads", async () => {
-    const f = fixture();
+    const f = await fixture();
     await Promise.all([
       readPlumeVault(f.rpc, vault, owner, usdc),
       readPlumeVault(f.rpc, vault, owner, usdc),
@@ -126,7 +166,7 @@ describe("Plume RPC budget", () => {
     expect(f.keyCounts).toHaveLength(1);
   });
   it("never joins a shared read under a minimum-slot scope", async () => {
-    const f = fixture();
+    const f = await fixture();
     const live = readPlumeVault(f.rpc, vault, owner, usdc);
     const scoped = withMinimumRpcSlot(1, () => readPlumeVault(f.rpc, vault, owner, usdc));
     await Promise.all([live, scoped]);
@@ -138,7 +178,7 @@ describe("Plume RPC budget", () => {
     expect(f.keyCounts).toHaveLength(2);
   });
   it("never joins a request sent before the caller's read floor", async () => {
-    const f = fixture();
+    const f = await fixture();
     const live = readPlumeVault(f.rpc, vault, owner, usdc);
     const floored = withReadFloor(readStamp(), () => readPlumeVault(f.rpc, vault, owner, usdc));
     await Promise.all([live, floored]);
@@ -147,7 +187,7 @@ describe("Plume RPC budget", () => {
     expect(f.keyCounts).toHaveLength(2);
   });
   it("never caches a failed identity proof", async () => {
-    const f = fixture();
+    const f = await fixture();
     f.failNext();
     await expect(readPlumeVault(f.rpc, vault, owner, usdc)).rejects.toThrow();
     await readPlumeVault(f.rpc, vault, owner, usdc);

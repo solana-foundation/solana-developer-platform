@@ -288,6 +288,8 @@ export interface Env extends ManagedRpcEnv {
   // environment; format documented on EarnRuntimeEnvironment in @sdp/earn.
   WISDOMTREE_API_KEY?: string;
   WISDOMTREE_SANDBOX_API_KEY?: string;
+  // Read-only Fund Data API key, separate from the Connect OAuth credentials.
+  WISDOMTREE_DATASPAN_API_KEY?: string;
 }
 
 // Extend Hono's context with our bindings

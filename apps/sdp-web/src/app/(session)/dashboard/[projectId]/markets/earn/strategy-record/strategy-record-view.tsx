@@ -44,6 +44,7 @@ import {
 import { formatMovementTickerAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
 import { earnRouteChoicesByPosition } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-needs-you";
 import { BalanceRefreshing } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
+import { EarnProviderOnboardingLink } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-provider-onboarding-link";
 import { focusEarnSectionHeading } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-focus";
 import {
   preloadEarnDepositSection,
@@ -756,6 +757,7 @@ function StrategyRecordBody({
             <StrategyRecordBand
               feedPending={feedPending}
               holdings={holdings}
+              showOnboarding={canWrite && canDeposit && !sectionOpen && !linkPending}
               state={state}
               strategy={strategy}
             />
@@ -1111,11 +1113,13 @@ function bandCopy(
 function StrategyRecordBand({
   feedPending,
   holdings,
+  showOnboarding,
   state,
   strategy,
 }: {
   feedPending: boolean;
   holdings: StrategyRecordHoldings;
+  showOnboarding: boolean;
   state: StrategyRecordState;
   strategy: HoldingsStrategy;
 }) {
@@ -1135,9 +1139,19 @@ function StrategyRecordBand({
     locale,
     t
   );
+  const onboarding = showOnboarding ? strategy.capabilities.depositEligibilityOnboarding : null;
   return (
-    <StateBand state={word} tone={BAND_TONES[state.kind]}>
+    <StateBand
+      action={onboarding ? <EarnProviderOnboardingLink onboarding={onboarding} /> : undefined}
+      state={word}
+      tone={BAND_TONES[state.kind]}
+    >
       {body}
+      {onboarding ? (
+        <span className="block">
+          {t("DashboardEarn.core.eligibilityRequired", { issuer: onboarding.label })}
+        </span>
+      ) : null}
     </StateBand>
   );
 }

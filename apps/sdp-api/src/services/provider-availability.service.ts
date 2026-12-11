@@ -75,7 +75,7 @@ type ProviderAvailabilityDefinition = {
   label: string;
   isConfigured: (env: Env, testMode?: boolean) => boolean;
   /**
-   * Env keys this definition actually consults, when it consults any.
+   * Provider credential keys, including optional catalogue credentials.
    *
    * Declared so the drift guard can assert over the keys that are really read
    * rather than re-deriving them from a naming convention — which would demand
@@ -147,13 +147,14 @@ type KeyPairedEarnProviderId = Exclude<
  */
 function keyPairCredentialDefinition(
   label: string,
-  envPrefix: Uppercase<KeyPairedEarnProviderId>
+  envPrefix: Uppercase<KeyPairedEarnProviderId>,
+  additionalCredentialEnvKeys: readonly (keyof Env)[] = []
 ): ProviderAvailabilityDefinition {
   const prodKey: keyof Env = `${envPrefix}_API_KEY`;
   const sandboxKey: keyof Env = `${envPrefix}_SANDBOX_API_KEY`;
   return {
     label,
-    credentialEnvKeys: [prodKey, sandboxKey],
+    credentialEnvKeys: [prodKey, sandboxKey, ...additionalCredentialEnvKeys],
     isConfigured: (env, testMode) => {
       const prod = hasEnv(env, prodKey);
       const sandbox = hasEnv(env, sandboxKey);
@@ -287,12 +288,14 @@ const PROVIDER_AVAILABILITY_DEFINITIONS = {
     // `EarnRuntimeEnvironment` in @sdp/earn. Configured means "the key is set",
     // not "the JSON parses" — the provider client validates the shape and
     // fails closed with PROVIDER_NOT_CONFIGURED on malformed content.
-    wisdomtree: keyPairCredentialDefinition("WisdomTree", "WISDOMTREE"),
+    wisdomtree: keyPairCredentialDefinition("WisdomTree", "WISDOMTREE", [
+      "WISDOMTREE_DATASPAN_API_KEY",
+    ]),
   },
 } as const satisfies ProviderAvailabilityDefinitions;
 
 /**
- * The env keys each earn availability definition actually reads, per provider
+ * The credential env keys each Earn provider declares, per provider
  * — the drift guard's source of truth (provider-availability.drift.test.ts).
  *
  * Keyed by provider so the guard can tell "declares no credential" (a keyless
@@ -310,7 +313,7 @@ export const EARN_CREDENTIAL_ENV_KEYS_BY_PROVIDER: Readonly<
 ) as Record<EarnProviderId, readonly string[]>;
 
 /**
- * Every env key an earn availability definition actually reads, flattened —
+ * Every credential env key an Earn provider declares, flattened —
  * checked against turbo.json globalEnv and scripts/secret-keys.mjs.
  *
  * Derived from the definitions rather than from `EARN_PROVIDERS` by naming

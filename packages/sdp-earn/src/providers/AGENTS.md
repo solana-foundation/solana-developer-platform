@@ -120,10 +120,20 @@ invent USD values from token supply or share price:
 | Kamino       | Public vault metrics: `tokensAvailableUsd + tokensInvestedUsd`, normalized by `kaminoTvlUsd`.                                                                                                                 | Five-minute production metrics; hourly catalogue and sandbox mirror. |
 | Veda         | No USD TVL is reported by the current vault catalogue. Fee fields and a share exchange rate do not establish vault USD assets. Mainnet deposits remain unavailable until a verified USD source is integrated. | None for TVL.                                                        |
 | Hastra       | Hastra proof-of-reserves: PRIME's Solana vault balance converted from wYLDS using its published ratio (`readHastraPrimeMetrics`).                                                                             | Five-minute production metrics; hourly catalogue and sandbox mirror. |
-| WisdomTree   | The current Connect products catalogue reports no USD fund TVL. Do not treat approval, token supply or a NAV alone as a TVL figure.                                                                           | None for TVL.                                                        |
+| WisdomTree   | Issuer-reported AUM from DataSpan NAV with `WISDOMTREE_DATASPAN_API_KEY`.                                                                                                                                     | Daily market dates, read by the hourly catalogue and sandbox mirror. |
 | Plume        | The admitted Nest vault's `tvl` from `/vaults/{slug}`.                                                                                                                                                        | Hourly catalogue and sandbox mirror.                                 |
 | Jupiter Lend | The admitted stablecoin market's `totalAssets`, normalized by its configured decimals.                                                                                                                        | Five-minute production metrics; hourly catalogue and sandbox mirror. |
 | Ondo         | The issuer rate API's Solana `tvlUsd.solana`, not the cross-chain total.                                                                                                                                      | Hourly catalogue and sandbox mirror.                                 |
+
+WisdomTree's AUM describes the fund across all distribution channels. DataSpan's
+NAV and issuer share count corroborate whether the AUM is in
+thousands or millions. The catalogue persists the scaled issuer AUM, requires a
+market date within seven calendar days to cover weekends and holidays, and skips
+the refresh if any configured read fails validation. The Solana mint supply and
+the Connect approval state do not supply AUM. The DataSpan key is read-only and
+separate from Connect OAuth. One hourly NAV request per tradable fund adds one
+sequential HTTP round trip after Connect's products read. The seven-day yield
+stays unknown until its response units are verified.
 
 A provider outage does not replace a successful figure with zero or a cached
 failure. The last successful snapshot stays authoritative until a later
@@ -132,9 +142,8 @@ refreshes. A later qualifying figure restores eligibility without a shelf edit,
 provided all other deposit gates still pass. Providers stay independently
 subject to the shelf and execution controls above.
 
-RPC/HTTP budget change: discovery and each deposit-admission check add **zero**
-provider requests and **zero** sequential network round trips. Catalogue,
-metrics, quote and build request counts are unchanged.
+The TVL floor adds zero provider requests and zero sequential network round
+trips to discovery, admission, catalogue sync, metrics, quotes or builds.
 
 ## Register a provider
 

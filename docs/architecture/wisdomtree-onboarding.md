@@ -1,5 +1,8 @@
 # WisdomTree Earn customer onboarding
 
+Businesses complete launch onboarding in the WisdomTree Connect portal. An SDP
+operator links the approved business and wallet after verifying portal evidence.
+
 Deposits require both live Connect approval for the mapped customer and fund,
 and the sender's live Token-2022 credential for that fund. The executing client
 derives the issuer-owned `ComplianceConfigPDA` from `compliance_config` and the
@@ -56,7 +59,7 @@ claim a production Moderator trading launch.
   Connect onboarding sandbox works independently of Solana; it does not make
   WisdomTree's mainnet-only funds depositable on devnet.
 
-## API flow
+## Existing SDP API flow
 
 All paths below follow `/v1/earn/onboarding/wisdomtree`. Each request requires
 an SDP API key or project-selected dashboard session. Reads take `earn.read`;
@@ -138,6 +141,35 @@ registered) keeps the claim like a customer create: reconcile before another
 write. Archived claims are soft-deleted rows, never deleted history. Verify
 the exact stored child's wallet registry before calling `linkWallet`.
 Requests naming a new HTTP key cannot bypass these domain claims.
+
+### Link an externally approved production customer
+
+The business completes KYB and wallet registration in the WisdomTree Connect
+portal. An operator independently verifies active KYB in the portal and records
+owner authorization and the link between the exact project counterparty,
+Connect child and approved wallet in a restricted evidence record. The audit
+stores its durable HTTPS reference. Run the command from an approved
+credentialed runtime. Prior claims with uncertain outcomes still use the
+reconciliation procedure above.
+
+```bash
+node dist/link-wisdomtree-wallet.js \
+  --environment production --organization-id "$org" --project-id "$project" \
+  --counterparty-id "$counterparty" --custody-wallet-id "$wallet_row" \
+  --owner "$wallet_address" --moderator-guid "$moderator" --child-guid "$child" \
+  --operator "$operator" --ticket "$ticket" --reason "$reason" \
+  --evidence "$evidence_url" --attestation verified_wisdomtree_portal_kyb_and_wallet
+```
+
+The command checks the exact active business and connected wallet in the
+project. It uses the existing Connect trading reads to verify moderator
+assignment, issuer wallet approval and WTGXX tradability. It also checks the
+live Solana credential and rechecks the project records under lock. The portal
+evidence establishes active KYB. Both links and one audit entry commit together.
+An approved pair already linked in the same scope returns `replayed: true`.
+Conflicting identities and unresolved claims require reconciliation. The script
+is for operator use. Customers start in Connect and can check the same generic
+eligibility verdict from the SDP deposit form after linking.
 
 SSNs, CDD answers, document bytes and provider readback are never stored.
 Only immutable identity references, claim state, and encrypted upload-reference

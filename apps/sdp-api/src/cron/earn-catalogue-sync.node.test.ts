@@ -565,6 +565,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
     const credentials = {
       WISDOMTREE_API_KEY: "production-credential",
       WISDOMTREE_SANDBOX_API_KEY: "sandbox-credential",
+      WISDOMTREE_DATASPAN_API_KEY: "fund-data-credential",
     };
     const listed = () =>
       vi.fn(async (_ctx: EarnRuntimeContext): Promise<ProviderStrategySnapshot[]> => []);
@@ -580,6 +581,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
     });
     expect(envOf(devnetOnly, "production")).toBeDefined();
     expect(envOf(devnetOnly, "production")?.WISDOMTREE_API_KEY).toBeUndefined();
+    expect(envOf(devnetOnly, "production")?.WISDOMTREE_DATASPAN_API_KEY).toBeUndefined();
     expect(envOf(devnetOnly, "sandbox")?.WISDOMTREE_SANDBOX_API_KEY).toBe("sandbox-credential");
 
     vi.clearAllMocks();
@@ -587,6 +589,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
     installProviders({ wisdomtree: makeProvider("wisdomtree", both) });
     await runEarnCatalogueSyncIfDue({ ...env, ...credentials });
     expect(envOf(both, "production")?.WISDOMTREE_API_KEY).toBe("production-credential");
+    expect(envOf(both, "production")?.WISDOMTREE_DATASPAN_API_KEY).toBe("fund-data-credential");
   });
 
   it("converges the devnet-only mirror to empty when the mainnet read has no RPC pool", async () => {
