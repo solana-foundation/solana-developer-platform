@@ -17,6 +17,7 @@ import {
   createTransactionMessage,
   generateKeyPair,
   getAddressFromPublicKey,
+  getBase64Encoder,
   getSignatureFromTransaction,
   getTransactionDecoder,
   getTransactionEncoder,
@@ -454,7 +455,7 @@ describe("asynchronous operation execution", () => {
       },
       unsigned_transaction: target.unsigned_transaction,
       fingerprint: asyncTransactionFingerprint(
-        getTransactionDecoder().decode(Buffer.from(target.unsigned_transaction, "base64"))
+        getTransactionDecoder().decode(getBase64Encoder().encode(target.unsigned_transaction))
       ),
       status: "pending",
       provider_transaction_id: "provider-id",
