@@ -186,7 +186,7 @@ function minutesAgo(n: number): string {
   return new Date(Date.now() - n * 60 * 1000).toISOString();
 }
 
-function spyOnLog(level: "warn" | "error") {
+function spyOnLog(level: "info" | "warn" | "error") {
   const log = vi.spyOn(rootLogger, level).mockImplementation(() => undefined);
   onTestFinished(() => log.mockRestore());
   return log;
@@ -384,7 +384,7 @@ describe("trackPendingTransfers", () => {
           err: { InstructionError: [0, "InsufficientFunds"] },
         }));
         const warn = spyOnLog("warn");
-        const staleAt = minutesAgo(1);
+        const staleAt = minutesAgo(2);
 
         await insertTransfer(
           signedSubmission({
@@ -411,6 +411,99 @@ describe("trackPendingTransfers", () => {
         );
       }
     );
+
+    it.each([
+      { confirmationStatus: "processed", err: null, reason: "processed_only" },
+      {
+        confirmationStatus: "confirmed",
+        err: { InstructionError: [0, "InsufficientFunds"] },
+        reason: "error_unfinalized",
+      },
+    ] as const)(
+      "rotates a $reason row inside the settling grace without the unresolved event",
+      async ({ confirmationStatus, err, reason }) => {
+        rpc.respondSignatureStatuses(() => ({
+          slot: 55557,
+          confirmations: 0,
+          confirmationStatus,
+          err,
+        }));
+        const info = spyOnLog("info");
+        const warn = spyOnLog("warn");
+        const submittedAt = new Date(Date.now() - 1000).toISOString();
+
+        await insertTransfer(
+          signedSubmission({
+            id: "xfr_processing_settling",
+            signature: TEST_SIG_1,
+            submissionStartedAt: submittedAt,
+            updatedAt: submittedAt,
+          })
+        );
+
+        await trackSandboxTransfers();
+
+        const unchanged = await getTransfer("xfr_processing_settling");
+        expect(unchanged.status).toBe("processing");
+        expect(unchanged.updated_at).not.toBe(submittedAt);
+        expect(info).toHaveBeenCalledWith(
+          expect.objectContaining({
+            event: "sdp_api_payment_submission_settling",
+            reason,
+            transfer_id: "xfr_processing_settling",
+          }),
+          "sdp_api_payment_submission_settling"
+        );
+        expect(warn).not.toHaveBeenCalledWith(
+          expect.objectContaining({ event: "sdp_api_payment_submission_unresolved" }),
+          expect.anything()
+        );
+      }
+    );
+
+    it.each([
+      {
+        case: "pages a fresh processed_only row with no submit time",
+        legacyStart: false,
+        event: "sdp_api_payment_submission_unresolved",
+        level: "warn",
+      },
+      {
+        case: "reads a legacy-format submit time as UTC and treats the row as settling",
+        legacyStart: true,
+        event: "sdp_api_payment_submission_settling",
+        level: "info",
+      },
+    ] as const)("$case", async ({ legacyStart, event, level }) => {
+      rpc.respondSignatureStatuses(() => ({
+        slot: 55558,
+        confirmations: 0,
+        confirmationStatus: "processed",
+        err: null,
+      }));
+      const log = spyOnLog(level);
+      const startedAt = new Date(Date.now() - 1000).toISOString();
+
+      await insertTransfer(
+        signedSubmission({
+          id: "xfr_processing_start_format",
+          signature: TEST_SIG_1,
+          submissionStartedAt: legacyStart ? startedAt.replace("T", " ").replace("Z", "") : null,
+          updatedAt: startedAt,
+        })
+      );
+
+      await trackSandboxTransfers();
+
+      expect(log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event,
+          reason: "processed_only",
+          transfer_id: "xfr_processing_start_format",
+        }),
+        event
+      );
+    });
 
     it("retries a transient finalized-height failure instead of rotating the row", async () => {
       let epochInfoAttempts = 0;
