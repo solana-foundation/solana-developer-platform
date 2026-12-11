@@ -1,42 +1,23 @@
 import { isTerminalCustodyProposalPhase } from "@sdp/types/custody-proposals";
-import type { Operation } from "@sdp/types/operations";
-import { type AddressesByLookupTableAddress, getBase64Encoder, getSignatureFromTransaction, getTransactionDecoder } from "@solana/kit";
+import { type Operation, operationSchema } from "@sdp/types/operations";
+import { getBase64Encoder, getSignatureFromTransaction, getTransactionDecoder } from "@solana/kit";
 import { z } from "zod";
 import { getDb } from "@/db/client";
-import {
-  type CustodyAsyncTransactionRow,
-  CustodyAsyncTransactionsRepository,
-} from "@/db/repositories/custody-async-transactions.repository";
+import type { CustodyAsyncTransactionRow } from "@/db/repositories/custody-async-transactions.repository";
 import type { OperationClaim, OperationScope } from "@/db/repositories/operations.repository";
-import { AppError, conflict, custodyPolicyRefusalMessage, internalError } from "@/lib/errors";
+import { AppError, conflict, internalError } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import {
-  advanceAsyncCustodyTransaction,
-  type CustodyAsyncTransactionHandle,
-} from "@/services/custody/signing/async-transaction-execution";
-import {
-  resolveRequestedLookupTables,
-  verifiedAsyncTransactionReceipt,
-} from "@/services/custody/signing/async-transaction-receipt";
+  type AsyncAdmission,
+  advanceAsyncOperation,
+} from "@/services/custody/signing/async-operation-execution";
+import type { CustodyAsyncTransactionHandle } from "@/services/custody/signing/async-transaction-execution";
+import { verifiedAsyncTransactionReceipt } from "@/services/custody/signing/async-transaction-receipt";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { createOperationsService } from "@/services/operations.service";
 import type { Env } from "@/types/env";
-import {
-  holdQueuedWithdrawalPdaLease,
-  reserveAsyncEarnDeposit,
-} from "./async-custody";
+import { holdQueuedWithdrawalPdaLease, reserveAsyncEarnDeposit } from "./async-custody";
 import type { PreparedStrategySigningTarget } from "./strategy-transactions.service";
-
-/** Whether an async execution may start now, and the operation error to show when it may not. */
-export const asyncAdmissionSchema = z.discriminatedUnion("allowed", [
-  z.object({ allowed: z.literal(true) }),
-  z.object({
-    allowed: z.literal(false),
-    error: z.strictObject({ code: z.string(), message: z.string() }).nullable(),
-  }),
-]);
-
-export type AsyncAdmission = z.infer<typeof asyncAdmissionSchema>;
 
 /**
  * The async lane's ownership fence: a dispatch mark over an attempt with neither signed bytes nor
@@ -50,11 +31,6 @@ export function isAsyncOwnedAttempt(attempt: OperationClaim["attempt"]): boolean
 
 const EARN_APPROVAL_WINDOW_MS = 24 * 60 * 60_000;
 const SWAP_APPROVAL_WINDOW_MS = 5 * 60_000;
-const APPROVAL_EXPIRED = {
-  code: "CUSTODY_APPROVAL_EXPIRED",
-  message: "The approval window for this custody request has closed",
-};
-
 /** Anchor the window to acceptance, including time spent queued before provider create. */
 function earnApprovalDeadline({ operation, attempt }: OperationClaim): Date {
   if (attempt.executionRequestedAt === null)
@@ -65,39 +41,6 @@ function earnApprovalDeadline({ operation, attempt }: OperationClaim): Date {
   return new Date(Math.min(accepted + window, termsEnd === null ? Infinity : Date.parse(termsEnd)));
 }
 
-function custodyFailure(row: CustodyAsyncTransactionRow): NonNullable<Operation["error"]> {
-  switch (row.error) {
-    case "approval_expired":
-      return APPROVAL_EXPIRED;
-    case "policy":
-      return {
-        code: "CUSTODY_POLICY_REFUSED",
-        message: custodyPolicyRefusalMessage(row.binding.provider),
-      };
-    default:
-      return { code: "SIGNING_REJECTED", message: "The custody provider refused this transaction" };
-  }
-}
-
-function pendingAction(
-  row: CustodyAsyncTransactionRow,
-  canApprove: boolean
-): NonNullable<Operation["nextAction"]> {
-  if (!canApprove || row.status !== "pending" || row.provider_transaction_id === null)
-    return { type: "wait", reason: "Waiting for custody provider execution" };
-  return {
-    type: "sign_in_provider",
-    provider: row.binding.provider,
-    providerTransactionId: row.provider_transaction_id,
-    handoffUrl: null,
-    // The approval deadline stays internal for now: previous releases read `sign_in_provider`
-    // with a strict schema that rejects `expiresAt`, so a later release starts returning it once
-    // every reader accepts it. Expiry is enforced server-side in the meantime.
-    instructions: "Approve this transaction with your custody provider",
-  };
-}
-
-/** The operation owns its attempt; the custody ledger owns provider execution, never SDP broadcast. */
 export async function advanceAsyncEarnOperation(input: {
   env: Env;
   scope: OperationScope;
@@ -113,55 +56,15 @@ export async function advanceAsyncEarnOperation(input: {
 }): Promise<Operation> {
   const { env, scope, claim, built, handle } = input;
   const service = createOperationsService(env);
-  const update = (change: Parameters<typeof service.transition>[2]) =>
-    service.transition(scope, claim, change);
-  const repository = new CustodyAsyncTransactionsRepository(getDb(env), scope);
-  const existing = await repository.get(claim.attempt.id);
-  const approvalDeadline = existing?.approval_deadline ?? earnApprovalDeadline(claim);
-  const expired = () => Date.now() >= approvalDeadline.getTime();
-  // Even an unavailable admission dependency must not delay expiry cancellation or observation.
-  let admission: AsyncAdmission = { allowed: false, error: claim.operation.error };
-  if (!expired()) {
-    if (existing === null || existing.status === "prepared") admission = await input.admit();
-    else if (existing.status !== "completed") {
-      try { admission = await input.admit(); }
-      catch (error) {
-        getLogger().warn({event: "sdp_api_custody_async_admission_unavailable", execution_id: existing.id,
-          error_name: error instanceof Error ? error.name : "UnknownError"});
-      }
-    }
-  }
-  const refusal = admission.allowed ? null : admission.error;
-  let resolvedLookupAccounts: AddressesByLookupTableAddress = {};
-  if (existing === null && (!admission.allowed || expired()))
-    return update({
-      status: "failed",
-      resourceRef: null,
-      nextAction: null,
-      error: refusal ?? (expired() ? APPROVAL_EXPIRED : null),
-    });
-  if (existing === null && admission.allowed) {
-    // The async lane's ownership fence, taken before the first provider call: from here a legacy
-    // signing pass sees a dispatch mark over an unbound, unsigned attempt and stalls instead of
-    // preparing its own proposal or signature over the same build.
-    // The requested half of a completed receipt verifies from these contents even after its
-    // lookup tables close, so they persist beside the prepared build.
-    resolvedLookupAccounts = await resolveRequestedLookupTables(
-      built.unsigned_transaction
-    );
-  }
-  const row = await advanceAsyncCustodyTransaction({
-    repository,
+  return advanceAsyncOperation({
+    env,
+    scope,
+    claim,
     handle,
-    externalId: claim.attempt.id,
-    transaction: getTransactionDecoder().decode(getBase64Encoder().encode(built.unsigned_transaction)),
-    approvalDeadline,
-    allowCreate: admission.allowed,
-    cancelRequested: claim.operation.cancelRequestedAt !== null || (!admission.allowed && admission.error !== null),
-    resolvedLookupAccounts,
+    unsignedTransaction: built.unsigned_transaction,
+    approvalDeadline: () => earnApprovalDeadline(claim),
+    admit: input.admit,
     reserve: async (transaction, executionId) => {
-      if (!(await service.repository.markAsyncDispatchStarted(scope, claim, transaction)))
-        throw conflict("This operation's execution was already claimed");
       switch (built.movement) {
         case "earn.deposit":
           return reserveAsyncEarnDeposit(env, scope, built.id)(transaction, executionId);
@@ -176,45 +79,15 @@ export async function advanceAsyncEarnOperation(input: {
         }
       }
     },
+    settle: (row, refusal) =>
+      completedOutcome(input, handle, row, refusal, (change) =>
+        service.transition(scope, claim, change)
+      ),
+    refuse: (cause) =>
+      cause instanceof AppError && cause.code === "VAULT_EXPOSURE_CAP"
+        ? { code: "DEPOSIT_REFUSED", message: cause.message }
+        : null,
   });
-  const approvalClosed = Date.now() >= row.approval_deadline.getTime();
-  const waitingError = refusal ?? (approvalClosed ? APPROVAL_EXPIRED : null);
-  switch (row.status) {
-    case "prepared":
-    case "submitting":
-    case "pending":
-    case "executing":
-      return update({
-        status: "awaiting_signature",
-        resourceRef: null,
-        error: waitingError,
-        nextAction: pendingAction(row, claim.operation.cancelRequestedAt === null && refusal === null && !approvalClosed),
-      });
-    case "cancelled": {
-      const operation = await update({
-        status: "cancelled",
-        resourceRef: { kind: "custody.async_transaction", id: row.id },
-        nextAction: null,
-        error: waitingError,
-      });
-      return operation;
-    }
-    case "failed": {
-      const operation = await update({
-        status: "failed",
-        resourceRef: { kind: "custody.async_transaction", id: row.id },
-        nextAction: null,
-        error: refusal ?? custodyFailure(row),
-      });
-      return operation;
-    }
-    case "completed":
-      return completedOutcome(input, handle, row, refusal, update);
-    default: {
-      const exhaustive: never = row.status;
-      throw new Error(`Unhandled custody execution status: ${exhaustive}`);
-    }
-  }
 }
 
 /**
@@ -244,7 +117,9 @@ async function completedOutcome(
   try {
     const receipt = await verifiedAsyncTransactionReceipt(env, row);
     if (input.currentRelease) {
-      const decoded = getTransactionDecoder().decode(getBase64Encoder().encode(receipt.transaction));
+      const decoded = getTransactionDecoder().decode(
+        getBase64Encoder().encode(receipt.transaction)
+      );
       await service.recordSignedAttempt(scope, claim, {
         signedTransaction: receipt.transaction,
         signature: getSignatureFromTransaction(decoded),
@@ -290,6 +165,11 @@ async function completedOutcome(
   }
 }
 
+const asyncRouteSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("continue"), observeOnly: z.boolean() }),
+  z.object({ kind: z.literal("handled"), operation: operationSchema }),
+]);
+
 /** Existing sign-only attempts are drained without creating or broadcasting a replacement. */
 export async function routeAsyncEarnOperation(input: {
   env: Env;
@@ -308,9 +188,7 @@ export async function routeAsyncEarnOperation(input: {
   update: (
     change: import("@/db/repositories/operations.repository").OperationUpdate
   ) => Promise<Operation>;
-}): Promise<
-  { kind: "continue"; observeOnly: boolean } | { kind: "handled"; operation: Operation }
-> {
+}): Promise<z.infer<typeof asyncRouteSchema>> {
   const { env, scope, claim, built, custodyWalletId } = input;
   if (custodyWalletId === null) return { kind: "continue", observeOnly: input.observeOnly };
   const custody = new CustodyRuntimeTargets(getDb(env), env);
