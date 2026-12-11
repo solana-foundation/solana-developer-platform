@@ -268,6 +268,13 @@ export async function releaseCurrentRedemptionReleaseWithin(
 ): Promise<void> {
   const build = await lockBuild(tx, scope, attempt);
   if (build === null || build.consumed_attempt_id !== attempt.id) return;
+  const refused = await tx.queryOne(
+    `SELECT 1 FROM custody_async_transactions WHERE external_id = ? AND organization_id = ?
+       AND project_id = ? AND environment = ? AND status = 'completed' AND verification_status = 'refused'`,
+    [attempt.id, scope.organizationId, scope.projectId, scope.environment]
+  );
+  // Refusal can still mean the live redemption was released. Keep its address fenced for reconciliation.
+  if (refused !== null) return;
   // Definitive failure restores the prior tracked occupancy. A finalized
   // release starts cooldown without assigning an outcome to that older row.
   await tx.execute(

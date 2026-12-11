@@ -9,6 +9,7 @@ import {
   createOperationsRepository,
   type OperationScope,
 } from "@/db/repositories/operations.repository";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -228,6 +229,36 @@ async function fail(prepared: Awaited<ReturnType<typeof prepare>>) {
 }
 
 describe("current redemption release storage", () => {
+  it("retains the release fence when a landed async receipt is refused", async () => {
+    await pendingRequest();
+    const p = await prepare("release_1");
+    await operations().requestExecution(scope, p.claim);
+    await getDb(env).transaction((tx) => operations().markAsyncDispatchStarted(scope, p.claim, tx));
+    await seedManagedCustodyWallet(getDb(env), {
+      ...scope,
+      provider: "fireblocks",
+      id: "release_async_wallet",
+      publicKey: "11111111111111111111111111111111",
+    });
+    await getDb(env).execute(
+      `INSERT INTO custody_async_transactions
+       (id, organization_id, project_id, environment, custody_wallet_id, external_id, movement,
+        binding, approval_deadline, unsigned_transaction, fingerprint, principal, status,
+        provider_transaction_id, signature, verification_status)
+       VALUES ('release_async', ?, ?, ?, 'release_async_wallet', ?, 'earn.queued_withdraw_cancel',
+        '{}'::jsonb, now(), 'AQ==', 'release', 'null'::jsonb, 'completed', 'provider-release',
+        'landed-release-signature', 'refused')`,
+      [scope.organizationId, scope.projectId, scope.environment, p.claim.attempt.id]
+    );
+    await operations().transition(scope, p.claim, {
+      status: "failed",
+      resourceRef: { kind: "custody.async_transaction", id: "release_async" },
+      nextAction: null,
+      error: { code: "CUSTODY_EXECUTION_REFUSED", message: "Receipt requires reconciliation" },
+    });
+    expect(await lease()).toMatchObject({ lease_token: "release_1", occupied: true });
+  });
+
   beforeEach(async () => {
     await seedTestDatabase(env);
     const db = getDb(env);
