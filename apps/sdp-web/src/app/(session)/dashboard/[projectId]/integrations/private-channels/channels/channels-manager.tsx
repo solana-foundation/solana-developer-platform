@@ -10,17 +10,13 @@ import { useState, useTransition } from "react";
 import { toast } from "sonner";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
+import { formatDate } from "@/lib/date-format";
 import { createChannelAction, deleteChannelAction } from "./actions";
 
 interface Props {
   initialChannels: PrivateChannelDto[];
   /** False for a read-only member: the create form and delete controls are hidden. */
   canWrite: boolean;
-}
-
-function formatDate(iso: string, locale: string, timeZone: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(locale, { timeZone });
 }
 
 export function ChannelsManager({ initialChannels, canWrite }: Props) {
@@ -128,7 +124,7 @@ export function ChannelsManager({ initialChannels, canWrite }: Props) {
                 ) : null}
                 <span className="text-xs text-secondary">
                   {t("DashboardPrivateChannels.channels.created", {
-                    date: formatDate(channel.createdAt, locale, timeZone),
+                    date: formatDate(locale, timeZone, channel.createdAt) ?? channel.createdAt,
                   })}
                 </span>
               </div>

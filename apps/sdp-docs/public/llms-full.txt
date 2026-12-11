@@ -719,6 +719,9 @@ Ask for the next `page` while `hasMore` is `true`.
 
 A few lists take a `limit` and a cursor parameter instead. Each page returns a `nextCursor`: send it back in the cursor parameter the operation names, such as `cursor`, to get the next page. It's `null` on the last page.
 
+Keep the cursor as returned and reuse the same filters. If the API rejects a
+previously returned cursor as invalid, start again with no cursor.
+
 ---
 
 ### Rate limits
@@ -15678,9 +15681,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### List transactions
 Source: https://platform.solana.com/docs/reference/api/payments/list-unified-transactions
 
-> Lists the project's transactions across SDP modules with stable cursor pagination.
+> Lists the project's transactions across SDP modules, newest first by createdAt.
 
 `GET /v1/transactions`
+
+Pass the opaque `nextCursor` as `cursor` to continue.
 
 Requires `transactions.read`. Every row also needs the `read` action of the module it comes from (which its `manage` or `execute` includes): a Payments row needs `transfers.read` for a transfer or deposit, `transfer_batches.read` for a batch item, `recurring.read` for a recurring collection, `payment_requests.read` for a payment request's fulfilment, and `onramp.read` or `offramp.read` for a ramp transfer; every other module's rows need that module's `read`. Rows the caller cannot read are left out. Requesting a module, or a Payments `kind`, without its action returns `403` `INSUFFICIENT_PERMISSIONS` naming it.
 
