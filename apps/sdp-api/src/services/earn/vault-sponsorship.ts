@@ -1,10 +1,15 @@
 import type { FeePaymentPort } from "@sdp/fee-payment/port";
 import { currentClusterScope } from "@sdp/rpc/scope";
+import type { CustodyProvider } from "@sdp/types/custody";
 import type { MovementOf } from "@sdp/types/movements";
 import type { EarnProviderId } from "@sdp/types/provider-access";
+import { findEarnProviderId } from "@sdp/types/provider-access";
 import type { Address } from "@solana/kit";
 import { isEarnVaultSponsorshipEnabled } from "@/lib/feature-flags";
-import { custodyWalletExecutionMode } from "@/services/custody/execution-mode";
+import {
+  custodyProviderCanUseSponsorship,
+  custodyWalletExecutionMode,
+} from "@/services/custody/execution-mode";
 import {
   createSponsorshipFeePayment,
   resolveProjectSponsorshipScope,
@@ -83,6 +88,23 @@ export interface ResolveVaultSponsorshipInput {
  * is called. The shared sponsorship boundary owns the budget reservation and
  * Kora usage identity in managed deployments.
  */
+/** Position projections use the same wallet capability as fee preparation and the sponsor waist. */
+export function isEarnPositionFeeSponsored(
+  env: Env,
+  provider: string,
+  custodyWallet: { provider: CustodyProvider } | undefined
+): boolean {
+  return (
+    custodyWallet !== undefined &&
+    custodyProviderCanUseSponsorship(custodyWallet.provider) &&
+    isEarnVaultSponsorshipEnabled(env, {
+      cluster: currentClusterScope().cluster,
+      provider: findEarnProviderId(provider),
+      movement: "earn.withdraw",
+    })
+  );
+}
+
 export async function resolveVaultSponsorship(
   env: Env,
   input: ResolveVaultSponsorshipInput

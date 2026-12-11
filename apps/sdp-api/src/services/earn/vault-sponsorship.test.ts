@@ -7,7 +7,11 @@ import * as executionMode from "@/services/custody/execution-mode";
 import * as sponsorshipService from "@/services/sponsorship.service";
 import type { Env } from "@/types/env";
 import { createVaultDeadline } from "./vault-deadline";
-import { resolveVaultSponsorship, vaultRentPayer } from "./vault-sponsorship";
+import {
+  isEarnPositionFeeSponsored,
+  resolveVaultSponsorship,
+  vaultRentPayer,
+} from "./vault-sponsorship";
 
 const resolveProjectSponsorshipScope = vi.fn();
 const createSponsorshipFeePayment = vi.fn();
@@ -70,6 +74,14 @@ beforeEach(() => {
 });
 
 describe("resolveVaultSponsorship", () => {
+  it("projects Fireblocks and owner positions as wallet-paid even when their strategy is eligible", async () => {
+    const { env } = scope(MAINNET_KORA);
+    await runInClusterScope({ projectId: "prj_1", environment: "production" }, async () => {
+      expect(isEarnPositionFeeSponsored(env, "kamino", { provider: "fireblocks" })).toBe(false);
+      expect(isEarnPositionFeeSponsored(env, "kamino", undefined)).toBe(false);
+      expect(isEarnPositionFeeSponsored(env, "kamino", { provider: "privy" })).toBe(true);
+    });
+  });
   it("sponsors devnet when the flag is on, resolving the sponsor once", async () => {
     const { env, input } = scope(MAINNET_KORA);
 

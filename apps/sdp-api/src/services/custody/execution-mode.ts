@@ -22,12 +22,15 @@ const ASYNC_EXECUTION_MOVEMENTS: ReadonlySet<MovementId> = new Set<MovementId>([
  * synchronously always runs the sync lane — even when it also offers async execution — so a
  * sponsored build never crosses into provider-owned execution.
  */
+export function custodyProviderCanUseSponsorship(provider: CustodyProvider): boolean {
+  return CUSTODY_PROVIDER_CAPABILITIES[provider].supportsSynchronousSigning;
+}
+
 export function custodyExecutionMode(
   provider: CustodyProvider,
   movement: MovementId
 ): "sync" | "async" {
-  return !CUSTODY_PROVIDER_CAPABILITIES[provider].supportsSynchronousSigning &&
-    ASYNC_EXECUTION_MOVEMENTS.has(movement)
+  return !custodyProviderCanUseSponsorship(provider) && ASYNC_EXECUTION_MOVEMENTS.has(movement)
     ? "async"
     : "sync";
 }
@@ -63,7 +66,7 @@ export async function assertSynchronousCustodyWallet(
     [scope.custodyWalletId, scope.organizationId, scope.projectId]
   );
   if (wallet === null) throw walletNotFound();
-  if (!CUSTODY_PROVIDER_CAPABILITIES[wallet.provider].supportsSynchronousSigning)
+  if (!custodyProviderCanUseSponsorship(wallet.provider))
     throw badRequest("This custody provider requires async transaction execution", {
       reason: "async_custody_required",
     });

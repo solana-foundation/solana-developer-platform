@@ -1,7 +1,6 @@
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { isEarnVaultHoldingEmpty } from "@sdp/types/earn";
 import type { EarnCorePosition } from "@sdp/types/earn-core";
-import { findEarnProviderId } from "@sdp/types/provider-access";
 import { normalizeNullableStoredTimestamp } from "@sdp/types/timestamps";
 import { isAddress } from "@solana/kit";
 import type { z } from "zod";
@@ -14,7 +13,6 @@ import {
 } from "@/db/repositories/earn-movements.repository";
 import { getAuth, requireProjectId } from "@/lib/auth";
 import { internalError, notFound, providerUnavailable } from "@/lib/errors";
-import { isEarnVaultSponsorshipEnabled } from "@/lib/feature-flags";
 import { success } from "@/lib/response";
 import type { ValidatedContext } from "@/middleware/validate";
 import { type AppContext, getEarnRepository } from "@/routes/earn/context";
@@ -23,6 +21,7 @@ import type { HydratedVaultPositionValue } from "@/routes/earn/handlers/vault-po
 import type { EarnPositionHolding } from "@/routes/earn/position-summary";
 import { listReadableEarnWallets } from "@/routes/earn/wallet-scope";
 import { resolveVaultBalanceReadContext } from "@/services/earn/vault-balance-read-context";
+import { isEarnPositionFeeSponsored } from "@/services/earn/vault-sponsorship";
 import {
   DISCOVERED_EARN_POSITION_PREFIX,
   type DiscoveredEarnPositionLocator,
@@ -172,11 +171,11 @@ export async function readEarnPosition(
   ]);
   const position = projectEarnCorePosition(row, current, value, {
     discovered,
-    feeSponsored: isEarnVaultSponsorshipEnabled(c.env, {
-      cluster,
-      provider: findEarnProviderId(row.provider),
-      movement: "earn.withdraw",
-    }),
+    feeSponsored: isEarnPositionFeeSponsored(
+      c.env,
+      row.provider,
+      wallets.find((wallet) => wallet.id === row.custody_wallet_id)
+    ),
     strategyIds: earnStrategyIdsByInstrument(strategies),
     principal: settledPrincipalOf(principals, row.id),
   });
