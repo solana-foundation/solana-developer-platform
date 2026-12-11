@@ -157,6 +157,7 @@ export function forwardRoutes(options: {
       c.req.header(SAFE_PROXY_FIREBLOCKS_API_KEY_HEADER),
       endpoint
     );
+    requestLogEntry.custody_mode = source.mode;
     if (!inReleaseChannel(match.provider, source.mode)) {
       throw forbidden("provider_not_in_release_channel");
     }

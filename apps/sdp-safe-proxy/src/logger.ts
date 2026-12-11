@@ -1,4 +1,5 @@
 import { scrubTelemetry } from "@sdp/redaction/scrub";
+import type { CustodyMode } from "@sdp/types/custody";
 import type { SafeProxyCaller, SafeProxyProvider } from "@sdp/types/safe-proxy";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import pino from "pino";
@@ -9,6 +10,7 @@ export interface RequestLogEntry {
   provider: SafeProxyProvider | null;
   cluster: SolanaCluster | null;
   endpoint: string | null;
+  custody_mode: CustodyMode | null;
   error: string | null;
   // Why the credential store could not answer; never a body or a payload.
   store_cause: string | null;
