@@ -219,9 +219,11 @@ describe("ApiKeyAuthoringWorkspace wallets", () => {
 
 describe("ApiKeyAuthoringWorkspace saving", () => {
   it("creates a Developer key expiring 90 days from Create, shows its secret once, and Done opens it", async () => {
+    vi.stubEnv("TZ", "America/Toronto");
     const fetchMock = answerCreated();
     const user = renderNamedKey();
     expect(createButton().hasAttribute("disabled")).toBe(true);
+    expect(screen.getByText(/^Expires on May 30, 2026.*8:00\sAM$/)).toBeTruthy();
     await user.type(screen.getByLabelText("Name"), "Partner backend");
 
     vi.setSystemTime(new Date("2026-03-01T12:05:00.000Z"));
