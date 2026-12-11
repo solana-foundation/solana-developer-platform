@@ -372,8 +372,6 @@
     "apiKeyExpiresIn1Year": "In 1 year",
     "apiKeyExpiresCustom": "Custom date",
     "apiKeyExpiresNever": "Never",
-    "apiKeyStopsWorkingOn": "Stops working on {date}",
-    "apiKeyNeverExpires": "Never expires",
     "apiKeyExpiryDateLabel": "Expiry date",
     "apiKeyExpiryNotInFuture": "Choose a time in the future.",
     "apiKeySecurityAllowedIpsInvalid": "Fix the allowed IPs on the Security tab.",

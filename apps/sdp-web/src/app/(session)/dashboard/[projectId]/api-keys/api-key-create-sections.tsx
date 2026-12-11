@@ -12,9 +12,7 @@ import { Label } from "@sdp/ui/label";
 import { Select, SelectItem } from "@sdp/ui/select";
 import { AnimatePresence } from "motion/react";
 import type { ReactNode } from "react";
-import { useLocale, useTranslations } from "@/i18n/provider";
-import { useTimeZone } from "@/i18n/time-zone";
-import { formatDateTime } from "@/lib/date-format";
+import { useTranslations } from "@/i18n/provider";
 import {
   API_KEY_ACCESS_PRESETS,
   API_KEY_NAME_MAX_LENGTH,
@@ -338,34 +336,6 @@ function expiryOptionLabel(option: ExpiryOption, t: Translate): string {
   }
 }
 
-function ExpiryNote({ expiry }: { expiry: ApiKeyExpiryResolution | null }) {
-  const t = useTranslations();
-  const locale = useLocale();
-  const timeZone = useTimeZone();
-  if (expiry === null) return null;
-  switch (expiry.kind) {
-    case "at": {
-      const date = formatDateTime(locale, timeZone, expiry.expiresAt);
-      if (date === null) throw new Error(`Unreadable API key expiry: ${expiry.expiresAt}`);
-      return (
-        <p className="text-body text-secondary">
-          {t("DashboardCustody.apiKeyStopsWorkingOn", { date })}
-        </p>
-      );
-    }
-    case "never":
-      return <p className="text-body text-secondary">{t("DashboardCustody.apiKeyNeverExpires")}</p>;
-    case "unset":
-    case "invalid":
-    case "notInFuture":
-      return null;
-    default: {
-      const unknownExpiry: never = expiry;
-      throw new Error(`Unknown API key expiry: ${JSON.stringify(unknownExpiry)}`);
-    }
-  }
-}
-
 function expiryError(expiry: ApiKeyExpiryResolution | null, t: Translate): string | null {
   if (expiry === null) return null;
   switch (expiry.kind) {
@@ -401,22 +371,19 @@ export function ApiKeyExpirySection({
         label={t("DashboardCustody.apiKeyExpiresLabel")}
         hint={t("DashboardCustody.apiKeyExpiresHint")}
       />
-      <div className="flex flex-col gap-2">
-        <Select
-          id="api-key-expiry"
-          ariaLabel={t("DashboardCustody.apiKeyExpiresLabel")}
-          size="xl"
-          value={expiryOptionOf(choice)}
-          onValueChange={(value) => onChange(expiryChoiceFor(parseExpiryOption(value), choice))}
-        >
-          {EXPIRY_OPTIONS.map((option) => (
-            <SelectItem key={option} value={option}>
-              {expiryOptionLabel(option, t)}
-            </SelectItem>
-          ))}
-        </Select>
-        <ExpiryNote expiry={expiry} />
-      </div>
+      <Select
+        id="api-key-expiry"
+        ariaLabel={t("DashboardCustody.apiKeyExpiresLabel")}
+        size="xl"
+        value={expiryOptionOf(choice)}
+        onValueChange={(value) => onChange(expiryChoiceFor(parseExpiryOption(value), choice))}
+      >
+        {EXPIRY_OPTIONS.map((option) => (
+          <SelectItem key={option} value={option}>
+            {expiryOptionLabel(option, t)}
+          </SelectItem>
+        ))}
+      </Select>
       <AnimatePresence initial={false}>
         {choice.kind === "custom" ? (
           <HeightReveal key="custom-expiry">
