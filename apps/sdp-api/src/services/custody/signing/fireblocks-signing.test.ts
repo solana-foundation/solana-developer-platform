@@ -182,6 +182,26 @@ async function setup(walletId: string) {
 }
 
 describe("Fireblocks executes asynchronously", () => {
+  it("protects recovery credentials from a rollback-style Connection retirement", async () => {
+    const input = await setup(BYOK_WALLET);
+    const row = await advanceAsyncCustodyTransaction(input);
+    await expect(
+      getDb(env).execute(
+        "UPDATE custody_connections SET status = 'deactivated', deactivated_at = sdp_iso_now() WHERE id = 'cconn_async'"
+      )
+    ).rejects.toThrow("Open async custody execution still needs this Connection");
+    await input.repository.observe(row, {
+      phase: "cancelled",
+      providerId: "provider-1",
+      providerStatus: "CANCELLED",
+    });
+    expect(
+      await getDb(env).execute(
+        "UPDATE custody_connections SET status = 'deactivated', deactivated_at = sdp_iso_now() WHERE id = 'cconn_async'"
+      )
+    ).toBe(1);
+  });
+
   it("refuses a stale worker create when cancellation won the prepared operation lock", async () => {
     const db = getDb(env);
     const operations = createOperationsRepository(db);
