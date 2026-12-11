@@ -375,17 +375,12 @@ describe("Earn deposit section", () => {
     expect(mocks.deposit.mock.calls[0]?.[0]).toMatchObject({ slippageBps: 50 });
   });
 
-  it("says SDP pays the network fee only for a sponsored deposit that swaps nothing", async () => {
+  it("waits for prepared terms to show the network fee payer", async () => {
     const user = userEvent.setup();
-    const view = renderDeposit();
-    expect(screen.getByText("Paid by SDP")).toBeDefined();
+    renderDeposit();
+    expect(screen.queryByText("Solana network fee")).toBeNull();
     await choose(user, "Pay with", "PYUSD");
-    expect(screen.queryByText("Paid by SDP")).toBeNull();
-    expect(screen.getByText("Paid by the source wallet")).toBeDefined();
-    view.unmount();
-    renderDeposit({ ...steakhouse, feeSponsored: false });
-    expect(screen.queryByText("Paid by SDP")).toBeNull();
-    expect(screen.getByText("Paid by the source wallet")).toBeDefined();
+    expect(screen.queryByText("Solana network fee")).toBeNull();
   });
 
   it("falls back to the strategy's token and tolerance when the next wallet holds no swap source", async () => {

@@ -69,7 +69,10 @@ export const earnDiscoveryResponseSchema = successResponseSchema(
 
 /** Canonical position resource shared by collection and detail reads. */
 export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddress: true }).extend({
-  feeSponsored: z.boolean(),
+  feeSponsored: z.boolean().openapi({
+    description:
+      "Whether SDP can sponsor a custody-wallet withdrawal from this position for your project. Check the prepared operation's terms.fees for the actual payer.",
+  }),
   source: operationSourceSchema,
   strategyId: z.string().optional(),
   createdAt: nullableDate,

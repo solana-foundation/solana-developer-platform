@@ -266,9 +266,7 @@ export interface Env extends ManagedRpcEnv {
   // the parties can only unwind. It cannot be either party or an executable
   // account. Where it ultimately lives is still an open decision (PRO-1796).
   DVP_SETTLEMENT_AUTHORITY?: string;
-  // Whether Kora pays fees AND share-ATA rent for Earn vault movements.
-  // Narrowed to devnet by `isEarnVaultSponsorshipEnabled`, never global: one
-  // process serves both clusters and withdrawals are not environment-gated.
+  // Enable Kora for eligible Earn vault fees and rent in the movement's cluster.
   EARN_VAULT_FEE_SPONSORSHIP_ENABLED?: string;
   // Whether the Earn volume caps (ADR 0004) refuse deposits. Unset or false is
   // shadow mode: evaluate and emit `sdp_api_earn_volume_cap_evaluated`, refuse

@@ -79,6 +79,7 @@ export async function resolveEarnOperationBuild(
       fee_mode: row.fee_mode ?? "wallet",
       movement:
         row.action === "cancel" ? "earn.queued_withdraw_cancel" : "earn.queued_withdraw_request",
+      swapFundedDeposit: false,
     };
     return {
       target,
@@ -121,6 +122,9 @@ export async function resolveEarnOperationBuild(
   const target: PreparedStrategySigningTarget = {
     ...row,
     movement: row.direction === "deposit" ? "earn.deposit" : "earn.withdraw",
+    swapFundedDeposit:
+      claim.operation.intent.kind === "earn.deposit" &&
+      claim.operation.intent.amount.mint !== row.token_mint,
   };
   return {
     target,

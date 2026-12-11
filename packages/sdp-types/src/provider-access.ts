@@ -78,6 +78,11 @@ export const EARN_PROVIDERS = [
 ] as const;
 export type EarnProviderId = (typeof EARN_PROVIDERS)[number];
 
+/** Resolve a stored provider name against the providers known to this revision. */
+export function findEarnProviderId(provider: string): EarnProviderId | undefined {
+  return EARN_PROVIDERS.find((id) => id === provider);
+}
+
 /**
  * How money reaches a provider's vault — the shape of its deposit, not whether
  * it is offered.
