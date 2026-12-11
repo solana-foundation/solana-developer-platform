@@ -2,7 +2,7 @@
 
 import type { Action } from "@sdp/types/actions";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -107,9 +107,15 @@ function selectNamed(name: FormSelect) {
   return screen.getByRole("combobox", { name });
 }
 
+async function openSelect(user: ReturnType<typeof userEvent.setup>, select: FormSelect) {
+  const trigger = selectNamed(select);
+  await user.click(trigger);
+  await waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("true"));
+}
+
 async function pick(user: ReturnType<typeof userEvent.setup>, select: FormSelect, option: string) {
-  await user.click(selectNamed(select));
-  await user.click(screen.getByRole("option", { name: option }));
+  await openSelect(user, select);
+  await user.click(await screen.findByRole("option", { name: option }));
 }
 
 function openTab(tab: "details" | "security") {
@@ -160,10 +166,10 @@ describe("ApiKeyAuthoringWorkspace access", () => {
     expect(includedRead).toHaveProperty("checked", true);
     expect(includedRead.hasAttribute("disabled")).toBe(true);
 
-    await user.click(selectNamed("API permissions"));
-    expect(screen.getByRole("option", { name: "Custom" }).getAttribute("aria-disabled")).toBe(
-      "true"
-    );
+    await openSelect(user, "API permissions");
+    expect(
+      (await screen.findByRole("option", { name: "Custom" })).getAttribute("aria-disabled")
+    ).toBe("true");
     await user.click(screen.getByRole("option", { name: "Read only" }));
     expect(selectNamed("API permissions").textContent).toBe("Read only");
     expect(screen.getByRole("checkbox", { name: "Execute on Transfers" })).toHaveProperty(
@@ -289,7 +295,7 @@ describe("ApiKeyAuthoringWorkspace saving", () => {
     await user.click(screen.getByLabelText("Expiry date"));
     await user.click(screen.getByRole("button", { name: /March 8th, 2026/ }));
     await user.click(screen.getByRole("combobox", { name: "Time Hours" }));
-    await user.click(screen.getByRole("option", { name: "03" }));
+    await user.click(await screen.findByRole("option", { name: "03" }));
     await user.click(screen.getByRole("button", { name: "Done" }));
     await user.click(createButton());
 
@@ -341,9 +347,8 @@ describe("ApiKeyAuthoringWorkspace saving", () => {
     await user.click(createButton());
 
     await user.type(screen.getByLabelText("Name"), " v2");
-    await user.click(selectNamed("API permissions"));
     expect(screen.getByLabelText("Name")).toHaveProperty("value", "Partner backend");
-    expect(screen.queryByRole("option", { name: "Admin" })).toBeNull();
+    expect(selectNamed("API permissions").hasAttribute("disabled")).toBe(true);
 
     created.resolve(createdResponse());
     await screen.findByDisplayValue(NEW_KEY_SECRET);
