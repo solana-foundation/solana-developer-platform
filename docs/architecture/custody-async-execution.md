@@ -164,8 +164,13 @@ explicit refusals elsewhere.
 An attempt records `execution_lane` explicitly. The async lane also writes the
 existing dispatch and observation fences inside the reservation transaction.
 Database guards prevent an older worker from adding a sign-only binding or
-ending open provider work as an expired synchronous transaction. A rollback
-can stall that work. Restore the async-capable worker to resume accounting.
+ending open provider work as an expired synchronous transaction. Once execution
+is verified and matching non-custody `resource_ref` values are committed on the
+attempt and operation, the domain worker owns later settlement outcomes. A queued
+withdrawal can then end cancelled or superseded while its creation transaction
+stays completed and verified. Unverified execution and verified execution awaiting
+that handoff remain protected. A rollback can stall open work. Restore the
+async-capable worker to resume accounting.
 
 Stored `sign_in_provider` JSON omits `expiresAt` for previous strict readers.
 Clients negotiate `sdp-operation-features: custody-deadline` on GET to receive
