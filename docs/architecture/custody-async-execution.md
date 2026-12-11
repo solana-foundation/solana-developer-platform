@@ -104,9 +104,10 @@ Fireblocks may add its first nonce instruction and alter compute-budget
 instructions; value-bearing instructions and fee payer must match. Extra required
 signatures are refused before create because lifetime replacement invalidates them.
 
-Finalized bytes are cached for accounting only. The observed finalized
-nonce-consumption height gives legacy accounting an upper bound on usability,
-not an approval deadline. Recovery checks async signature ownership before any
+Finalized bytes and execution height are cached for accounting only. Legacy
+validators still receive the prepared build's original block-height cutoff;
+execution height is stored separately. Neither height is an approval deadline
+for the durable request. Recovery checks async signature ownership before any
 local resubmission. Kora is never part of this path.
 
 Existing sign-only requests are recovery-only: read/cancel the original request,
@@ -130,3 +131,86 @@ separate contract rather than an implicit fallback.
 
 No public route is promoted. The externally committed execution boundary is
 recorded in [ADR 0007](../decisions/0007-money-admission.md).
+
+## Shared driver and Payments adoption
+
+`services/custody/signing/async-operation-execution.ts` drives the request lifecycle.
+Its module hooks supply `admit`, `reserve`, `settle` and `refuse`. Earn supplies
+eligibility, vault exposure, queued-withdrawal leases and domain accounting.
+The shared driver owns lookup snapshots, the atomic operation-attempt fence,
+provider progress, cancellation, approval deadlines and uncertain-create recovery.
+
+Transfer batches can adopt the driver with one immutable execution per batch
+transaction. Their reserve hook must freeze recipients and amounts, reserve the
+payment budget, and commit batch ownership before provider submission. Their
+settle hook records each verified transfer exactly once, including partial-batch
+outcomes. Cancellation operates on each pending execution.
+
+Recurring payments can adopt it with one execution per collection occurrence.
+Freeze its amount, mint, recipient and subscription version in the reservation.
+Use the earlier of the collection terms' expiry and its declared maximum age.
+Changing a subscription stops future occurrences and requests best-effort
+cancellation of open occurrences. A late verified collection still belongs to
+its original occurrence. Cancellation and authority-revocation transactions
+need their own exit movement and durable execution.
+
+Adoption should reuse the request driver and expose provider-pending status and
+cancellation in each module's activity rows. Schedules, budgets and settlement
+stay with Payments. This PR enables Earn and retains the previously agreed
+explicit refusals elsewhere.
+
+## Rollout and recovery
+
+An attempt records `execution_lane` explicitly. The async lane also writes the
+existing dispatch and observation fences inside the reservation transaction.
+Database guards prevent an older worker from adding a sign-only binding or
+ending open provider work as an expired synchronous transaction. A rollback
+can stall that work. Restore the async-capable worker to resume accounting.
+
+Stored `sign_in_provider` JSON omits `expiresAt` for previous strict readers.
+Clients negotiate `sdp-operation-features: custody-deadline` on GET to receive
+the field. The dashboard proxy requests it, and the instruction text includes
+the UTC cutoff. Old and new readers can overlap during deployment.
+
+A finalized execution that fails instruction, payer or fee verification records
+`refused` and emits `sdp_api_custody_async_verification_refused` at fatal severity.
+Its exposure and unresolved withdrawal lease stay held for investigation.
+A finalized on-chain failure records `failed` and releases pending exposure.
+The receipt fee ceiling is 1,000,000 lamports (0.001 SOL), checked after inclusion.
+
+PDA leases survive approval expiry until authoritative nonexecution or request
+recording. Terminal operation transitions release eligible leases in the same
+transaction. Pending deposits and unrecorded successful receipts suppress earned
+amounts. Proven on-chain failures stop suppressing them.
+
+The worker re-reads open work about every two seconds for the first two minutes.
+Unchanged provider approval waits then back off from 15 to 60 seconds. Other
+unchanged waits back off to 300 seconds. Worker availability, backlog and
+provider responses also affect latency. Open work past its deadline emits
+`sdp_api_custody_async_overdue`. A 404 after an uncertain create retains the
+execution and reservation. A read-only preflight failure is definitely unsent.
+
+The chain watcher has no durable async-execution subscription yet. A follow-up
+can retain vault watches across restarts and wake this same driver on chain
+hints, keeping provider polling for off-chain approvals and refusals. Failed
+provider outcomes retain valid hashes for correlation. Cancellation continues
+to rely on Fireblocks' verdict and nonce management.
+
+Live policy and broadcast validation remain release checks, including
+confirmation of the Managed sandbox workspace's owner and designated signer.
+
+## Legacy obligations at rollout
+
+The launch owner confirmed that Fireblocks has held no mainnet funds for these
+SDP flows yet. The agreed launch keeps the explicit legacy refusals.
+Before enabling this revision, the release operator must confirm that no
+Fireblocks recurring delegation or funded DvP escrow needs an SDP exit.
+Record the time, environment and result with the release. Recheck immediately
+before enabling the feature so a later legacy request cannot invalidate it.
+
+Use the production candidate queries in the Fireblocks runbook, inspect any
+matching on-chain accounts, and reject or cancel pending legacy program-call
+approvals. If an obligation exists, drain it with the currently supported flow
+before enabling the sync ban, or hold rollout until its async exit is available.
+A zero SDK transaction history alone does not establish that an escrow or
+delegation is empty.

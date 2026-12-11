@@ -129,8 +129,7 @@ No RAW-signing permission or SDP Signer check is required for these payments.
 USDC is resolved by its exact Solana mint (`issuerAddress`) and `nativeAsset` in Fireblocks'
 asset catalogue, never by symbol alone. The Pay token picker offers only native SOL and the
 current network's canonical USDC mint for Fireblocks BYOK. Other tokens and ramp-deposit
-reuse are rejected by this direct-payment path. Managed Fireblocks wallets retain their existing sponsored
-signing path. Custom program calls use provider-owned async PROGRAM_CALL through the custody client.
+reuse are rejected by this direct-payment path. Managed Fireblocks native payments refuse synchronous signing. Custom program calls use provider-owned async PROGRAM_CALL through the custody client.
 Sync-only endpoints reject Fireblocks instead of waiting for signed bytes.
 
 SDP sends the exact selected address using `ONE_TIME_ADDRESS`. Fireblocks resolves matching
@@ -258,6 +257,46 @@ only while the provider reports a cancellable state. Acknowledgement never prove
 cancellation; settled execution is still recorded if it wins the race. See
 [the admission decision](../decisions/0007-money-admission.md) and
 [async custody architecture](../architecture/custody-async-execution.md).
+
+## Legacy obligation check before rollout
+
+The launch owner reports no mainnet funds through Fireblocks yet. Confirm the
+absence of recurring delegations, funded DvP escrows and pending legacy approvals
+immediately before enabling this revision. Record the operator, environment,
+time and evidence in the release record. These queries identify candidates.
+Run them using an authorized read-only session with visibility across the
+production tenants being enabled.
+
+```sql
+SELECT DISTINCT recurring.id, recurring.project_id, recurring.status,
+       recurring.subscription_pda, wallet.id AS custody_wallet_id
+FROM payment_recurring_payments recurring
+JOIN custody_wallets wallet
+  ON wallet.public_key = recurring.source_address
+ AND wallet.organization_id = recurring.organization_id
+ AND wallet.project_id = recurring.project_id
+WHERE wallet.provider = 'fireblocks' AND wallet.environment = 'production';
+
+SELECT DISTINCT trade.id, trade.project_id, trade.status,
+       trade.swap_dvp, trade.escrow_a, trade.escrow_b
+FROM dvp_trades trade
+JOIN projects project ON project.id = trade.project_id
+JOIN custody_wallets wallet ON wallet.public_key IN
+  (trade.user_a, trade.user_b, trade.settlement_authority)
+WHERE wallet.provider = 'fireblocks' AND wallet.environment = 'production'
+  AND project.environment = 'production';
+
+SELECT proposal.id, proposal.project_id, proposal.kind, proposal.provider_phase
+FROM custody_proposals proposal
+JOIN projects project ON project.id = proposal.project_id
+WHERE proposal.provider = 'fireblocks' AND project.environment = 'production';
+```
+
+Inspect each candidate's on-chain delegation or escrow and original Fireblocks
+approval. Resolve any outstanding obligation before enabling the sync ban.
+An operator must hold rollout if an obligation still needs a legacy SDP exit.
+The sync ban includes Managed devnet wallets. Confirm the Managed sandbox owner
+and policy as part of live devnet testing.
 
 ## Request budget
 
