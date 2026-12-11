@@ -1,6 +1,10 @@
 "use client";
 
 import type { EarnStrategyWithCapabilities } from "@sdp/types/earn-core";
+import {
+  isEarnDepositEligibilityRetryAllowed,
+  isEarnDepositOnboardingOffered,
+} from "@sdp/types/earn-deposit-eligibility";
 import type { Operation } from "@sdp/types/operations";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
@@ -769,8 +773,8 @@ function EarnDepositEligibilityNotice({
       throw new Error(`Unexpected deposit eligibility state: ${exhaustive}`);
     }
   }
-  const canOnboard = status === "select_wallet" || status === "not_approved";
-  const canRetry = status === "not_approved" || status === "unavailable";
+  const canOnboard = isEarnDepositOnboardingOffered(status);
+  const canRetry = isEarnDepositEligibilityRetryAllowed(status);
   return (
     <Callout variant="info">
       <p role="status">{t(message, { issuer: onboarding.label })}</p>

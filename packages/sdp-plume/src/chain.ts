@@ -64,9 +64,9 @@ async function readPlumeVaultsOnce(
   const readings = new Map(
     plans.map((plan) => [plan.vault.shareMint, decodeVaultRead(accounts, plan, owner, usdc)])
   );
-  const expiresAt = Date.now() + 300_000;
+  const expiresAtMs = Date.now() + 300_000;
   for (const { vault, needsMints } of plans) {
-    if (needsMints) mintCache.set(vault.shareMint, expiresAt);
+    if (needsMints) mintCache.set(vault.shareMint, expiresAtMs);
   }
   return readings;
 }
