@@ -956,11 +956,13 @@ describe("Fireblocks CSR security", () => {
     ).toBe(409);
   });
 
-  it("refuses an expired registration", async () => {
-    await getDb(env).execute(
-      "UPDATE fireblocks_csr_requests SET expires_at = '2020-01-01T00:00:00.000Z' WHERE id = ?",
-      [fields.signingKeyId]
-    );
+  it("refuses a registration expired by its offset-adjusted instant", async () => {
+    // The local time at +01:00 is ahead of now, while the actual deadline has passed.
+    const expired = new Date(Date.now() + 45 * 60_000).toISOString().replace("Z", "+01:00");
+    await getDb(env).execute("UPDATE fireblocks_csr_requests SET expires_at = ? WHERE id = ?", [
+      expired,
+      fields.signingKeyId,
+    ]);
     expect((await (await request("/fireblocks/csr")).json()).data.csr).toBeNull();
     expect((await request("/provider-credentials", body)).status).toBe(404);
   });

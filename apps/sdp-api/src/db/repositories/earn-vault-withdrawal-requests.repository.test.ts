@@ -1516,6 +1516,30 @@ describe("Earn queued withdrawal repository", () => {
     });
   });
 
+  it("keeps a legacy offset lease active until its actual expiry", async () => {
+    const held = await reserveInput(requestInput());
+
+    // The local clock part is an hour behind UTC, but the instant remains an hour ahead.
+    const expiry = "replace(sdp_format_timestamp(now() - interval '1 hour'), 'Z', '-02:00')";
+    await getDb(env).execute(
+      `UPDATE earn_vault_withdrawal_request_pda_leases
+          SET expires_at = ${expiry}
+        WHERE environment = ? AND request_address = ?`,
+      [held.environment, held.requestAddress]
+    );
+    await getDb(env).execute(
+      `UPDATE earn_vault_withdrawal_request_reservations SET expires_at = ${expiry} WHERE id = ?`,
+      [held.pdaLeaseToken]
+    );
+
+    await repository.cleanupExpiredReservations({ environment: held.environment });
+    const retry = requestInput({ requestAddress: held.requestAddress });
+    await expect(reserveInput(retry)).rejects.toThrow(/already reserving this provider nonce/i);
+    await expect(repository.createSignedRequest(held)).resolves.toMatchObject({
+      request: { id: held.requestId },
+    });
+  });
+
   it("keeps open obligations ahead of terminal history with settled=false", async () => {
     const terminal = await createRequest();
     await repository.advanceAction({

@@ -6,6 +6,7 @@ import {
   isProviderCredentialCreationInProgress,
   type ProviderCredentialStatus,
 } from "@sdp/types/custody";
+import { normalizeStoredTimestamp } from "@sdp/types/timestamps";
 import type { Context } from "hono";
 import { getDb } from "@/db/client";
 import {
@@ -69,7 +70,7 @@ export interface FireblocksCsr {
   expiresAt: string;
 }
 function publicCsr(row: FireblocksCsrPublicRow): FireblocksCsr {
-  return { id: row.id, csrPem: row.csr_pem, expiresAt: row.expires_at };
+  return { id: row.id, csrPem: row.csr_pem, expiresAt: normalizeStoredTimestamp(row.expires_at) };
 }
 export async function admitFireblocksRegistration(c: AppContext) {
   const auth = getAuth(c);

@@ -30,6 +30,11 @@ Rules every change to this repo follows. Reviewers (human, Greptile, and the `sd
   For reports and worker scans, `sdp_try_parse_timestamp` lets valid rows
   proceed when a stored value is unreadable. Check the original column for
   `NULL` when it means no deadline.
+- **Expiry.** Access ends at the deadline. In JavaScript, use
+  `isStoredDeadlineReached` for persisted admission deadlines, including text
+  written by earlier releases. A null deadline has no cutoff. An unreadable
+  deadline denies admission. Require a valid deadline when it controls lease
+  reuse or data deletion.
 - **API.** Emit RFC 3339 UTC such as `2026-01-02T03:04:05.000Z`. Use
   `timestampInputSchema` to require an explicit offset and normalize the value.
   Where an operation already fingerprints the caller's spelling, validate it

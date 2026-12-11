@@ -468,10 +468,7 @@ export class ProviderCredentialStore {
     const retired = await this.db.execute(
       `UPDATE provider_credentials
        SET status = 'retired',
-           secret_retention_expires_at = to_char(
-             timezone('UTC', clock_timestamp() + interval '24 hours'),
-             'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
-           ),
+           secret_retention_expires_at = sdp_format_timestamp(clock_timestamp() + interval '24 hours'),
            updated_at = sdp_iso_now()
        WHERE id = ? AND organization_id = ? AND status = 'active'`,
       [params.predecessorId, params.organizationId]
@@ -522,7 +519,7 @@ export class ProviderCredentialStore {
            last_validated_at = sdp_iso_now(), last_failed_at = NULL,
            last_failure_code = NULL, updated_at = sdp_iso_now()
        WHERE id = ? AND organization_id = ? AND status = 'retired'
-         AND secret_retention_expires_at::timestamptz > clock_timestamp()`,
+         AND sdp_parse_timestamp(secret_retention_expires_at) > clock_timestamp()`,
       [params.predecessorId, params.organizationId]
     );
     const retired = await this.db.execute(

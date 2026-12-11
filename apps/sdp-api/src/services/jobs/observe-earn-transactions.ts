@@ -176,9 +176,9 @@ export async function observeEarnTransactions(
     for (const target of unobserved) attempted.add(target.row.id);
     await releaseTargets(unobserved);
     const ready = await claimObservedTargets(targets.filter((target) => !released.has(target)));
-    const expiresAt = Date.now() + PASS_BUDGET_MS;
+    const expiresAtMs = Date.now() + PASS_BUDGET_MS;
     const results = await mapSettledWithConcurrency(ready, 4, async (target) => {
-      if (Date.now() >= expiresAt) return;
+      if (Date.now() >= expiresAtMs) return;
       attempted.add(target.row.id);
       const observed =
         target.row.signature === null ? null : bySignature.get(signature(target.row.signature));

@@ -341,7 +341,7 @@ describe("current redemption release storage", () => {
         error: null,
       });
       await getDb(env).execute(
-        "UPDATE earn_vault_withdrawal_request_pda_leases SET expires_at = '2000-01-01', reuse_not_before = '2000-01-01' WHERE lease_token = 'release_1'"
+        "UPDATE earn_vault_withdrawal_request_pda_leases SET expires_at = '2000-01-01 00:00:00', reuse_not_before = '2000-01-01 00:00:00' WHERE lease_token = 'release_1'"
       );
 
       const second = await prepare("release_2");
@@ -370,7 +370,7 @@ describe("current redemption release storage", () => {
       ).toEqual({ status: "pending", closing_signature: null });
 
       await getDb(env).execute(
-        "UPDATE earn_vault_withdrawal_request_pda_leases SET expires_at = '2000-01-01', reuse_not_before = '2000-01-01' WHERE lease_token = 'release_2'"
+        "UPDATE earn_vault_withdrawal_request_pda_leases SET expires_at = '2000-01-01 00:00:00', reuse_not_before = '2000-01-01 00:00:00' WHERE lease_token = 'release_2'"
       );
       await expect(
         queues().acquireRequestReservation({
@@ -707,7 +707,7 @@ describe("current redemption release storage", () => {
         error: null,
       });
       await getDb(env).execute(
-        "UPDATE earn_vault_withdrawal_request_pda_leases SET expires_at = '2000-01-01', reuse_not_before = '2000-01-01' WHERE lease_token = 'release_1'"
+        "UPDATE earn_vault_withdrawal_request_pda_leases SET expires_at = '2000-01-01 00:00:00', reuse_not_before = '2000-01-01 00:00:00' WHERE lease_token = 'release_1'"
       );
     } finally {
       continueNewRequest();
@@ -777,7 +777,7 @@ describe("current redemption release storage", () => {
     // Only occupancy changes. Historical A is still unknown; a live provider
     // check and the existing finality cooldown independently gate actual reuse.
     await getDb(env).execute(
-      "UPDATE earn_vault_withdrawal_request_pda_leases SET expires_at = '2000-01-01', reuse_not_before = '2000-01-01' WHERE lease_token = 'release_1'"
+      "UPDATE earn_vault_withdrawal_request_pda_leases SET expires_at = '2000-01-01 00:00:00', reuse_not_before = '2000-01-01 00:00:00' WHERE lease_token = 'release_1'"
     );
     // Parent rollout retains historical uniqueness. The schema-only cleanup
     // removes it after these guards serve; run this test against both schemas.
