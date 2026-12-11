@@ -1,9 +1,15 @@
 import { currentClusterScope } from "@sdp/rpc/scope";
+import { CUSTODY_ASYNC_ENDED_STATUSES } from "@sdp/types/custody-async-transactions";
 import type { MovementOf } from "@sdp/types/movements";
 import { getBase64Encoder, getSignatureFromTransaction, getTransactionDecoder } from "@solana/kit";
 import { asTransactionalClient, type DatabaseExecutor, getDb } from "@/db/client";
-import { CustodyAsyncTransactionsRepository } from "@/db/repositories/custody-async-transactions.repository";
+import { sqlLiteralList } from "@/db/postgres-utils";
+import {
+  type CustodyAsyncTransactionRow,
+  CustodyAsyncTransactionsRepository,
+} from "@/db/repositories/custody-async-transactions.repository";
 import { lockVaultDepositWrites } from "@/db/repositories/earn-movements.repository";
+import type { OperationClaim, OperationScope } from "@/db/repositories/operations.repository";
 import { conflict, internalError } from "@/lib/errors";
 import { asyncTransactionFingerprint } from "@/services/custody/signing/async-transaction-execution";
 import { verifiedAsyncTransactionReceipt } from "@/services/custody/signing/async-transaction-receipt";
@@ -144,4 +150,30 @@ export function holdQueuedWithdrawalPdaLease(buildId: string) {
         reason: "queued_withdrawal_lease_unavailable",
       });
   };
+}
+
+/** Earn's terminal hook runs with the operation transition, retaining all uncertain landed effects. */
+export async function finishAsyncEarnExecution(
+  tx: DatabaseExecutor,
+  scope: OperationScope,
+  claim: OperationClaim,
+  row: CustodyAsyncTransactionRow
+): Promise<void> {
+  if (claim.attempt.buildRef === null) return;
+  await tx.execute(
+    `DELETE FROM earn_vault_withdrawal_request_pda_leases
+      WHERE lease_token = ? AND environment = ? AND NOT occupied AND EXISTS (
+        SELECT 1 FROM custody_async_transactions execution
+        WHERE execution.id = ? AND execution.organization_id = ? AND execution.project_id = ?
+          AND execution.environment = ?
+          AND (execution.status IN (${sqlLiteralList(CUSTODY_ASYNC_ENDED_STATUSES)}) OR execution.verification_status = 'failed'))`,
+    [
+      claim.attempt.buildRef.id,
+      scope.environment,
+      row.id,
+      scope.organizationId,
+      scope.projectId,
+      scope.environment,
+    ]
+  );
 }

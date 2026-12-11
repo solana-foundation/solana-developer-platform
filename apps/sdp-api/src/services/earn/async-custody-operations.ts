@@ -17,7 +17,11 @@ import { verifiedAsyncTransactionReceipt } from "@/services/custody/signing/asyn
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { createOperationsService } from "@/services/operations.service";
 import type { Env } from "@/types/env";
-import { holdQueuedWithdrawalPdaLease, reserveAsyncEarnDeposit } from "./async-custody";
+import {
+  finishAsyncEarnExecution,
+  holdQueuedWithdrawalPdaLease,
+  reserveAsyncEarnDeposit,
+} from "./async-custody";
 import type { PreparedStrategySigningTarget } from "./strategy-transactions.service";
 
 /** The explicit execution lane owns recovery independently of stored receipt bytes. */
@@ -78,9 +82,12 @@ export async function advanceAsyncEarnOperation(input: {
         }
       }
     },
+    finish: (tx, row) => finishAsyncEarnExecution(tx, scope, claim, row),
     settle: (row, refusal) =>
       completedOutcome(input, handle, row, refusal, (change) =>
-        service.transition(scope, claim, change)
+        service.transition(scope, claim, change, (tx) =>
+          finishAsyncEarnExecution(tx, scope, claim, row)
+        )
       ),
     refuse: (cause) => {
       if (!(cause instanceof AppError)) return null;

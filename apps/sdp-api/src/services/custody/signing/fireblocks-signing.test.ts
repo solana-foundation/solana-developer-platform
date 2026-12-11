@@ -15,6 +15,7 @@ import {
   pipe,
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
+  signature,
 } from "@solana/kit";
 import { getAdvanceNonceAccountInstruction } from "@solana-program/system";
 import { Hono } from "hono";
@@ -38,6 +39,7 @@ import {
 } from "@/services/custody/signing/async-transaction-receipt";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import {
+  finishAsyncEarnExecution,
   holdQueuedWithdrawalPdaLease,
   reserveAsyncEarnDeposit,
 } from "@/services/earn/async-custody";
@@ -274,7 +276,8 @@ describe("Fireblocks executes asynchronously", () => {
       phase: "completed",
       providerId: "provider-1",
       providerStatus: "COMPLETED",
-      signature: CHAIN_SIGNATURE,
+      providerSubStatus: null,
+      signature: signature(CHAIN_SIGNATURE),
     });
     const completed = await input.repository.get(claim.attempt.id);
     assert.isNotNull(completed);
@@ -295,6 +298,7 @@ describe("Fireblocks executes asynchronously", () => {
       phase: "cancelled",
       providerId: "provider-1",
       providerStatus: "CANCELLED",
+      providerSubStatus: null,
     });
     expect(
       await getDb(env).execute(
@@ -359,6 +363,7 @@ describe("Fireblocks executes asynchronously", () => {
       settle: async () => {
         throw new Error("No execution expected");
       },
+      finish: (tx, row) => finishAsyncEarnExecution(tx, operationScope, claim, row),
       refuse: () => null,
     });
     expect(await input.repository.get(claim.attempt.id)).toMatchObject({
@@ -467,12 +472,17 @@ describe("Fireblocks executes asynchronously", () => {
       safeProxyRequest(new Request(...args)) === null ? rpcFetch(...args) : answer("CANCELLED")
     );
     const cancelled = await advanceAsyncCustodyTransaction(stopping);
-    await operations.transition(operationScope, claim, {
-      status: "cancelled",
-      resourceRef: { kind: "custody.async_transaction", id: cancelled.id },
-      nextAction: null,
-      error: null,
-    });
+    await operations.transition(
+      operationScope,
+      claim,
+      {
+        status: "cancelled",
+        resourceRef: { kind: "custody.async_transaction", id: cancelled.id },
+        nextAction: null,
+        error: null,
+      },
+      (tx) => finishAsyncEarnExecution(tx, operationScope, claim, cancelled)
+    );
     expect(
       await db.queryOne(
         `SELECT lease_token FROM earn_vault_withdrawal_request_pda_leases WHERE request_address = ?`,
@@ -523,7 +533,7 @@ describe("Fireblocks executes asynchronously", () => {
       expect(recovered).toMatchObject({
         id: pending.id,
         status: "completed",
-        signature: CHAIN_SIGNATURE,
+        signature: signature(CHAIN_SIGNATURE),
         verified_transaction: null,
         verification_status: "unverified",
       });

@@ -79,6 +79,7 @@ export async function advanceAsyncOperation(input: {
   approvalDeadline: () => Date;
   admit: () => Promise<AsyncAdmission>;
   reserve: (transaction: DatabaseExecutor, executionId: string) => Promise<void>;
+  finish: (transaction: DatabaseExecutor, row: CustodyAsyncTransactionRow) => Promise<void>;
   settle: (row: CustodyAsyncTransactionRow, refusal: Operation["error"]) => Promise<Operation>;
   refuse: (cause: unknown) => Operation["error"];
 }): Promise<Operation> {
@@ -86,6 +87,8 @@ export async function advanceAsyncOperation(input: {
   const service = createOperationsService(env);
   const update = (change: Parameters<typeof service.transition>[2]) =>
     service.transition(scope, claim, change);
+  const end = (row: CustodyAsyncTransactionRow, change: Parameters<typeof service.transition>[2]) =>
+    service.transition(scope, claim, change, (tx) => input.finish(tx, row));
   const repository = new CustodyAsyncTransactionsRepository(getDb(env), scope);
   const existing = await repository.get(claim.attempt.id);
   if (existing !== null && !claim.attempt.observationOnly)
@@ -174,7 +177,7 @@ export async function advanceAsyncOperation(input: {
         ),
       });
     case "cancelled": {
-      const operation = await update({
+      const operation = await end(row, {
         status: "cancelled",
         resourceRef: { kind: "custody.async_transaction", id: row.id },
         nextAction: null,
@@ -183,7 +186,7 @@ export async function advanceAsyncOperation(input: {
       return operation;
     }
     case "failed": {
-      const operation = await update({
+      const operation = await end(row, {
         status: "failed",
         resourceRef: { kind: "custody.async_transaction", id: row.id },
         nextAction: null,

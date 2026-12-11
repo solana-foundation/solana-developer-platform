@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { isDecimalString } from "@sdp/solana/amount";
 import { SDP_ENVIRONMENTS, type SdpEnvironment } from "@sdp/types/api-keys";
 import {
-  CUSTODY_ASYNC_ENDED_STATUSES,
   CUSTODY_ASYNC_OPEN_STATUSES,
   CUSTODY_EXECUTION_LANES,
 } from "@sdp/types/custody-async-transactions";
@@ -522,22 +521,6 @@ export function createOperationsRepository(db: DatabaseClient) {
       id,
     });
     return parseRecord(row).operation;
-  }
-
-  async function releaseAsyncLeaseWithin(
-    tx: DatabaseExecutor,
-    scope: OperationScope,
-    claim: OperationClaim,
-    resourceRef: OperationReference | null
-  ) {
-    if (resourceRef?.kind === "custody.async_transaction" && claim.attempt.buildRef !== null)
-      await tx.execute(
-        `DELETE FROM earn_vault_withdrawal_request_pda_leases
-                WHERE lease_token = ? AND environment = ? AND NOT occupied AND EXISTS (
-                  SELECT 1 FROM custody_async_transactions execution WHERE execution.id = ?
-                    AND (execution.status IN (${sqlLiteralList(CUSTODY_ASYNC_ENDED_STATUSES)}) OR execution.verification_status = 'failed'))`,
-        [claim.attempt.buildRef.id, scope.environment, resourceRef.id]
-      );
   }
 
   async function writeSignedAttempt(
@@ -1207,7 +1190,8 @@ export function createOperationsRepository(db: DatabaseClient) {
     async transition(
       scope: OperationScope,
       claim: OperationClaim,
-      update: OperationUpdate
+      update: OperationUpdate,
+      onTerminalWithin?: (tx: DatabaseExecutor) => Promise<void>
     ): Promise<Operation> {
       return db.transaction(async (tx) => {
         const row = await requireClaim(tx, scope, claim);
@@ -1255,7 +1239,7 @@ export function createOperationsRepository(db: DatabaseClient) {
           );
         if (isTerminalOperationStatus(update.status)) {
           await releaseCurrentRedemptionReleaseWithin(tx, scope, claim.attempt);
-          await releaseAsyncLeaseWithin(tx, scope, claim, resourceRef);
+          await onTerminalWithin?.(tx);
         }
         // Open pages re-read the operation on commit instead of on their next poll.
         await notifyChangeWithin(tx, {
