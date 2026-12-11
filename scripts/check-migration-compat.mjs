@@ -388,8 +388,12 @@ function rewritesRows(main, context, isNewTable) {
       (assignment) => normalize(assignment.split("=")[0].trim())
     );
     const added = context.newColumns.get(table) ?? new Map();
+    const fresh = context.backfillColumns?.get(table) ?? new Map();
     return (
-      !isNewTable(table) && !targets.every((column) => column === "updated_at" || added.has(column))
+      !isNewTable(table) &&
+      !targets.every(
+        (column) => column === "updated_at" || added.has(column) || fresh.get(column)?.certain
+      )
     );
   }
   const rowTarget = main.match(ROW_TARGET);
@@ -401,9 +405,16 @@ function rewritesRows(main, context, isNewTable) {
 const excerpt = (statement) => statement.replace(/\s+/g, " ").slice(0, 100);
 const unquoted = (text) => text.replace(/'(?:[^']|'')*'/g, "''");
 
-export function findBreakingStatements(sql) {
+export function findBreakingStatements(sql, freshColumnMigrations = []) {
   const statements = splitSqlStatements(sql);
   const context = collectAdditions(statements);
+  // Only UPDATE targets gain this exemption. A separate migration releases the ADD
+  // COLUMN lock before a backfill; the previous image has never used these columns.
+  context.backfillColumns = collectAdditions(
+    freshColumnMigrations
+      .flatMap(splitSqlStatements)
+      .filter((statement) => ALTER_TABLE.test(statement))
+  ).newColumns;
   return statements.flatMap((statement, index) =>
     statementFindings(statement, index, context).map(
       (finding) => `${finding}: ${excerpt(statement)}`
@@ -621,6 +632,16 @@ export function checkMigrationChange(
       !TEST_HELPER_ROOTS.some((root) => file.startsWith(root))
   );
   const violations = [];
+  const freshMigrations = changedFiles
+    .filter(
+      (file) =>
+        file.startsWith(SQL_DIR) &&
+        !file.startsWith(REPEATABLE_DIR) &&
+        file.endsWith(".sql") &&
+        readBase(file) === null
+    )
+    .map((file) => ({ file, sql: readFile(file) }))
+    .filter((migration) => migration.sql !== null);
 
   for (const file of changedFiles) {
     if (!file.startsWith(SQL_DIR) || !file.endsWith(".sql")) continue;
@@ -639,7 +660,10 @@ export function checkMigrationChange(
           "If the lock is harmless because the table is small, add `-- sdp:migration-locks: blocking` and say why in the file."
       );
     }
-    const findings = sql === null ? [] : findBreakingStatements(sql);
+    const freshHistory = freshMigrations
+      .filter((migration) => migration.file.localeCompare(file) < 0)
+      .map((migration) => migration.sql);
+    const findings = sql === null ? [] : findBreakingStatements(sql, freshHistory);
     if (file.startsWith(REPEATABLE_DIR)) {
       const base = readBase(file);
       if (base !== null) findings.push(...findRemovedViewColumns(base, sql ?? ""));
@@ -649,7 +673,7 @@ export function checkMigrationChange(
     if (sql === null || !BREAKING_DIRECTIVE.test(sql)) {
       violations.push(
         `${file}: the previous image cannot run against this schema, so a traffic rollback would break:\n  ${findings.join("\n  ")}\n` +
-          "Expand first: add before use, stop using before drop, backfill only columns this file adds. " +
+          "Expand first: add before use, stop using before drop, backfill only columns this file or an earlier new migration adds. " +
           "If this contraction is intended, add `-- sdp:migration-compat: breaking` and ship it in a PR that touches only the migrations directory, test files and test helpers."
       );
     } else if (outside.length > 0) {

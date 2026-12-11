@@ -557,3 +557,45 @@ test("existing migrations: 0132's foreign key blocks, the concurrent build and t
     []
   );
 });
+
+test("a separate backfill may update only columns added in an earlier new versioned migration", () => {
+  const add = "apps/sdp-api/src/db/migrations/postgres/0101_add_lane.sql";
+  const fill = "apps/sdp-api/src/db/migrations/postgres/0102_fill_lane.sql";
+  const ddl = "ALTER TABLE a ADD COLUMN lane TEXT NOT NULL DEFAULT 'sync';";
+  const run = (sql, base = () => null, addition = ddl) =>
+    checkMigrationChange([fill, add], (file) => (file === add ? addition : sql), base);
+  assert.deepEqual(run("UPDATE a SET lane = 'async' WHERE id = 'x';"), []);
+  assert.equal(run("UPDATE a SET lane = 'async', status = 'done';").length, 1);
+  assert.equal(run("DELETE FROM a WHERE lane = 'async';").length, 1);
+  assert.equal(run("UPDATE b SET lane = 'async';").length, 1);
+  assert.equal(
+    run("UPDATE a SET lane = 'async';", (file) => (file === add ? ddl : null)).length,
+    1
+  );
+  assert.equal(
+    run(
+      "UPDATE a SET lane = 'async';",
+      () => null,
+      "ALTER TABLE a ADD COLUMN IF NOT EXISTS lane TEXT;"
+    ).length,
+    1
+  );
+  assert.equal(
+    run(
+      "UPDATE a SET lane = 'async';",
+      () => null,
+      "DO $$ BEGIN IF false THEN ALTER TABLE a ADD COLUMN lane TEXT; END IF; END $$;"
+    ).length,
+    1
+  );
+  // A later column addition cannot justify a backfill that would run first.
+  assert.equal(
+    checkMigrationChange([fill, add], (file) =>
+      file === fill ? ddl : "UPDATE a SET lane = 'async';"
+    ).length,
+    1
+  );
+  // Earlier new columns do not weaken unrelated contraction or lock checks.
+  assert.equal(run("ALTER TABLE a DROP COLUMN lane;").length, 1);
+  assert.equal(run("CREATE INDEX a_lane ON a(lane);").length, 1);
+});
