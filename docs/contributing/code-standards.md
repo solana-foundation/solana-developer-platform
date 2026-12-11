@@ -30,6 +30,20 @@ Rules every change to this repo follows. Reviewers (human, Greptile, and the `sd
   For reports and worker scans, `sdp_try_parse_timestamp` lets valid rows
   proceed when a stored value is unreadable. Check the original column for
   `NULL` when it means no deadline.
+- **Compare instants, not text.** Parse a timestamp stored as text before you
+  compare, sort or aggregate it. In SQL use
+  `sdp_try_parse_timestamp(column) <= ?::timestamptz`, or
+  `appendStoredTimestampRange` when an index should narrow the scan. In
+  TypeScript use `parseStoredTimestamp`. Do not use text operators (`<`, `<=`,
+  `>`, `>=`, `BETWEEN`, `max`, `min`, `GREATEST`, `ORDER BY`) on the stored
+  text, a `::timestamptz` cast of it, `new Date(value)`, `Date.parse(value)`,
+  or string comparison. Text order is wrong for mixed precision (`…:00Z` sorts
+  after `…:00.000Z`) and for legacy offset-free values. A cast reads
+  offset-free values in the session time zone. Equality on the stored bytes is
+  fine where the value is a key. A worker scan and the locked recheck that
+  guard the same transition use the same comparison and the same inclusive
+  bound. State what an unreadable value does (usually it holds that row and
+  lets the others proceed) and test it.
 - **Expiry.** Access ends at the deadline. In JavaScript, use
   `isStoredDeadlineReached` for persisted admission deadlines, including text
   written by earlier releases. A null deadline has no cutoff. An unreadable
