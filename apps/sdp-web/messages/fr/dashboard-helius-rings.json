@@ -79,7 +79,8 @@
       "degraded": "Lecture partielle — l'indexeur n'a pas pu renvoyer toutes les notes, considérez donc ce résultat comme incomplet plutôt que comme le solde du wallet.",
       "observedAt": "Observé {when}",
       "readFailed": "Le solde protégé n'a pas pu être lu. Réessayez dans un instant.",
-      "paused": "Ce wallet est en pause, son solde ne peut donc pas être lu : les clés publiées pour son propriétaire ne sont pas celles que ce déploiement dérive. Re-keyez-le pour publier les clés dérivées et le rendre utilisable à nouveau, au prix de ce que détiennent les clés publiées."
+      "paused": "Ce wallet est en pause, son solde ne peut donc pas être lu : les clés publiées pour son propriétaire ne sont pas celles que ce déploiement dérive. Re-keyez-le pour publier les clés dérivées et le rendre utilisable à nouveau, au prix de ce que détiennent les clés publiées.",
+      "readOnly": "Les soldes protégés sont lus via une synchronisation du wallet, impossible à exécuter avec un accès en lecture seule."
     },
     "activity": {
       "title": "Activité",
