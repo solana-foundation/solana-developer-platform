@@ -6,8 +6,10 @@ import { DateTimePicker } from "@sdp/ui/date-picker";
 import { Input } from "@sdp/ui/input";
 import { Label } from "@sdp/ui/label";
 import { Textarea } from "@sdp/ui/textarea";
-import { Search, Wallet } from "lucide-react";
+import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
+import { isKnownCustodyProvider } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
+import { WalletProviderMark } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-provider-mark";
 import { useTranslations } from "@/i18n/provider";
 import { invalidAllowedIps } from "@/lib/ip-allowlist-input";
 import { walletDisplayName } from "./api-key-presentation";
@@ -107,9 +109,14 @@ function WalletRow({
         onChange={onToggle}
         aria-label={t("DashboardCustody.apiKeySelectWallet", { wallet: label })}
       />
-      <div className="flex size-8 shrink-0 items-center justify-center rounded-md bg-fill-subtle text-secondary">
-        <Wallet className="size-4" />
-      </div>
+      <WalletProviderMark
+        provider={
+          wallet.provider !== undefined && isKnownCustodyProvider(wallet.provider)
+            ? wallet.provider
+            : null
+        }
+        size="row"
+      />
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium text-primary">{label}</p>
         <p className="truncate text-xs text-secondary">{shortAddress(wallet.publicKey)}</p>

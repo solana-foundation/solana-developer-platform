@@ -13,7 +13,6 @@ import {
   API_KEY_DETAIL_TABS,
   API_KEY_NEW_TABS,
 } from "@/app/(session)/dashboard/[projectId]/api-keys/api-key-detail-tabs";
-import { NewApiKeySubline } from "@/app/(session)/dashboard/[projectId]/api-keys/api-key-new-subline";
 import {
   INTEGRATION_FAMILY_COPY_KEYS,
   type IntegrationSectionFamily,
@@ -953,7 +952,6 @@ function getAccessControlPageConfig(
   if (pathname === "/dashboard/api-keys/new") {
     return {
       title: t("Shared.dashboardShell.newApiKey"),
-      subline: <NewApiKeySubline />,
       contentWidthClass: "max-w-none",
       headerWidthClass: "max-w-flow",
       backAction: { href: "/dashboard/api-keys", label: t("Shared.dashboardShell.apiKeys") },

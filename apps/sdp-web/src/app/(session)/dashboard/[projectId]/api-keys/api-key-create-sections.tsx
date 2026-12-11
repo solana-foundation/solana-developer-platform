@@ -170,7 +170,7 @@ export function ApiKeyAccessSection({
           aria-controls={gridId}
           onClick={() => setGridOpen((open) => !open)}
         >
-          {t("DashboardCustody.apiKeyAccessWhatThisIncludes")}
+          {t("DashboardCustody.apiKeyAccessViewPermissions")}
           <ChevronDownIcon
             aria-hidden="true"
             className={cn(
