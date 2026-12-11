@@ -136,6 +136,7 @@ export const asyncTransactionSchema = z.discriminatedUnion("phase", [
   asyncTransactionVerdict.extend({
     phase: z.literal("failed"),
     reason: z.enum(CUSTODY_SIGNING_FAILURE_REASONS),
+    signature: z.custom<Signature>().nullable().optional(),
   }),
   asyncTransactionVerdict.extend({ phase: z.literal("cancelled") }),
 ]);

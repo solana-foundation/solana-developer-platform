@@ -65,7 +65,12 @@ export function fireblocksProgramCall(transaction: FireblocksTransaction): Async
   }
   if (isFireblocksTransactionCancelled(providerStatus)) return { ...verdict, phase: "cancelled" };
   if (isFireblocksTransactionFailed(providerStatus))
-    return { ...verdict, phase: "failed", reason: failureReason(transaction) };
+    return {
+      ...verdict,
+      phase: "failed",
+      reason: failureReason(transaction),
+      signature: txHash !== undefined && isSignature(txHash) ? txHash : null,
+    };
   return {
     ...verdict,
     phase: isFireblocksTransactionCancellable(providerStatus) ? "pending" : "executing",

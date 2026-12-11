@@ -27,7 +27,7 @@ CREATE TABLE custody_async_transactions (
   CHECK (verification_status = 'unverified' OR status = 'completed'),
   CHECK ((verification_status = 'verified') = (verified_transaction IS NOT NULL)),
   CHECK ((verified_transaction IS NULL) = (executed_block_height IS NULL)),
-  CHECK ((status = 'completed') = (signature IS NOT NULL)),
+  CHECK (status <> 'completed' OR signature IS NOT NULL),
   CHECK (status NOT IN ('pending','executing','completed') OR provider_transaction_id IS NOT NULL)
 );
 CREATE INDEX custody_async_transactions_signature_idx
