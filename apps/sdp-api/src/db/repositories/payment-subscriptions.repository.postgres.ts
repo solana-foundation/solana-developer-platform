@@ -854,7 +854,7 @@ export function createPostgresPaymentSubscriptionsRepository(
               AND tx.project_id = canceled.project_id
               AND tx.${expire.sql}
          )
-         SELECT ${SUBSCRIPTION_COLUMNS} FROM canceled`,
+         SELECT * FROM canceled`,
         [
           params.canceledAt,
           params.canceledAt,
