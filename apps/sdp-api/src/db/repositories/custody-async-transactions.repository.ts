@@ -2,6 +2,9 @@ import type { AsyncTransaction } from "@sdp/custody/outcome";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { SDP_ENVIRONMENTS } from "@sdp/types/api-keys";
 import {
+  CUSTODY_ASYNC_CANCELLATION_RETRYABLE_STATUSES,
+  CUSTODY_ASYNC_CANCELLATION_STATUSES,
+  type CUSTODY_ASYNC_CANCELLATION_TRANSITIONS,
   CUSTODY_ASYNC_TRANSACTION_STATUSES,
   CUSTODY_ASYNC_TRANSACTION_TRANSITIONS,
   CUSTODY_ASYNC_UNSENT_STATUSES,
@@ -10,6 +13,10 @@ import {
   custodyAsyncTransactionBindingSchema,
   custodyAsyncVerificationSchema,
 } from "@sdp/types/custody-async-transactions";
+import {
+  CUSTODY_PROPOSAL_CANCELLATION_RETRY_INTERVAL_MS,
+  CUSTODY_PROPOSAL_MAX_CANCEL_ATTEMPT,
+} from "@sdp/types/custody-proposals";
 import { isMovementId, type MovementId } from "@sdp/types/movements";
 import { type AddressesByLookupTableAddress, address } from "@solana/kit";
 import { z } from "zod";
@@ -48,6 +55,9 @@ const rowSchema = z
     error: z.string().nullable(),
     version: z.number(),
     approval_deadline: z.coerce.date(),
+    cancel_state: z.enum(CUSTODY_ASYNC_CANCELLATION_STATUSES),
+    cancel_attempt: z.number().int().nonnegative(),
+    cancel_requested_at: z.coerce.date().nullable(),
     created_at: z.coerce.date(),
     updated_at: z.coerce.date(),
   })
@@ -185,6 +195,41 @@ export class CustodyAsyncTransactionsRepository {
         row.version,
         row.status,
       ]
+    );
+  }
+
+  async claimCancellation(
+    row: CustodyAsyncTransactionRow
+  ): Promise<CustodyAsyncTransactionRow | null> {
+    const claimed = await this.db.queryOne<Record<string, unknown>>(
+      `UPDATE custody_async_transactions SET cancel_state = 'requested', cancel_requested_at = now(),
+         cancel_attempt = cancel_attempt + 1, version = version + 1, updated_at = now()
+       WHERE organization_id = ? AND project_id = ? AND environment = ? AND external_id = ?
+         AND status = 'pending' AND version = ? AND cancel_attempt < ?
+         AND (cancel_state = 'not_requested' OR
+           (cancel_state = ANY(?::text[]) AND cancel_requested_at <= now() - (? * interval '1 millisecond')))
+       RETURNING *`,
+      [
+        ...this.values(),
+        row.external_id,
+        row.version,
+        CUSTODY_PROPOSAL_MAX_CANCEL_ATTEMPT,
+        CUSTODY_ASYNC_CANCELLATION_RETRYABLE_STATUSES,
+        CUSTODY_PROPOSAL_CANCELLATION_RETRY_INTERVAL_MS,
+      ]
+    );
+    return claimed === null ? null : rowSchema.parse(claimed);
+  }
+
+  async recordCancellation(
+    row: CustodyAsyncTransactionRow,
+    outcome: Exclude<(typeof CUSTODY_ASYNC_CANCELLATION_TRANSITIONS.requested)[number], "requested">
+  ): Promise<void> {
+    await this.db.execute(
+      `UPDATE custody_async_transactions SET cancel_state = ?, version = version + 1, updated_at = now()
+       WHERE organization_id = ? AND project_id = ? AND environment = ? AND external_id = ?
+         AND cancel_state = 'requested' AND cancel_attempt = ?`,
+      [outcome, ...this.values(), row.external_id, row.cancel_attempt]
     );
   }
 

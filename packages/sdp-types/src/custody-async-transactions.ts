@@ -54,6 +54,30 @@ export function isOpenCustodyAsyncTransaction(status: CustodyAsyncTransactionSta
 
 export const CUSTODY_EXECUTION_LANES = ["sync", "async"] as const;
 
+export const CUSTODY_ASYNC_CANCELLATION_STATUSES = [
+  "not_requested",
+  "requested",
+  "acknowledged",
+  "declined",
+  "ambiguous",
+] as const;
+export type CustodyAsyncCancellationStatus = (typeof CUSTODY_ASYNC_CANCELLATION_STATUSES)[number];
+export const CUSTODY_ASYNC_CANCELLATION_RETRYABLE_STATUSES = [
+  "requested",
+  "declined",
+  "ambiguous",
+] as const satisfies readonly CustodyAsyncCancellationStatus[];
+export const CUSTODY_ASYNC_CANCELLATION_TRANSITIONS = {
+  not_requested: ["requested"],
+  requested: ["requested", "acknowledged", "declined", "ambiguous"],
+  acknowledged: [],
+  declined: ["requested"],
+  ambiguous: ["requested"],
+} as const satisfies Record<
+  CustodyAsyncCancellationStatus,
+  readonly CustodyAsyncCancellationStatus[]
+>;
+
 /** Successful verification is immutable and caches the exact finalized evidence. */
 export const custodyAsyncVerificationSchema = z.discriminatedUnion("verification_status", [
   z.object({

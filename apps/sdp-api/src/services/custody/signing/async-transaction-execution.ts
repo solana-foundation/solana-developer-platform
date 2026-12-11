@@ -210,7 +210,22 @@ async function observeAsyncTransaction(
     (cancelRequested || Date.now() >= current.approval_deadline.getTime()) &&
     current.status === "pending" &&
     observation.phase === "pending"
-  )
-    await handle.cancel(current.binding, observation.providerId);
+  ) {
+    const claimed = await repository.claimCancellation(current);
+    if (claimed !== null) {
+      try {
+        const accepted = await handle.cancel(claimed.binding, observation.providerId);
+        await repository.recordCancellation(claimed, accepted ? "acknowledged" : "declined");
+      } catch (cause) {
+        await repository.recordCancellation(claimed, "ambiguous");
+        getLogger().warn({
+          event: "sdp_api_custody_async_cancellation_unknown",
+          execution_id: current.id,
+          error_name: cause instanceof Error ? cause.name : "UnknownError",
+        });
+      }
+    }
+    return requireRow(repository, row.external_id);
+  }
   return current;
 }

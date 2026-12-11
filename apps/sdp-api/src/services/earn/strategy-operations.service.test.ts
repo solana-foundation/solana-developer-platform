@@ -480,6 +480,17 @@ describe("asynchronous operation execution", () => {
     };
     vi.mocked(CustodyRuntimeTargets.prototype.asyncTransactionHandle).mockResolvedValue(handle);
     vi.spyOn(CustodyAsyncTransactionsRepository.prototype, "get").mockResolvedValue(row);
+    vi.spyOn(CustodyAsyncTransactionsRepository.prototype, "claimCancellation").mockImplementation(
+      async (current) => ({
+        ...current,
+        cancel_state: "requested",
+        cancel_attempt: current.cancel_attempt + 1,
+        cancel_requested_at: new Date(),
+      })
+    );
+    vi.spyOn(CustodyAsyncTransactionsRepository.prototype, "recordCancellation").mockResolvedValue(
+      undefined
+    );
     return handle;
   }
 
@@ -508,6 +519,9 @@ describe("asynchronous operation execution", () => {
       provider_status: "PENDING_AUTHORIZATION",
       signature: null,
       verification_status: "unverified",
+      cancel_state: "not_requested",
+      cancel_attempt: 0,
+      cancel_requested_at: null,
       verified_transaction: null,
       executed_block_height: null,
       resolved_lookup_accounts: {},

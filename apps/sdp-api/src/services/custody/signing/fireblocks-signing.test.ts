@@ -185,6 +185,40 @@ async function setup(walletId: string) {
 }
 
 describe("Fireblocks executes asynchronously", () => {
+  it.each([true, false])(
+    "claims cancellation once and respects its retry interval (accepted=%s)",
+    async (accepted) => {
+      const input = await setup(BYOK_WALLET);
+      await advanceAsyncCustodyTransaction(input);
+      const previous = providerFetch.getMockImplementation();
+      assert.isDefined(previous);
+      providerFetch.mockImplementation(async (...args) => {
+        if (new Request(...args).url.endsWith("/cancel"))
+          return fromProvider({ success: accepted });
+        return previous(...args);
+      });
+      const stopping = { ...input, allowCreate: false, cancelRequested: true };
+      await advanceAsyncCustodyTransaction(stopping);
+      await Promise.all([
+        advanceAsyncCustodyTransaction(stopping),
+        advanceAsyncCustodyTransaction(stopping),
+      ]);
+      const cancelCalls = () =>
+        providerFetch.mock.calls.filter((call) => new Request(...call).url.endsWith("/cancel"));
+      expect(cancelCalls()).toHaveLength(1);
+      expect(await input.repository.get(input.externalId)).toMatchObject({
+        cancel_state: accepted ? "acknowledged" : "declined",
+        cancel_attempt: 1,
+      });
+      await getDb(env).execute(
+        "UPDATE custody_async_transactions SET cancel_requested_at = now() - interval '6 minutes' WHERE external_id = ?",
+        [input.externalId]
+      );
+      await advanceAsyncCustodyTransaction(stopping);
+      expect(cancelCalls()).toHaveLength(accepted ? 1 : 2);
+    }
+  );
+
   it("withholds yield for a repeat deposit whose build has no position id", async () => {
     const db = getDb(env);
     const positionId = "repeat-deposit-position";
