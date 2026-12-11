@@ -1370,6 +1370,7 @@ describe("durable operations repository", () => {
     expect(replay.attempt).toMatchObject({
       id: first.attempt.id,
       executionRequestedAt: requested.executionRequestedAt,
+      executionLane: "sync",
       dispatchStartedAt: null,
       signedTransaction: signed.signedTransaction,
     });

@@ -1165,8 +1165,15 @@ export function createOperationsRepository(db: DatabaseClient) {
             `UPDATE operation_attempts SET resource_ref = ?::jsonb WHERE id = ? AND ${scopeSql}`,
             [JSON.stringify(resourceRef), claim.attempt.id, ...scopeValues(scope)]
           );
-        if (isTerminalOperationStatus(update.status))
+        if (isTerminalOperationStatus(update.status)) {
           await releaseCurrentRedemptionReleaseWithin(tx, scope, claim.attempt);
+          if (resourceRef?.kind === "custody.async_transaction" && claim.attempt.buildRef !== null)
+            await tx.execute(
+              `DELETE FROM earn_vault_withdrawal_request_pda_leases
+                WHERE lease_token = ? AND NOT occupied`,
+              [claim.attempt.buildRef.id]
+            );
+        }
         // Open pages re-read the operation on commit instead of on their next poll.
         await notifyChangeWithin(tx, {
           environment: scope.environment,

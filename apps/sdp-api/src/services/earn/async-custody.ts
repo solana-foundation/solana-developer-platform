@@ -1,6 +1,6 @@
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { MovementOf } from "@sdp/types/movements";
-import { getSignatureFromTransaction, getTransactionDecoder } from "@solana/kit";
+import { getBase64Encoder, getSignatureFromTransaction, getTransactionDecoder } from "@solana/kit";
 import { asTransactionalClient, type DatabaseExecutor, getDb } from "@/db/client";
 import { CustodyAsyncTransactionsRepository } from "@/db/repositories/custody-async-transactions.repository";
 import { lockVaultDepositWrites } from "@/db/repositories/earn-movements.repository";
@@ -47,7 +47,7 @@ export async function verifyEarnTransactionSubmission(
     input.asyncExecutionId
   );
   const requested = getTransactionDecoder().decode(
-    Buffer.from(built.unsigned_transaction, "base64")
+    getBase64Encoder().encode(built.unsigned_transaction)
   );
   if (
     row === null ||
@@ -60,7 +60,7 @@ export async function verifyEarnTransactionSubmission(
   const receipt = await verifiedAsyncTransactionReceipt(env, row);
   if (receipt.transaction !== input.signedTransaction)
     throw conflict("Custody execution receipt changed");
-  const bytes = Uint8Array.from(Buffer.from(receipt.transaction, "base64"));
+  const bytes = Uint8Array.from(getBase64Encoder().encode(receipt.transaction));
   return {
     bytes,
     signature: getSignatureFromTransaction(getTransactionDecoder().decode(bytes)),
@@ -122,14 +122,14 @@ export function reserveAsyncEarnDeposit(
  * runs to the approval deadline with its height released, which the expired-lease reclaim and
  * the build cleanup both read. Past the deadline both are self-healing again.
  */
-export function holdQueuedWithdrawalPdaLease(buildId: string, approvalDeadline: Date) {
+export function holdQueuedWithdrawalPdaLease(buildId: string) {
   return async (transaction: DatabaseExecutor) => {
     const db = asTransactionalClient(transaction);
     const changed = await db.execute(
       `UPDATE earn_vault_withdrawal_request_pda_leases
           SET expires_at = ?, last_valid_block_height = NULL
         WHERE lease_token = ? AND NOT occupied`,
-      [approvalDeadline.toISOString(), buildId]
+      ["9999-12-31T23:59:59.999Z", buildId]
     );
     if (changed !== 1) throw conflict("Queued withdrawal PDA lease is unavailable");
   };
