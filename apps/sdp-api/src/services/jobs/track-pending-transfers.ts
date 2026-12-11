@@ -36,6 +36,7 @@ import {
 import { withTransientRpcRetry } from "@sdp/rpc/transient";
 import type { TransferChainVerdictStatus } from "@sdp/types/payments";
 import { WALLET_TRANSFER_TYPES } from "@sdp/types/payments";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { assertIsSignature, commitmentComparator, type Signature, type Slot } from "@solana/kit";
 import {
   TRANSFER_BATCH_ATTEMPT_LIFETIME_MS,
@@ -996,7 +997,7 @@ async function rotateProcessingTransfer(
  * @param nowIso - This pass's timestamp.
  * @param unresolved - Why it stays processing.
  * @returns True for `processed_only` or `error_unfinalized` on a row whose submit started inside
- * the grace; a row with no submit time is never treated as settling.
+ * the grace; a row with no or a malformed submit time is never treated as settling.
  */
 function isStillSettling(
   transfer: PaymentTransferRow,
@@ -1008,7 +1009,8 @@ function isStillSettling(
   }
   if (transfer.submission_started_at === null) return false;
   return (
-    Date.parse(nowIso) - Date.parse(transfer.submission_started_at) < UNRESOLVED_SETTLING_GRACE_MS
+    Date.parse(nowIso) - parseStoredTimestamp(transfer.submission_started_at) <
+    UNRESOLVED_SETTLING_GRACE_MS
   );
 }
 

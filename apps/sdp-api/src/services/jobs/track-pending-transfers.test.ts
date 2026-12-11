@@ -461,6 +461,50 @@ describe("trackPendingTransfers", () => {
       }
     );
 
+    it.each([
+      {
+        case: "pages a fresh processed_only row with no submit time",
+        legacyStart: false,
+        event: "sdp_api_payment_submission_unresolved",
+        level: "warn",
+      },
+      {
+        case: "reads a legacy-format submit time as UTC and treats the row as settling",
+        legacyStart: true,
+        event: "sdp_api_payment_submission_settling",
+        level: "info",
+      },
+    ] as const)("$case", async ({ legacyStart, event, level }) => {
+      rpc.respondSignatureStatuses(() => ({
+        slot: 55558,
+        confirmations: 0,
+        confirmationStatus: "processed",
+        err: null,
+      }));
+      const log = spyOnLog(level);
+      const startedAt = new Date(Date.now() - 1000).toISOString();
+
+      await insertTransfer(
+        signedSubmission({
+          id: "xfr_processing_start_format",
+          signature: TEST_SIG_1,
+          submissionStartedAt: legacyStart ? startedAt.replace("T", " ").replace("Z", "") : null,
+          updatedAt: startedAt,
+        })
+      );
+
+      await trackSandboxTransfers();
+
+      expect(log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event,
+          reason: "processed_only",
+          transfer_id: "xfr_processing_start_format",
+        }),
+        event
+      );
+    });
+
     it("retries a transient finalized-height failure instead of rotating the row", async () => {
       let epochInfoAttempts = 0;
       rpc.respond("getEpochInfo", () => {
