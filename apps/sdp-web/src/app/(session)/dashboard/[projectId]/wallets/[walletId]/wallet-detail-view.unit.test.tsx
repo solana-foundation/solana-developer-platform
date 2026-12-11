@@ -218,7 +218,9 @@ describe("Overview", () => {
       });
       expect(Boolean(screen.queryByText(/Low SOL balance/))).toBe(warn);
       if (warn)
-        expect(screen.getByText(/Low SOL balance/).textContent).toContain(`${uiAmount} SOL`);
+        expect(screen.getByText(/Low SOL balance/).textContent).toContain(
+          `${new Intl.NumberFormat("en", { minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(Number(uiAmount))} SOL`
+        );
     }
   );
 

@@ -38,6 +38,7 @@ import type { EarnVaultWithdrawalRequestRow } from "@/db/repositories/earn-vault
 import * as withdrawalRepositories from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import type { OperationClaim, OperationScope } from "@/db/repositories/operations.repository";
 import {
+  AppError,
   badRequest,
   conflict,
   custodyPolicyRefused,
@@ -412,6 +413,10 @@ function walletBuild() {
 
 describe("asynchronous operation execution", () => {
   function asyncProvider(row: CustodyAsyncTransactionRow | null) {
+    if (row !== null) {
+      claim.attempt.executionLane = "async";
+      claim.attempt.observationOnly = true;
+    }
     const handle: CustodyAsyncTransactionHandle = {
       provider: "fireblocks",
       scope: {
@@ -596,8 +601,32 @@ describe("asynchronous operation execution", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
+  it("ends a reservation cap refusal before the provider can accept it", async () => {
+    claim.attempt.executionRequestedAt = new Date().toISOString();
+    const handle = asyncProvider(null);
+    vi.spyOn(CustodyAsyncTransactionsRepository.prototype, "prepare").mockRejectedValue(
+      new AppError("VAULT_EXPOSURE_CAP", "Vault cap reached")
+    );
+    expect(await advance()).toMatchObject({ status: "failed", error: { code: "DEPOSIT_REFUSED" } });
+    expect(handle.create).not.toHaveBeenCalled();
+  });
+
+  it("observes a pending request through an eligibility outage", async () => {
+    const row = pendingAsyncRow();
+    const handle = asyncProvider(row);
+    mocks.moneyAdmission.mockRejectedValue(new Error("Eligibility unavailable"));
+    vi.mocked(handle.read).mockResolvedValue(null);
+    expect(await advance()).toMatchObject({
+      status: "awaiting_signature",
+      nextAction: { type: "sign_in_provider" },
+    });
+    expect(handle.read).toHaveBeenCalled();
+    expect(handle.create).not.toHaveBeenCalled();
+  });
+
   it("records a finalized current-release receipt even after the approval deadline", async () => {
     claim.operation.error = { code: "CUSTODY_APPROVAL_EXPIRED", message: "Approval window closed" };
+    mocks.moneyAdmission.mockRejectedValue(new Error("Eligibility unavailable"));
     target.movement = "earn.queued_withdraw_cancel";
     claim.operation.kind = "earn.withdraw";
     claim.operation.intent = {
