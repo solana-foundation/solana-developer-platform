@@ -121,10 +121,7 @@ export function ApiKeyNameSection({
   );
 }
 
-function accessPresetCopy(
-  preset: ApiKeyAccessPreset,
-  t: Translate
-): { title: string; note: string } {
+function accessPresetCopy(preset: ApiKeyAccessPreset, t: Translate) {
   switch (preset) {
     case "read_only":
       return {
