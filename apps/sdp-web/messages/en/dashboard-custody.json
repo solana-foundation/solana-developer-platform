@@ -360,7 +360,7 @@
     "apiKeyRoleCustomCount": "{count} permissions",
     "apiKeyRoleCustomCountOne": "1 permission",
     "apiKeyWalletsLabel": "Wallets",
-    "apiKeyWalletsHint": "The wallets this key can see and move funds from. Other records stay project-wide.",
+    "apiKeyWalletsHint": "Limit access to wallets for this API key.",
     "apiKeyWalletsAll": "All wallets in this project",
     "apiKeyWalletsRestrict": "Restrict wallet access",
     "apiKeyWalletsAllNote": "All {total} wallets, and any added later.",
