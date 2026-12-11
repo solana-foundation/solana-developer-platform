@@ -31,7 +31,7 @@ export async function approvalDeadlines(
       .parse(rows)
       .map((row) => [row.operation_id, row.approval_deadline.toISOString()])
   );
-  c.header("Vary", "sdp-operation-features");
+  c.header("Vary", "sdp-operation-features", { append: true });
   return operations.map((operation) => {
     const expiresAt = deadlines.get(operation.id);
     if (operation.nextAction?.type !== "sign_in_provider" || expiresAt === undefined)
