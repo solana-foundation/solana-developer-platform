@@ -12,18 +12,18 @@
     "lint": "biome check src/"
   },
   "dependencies": {
-    "@hono/node-server": "2.1.6",
+    "@hono/node-server": "2.1.11",
     "@sdp/metadata-server": "workspace:*",
     "@sdp/redaction": "workspace:*",
     "@sdp/types": "workspace:*",
-    "hono": "4.13.16",
-    "jose": "6.2.13",
+    "hono": "4.13.23",
+    "jose": "6.2.19",
     "pino": "10.4.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/node": "26.6.5",
-    "esbuild": "0.28.1",
+    "@types/node": "26.6.11",
+    "esbuild": "0.28.2",
     "tsx": "4.23.15",
     "typescript": "6.0.3"
   }
