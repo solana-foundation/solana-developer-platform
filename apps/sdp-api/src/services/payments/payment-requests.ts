@@ -7,6 +7,7 @@ import {
   type ClosedUnpaidPaymentRequestStatus,
   isClosedUnpaidPaymentRequestStatus,
 } from "@sdp/types/payments";
+import { isStoredDeadlineReached, parseStoredTimestamp } from "@sdp/types/timestamps";
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import {
   type Address,
@@ -93,7 +94,7 @@ export async function readLiveClaimFloor(): Promise<bigint> {
 }
 
 export function isPaymentRequestExpired(expiresAt: string | null): boolean {
-  return expiresAt !== null && Date.parse(expiresAt) <= Date.now();
+  return isStoredDeadlineReached(expiresAt, Date.now());
 }
 
 const foundPaymentSchema = z.object({
@@ -318,7 +319,7 @@ function isPaidLate(blockTime: bigint | null, closedAt: string | null): boolean 
     return false;
   }
   return blockTime !== null
-    ? Number(blockTime) * 1000 > Date.parse(closedAt)
+    ? Number(blockTime) * 1000 > parseStoredTimestamp(closedAt)
     : isPaymentRequestExpired(closedAt);
 }
 

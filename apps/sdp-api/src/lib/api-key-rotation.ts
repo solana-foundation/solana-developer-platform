@@ -1,17 +1,11 @@
 import type { ApiKeyStatus } from "@sdp/types/api-keys";
+import { isStoredDeadlineReached } from "@sdp/types/timestamps";
 
 export function isRotationDeadlineReached(
   rotationDeadline: string | null | undefined,
   now: number
 ): boolean {
-  if (!rotationDeadline) {
-    return false;
-  }
-
-  const deadline = Date.parse(rotationDeadline);
-  // Rotation deadlines are generated internally as ISO timestamps. Fail closed
-  // if persisted data is malformed rather than silently keeping the key active.
-  return !Number.isFinite(deadline) || deadline <= now;
+  return isStoredDeadlineReached(rotationDeadline ?? null, now);
 }
 
 /** The live `api_keys` columns that decide whether a key may still authenticate. */
@@ -37,15 +31,21 @@ export function apiKeyRowRefusal(
   if (row.status !== "active") {
     return "revoked";
   }
-  if (row.expires_at !== null) {
-    // Like the rotation deadline below: a malformed expiry fails closed.
-    const expiresAt = Date.parse(row.expires_at);
-    if (!Number.isFinite(expiresAt) || expiresAt < now) {
-      return "expired";
-    }
-  }
-  if (isRotationDeadlineReached(row.rotation_deadline, now)) {
+  if (
+    isStoredDeadlineReached(row.expires_at, now) ||
+    isRotationDeadlineReached(row.rotation_deadline, now)
+  ) {
     return "expired";
   }
   return null;
+}
+
+/**
+ * A key's status as the lifecycle reads it: a stored `active` key past its
+ * expiry or rotation deadline is `expired`.
+ */
+export function apiKeyLifecycleStatus(row: ApiKeyLifecycleColumns, now: number): ApiKeyStatus {
+  return row.status === "active" && apiKeyRowRefusal(row, now) === "expired"
+    ? "expired"
+    : row.status;
 }

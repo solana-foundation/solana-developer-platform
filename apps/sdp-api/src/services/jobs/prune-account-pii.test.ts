@@ -59,6 +59,22 @@ describe("account PII retention", () => {
     ).toEqual({ email: "inv_old@example.test", status: "pending", pii_pseudonymized_at: null });
   });
 
+  it.each([false, true])(
+    "includes invitations with a next-day stored expiry (enforce=%s)",
+    async (enforce) => {
+      policy.enforce = enforce;
+      await seedExpiredInvitation("inv_offset", 31);
+      await getDb(env).execute(
+        "UPDATE invitations SET created_at = ?, expires_at = ? WHERE id = 'inv_offset'",
+        ["2026-02-20T23:00:00.000Z", "2026-03-02T03:00:00+04:00"]
+      );
+
+      expect(await pruneAccountPii(env, new Date("2026-03-31T23:30:00.000Z"))).toMatchObject({
+        invitations: 1,
+      });
+    }
+  );
+
   it("approved enforcement scrubs expired invitations once and preserves recent invitations and audit history", async () => {
     policy.enforce = true;
     await seedExpiredInvitation("inv_old", 31);

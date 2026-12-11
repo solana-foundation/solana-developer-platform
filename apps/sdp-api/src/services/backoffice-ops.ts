@@ -15,23 +15,52 @@ import {
   mainnetAccessCorrectionSchema,
   readMainnetAccessRow,
 } from "@/services/mainnet-access.service";
+import {
+  paymentRequestExpiryOutcomeSchema,
+  runPaymentRequestExpiryBackfill,
+} from "@/services/payment-request-expiry-backfill";
 import type { Env } from "@/types/env";
 
 const USAGE =
-  "Usage: backoffice-ops mainnet-access <status|reset|set-country> --organization-id <id> [flags]";
+  "Usage: backoffice-ops mainnet-access <status|reset|set-country> --organization-id <id> [flags]\n" +
+  "       backoffice-ops payment-request-expiry <check|backfill>";
 
-const commandSchema = z.discriminatedUnion("operation", [
-  z.object({ operation: z.literal("status"), organizationId: z.string().trim().min(1) }),
-  ...mainnetAccessCorrectionSchema.options,
-]);
+const mainnetAccessTool = z.literal("mainnet-access");
+const commandSchema = z
+  .discriminatedUnion("operation", [
+    z.object({
+      tool: mainnetAccessTool,
+      operation: z.literal("status"),
+      organizationId: z.string().trim().min(1),
+    }),
+    ...mainnetAccessCorrectionSchema.options.map((schema) =>
+      schema.extend({ tool: mainnetAccessTool })
+    ),
+    z.strictObject({
+      tool: z.literal("payment-request-expiry"),
+      operation: paymentRequestExpiryOutcomeSchema.shape.operation,
+    }),
+  ])
+  .transform(({ tool: _tool, ...command }) => command);
 
+/** An allowlisted command ready to run. */
 export type BackofficeCommand = z.infer<typeof commandSchema>;
+
+function parseCommand(input: unknown): BackofficeCommand {
+  const parsed = commandSchema.safeParse(input);
+  if (!parsed.success) throw new Error(`${USAGE}\n${z.prettifyError(parsed.error)}`);
+  return parsed.data;
+}
 
 /**
  * The command from `argv` (tool, action, flags). Throws with the usage line on anything not
  * allowlisted, so the job never runs an unknown tool or action.
  */
 export function parseBackofficeCommand(argv: readonly string[]): BackofficeCommand {
+  if (argv[0] === "payment-request-expiry") {
+    if (argv.length !== 2) throw new Error(USAGE);
+    return parseCommand({ tool: argv[0], operation: argv[1] });
+  }
   const { positionals, values } = parseArgs({
     args: [...argv],
     allowPositionals: true,
@@ -46,7 +75,8 @@ export function parseBackofficeCommand(argv: readonly string[]): BackofficeComma
   });
   const [tool, operation, ...rest] = positionals;
   if (tool !== "mainnet-access" || rest.length > 0) throw new Error(USAGE);
-  const parsed = commandSchema.safeParse({
+  return parseCommand({
+    tool,
     operation,
     organizationId: values["organization-id"],
     countryCode: values.country,
@@ -54,8 +84,6 @@ export function parseBackofficeCommand(argv: readonly string[]): BackofficeComma
     reason: values.reason,
     ticket: values.ticket,
   });
-  if (!parsed.success) throw new Error(`${USAGE}\n${z.prettifyError(parsed.error)}`);
-  return parsed.data;
 }
 
 /**
@@ -77,8 +105,10 @@ const backofficeOutcomeSchema = z.discriminatedUnion("operation", [
     requested: z.boolean(),
     operatorEmail: z.enum(["sent", "not_configured"]),
   }),
+  paymentRequestExpiryOutcomeSchema,
 ]);
 
+/** Validated result that a back-office job may print. */
 export type BackofficeOutcome = z.infer<typeof backofficeOutcomeSchema>;
 
 /** Runs one allowlisted command and returns what may be printed. */
@@ -86,6 +116,11 @@ export async function runBackofficeCommand(
   env: Env,
   command: BackofficeCommand
 ): Promise<BackofficeOutcome> {
+  if (!("organizationId" in command)) {
+    return backofficeOutcomeSchema.parse(
+      await runPaymentRequestExpiryBackfill(getDb(env), command.operation)
+    );
+  }
   if (command.operation === "status") {
     const row = await readMainnetAccessRow(getDb(env), command.organizationId);
     return backofficeOutcomeSchema.parse({

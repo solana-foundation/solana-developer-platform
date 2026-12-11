@@ -2,7 +2,7 @@ import type { CounterpartyAccount, CounterpartyProviderAccount } from "@sdp/type
 import type { PaymentTransferSummary } from "@sdp/types/payments";
 import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { builtinEnvironments, type EnvironmentReturn } from "vitest/environments";
 import { dashboardRouter } from "@/test/dashboard-navigation";
 import { CounterpartyDetailWorkspace } from "./counterparty-detail-workspace";
@@ -92,6 +92,7 @@ describe("counterparty provider accounts table", () => {
     accountState.error = undefined;
     if (root !== undefined) await act(async () => root.unmount());
     container?.remove();
+    vi.unstubAllEnvs();
   });
   afterAll(async () => {
     vi.unstubAllGlobals();
@@ -311,6 +312,34 @@ describe("counterparty provider accounts table", () => {
     expect(text).not.toContain("DashboardPayments.counterparty.detail.neverPaid");
     expect(text).not.toContain("DashboardPayments.counterparty.detail.nothingPaidYet");
     expect(text).toContain("DashboardPayments.counterparty.detail.paidSummary 12.00 USDC");
+  });
+
+  it("uses the latest UTC instant when payout timestamps have mixed formats", async () => {
+    vi.stubEnv("TZ", "Asia/Tokyo");
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-08T23:59:00Z"));
+    onTestFinished(() => now.mockRestore());
+
+    await renderAccounts([], {
+      payouts: [
+        { ...payout("tx_legacy", "12"), createdAt: "2026-09-08 13:15:00" },
+        { ...payout("tx_iso", "5"), createdAt: "2026-09-08T00:00:00.000Z" },
+      ],
+    });
+
+    expect(container.querySelector('span[title^="Sep 8, 2026, 10:15"]')?.textContent).toBe("today");
+  });
+
+  it("keeps the paid total when a payout's timestamp is invalid", async () => {
+    await renderAccounts([], {
+      payouts: [{ ...payout("tx_invalid", "12"), createdAt: "not a timestamp" }],
+    });
+
+    expect(container.textContent).toContain(
+      "DashboardPayments.counterparty.detail.paymentsNotLoaded"
+    );
+    expect(container.textContent).toContain(
+      "DashboardPayments.counterparty.detail.paidSummary 12.00 USDC"
+    );
   });
 
   it("qualifies the total when the payout read stopped at its cap", async () => {

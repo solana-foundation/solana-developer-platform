@@ -15,6 +15,7 @@ import { SearchInput } from "@sdp/ui/search-input";
 import { Select, SelectItem } from "@sdp/ui/select";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
+import Link from "next/link";
 import { type ReactNode, useMemo, useState } from "react";
 import {
   type EarnProviderAccess,
@@ -30,6 +31,7 @@ import {
   formatProviderApy,
   formatTokenValue,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
+import { preloadEarnDepositSection } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-preload";
 import {
   earnStrategyAsset,
   earnStrategyRateValue,
@@ -53,6 +55,8 @@ import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { formatDateTime } from "@/lib/date-format";
+import { EARN_ACTION_PARAMS, earnStrategyHref } from "@/lib/earn-routes";
+import { useProjectHref } from "@/lib/use-dashboard-project";
 import { usePagedList } from "@/lib/use-paged-list";
 import {
   HOLDINGS_STRATEGIES_BODY,
@@ -140,21 +144,21 @@ const ASSET_CLASS_LABELS = {
 } as const satisfies Record<EarnStrategySourceKind, MessageKey>;
 
 /**
- * A strategy row's way in: Deposit where this project can fund it, otherwise the reason it
- * cannot, as words. A Sandbox project browses Mainnet vaults without funding them.
+ * A strategy row's way in: Deposit, which opens the deposit on the strategy's record page, where
+ * this project can fund it, otherwise the reason it cannot, as words. A Sandbox project browses
+ * Mainnet vaults without funding them.
  */
 function StrategyAction({
   environment,
-  onDeposit,
   providerAccess,
   strategy,
 }: {
   environment: SdpEnvironment;
-  onDeposit: (strategy: HoldingsStrategy) => void;
   providerAccess: EarnProviderAccess | null;
   strategy: HoldingsStrategy;
 }) {
   const t = useTranslations();
+  const href = useProjectHref();
   // A read-only member (`viewer`) sees the shelf but no way in, which the API refuses them.
   const canWrite = useCanWrite();
   if (!canWrite) return null;
@@ -162,8 +166,15 @@ function StrategyAction({
   const sandboxMainnet = environment === "sandbox" && strategy.hostCluster === "mainnet-beta";
   if (availability === "available" && !sandboxMainnet) {
     return (
-      <Button onClick={() => onDeposit(strategy)} size="sm" type="button" variant="outline">
-        {t("DashboardMarkets.treasury.deposit")}
+      <Button asChild size="sm" variant="outline">
+        <Link
+          href={href(earnStrategyHref(strategy.id, { [EARN_ACTION_PARAMS.deposit]: "1" }))}
+          // Pointing at it loads the deposit's code, so the record opens on the form.
+          onFocus={preloadEarnDepositSection}
+          onPointerEnter={preloadEarnDepositSection}
+        >
+          {t("DashboardMarkets.treasury.deposit")}
+        </Link>
       </Button>
     );
   }
@@ -209,7 +220,6 @@ function StrategyRate({ strategy }: { strategy: HoldingsStrategy }) {
 
 interface StrategyRowActions {
   environment: SdpEnvironment;
-  onDeposit: (strategy: HoldingsStrategy) => void;
   providerAccess: EarnProviderAccess | null;
 }
 
@@ -219,7 +229,6 @@ interface StrategyRowActions {
  */
 function HoldingsStrategyRowView({
   environment,
-  onDeposit,
   providerAccess,
   row,
 }: StrategyRowActions & { row: HoldingsStrategyRow }) {
@@ -273,7 +282,6 @@ function HoldingsStrategyRowView({
         <span className={EARN_ROW_CONTROL}>
           <StrategyAction
             environment={environment}
-            onDeposit={onDeposit}
             providerAccess={providerAccess}
             strategy={strategy}
           />
@@ -429,7 +437,6 @@ function HoldingsStrategiesList({
   devnetFailed,
   environment,
   mainnetFailed,
-  onDeposit,
   positions,
   providerAccess,
   strategies,
@@ -532,7 +539,6 @@ function HoldingsStrategiesList({
                 <HoldingsStrategyRowView
                   environment={environment}
                   key={row.strategy.id}
-                  onDeposit={onDeposit}
                   providerAccess={providerAccess}
                   row={row}
                 />
@@ -589,7 +595,6 @@ export function HoldingsStrategies({
   isLoading,
   mainnetFailed,
   mainnetLoading,
-  onDeposit,
   positions,
   providerAccess,
   strategies,
@@ -630,7 +635,6 @@ export function HoldingsStrategies({
         devnetFailed={devnetFailed}
         environment={environment}
         mainnetFailed={mainnetFailed}
-        onDeposit={onDeposit}
         positions={positions}
         providerAccess={providerAccess}
         strategies={listable}

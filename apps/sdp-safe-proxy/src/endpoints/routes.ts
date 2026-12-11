@@ -1,21 +1,31 @@
 import {
   SAFE_PROXY_CREDENTIAL_REF_HEADER,
+  SAFE_PROXY_FIREBLOCKS_API_KEY_HEADER,
   SAFE_PROXY_FROM_PROVIDER_HEADER,
   type SafeProxyProvider,
 } from "@sdp/types/safe-proxy";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { Hono, type MiddlewareHandler } from "hono";
 import { CREDENTIAL_REQUEST_DEADLINE_MS, fromStore } from "@/credentials/failures";
-import { credentialFromPayload } from "@/credentials/payload";
+import {
+  credentialFromPayload,
+  fireblocksApiKeySchema,
+  generatedKeyCredential,
+} from "@/credentials/payload";
 import type { CredentialStore } from "@/credentials/store";
+import type { AllowedEndpoint } from "@/endpoints/endpoint";
+import { FIREBLOCKS_GENERATED_KEY_ENDPOINTS } from "@/endpoints/fireblocks";
 import { matchEndpoint } from "@/endpoints/match";
-import { badGateway, credentialUnusable, forbidden, notFound } from "@/errors";
+import { badGateway, badRequest, credentialUnusable, forbidden, notFound } from "@/errors";
 import type { RequestLogEntry } from "@/logger";
 import { type AppEnv, bodyWithinLimit } from "@/middleware";
 import { authHeaders, type ProviderCredential, type ProviderCredentials } from "@/provider-auth";
 import { inReleaseChannel, providerTarget } from "@/utils";
 
-type CredentialSource = { mode: "managed" } | { mode: "byok"; ref: string };
+type CredentialSource =
+  | { mode: "managed" }
+  | { mode: "byok"; stored: "credential"; ref: string }
+  | { mode: "byok"; stored: "generated_key"; ref: string; apiKey: string };
 
 function platformCredential(
   provider: SafeProxyProvider,
@@ -54,6 +64,69 @@ async function customerCredential(
   return credential;
 }
 
+async function generatedKeyRequestCredential(
+  store: CredentialStore,
+  ref: string,
+  apiKey: string,
+  requestLogEntry: RequestLogEntry
+): Promise<ProviderCredential> {
+  const payload = await fromStore(
+    "forward",
+    requestLogEntry,
+    store.read(ref, AbortSignal.timeout(CREDENTIAL_REQUEST_DEADLINE_MS))
+  );
+  const generated = generatedKeyCredential(payload, apiKey);
+  switch (generated.kind) {
+    case "credential":
+      return generated.credential;
+    case "not_generated_key":
+      throw forbidden("api_key_header_not_allowed");
+    case "unusable":
+      throw credentialUnusable();
+    default: {
+      const unreachable: never = generated;
+      return unreachable;
+    }
+  }
+}
+
+function byokCredential(
+  source: Extract<CredentialSource, { mode: "byok" }>,
+  provider: SafeProxyProvider,
+  cluster: SolanaCluster,
+  store: CredentialStore,
+  requestLogEntry: RequestLogEntry
+): Promise<ProviderCredential> {
+  switch (source.stored) {
+    case "credential":
+      return customerCredential(provider, cluster, store, source.ref, requestLogEntry);
+    case "generated_key":
+      return generatedKeyRequestCredential(store, source.ref, source.apiKey, requestLogEntry);
+    default: {
+      const unreachable: never = source;
+      return unreachable;
+    }
+  }
+}
+
+function credentialSource(
+  credentialRef: string | undefined,
+  apiKey: string | undefined,
+  endpoint: AllowedEndpoint
+): CredentialSource {
+  if (apiKey === undefined) {
+    return credentialRef === undefined
+      ? { mode: "managed" }
+      : { mode: "byok", stored: "credential", ref: credentialRef };
+  }
+  if (credentialRef === undefined || !FIREBLOCKS_GENERATED_KEY_ENDPOINTS.includes(endpoint)) {
+    throw forbidden("api_key_header_not_allowed");
+  }
+  const parsed = fireblocksApiKeySchema.safeParse(apiKey);
+  if (!parsed.success) throw badRequest("invalid_request");
+  return { mode: "byok", stored: "generated_key", ref: credentialRef, apiKey: parsed.data };
+}
+
 export function forwardRoutes(options: {
   caller: MiddlewareHandler<AppEnv>;
   credentials: ProviderCredentials;
@@ -79,9 +152,11 @@ export function forwardRoutes(options: {
     requestLogEntry.cluster = match.cluster;
     requestLogEntry.endpoint = `${endpoint.method} ${endpoint.path}`;
 
-    const credentialRef = c.req.header(SAFE_PROXY_CREDENTIAL_REF_HEADER);
-    const source: CredentialSource =
-      credentialRef === undefined ? { mode: "managed" } : { mode: "byok", ref: credentialRef };
+    const source = credentialSource(
+      c.req.header(SAFE_PROXY_CREDENTIAL_REF_HEADER),
+      c.req.header(SAFE_PROXY_FIREBLOCKS_API_KEY_HEADER),
+      endpoint
+    );
     if (!inReleaseChannel(match.provider, source.mode)) {
       throw forbidden("provider_not_in_release_channel");
     }
@@ -92,11 +167,11 @@ export function forwardRoutes(options: {
         credential = platformCredential(match.provider, options.credentials);
         break;
       case "byok":
-        credential = await customerCredential(
+        credential = await byokCredential(
+          source,
           match.provider,
           match.cluster,
           options.credentialStore,
-          source.ref,
           requestLogEntry
         );
         break;

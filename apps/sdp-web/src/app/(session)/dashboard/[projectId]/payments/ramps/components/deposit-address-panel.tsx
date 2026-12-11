@@ -29,7 +29,6 @@ import {
   statusMessageKey,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import {
-  formatDate,
   formatSignedAmount,
   PAYMENT_STATUS_TONE,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
@@ -43,6 +42,7 @@ import { usePaymentsActionWallets } from "@/app/(session)/dashboard/[projectId]/
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
+import { formatDate } from "@/lib/date-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import { RECENT_DEPOSIT_COLUMN_WIDTHS } from "./recent-deposit-columns";
@@ -369,7 +369,7 @@ function RecentDeposits({
                 </TableCell>
                 <TableCell className="truncate text-body text-primary">{contact ?? "—"}</TableCell>
                 <TableCell className="truncate text-body text-secondary">
-                  {formatDate(deposit.createdAt, locale, timeZone)}
+                  {formatDate(locale, timeZone, deposit.createdAt)}
                 </TableCell>
               </TableRow>
             );
@@ -510,7 +510,7 @@ export function DepositAddressPanel({
               <span className="text-tertiary">
                 {lastDeposit
                   ? t("DashboardPayments.depositAddress.lastDeposit", {
-                      date: formatDate(lastDeposit, locale, timeZone) ?? "",
+                      date: formatDate(locale, timeZone, lastDeposit) ?? "",
                     })
                   : t("DashboardPayments.depositAddress.nothingYet")}
               </span>

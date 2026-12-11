@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { RecordBlock } from "@/components/refresh-record";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
+import { formatDate } from "@/lib/date-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import {
   type LocalDraft,
@@ -15,7 +16,6 @@ import {
   saveLocalDraft,
   useLocalDrafts,
 } from "./create/local-drafts";
-import { formatTokenDay } from "./issuance-token-state";
 import { IssuedTokenMark } from "./issued-token-mark";
 
 const CREATE_PATH = "/dashboard/issuance/create";
@@ -99,7 +99,7 @@ function LocalDraftRow({ entry, onDiscard }: { entry: LocalDraft; onDiscard: () 
             {t("DashboardIssuance.newDesign.localDrafts.saved")}
           </span>
           <span className="text-body text-primary tabular-nums">
-            {formatTokenDay(entry.savedAt, locale, timeZone) ?? "—"}
+            {formatDate(locale, timeZone, entry.savedAtMs) ?? "—"}
           </span>
         </span>
       </Link>

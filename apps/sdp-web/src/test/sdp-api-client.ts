@@ -76,3 +76,23 @@ export function sentSdpApiRequests(client: StubSdpApiClient): SentSdpApiRequest[
     };
   });
 }
+
+/**
+ * A client whose `request` answers every path with `respond`, for a server loader handed the
+ * client; its `fetch` fails where it is called.
+ *
+ * @returns The client, and the paths sent through `request` in order.
+ */
+export function sdpApiClientAnswering(respond: (path: string) => Response) {
+  const paths: string[] = [];
+  const client: sdpApi.SdpApiClient = {
+    request: async (path) => {
+      paths.push(path);
+      return respond(path);
+    },
+    fetch: async () => {
+      throw new Error("This loader reads through `request`.");
+    },
+  };
+  return { client, paths };
+}

@@ -1,4 +1,3 @@
-import { hashString } from "@sdp/payments/hash";
 import type { Organization } from "@sdp/types/organizations";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
@@ -37,10 +36,8 @@ async function setMemberRole(role: "admin" | "member"): Promise<void> {
 }
 
 describe("Organizations routes", () => {
-  let validKeyHash: string;
   beforeEach(async () => {
     await seedTestDatabase(env);
-    validKeyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
   });
   afterEach(async () => {
     await clearKVStores(env);
@@ -52,7 +49,7 @@ describe("Organizations routes", () => {
         .bind(TEST_ORG.id, TEST_ORG.name, TEST_ORG.slug, TEST_ORG.tier, TEST_ORG.status)
         .run();
       await seedOrganizationMember("member");
-      await seedApiKeyRow(env, validKeyHash, TEST_SEEDED_API_KEY);
+      await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
     });
     it("returns organization details", async () => {
       const res = await app.request(

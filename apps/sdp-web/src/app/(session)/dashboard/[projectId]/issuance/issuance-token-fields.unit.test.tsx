@@ -84,7 +84,8 @@ describe("buildOverviewHeroData", () => {
       }),
       [wallet(MANAGED)],
       t,
-      "en"
+      "en",
+      "UTC"
     );
 
     // mint + freeze + metadata are set & custodied by the org → green (sdp).
@@ -107,7 +108,8 @@ describe("buildOverviewHeroData", () => {
       }),
       [wallet(MANAGED)],
       t,
-      "en"
+      "en",
+      "UTC"
     );
 
     expect(rowFor(data, "freeze")?.control).toBe("external");
@@ -120,7 +122,8 @@ describe("buildOverviewHeroData", () => {
       baseToken({ mintAuthority: MANAGED, freezeAuthority: MANAGED }),
       [],
       t,
-      "en"
+      "en",
+      "UTC"
     );
 
     // Without wallets we can't classify custody → control "unknown" (muted glyph),
@@ -137,7 +140,8 @@ describe("buildOverviewHeroData", () => {
       baseToken({ mintAuthority: MANAGED }),
       [wallet(MANAGED)],
       t,
-      "en"
+      "en",
+      "UTC"
     );
 
     expect(rowFor(data, "mint")?.identity).toEqual({
@@ -155,7 +159,8 @@ describe("buildOverviewHeroData", () => {
       baseToken({ mintAuthority: MANAGED, freezeAuthority: EXTERNAL }),
       [wallet(MANAGED)],
       t,
-      "en"
+      "en",
+      "UTC"
     );
 
     expect(rowFor(data, "freeze")?.identity).toEqual({
@@ -165,13 +170,13 @@ describe("buildOverviewHeroData", () => {
   });
 
   it("claims neither managed nor external while custody wallets are unknown", () => {
-    const data = buildOverviewHeroData(baseToken({ mintAuthority: MANAGED }), [], t, "en");
+    const data = buildOverviewHeroData(baseToken({ mintAuthority: MANAGED }), [], t, "en", "UTC");
 
     expect(rowFor(data, "mint")?.identity).toEqual({ state: "unknown", publicKey: MANAGED });
   });
 
   it("reports an unset authority as none", () => {
-    const data = buildOverviewHeroData(baseToken(), [wallet(MANAGED)], t, "en");
+    const data = buildOverviewHeroData(baseToken(), [wallet(MANAGED)], t, "en", "UTC");
 
     expect(rowFor(data, "permanentDelegate")?.identity).toEqual({ state: "none" });
   });
@@ -182,10 +187,11 @@ describe("buildOverviewHeroData", () => {
         baseToken({ totalSupply: "1000000", maxSupply: "2000000000" }),
         [],
         t,
-        "en"
+        "en",
+        "UTC"
       ).supply
     ).toBe("1M / 2B");
-    expect(buildOverviewHeroData(baseToken({ totalSupply: "0" }), [], t, "en").supply).toBe(
+    expect(buildOverviewHeroData(baseToken({ totalSupply: "0" }), [], t, "en", "UTC").supply).toBe(
       "0 / ∞"
     );
   });
@@ -196,7 +202,8 @@ describe("buildOverviewHeroData", () => {
       baseToken({ signingCustodyWalletId: signer.id }),
       [signer],
       t,
-      "en"
+      "en",
+      "UTC"
     );
 
     expect(data.signerWallet).toEqual({
@@ -216,7 +223,8 @@ describe("buildOverviewHeroData", () => {
       baseToken({ signingCustodyWalletId: null }),
       [wallet(MANAGED)],
       t,
-      "en"
+      "en",
+      "UTC"
     );
 
     expect(data.signerWallet).toEqual({ state: "default" });
@@ -227,7 +235,8 @@ describe("buildOverviewHeroData", () => {
       baseToken({ signingCustodyWalletId: "cwlt_removed" }),
       [wallet(MANAGED)],
       t,
-      "en"
+      "en",
+      "UTC"
     );
 
     expect(data.signerWallet).toEqual({ state: "unresolved", walletId: "cwlt_removed" });
@@ -238,14 +247,21 @@ describe("buildOverviewHeroData", () => {
       baseToken({ signingCustodyWalletId: "cwlt_1" }),
       [],
       t,
-      "en"
+      "en",
+      "UTC"
     );
 
     expect(data.signerWallet).toBeNull();
   });
 
   it("derives issuer + up to four type-aware category tiles from the asset profile", () => {
-    const data = buildOverviewHeroData(baseToken({ assetProfile: stablecoinProfile }), [], t, "en");
+    const data = buildOverviewHeroData(
+      baseToken({ assetProfile: stablecoinProfile }),
+      [],
+      t,
+      "en",
+      "UTC"
+    );
 
     expect(data.issuer).toBe("Veritas Finance");
     // Stablecoin candidates run currency → peg target → reserve asset → reserve
@@ -268,18 +284,24 @@ describe("buildOverviewHeroData", () => {
   });
 
   it("yields no category tiles for a token without an asset profile", () => {
-    expect(buildOverviewHeroData(baseToken(), [], t, "en").categoryTiles).toEqual([]);
+    expect(buildOverviewHeroData(baseToken(), [], t, "en", "UTC").categoryTiles).toEqual([]);
   });
 
   it("splits the two dates so only one of them ever takes up space", () => {
     // Draft: the row shows Created, and there is no second date worth surfacing.
-    const draft = buildOverviewHeroData(baseToken(), [], t, "en");
+    const draft = buildOverviewHeroData(baseToken(), [], t, "en", "UTC");
     expect(draft.date.label).toBe(t("DashboardIssuance.list.created"));
     expect(draft.secondaryDate).toBeNull();
 
     // Deployed: the row shows Deployed and the draft-created date moves into the
     // (i) hint beside it.
-    const deployed = buildOverviewHeroData(baseToken({ deployedAt: "2026-07-22" }), [], t, "en");
+    const deployed = buildOverviewHeroData(
+      baseToken({ deployedAt: "2026-07-22T00:00:00.000Z" }),
+      [],
+      t,
+      "en",
+      "UTC"
+    );
     expect(deployed.date.label).toBe(t("DashboardIssuance.overview.deployed"));
     expect(deployed.secondaryDate?.label).toBe(t("DashboardIssuance.overview.draftCreated"));
     expect(deployed.secondaryDate?.value).not.toBe(deployed.date.value);
@@ -287,9 +309,10 @@ describe("buildOverviewHeroData", () => {
 
   it("derives the website from the asset profile, or null without one", () => {
     expect(
-      buildOverviewHeroData(baseToken({ assetProfile: stablecoinProfile }), [], t, "en").website
+      buildOverviewHeroData(baseToken({ assetProfile: stablecoinProfile }), [], t, "en", "UTC")
+        .website
     ).toBe("https://veritas.finance");
-    expect(buildOverviewHeroData(baseToken(), [], t, "en").website).toBeNull();
+    expect(buildOverviewHeroData(baseToken(), [], t, "en", "UTC").website).toBeNull();
   });
 });
 

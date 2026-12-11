@@ -38,6 +38,11 @@ export function sentDashboardRequests(fetchMock: Mock<typeof fetch>): SentDashbo
   return fetchMock.mock.calls.map(sentRequest);
 }
 
+/** Every write (any method but GET) a {@link stubDashboardFetch} stub has received, in order. */
+export function sentDashboardWrites(fetchMock: Mock<typeof fetch>): SentDashboardRequest[] {
+  return sentDashboardRequests(fetchMock).filter((request) => request.method !== "GET");
+}
+
 /** sdp-api's success envelope, as `proxyToSdpApi` streams it back. */
 export function dashboardDataResponse(status: number, data: JsonValue): Response {
   return Response.json({ data, meta: { requestId: "req_test" } }, { status });

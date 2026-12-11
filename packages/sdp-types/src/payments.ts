@@ -14,6 +14,7 @@ import {
   type PrivateChannelTransferStatus,
 } from "./private-channels";
 import type { PersistedRampProviderId, RampProviderId } from "./provider-access";
+import { isStoredDeadlineReached } from "./timestamps";
 import type { PaymentTransactionKind } from "./unified-transactions";
 
 export const RECURRING_PAYMENT_COLLECTION_CONFIG = {
@@ -1743,7 +1744,7 @@ export function isPaymentRequestPayableAt(
 ): boolean {
   return (
     isPayablePaymentRequestStatus(request.status) &&
-    (request.expiresAt === null || Date.parse(request.expiresAt) > now)
+    !isStoredDeadlineReached(request.expiresAt, now)
   );
 }
 

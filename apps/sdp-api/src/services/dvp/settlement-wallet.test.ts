@@ -9,11 +9,12 @@
  */
 
 import { Context } from "hono";
-import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
+import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -24,6 +25,12 @@ type ProvisionApiKeyWallet =
 
 const provisionApiKeyWallet = vi.hoisted(() => vi.fn<ProvisionApiKeyWallet>());
 vi.mock("@/services/api-key-wallet-provisioning.service", () => ({ provisionApiKeyWallet }));
+vi.mock("@sdp/types/release-channels", async (importOriginal) => {
+  const { mockCustodyReleaseChannels } = await import("@/test/helpers/custody-release-channel");
+  return mockCustodyReleaseChannels(
+    await importOriginal<typeof import("@sdp/types/release-channels")>()
+  );
+});
 
 const { getOrCreateDvpSettlementWallet } = await import("./settlement-wallet");
 
@@ -67,17 +74,6 @@ async function resetTenant(): Promise<void> {
   });
 }
 
-/** Gives this deployment Privy's Managed credentials; the returned function takes them back. */
-function provideManagedPrivy(): () => void {
-  const original = { appId: env.PRIVY_APP_ID, appSecret: env.PRIVY_APP_SECRET };
-  env.PRIVY_APP_ID = "dvp-settlement-privy-app";
-  env.PRIVY_APP_SECRET = "dvp-settlement-privy-secret";
-  return () => {
-    env.PRIVY_APP_ID = original.appId;
-    env.PRIVY_APP_SECRET = original.appSecret;
-  };
-}
-
 /**
  * Seeds a wallet whose THREE identifiers are all different.
  *
@@ -99,9 +95,9 @@ async function seedCustodyWallet(id: string, publicKey: string): Promise<void> {
 
 describe("getOrCreateDvpSettlementWallet", () => {
   beforeEach(async () => {
+    custodyReleaseChannel.outOfChannelMode = null;
     provisionApiKeyWallet.mockReset();
     await resetTenant();
-    return provideManagedPrivy();
   });
 
   it("provisions a wallet on first use", async () => {
@@ -214,6 +210,8 @@ describe("getOrCreateDvpSettlementWallet", () => {
 
 describe("DvP settlement owner", () => {
   beforeEach(async () => {
+    // Managed Privy is offered only where a test asks for it.
+    custodyReleaseChannel.outOfChannelMode = "managed";
     provisionApiKeyWallet.mockReset();
     await resetTenant();
   });
@@ -350,7 +348,7 @@ describe("DvP settlement owner", () => {
   });
 
   it("creates a Sandbox settlement wallet under Managed Privy even when a Privy connection is active", async () => {
-    onTestFinished(provideManagedPrivy());
+    custodyReleaseChannel.outOfChannelMode = null;
     await seedPrivyConnection({
       connectionId: "cconn_dvp_sandbox",
       projectId: PROJECT_ID,

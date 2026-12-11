@@ -1,13 +1,15 @@
+import {
+  SAFE_PROXY_CREDENTIAL_ID_PATTERN,
+  SAFE_PROXY_VERSION_NUMBER_PATTERN,
+} from "@sdp/types/safe-proxy";
 import { z } from "zod";
 
 export const gcpProjectIdSchema = z.string().regex(/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/);
 export const secretPrefixSchema = z.string().regex(/^[A-Za-z0-9_-]{1,200}$/);
-export const credentialIdSchema = z
-  .string()
-  .regex(/^pcred_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+export const credentialIdSchema = z.string().regex(SAFE_PROXY_CREDENTIAL_ID_PATTERN);
 export const versionNumberSchema = z
   .string()
-  .regex(/^[1-9][0-9]{0,9}$/)
+  .regex(SAFE_PROXY_VERSION_NUMBER_PATTERN)
   .transform(Number);
 
 /** Where one store keeps its credentials. Every ref it issues or accepts names this project and prefix. */

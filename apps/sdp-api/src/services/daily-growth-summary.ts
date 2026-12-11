@@ -89,10 +89,10 @@ export async function readDailyGrowth(env: Env, day: string): Promise<DailyGrowt
                  JOIN users u ON u.id = m.user_id
                 WHERE m.organization_id = o.id AND m.role IN ('admin', 'owner')
                   AND u.status <> 'deleted'
-                ORDER BY m.created_at, m.id LIMIT 1) AS admin_email
+                ORDER BY sdp_parse_timestamp(m.created_at), m.id LIMIT 1) AS admin_email
          FROM organizations o
         WHERE o.created_at >= ? AND o.created_at < ?
-        ORDER BY o.created_at, o.id`
+        ORDER BY sdp_parse_timestamp(o.created_at), o.id`
     )
     .bind(day, end)
     .all<{ id: string; name: string; admin_email: string | null }>();
@@ -108,16 +108,17 @@ export async function readDailyGrowth(env: Env, day: string): Promise<DailyGrowt
                     SELECT 1 FROM organization_members earlier
                      WHERE earlier.organization_id = m.organization_id
                        AND earlier.role IN ('admin', 'owner')
-                       AND (earlier.created_at, earlier.id) < (m.created_at, m.id)
+                       AND (sdp_parse_timestamp(earlier.created_at), earlier.id)
+                           < (sdp_parse_timestamp(m.created_at), m.id)
                   ) AS created
              FROM organization_members m
              JOIN organizations o ON o.id = m.organization_id
             WHERE m.user_id = u.id
-            ORDER BY m.created_at, m.id
+            ORDER BY sdp_parse_timestamp(m.created_at), m.id
             LIMIT 1
          ) first ON TRUE
         WHERE u.created_at >= ? AND u.created_at < ? AND u.status <> 'deleted'
-        ORDER BY u.created_at, u.id`
+        ORDER BY sdp_parse_timestamp(u.created_at), u.id`
     )
     .bind(day, end)
     .all<{

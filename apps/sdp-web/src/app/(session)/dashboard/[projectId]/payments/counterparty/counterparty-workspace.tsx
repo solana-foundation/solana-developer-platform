@@ -23,7 +23,6 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { shortenAddress } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
-import { formatDate } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import {
   PAYMENTS_TABLE_CELL,
   PAYMENTS_TABLE_HEAD,
@@ -35,6 +34,7 @@ import { useCanWrite } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { dashboardFetch } from "@/lib/dashboard-fetch";
+import { formatDate } from "@/lib/date-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import {
   type AddressFilter,
@@ -335,7 +335,7 @@ function CounterpartyRow({
       <TableCell
         className={cn(PAYMENTS_TABLE_CELL, "whitespace-nowrap text-secondary tabular-nums")}
       >
-        {formatDate(counterparty.createdAt, locale, timeZone)}
+        {formatDate(locale, timeZone, counterparty.createdAt)}
       </TableCell>
       <TableCell className="text-right">
         <DropdownMenu>

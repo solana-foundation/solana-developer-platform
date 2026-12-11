@@ -14,6 +14,11 @@ export interface CustodyAdminScope {
   tier: OrganizationTier;
 }
 
+/** The `organization_members` id {@link seedCustodyAdmin} gives its admin. */
+export function custodyAdminMemberId(scope: Pick<CustodyAdminScope, "userId">): string {
+  return `mem_${scope.userId}`;
+}
+
 /**
  * Seeds an active organization whose one user administers it and is a member of
  * its sandbox and production projects, then signs that user's Clerk session.
@@ -32,7 +37,7 @@ export async function seedCustodyAdmin(env: Env, scope: CustodyAdminScope): Prom
     },
     members: [
       {
-        memberId: `mem_${scope.userId}`,
+        memberId: custodyAdminMemberId(scope),
         userId: scope.userId,
         email: `${scope.userId}@example.com`,
         role: "admin",

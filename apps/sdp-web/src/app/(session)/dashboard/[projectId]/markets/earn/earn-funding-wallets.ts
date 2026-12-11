@@ -1,8 +1,11 @@
 "use client";
 
+import type { EarnVaultPosition } from "@sdp/types/earn";
+import type { Operation } from "@sdp/types/operations";
 import { useCallback, useEffect } from "react";
 import useSWR, { type Cache, unstable_serialize, useSWRConfig } from "swr";
 import { z } from "zod";
+import { shortenMarketAddress } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
 
@@ -83,7 +86,7 @@ export type EarnFundingWallet = z.infer<typeof earnFundingWalletSchema>;
 
 /**
  * Balances come from live RPC reads, so they are opt-in per request and served
- * from short-TTL caches on both sides. The deposit dialog's Max and its
+ * from short-TTL caches on both sides. The deposit section's Max and its
  * over-balance block read them; a wallet whose balances did not read blocks
  * nothing, since the API checks the transaction it builds.
  */
@@ -435,4 +438,51 @@ export function useEarnFundingWallets() {
  */
 export function walletDisplayName(wallet: EarnFundingWallet | undefined, fallback: string): string {
   return wallet?.label?.trim() || fallback;
+}
+
+/**
+ * What a list or a sentence calls a custody wallet: its label, else its shortened address.
+ *
+ * @param walletId - The custody wallet's SDP id, which never renders.
+ * @param walletById - The wallet list, by id.
+ * @param unknown - What to call a wallet the list does not hold.
+ * @returns The wallet's name.
+ */
+export function custodyWalletName(
+  walletId: string,
+  walletById: ReadonlyMap<string, EarnFundingWallet>,
+  unknown: string
+): string {
+  const wallet = walletById.get(walletId);
+  return wallet === undefined
+    ? unknown
+    : walletDisplayName(wallet, shortenMarketAddress(wallet.publicKey));
+}
+
+/**
+ * The wallet an Earn movement moves, by the one rule Activity and Needs action name it by: a
+ * deposit's source, or the source SDP recorded for a withdrawal, else its position's custody
+ * wallet. A custody wallet reads as `custodyWalletName` does; an owner wallet by its address.
+ * Only Solana addresses render, never an SDP id.
+ *
+ * @param operation - The operation behind the movement.
+ * @param position - The position a withdrawal names, when the positions read holds it.
+ * @param walletById - The wallet list, by id.
+ * @param unknown - What to call a wallet neither the movement nor the list names.
+ * @returns The wallet's name.
+ */
+export function earnMovementWallet(
+  operation: Pick<Operation, "intent" | "result">,
+  position: Pick<EarnVaultPosition, "custodyWalletId"> | undefined,
+  walletById: ReadonlyMap<string, EarnFundingWallet>,
+  unknown: string
+): string {
+  const source =
+    operation.intent.kind === "earn.deposit"
+      ? operation.intent.source
+      : (operation.result?.source ??
+        (position === undefined ? undefined : { walletId: position.custodyWalletId }));
+  if (source === undefined) return unknown;
+  if ("ownerAddress" in source) return shortenMarketAddress(source.ownerAddress);
+  return custodyWalletName(source.walletId, walletById, unknown);
 }

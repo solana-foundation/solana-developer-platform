@@ -32,7 +32,6 @@ describe("dashboard loading route", () => {
     ["/dashboard/tokens", "token-holdings"],
     ["/dashboard/api-keys", "api-keys-list"],
     ["/dashboard/api-keys/new", "api-key-new"],
-    ["/dashboard/api-keys/key-1/edit", "api-key-edit"],
     ["/dashboard/settings", "settings"],
     ["/dashboard/account", "account"],
     ["/dashboard/feedback", "feedback"],

@@ -17,6 +17,7 @@ import {
   storeAnswer,
   VERSION_1,
   VERSION_2,
+  VERSION_3,
 } from "@/test/helpers/credential-store";
 import { fakeSecretManager, secretManagerStore } from "@/test/helpers/secret-manager";
 import { hostProjectNumber } from "./secret-manager";
@@ -119,7 +120,7 @@ for (const [backend, open] of Object.entries(BACKENDS)) {
       await store.create(CREDENTIAL_ID, "privy", FIRST, signal);
       assert.equal(await store.addVersion(CREDENTIAL_ID, SECOND, signal), VERSION_2);
       assert.equal(await store.read(VERSION_2, signal), SECOND);
-      assert.deepEqual(await store.listVersions(CREDENTIAL_ID, signal), [
+      assert.deepEqual(await store.listVersions(CREDENTIAL_ID, "all", signal), [
         { ref: VERSION_1, version: 1, state: "enabled" },
         { ref: VERSION_2, version: 2, state: "enabled" },
       ]);
@@ -127,7 +128,27 @@ for (const [backend, open] of Object.entries(BACKENDS)) {
         await storeAnswer(store.addVersion(OTHER_CREDENTIAL_ID, SECOND, signal)),
         "not_found"
       );
-      assert.equal(await storeAnswer(store.listVersions(OTHER_CREDENTIAL_ID, signal)), "not_found");
+      assert.equal(
+        await storeAnswer(store.listVersions(OTHER_CREDENTIAL_ID, "all", signal)),
+        "not_found"
+      );
+    });
+
+    it("lists only the versions not destroyed when asked for live ones", async (t) => {
+      const { store } = await open(t);
+      await store.create(CREDENTIAL_ID, "privy", FIRST, signal);
+      await store.addVersion(CREDENTIAL_ID, SECOND, signal);
+      await store.addVersion(CREDENTIAL_ID, SECOND, signal);
+      await store.changeVersionState(CREDENTIAL_ID, 1, "destroyed", signal);
+      await store.changeVersionState(CREDENTIAL_ID, 2, "disabled", signal);
+      assert.deepEqual(await store.listVersions(CREDENTIAL_ID, "live", signal), [
+        { ref: VERSION_2, version: 2, state: "disabled" },
+        { ref: VERSION_3, version: 3, state: "enabled" },
+      ]);
+      assert.equal(
+        await storeAnswer(store.listVersions(OTHER_CREDENTIAL_ID, "live", signal)),
+        "not_found"
+      );
     });
 
     it("disables a version, destroys it, refuses to move it out of destroyed, and reads only an enabled one", async (t) => {
@@ -194,7 +215,7 @@ it("decides a disable again when a destroy lands first, and answers that the ver
   assert.deepEqual(
     [
       await storeAnswer(store.changeVersionState(CREDENTIAL_ID, 1, "disabled", signal)),
-      await store.listVersions(CREDENTIAL_ID, signal),
+      await store.listVersions(CREDENTIAL_ID, "all", signal),
     ],
     ["version_destroyed", [{ ref: VERSION_1, version: 1, state: "destroyed" }]]
   );

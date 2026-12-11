@@ -14,6 +14,8 @@ const PROJECT_NUMBER = "481516234";
 const PATH =
   /^\/v1\/projects\/([^/]+)\/secrets(?:\/([^/:]+))?(?:\/versions(?:\/([0-9]+))?)?(?::([A-Za-z]+))?$/;
 
+const LIST_FILTER = /^state:\(([A-Z]+(?: OR [A-Z]+)*)\)$/;
+
 const ACTION_STATE = { enable: "ENABLED", disable: "DISABLED", destroy: "DESTROYED" } as const;
 type GcpState = (typeof ACTION_STATE)[keyof typeof ACTION_STATE];
 
@@ -60,10 +62,15 @@ export function fakeSecretManager(location: SecretLocation) {
     }
     if (versionNumber === undefined) {
       assert.ok(versions.length <= Number(url.searchParams.get("pageSize")), "one page");
+      const filter = url.searchParams.get("filter");
+      const states = filter === null ? null : LIST_FILTER.exec(filter)?.[1]?.split(" OR ");
+      assert.ok(states !== undefined, `not a version state filter: ${filter}`);
       // Newest first, as Google lists them.
       const listed = listingLags
         ? []
-        : versions.map(({ state }, index) => ({ name: name(index + 1), state }));
+        : versions
+            .map(({ state }, index) => ({ name: name(index + 1), state }))
+            .filter(({ state }) => states === null || states.includes(state));
       return Response.json(listed.length === 0 ? {} : { versions: listed.reverse() });
     }
 

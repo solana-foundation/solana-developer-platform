@@ -9,7 +9,7 @@ import { canonicalizePaymentBody } from "@/routes/payments/fingerprint";
 import { walletTransferSchema } from "@/routes/payments/transfers/schemas";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { seedProjectApiKey } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedProjectCryptoWalletCounterparty } from "@/test/helpers/counterparties";
 import { deferred } from "@/test/helpers/deferred";
@@ -187,11 +187,7 @@ describe("Payments routes — transfer idempotency", () => {
   );
 
   it("binds the domain row to its credential: past the key record, the same credential replays and another runs as new", async () => {
-    const otherKey = {
-      id: "key_payments_other",
-      raw: "sk_test_payments_other",
-      prefix: "sk_test_oth",
-    };
+    const otherKey = testApiKey("key_payments_other");
     await seedProjectApiKey(getDb(env), env, {
       key: otherKey,
       organizationId: TEST_ORG.id,

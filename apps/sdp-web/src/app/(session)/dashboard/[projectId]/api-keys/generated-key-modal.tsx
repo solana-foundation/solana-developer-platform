@@ -4,44 +4,34 @@ import { Button } from "@sdp/ui/button";
 import { Input } from "@sdp/ui/input";
 import { Label } from "@sdp/ui/label";
 import { Modal } from "@sdp/ui/modal";
-import { useState } from "react";
+import { toast } from "sonner";
 import { useTranslations } from "@/i18n/provider";
+import { useCopy } from "@/lib/use-copy";
+import type { IssuedApiKey } from "./api-key-mutations";
 import { GeneratedApiKeyInput } from "./generated-key-input";
 
 interface GeneratedApiKeyModalProps {
-  keyValue: string;
+  apiKey: IssuedApiKey;
   message: string;
-  keyPrefix?: string;
+  onDone: () => void;
 }
 
-function GeneratedApiKeyModal({ keyValue, message, keyPrefix }: GeneratedApiKeyModalProps) {
+function GeneratedApiKeyModal({ apiKey, message, onDone }: GeneratedApiKeyModalProps) {
   const t = useTranslations();
-  const [isOpen, setIsOpen] = useState(true);
-  const [copyLabel, setCopyLabel] = useState(() => t("DashboardCustody.copyValue"));
+  const { copied, copy } = useCopy(1200);
 
-  const close = async () => {
-    setIsOpen(false);
-  };
-
-  if (!isOpen) {
-    return null;
-  }
-
-  const copy = async () => {
+  const copyKey = async () => {
     try {
-      await navigator.clipboard.writeText(keyValue);
-      setCopyLabel(t("DashboardCustody.copied"));
-      window.setTimeout(() => setCopyLabel(t("DashboardCustody.copyValue")), 1200);
+      await copy(apiKey.key);
     } catch {
-      setCopyLabel(t("DashboardCustody.unableToCopy", { label: "" }));
-      window.setTimeout(() => setCopyLabel(t("DashboardCustody.copyValue")), 1600);
+      toast.error(t("DashboardCustody.apiKeyCopyFailed"));
     }
   };
 
   return (
     <Modal
-      isOpen={isOpen}
-      onClose={close}
+      isOpen
+      onClose={onDone}
       ariaLabel={t("DashboardCustody.apiKeyGenerated")}
       closeLabel={t("DashboardCustody.closeGeneratedKeyModal")}
       contentClassName="p-6 text-left"
@@ -52,29 +42,27 @@ function GeneratedApiKeyModal({ keyValue, message, keyPrefix }: GeneratedApiKeyM
       </p>
       <p className="mt-2 text-sm text-secondary">{message}</p>
 
-      {keyPrefix ? (
-        <div className="mt-4 space-y-2">
-          <Label htmlFor="generated-key-prefix">{t("DashboardCustody.keyPrefix")}</Label>
-          <Input
-            id="generated-key-prefix"
-            readOnly
-            value={keyPrefix}
-            className="h-9 font-mono text-xs"
-          />
-        </div>
-      ) : null}
+      <div className="mt-4 space-y-2">
+        <Label htmlFor="generated-key-prefix">{t("DashboardCustody.keyPrefix")}</Label>
+        <Input
+          id="generated-key-prefix"
+          readOnly
+          value={apiKey.keyPrefix}
+          className="h-9 font-mono text-xs"
+        />
+      </div>
 
       <div className="mt-4 space-y-2">
-        <Label htmlFor="generated-key-value">{t("DashboardCustody.fullKeyShownOnce")}</Label>
-        <GeneratedApiKeyInput value={keyValue} />
+        <Label htmlFor="generated-key">{t("DashboardCustody.fullKeyShownOnce")}</Label>
+        <GeneratedApiKeyInput value={apiKey.key} />
       </div>
 
       <div className="mt-5 flex items-center justify-end gap-2">
-        <Button type="button" variant="secondary" onClick={close}>
-          {t("DashboardCustody.dismiss")}
+        <Button type="button" onClick={() => void copyKey()} variant="outline">
+          {copied ? t("DashboardCustody.copied") : t("DashboardCustody.copyValue")}
         </Button>
-        <Button type="button" onClick={copy} variant="outline">
-          {copyLabel}
+        <Button type="button" onClick={onDone}>
+          {t("Shared.SharedComponents.done")}
         </Button>
       </div>
     </Modal>

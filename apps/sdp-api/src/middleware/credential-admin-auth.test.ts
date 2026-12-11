@@ -1,4 +1,3 @@
-import { hashString } from "@sdp/payments/hash";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
@@ -105,8 +104,7 @@ describe("credentialAdminAuthMiddleware", () => {
     ["wallet-scoped", ["wallets.read"]],
     ["every-grant", ALL_API_KEY_GRANTS],
   ] as const)("rejects a valid %s API key before the handler", async (_label, grants) => {
-    const keyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
-    await seedApiKeyRow(env, keyHash, {
+    await seedApiKeyRow(env, TEST_API_KEY, {
       ...TEST_SEEDED_API_KEY,
       grants: [...grants],
     });

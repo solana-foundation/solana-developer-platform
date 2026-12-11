@@ -20,10 +20,10 @@ export const displayPriceAnswerSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("priced"),
     usdPrice: z.number().finite().positive(),
-    snapshotFetchedAt: z.number().finite(),
-    expiresAt: z.number().finite(),
+    snapshotFetchedAtMs: z.number().finite(),
+    expiresAtMs: z.number().finite(),
   }),
-  z.object({ kind: z.literal("missing"), expiresAt: z.number().finite() }),
+  z.object({ kind: z.literal("missing"), expiresAtMs: z.number().finite() }),
 ]);
 export type DisplayPriceAnswer = z.infer<typeof displayPriceAnswerSchema>;
 export type DisplayPrice = Extract<DisplayPriceAnswer, { kind: "priced" }>;
@@ -58,8 +58,8 @@ const snapshotTokenSchema = z.object({
 });
 
 /** Bounds snapshot age and clock skew without claiming price-tick freshness. */
-export function snapshotAgeIsAllowed(fetchedAt: number, now: number): boolean {
-  const ageMs = now - fetchedAt;
+export function snapshotAgeIsAllowed(fetchedAtMs: number, nowMs: number): boolean {
+  const ageMs = nowMs - fetchedAtMs;
   return ageMs >= -MAX_CLOCK_SKEW_MS && ageMs <= MAX_SNAPSHOT_AGE_MS;
 }
 
@@ -67,7 +67,7 @@ function parseSnapshots(rows: z.infer<typeof snapshotBodySchema>, mints: string[
   const requested = new Set(mints);
   const seen = new Set<string>();
   const prices = new Map<string, DisplayPriceAnswer>();
-  const now = Date.now();
+  const nowMs = Date.now();
   let invalidRows = 0;
   let staleRows = 0;
   let unknownAgeRows = 0;
@@ -87,7 +87,7 @@ function parseSnapshots(rows: z.infer<typeof snapshotBodySchema>, mints: string[
     }
     seen.add(address);
     if (!hasMarket || token === null) {
-      prices.set(address, { kind: "missing", expiresAt: now + PRICE_CACHE_TTL_MS });
+      prices.set(address, { kind: "missing", expiresAtMs: nowMs + PRICE_CACHE_TTL_MS });
       continue;
     }
     const parsedToken = snapshotTokenSchema.safeParse(token);
@@ -100,16 +100,16 @@ function parseSnapshots(rows: z.infer<typeof snapshotBodySchema>, mints: string[
       unknownAgeRows += 1;
       continue;
     }
-    if (!snapshotAgeIsAllowed(lastFetchedAt, now)) {
+    if (!snapshotAgeIsAllowed(lastFetchedAt, nowMs)) {
       staleRows += 1;
       continue;
     }
-    maxSnapshotAgeMs = Math.max(maxSnapshotAgeMs, now - lastFetchedAt);
+    maxSnapshotAgeMs = Math.max(maxSnapshotAgeMs, nowMs - lastFetchedAt);
     prices.set(address, {
       kind: "priced",
       usdPrice: price,
-      snapshotFetchedAt: lastFetchedAt,
-      expiresAt: now + PRICE_CACHE_TTL_MS,
+      snapshotFetchedAtMs: lastFetchedAt,
+      expiresAtMs: nowMs + PRICE_CACHE_TTL_MS,
     });
   }
   const coverage = displayPriceCoverage(prices, mints.length);

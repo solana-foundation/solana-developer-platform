@@ -20,10 +20,11 @@ import { StatusText } from "@sdp/ui/status-text";
 import { TableCell } from "@sdp/ui/table";
 import { TableRow } from "@solana/design-system/table";
 import { ArrowUpRightIcon, XIcon } from "lucide-react";
-import { useMemo } from "react";
 import { ISSUANCE_TOOLBAR_CONTROLS } from "@/app/(session)/dashboard/[projectId]/issuance/issuance-toolbar";
 import { PAYMENTS_TABLE_CELL } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { useTimeZone } from "@/i18n/time-zone";
+import { formatDateTime } from "@/lib/date-format";
 import { explorerTxUrl } from "@/lib/explorer";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import {
@@ -43,20 +44,8 @@ import { TokenTable } from "./token-table";
 /** Everything done to the token, by whom, how it went and when, newest first. */
 export function TokenActivityTab({ token }: { token: Token }) {
   const t = useTranslations();
-  const locale = useLocale();
   const feed = useTokenActivityFeed(token.id, t);
   const { history, filters, search, needle, events, visible, page, pageCount } = feed;
-  const formatter = useMemo(
-    () =>
-      new Intl.DateTimeFormat(locale, {
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-      }),
-    [locale]
-  );
 
   const anyLabel = t("Shared.SharedComponents.any");
   const actorLabel = (value: AssetAuditActorType) => activityActorType(value, t);
@@ -177,7 +166,7 @@ export function TokenActivityTab({ token }: { token: Token }) {
           <ListEmptyState message={t("DashboardIssuance.newDesign.activity.empty")} />
         )
       ) : (
-        <ActivityTable events={visible} formatter={formatter} />
+        <ActivityTable events={visible} />
       )}
       {pageCount > 1 ? (
         <ArrowPagination page={page} pageCount={pageCount} onPageChange={feed.setPage} />
@@ -188,14 +177,10 @@ export function TokenActivityTab({ token }: { token: Token }) {
 }
 
 /** One page of events: what was done, by whom, how it went, when, and its transaction. */
-function ActivityTable({
-  events,
-  formatter,
-}: {
-  events: AssetAuditEvent[];
-  formatter: Intl.DateTimeFormat;
-}) {
+function ActivityTable({ events }: { events: AssetAuditEvent[] }) {
   const t = useTranslations();
+  const locale = useLocale();
+  const timeZone = useTimeZone();
   const cluster = useSolanaCluster();
   return (
     // 28px under the toolbar, 8px more than the chips and notes between them.
@@ -229,7 +214,7 @@ function ActivityTable({
               <StatusText tone={status.tone}>{status.label}</StatusText>
             </TableCell>
             <TableCell className={`${PAYMENTS_TABLE_CELL} text-primary tabular-nums`}>
-              {formatter.format(new Date(event.createdAt))}
+              {formatDateTime(locale, timeZone, event.createdAt) ?? "—"}
             </TableCell>
             <TableCell className={`${PAYMENTS_TABLE_CELL} text-right`}>
               {signature ? (

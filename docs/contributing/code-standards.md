@@ -15,6 +15,58 @@ Rules every change to this repo follows. Reviewers (human, Greptile, and the `sd
 - **Reuse before you add.** Before writing a helper, search the shared modules, `@sdp/*` packages, installed dependencies, and the standard library; date/currency formatting, id generation, and retry/dedupe logic almost always exist already. New code goes where similar code lives.
 - **Prefer `@solana/kit` and Mosaic** over hand-rolled transaction, account, token, codec, or RPC code: Kit's branded types, codecs, commitment comparison, transaction size checks, and typed RPC methods over hand-written commitment ordering, packet-size constants, raw JSON-RPC payloads, Solana-specific base64 conversion, signer-shaped casts, or `as Address` / `as Signature`. Compare against the Kit version pinned here; an API that exists only in a newer release is an upgrade candidate, not a new dependency. An `@sdp/*` wrapper earns its place only by adding SDP behavior (transports, retries, observability, tenant policy, provider normalization, persistence, idempotency).
 
+## Timestamps
+
+- **PostgreSQL.** Use `timestamptz` for new instants. Compare typed values and use
+  a stable ID tie-breaker when paginating. Keep cursor precision equal to the
+  stored column's precision. Use `DATE` for calendar dates.
+- **Existing text columns.** Write canonical UTC text with `sdp_iso_now()` or a
+  normalized timestamp. `sdp_datetime_now()` is a compatibility alias for old
+  revisions. Use `sdp_parse_timestamp(column)` while a column contains mixed
+  historical formats. It interprets legacy offset-free text as UTC. Retire the
+  conversion after the column is migrated. Check query plans as the runtime
+  role before adding a conversion to an indexed predicate. Use
+  `sdp_format_timestamp` when SQL needs to emit UTC text with milliseconds.
+  For reports and worker scans, `sdp_try_parse_timestamp` lets valid rows
+  proceed when a stored value is unreadable. Check the original column for
+  `NULL` when it means no deadline.
+- **Expiry.** Access ends at the deadline. In JavaScript, use
+  `isStoredDeadlineReached` for persisted admission deadlines, including text
+  written by earlier releases. A null deadline has no cutoff. An unreadable
+  deadline denies admission. Require a valid deadline when it controls lease
+  reuse or data deletion.
+- **API.** Emit RFC 3339 UTC such as `2026-01-02T03:04:05.000Z`. Use
+  `timestampInputSchema` to require an explicit offset and normalize the value.
+  Where an operation already fingerprints the caller's spelling, validate it
+  with `offsetTimestampSchema` and normalize after fingerprinting. Use
+  `normalizeStoredTimestamp` for known historical SDP values.
+  See [`@sdp/types/timestamps`](../../packages/sdp-types/src/timestamps.ts).
+- **Dashboard.** Format instants with the viewer's locale and IANA time zone
+  using `apps/sdp-web/src/lib/date-format.ts`. The formatter reads known legacy
+  SDP timestamps as UTC during the rollout. Keep date-only values in
+  `YYYY-MM-DD`. Resolve a user's wall-clock input in their time zone before
+  submitting an instant, and test daylight-saving transition behavior.
+- **Caches and protocols.** Name Unix-millisecond fields `storedAtMs`,
+  `expiresAtMs`, or `claimedAtMs`. Version browser storage and disposable Redis
+  keys when their stored value changes shape. Keep shared coordination keys and
+  their encodings stable across concurrent revisions.
+  Use documented units for protocol time, such as seconds in Solana block time
+  and JWT `exp`. Keep signed payloads and the exact stored audit-ledger strings
+  used for hashing. Normalize the read projection used for display and
+  time-based queries.
+
+Migrate legacy columns in batches using the
+[timestamp rollout stages](../decisions/0014-timestamp-storage.md).
+
+Run the catalog check to catch new noncanonical timestamp columns and stale entries in
+the [legacy inventory](../../apps/sdp-api/src/db/migrations/legacy-timestamp-columns.txt).
+Cover conversions under UTC and a non-UTC zone, with cases for fractional
+precision and daylight-saving transitions where relevant.
+
+```bash
+pnpm -C apps/sdp-api exec vitest run src/db/migrations/timestamp-column-coverage.test.ts
+```
+
 ## Concurrency on money and external-spend paths
 
 Every path that moves money or spends with a third party enumerates its interleavings before code is written: the same idempotency key concurrently, the same key with a different payload, no key, a crash between each durable step, a definitive rejection, an ambiguous timeout, a background reconciler racing the request, and a retry after failure. Solve them with idempotency fingerprints and database constraints, not locks or timing.

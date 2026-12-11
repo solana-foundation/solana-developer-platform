@@ -258,9 +258,18 @@ export function formatTokenQuantity(
   return formatProviderAmount(value, locale, symbol, 6);
 }
 
+/** An operation's amount in its own mint, with the token's symbol, as a review states it. */
+export function formatReviewTokenQuantity(
+  amount: { mint: string; value: string },
+  locale: string
+): string {
+  return formatTokenQuantity(amount.value, locale, tokenSymbol(amount.mint));
+}
+
 /**
  * A deposit-token amount for display: a position's `tokenValue`, a wallet's
- * balance in the deposit token, a withdrawal ceiling or quote. Every Earn
+ * balance in the deposit token, a withdrawal ceiling. A review states its
+ * quotes as token quantities instead (`formatReviewAmount`). Every Earn
  * deposit token is a USD stablecoin (`EARN_DEPOSIT_TOKEN_SYMBOLS`), so a
  * USD-stable mint renders as dollars at par, to the cent. The `isUsdStable`
  * guard is what keeps that honest: any other mint renders as a token quantity
@@ -302,6 +311,31 @@ export function formatShareAmount(
 }
 
 /**
+ * A withdrawal's amount asked in a token, as its section counts it: the par intermediate as wYLDS,
+ * which the token list doesn't name, any other mint by its symbol.
+ *
+ * @param amount - The intent's token or intermediate amount.
+ * @param locale - The viewer's locale.
+ * @param t - The translator.
+ * @returns The amount with its unit.
+ */
+export function formatAskedWithdrawal(
+  amount: {
+    readonly kind: "token" | "intermediate";
+    readonly mint: string;
+    readonly value: string;
+  },
+  locale: string,
+  t: (key: MessageKey, values?: TranslationValues) => string
+): string {
+  const unit =
+    amount.kind === "intermediate"
+      ? t("DashboardEarn.parRedemption.intermediateUnit")
+      : tokenSymbol(amount.mint);
+  return formatTokenQuantity(amount.value, locale, unit);
+}
+
+/**
  * An amount in an operation's terms. A strategy's share token carries no symbol, so an amount in
  * the strategy's own share mint reads as shares; every other mint formats as itself, an unknown
  * one as its shortened address rather than a unit it might not be.
@@ -310,7 +344,7 @@ export function formatShareAmount(
  * @param shareMint - The strategy's share mint, when the caller knows it.
  * @param locale - The viewer's locale.
  * @param t - The translator.
- * @returns The amount as the review and the activity list show it.
+ * @returns The amount as the activity list shows it, a USD stablecoin in dollars.
  */
 export function formatOperationAmount(
   amount: { mint: string; value: string },
@@ -321,6 +355,28 @@ export function formatOperationAmount(
   return amount.mint === shareMint
     ? formatShareAmount(amount.value, locale, t)
     : formatTokenValue(amount.value, amount.mint, locale);
+}
+
+/**
+ * An amount in an operation's terms as a review states it, in the units of the button that sends
+ * it: shares as shares, every other mint as a token quantity with its symbol. Never dollars to the
+ * cent, which would hide a tolerance on a small amount (0.994999 USDC is not $0.99).
+ *
+ * @param amount - The quoted mint and decimal value.
+ * @param shareMint - The strategy's share mint, when the caller knows it.
+ * @param locale - The viewer's locale.
+ * @param t - The translator.
+ * @returns The amount as a review row or a route card shows it.
+ */
+export function formatReviewAmount(
+  amount: { mint: string; value: string },
+  shareMint: string | undefined,
+  locale: string,
+  t: (key: MessageKey, values?: TranslationValues) => string
+): string {
+  return amount.mint === shareMint
+    ? formatShareAmount(amount.value, locale, t)
+    : formatReviewTokenQuantity(amount, locale);
 }
 
 /**

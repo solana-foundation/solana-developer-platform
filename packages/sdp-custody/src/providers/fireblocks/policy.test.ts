@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { UnattributedCallError } from "#/outcome";
 import type { Sender } from "#/provider";
 import {
   fireblocksRuleScope,
@@ -202,6 +203,13 @@ describe("Fireblocks policy presence", () => {
       "access_denied",
     ],
     ["a Fireblocks failure", async () => ({ status: 503, body: {} }), "provider_unavailable"],
+    [
+      "Safe Proxy refusing the request with 403",
+      async () => {
+        throw new UnattributedCallError({ kind: "refused_by_proxy" }, 403);
+      },
+      "provider_unavailable",
+    ],
   ])("reports a read answered by %s as %s", async (_case, sender, reason) => {
     await expect(readFireblocksPolicy(sender)).resolves.toEqual({
       error: { status: "unknown", reason },

@@ -1,6 +1,5 @@
 import { getDb } from "@/db/client";
 import { getLogger } from "@/runtime/logger";
-import { createCredentialSecretStore } from "@/services/credential-secret-store";
 import { ProviderCredentialSecretCleanupStore } from "@/services/stores/provider-credential-secret-cleanup.store";
 import type { Env } from "@/types/env";
 import { scanGcpCredentialContainers } from "./provider-credential-container-cleanup";
@@ -44,11 +43,7 @@ export async function cleanupRetiredProviderCredentialSecrets(
       }
     }
   }
-  const scanned = await scanGcpCredentialContainers(
-    env,
-    () => createCredentialSecretStore(env, "gcp_secret_manager"),
-    { deadlineMs }
-  );
+  const scanned = await scanGcpCredentialContainers(env, { deadlineMs });
   result.cleaned += scanned.cleaned;
   result.skipped += scanned.skipped;
   result.failed += scanned.failed.length;

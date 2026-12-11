@@ -926,7 +926,7 @@ describe("PaymentsRepository transfer writes (postgres)", () => {
   });
 });
 
-describe("PaymentsRepository.listTransfers token filter (postgres)", () => {
+describe("PaymentsRepository.listTransfers filters (postgres)", () => {
   beforeAll(async () => {
     await seedTestDatabase(env);
   });
@@ -985,6 +985,35 @@ describe("PaymentsRepository.listTransfers token filter (postgres)", () => {
     const repo = await seedMixedForms();
 
     expect(await listIds(repo, "JUP")).toEqual([]);
+  });
+
+  it("includes mixed timestamp formats at both inclusive bounds in the page and count", async () => {
+    const db = getDb(env);
+    const repo = createPostgresPaymentsRepository(db);
+    for (const [suffix, createdAt] of [
+      ["before", "2026-09-15 09:59:59"],
+      ["legacy", "2026-09-15 10:00:00"],
+      ["after", "2026-09-15 10:00:01"],
+      ["invalid", "2026-09-15 25:00:00"],
+      ["offset", "2026-09-16T00:00:00+14:00"],
+    ] as const) {
+      const input = transferInput({ suffix });
+      await repo.createTransfer(input);
+      await db.execute("UPDATE payment_transfers SET created_at = ? WHERE id = ?", [
+        createdAt,
+        input.id,
+      ]);
+    }
+
+    const { rows, total } = await repo.listTransfers({
+      ...listArgs,
+      limit: 1,
+      createdAtFrom: "2026-09-15T10:00:00.000Z",
+      createdAtTo: "2026-09-15T10:00:00.000Z",
+    });
+
+    expect(total).toBe(2);
+    expect(rows.map((row) => row.id)).toEqual(["xfr_offset"]);
   });
 });
 

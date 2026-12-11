@@ -101,12 +101,6 @@ describe("API-key authoring: grant toggles", () => {
     ).toEqual(["wallets.read"]);
   });
 
-  it("keeps a read set before a write was ticked and unticked", () => {
-    const ticked = toggleGrant(["transfers.read"], "transfers.execute");
-    expect(ticked).toEqual(["transfers.execute"]);
-    expect(toggleGrant(ticked, "transfers.execute")).toEqual(["transfers.read"]);
-  });
-
   it("keeps a read next to verbs that include nothing (issuance enforce, authority)", () => {
     const grants = toggleGrant(
       toggleGrant(["issuance.read"], "issuance.enforce"),

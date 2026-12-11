@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  EARN_ACTION_PARAMS,
   EARN_MOVEMENT_PARAM,
   EARN_STRATEGY_PARAM,
   earnStrategyHref,
@@ -40,5 +41,15 @@ describe("earnStrategyHref", () => {
     expect(earnStrategyHref("kamino/usdc vault")).toBe(
       "/dashboard/markets/earn/kamino%2Fusdc%20vault"
     );
+  });
+
+  it("names the action the record opens in its query, encoded", () => {
+    expect(earnStrategyHref("strat_1", { [EARN_ACTION_PARAMS.withdraw]: "pos 1" })).toBe(
+      "/dashboard/markets/earn/strat_1?withdraw=pos+1"
+    );
+    expect(earnStrategyHref("strat_1", { [EARN_ACTION_PARAMS.deposit]: "1" })).toBe(
+      "/dashboard/markets/earn/strat_1?deposit=1"
+    );
+    expect(earnStrategyHref("strat_1", {})).toBe("/dashboard/markets/earn/strat_1");
   });
 });

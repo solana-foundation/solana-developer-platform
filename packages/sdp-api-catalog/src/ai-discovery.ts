@@ -117,7 +117,7 @@ function renderApiLlms(families: readonly AiDiscoveryFamily[]): string {
     "",
     "## Authentication",
     "- Use `Authorization: Bearer <api_key>`.",
-    "- API keys are issued by SDP in the shared `sf_<key id>_<secret><checksum>` format; keys issued earlier (`sk_test_...`, `sk_live_...`) are still accepted.",
+    "- API keys are issued by SDP in the shared `sf_<key id>_<secret><checksum>` format.",
     "- Session-only or internal routes are intentionally excluded from this resource.",
     "",
     "## Public endpoint families",

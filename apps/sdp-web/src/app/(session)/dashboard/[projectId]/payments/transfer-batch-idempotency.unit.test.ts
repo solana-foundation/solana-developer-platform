@@ -144,20 +144,41 @@ describe("sendTransferBatchUnderKey", () => {
     const runName = "batch-2026-11-10-a8f2988e4b666114";
     const [sent] = sentSends(fetchMock);
     expect(required(sent).body).toEqual({ ...BATCH, externalId: runName });
-    expect(Object.keys(window.localStorage)).toEqual([
-      "sdp:payments:transfer-batch:reference:v1:a8f2988e4b666114",
-    ]);
+    const referenceKey = "sdp:payments:transfer-batch:reference:v2:a8f2988e4b666114";
+    expect(Object.keys(window.localStorage)).toEqual([referenceKey]);
+    expect(JSON.parse(required(window.localStorage.getItem(referenceKey)))).toEqual({
+      reference: runName,
+      savedAtMs: 1794312000000,
+    });
     expect(
       JSON.parse(
-        required(window.sessionStorage.getItem("sdp:payments:transfer-batch:idempotency:v1"))
+        required(
+          window.sessionStorage.getItem(
+            "sdp:idempotency-claims:v2:sdp:payments:transfer-batch:idempotency:v1"
+          )
+        )
       )
     ).toEqual([
       {
         id: `["prj_1","${runName}","cwlt_1","${BATCH.token}",[["cp_1","acct_1","1.5"],["cp_2","acct_2","2"]]]`,
         value: required(sent).idempotencyKey,
-        claimedAt: 1794312000000,
+        claimedAtMs: 1794312000000,
       },
     ]);
+  });
+
+  it("ignores a run reference stored in the previous format", async () => {
+    today("2026-11-11T12:00:00Z");
+    const fetchMock = stubDashboardFetch(() => answer("confirmed"));
+    const reference = "batch-2026-11-10-a8f2988e4b666114";
+    window.localStorage.setItem(
+      "sdp:payments:transfer-batch:reference:v1:a8f2988e4b666114",
+      JSON.stringify({ reference, savedAt: Date.parse("2026-11-10T12:00:00Z") })
+    );
+    await sendTransferBatchUnderKey(BATCH, t);
+    expect(sentSends(fetchMock)[0]?.body).toMatchObject({
+      externalId: "batch-2026-11-11-a8f2988e4b666114",
+    });
   });
 
   it("resends a lost batch under its key after a reload", async () => {

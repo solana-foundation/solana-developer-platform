@@ -58,8 +58,8 @@ the KV `cache` store (Redis):
 
 | Value                                  | Fresh for | Served while refreshing | Retry after a failure |
 | -------------------------------------- | --------- | ----------------------- | --------------------- |
-| Readings (`cache:network:readings:v2`) | 3 hours   | up to 48 hours old      | 5 minutes             |
-| Health (`cache:network:health:v2`)     | 2 minutes | up to 3 minutes old     | 1 minute              |
+| Readings (`cache:network:readings:v3`) | 3 hours   | up to 48 hours old      | 5 minutes             |
+| Health (`cache:network:health:v3`)     | 2 minutes | up to 3 minutes old     | 1 minute              |
 - A stale copy answers at once while one refresh runs behind it; a request only
   waits when no copy can be served. That refresh goes to the request's
   background runner (`executionCtx.waitUntil`), so a shutdown drains it instead
@@ -74,6 +74,8 @@ the KV `cache` store (Redis):
   refresh claim waits for the claimer's copy, up to its own source's deadline
   plus a margin (25 seconds for the readings, 5 for health), rather than reading
   the source too.
+- During a rollout that changes the cache version, each version refreshes its
+  own copy.
 - A store that fails costs only the sharing: the instance carries on with its
   own copy and the source, and logs each failed call.
 
@@ -138,5 +140,5 @@ with it a read of its own each refresh.
   `sdp_api_provider_response_invalid`; `sdp_api_refreshing_cache_store_failed`;
   and `sdp_api_vendor_call` failures for vendors `solana-data` and
   `solana-status`.
-- Locally, delete the Redis key `cache:network:readings:v2` and restart the API
+- Locally, delete the Redis key `cache:network:readings:v3` and restart the API
   to force a fresh read.

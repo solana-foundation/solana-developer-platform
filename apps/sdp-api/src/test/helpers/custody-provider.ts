@@ -3,9 +3,9 @@ import { expect, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import * as custodySender from "@/services/custody/signing/custody-sender";
 
-/** One request the API sent a custody provider, with the credential it went out under. */
+/** One request the API sent a custody provider, with the provider and credential it named. */
 export interface SentCustodyRequest {
-  credential: custodySender.CustodySenderCredential;
+  access: Parameters<typeof custodySender.createCustodySender>[1];
   request: ProviderRequest;
 }
 
@@ -27,8 +27,8 @@ export function stubCustodyProvider(...answers: CustodyProviderAnswer[]): SentCu
   const unanswered: string[] = [];
   const senders = vi
     .spyOn(custodySender, "createCustodySender")
-    .mockImplementation(async (credential) => async (request) => {
-      const entry = { credential, request };
+    .mockImplementation(async (_env, access) => async (request) => {
+      const entry = { access, request };
       sent.push(entry);
       const answer = answers.shift();
       if (answer === undefined) {

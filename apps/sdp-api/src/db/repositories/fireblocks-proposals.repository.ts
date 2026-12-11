@@ -6,7 +6,7 @@ import {
   isTerminalCustodyProposalPhase,
 } from "@sdp/types/custody-proposals";
 import type { MovementId } from "@sdp/types/movements";
-import { z } from "zod";
+import { isStoredDeadlineReached, timestampInputSchema } from "@sdp/types/timestamps";
 import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
 import { conflict, notFound } from "@/lib/errors";
 import {
@@ -67,7 +67,7 @@ export class FireblocksProposalsRepository {
         [
           id,
           JSON.stringify(binding),
-          z.string().datetime().parse(input.deadline),
+          timestampInputSchema.parse(input.deadline),
           input.movement,
           input.requestId,
           ...stateValues(createCustodyProposalState()),
@@ -172,10 +172,9 @@ export class FireblocksProposalsRepository {
   observe(id: string, status: ProposalStatus): Promise<boolean> {
     return this.change(id, async (tx, current) => {
       const at = new Date().toISOString();
-      const stopped =
-        Date.parse(at) >= Date.parse(current.signing_deadline)
-          ? await this.stop(tx, current, "deadline_elapsed", at)
-          : current;
+      const stopped = isStoredDeadlineReached(current.signing_deadline, Date.parse(at))
+        ? await this.stop(tx, current, "deadline_elapsed", at)
+        : current;
       const row = await this.apply(tx, stopped, {
         type: "observed",
         at,
@@ -209,7 +208,9 @@ export class FireblocksProposalsRepository {
       const row = await this.stop(
         tx,
         current,
-        Date.parse(at) >= Date.parse(current.signing_deadline) ? "deadline_elapsed" : reason,
+        isStoredDeadlineReached(current.signing_deadline, Date.parse(at))
+          ? "deadline_elapsed"
+          : reason,
         at
       );
       return !isTerminalCustodyProposalPhase(row.state.providerPhase);
@@ -225,7 +226,7 @@ export class FireblocksProposalsRepository {
   expire(id: string): Promise<void> {
     return this.change(id, async (tx, current) => {
       const at = new Date().toISOString();
-      if (Date.parse(at) >= Date.parse(current.signing_deadline))
+      if (isStoredDeadlineReached(current.signing_deadline, Date.parse(at)))
         await this.stop(tx, current, "deadline_elapsed", at);
     });
   }
@@ -277,7 +278,7 @@ export class FireblocksProposalsRepository {
       const row = await this.stop(
         tx,
         stopped,
-        Date.parse(at) >= Date.parse(stopped.signing_deadline)
+        isStoredDeadlineReached(stopped.signing_deadline, Date.parse(at))
           ? "deadline_elapsed"
           : "request_ended",
         at

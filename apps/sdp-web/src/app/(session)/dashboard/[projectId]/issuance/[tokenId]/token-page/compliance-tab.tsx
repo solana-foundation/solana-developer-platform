@@ -14,12 +14,12 @@ import {
   type TokenAllowlistPage,
 } from "@/app/(session)/dashboard/[projectId]/issuance/[tokenId]/asset-profile/allowlist.data";
 import { issuanceQueryKeys } from "@/app/(session)/dashboard/[projectId]/issuance/issuance-query-key";
-import { formatTokenDay } from "@/app/(session)/dashboard/[projectId]/issuance/issuance-token-state";
 import { PAYMENTS_TABLE_CELL } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
 import { RecordBlock, RecordStack } from "@/components/refresh-record";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
+import { formatDate } from "@/lib/date-format";
 import type { TokenTabProps } from "./token-page.shared";
 import { TokenTable } from "./token-table";
 
@@ -267,7 +267,7 @@ function ComplianceEntryRow({
       <TableCell className={`${PAYMENTS_TABLE_CELL} text-primary`}>
         {entry.status === "pending"
           ? t("DashboardIssuance.newDesign.compliance.pending")
-          : formatTokenDay(entry.createdAt, locale, timeZone)}
+          : formatDate(locale, timeZone, entry.createdAt)}
       </TableCell>
       <TableCell className="text-right">
         {canManageTokenAdmin ? (

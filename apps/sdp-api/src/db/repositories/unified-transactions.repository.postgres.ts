@@ -1,10 +1,11 @@
+import { normalizeStoredTimestamp } from "@sdp/types/timestamps";
 import {
   UNIFIED_TRANSACTION_MODULES,
   type UnifiedTransactionModule,
 } from "@sdp/types/unified-transactions";
 import { tokenFilterAliases } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
-import { buildInClause, escapeLikePattern } from "@/db/postgres-utils";
+import { appendStoredTimestampRange, buildInClause, escapeLikePattern } from "@/db/postgres-utils";
 import { badRequest } from "@/lib/errors";
 import { decodeKeysetCursor, encodeKeysetCursor } from "@/lib/keyset-cursor";
 import { unifiedTransactionSchema } from "@/routes/transactions/schemas";
@@ -115,14 +116,12 @@ export function createPostgresUnifiedTransactionsRepository(
         );
         values.push(pattern, pattern, pattern);
       }
-      if (input.createdAtFrom !== undefined) {
-        clauses.push("created_at >= ?");
-        values.push(input.createdAtFrom);
-      }
-      if (input.createdAtTo !== undefined) {
-        clauses.push("created_at <= ?");
-        values.push(input.createdAtTo);
-      }
+      appendStoredTimestampRange(
+        "created_at",
+        { from: input.createdAtFrom, to: input.createdAtTo },
+        clauses,
+        values
+      );
       if (input.cursor !== undefined) {
         const cursor = parseCursor(input.cursor);
         clauses.push("(created_at, module, id) < (?, ?, ?)");
@@ -132,16 +131,24 @@ export function createPostgresUnifiedTransactionsRepository(
         `SELECT ${UNIFIED_TRANSACTION_COLUMNS} FROM unified_transactions WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC, module DESC, id DESC LIMIT ?`,
         [...values, input.limit + 1]
       );
-      const rows = result.map((row) => unifiedTransactionSchema.parse(row));
-      if (rows.length <= input.limit) {
+      const page = result.slice(0, input.limit);
+      const rows = page.map((row) => {
+        const createdAt = z.string().parse(row.createdAt);
+        return unifiedTransactionSchema.parse({
+          ...row,
+          createdAt: normalizeStoredTimestamp(createdAt),
+        });
+      });
+      if (result.length <= input.limit) {
         return { rows, nextCursor: null };
       }
-      const page = rows.slice(0, input.limit);
-      const last = page[input.limit - 1];
+      const last = rows[input.limit - 1];
+      // The cursor must use the exact value compared by the indexed text sort.
+      const orderedCreatedAt = z.string().parse(page[input.limit - 1].createdAt);
       return {
-        rows: page,
+        rows,
         nextCursor: encodeKeysetCursor(
-          JSON.stringify({ createdAt: last.createdAt, module: last.module }),
+          JSON.stringify({ createdAt: orderedCreatedAt, module: last.module }),
           last.id
         ),
       };

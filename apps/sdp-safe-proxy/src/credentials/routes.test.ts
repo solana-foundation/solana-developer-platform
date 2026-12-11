@@ -14,6 +14,7 @@ import {
   storeAnswer,
   VERSION_1,
   VERSION_2,
+  VERSION_3,
 } from "@/test/helpers/credential-store";
 import { createForwardApp, type ForwardRequest } from "@/test/helpers/forward-app";
 import { offerOnlyManaged } from "@/test/helpers/release-channels";
@@ -80,7 +81,7 @@ it("admits the cron caller only to listing and destroying versions", async (t) =
       { status: 200, body: { ref: VERSION_1, state: "destroyed" } },
     ]
   );
-  assert.equal((await store.listVersions(CREDENTIAL_ID, NO_DEADLINE)).length, 1);
+  assert.equal((await store.listVersions(CREDENTIAL_ID, "all", NO_DEADLINE)).length, 1);
 });
 
 it("refuses a write that is not exactly its provider's authentication, and stores nothing", async (t) => {
@@ -112,7 +113,10 @@ it("refuses a write that is not exactly its provider's authentication, and store
     status: 400,
     body: error("invalid_request"),
   });
-  assert.equal(await storeAnswer(store.listVersions(CREDENTIAL_ID, NO_DEADLINE)), "not_found");
+  assert.equal(
+    await storeAnswer(store.listVersions(CREDENTIAL_ID, "all", NO_DEADLINE)),
+    "not_found"
+  );
 });
 
 it("stores a Privy or Fireblocks credential as its first version, and refuses a second create", async (t) => {
@@ -136,7 +140,7 @@ it("stores a Privy or Fireblocks credential as its first version, and refuses a 
   assert.deepEqual(JSON.parse(await store.read(otherRef, NO_DEADLINE)), CUSTOMER_FIREBLOCKS);
 });
 
-it("adds, lists, disables and destroys versions by their refs", async (t) => {
+it("adds, lists, disables and destroys versions by their refs, and answers a credential it does not hold apart from an unknown path", async (t) => {
   const { store, post, get } = await credentialsApp(t);
   await store.create(CREDENTIAL_ID, "privy", JSON.stringify(CUSTOMER_PRIVY), NO_DEADLINE);
   const second = { appId: "cust_app_r8m", appSecret: "rotated-r8m" };
@@ -167,11 +171,41 @@ it("adds, lists, disables and destroys versions by their refs", async (t) => {
       { status: 200, body: { ref: VERSION_1, state: "destroyed" } },
       { status: 409, body: error("credential_version_destroyed") },
       { status: 404, body: error("not_found") },
-      { status: 404, body: error("not_found") },
-      { status: 404, body: error("not_found") },
+      { status: 404, body: error("credential_not_found") },
+      { status: 404, body: error("credential_not_found") },
     ]
   );
   assert.deepEqual(JSON.parse(await store.read(VERSION_2, NO_DEADLINE)), second);
+});
+
+it("lists only the versions not destroyed when asked for live ones, and refuses any other listing query", async (t) => {
+  const { store, get } = await credentialsApp(t);
+  await store.create(CREDENTIAL_ID, "privy", JSON.stringify(CUSTOMER_PRIVY), NO_DEADLINE);
+  await store.addVersion(CREDENTIAL_ID, JSON.stringify(CUSTOMER_PRIVY), NO_DEADLINE);
+  await store.addVersion(CREDENTIAL_ID, JSON.stringify(CUSTOMER_PRIVY), NO_DEADLINE);
+  await store.changeVersionState(CREDENTIAL_ID, 1, "destroyed", NO_DEADLINE);
+  await store.changeVersionState(CREDENTIAL_ID, 2, "disabled", NO_DEADLINE);
+
+  assert.deepEqual(
+    [
+      await get(`${CREDENTIAL}/versions?live=true`, "cron"),
+      await get(`${CREDENTIAL}/versions?live=false`),
+      await get(`${CREDENTIAL}/versions?state=enabled`),
+    ],
+    [
+      {
+        status: 200,
+        body: {
+          versions: [
+            { ref: VERSION_2, state: "disabled" },
+            { ref: VERSION_3, state: "enabled" },
+          ],
+        },
+      },
+      { status: 400, body: error("invalid_request") },
+      { status: 400, body: error("invalid_request") },
+    ]
+  );
 });
 
 function derElement(bytes: Buffer, at: number) {
@@ -253,7 +287,7 @@ it("answers generate with version 1's ref and the CSR of version 1's key when it
     format: "der",
   });
   assert.ok(csrParts(csrPem).publicKeyInfo.equals(versionOneKey), "the CSR names version 1's key");
-  assert.equal((await store.listVersions(CREDENTIAL_ID, NO_DEADLINE)).length, 2);
+  assert.equal((await store.listVersions(CREDENTIAL_ID, "all", NO_DEADLINE)).length, 2);
 });
 
 it("answers generate with the key an overlapping repeat stored while its own key was generated", async (t) => {
@@ -274,7 +308,7 @@ it("answers generate with the key an overlapping repeat stored while its own key
     format: "der",
   });
   assert.ok(csrParts(csrPem).publicKeyInfo.equals(storedKey), "the CSR names the stored key");
-  assert.equal((await store.listVersions(CREDENTIAL_ID, NO_DEADLINE)).length, 1);
+  assert.equal((await store.listVersions(CREDENTIAL_ID, "all", NO_DEADLINE)).length, 1);
 });
 
 it("answers 500 when version 1 is still absent after generate's create succeeds", async (t) => {
@@ -299,8 +333,8 @@ it("refuses to generate for a credential holding a whole credential or a first v
     ],
     Array(2).fill({ status: 409, body: error("credential_exists") })
   );
-  assert.equal((await store.listVersions(CREDENTIAL_ID, NO_DEADLINE)).length, 1);
-  assert.equal((await store.listVersions(OTHER_CREDENTIAL_ID, NO_DEADLINE)).length, 1);
+  assert.equal((await store.listVersions(CREDENTIAL_ID, "all", NO_DEADLINE)).length, 1);
+  assert.equal((await store.listVersions(OTHER_CREDENTIAL_ID, "all", NO_DEADLINE)).length, 1);
 });
 
 it("joins the customer's API key to a generated key in a new version, and leaves the key-only version enabled", async (t) => {
@@ -350,13 +384,13 @@ it("joins an API key only to an enabled key-only first version of the same crede
   await store.changeVersionState(CREDENTIAL_ID, 1, "disabled", NO_DEADLINE);
   answers.push(await join(VERSION_1));
   assert.deepEqual(answers, [
-    { status: 404, body: error("not_found") },
-    { status: 404, body: error("not_found") },
+    { status: 404, body: error("credential_not_found") },
+    { status: 404, body: error("credential_not_found") },
     { status: 400, body: error("credential_payload_invalid") },
-    { status: 404, body: error("not_found") },
+    { status: 404, body: error("credential_not_found") },
   ]);
-  assert.equal((await store.listVersions(CREDENTIAL_ID, NO_DEADLINE)).length, 2);
-  assert.equal((await store.listVersions(OTHER_CREDENTIAL_ID, NO_DEADLINE)).length, 1);
+  assert.equal((await store.listVersions(CREDENTIAL_ID, "all", NO_DEADLINE)).length, 2);
+  assert.equal((await store.listVersions(OTHER_CREDENTIAL_ID, "all", NO_DEADLINE)).length, 1);
 });
 
 it("stores only credentials of providers whose customer credentials are in the release channel", async (t) => {
@@ -365,7 +399,10 @@ it("stores only credentials of providers whose customer credentials are in the r
     status: 403,
     body: error("provider_not_in_release_channel"),
   });
-  assert.equal(await storeAnswer(store.listVersions(CREDENTIAL_ID, NO_DEADLINE)), "not_found");
+  assert.equal(
+    await storeAnswer(store.listVersions(CREDENTIAL_ID, "all", NO_DEADLINE)),
+    "not_found"
+  );
 });
 
 it("logs a credential call by its endpoint pattern and outcome, never its payload or credential id", async (t) => {

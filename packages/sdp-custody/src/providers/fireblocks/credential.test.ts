@@ -1,5 +1,6 @@
 import { generateKeyPairSigner } from "@solana/kit";
 import { aroundEach, describe, expect, it } from "vitest";
+import { type ProviderCallFault, UnattributedCallError } from "#/outcome";
 import { checkFireblocksCredential } from "#/providers/fireblocks/credential";
 import { inClusterScope } from "#/test/cluster-scope";
 import { stubProviderFetch } from "#/test/provider-fetch";
@@ -40,6 +41,25 @@ describe("checkFireblocksCredential", () => {
     stubProviderFetch().mockResolvedValueOnce(Response.json({ code: -1 }, { status }));
 
     await expect(checkOverWire()).resolves.toEqual({ status: "failed" });
+  });
+
+  it.each<[string, ProviderCallFault, "failed" | "retry_unknown"]>([
+    [
+      "fails a credential Safe Proxy cannot use",
+      { kind: "refused_by_proxy", proxyCode: "sdp_safe_proxy_credential_unusable" },
+      "failed",
+    ],
+    [
+      "keeps a Safe Proxy refusal naming no code retryable",
+      { kind: "refused_by_proxy" },
+      "retry_unknown",
+    ],
+  ])("%s", async (_case, fault, status) => {
+    const refused = async () => {
+      throw new UnattributedCallError(fault, 404);
+    };
+
+    await expect(checkFireblocksCredential(refused, "7")).resolves.toEqual({ status });
   });
 
   it.each([

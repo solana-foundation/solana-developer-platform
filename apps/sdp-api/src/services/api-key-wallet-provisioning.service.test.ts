@@ -1,4 +1,3 @@
-import { hashString } from "@sdp/payments/hash";
 import { Context } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -7,13 +6,14 @@ import { app } from "@/index";
 import { getOrCreateDvpSettlementWallet } from "@/services/dvp/settlement-wallet";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
+import { testApiKey, testApiKeyHash } from "@/test/helpers/api-keys";
 import { authenticateTestClerkUser, clerkHeaders } from "@/test/helpers/clerk";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import {
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
   seedTestPrivyConnection,
-  writeTestPrivyCredentialSecret,
+  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import { privyWalletCreated, stubCustodyProvider } from "@/test/helpers/custody-provider";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
@@ -40,14 +40,13 @@ const FOREIGN_CONNECTION_ID = "cconn_api_key_provisioning_foreign";
 const USER_ID = "usr_api_key_provisioning";
 const CREDENTIAL_ID = "pcred_api_key_provisioning";
 const FOREIGN_CREDENTIAL_ID = "pcred_api_key_provisioning_foreign";
-const API_KEY = { id: "key_api_key_provisioning", raw: "sk_test_api_key_provisioning" };
+const API_KEY = testApiKey("key_api_key_provisioning");
 const CACHED_API_KEY: SeededApiKey = {
   id: API_KEY.id,
   organizationId: ORGANIZATION_ID,
   projectId: PROJECT_ID,
   grants: ALL_API_KEY_GRANTS,
   environment: "sandbox",
-  rateLimitTier: "standard",
   allowedIps: null,
   status: "active",
   expiresAt: null,
@@ -57,25 +56,15 @@ const auditContext = new Context<{ Bindings: Env }>(new Request("http://localhos
 });
 auditContext.set("apiKey", { ...CACHED_API_KEY, walletAccess: { scope: "all" } });
 
-const original = {
-  encryptionKey: env.CUSTODY_ENCRYPTION_KEY,
-  privyAppId: env.PRIVY_APP_ID,
-  privyAppSecret: env.PRIVY_APP_SECRET,
-};
-
 describe("provisionApiKeyWallet", () => {
   beforeEach(async () => {
     custodyReleaseChannel.outOfChannelMode = null;
-    env.CUSTODY_ENCRYPTION_KEY = Buffer.alloc(32, 23).toString("base64");
     await seedTestDatabase(env);
     await clearKVStores(env);
     await seedFixture();
   });
 
   afterEach(async () => {
-    env.CUSTODY_ENCRYPTION_KEY = original.encryptionKey;
-    env.PRIVY_APP_ID = original.privyAppId;
-    env.PRIVY_APP_SECRET = original.privyAppSecret;
     await clearKVStores(env);
   });
 
@@ -114,8 +103,6 @@ describe("provisionApiKeyWallet", () => {
   });
 
   it("provisions a DvP settlement wallet as a Managed wallet of the named provider", async () => {
-    env.PRIVY_APP_ID = "api-key-provisioning-managed-app";
-    env.PRIVY_APP_SECRET = "api-key-provisioning-managed-secret";
     const sent = stubCustodyProvider(
       privyWalletCreated({
         id: "managed_settlement_wallet",
@@ -136,12 +123,8 @@ describe("provisionApiKeyWallet", () => {
     );
 
     // Deployment credentials, never the project's Connection.
-    expect(sent.map(({ credential }) => credential)).toEqual([
-      {
-        provider: "privy",
-        appId: "api-key-provisioning-managed-app",
-        appSecret: "api-key-provisioning-managed-secret",
-      },
+    expect(sent.map(({ access }) => access)).toEqual([
+      { provider: "privy", credential: { mode: "managed" } },
     ]);
     expect(wallet.walletId).toBe("privy_managed_settlement_wallet");
     expect(
@@ -162,6 +145,8 @@ describe("provisionApiKeyWallet", () => {
   });
 
   it("audits first-use DVP wallet creation with its initiating actor, and does not create on reuse", async () => {
+    // Managed Privy out of the channel, so the settlement wallet comes from the project's Connection.
+    custodyReleaseChannel.outOfChannelMode = "managed";
     const sent = stubCustodyProvider(
       privyWalletCreated({ id: "dvp_settlement", address: TEST_SOLANA_ADDRESSES.wallet3 })
     );
@@ -344,8 +329,7 @@ function adminHeaders(): Record<string, string> {
 
 async function seedFixture(): Promise<void> {
   const db = getDb(env);
-  const keyHash = await hashString(API_KEY.raw, env.API_KEY_PEPPER);
-  await seedApiKeyRow(env, keyHash, CACHED_API_KEY);
+  await seedApiKeyRow(env, API_KEY, CACHED_API_KEY);
   await db.batch([
     db
       .prepare("INSERT INTO organizations (id, name, slug, tier, status) VALUES (?, ?, ?, ?, ?)")
@@ -375,19 +359,22 @@ async function seedFixture(): Promise<void> {
     members: [USER_ID],
     ids: { sandbox: PROJECT_ID, production: FOREIGN_PROJECT_ID },
   });
-  const stored = await writeTestPrivyCredentialSecret(env, {
-    organizationId: ORGANIZATION_ID,
-    credentialId: CREDENTIAL_ID,
-    appId: "api-key-provisioning-app",
-    appSecret: "api-key-provisioning-secret",
-  });
   await db.transaction(async (tx) => {
     await tx.execute(
       `INSERT INTO api_keys
-         (id, organization_id, project_id, created_by, name, key_prefix, key_hash,
+         (id, organization_id, project_id, created_by, name, key_prefix, public_id, key_hash,
           grants, status)
-       VALUES (?, ?, ?, ?, 'Admin', 'sk_test_api', ?, ?, 'active')`,
-      [API_KEY.id, ORGANIZATION_ID, PROJECT_ID, USER_ID, keyHash, ALL_API_KEY_GRANTS]
+       VALUES (?, ?, ?, ?, 'Admin', ?, ?, ?, ?, 'active')`,
+      [
+        API_KEY.id,
+        ORGANIZATION_ID,
+        PROJECT_ID,
+        USER_ID,
+        API_KEY.prefix,
+        API_KEY.publicId,
+        await testApiKeyHash(env, API_KEY),
+        ALL_API_KEY_GRANTS,
+      ]
     );
     await seedTestPrivyConnection(tx, {
       organizationId: ORGANIZATION_ID,
@@ -395,7 +382,7 @@ async function seedFixture(): Promise<void> {
       connectionId: CONNECTION_ID,
       credentialId: CREDENTIAL_ID,
       createdBy: USER_ID,
-      stored,
+      stored: testSecretManagerCredential(CREDENTIAL_ID),
       providerAccountFingerprint: `sha256:${CREDENTIAL_ID}`,
       lastCheckStatus: "success",
       wallets: [
@@ -416,7 +403,7 @@ async function seedFixture(): Promise<void> {
       projectId: FOREIGN_PROJECT_ID,
       provider: "privy",
       label: "Privy",
-      stored,
+      stored: testSecretManagerCredential(FOREIGN_CREDENTIAL_ID),
       credentialFingerprint: `sha256:${FOREIGN_CREDENTIAL_ID}`,
       displayMetadata: {},
       status: "pending",

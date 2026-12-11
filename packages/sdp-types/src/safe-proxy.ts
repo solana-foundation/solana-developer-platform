@@ -18,6 +18,13 @@ export const SAFE_PROXY_FROM_PROVIDER_HEADER = "sdp-safe-proxy-from-provider";
  */
 export const SAFE_PROXY_CREDENTIAL_REF_HEADER = "sdp-credential-ref";
 
+export const SAFE_PROXY_FIREBLOCKS_API_KEY_HEADER = "sdp-fireblocks-api-key";
+
+export const SAFE_PROXY_CREDENTIAL_ID_PATTERN =
+  /^pcred_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export const SAFE_PROXY_VERSION_NUMBER_PATTERN = /^[1-9][0-9]{0,9}$/;
+
 /** The `error` field of every answer Safe Proxy gives itself, rather than relays from a provider. */
 export const SAFE_PROXY_ERROR_CODES = [
   "sdp_safe_proxy_invalid_request",
@@ -26,6 +33,7 @@ export const SAFE_PROXY_ERROR_CODES = [
   "sdp_safe_proxy_provider_not_allowed",
   "sdp_safe_proxy_cluster_not_allowed",
   "sdp_safe_proxy_endpoint_not_allowed",
+  "sdp_safe_proxy_api_key_header_not_allowed",
   "sdp_safe_proxy_body_not_allowed",
   "sdp_safe_proxy_provider_not_in_release_channel",
   "sdp_safe_proxy_caller_not_allowed",

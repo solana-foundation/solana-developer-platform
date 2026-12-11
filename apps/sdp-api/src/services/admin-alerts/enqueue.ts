@@ -23,6 +23,7 @@ import type { AdminAlertAudience } from "@sdp/types/admin-alerts";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { CUSTODY_PROVIDERS } from "@sdp/types/custody";
 import { ORGANIZATION_ROLES, type OrganizationRole } from "@sdp/types/roles";
+import { normalizeStoredTimestamp, parseStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { type DatabaseExecutor, getDb } from "@/db/client";
 import { buildInClause, parsePostgresJson } from "@/db/postgres-utils";
@@ -376,7 +377,7 @@ async function insertAlert(
       alert.kind,
       alert.sourceKey,
       JSON.stringify(alert.details),
-      alert.occurredAt,
+      normalizeStoredTimestamp(alert.occurredAt),
     ]
   );
   if (!inserted) return false;
@@ -516,7 +517,8 @@ export async function enqueueConfigAlerts(
     const oldest = now.getTime() - ADMIN_ALERT_MAX_AGE_MS;
     let alerts = 0;
     for (const row of rows) {
-      if (Date.parse(row.created_at) >= oldest) alerts += await writeConfigAlerts(tx, row);
+      if (parseStoredTimestamp(row.created_at) >= oldest)
+        alerts += await writeConfigAlerts(tx, row);
     }
     const more = rows.length === AUDIT_ALERT_BATCH;
     const last = rows.at(-1);

@@ -10,6 +10,7 @@ import { SigningError } from "@sdp/custody/signing";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { CustodyMode } from "@sdp/types/custody";
 import { isTerminalCustodyProposalPhase } from "@sdp/types/custody-proposals";
+import type { SafeProxyProvider } from "@sdp/types/safe-proxy";
 import {
   getAbortablePromise,
   type SignatureDictionary,
@@ -23,7 +24,12 @@ import {
   logVendorCallSuccess,
   type VendorCallDetails,
 } from "@/runtime/vendor-calls";
-import { type CustodySenderCredential, createCustodySender } from "./custody-sender";
+import type { Env } from "@/types/env";
+import {
+  type CustodyAccess,
+  createCustodySender,
+  type FireblocksGeneratedKeyAccess,
+} from "./custody-sender";
 import { type ProposalTracking, signingTimedOut, signWithWallet } from "./sign-with-wallet";
 
 export interface WalletSignerInput {
@@ -56,20 +62,28 @@ export function walletCreateHooks(custodyMode: CustodyMode): CustodyClientHooks 
   };
 }
 
+function scopedSender(
+  env: Env,
+  access: CustodyAccess | FireblocksGeneratedKeyAccess
+): Promise<Sender> {
+  return createCustodySender(env, access);
+}
+
 /** Creates a wallet under the provider account the credential authenticates as. */
 export async function createWalletWithCredential(
-  credential: CustodySenderCredential,
+  env: Env,
+  access: CustodyAccess,
   request: CreateWalletRequest,
   custodyMode: CustodyMode
 ): Promise<CreatedWallet> {
   const client = createCustodyClient(
-    credential.provider,
-    await createCustodySender(credential),
+    access.provider,
+    await scopedSender(env, access),
     walletCreateHooks(custodyMode)
   );
   if (!client.createWallet) {
     throw new SigningError(
-      `Wallet provisioning not supported for provider: ${credential.provider}`,
+      `Wallet provisioning not supported for provider: ${access.provider}`,
       "INVALID_REQUEST"
     );
   }
@@ -81,14 +95,16 @@ export async function createWalletWithCredential(
  * custody client, on the cluster in scope. Each caller bounds its own requests.
  */
 export function providerCheckSender(
-  credential: Exclude<CustodySenderCredential, { provider: "local" }>
+  env: Env,
+  access: Extract<CustodyAccess, { provider: SafeProxyProvider }> | FireblocksGeneratedKeyAccess
 ): Promise<Sender> {
-  return createCustodySender(credential);
+  return scopedSender(env, access);
 }
 
 export interface CustodyClientSetup {
+  env: Env;
   /** The provider and the credential its requests carry. */
-  credential: CustodySenderCredential;
+  access: CustodyAccess;
   custodyMode: CustodyMode;
   /** Runs before every call that starts something at the provider, and throws to refuse it. */
   admit: () => Promise<void>;
@@ -96,12 +112,13 @@ export interface CustodyClientSetup {
 
 /** SDP's custody client for one credential: every provider call admitted, bounded and logged once. */
 export async function custodyClient({
-  credential,
+  env,
+  access,
   custodyMode,
   admit,
 }: CustodyClientSetup): Promise<CustodyClient> {
   const details = providerCallDetails(custodyMode);
-  return createCustodyClient(credential.provider, await createCustodySender(credential), {
+  return createCustodyClient(access.provider, await scopedSender(env, access), {
     admit,
     onCall: (record) => logProviderCall(record, details),
   });
@@ -130,7 +147,8 @@ export function proposalsOf(client: CustodyClient): CustodyProposals {
 }
 
 interface WalletSignerSetup extends WalletSignerInput {
-  credential: CustodySenderCredential;
+  env: Env;
+  access: CustodyAccess;
   custodyMode: CustodyMode;
   /** Spacing between the requests of one batch, as the provider's request delay asks. */
   requestDelayMs: number;
@@ -152,7 +170,8 @@ export function walletSignerFactory(
  * error here, once.
  */
 async function walletSigner({
-  credential,
+  env,
+  access,
   custodyMode,
   requestDelayMs,
   tracking,
@@ -160,8 +179,8 @@ async function walletSigner({
   admit,
   timeoutMs,
 }: WalletSignerSetup): Promise<TransactionPartialSigner> {
-  const { provider } = credential;
-  const client = await custodyClient({ credential, custodyMode, admit });
+  const { provider } = access;
+  const client = await custodyClient({ env, access, custodyMode, admit });
   // Direct Signing requests overlap, spaced apart. Proposals run one after another, so a wallet
   // never has two requests waiting on its approvers from one call.
   const overlapping = client.sign !== undefined;
@@ -220,10 +239,11 @@ async function walletSigner({
 }
 
 /**
- * Only a provider that did not answer in time becomes the signing timeout's `CUSTODY_ERROR`: the
- * client's per-request deadline (a `no_answer` with no cause) or this batch's signal ending the
- * send. A connection failure, and every other failure, answers as an unexpected error, as it did
- * before SDP had its own client. Read before the batch is aborted.
+ * Only a provider that did not answer becomes the signing timeout's `CUSTODY_ERROR`: a `no_answer`
+ * with no cause (the client's per-request deadline, or an answer Safe Proxy gave itself instead of
+ * the provider's, such as its own 5xx) or this batch's signal ending the send. A connection
+ * failure, and every other failure, answers as an unexpected error, as it did before SDP had its
+ * own client. Read before the batch is aborted.
  */
 function throwApiError(cause: unknown, signal: AbortSignal): never {
   if (

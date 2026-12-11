@@ -1,4 +1,5 @@
 import { custodyClusterConfig } from "#/cluster-config";
+import { isUnusableCredentialRefusal, UnattributedCallError } from "#/outcome";
 import type { CredentialCheck, Sender } from "#/provider";
 import { privyProvider } from "./definition";
 
@@ -11,7 +12,9 @@ export async function checkPrivyCredential(sender: Sender): Promise<CredentialCh
   try {
     const signal = AbortSignal.timeout(PRIVY_CHECK_TIMEOUT_MS);
     return await privyProvider.credential.check((request) => sender(request, signal));
-  } catch {
-    return "retry_unknown";
+  } catch (error) {
+    return error instanceof UnattributedCallError && isUnusableCredentialRefusal(error)
+      ? "failed"
+      : "retry_unknown";
   }
 }

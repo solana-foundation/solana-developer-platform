@@ -6,6 +6,7 @@
  *   backoffice-ops mainnet-access status --organization-id <id>
  *   backoffice-ops mainnet-access reset --organization-id <id> --operator <who> --reason <why> --ticket <HOO-…>
  *   backoffice-ops mainnet-access set-country --organization-id <id> --country <CC> --operator … --reason … --ticket …
+ *   backoffice-ops payment-request-expiry <check|backfill>
  */
 import { closeDatabasePools } from "@/db/client";
 import { runWithSystemDatabaseIdentity } from "@/db/identity";
@@ -15,7 +16,13 @@ import { parseBackofficeCommand, runBackofficeCommand } from "@/services/backoff
 
 async function main(): Promise<void> {
   const command = parseBackofficeCommand(process.argv.slice(2));
-  console.log(JSON.stringify(await runBackofficeCommand(getProcessEnv(), command), null, 2));
+  const outcome = await runBackofficeCommand(getProcessEnv(), command);
+  console.log(JSON.stringify(outcome, null, 2));
+  if ("pending" in outcome) {
+    if (outcome.mismatched !== 0 || (outcome.operation === "backfill" && outcome.pending !== 0)) {
+      process.exitCode = 1;
+    }
+  }
 }
 
 runWithSystemDatabaseIdentity("script:backoffice-ops", main)

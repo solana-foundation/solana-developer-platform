@@ -25,7 +25,6 @@ import {
   tokenAccountsByOwnerResult,
 } from "@/test/helpers/cluster-rpc";
 import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
-import { testCredentialFingerprint } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { stubOfframpQuoteReads } from "@/test/helpers/offramp-quote";
 import {
@@ -95,16 +94,18 @@ async function seedActiveConnectionWallet(params: {
       .prepare(
         `INSERT INTO provider_credentials (
            id, organization_id, project_id, provider, label, scope, source,
-           storage_backend, encrypted_secret_payload, credential_fingerprint, status,
+           storage_backend, secret_ref, secret_version_ref, credential_fingerprint, status,
            credential_version, created_by
          ) VALUES (?, ?, ?, 'privy', 'Payments Connection', 'project', 'stored',
-                   'encrypted_db', 'not-read', ?, 'active', 1, ?)`
+                   'gcp_secret_manager', ?, ?, 'sha256:payments-connection-balance', 'active',
+                   1, ?)`
       )
       .bind(
         credentialId,
         TEST_ORG.id,
         TEST_PROJECT.id,
-        testCredentialFingerprint("privy", credentialId),
+        `projects/sdp-test/secrets/${credentialId}`,
+        `projects/sdp-test/secrets/${credentialId}/versions/1`,
         TEST_USER.id
       ),
     getDb(env)
@@ -1333,6 +1334,13 @@ describe("Payments routes — ramps", () => {
   });
 
   describe("metered quotas", () => {
+    beforeEach(() => {
+      // Keep the seed and quota check in the same rate-limit window.
+      const now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+      onTestFinished(() => clock.mockRestore());
+    });
+
     it("429s an estimate once the actor's metered quota is exhausted", async () => {
       await seedRateLimit(
         env,
