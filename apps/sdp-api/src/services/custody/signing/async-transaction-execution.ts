@@ -21,6 +21,7 @@ import type {
   CustodyAsyncTransactionsRepository,
 } from "@/db/repositories/custody-async-transactions.repository";
 import { conflict, internalError } from "@/lib/errors";
+import { getLogger } from "@/runtime/logger";
 import { currentMoneyPrincipal } from "@/lib/money-principal";
 
 /** The custody waist refused before the create could reach a provider. */
@@ -174,17 +175,17 @@ async function observeAsyncTransaction(
 ) {
   const observation = await handle.read(row.binding, row.id);
   if (observation === null) {
-    // The provider create is idempotent by external id, so a POST that left would still be
-    // findable: a not-found past the approval deadline is a defined terminal outcome, not a
-    // reason to keep waiting on a request that provably never became an execution.
-    if (row.status === "submitting" && Date.now() >= row.approval_deadline.getTime()) {
-      await repository.refused(row, "not_sent");
-      return requireRow(repository, row.external_id);
-    }
+    // A missing lookup never establishes that the original POST was refused.
+    if (Date.now() >= row.approval_deadline.getTime())
+      getLogger().error({event: "sdp_api_custody_async_overdue", execution_id: row.id,
+        provider: handle.provider, status: row.status, provider_missing: true});
     return row;
   }
   await repository.observe(row, observation);
   const current = await requireRow(repository, row.external_id);
+  if (Date.now() >= current.approval_deadline.getTime())
+    getLogger().warn({event: "sdp_api_custody_async_overdue", execution_id: row.id,
+      provider: handle.provider, status: current.status, provider_missing: false});
   if (
     (cancelRequested || Date.now() >= current.approval_deadline.getTime()) &&
     current.status === "pending" &&
