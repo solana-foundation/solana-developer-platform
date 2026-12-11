@@ -24,12 +24,8 @@ test.describe
       await expect(productionTab.getByText("No API keys yet")).toBeVisible();
 
       await page.getByRole("link", { name: "Create key", exact: true }).click();
+      await expect(page.getByText("For Sandbox on devnet.")).toBeVisible();
       await page.getByLabel("Name").fill(keyName);
-      await page.getByRole("button", { name: "Continue" }).click();
-      // A read-only grant leaves the key on all wallets, so Access needs no pick.
-      await page.getByRole("checkbox", { name: "Read on Transfers" }).check();
-      await page.getByRole("button", { name: "Continue" }).click();
-      await page.getByRole("button", { name: "Continue" }).click();
       await page.getByRole("button", { name: "Create key" }).click();
       await expect(page.getByText("API key generated")).toBeVisible({ timeout: 120_000 });
       await page.getByRole("button", { name: "Done", exact: true }).click();
