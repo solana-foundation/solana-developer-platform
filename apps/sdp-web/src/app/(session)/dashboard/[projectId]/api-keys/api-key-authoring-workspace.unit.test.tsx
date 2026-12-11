@@ -175,11 +175,9 @@ describe("ApiKeyAuthoringWorkspace access", () => {
 });
 
 describe("ApiKeyAuthoringWorkspace wallets", () => {
-  it("notes every wallet, signing or not, for All, and how many are ticked when restricted", async () => {
+  it("counts the ticked wallets out of every wallet, signing or not, when restricted", async () => {
     const user = renderNamedKey();
-    expect(screen.getByText("All 2 wallets, and any added later.")).toBeTruthy();
-
-    await pick(user, "Wallets", "Restrict wallet access");
+    await pick(user, "Wallets", "Restricted wallet access");
     expect(screen.getByText("0 of 2 selected")).toBeTruthy();
     await user.click(screen.getByRole("checkbox", { name: "Select Ops" }));
     expect(screen.getByText("1 of 2 selected")).toBeTruthy();
@@ -191,14 +189,14 @@ describe("ApiKeyAuthoringWorkspace wallets", () => {
     const fetchMock = answerCreated();
     const user = await openNamedKey();
     await pick(user, "Access", "Admin");
-    expect(selectNamed("Wallets").textContent).toBe("Restrict wallet access");
+    expect(selectNamed("Wallets").textContent).toBe("Restricted wallet access");
     await pick(user, "Access", "Developer");
     expect(selectNamed("Wallets").textContent).toBe("All wallets in this project");
 
-    await pick(user, "Wallets", "Restrict wallet access");
+    await pick(user, "Wallets", "Restricted wallet access");
     await pick(user, "Access", "Admin");
     await pick(user, "Access", "Developer");
-    expect(selectNamed("Wallets").textContent).toBe("Restrict wallet access");
+    expect(selectNamed("Wallets").textContent).toBe("Restricted wallet access");
 
     await pick(user, "Access", "Admin");
     await user.click(screen.getByRole("checkbox", { name: "Select Ops" }));
