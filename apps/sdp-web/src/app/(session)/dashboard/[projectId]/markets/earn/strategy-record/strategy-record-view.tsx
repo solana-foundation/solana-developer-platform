@@ -26,25 +26,23 @@ import {
   EARN_DEPOSIT_AVAILABILITY_HINTS,
   earnDepositAvailabilityLabel,
   earnProviderLabel,
-  formatIntentAmount,
   formatProviderApy,
   formatShareAmount,
   formatTickerAmount,
   netReturnReading,
-  shortenMarketAddress,
   tokenSymbol,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import {
+  custodyWalletName,
   type EarnFundingWallet,
-  walletDisplayName,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets";
 import { useEarnOperationUpdates } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-holdings-dialog";
 import {
   LazyEarnDepositSection,
   LazyEarnWithdrawSection,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-lazy-sections";
-import { movementTokenAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
-import { useEarnNeedsYouItems } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-needs-you-block";
+import { formatMovementTickerAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
+import { earnRouteChoicesByPosition } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-needs-you";
 import { BalanceRefreshing } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
 import { focusEarnSectionHeading } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-focus";
 import {
@@ -54,7 +52,6 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-preload";
 import { earnStrategyAsset } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import type { EarnVaultParRedemptionSource } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
-import { earnWithdrawalPositionIds } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdrawal-recovery";
 import { isOpenVaultPosition } from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/holdings-allocation";
 import {
   HOLDINGS_AVAILABILITY_LABELS,
@@ -352,10 +349,7 @@ function recordWalletName(
   walletById: ReadonlyMap<string, EarnFundingWallet>,
   t: Translate
 ): string {
-  const wallet = walletById.get(walletId);
-  return wallet === undefined
-    ? t("DashboardMarkets.treasury.unnamedWallet")
-    : walletDisplayName(wallet, shortenMarketAddress(wallet.publicKey));
+  return custodyWalletName(walletId, walletById, t("DashboardMarkets.treasury.unnamedWallet"));
 }
 
 /** The deposit verdict: Strategies' rule, with a Sandbox project's Mainnet preview view-only. */
@@ -583,8 +577,8 @@ function useRecordActionLink({
 
 /**
  * What each request's Get shares back does: it answers the route choice already waiting on the
- * position (one Needs action names), else prepares the recovery's withdrawal, whose answer offers
- * the recovery route; either opens in place. A member who cannot write gets neither.
+ * position (`earnRouteChoicesByPosition`), else prepares the recovery's withdrawal, whose answer
+ * offers the recovery route; either opens in place. A member who cannot write gets neither.
  */
 function useSharesBack({
   canWrite,
@@ -599,15 +593,7 @@ function useSharesBack({
   positionsRead: boolean;
   strategyPositions: readonly EarnVaultPosition[];
 }) {
-  const needsYou = useEarnNeedsYouItems(operations);
-  const routeChoices = useMemo(() => {
-    const byPosition = new Map<string, Operation>();
-    for (const { operation, reason } of needsYou) {
-      if (reason !== "choose_route") continue;
-      for (const id of earnWithdrawalPositionIds(operation)) byPosition.set(id, operation);
-    }
-    return byPosition;
-  }, [needsYou]);
+  const routeChoices = useMemo(() => earnRouteChoicesByPosition(operations ?? []), [operations]);
   return (request: StrategyRecordRequest): SharesBack | undefined => {
     if (!canWrite || request.state !== "ready") return undefined;
     // The feed can answer before positions do; the button's place is held meanwhile, so the
@@ -1519,14 +1505,6 @@ function StrategyRecordWallets({
   );
 }
 
-/** A request's amount: the token amount asked, with its ticker, else shares or everything. */
-function requestAmount(operation: Operation, locale: string, t: Translate): string {
-  const token = movementTokenAmount(operation);
-  return token
-    ? formatTickerAmount(token.value, token.mint, locale)
-    : formatIntentAmount(operation.intent, locale, t);
-}
-
 const REQUEST_STATE_TONES = {
   ready: "attention",
   waiting: "progress",
@@ -1626,7 +1604,7 @@ function StrategyRecordRequests({
               key={operation.id}
             >
               <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-body text-primary tabular-nums @2xl:col-start-1">
-                {requestAmount(operation, locale, t)}
+                {formatMovementTickerAmount(operation, locale, t)}
                 <StatusText className="text-meta" tone={REQUEST_STATE_TONES[state]}>
                   {t(REQUEST_STATE_WORDS[state])}
                 </StatusText>
