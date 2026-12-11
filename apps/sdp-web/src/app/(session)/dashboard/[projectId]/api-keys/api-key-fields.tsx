@@ -188,8 +188,8 @@ export function ApiKeyWalletPicker({
   };
 
   return (
-    <div className="overflow-hidden rounded-card border border-border-default bg-surface-tile">
-      <div className="flex items-center gap-3 border-b border-border-default px-4">
+    <div className="overflow-hidden rounded-lg border border-border-default">
+      <div className="flex items-center gap-3 border-b border-border-subtle px-4">
         <Search aria-hidden="true" className="size-4 shrink-0 text-tertiary" />
         <label htmlFor="api-key-wallet-search" className="sr-only">
           {t("DashboardCustody.apiKeySearchWallets")}
