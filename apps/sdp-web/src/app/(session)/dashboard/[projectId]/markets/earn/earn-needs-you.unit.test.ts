@@ -108,21 +108,26 @@ describe("earnNeedsYouItems", () => {
     ]);
   });
 
-  it("lists each unpaid request on a position, and dates one SDP has not observed by its update", () => {
+  it("lists each unpaid request on a position", () => {
     const first = queued("first", "expired_cancelable");
     const second = queued(
       "second",
       "expired_cancelable",
       { createdAt: "2026-09-06T00:00:00Z", updatedAt: "2026-09-14T00:00:00Z" },
-      { sharesRecoverableAfter: null }
+      { sharesRecoverableAfter: "2026-09-13T10:12:00Z" }
     );
     expect(earnNeedsYouItems([second, first])).toEqual([
       { operation: first, reason: "withdrawal_not_paid", since: "2026-09-12T10:12:00Z" },
-      { operation: second, reason: "withdrawal_not_paid", since: "2026-09-14T00:00:00Z" },
+      { operation: second, reason: "withdrawal_not_paid", since: "2026-09-13T10:12:00Z" },
     ]);
   });
 
   it.each<[string, Operation]>([
+    // The API dates a request once it observes it, before it can expire.
+    [
+      "SDP has not dated",
+      queued("undated", "expired_cancelable", {}, { sharesRecoverableAfter: null }),
+    ],
     ["still waits on payment", queued("pending", "pending")],
     ["is in its payment window", queued("fulfillable", "fulfillable")],
     ["is returning its shares", queued("cancelling", "cancelling")],

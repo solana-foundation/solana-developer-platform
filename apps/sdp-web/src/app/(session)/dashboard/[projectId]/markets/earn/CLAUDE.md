@@ -378,10 +378,11 @@ under the Strategies summary and on the Markets overview) lists what waits on a
 person, derived from the operations feed with no store of its own:
 
 - Each custody withdrawal whose provider request ended unpaid
-  (`expiredWithdrawalRequest`, the rule behind the record's Shares ready), one
-  row per request whatever came after it on its position, waiting since
-  `sharesRecoverableAfter`. It leaves once its shares are returning or back; an
-  owner wallet's request is its owner's.
+  (`expiredWithdrawalRequest`: `expired_cancelable`, the record's Shares ready),
+  one row per request whatever came after it on its position, waiting since
+  `sharesRecoverableAfter`, which the API sets before a request can expire. It
+  leaves once its shares are returning or back; an owner wallet's request is its
+  owner's.
 - The latest deposit from a wallet into a strategy failed, or expired
   unconfirmed (one its owner cancelled does not count).
 - The latest withdrawal from a position waits on a recovery route
@@ -398,10 +399,12 @@ choose opens Activity, which opens its review.
 Strategies heads the block with its count ("2 actions required") and names each
 row's kind (Withdrawal not paid, Deposit failed, Deposit expired, Route needed)
 beside a chevron; the Markets overview keeps "Needs action" and its count over
-plain rows. Amounts carry their ticker (`formatMovementTickerAmount`), and lines
-name their wallet (`earnMovementWallet`), so the block waits for the wallet
-list. Waits round to the minute or hour (90 minutes reads 2h). The Strategies
-tab label counts the items (`useHeaderTabCount`) while the holdings workspace
+plain rows. Past five rows the footer reads Show all activity, never a count:
+Activity has no Needs action filter. Amounts carry their ticker
+(`formatMovementTickerAmount`), and lines name their wallet
+(`earnMovementWallet`), so the block waits for the wallet list. Waits round to
+the minute or hour (90 minutes reads 2h). The Strategies tab label counts the
+items (`useHeaderTabCount`) while the holdings workspace
 is mounted, so on Strategies and Activity; Customers and Integration never read
 the feed and show none. The feed holds the newest page of history and any older
 page a reader loaded, so an older failure appears only once Activity loads its

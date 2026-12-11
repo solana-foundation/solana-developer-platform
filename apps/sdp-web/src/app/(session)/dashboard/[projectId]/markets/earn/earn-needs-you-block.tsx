@@ -68,11 +68,12 @@ function waitedLabel(since: string, now: number, t: Translate): string {
 
 /**
  * Why the item waits and what answers it: a failure in the API's own words, the rest in ours,
- * naming the wallet and, for an unpaid request, the day its payment window ended.
+ * naming the wallet and, for an unpaid request, the day its payment window ended (`date`, the day
+ * its wait began).
  */
 function itemReason(
   { operation, reason }: EarnNeedsYouItem,
-  values: { wallet: string; date: string | undefined },
+  values: { wallet: string; date: string },
   t: Translate
 ): string {
   const { wallet, date } = values;
@@ -82,9 +83,7 @@ function itemReason(
     case "deposit_expired":
       return t("DashboardEarn.needsYou.depositExpired", { wallet });
     case "withdrawal_not_paid":
-      return date
-        ? t("DashboardEarn.needsYou.withdrawalNotPaid", { wallet, date })
-        : t("DashboardEarn.needsYou.withdrawalNotPaidUndated", { wallet });
+      return t("DashboardEarn.needsYou.withdrawalNotPaid", { wallet, date });
     case "choose_route":
       return t("DashboardEarn.needsYou.chooseRoute");
     default: {
@@ -188,8 +187,8 @@ export function EarnNeedsYouBlock({
       walletById,
       t("DashboardMarkets.treasury.unnamedWallet")
     );
-    const recoverableAfter = operation.result?.withdrawalRequest?.sharesRecoverableAfter;
-    const date = formatDate(locale, timeZone, recoverableAfter ?? undefined) ?? undefined;
+    // An unpaid request waits from the end of its payment window, the day its reason names.
+    const date = formatDate(locale, timeZone, item.since) ?? item.since;
     return {
       id: operation.id,
       name: strategy?.name ?? holding.name ?? t(earnMovementKindKey(operation)),
@@ -221,7 +220,8 @@ export function EarnNeedsYouBlock({
     <NeedsYouBlock
       heading={heading}
       more={{
-        label: t("DashboardEarn.needsYou.showAllCount", { count: rows.length }),
+        // Activity has no Needs action filter, so the link names where it goes, not a count.
+        label: t("DashboardEarn.needsYou.showAll"),
         href: href(earnTabHref("movements")),
       }}
       rows={rows}

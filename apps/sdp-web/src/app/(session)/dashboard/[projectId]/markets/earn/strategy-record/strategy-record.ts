@@ -22,7 +22,6 @@ import { earnVaultHoldingValue } from "@/app/(session)/dashboard/[projectId]/mar
 import {
   awaitsProviderRequest,
   earnWithdrawalPositionIds,
-  expiredWithdrawalRequest,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdrawal-recovery";
 import {
   type HoldingsAllocationPosition,
@@ -312,9 +311,9 @@ export interface StrategyRecordRequest {
  */
 function providerRequestState(operation: Operation): StrategyRecordRequestState | undefined {
   if (awaitsProviderRequest(operation)) {
-    // Needs action lists a request by the same rule.
-    if (expiredWithdrawalRequest(operation) !== undefined) return "ready";
     switch (operation.result?.withdrawalRequest?.status) {
+      case "expired_cancelable":
+        return "ready";
       case "cancelling":
         return "returning";
       case "closed_or_unknown":

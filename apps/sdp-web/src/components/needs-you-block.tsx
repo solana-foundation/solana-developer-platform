@@ -127,7 +127,7 @@ export function NeedsYouBlock({
                 <span className="col-start-2 row-start-1 text-right text-body font-medium text-primary tabular-nums">
                   {row.amount}
                 </span>
-                <span className="col-start-1 row-start-2 max-w-[32em] text-pretty text-xs text-secondary">
+                <span className="col-start-1 row-start-2 max-w-sm text-pretty text-xs text-secondary">
                   {row.reason}
                 </span>
                 <time

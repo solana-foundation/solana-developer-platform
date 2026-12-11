@@ -51,7 +51,7 @@ const failed = (id: string, since: string): EarnNeedsYouItem => ({
 });
 
 /** A custody withdrawal of 200 USDC whose provider request ended unpaid. */
-function unpaid(id: string, sharesRecoverableAfter: string | null): EarnNeedsYouItem {
+function unpaid(id: string, sharesRecoverableAfter: string): EarnNeedsYouItem {
   return {
     operation: operation(id, {
       kind: "earn.withdraw",
@@ -79,7 +79,7 @@ function unpaid(id: string, sharesRecoverableAfter: string | null): EarnNeedsYou
       error: null,
     }),
     reason: "withdrawal_not_paid",
-    since: sharesRecoverableAfter ?? "2026-12-04T10:30:00Z",
+    since: sharesRecoverableAfter,
   };
 }
 
@@ -269,14 +269,6 @@ describe("EarnNeedsYouBlock", () => {
     expect(rowHref()).toBe(`${EARN}?tab=movements&transaction=unpaid`);
   });
 
-  it("reads one action in the singular, and a request SDP has not dated without a date", () => {
-    renderBlock([unpaid("unpaid", null)]);
-    const row = within(block("1 action required")).getByRole("link");
-    expect(
-      within(row).getByText("On ramp demo was not paid in time. Get the shares back.")
-    ).toBeTruthy();
-  });
-
   it("titles the overview Needs action with its count, over plain rows", () => {
     renderBlock([unpaid("unpaid", "2026-09-12T10:12:00Z"), failed("failed", "2026-11-12")], {
       variant: "overview",
@@ -311,7 +303,8 @@ describe("EarnNeedsYouBlock", () => {
     renderBlock(items);
     const links = within(block("7 actions required")).getAllByRole("link");
     expect(links).toHaveLength(6);
-    expect(links.at(-1)?.textContent).toBe("Show all 7");
+    // Activity lists every movement, with no Needs action filter, so the link counts nothing.
+    expect(links.at(-1)?.textContent).toBe("Show all activity");
     expect(links.at(-1)?.getAttribute("href")).toBe(`${EARN}?tab=movements`);
   });
 

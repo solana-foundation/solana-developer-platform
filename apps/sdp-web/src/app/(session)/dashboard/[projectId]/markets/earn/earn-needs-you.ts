@@ -115,7 +115,7 @@ function unpaidRequestItems(
     items.push({
       operation,
       reason: "withdrawal_not_paid",
-      since: request.sharesRecoverableAfter ?? operation.updatedAt,
+      since: request.sharesRecoverableAfter,
       routeChoice: earnWithdrawalPositionIds(operation)
         .map((id) => routeChoices.get(id))
         .find((choice) => choice !== undefined),

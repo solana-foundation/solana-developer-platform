@@ -25,21 +25,29 @@ export function awaitsProviderRequest(operation: Operation): boolean {
   );
 }
 
+/** A provider request whose payment window ended unpaid, dated by the end of that window. */
+export type ExpiredWithdrawalRequest = OperationWithdrawalRequest & {
+  sharesRecoverableAfter: string;
+};
+
 /**
  * The provider request of a withdrawal whose payment window ended unpaid, as the API last
- * recorded it (`expired_cancelable`), never a deadline compared with a clock: its shares can come
- * back. Needs action and the record's Withdrawal requests read this one rule.
+ * recorded it (`expired_cancelable`, the record's Shares ready), never a deadline compared with a
+ * clock: its shares can come back. The API dates a request once it observes it, before it can
+ * expire, so an expired request always names when its window ended.
  *
  * @param operation - An operation from the shared feed.
  * @returns The expired request, or undefined for any other operation.
  */
 export function expiredWithdrawalRequest(
   operation: Operation
-): OperationWithdrawalRequest | undefined {
+): ExpiredWithdrawalRequest | undefined {
   const request = operation.result?.withdrawalRequest;
-  return awaitsProviderRequest(operation) && request?.status === "expired_cancelable"
-    ? request
-    : undefined;
+  if (!awaitsProviderRequest(operation) || request?.status !== "expired_cancelable") {
+    return undefined;
+  }
+  const { sharesRecoverableAfter } = request;
+  return sharesRecoverableAfter === null ? undefined : { ...request, sharesRecoverableAfter };
 }
 
 /**
