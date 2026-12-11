@@ -1,6 +1,7 @@
 import type { FeePaymentPort } from "@sdp/fee-payment/port";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { MovementOf } from "@sdp/types/movements";
+import type { EarnProviderId } from "@sdp/types/provider-access";
 import type { Address } from "@solana/kit";
 import { isEarnVaultSponsorshipEnabled } from "@/lib/feature-flags";
 import {
@@ -58,7 +59,7 @@ export type VaultFeeMode =
 export interface ResolveVaultSponsorshipInput {
   /** The movement the sponsored transaction serves (HOO-1955). */
   movement: MovementOf<"earn">;
-  provider: string;
+  provider: EarnProviderId | undefined;
   swapFundedDeposit?: boolean;
   organizationId: string;
   projectId: string;

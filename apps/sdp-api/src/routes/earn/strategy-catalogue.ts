@@ -13,6 +13,7 @@ import {
   earnDepositSlippagePolicy,
   earnStrategyParticipation,
   earnWithdrawSlippageFloor,
+  findEarnProviderId,
 } from "@sdp/types/provider-access";
 import type { EarnStrategyRow, ListEarnStrategiesInput } from "@/db/repositories/earn.repository";
 import {
@@ -125,7 +126,7 @@ export function mapToEarnStrategy(
       fundable &&
       isEarnVaultSponsorshipEnabled(env, {
         cluster: row.host_cluster,
-        provider: row.provider,
+        provider: findEarnProviderId(row.provider),
         movement: "earn.deposit",
       }),
     createdAt: row.created_at,

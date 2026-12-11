@@ -173,11 +173,12 @@ export function isEarnVaultSponsorshipEnabled(
   env: EarnVaultSponsorshipEnv,
   scope: {
     cluster: SolanaCluster;
-    provider: string;
+    provider: EarnProviderId | undefined;
     movement: MovementOf<"earn">;
     swapFundedDeposit?: boolean;
   }
 ): boolean {
+  if (scope.provider === undefined) return false;
   if (!isTruthyFlag(env.EARN_VAULT_FEE_SPONSORSHIP_ENABLED)) return false;
   if (!env[KORA_ENV_KEYS[scope.cluster].serviceUrl]?.trim()) return false;
   const path = scope.swapFundedDeposit ? "swap_funded_deposit" : scope.movement;

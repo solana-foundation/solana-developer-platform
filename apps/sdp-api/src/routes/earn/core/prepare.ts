@@ -19,7 +19,11 @@ import {
   type OperationTerms,
 } from "@sdp/types/operations";
 import { assertNever } from "@sdp/types/payments";
-import { earnDepositSlippagePolicy } from "@sdp/types/provider-access";
+import {
+  type EarnProviderId,
+  earnDepositSlippagePolicy,
+  findEarnProviderId,
+} from "@sdp/types/provider-access";
 import { SOL_DECIMALS, SOL_MINT } from "@sdp/types/well-known-tokens";
 import { getBase64Encoder, isAddress } from "@solana/kit";
 import { getDb } from "@/db/client";
@@ -331,7 +335,7 @@ async function strategySigning(
   c: AppContext,
   { actor, intent, source }: AuthorizedEarnPreparation,
   movement: MovementOf<"earn">,
-  provider: string,
+  provider: EarnProviderId | undefined,
   swapFundedDeposit = false
 ): Promise<{ custodyWalletId?: string; fee?: VaultFeeMode; feePayer?: string }> {
   if (source.wallet === null) return { feePayer: intent.feePayer };
@@ -637,12 +641,18 @@ async function buildRecoveryAction(
     parseDiscoveredEarnPositionLocator(position.id) !== null
   )
     throw internalError("Recovery has no authorized tracked withdrawal position");
+  const signing = await strategySigning(
+    c,
+    resolved,
+    "earn.queued_withdraw_cancel",
+    findEarnProviderId(position.provider)
+  );
   if (selected.currentRedemptionRelease !== undefined) {
     const built = await prepareCurrentRedemptionRelease(c.env, {
       actor: preparationContext(actor),
       position: withdrawalAdapterPosition(position, source),
       ...selected.currentRedemptionRelease,
-      ...(await strategySigning(c, resolved, "earn.queued_withdraw_cancel", position.provider)),
+      ...signing,
     });
     terms.inputAmount = null;
     terms.estimate = null;
@@ -657,7 +667,7 @@ async function buildRecoveryAction(
     position: withdrawalAdapterPosition(position, source),
     request: selected.recovery,
     proof: selected.recoveryProof,
-    ...(await strategySigning(c, resolved, "earn.queued_withdraw_cancel", position.provider)),
+    ...signing,
   });
   terms.inputAmount = { mint: selected.recovery.share_mint, value: selected.recovery.shares };
   return preparedTransactionAction(source, built, terms, "earn.queued_transaction");
@@ -677,13 +687,14 @@ async function buildSelectedWithdrawalAction(
   const { discovered, shares } = amounts;
   if (selected.kind === "recovery")
     return buildRecoveryAction(c, resolved, position, selected, terms);
+  const provider = findEarnProviderId(position.provider);
   if (selected.kind === "queued") {
     if (selected.terms === undefined) throw internalError("Queued withdrawal terms are missing");
     const built = await prepareQueuedStrategyWithdrawal(c.env, {
       actor: context,
       position: queuedPosition,
       terms: selected.terms,
-      ...(await strategySigning(c, resolved, "earn.queued_withdraw_request", position.provider)),
+      ...(await strategySigning(c, resolved, "earn.queued_withdraw_request", provider)),
       discoveredStrategyId: discovered ? (position.strategy_id ?? undefined) : undefined,
     });
     if (built.build.quoted_assets !== null)
@@ -711,7 +722,7 @@ async function buildSelectedWithdrawalAction(
     shareAtaRentFunder: position.share_ata_rent_funder,
     shares,
     minAmountOut: terms.minimum?.value,
-    ...(await strategySigning(c, resolved, "earn.withdraw", position.provider)),
+    ...(await strategySigning(c, resolved, "earn.withdraw", provider)),
   });
   return preparedTransactionAction(source, built, terms, "earn.strategy_transaction");
 }

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { canonicalJson } from "@sdp/types/idempotency";
 import type { MovementOf } from "@sdp/types/movements";
+import { findEarnProviderId } from "@sdp/types/provider-access";
 import {
   address,
   blockhash,
@@ -150,7 +151,7 @@ export async function sponsorPreparedStrategyTransaction(
     walletId: scope.custodyWalletId,
     deadline,
     movement: built.movement,
-    provider: built.provider,
+    provider: findEarnProviderId(built.provider),
     swapFundedDeposit: built.swapFundedDeposit,
   });
   if (fee.kind !== "sponsored" || fee.sponsor !== built.fee_payer) {

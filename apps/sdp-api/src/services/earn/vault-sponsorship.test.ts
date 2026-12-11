@@ -37,7 +37,7 @@ function scope(env: Partial<Env> = {}) {
       walletId: "cwlt_1",
       deadline: createVaultDeadline(),
       movement: "earn.deposit" as const,
-      provider: "kamino",
+      provider: "kamino" as const,
     },
   };
 }

@@ -1,6 +1,7 @@
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { isEarnVaultHoldingEmpty } from "@sdp/types/earn";
 import type { EarnCorePosition } from "@sdp/types/earn-core";
+import { findEarnProviderId } from "@sdp/types/provider-access";
 import { isAddress } from "@solana/kit";
 import type { z } from "zod";
 import { getDb } from "@/db/client";
@@ -171,7 +172,7 @@ export async function readEarnPosition(
     discovered,
     feeSponsored: isEarnVaultSponsorshipEnabled(c.env, {
       cluster,
-      provider: row.provider,
+      provider: findEarnProviderId(row.provider),
       movement: "earn.withdraw",
     }),
     strategyIds: earnStrategyIdsByInstrument(strategies),

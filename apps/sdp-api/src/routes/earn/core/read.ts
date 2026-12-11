@@ -16,6 +16,7 @@ import type {
   EarnDiscoveryResponse,
   EarnPositionsResponse,
 } from "@sdp/types/earn-core";
+import { findEarnProviderId } from "@sdp/types/provider-access";
 import type { z } from "zod";
 import { getDb } from "@/db/client";
 import { createEarnCompositionsRepository } from "@/db/repositories/earn-compositions.repository";
@@ -480,7 +481,7 @@ async function loadEarnPositions(
       discovered: discoveredIds.has(row.id),
       feeSponsored: isEarnVaultSponsorshipEnabled(c.env, {
         cluster,
-        provider: row.provider,
+        provider: findEarnProviderId(row.provider),
         movement: "earn.withdraw",
       }),
       strategyIds,
