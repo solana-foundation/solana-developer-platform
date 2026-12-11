@@ -4,7 +4,6 @@ import {
   formatSfApiKey,
   generateSfApiKey,
   looksLikeApiKey,
-  parsePresentedApiKey,
   parseSfApiKey,
 } from "./api-key-format";
 
@@ -61,25 +60,9 @@ describe("sf_ keys", () => {
   });
 });
 
-describe("parsePresentedApiKey", () => {
-  it("classifies sf_ and legacy keys", () => {
-    const { key, keyId, secret } = FIRST_VECTOR;
-    expect(parsePresentedApiKey(key)).toEqual({ format: "sf", keyId, secret });
-    expect(parsePresentedApiKey("sk_live_abc")).toEqual({ format: "legacy", key: "sk_live_abc" });
-    expect(parsePresentedApiKey("sk_test_abc")).toEqual({ format: "legacy", key: "sk_test_abc" });
-  });
-
-  it("refuses anything else, including an sf_ key with a bad checksum", () => {
-    expect(parsePresentedApiKey("sk_prod_abc")).toBeNull();
-    expect(parsePresentedApiKey("sf_bad")).toBeNull();
-    expect(parsePresentedApiKey("pk_live_abc")).toBeNull();
-  });
-});
-
 describe("looksLikeApiKey", () => {
-  it("accepts both prefixes", () => {
+  it("tells an sf_ key from a session token", () => {
     expect(looksLikeApiKey("sf_x")).toBe(true);
-    expect(looksLikeApiKey("sk_x")).toBe(true);
     expect(looksLikeApiKey("eyJ.a.b")).toBe(false);
   });
 });

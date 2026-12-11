@@ -258,7 +258,7 @@ function rewriteSql(query: string): string {
   return (
     normalizeInsertConflictSyntax(replacePositionalPlaceholders(query))
       // biome-ignore lint/security/noSecrets: SQL datetime literal, not a secret.
-      .replaceAll("datetime('now')", "sdp_datetime_now()")
+      .replaceAll("datetime('now')", "sdp_iso_now()")
       .replaceAll("STRFTIME('%Y-%m-%dT%H:%M:%fZ','now')", "sdp_iso_now()")
   );
 }

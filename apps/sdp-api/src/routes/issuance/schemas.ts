@@ -1,4 +1,5 @@
 import { isDecimalString } from "@sdp/solana/amount";
+import { timestampInputSchema } from "@sdp/types/timestamps";
 import { TOKEN_TRANSACTION_STATUSES, TOKEN_TRANSACTION_TYPES } from "@sdp/types/tokens";
 import { isAddress } from "@solana/addresses";
 import { isSignature } from "@solana/kit";
@@ -373,11 +374,6 @@ export const issuanceTransactionWalletFilterSchema = z
 // Token List Query
 // ═══════════════════════════════════════════════════════════════════════════
 
-const tokenListTimestampSchema = z
-  .string()
-  .datetime({ offset: true })
-  .transform((value) => new Date(value).toISOString());
-
 /**
  * Lifecycle state as the dashboard presents it, which is *not* the raw `status`
  * column: a token is a draft until it has a mint (or a deploy timestamp),
@@ -415,8 +411,8 @@ export const listTokensQuerySchema = z.object({
   // current catalog hold legacy ids (`rwa`, `tokenized_security`), and the
   // facets endpoint hands the client the values actually present.
   template: z.string().trim().min(1).max(64).optional(),
-  createdAfter: tokenListTimestampSchema.optional(),
-  createdBefore: tokenListTimestampSchema.optional(),
+  createdAfter: timestampInputSchema.optional(),
+  createdBefore: timestampInputSchema.optional(),
   sortBy: tokenListSortBySchema.default("createdAt"),
   sortDirection: z.enum(["asc", "desc"]).default("desc"),
 });

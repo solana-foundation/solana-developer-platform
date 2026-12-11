@@ -4,7 +4,7 @@ import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { seedProjectApiKey } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
@@ -22,18 +22,13 @@ vi.mock("@sdp/types/release-channels", async (importOriginal) => {
 const ORGANIZATION_ID = "org_managed_release_channel";
 const PROJECT_ID = "prj_managed_release_channel";
 const USER_ID = "usr_managed_release_channel";
-const API_KEY = {
-  id: "key_managed_release_channel",
-  raw: "sk_test_managed_release_channel",
-  prefix: "sk_test_mrc",
-};
+const API_KEY = testApiKey("key_managed_release_channel");
 const CACHED_API_KEY: SeededApiKey = {
   id: API_KEY.id,
   organizationId: ORGANIZATION_ID,
   projectId: PROJECT_ID,
   grants: ALL_API_KEY_GRANTS,
   environment: "sandbox",
-  rateLimitTier: "standard",
   allowedIps: null,
   status: "active",
   expiresAt: null,
@@ -137,14 +132,14 @@ async function seedFixture(): Promise<void> {
     members: [],
     ids: { sandbox: PROJECT_ID, production: `${PROJECT_ID}_production` },
   });
-  const keyHash = await seedProjectApiKey(db, env, {
+  await seedProjectApiKey(db, env, {
     key: API_KEY,
     organizationId: ORGANIZATION_ID,
     projectId: PROJECT_ID,
     createdBy: USER_ID,
     grants: ALL_API_KEY_GRANTS,
   });
-  await seedApiKeyRow(env, keyHash, CACHED_API_KEY);
+  await seedApiKeyRow(env, API_KEY, CACHED_API_KEY);
   await seedManagedCustodyWallet(db, {
     organizationId: ORGANIZATION_ID,
     projectId: PROJECT_ID,

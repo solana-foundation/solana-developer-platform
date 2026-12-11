@@ -14,10 +14,7 @@ import { useRouter } from "next/navigation";
 import { type ReactNode, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { shortenAddress } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
-import {
-  formatDateTime,
-  formatDecimalAmount,
-} from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
+import { formatDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import { WizardFrame } from "@/components/wizard-frame";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
@@ -25,6 +22,7 @@ import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { copyPendingText } from "@/lib/copy-pending-text";
 import { type DashboardFetchResult, dashboardFetch } from "@/lib/dashboard-fetch";
+import { formatDateTime } from "@/lib/date-format";
 import { fetchResultAnswer } from "@/lib/idempotency";
 import { PAYMENT_REQUESTS_HREF, paymentRequestHref } from "@/lib/payments-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
@@ -240,7 +238,7 @@ function ExpiryField({ expiry, onChange }: { expiry: string; onChange: (next: st
       <FieldHint>
         {expiresAt
           ? t("DashboardPayments.requests.linkStopsWorking", {
-              date: formatDateTime(expiresAt.toISOString(), locale, timeZone) ?? "",
+              date: formatDateTime(locale, timeZone, expiresAt.toISOString()) ?? "",
             })
           : t("DashboardPayments.requests.linkStaysLive")}
       </FieldHint>

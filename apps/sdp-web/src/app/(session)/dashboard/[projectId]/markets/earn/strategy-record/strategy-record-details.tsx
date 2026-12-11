@@ -34,7 +34,7 @@ import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import type { TranslationValues } from "@/i18n/translate";
-import { formatDate, formatDateTime } from "@/lib/date-format";
+import { formatCalendarDate, formatDate, formatDateTime } from "@/lib/date-format";
 import { explorerAddressUrl, explorerTxUrl } from "@/lib/explorer";
 import { useClientNow } from "@/lib/use-client-now";
 import type {
@@ -323,7 +323,7 @@ function RedemptionSchedule({
                 {tierDeadlineLabel(tier.businessDays, t)}
                 <span className="block text-tertiary">
                   {/* A provider calendar date, not an instant to shift into the viewer's zone. */}
-                  {formatDate(locale, "UTC", tier.date) ?? tier.date}
+                  {formatCalendarDate(locale, tier.date) ?? tier.date}
                 </span>
               </dt>
               <dd className="shrink-0 tabular-nums">{usd.format(tier.liquidityUsd)}</dd>

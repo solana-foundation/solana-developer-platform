@@ -1,5 +1,4 @@
 import { createHmac } from "node:crypto";
-import { hashString } from "@sdp/payments/hash";
 import type { PaymentTransferStatus } from "@sdp/types/payments";
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
 import type { ExecutionContext } from "hono";
@@ -13,6 +12,7 @@ import {
 } from "@/services/organization-membership.service";
 import { DeletedOrganizationSecretsStore } from "@/services/stores/deleted-organization-secrets.store";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
+import { testApiKey } from "@/test/helpers/api-keys";
 import { readAuditActions } from "@/test/helpers/audit-logs";
 import { stubClerkBackend } from "@/test/helpers/clerk-backend";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
@@ -714,7 +714,11 @@ describe("Clerk webhooks", () => {
   // after the old account's deletion had cleared them.
   it("links a new Clerk account to a fresh person when a deletion of the old one commits first", async () => {
     await seedKnownOrganization();
-    stubClerkBackend(env);
+    // Clerk no longer has the old account, which the new one's sign-up checks first.
+    stubClerkBackend(env).answer({
+      status: 404,
+      body: { errors: [{ code: "resource_not_found" }] },
+    });
     const pseudonym = `deleted+${KNOWN_ADMIN.userId}@users.invalid`;
     let commitDeletion = () => {};
     const deletionHeld = new Promise<void>((resolve) => {
@@ -775,6 +779,62 @@ describe("Clerk webhooks", () => {
   });
 
   // Regression: sign-in wrote the mapping without the deletion's lock or check.
+  it.each([
+    { case: "Clerk deleted without a user.deleted reaching SDP", oldExists: false },
+    { case: "Clerk still has", oldExists: true },
+  ])(
+    "user.created for a new Clerk user first checks an earlier one $case",
+    async ({ oldExists }) => {
+      await seedKnownOrganization();
+      const clerk = stubClerkBackend(env);
+      clerk.answer(
+        oldExists
+          ? { status: 200, body: { id: OLD_CLERK_USER_ID } }
+          : { status: 404, body: { errors: [{ code: "resource_not_found" }] } }
+      );
+
+      const response = await simulateClerkWebhook({
+        type: "user.created",
+        data: {
+          id: NEW_CLERK_USER_ID,
+          primary_email_address_id: "email_signup",
+          email_addresses: [
+            {
+              id: "email_signup",
+              email_address: KNOWN_ADMIN.email,
+              verification: { status: "verified" },
+            },
+          ],
+        },
+      });
+
+      expect(response.status).toBe(200);
+      expect(clerk.requests).toEqual([
+        { method: "GET", path: `/users/${OLD_CLERK_USER_ID}`, body: null },
+      ]);
+      const linked = await getDb(env).queryOne<{ user_id: string }>(
+        "SELECT user_id FROM auth_user_identities WHERE provider = 'clerk' AND provider_user_id = ?",
+        [NEW_CLERK_USER_ID]
+      );
+      const adminMembership = (await knownOrganizationMemberships()).find(
+        (membership) => membership.user_id === KNOWN_ADMIN.userId
+      );
+      if (oldExists) {
+        expect(linked?.user_id).toBe(KNOWN_ADMIN.userId);
+        expect(adminMembership).toMatchObject({ status: "active" });
+      } else {
+        expect(linked?.user_id).toBeDefined();
+        expect(linked?.user_id).not.toBe(KNOWN_ADMIN.userId);
+        expect(adminMembership).toMatchObject({ status: "removed" });
+        expect(
+          await getDb(env).queryOne("SELECT email, status FROM users WHERE id = ?", [
+            KNOWN_ADMIN.userId,
+          ])
+        ).toEqual({ email: `deleted+${KNOWN_ADMIN.userId}@users.invalid`, status: "deleted" });
+      }
+    }
+  );
+
   it("refuses to link a Clerk user Clerk deleted, as a sign-in that raced its deletion would", async () => {
     await getDb(env).execute("INSERT INTO clerk_deleted_users (clerk_user_id) VALUES (?)", [
       "clerk_user_deleted_before_signin",
@@ -894,9 +954,7 @@ describe("Clerk webhooks", () => {
     const orgId = "org_webhook_cache_invalidation";
     const projectId = "prj_webhook_cache_invalidation";
     const userId = "usr_webhook_cache_invalidation";
-    const rawKey = ["sk", "test", "webhook", "cache", "invalidation"].join("_");
-    const keyId = "key_webhook_cache_invalidation";
-    const keyHash = await hashString(rawKey, env.API_KEY_PEPPER);
+    const key = testApiKey("key_webhook_cache_invalidation");
     const db = getDb(env);
     await db.batch([
       db
@@ -920,27 +978,19 @@ describe("Clerk webhooks", () => {
       members: [],
       ids: { sandbox: projectId, production: `${projectId}_production` },
     });
-    await db.batch([
-      db
-        .prepare(`INSERT INTO api_keys
-             (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status)
-           VALUES (?, ?, ?, ?, 'Webhook cache key', 'sk_test_web', ?, ?, 'active')`)
-        .bind(keyId, orgId, projectId, userId, keyHash, ALL_API_KEY_GRANTS),
-    ]);
-    await seedApiKeyRow(env, keyHash, {
-      id: keyId,
+    await seedApiKeyRow(env, key, {
+      id: key.id,
       organizationId: orgId,
       projectId,
       grants: ALL_API_KEY_GRANTS,
       environment: "sandbox",
-      rateLimitTier: "standard",
       allowedIps: null,
       status: "active",
       expiresAt: null,
       rotationDeadline: null,
     });
     const authedRequest = () =>
-      app.request("/v1/integrations", { headers: { Authorization: `Bearer ${rawKey}` } }, env);
+      app.request("/v1/integrations", { headers: { Authorization: `Bearer ${key.raw}` } }, env);
     expect((await authedRequest()).status).toBe(200);
     const res = await simulateClerkWebhook({
       type: "organization.deleted",

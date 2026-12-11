@@ -8,6 +8,7 @@ import {
   type SubmitOperation,
   submitOperationSchema,
 } from "@sdp/types/operations";
+import { isStoredDeadlineReached } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { type DatabaseExecutor, getDb } from "@/db/client";
 import {
@@ -185,8 +186,7 @@ export class OperationsService {
       // refuse a new custody proposal, never erase that recoverable submission.
       if (
         input.signedTransaction === undefined &&
-        operation.terms.expiresAt !== null &&
-        Date.parse(operation.terms.expiresAt) <= Date.now()
+        isStoredDeadlineReached(operation.terms.expiresAt, Date.now())
       )
         throw conflict("Operation terms expired; refresh before executing");
       if (

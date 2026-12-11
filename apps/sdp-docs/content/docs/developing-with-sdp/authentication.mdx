@@ -33,10 +33,10 @@ Authentication and authorization failures are always machine-distinguishable: th
 | --- | --- | --- | --- |
 | No API key on a keyed-only request | 401 | `UNAUTHORIZED` | |
 | Malformed or unknown key | 401 | `INVALID_API_KEY` | |
-| Key has been revoked, its organization was deleted, or its project was archived | 401 | `REVOKED_API_KEY` | |
+| Key has been revoked or replaced by a rotation, its organization was deleted, or its project was archived | 401 | `REVOKED_API_KEY` | |
 | Key is live but its organization is suspended; the key works again once SDP resumes it | 403 | `FORBIDDEN` | `reason: "organization_suspended"` |
 | The organization has no mainnet access yet, on a deployment that serves mainnet only | 403 | `FORBIDDEN` | `reason: "organization_not_admitted"` |
-| Key past its expiry or rotation deadline | 401 | `EXPIRED_API_KEY` | |
+| Key past its expiry | 401 | `EXPIRED_API_KEY` | |
 | Request origin not in the key's or the organization's IP allowlist | 403 | `FORBIDDEN` | `reason: "ip_not_allowed"` |
 | Route only a signed-in dashboard member may use, such as managing keys, members or the organization | 403 | `FORBIDDEN` | `reason: "human_session_required"` |
 | Key lacks the route's action, or the action a signature it asks for needs | 403 | `INSUFFICIENT_PERMISSIONS` | `action` names the missing action |
@@ -51,7 +51,7 @@ SDP decides again each time it signs on a key's behalf, so a change to the key o
 | --- | --- |
 | `wallet_out_of_scope` | The custody wallet is outside the key's wallet scope |
 | `wallet_purpose` | The custody wallet's purpose may not send payments: only a `transfer` wallet can be the source of a transfer, transfer batch, or recurring payment |
-| `principal_not_live` | The key was revoked, expired, or passed its rotation deadline during the request |
+| `principal_not_live` | The key was revoked, rotated, or expired during the request |
 | `organization_inactive` | The organization is suspended or deleted |
 | `production_not_enabled` | The project is a production project and the organization does not have production access |
 | `project_not_found` | The project no longer exists |

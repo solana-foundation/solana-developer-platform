@@ -5,6 +5,7 @@
  * and sets a Clerk auth context for downstream handlers.
  */
 
+import { invitationHasExpired } from "@sdp/types/organizations";
 import { normalizeOrganizationRole, type OrganizationRole } from "@sdp/types/roles";
 import type { Context, ContextVariableMap, Next } from "hono";
 import { getDb } from "@/db/client";
@@ -23,6 +24,7 @@ import { organizationNotActive, readActiveOrganizationSettings } from "@/lib/org
 import { recordOrganizationEntitlements } from "@/lib/production-entitlement";
 import { logEvent } from "@/runtime/money-path-events";
 import { AuditService } from "@/services/audit.service";
+import { mirrorMissedClerkUserDeletions } from "@/services/clerk-user-deletion.service";
 import {
   ClerkUsersService,
   verifiedPrimaryEmailFromClerkUser,
@@ -158,7 +160,7 @@ async function repairClerkEmails(
   if (!isPlausibleEmail(identityEmail)) {
     await db
       .prepare(
-        `UPDATE auth_user_identities SET email = ?, updated_at = sdp_datetime_now()
+        `UPDATE auth_user_identities SET email = ?, updated_at = sdp_iso_now()
          WHERE provider = 'clerk' AND provider_user_id = ?`
       )
       .bind(email, clerkUserId)
@@ -167,7 +169,7 @@ async function repairClerkEmails(
 }
 
 async function ensureClerkUser(
-  env: Env,
+  c: Context<{ Bindings: Env }>,
   db: DatabaseClient,
   clerkUserId: string,
   fallbackEmail: string
@@ -200,11 +202,15 @@ async function ensureClerkUser(
     return { userId: existing.user_id, email };
   }
 
-  const clerkUser = await new ClerkUsersService(env).getUser(clerkUserId);
+  const clerkUser = await new ClerkUsersService(c.env).getUser(clerkUserId);
   const normalizedEmail = verifiedPrimaryEmailFromClerkUser(clerkUser);
   if (!normalizedEmail) {
     throw unauthorized("Clerk primary email must be verified");
   }
+  // This Clerk user joins whoever holds its email, so an earlier Clerk user of
+  // theirs whose deletion never arrived is mirrored first: the new one must not
+  // inherit what the deleted one left behind.
+  await mirrorMissedClerkUserDeletions(c, db, { email: normalizedEmail, clerkUserId });
   // Under the Clerk user's lock, with its deletion checked there: a sign-in
   // that raced the user's deletion stores nothing (HOO-2303).
   const linked = await linkClerkIdentity(db, { clerkUserId, email: normalizedEmail });
@@ -255,7 +261,9 @@ async function ensureMembership(
     if (!pendingInvite) {
       throw await uninvitedRefusal(db, params);
     }
-    if (new Date(pendingInvite.expiresAt) <= new Date()) {
+    if (
+      invitationHasExpired({ status: "pending", expiresAt: pendingInvite.expiresAt }, new Date())
+    ) {
       await db
         .prepare("UPDATE invitations SET status = 'expired' WHERE id = ? AND status = 'pending'")
         .bind(pendingInvite.id)
@@ -291,16 +299,17 @@ async function ensureMembership(
       const claimed = await tx
         .prepare(
           `UPDATE invitations
-              SET status = 'accepted', accepted_at = datetime('now'), role = ?
-            WHERE id = ? AND status = 'pending'`
+              SET status = 'accepted', accepted_at = sdp_iso_now(), role = ?
+            WHERE id = ? AND status = 'pending'
+              AND sdp_parse_timestamp(expires_at) > clock_timestamp()
+           RETURNING sdp_parse_timestamp(expires_at) > clock_timestamp() AS still_valid`
         )
         .bind(role, pendingInvite.id)
-        .run();
+        .first<{ still_valid: boolean }>();
 
-      // Zero rows means it stopped being pending between the read and here.
-      // Revocation is the case that matters, and granting access off a
-      // just-revoked invitation is the failure worth refusing.
-      if (claimed === 0) {
+      // The predicate sees revocation. Check again in RETURNING because the
+      // update itself can wait on a row lock after evaluating its predicate.
+      if (!claimed?.still_valid) {
         throw unauthorized("Invitation is no longer valid");
       }
 
@@ -450,7 +459,7 @@ async function buildClerkContext(c: Context<{ Bindings: Env }>, payload: ClerkJw
     };
   }
 
-  const userIdentity = await ensureClerkUser(c.env, getDb(c.env), payload.sub as string, email);
+  const userIdentity = await ensureClerkUser(c, getDb(c.env), payload.sub as string, email);
 
   const role = await ensureMembership(c, {
     organizationId: knownOrganization.organization_id,
@@ -568,7 +577,7 @@ export function clerkSignupSessionMiddleware() {
       if (activeClerkOrgId && (await resolveClerkOrganization(db, activeClerkOrgId))) {
         throw badRequest("Clear the active organization before creating one");
       }
-      const user = await ensureClerkUser(c.env, db, payload.sub, email);
+      const user = await ensureClerkUser(c, db, payload.sub, email);
       c.set("clerkSignup", { userId: user.userId, clerkUserId: payload.sub, email: user.email });
       await next();
     });

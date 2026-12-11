@@ -17,9 +17,9 @@ import {
 } from "./earn-slippage";
 
 /**
- * The fields an Earn transaction dialog is built from. Each takes plain props and knows nothing
- * of deposits or withdrawals, so the deposit dialog and the withdraw dialog (PRO-2680) draw the
- * same field, amount, tolerance and summary label.
+ * The fields an Earn action section is built from. Each takes plain props and knows nothing of
+ * deposits or withdrawals, so the deposit and the withdrawal draw the same field, amount,
+ * tolerance and summary label.
  */
 
 /**
@@ -146,13 +146,13 @@ export function EarnAmountField({
 const CUSTOM_SLIPPAGE = "custom";
 
 /**
- * A slippage tolerance as one summary row: its label, then the tolerance, which opens the presets
- * and Custom under the row. The panel stays open while the choice is no tolerance the range
- * allows, and names the range, so a tolerance the API would refuse is never left behind closed.
+ * A slippage tolerance as a summary row's value: the tolerance, which opens the presets and Custom
+ * under it. The panel stays open while the choice is no tolerance the range allows, and names the
+ * range, so a tolerance the API would refuse is never left behind closed.
  *
- * @param props.id - Prefixes the row's ids.
- * @param props.label - The row's label; it also names the presets and the custom field.
- * @param props.help - What the (i) beside the label says.
+ * @param props.id - Prefixes the control's ids.
+ * @param props.label - Names the presets and the custom field.
+ * @param props.labelId - The row label's id, which names the toggle with the value.
  * @param props.choice - The preset or custom percentage chosen.
  * @param props.range - The tolerances allowed, in basis points.
  * @param props.presets - The tolerances one press sets, in basis points.
@@ -160,10 +160,10 @@ const CUSTOM_SLIPPAGE = "custom";
  * @param props.onToggle - Opens or closes the panel.
  * @param props.onChange - Takes the new choice.
  */
-export function EarnSlippageField({
+export function EarnSlippageControl({
   id,
   label,
-  help,
+  labelId,
   choice,
   range,
   presets,
@@ -174,7 +174,7 @@ export function EarnSlippageField({
 }: {
   id: string;
   label: string;
-  help?: string;
+  labelId: string;
   choice: EarnSlippageChoice;
   range: EarnSlippageRange;
   presets: readonly number[];
@@ -187,41 +187,35 @@ export function EarnSlippageField({
   const locale = useLocale();
   const bps = earnSlippageBps(choice, range);
   const expanded = open || bps === undefined;
-  const labelId = `${id}-label`;
   const valueId = `${id}-value`;
   const panelId = `${id}-panel`;
   return (
-    <div className="py-3.5">
-      <div className="flex items-center justify-between gap-4">
-        <span className="flex min-w-0 items-center gap-1 text-body text-secondary">
-          <span id={labelId}>{label}</span>
-          {help ? <InfoHint text={help} /> : null}
+    // A summary row's value is a `dd`, which takes blocks, so the panel can sit under the toggle.
+    <div className="flex max-w-full flex-col items-end gap-2">
+      <button
+        type="button"
+        aria-labelledby={`${labelId} ${valueId}`}
+        aria-controls={expanded ? panelId : undefined}
+        aria-expanded={expanded}
+        disabled={disabled}
+        className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded-sm text-body text-primary tabular-nums hover:text-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-strong disabled:pointer-events-none disabled:opacity-40"
+        // While the choice is no tolerance the panel cannot close, so a press changes nothing:
+        // toggling here would close it under the user on their next valid keystroke.
+        onClick={bps === undefined ? undefined : onToggle}
+      >
+        <span id={valueId}>
+          {bps === undefined
+            ? t("DashboardEarn.core.slippageNotSet")
+            : formatBasisPoints(bps, locale)}
         </span>
-        <button
-          type="button"
-          aria-labelledby={`${labelId} ${valueId}`}
-          aria-controls={expanded ? panelId : undefined}
-          aria-expanded={expanded}
-          disabled={disabled}
-          className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded-sm text-body text-primary tabular-nums hover:text-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-border-strong disabled:pointer-events-none disabled:opacity-40"
-          // While the choice is no tolerance the panel cannot close, so a press changes nothing:
-          // toggling here would close it under the user on their next valid keystroke.
-          onClick={bps === undefined ? undefined : onToggle}
-        >
-          <span id={valueId}>
-            {bps === undefined
-              ? t("DashboardEarn.core.slippageNotSet")
-              : formatBasisPoints(bps, locale)}
-          </span>
-          <ChevronDownIcon
-            aria-hidden="true"
-            className={cn(
-              "size-4 text-tertiary transition-transform duration-150 ease-out motion-reduce:transition-none",
-              expanded && "rotate-180"
-            )}
-          />
-        </button>
-      </div>
+        <ChevronDownIcon
+          aria-hidden="true"
+          className={cn(
+            "size-4 text-tertiary transition-transform duration-150 ease-out motion-reduce:transition-none",
+            expanded && "rotate-180"
+          )}
+        />
+      </button>
       {expanded ? (
         <EarnSlippagePanel
           id={id}
@@ -239,7 +233,7 @@ export function EarnSlippageField({
 }
 
 /**
- * The slippage row's panel: the presets and Custom, then the range a tolerance must fall in,
+ * The slippage control's panel: the presets and Custom, then the range a tolerance must fall in,
  * read out as an error while the choice is outside it.
  *
  * @param props.bps - The choice in basis points; undefined while it is outside the range.
@@ -272,7 +266,7 @@ function EarnSlippagePanel({
   };
   return (
     // The choices sit under the value they set, as a summary row's value does.
-    <div id={`${id}-panel`} className="mt-3 flex flex-col items-end gap-2">
+    <div id={`${id}-panel`} className="flex max-w-full flex-col items-end gap-2">
       <div className="flex max-w-full flex-wrap items-center justify-end gap-2">
         <SegmentedControl
           ariaLabel={label}
@@ -335,13 +329,22 @@ function EarnSlippagePanel({
 /**
  * A summary row's label with an (i) that explains it.
  *
+ * @param props.id - The label's id, for a control in the row's value that it names.
  * @param props.label - The row's label.
  * @param props.hint - What the (i) says.
  */
-export function EarnSummaryLabel({ label, hint }: { label: string; hint: string }) {
+export function EarnSummaryLabel({
+  id,
+  label,
+  hint,
+}: {
+  id?: string;
+  label: string;
+  hint: string;
+}) {
   return (
     <span className="inline-flex items-center gap-1">
-      {label}
+      <span id={id}>{label}</span>
       <InfoHint text={hint} />
     </span>
   );

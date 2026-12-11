@@ -24,8 +24,10 @@ import {
   type SdpReleaseChannel,
 } from "@sdp/types/release-channels";
 import { normalizeOrganizationRole } from "@sdp/types/roles";
+import { isStoredDeadlineReached } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { type DatabaseExecutor, getDb } from "@/db/client";
+import { paymentRequestExpiryTextSql } from "@/db/postgres-utils";
 import { type ApiKeyLifecycleColumns, apiKeyRowRefusal } from "@/lib/api-key-rotation";
 import { type ApiKeyContext, walletAccessAllows } from "@/lib/auth";
 import { AppError } from "@/lib/errors";
@@ -506,9 +508,7 @@ export function decidePrincipal(
       if (
         !request ||
         !mayActInStatus(PAYMENT_REQUEST_MOVEMENT_STATUSES, movement, actions, request.status) ||
-        (actions !== null &&
-          request.expiresAt !== null &&
-          Date.parse(request.expiresAt) <= facts.readAt)
+        (actions !== null && isStoredDeadlineReached(request.expiresAt, facts.readAt))
       ) {
         return refuse("principal_not_live");
       }
@@ -884,7 +884,7 @@ async function readMoneyAdmissionFactsWith(
                         AND owner.project_id = ss.project_id
                    )
               END AS subscription_recurring_owned,
-              pr.status AS request_status, pr.expires_at AS request_expires_at
+              pr.status AS request_status, ${paymentRequestExpiryTextSql("pr.")} AS request_expires_at
          FROM projects p
          JOIN organizations o ON o.id = p.organization_id
          LEFT JOIN api_keys ak

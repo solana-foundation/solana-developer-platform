@@ -250,16 +250,50 @@ describe("strategyRecordHoldings", () => {
     });
   });
 
-  it("waits on the next full read while a targeted read withholds the summary", () => {
-    const holdings = strategyRecordHoldings(
-      strategy(),
-      reads({
-        summary: undefined,
-        lastCertifiedSummary: summary([{ costBasis: "1840", earned: "5.99" }]),
+  it("reads net principal from the open positions while a targeted read withholds the summary", () => {
+    const certified = summary([{ costBasis: "1840", earned: "5.99" }]);
+    const withheld = (overrides: Partial<StrategyRecordReads>) =>
+      strategyRecordHoldings(
+        strategy(),
+        reads({ summary: undefined, lastCertifiedSummary: certified, ...overrides })
+      );
+    // The targeted read states each position fresh; the last full read predates the movement.
+    // The summary's net principal is the positions' sum, but its earned counts a holding two
+    // positions claim at its value once, so earned waits for the next full read.
+    expect(
+      withheld({
+        positions: [
+          position(),
+          position({ id: "position-2", custodyWalletId: "wallet-2", costBasis: "-200.5" }),
+        ],
       })
-    );
-    expect(holdings).toMatchObject({
+    ).toMatchObject({
+      position: { earned: { kind: "pending" }, deposited: { kind: "value", value: "999.5" } },
+    });
+    // One position the ledger can't state yet holds back the strategy's figure, as the summary's.
+    expect(
+      withheld({
+        positions: [
+          position(),
+          position({
+            id: "position-2",
+            custodyWalletId: "wallet-2",
+            costBasis: null,
+            earned: null,
+          }),
+        ],
+      })
+    ).toMatchObject({
       position: { earned: { kind: "pending" }, deposited: { kind: "pending" } },
+    });
+    // Balances still settling, or a scope whose next total won't state one, add no figure.
+    expect(withheld({ refreshing: true })).toMatchObject({
+      position: { earned: { kind: "pending" }, deposited: { kind: "pending" } },
+    });
+    expect(
+      withheld({ lastCertifiedSummary: { ...certified, costBasisCoverage: "unknown" } })
+    ).toMatchObject({
+      position: { earned: { kind: "unread" }, deposited: { kind: "unread" } },
     });
   });
 

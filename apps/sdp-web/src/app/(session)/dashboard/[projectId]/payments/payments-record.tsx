@@ -94,11 +94,13 @@ export function RecordRow({
   label,
   help,
   copy,
+  action,
   children,
 }: {
   label: string;
   help?: string;
   copy?: string;
+  action?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -113,6 +115,7 @@ export function RecordRow({
       <dd className="flex min-w-0 items-center gap-1 text-right text-body text-primary">
         <span className="min-w-0 truncate">{children}</span>
         {copy ? <RecordCopyButton value={copy} label={label} /> : null}
+        {action}
       </dd>
     </div>
   );

@@ -23,7 +23,7 @@ export function registerOrganizationPaths(registry: OpenAPIRegistry) {
     summary: "Create organization",
     operationId: "createOrganization",
     description:
-      "Creates the caller's organization and makes them its admin, with a Sandbox and a Production project. Called with a signed-in Clerk session that has no active organization. A person creates one organization: repeating the request with the same name finishes or returns it, and another name is refused (409).",
+      "Creates the caller's organization and makes them its admin, with a Sandbox and a Production project. Called with a signed-in Clerk session that has no active organization. A person holds one organization they created: repeating the request with the same name finishes or returns it (restoring the caller's Clerk membership if Clerk lost it), and another name is refused (409, `details.reason` `organization_already_created` with `details.organizationName` and `details.organizationId`). Sending `organizationId` reopens that organization and never creates one: 404 once the caller no longer holds it. A membership Clerk lost is restored only for a Clerk user linked after the caller was admitted; one an operator removed in Clerk is mirrored as a removal and refused (409). A creator who no longer belongs to their organization may create another.",
     security: [{ clerkBearerAuth: [] }],
     request: {
       body: { required: true, content: jsonContent(createOrganizationRequestSchema) },
@@ -33,7 +33,7 @@ export function registerOrganizationPaths(registry: OpenAPIRegistry) {
         description: "Organization created",
         content: jsonContent(createOrganizationResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 409, 429, 500]),
+      ...errorResponses(errorResponseSchema, [400, 401, 404, 409, 429, 500]),
     },
   });
 

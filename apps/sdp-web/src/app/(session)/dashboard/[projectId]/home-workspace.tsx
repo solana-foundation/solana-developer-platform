@@ -2,6 +2,7 @@
 
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import { assertNever, type PaymentsDashboardWallet } from "@sdp/types/payments";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { Badge } from "@sdp/ui/badge";
 import { Button } from "@sdp/ui/button";
@@ -11,7 +12,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@sdp/u
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import { CoinsIcon, KeyIcon, ReceiptIcon, WalletIcon } from "lucide-react";
 import Link from "next/link";
-import { Fragment, useMemo } from "react";
+import { Fragment } from "react";
 import { DashboardQuickStart } from "@/components/dashboard-quick-start";
 import {
   dashboardOverviewColumnsClassName,
@@ -24,11 +25,13 @@ import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import { useCanWrite, useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { useTimeZone } from "@/i18n/time-zone";
 import { readApiErrorMessage } from "@/lib/api-error";
 import {
   DASHBOARD_PAYMENTS_SUBNAV_HREFS,
   DASHBOARD_SIDE_NAV_HREFS,
 } from "@/lib/dashboard-navigation-loading";
+import { formatDateTime } from "@/lib/date-format";
 import { useEarnReceiptTokens, withReceiptTokenNames } from "@/lib/earn-receipt-tokens";
 import { explorerAddressUrl, explorerTxUrl } from "@/lib/explorer";
 import { useProjectHref } from "@/lib/use-dashboard-project";
@@ -422,21 +425,14 @@ function OverviewActions({ tiles }: { tiles: readonly OverviewTile[] }) {
   );
 }
 
-const ACTIVITY_TIMESTAMP_FORMAT: Intl.DateTimeFormatOptions = {
-  dateStyle: "medium",
-  timeStyle: "short",
-};
-
-/**
- * "Sep 25, 2026, 10:00 AM" in the viewer's own timezone. It renders only inside an open tooltip,
- * so only in the browser after hydration: the server's timezone never reaches the markup.
- */
-function ActivityTimestamp({ date, locale }: { date: Date; locale: string }) {
-  const formatter = useMemo(
-    () => new Intl.DateTimeFormat(locale, ACTIVITY_TIMESTAMP_FORMAT),
-    [locale]
+/** The exact instant behind a relative activity label, in the viewer's zone. */
+function ActivityTimestamp({ timestampMs, locale }: { timestampMs: number; locale: string }) {
+  const timeZone = useTimeZone();
+  return (
+    <time dateTime={new Date(timestampMs).toISOString()}>
+      {formatDateTime(locale, timeZone, timestampMs)}
+    </time>
   );
-  return <time dateTime={date.toISOString()}>{formatter.format(date)}</time>;
 }
 
 function activityStatusLabel(
@@ -541,8 +537,8 @@ function RecentActivity({
             </TableHeader>
             <TableBody>
               {rows.map((row) => {
-                const createdAt = new Date(row.createdAt);
-                const hasTimestamp = !Number.isNaN(createdAt.getTime());
+                const createdAtMs = parseStoredTimestamp(row.createdAt);
+                const hasTimestamp = !Number.isNaN(createdAtMs);
                 const timeLabel = formatRelativeTime(row.createdAt, locale);
                 // `row.token` is resolved against issued tokens only; the balances carry the
                 // symbols for everything else.
@@ -563,7 +559,7 @@ function RecentActivity({
                             <span>{timeLabel}</span>
                           </TooltipTrigger>
                           <TooltipContent side="top" className="text-xs">
-                            <ActivityTimestamp date={createdAt} locale={locale} />
+                            <ActivityTimestamp timestampMs={createdAtMs} locale={locale} />
                           </TooltipContent>
                         </Tooltip>
                       ) : (

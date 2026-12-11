@@ -5,7 +5,7 @@ import { app } from "@/index";
 import type { apiKeyCreateSchema } from "@/routes/api-keys/schemas";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { seedProjectApiKey } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import { authenticateTestClerkUser } from "@/test/helpers/clerk";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
@@ -22,11 +22,7 @@ const OTHER_ORGANIZATION_ID = "org_custody_cross_project_other";
 const OTHER_ORGANIZATION_SANDBOX_PROJECT_ID = "prj_custody_cross_project_other_sandbox";
 const OTHER_ORGANIZATION_PRODUCTION_PROJECT_ID = "prj_custody_cross_project_other_production";
 const REQUESTER_WALLET_ID = "privy_wallet_requester";
-const API_KEY = {
-  id: "key_custody_cross_project",
-  raw: "sk_test_custody_cross_project",
-  prefix: "sk_test_ccp",
-};
+const API_KEY = testApiKey("key_custody_cross_project");
 
 const OWNER_WALLETS = [
   {

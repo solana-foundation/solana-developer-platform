@@ -6,10 +6,6 @@ import { Label } from "@sdp/ui/label";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useState, useTransition } from "react";
 import { toast } from "sonner";
-import {
-  formatDate,
-  formatDateTime,
-} from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import { updateWalletLabelAction } from "@/app/(session)/dashboard/[projectId]/wallets/actions";
 import { custodyQueryKeys } from "@/app/(session)/dashboard/[projectId]/wallets/custody-query-key";
 import { useWalletActions } from "@/app/(session)/dashboard/[projectId]/wallets/use-wallet-actions";
@@ -19,6 +15,7 @@ import { RecordBlock, RecordLine, RecordStack } from "@/components/refresh-recor
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
+import { formatDate, formatDateTime } from "@/lib/date-format";
 import { useActionIdempotencyKey } from "@/lib/use-action-idempotency-key";
 import type { WalletPageView } from "./wallet-detail.shared";
 
@@ -162,7 +159,7 @@ function OwnershipBlock({ wallet }: { wallet: WalletPageView }) {
           >
             {lastProof ? (
               t("DashboardCustody.walletProofPassed", {
-                time: formatDateTime(lastProof.at, locale, timeZone) ?? "",
+                time: formatDateTime(locale, timeZone, lastProof.at) ?? "",
               })
             ) : (
               <span className="text-tertiary">{t("DashboardCustody.walletProofNever")}</span>
@@ -228,7 +225,7 @@ export function WalletSettingsTab({ wallet }: { wallet: WalletPageView }) {
             label={t("DashboardCustody.created")}
             hint={t("DashboardCustody.walletCreatedFixedInfo")}
           >
-            {formatDate(wallet.createdAt, locale, timeZone) ?? "—"}
+            {formatDate(locale, timeZone, wallet.createdAt) ?? "—"}
           </RecordLine>
         </dl>
       </RecordBlock>

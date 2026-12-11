@@ -16,7 +16,7 @@ import { useState, useTransition } from "react";
 import { toast } from "sonner";
 import useSWR from "swr";
 import { z } from "zod";
-import { API_KEYS_PAGE_PATH } from "@/app/(session)/dashboard/[projectId]/api-keys/api-key-flash";
+import { API_KEYS_PAGE_PATH } from "@/app/(session)/dashboard/[projectId]/api-keys/api-keys.data";
 import { RecordFacts } from "@/app/(session)/dashboard/[projectId]/payments/payments-record";
 import { EntityLink } from "@/components/entity-link";
 import { useTranslations } from "@/i18n/provider";

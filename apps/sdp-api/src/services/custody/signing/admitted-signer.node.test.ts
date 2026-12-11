@@ -9,6 +9,7 @@ import {
 import { signingTimedOut } from "@/services/custody/signing/sign-with-wallet";
 import { isCustodySigningDeadline } from "@/services/custody/signing/signing-timeout";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
+import { env } from "@/test/helpers/env";
 
 aroundEach((runTest) => inSandboxScope(runTest));
 
@@ -20,7 +21,8 @@ describe("custody client handlers", () => {
     "refuses %s for a provider that offers none as PROVIDER_NOT_CONFIGURED",
     async (_handlers, handlersOf) => {
       const client = await custodyClient({
-        credential: { provider: "privy", appId: "privy-app", appSecret: "privy-secret" },
+        env,
+        access: { provider: "privy", credential: { mode: "managed" } },
         custodyMode: "byok",
         admit: async () => {},
       });

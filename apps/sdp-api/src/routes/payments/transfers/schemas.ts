@@ -1,4 +1,5 @@
 import { PAYMENT_TRANSFER_STATUSES, PAYMENT_TRANSFER_TYPES } from "@sdp/types/payments";
+import { timestampInputSchema } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { rampProviderSchema } from "@/routes/payments/ramps/schemas";
 import {
@@ -27,11 +28,6 @@ export const transferDirectionSchema = z.enum(["inbound", "outbound"]);
 export const transferStatusSchema = z.enum(PAYMENT_TRANSFER_STATUSES);
 export const transferTypeSchema = z.enum(PAYMENT_TRANSFER_TYPES);
 
-const transferFilterTimestampSchema = z
-  .string()
-  .datetime({ offset: true })
-  .transform((value) => new Date(value).toISOString());
-
 export const listTransfersQuerySchema = z.strictObject({
   custodyWalletId: z.string().min(1).optional(),
   search: z
@@ -58,8 +54,8 @@ export const listTransfersQuerySchema = z.strictObject({
   counterpartyId: z.string().min(1).optional(),
   provider: rampProviderSchema.optional(),
   providerReference: z.string().min(1).optional(),
-  from: transferFilterTimestampSchema.optional(),
-  to: transferFilterTimestampSchema.optional(),
+  from: timestampInputSchema.optional(),
+  to: timestampInputSchema.optional(),
   includeObserved: z
     .enum(["true", "false"])
     .transform((value) => value === "true")

@@ -100,7 +100,7 @@ export function changeOrganizationControl(
       .prepare(
         `UPDATE organizations
             SET status = ?, status_control_version = status_control_version + 1,
-                updated_at = sdp_datetime_now()
+                updated_at = sdp_iso_now()
           WHERE id = ? AND status = ? AND status_control_version = ?
           RETURNING id, name, status, status_control_version`
       )

@@ -29,23 +29,24 @@ INSERT INTO organization_members (id, organization_id, user_id, role, status) VA
 INSERT INTO projects (id, organization_id, name, slug, environment, status, created_by) VALUES
     ('prj_test123456789', 'org_test123456789', 'Default Sandbox Project', 'default-sandbox', 'sandbox', 'active', 'usr_test123456789');
 
--- Create a test API key
--- key_hash is derived from the documented dev key under this database's
--- API_KEY_PEPPER (HMAC-SHA-256, pgcrypto), so it matches what auth computes and
--- can never drift from the key. `pnpm db:seed:local` passes the pepper as the
--- psql variable `pepper` and refuses without it: the API has no unpeppered path
--- (HOO-2219). In production, never seed this key.
+-- Create a test API key: sf_0000000000000001_LocalDevelopmentKeyNeverUseOutsideLocal00013scqQ3
+-- key_hash is its secret's HMAC-SHA-256 under this database's API_KEY_PEPPER
+-- (pgcrypto), so it matches what auth computes and can never drift from the
+-- key. `pnpm db:seed:local` passes the pepper as the psql variable `pepper` and
+-- refuses without it: the API has no unpeppered path (HOO-2219). In
+-- production, never seed this key.
 INSERT INTO api_keys (
-    id, organization_id, project_id, created_by, name, key_prefix, key_hash,
-    grants, rate_limit_tier, status
+    id, organization_id, project_id, created_by, name, key_prefix, public_id, key_hash,
+    grants, status
 ) VALUES (
     'key_test123456789',
     'org_test123456789',
     'prj_test123456789',
     'usr_test123456789',
     'Development Key',
-    'sk_test_abc',
-    encode(hmac('sk_test_abcdefghijklmnopqrstuvwxyz123456', :'pepper', 'sha256'), 'hex'),
+    'sf_0000000000000001',
+    '0000000000000001',
+    encode(hmac('LocalDevelopmentKeyNeverUseOutsideLocal0001', :'pepper', 'sha256'), 'hex'),
     ARRAY(SELECT unnest(ARRAY[
       'transfers.read', 'transfers.execute', 'transfer_batches.read', 'transfer_batches.execute',
       'payment_requests.read', 'payment_requests.manage', 'counterparties.read',
@@ -54,6 +55,5 @@ INSERT INTO api_keys (
       'subscriptions.execute', 'wallets.read', 'wallets.manage', 'wallets.execute',
       'integrations.read'
     ])),
-    'standard',
     'active'
 );

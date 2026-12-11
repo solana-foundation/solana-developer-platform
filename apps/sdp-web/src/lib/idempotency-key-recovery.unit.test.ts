@@ -86,12 +86,18 @@ describe("unresolved Treasury intent identity", () => {
     }
   });
 
-  it("keeps entries an earlier build wrote, whatever extra fields they carry", () => {
+  it("isolates current claims from entries in the obsolete namespace", () => {
     sessionStorage.setItem(
       "test:legacy",
       JSON.stringify([{ id: "intent", value: "old-key", createdAt: 0, expiresAt: 1 }])
     );
-    expect(createIdempotencyKeyStore("test:legacy").claim("intent").key).toBe("old-key");
+    const store = createIdempotencyKeyStore("test:legacy");
+    expect(store.has("intent")).toBe(false);
+    expect(store.claim("intent", () => "fresh-key")).toEqual({
+      key: "fresh-key",
+      persisted: true,
+      outlived: false,
+    });
   });
 
   it.each(["deposit", "withdrawal"])(

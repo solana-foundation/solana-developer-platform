@@ -1,10 +1,10 @@
-import { hashString } from "@sdp/payments/hash";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
+import { testApiKey, testApiKeyHash } from "@/test/helpers/api-keys";
 import { authenticateTestClerkUser, clerkHeaders } from "@/test/helpers/clerk";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
@@ -28,11 +28,7 @@ const TEST_USER = {
   email: "api-key-wallet-scope@example.com",
 };
 
-const TEST_API_KEY = {
-  id: "key_api_key_wallet_scope",
-  raw: "sk_test_api_key_wallet_scope",
-  prefix: "sk_test_api",
-};
+const TEST_API_KEY = testApiKey("key_api_key_wallet_scope");
 
 const TEST_SEEDED_API_KEY: SeededApiKey = {
   id: TEST_API_KEY.id,
@@ -40,7 +36,6 @@ const TEST_SEEDED_API_KEY: SeededApiKey = {
   projectId: TEST_PROJECT.id,
   grants: ALL_API_KEY_GRANTS,
   environment: "sandbox",
-  rateLimitTier: "standard",
   allowedIps: null,
   status: "active",
   expiresAt: null,
@@ -69,8 +64,7 @@ async function installListFailureConstraint(): Promise<void> {
 }
 
 async function seedAuthAndWallets(): Promise<void> {
-  const keyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
-  await seedApiKeyRow(env, keyHash, TEST_SEEDED_API_KEY);
+  await seedApiKeyRow(env, TEST_API_KEY, TEST_SEEDED_API_KEY);
 
   await getDb(env).batch([
     getDb(env)
@@ -99,8 +93,9 @@ async function seedAuthAndWallets(): Promise<void> {
     getDb(env)
       .prepare(
         `INSERT INTO api_keys
-           (id, organization_id, project_id, created_by, name, key_prefix, key_hash, grants, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           (id, organization_id, project_id, created_by, name, key_prefix, public_id, key_hash,
+            grants, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         TEST_API_KEY.id,
@@ -109,7 +104,8 @@ async function seedAuthAndWallets(): Promise<void> {
         TEST_USER.id,
         "Admin test key",
         TEST_API_KEY.prefix,
-        keyHash,
+        TEST_API_KEY.publicId,
+        await testApiKeyHash(env, TEST_API_KEY),
         ALL_API_KEY_GRANTS,
         "active"
       ),
@@ -341,7 +337,6 @@ describe("API key wallet scope routes", () => {
   });
 
   it("narrows a selected key's wallet list and wallet detail, read fresh", async () => {
-    const keyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
     const asKey = (path: string) =>
       app.request(path, { headers: { Authorization: `Bearer ${TEST_API_KEY.raw}` } }, env);
     const listed = async () => {
@@ -355,7 +350,7 @@ describe("API key wallet scope routes", () => {
 
     expect(await listed()).toEqual(["cwlt_scope_a", "cwlt_scope_b"]);
 
-    await seedApiKeyRow(env, keyHash, {
+    await seedApiKeyRow(env, TEST_API_KEY, {
       ...TEST_SEEDED_API_KEY,
       walletScope: "selected",
       walletIds: ["cwlt_scope_a"],
@@ -364,7 +359,7 @@ describe("API key wallet scope routes", () => {
     expect((await asKey("/v1/wallets/wal_scope_b?includeBalance=false")).status).toBe(404);
     expect((await asKey("/v1/wallets/wal_scope_a?includeBalance=false")).status).toBe(200);
 
-    await seedApiKeyRow(env, keyHash, {
+    await seedApiKeyRow(env, TEST_API_KEY, {
       ...TEST_SEEDED_API_KEY,
       walletScope: "selected",
       walletIds: [],

@@ -9,8 +9,8 @@ import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
 import {
   dashboardDataResponse,
   dashboardErrorResponse,
-  type SentDashboardRequest,
   sentDashboardRequests,
+  sentDashboardWrites,
   stubDashboardFetch,
 } from "@/test/dashboard-fetch";
 import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
@@ -22,10 +22,6 @@ vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 function refused(): Response {
   return dashboardErrorResponse(503, "upstream unavailable");
-}
-
-function mutations(fetchMock: Parameters<typeof sentDashboardRequests>[0]): SentDashboardRequest[] {
-  return sentDashboardRequests(fetchMock).filter((request) => request.method !== "GET");
 }
 
 const MEMBERS_TAB_URL = `/dashboard/${SANDBOX_PROJECT.id}/settings?tab=members`;
@@ -76,7 +72,7 @@ describe("MemberActions role change", () => {
     rerender(row("mem_test_2", "member"));
     await choose("Make admin", 4);
 
-    const sent = mutations(fetchMock);
+    const sent = sentDashboardWrites(fetchMock);
     const keys = sent.map((request) => request.idempotencyKey);
     expect(sent.map(({ method, path, body }) => [method, path, body])).toEqual([
       ["PATCH", "/api/dashboard/members/mem_test_1", { role: "admin" }],
@@ -117,7 +113,9 @@ describe("MemberActions role choices", () => {
 
     await user.click(screen.getByRole("menuitem", { name: "Make read-only" }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
-    expect(mutations(fetchMock).map((request) => request.body)).toEqual([{ role: "viewer" }]);
+    expect(sentDashboardWrites(fetchMock).map((request) => request.body)).toEqual([
+      { role: "viewer" },
+    ]);
   });
 });
 
@@ -153,7 +151,7 @@ describe("MemberActions removal", () => {
       )
     ).toBeTruthy();
     await waitFor(() =>
-      expect(mutations(fetchMock)).toEqual([
+      expect(sentDashboardWrites(fetchMock)).toEqual([
         {
           path: "/api/dashboard/members/mem_test_keys_failed",
           method: "DELETE",

@@ -27,6 +27,11 @@ import {
   SDP_PROGRESS_OPERATION_STATUSES,
   TERMINAL_OPERATION_STATUSES,
 } from "@sdp/types/operations";
+import {
+  normalizeNullableStoredTimestamp,
+  parseStoredTimestamp,
+  timestampInputSchema,
+} from "@sdp/types/timestamps";
 import { z } from "zod";
 import { notifyChangeWithin } from "@/db/change-notifications";
 import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
@@ -50,7 +55,7 @@ const RECENT_OPERATION_EXECUTION_SQL = `error IS NULL
       AND attempt.environment = operations.environment
       AND attempt.action_id = operations.action_id
       AND attempt.action_version = operations.action_version
-      AND attempt.execution_requested_at::timestamptz > now() - interval '2 minutes')`;
+      AND sdp_parse_timestamp(attempt.execution_requested_at) > now() - interval '2 minutes')`;
 
 /** Every operation access carries exact tenant, project and cluster scope. */
 export interface OperationScope {
@@ -158,6 +163,40 @@ export type OperationReplacementEvidence =
   | { kind: "never_dispatched" }
   | { kind: "resolved_attempt"; resourceRef: OperationReference };
 
+const operationTermsForWriteSchema = operationTermsSchema.extend({
+  expiresAt: timestampInputSchema.nullable(),
+});
+
+const operationNextActionForWriteSchema = operationNextActionSchema.transform((action) =>
+  action.type === "sign_transaction"
+    ? { ...action, expiresAt: normalizeNullableStoredTimestamp(action.expiresAt) }
+    : action
+);
+
+// Canonicalize valid historical expiries before applying the public schema.
+const storedOperationExpirySchema = z
+  .string()
+  .transform((value) => {
+    const expiryMs = parseStoredTimestamp(value);
+    return Number.isFinite(expiryMs) ? new Date(expiryMs).toISOString() : value;
+  })
+  .nullable()
+  .pipe(operationTermsSchema.shape.expiresAt);
+
+const storedOperationTermsSchema = operationTermsSchema.extend({
+  expiresAt: storedOperationExpirySchema,
+});
+
+const storedSignActionExpirySchema = z.looseObject({
+  type: z.literal("sign_transaction"),
+  expiresAt: storedOperationExpirySchema,
+});
+
+const storedOperationNextActionSchema = z.preprocess((value) => {
+  const action = storedSignActionExpirySchema.safeParse(value);
+  return action.success ? action.data : value;
+}, operationNextActionSchema);
+
 const rowSchema = z.object({
   id: z.string(),
   organization_id: z.string(),
@@ -174,8 +213,8 @@ const rowSchema = z.object({
   action_id: z.string(),
   action_version: z.number(),
   action_purpose: z.enum(["execute", "cancel"]),
-  next_action: operationNextActionSchema.nullable(),
-  terms: operationTermsSchema,
+  next_action: storedOperationNextActionSchema.nullable(),
+  terms: storedOperationTermsSchema,
   swap_terms: z.strictObject({ actionId: z.string(), swap: operationSwapTermsSchema }).nullable(),
   build_ref: operationReferenceSchema.nullable(),
   resource_ref: operationReferenceSchema.nullable(),
@@ -210,7 +249,7 @@ const OPERATION_COLUMNS = `id, organization_id, project_id, environment, kind, s
   intent, source, principal, action_principal, request_key, fingerprint, action_id,
   action_version, action_purpose, next_action, terms, swap_terms, build_ref, resource_ref,
   error, cancel_requested_at, claim_token, fence, created_at, updated_at,
-  CASE WHEN claim_until IS NULL THEN NULL ELSE to_char(claim_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END AS claim_until,
+  sdp_format_timestamp(claim_until) AS claim_until,
   EXISTS (SELECT 1 FROM operation_attempts attempt
     WHERE attempt.operation_id = operations.id
       AND attempt.organization_id = operations.organization_id
@@ -564,8 +603,8 @@ export function createOperationsRepository(db: DatabaseClient) {
       if (intent.kind === "earn.deposit" && !sameJson(source, intent.source))
         throw conflict("Deposit source does not match its authorized operation source");
       const principal = moneyPrincipalSchema.parse(input.principal);
-      const nextAction = operationNextActionSchema.parse(input.prepared.nextAction);
-      const { swap, ...terms } = operationTermsSchema.parse(input.prepared.terms);
+      const nextAction = operationNextActionForWriteSchema.parse(input.prepared.nextAction);
+      const { swap, ...terms } = operationTermsForWriteSchema.parse(input.prepared.terms);
       const buildRef = operationReferenceSchema.nullable().parse(input.prepared.buildRef);
       // The caller checks the fingerprint (`answerFromRecord`).
       function replay(record: OperationRecord) {
@@ -1069,7 +1108,7 @@ export function createOperationsRepository(db: DatabaseClient) {
           throw conflict("Operation settlement resource changed");
         const nextAction = isTerminalOperationStatus(update.status)
           ? null
-          : operationNextActionSchema.nullable().parse(update.nextAction);
+          : operationNextActionForWriteSchema.nullable().parse(update.nextAction);
         const resourceRef = operationReferenceSchema.nullable().parse(update.resourceRef);
         const error = operationSchema.shape.error.parse(update.error);
         const changed = await tx.queryOne(
@@ -1179,8 +1218,8 @@ export function createOperationsRepository(db: DatabaseClient) {
       purpose: "execute" | "cancel" = "execute",
       actionPrincipal?: MoneyPrincipal
     ): Promise<Operation> {
-      const nextAction = operationNextActionSchema.parse(prepared.nextAction);
-      const { swap, ...terms } = operationTermsSchema.parse(prepared.terms);
+      const nextAction = operationNextActionForWriteSchema.parse(prepared.nextAction);
+      const { swap, ...terms } = operationTermsForWriteSchema.parse(prepared.terms);
       const buildRef = operationReferenceSchema.nullable().parse(prepared.buildRef);
       return db.transaction(async (tx) => {
         const row = await requireRecord(tx, scope, id, true);

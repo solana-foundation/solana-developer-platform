@@ -4,7 +4,7 @@ import { type StubSdpApiClient, stubSdpApiClient } from "@/test/sdp-api-client";
 import * as providerAccess from "./earn-provider-access.server";
 import EarnPage from "./page";
 
-const activeKey = { status: "active", expiresAt: null, rotationDeadline: null };
+const activeKey = { status: "active", expiresAt: null };
 
 let client: StubSdpApiClient;
 
@@ -30,14 +30,13 @@ describe("Earn page API key notice", () => {
     expect((await EarnPage()).props.hasEarnApiKey).toBe(expected);
   });
 
-  it("ignores expired or rotated-out keys that still have Earn access", async () => {
+  it("ignores a non-active or expired key that still has Earn access", async () => {
     const key = { ...activeKey, grants: ["earn.execute"] };
     const past = "2021-01-01T00:00:00Z";
     client.fetch.mockResolvedValue({
       apiKeys: [
         { ...key, status: "expired" },
         { ...key, expiresAt: past },
-        { ...key, rotationDeadline: past },
       ],
     });
 
@@ -52,12 +51,10 @@ describe("Earn page API key notice", () => {
 });
 
 describe("Earn page wallet import", () => {
-  it("offers Import wallets from Fireblocks only where that connection page opens", async () => {
+  // A deposit opens on its strategy's record, whose page reads the gate (`[strategyId]/page`).
+  it("reads no Fireblocks gate, since no tab opens a deposit", async () => {
     client.fetch.mockResolvedValue({ apiKeys: [] });
-    expect((await EarnPage()).props.canImportFireblocks).toBe(false);
-
-    vi.mocked(connectionPage.custodyConnectionPageOpens).mockResolvedValue(true);
-    expect((await EarnPage()).props.canImportFireblocks).toBe(true);
-    expect(connectionPage.custodyConnectionPageOpens).toHaveBeenLastCalledWith("fireblocks");
+    expect((await EarnPage()).props).not.toHaveProperty("canImportFireblocks");
+    expect(connectionPage.custodyConnectionPageOpens).not.toHaveBeenCalled();
   });
 });

@@ -1,7 +1,14 @@
 import type { SafeProxyCaller, SafeProxyProvider } from "@sdp/types/safe-proxy";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { z } from "zod";
-import { badRequest, conflict, forbidden, internal, notFound } from "@/errors";
+import {
+  badRequest,
+  conflict,
+  forbidden,
+  internal,
+  notFound,
+  storedCredentialNotFound,
+} from "@/errors";
 import { type AppEnv, bodyWithinLimit } from "@/middleware";
 import { inReleaseChannel } from "@/utils";
 import { CREDENTIAL_REQUEST_DEADLINE_MS, fromStore } from "./failures";
@@ -26,6 +33,7 @@ import {
 const jsonSchema = z.json();
 
 const credentialParams = z.strictObject({ credentialId: credentialIdSchema });
+const versionsQuery = z.strictObject({ live: z.literal("true").optional() });
 const versionParams = z.strictObject({
   credentialId: credentialIdSchema,
   version: versionNumberSchema,
@@ -104,7 +112,8 @@ async function joinedPayload(
 ): Promise<string> {
   admitProvider(c, write.provider);
   const keyVersion = await call((signal) => store.readFirst(credentialId, signal));
-  if (keyVersion.kind !== "readable" || keyVersion.ref !== write.secretRef) throw notFound();
+  if (keyVersion.kind !== "readable" || keyVersion.ref !== write.secretRef)
+    throw storedCredentialNotFound();
   const apiSecretPem = generatedFireblocksKey(keyVersion.payload);
   if (apiSecretPem === null) throw badRequest("credential_payload_invalid");
   const payload = storablePayload({
@@ -203,7 +212,10 @@ export function credentialRoutes(options: {
     c.get("requestLogEntry").endpoint = "GET /credentials/{credentialId}/versions";
     const call = storeCall(c);
     const { credentialId } = params(c, credentialParams);
-    const versions = await call((signal) => store.listVersions(credentialId, signal));
+    const query = versionsQuery.safeParse(c.req.query());
+    if (!query.success) throw badRequest("invalid_request");
+    const listing = query.data.live === undefined ? "all" : "live";
+    const versions = await call((signal) => store.listVersions(credentialId, listing, signal));
     return c.json({ versions: versions.map(answered) });
   });
 

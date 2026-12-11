@@ -193,6 +193,7 @@ export async function applyMembershipChange(
  * @param params.organizationId - The organization.
  * @param params.userId - The person Clerk no longer lists.
  * @param params.heldInClerk - Reads, through the open transaction, whether Clerk lists the person in the organization now.
+ * @param params.keepInvitations - Leaves pending invitations alone: the deletion is mirrored late, for a person signing in under a new Clerk user with the same verified email, and an invitation may have been sent to them since.
  * @returns The membership removed, or null when none was, and how many invitations were revoked.
  */
 export async function mirrorClerkMembershipDeletion(
@@ -201,6 +202,7 @@ export async function mirrorClerkMembershipDeletion(
     organizationId: string;
     userId: string;
     heldInClerk: (tx: DatabaseExecutor) => Promise<boolean>;
+    keepInvitations?: boolean;
   }
 ): Promise<{
   removedMemberId: string | null;
@@ -223,7 +225,9 @@ export async function mirrorClerkMembershipDeletion(
   // Invitations lock before memberships, the order admission takes them. The
   // membership is read again once locked even when none existed: a sign-in
   // holding the invitation may have admitted the person in between.
-  const revokedInvitations = await revokePendingInvitations(tx, organizationId, userId);
+  const revokedInvitations = params.keepInvitations
+    ? 0
+    : await revokePendingInvitations(tx, organizationId, userId);
   const lockedRow = await tx
     .prepare(
       "SELECT id, user_id, role, status FROM organization_members WHERE organization_id = ? AND user_id = ? FOR UPDATE"
@@ -267,7 +271,7 @@ export async function findPendingInvitation(
       `SELECT id, role, expires_at
          FROM invitations
         WHERE organization_id = ? AND LOWER(email) = ? AND status = 'pending'
-        ORDER BY created_at DESC
+        ORDER BY sdp_parse_timestamp(created_at) DESC, id DESC
         LIMIT 1`
     )
     .bind(params.organizationId, params.email.toLowerCase())
@@ -300,9 +304,8 @@ const newestInvitationSchema = z.object({
  * invitation that admits them (ADR 0012). It is read from the newest
  * invitation of the address, so an expired one is reported on every attempt,
  * whether its row was marked expired by an earlier sign-in, by a re-invite, or
- * not at all yet. `created_at` keeps whole seconds only, so invitations made
- * in the same second are ordered by `expires_at`, which every invite writes to
- * the millisecond as its creation time plus the same TTL.
+ * not at all yet. Older `created_at` values keep whole seconds only. Use
+ * `expires_at` to break ties because invitations share the same TTL.
  *
  * @param db - The database or open transaction.
  * @param params.organizationId - The organization.
@@ -318,7 +321,7 @@ export async function uninvitedRefusal(
       `SELECT status, expires_at
          FROM invitations
         WHERE organization_id = ? AND LOWER(email) = ?
-        ORDER BY created_at DESC, expires_at DESC
+        ORDER BY sdp_parse_timestamp(created_at) DESC, sdp_parse_timestamp(expires_at) DESC, id DESC
         LIMIT 1`
     )
     .bind(params.organizationId, params.email.toLowerCase())
@@ -471,7 +474,7 @@ export async function linkClerkIdentityWithin(
     `INSERT INTO auth_user_identities (id, provider, provider_user_id, user_id, email)
      VALUES (?, 'clerk', ?, ?, ?)
      ON CONFLICT (provider, provider_user_id)
-     DO UPDATE SET user_id = EXCLUDED.user_id, email = EXCLUDED.email, updated_at = sdp_datetime_now()`,
+     DO UPDATE SET user_id = EXCLUDED.user_id, email = EXCLUDED.email, updated_at = sdp_iso_now()`,
     [`aui_${crypto.randomUUID()}`, params.clerkUserId, user.id, params.email]
   );
   return { userId: user.id, email: user.email };
@@ -560,7 +563,7 @@ export async function pseudonymizeDeletedPerson(
     );
     if (!locked) return false;
     await tx.execute(
-      `UPDATE auth_user_identities SET provider = ?, updated_at = sdp_datetime_now()
+      `UPDATE auth_user_identities SET provider = ?, updated_at = sdp_iso_now()
         WHERE provider = 'clerk' AND provider_user_id = ? AND user_id = ?`,
       [DELETED_CLERK_IDENTITY_PROVIDER, params.deletedClerkUserId, params.userId]
     );
@@ -583,7 +586,7 @@ export async function pseudonymizeDeletedPerson(
       );
     }
     await tx.execute(
-      "UPDATE auth_user_identities SET email = NULL, updated_at = sdp_datetime_now() WHERE user_id = ?",
+      "UPDATE auth_user_identities SET email = NULL, updated_at = sdp_iso_now() WHERE user_id = ?",
       [params.userId]
     );
     await tx.execute("UPDATE users SET email = ?, name = NULL, status = 'deleted' WHERE id = ?", [

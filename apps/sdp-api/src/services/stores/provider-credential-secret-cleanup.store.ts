@@ -34,7 +34,7 @@ const GCP_UNREFERENCED = `NOT EXISTS (
   WHERE c.provider_credential_id = pc.id AND c.status <> 'deactivated'
     AND NOT (pc.status = 'failed_validation' AND c.status = 'failed')
 )`;
-const RETENTION_DUE = `(pc.secret_retention_expires_at::timestamptz <= clock_timestamp()
+const RETENTION_DUE = `(sdp_parse_timestamp(pc.secret_retention_expires_at) <= clock_timestamp()
   OR NOT EXISTS (SELECT 1 FROM provider_credentials child
     WHERE child.rotated_from_provider_credential_id = pc.id AND child.status = 'active'))`;
 const GCP_TERMINAL = `(pc.status IN ('failed_validation', 'deactivated')

@@ -951,6 +951,15 @@ describe("decidePrincipal", () => {
     expect(decide(link(new Date(readAt).toISOString()), NO_WALLET, "payments.pay_request")).toEqual(
       { admitted: false, reason: "principal_not_live" }
     );
+    const legacy = new Date(readAt).toISOString().replace("T", " ").slice(0, -1);
+    expect(decide(link(legacy), NO_WALLET, "payments.pay_request")).toEqual({
+      admitted: false,
+      reason: "principal_not_live",
+    });
+    expect(decide(link("broken_timestamp"), NO_WALLET, "payments.pay_request")).toEqual({
+      admitted: false,
+      reason: "principal_not_live",
+    });
   });
 });
 

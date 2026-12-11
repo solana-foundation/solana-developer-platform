@@ -28,6 +28,8 @@ const organizationNameSchema = z.string().trim().min(1).max(ORGANIZATION_NAME_MA
 
 export const createOrganizationSchema = z.object({
   name: organizationNameSchema,
+  /** Reopens this organization the caller created, and never creates another. */
+  organizationId: z.string().trim().min(1).max(100).optional(),
 });
 
 export const updateOrgSchema = z.object({

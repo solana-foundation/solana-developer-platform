@@ -382,7 +382,6 @@ function usesWorkspaceViewport(pathname: string): boolean {
     /^\/dashboard\/issuance\/[^/]+\/?$/.test(pathname) ||
     pathname === "/dashboard/api-keys" ||
     pathname === "/dashboard/api-keys/new" ||
-    (pathname.startsWith("/dashboard/api-keys/") && pathname.endsWith("/edit")) ||
     pathname.startsWith("/dashboard/payments") ||
     pathname.startsWith("/dashboard/markets") ||
     pathname === "/dashboard/wallets" ||
@@ -451,7 +450,6 @@ export function DashboardShell({
     }
     return initial;
   });
-  const subnavHydratedRef = useRef(false);
   const previousPathnameRef = useRef(pathname);
   const loadingRoute = resolveDashboardLoadingRoute(pathname) ?? "home";
   const PageLoadingComponent = resolvePageLoadingComponent(loadingRoute);
@@ -601,13 +599,12 @@ export function DashboardShell({
       }
       return next;
     });
-    subnavHydratedRef.current = true;
   }, []);
 
+  // Each write is the reader's own choice, so it lands even before the read above has run: a
+  // click that hydration replays must still survive a reload.
   const persistSubnav = (key: DashboardSubnavKey, open: boolean) => {
-    if (subnavHydratedRef.current) {
-      window.localStorage.setItem(dashboardSubnavStorageKey(key), String(open));
-    }
+    window.localStorage.setItem(dashboardSubnavStorageKey(key), String(open));
   };
 
   // Both handlers compute the next state from the rendered value and write to
@@ -638,9 +635,7 @@ export function DashboardShell({
   useEffect(
     () =>
       subscribeWalletFavoriteAdded(() => {
-        if (subnavHydratedRef.current) {
-          window.localStorage.setItem(dashboardSubnavStorageKey("wallets"), "true");
-        }
+        window.localStorage.setItem(dashboardSubnavStorageKey("wallets"), "true");
         setOpenSubnavs((current) => withSubnavOpen(current, "wallets"));
       }),
     []
@@ -816,6 +811,10 @@ export function DashboardShell({
                       mark={activeTitleOverride ? activeTitleOverride.mark : pageConfig.titleMark}
                       description={activeTitleOverride ? undefined : pageConfig.description}
                       badge={titleBadge}
+                      subline={
+                        activeTitleOverride ? activeTitleOverride.subline : pageConfig.subline
+                      }
+                      titleEditor={activeTitleOverride?.titleEditor}
                     />
                   </div>
 

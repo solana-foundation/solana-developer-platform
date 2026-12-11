@@ -124,6 +124,32 @@ export function divideDecimalAmounts(numerator: string, denominator: string): st
   return decimalFixedPointToString(quotient);
 }
 
+/**
+ * The part of an amount that `part` of `whole` carries (`amount × part ÷ whole`), exact, then
+ * rounded down at the amount's own scale, so it never comes to more than that share: what some
+ * of a holding's shares are worth at the holding's value. Returns undefined for an invalid
+ * amount or a zero whole, like {@link sumSignedDecimalAmounts}.
+ */
+export function prorateDecimalAmount(
+  amount: string,
+  part: string,
+  whole: string
+): string | undefined {
+  try {
+    const scale = decimalScale(amount);
+    const ratioScale = Math.max(decimalScale(part), decimalScale(whole));
+    const divisor = parseDecimalAmount(whole, ratioScale);
+    if (divisor === 0n) return undefined;
+    // Unsigned bigints divide toward zero, so the result is rounded down.
+    const share =
+      (parseDecimalAmount(amount, scale) * parseDecimalAmount(part, ratioScale)) / divisor;
+    return formatDecimalAmount(share, scale);
+  } catch (error) {
+    if (error instanceof AmountError) return undefined;
+    throw error;
+  }
+}
+
 export function addDecimalAmounts(left: string, right: string): string {
   return sumDecimalAmounts([left, right]);
 }

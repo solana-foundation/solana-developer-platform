@@ -1,13 +1,10 @@
 import { PAYMENT_RECURRING_PAYMENT_STATUSES } from "@sdp/types/payments";
+import { timestampInputSchema } from "@sdp/types/timestamps";
 import { z } from "zod";
-import {
-  paymentAmountSchema,
-  paymentTokenSchema,
-  recurringTimestampSchema,
-} from "@/routes/payments/schemas";
+import { paymentAmountSchema, paymentTokenSchema } from "@/routes/payments/schemas";
 
 const futureRecurringTimestampSchema = (fieldName: string) =>
-  recurringTimestampSchema.refine((value) => new Date(value).getTime() > Date.now(), {
+  timestampInputSchema.refine((value) => new Date(value).getTime() > Date.now(), {
     message: `${fieldName} must be in the future`,
   });
 const firstCollectionAtTimestampSchema = futureRecurringTimestampSchema("firstCollectionAt");
@@ -59,7 +56,7 @@ export const updateRecurringPaymentSchema = z
       .max(24 * 365)
       .optional(),
     firstCollectionAt: firstCollectionAtTimestampSchema.nullable().optional(),
-    nextCollectionDueAt: recurringTimestampSchema.nullable().optional(),
+    nextCollectionDueAt: timestampInputSchema.nullable().optional(),
     metadataUri: z
       .string()
       .url({ protocol: /^https?$/ })

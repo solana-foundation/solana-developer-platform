@@ -6,12 +6,7 @@
  */
 
 import type { Action } from "@sdp/types/actions";
-import type {
-  ApiKeyEnvironment,
-  ApiKeyStatus,
-  ApiKeyWalletScope,
-  RateLimitTier,
-} from "@sdp/types/api-keys";
+import type { ApiKeyEnvironment, ApiKeyStatus, ApiKeyWalletScope } from "@sdp/types/api-keys";
 import { getDb } from "@/db/client";
 import { resetTerminalRefusalsForTesting } from "@/lib/api-key-refusal-cache";
 import { createKVStoreSet, getRedisClient } from "@/runtime/kv-redis";
@@ -19,6 +14,7 @@ import {
   AUDIT_LEDGER_CHECKPOINT_KEY,
   AUDIT_LEDGER_SESSION_LOCK_KEY,
 } from "@/services/audit.service";
+import { type TestApiKeyMaterial, testApiKeyHash } from "@/test/helpers/api-keys";
 import { DEFAULT_PROJECT_NAME, DEFAULT_PROJECT_SLUG } from "@/test/helpers/projects";
 import type { Env } from "@/types/env";
 
@@ -198,7 +194,6 @@ export interface SeededApiKey {
   /** The key's explicit grants (`api_keys.grants`). */
   grants: readonly Action[];
   environment: ApiKeyEnvironment;
-  rateLimitTier: RateLimitTier;
   allowedIps: string[] | null;
   /** `api_keys.wallet_scope`; `all` unless the seed names a scope or wallets. */
   walletScope?: ApiKeyWalletScope;
@@ -213,23 +208,25 @@ export interface SeededApiKey {
   rotationDeadline?: string | null;
   /** Ignored: authentication reads the organization row's own status. */
   organizationStatus?: string;
-  /** `api_keys.public_id`: an `sf_` key's key ID; omit for a legacy `sk_` key. */
-  publicId?: string;
 }
 
 /** Creates the user a seeded key row needs when the suite has none. */
 const SEEDED_KEY_CREATOR_ID = "usr_seeded_key_creator";
 
 /**
- * Writes the `api_keys` row for a seeded key, inserting it or overwriting the
- * columns authentication reads, so a second seed of the same key changes what
+ * Writes the `api_keys` row for a seeded key under `key`'s key ID and secret
+ * hash, inserting it or overwriting the columns authentication reads, so a second seed of the same key changes what
  * its next request sees. The key joins `projectId` when the organization has
  * it; otherwise the organization's active project in the key's environment
  * (one per environment), which is created as `projectId`, with the default
  * project's name and slug, when there is none.
  * Skipped when the organization does not exist.
  */
-export async function seedApiKeyRow(env: Env, keyHash: string, data: SeededApiKey): Promise<void> {
+export async function seedApiKeyRow(
+  env: Env,
+  key: TestApiKeyMaterial,
+  data: SeededApiKey
+): Promise<void> {
   // A seed can bring a refused key back to life within a test; the
   // instance's refusal cache must not outlive that.
   resetTerminalRefusalsForTesting();
@@ -268,38 +265,37 @@ export async function seedApiKeyRow(env: Env, keyHash: string, data: SeededApiKe
   await db
     .prepare(
       `INSERT INTO api_keys
-         (id, organization_id, project_id, created_by, name, key_prefix, key_hash,
-          grants, status, expires_at, rotation_deadline, wallet_scope,
-          allowed_ips, rate_limit_tier, public_id)
+         (id, organization_id, project_id, created_by, name, key_prefix, public_id, key_hash,
+          grants, status, expires_at, rotation_deadline, wallet_scope, allowed_ips)
        SELECT ?, p.organization_id, p.id, (SELECT id FROM users ORDER BY id LIMIT 1),
-              'Seeded test key', 'sk_test', ?, ?, ?, ?, ?, ?, ?, ?, ?
+              'Seeded test key', ?, ?, ?, ?, ?, ?, ?, ?, ?
          FROM projects p
         WHERE p.organization_id = ?
           AND (p.id = ? OR (p.environment = ? AND p.status = 'active'))
         ORDER BY (p.id = ?) DESC
         LIMIT 1
        ON CONFLICT (id) DO UPDATE SET
+         key_prefix = EXCLUDED.key_prefix,
+         public_id = EXCLUDED.public_id,
          key_hash = EXCLUDED.key_hash,
          grants = EXCLUDED.grants,
          status = EXCLUDED.status,
          expires_at = EXCLUDED.expires_at,
          rotation_deadline = EXCLUDED.rotation_deadline,
          wallet_scope = EXCLUDED.wallet_scope,
-         allowed_ips = EXCLUDED.allowed_ips,
-         rate_limit_tier = EXCLUDED.rate_limit_tier,
-         public_id = EXCLUDED.public_id`
+         allowed_ips = EXCLUDED.allowed_ips`
     )
     .bind(
       data.id,
-      keyHash,
+      key.prefix,
+      key.publicId,
+      await testApiKeyHash(env, key),
       [...data.grants],
       data.status,
       data.expiresAt,
       data.rotationDeadline ?? null,
       data.walletScope ?? (data.walletIds === undefined ? "all" : "selected"),
       data.allowedIps === null ? null : JSON.stringify(data.allowedIps),
-      data.rateLimitTier,
-      data.publicId ?? null,
       data.organizationId,
       data.projectId,
       data.environment,

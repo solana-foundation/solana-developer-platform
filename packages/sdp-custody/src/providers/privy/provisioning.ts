@@ -129,6 +129,10 @@ async function privyRequest<T>(request: () => Promise<T>): Promise<T> {
 }
 
 function privyCallError(cause: unknown): SigningError {
+  // Refused before it reached Privy: says nothing about the credential.
+  if (cause instanceof UnattributedCallError && cause.kind === "refused_by_proxy") {
+    return new SigningError("Privy request was refused before it was sent", "NETWORK_ERROR", cause);
+  }
   const status = cause instanceof UnattributedCallError ? cause.httpStatus : null;
   if (status !== null && (status < 200 || status >= 300)) {
     return new SigningError(`Privy API error: ${status}`, privyErrorStatusCode(status));

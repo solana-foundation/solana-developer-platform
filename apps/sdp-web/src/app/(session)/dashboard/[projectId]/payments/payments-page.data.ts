@@ -6,6 +6,7 @@ import type {
   PaymentTransferSummary,
   PaymentTransferType,
 } from "@sdp/types/payments";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
 import type { SdpApiClient } from "@/lib/sdp-api";
 import { parsePaymentApiErrorText } from "./payment-api-errors";
@@ -480,8 +481,8 @@ export async function fetchDashboardPaymentTransfersForWallets(
     walletsNotLoaded,
     data: dedupeTransfers(mergedTransfers)
       .sort((left, right) => {
-        const leftTimestamp = left.createdAt ? new Date(left.createdAt).getTime() : 0;
-        const rightTimestamp = right.createdAt ? new Date(right.createdAt).getTime() : 0;
+        const leftTimestamp = left.createdAt ? parseStoredTimestamp(left.createdAt) : 0;
+        const rightTimestamp = right.createdAt ? parseStoredTimestamp(right.createdAt) : 0;
         return rightTimestamp - leftTimestamp;
       })
       .slice(0, pageSize),

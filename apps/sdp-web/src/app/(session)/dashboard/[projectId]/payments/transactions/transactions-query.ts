@@ -137,6 +137,7 @@ export function toTransactionsApiQuery(
     counterpartyId: filters.counterpartyId,
     token: filters.token,
     search: filters.search,
+    // A URL date means a UTC reporting day, identical in the table and CSV export.
     createdAtFrom: filters.from === undefined ? undefined : `${filters.from}T00:00:00.000Z`,
     createdAtTo: filters.to === undefined ? undefined : `${filters.to}T23:59:59.999Z`,
     cursor: filters.cursor,

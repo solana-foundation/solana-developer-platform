@@ -7,14 +7,14 @@ import type { OrganizationRole } from "@sdp/types/roles";
 import type { Context } from "hono";
 import { getDb } from "@/db/client";
 import { requireProjectId } from "@/lib/auth";
-import { AppError, badRequest, internalError, notFound } from "@/lib/errors";
+import { badRequest, internalError, notFound } from "@/lib/errors";
 import { created, success } from "@/lib/response";
 import { getRequestTenantScope } from "@/lib/tenant-scope";
 import { requireHumanActor } from "@/middleware/human-session";
 import type { ValidatedBodyContext } from "@/middleware/validate";
 import { resolveCreateWalletScope } from "@/routes/api-keys/wallet-scope";
 import { getLogger } from "@/runtime/logger";
-import { ApiKeyService, isApiKeyAlreadyRotated } from "@/services/api-key.service";
+import { ApiKeyService } from "@/services/api-key.service";
 import {
   assertApiKeyGrantsInReleaseChannel,
   assertGrantableApiKeyGrants,
@@ -94,7 +94,6 @@ export const listApiKeys = async (c: AppContext) => {
       walletIds: key.walletIds,
       lastUsedAt: key.lastUsedAt,
       expiresAt: key.expiresAt,
-      rotationDeadline: key.rotationDeadline,
       createdAt: key.createdAt,
     })),
   };
@@ -195,7 +194,6 @@ export const getApiKey = async (c: AppContext) => {
     lastUsedAt: key.lastUsedAt,
     expiresAt: key.expiresAt,
     rotatedFrom: key.rotatedFrom,
-    rotationDeadline: key.rotationDeadline,
     createdAt: key.createdAt,
   });
 };
@@ -261,25 +259,21 @@ export const rotateApiKey = async (c: ValidatedBodyContext<typeof apiKeyRotateSc
   const actor = resolveActor(c);
   const projectId = requireProjectId(c);
 
-  const body = c.req.valid("json");
-  const gracePeriodHours = body.gracePeriodHours ?? 24;
-
-  // The replacement, the target's deadline and the audit record commit
-  // together: if the audit write fails nothing commits, and the new secret is
-  // never returned (APE-418).
+  // The replacement, the target's deactivation and the audit record commit
+  // together: if the audit write fails nothing commits, the old secret keeps
+  // working, and the new secret is never returned (APE-418).
   const rotation = await new AuditService(getDb(c.env)).logWithin(c, async (txDb) => {
     const result = await new ApiKeyService(txDb, getRequestTenantScope(c)).rotateApiKey(
       keyId,
       actor.organizationId,
       projectId,
-      gracePeriodHours,
       actor.role,
       c.env.API_KEY_PEPPER
     );
     return {
       result,
       entry:
-        result === null || isApiKeyAlreadyRotated(result)
+        result === null
           ? null
           : {
               action: "update",
@@ -288,8 +282,7 @@ export const rotateApiKey = async (c: ValidatedBodyContext<typeof apiKeyRotateSc
               metadata: {
                 action: "rotate",
                 newKeyId: result.apiKey.id,
-                gracePeriodHours,
-                rotationDeadline: result.previousKey.rotationDeadline,
+                revokedAt: result.previousKey.revokedAt,
               },
             },
     };
@@ -297,17 +290,6 @@ export const rotateApiKey = async (c: ValidatedBodyContext<typeof apiKeyRotateSc
 
   if (!rotation) {
     throw notFound("API key");
-  }
-
-  if (isApiKeyAlreadyRotated(rotation)) {
-    // A live replacement already exists, so an earlier attempt committed
-    // one. Its secret was delivered only in that attempt's response, so
-    // minting a second key here would leave a live credential nobody holds
-    // — name the replacement instead and let the caller decide.
-    throw new AppError(
-      "CONFLICT",
-      `This API key was already rotated; its replacement is ${rotation.alreadyRotatedTo}. Revoke that key and rotate again if its secret was never received.`
-    );
   }
 
   const response: RotateApiKeyResponse = {

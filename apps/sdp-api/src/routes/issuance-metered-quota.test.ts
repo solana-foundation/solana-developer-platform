@@ -1,4 +1,3 @@
-import { hashString } from "@sdp/payments/hash";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
@@ -10,6 +9,7 @@ import {
   TEST_PROJECT_API_KEY,
   TEST_PROJECT_CACHED_KEY,
 } from "@/test/fixtures/tokens";
+import { testApiKey } from "@/test/helpers/api-keys";
 import { env } from "@/test/helpers/env";
 import { seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores, readRateLimitCount, seedRateLimit } from "@/test/mocks/kv";
@@ -42,15 +42,14 @@ describe("Issuance routes — metered quota", () => {
       .bind(TEST_PROJECT.id, TEST_ORG.id, TEST_PROJECT.slug, TEST_USER.id)
       .run();
     // After the organization and project, so the key's row is seeded with it.
-    const keyHash = await hashString(TEST_PROJECT_API_KEY.raw, env.API_KEY_PEPPER);
-    await seedApiKeyRow(env, keyHash, TEST_PROJECT_CACHED_KEY);
+    await seedApiKeyRow(env, TEST_PROJECT_API_KEY, TEST_PROJECT_CACHED_KEY);
   });
 
   it("does not charge quota counters for callers the permission gate rejects", async () => {
-    const keyHash = await hashString("sk_test_quota_readonly", env.API_KEY_PEPPER);
-    await seedApiKeyRow(env, keyHash, {
+    const readOnlyKey = testApiKey("key_quota_readonly");
+    await seedApiKeyRow(env, readOnlyKey, {
       ...TEST_PROJECT_CACHED_KEY,
-      id: "key_quota_readonly",
+      id: readOnlyKey.id,
       grants: ["transfers.read"],
     });
 
@@ -58,7 +57,7 @@ describe("Issuance routes — metered quota", () => {
       `/v1/issuance/tokens/${TEST_ACTIVE_TOKEN.id}/supply/refresh`,
       {
         method: "POST",
-        headers: { Authorization: "Bearer sk_test_quota_readonly" },
+        headers: { Authorization: `Bearer ${readOnlyKey.raw}` },
       },
       env
     );

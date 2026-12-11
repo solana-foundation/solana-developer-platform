@@ -6,12 +6,12 @@ import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { custodyWalletResponse } from "@/openapi/paths/responses";
 import { getLogger } from "@/runtime/logger";
-import { getPrivyProviderAccountFingerprint } from "@/services/custody/privy-credential";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { seedProjectApiKey, type TestApiKeyMaterial } from "@/test/helpers/api-keys";
+import { seedProjectApiKey, type TestApiKeyMaterial, testApiKey } from "@/test/helpers/api-keys";
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
 import {
+  type CustodyProviderAnswer,
   fireblocksVaultCreated,
   privyWalletCreated,
   providerStatus,
@@ -21,6 +21,8 @@ import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
 import { generateTestLocalCustodyKey } from "@/test/helpers/local-custody-key";
 import { setOrganizationProviderOverrides } from "@/test/helpers/provider-overrides";
+import { required } from "@/test/helpers/required";
+import { stubSafeProxyCredentials } from "@/test/helpers/safe-proxy-credentials";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 
@@ -38,16 +40,8 @@ const PROJECT_IDS = {
   production: "prj_custody_setup_gate_production",
 } as const satisfies Record<SdpEnvironment, string>;
 const API_KEYS = {
-  sandbox: {
-    id: "key_custody_setup_gate_sandbox",
-    raw: "sk_test_custody_setup_gate",
-    prefix: "sk_test_csg",
-  },
-  production: {
-    id: "key_custody_setup_gate_production",
-    raw: "sk_live_custody_setup_gate",
-    prefix: "sk_live_csg",
-  },
+  sandbox: testApiKey("key_custody_setup_gate_sandbox"),
+  production: testApiKey("key_custody_setup_gate_production"),
 } as const satisfies Record<SdpEnvironment, TestApiKeyMaterial>;
 const APP_ID = "privy-app-setup-gate";
 const PRIVY_WALLET_ID = "wallet-custody-setup-gate";
@@ -80,7 +74,6 @@ function cachedApiKey(environment: SdpEnvironment): SeededApiKey {
     projectId: PROJECT_IDS[environment],
     grants: ALL_API_KEY_GRANTS,
     environment,
-    rateLimitTier: "standard",
     allowedIps: null,
     status: "active",
     expiresAt: null,
@@ -99,14 +92,14 @@ async function seedFixture(): Promise<void> {
 }
 
 async function seedEnvironmentApiKey(environment: SdpEnvironment): Promise<void> {
-  const keyHash = await seedProjectApiKey(getDb(env), env, {
+  await seedProjectApiKey(getDb(env), env, {
     key: API_KEYS[environment],
     organizationId: ORGANIZATION_ID,
     projectId: PROJECT_IDS[environment],
     createdBy: USER_ID,
     grants: ALL_API_KEY_GRANTS,
   });
-  await seedApiKeyRow(env, keyHash, cachedApiKey(environment));
+  await seedApiKeyRow(env, API_KEYS[environment], cachedApiKey(environment));
 }
 
 function createManagedWallet(
@@ -188,18 +181,29 @@ async function submittedConnectionId(response: Response): Promise<string> {
     .data.connectionId;
 }
 
-function stubSuccessfulPrivyInstallation(connectionId: string): void {
-  vi.mocked(fetch)
-    .mockResolvedValueOnce(Response.json({ data: [], next_cursor: null }))
-    .mockResolvedValueOnce(Response.json({ error: "wallet not found" }, { status: 404 }))
-    .mockResolvedValueOnce(
-      Response.json({
-        id: PRIVY_WALLET_ID,
-        address: PRIVY_WALLET_ADDRESS,
-        chain_type: "solana",
-        external_id: `sdp_${connectionId}`,
-      })
-    );
+/** Privy's answers to an installation's completion: its credential check, then the wallet create. */
+const PRIVY_CHECK: CustodyProviderAnswer = () => ({
+  status: 200,
+  body: { data: [], next_cursor: null },
+});
+const PRIVY_INSTALLATION: CustodyProviderAnswer[] = [
+  PRIVY_CHECK,
+  privyWalletCreated({ id: PRIVY_WALLET_ID, address: PRIVY_WALLET_ADDRESS }),
+];
+
+/** The BYOK access a Connection's provider requests carry: its credential's stored version. */
+async function byokAccess(connectionId: string) {
+  const row = await getDb(env).queryOne<{ id: string }>(
+    "SELECT provider_credential_id AS id FROM custody_connections WHERE id = ?",
+    [connectionId]
+  );
+  return {
+    provider: "privy",
+    credential: {
+      mode: "byok",
+      ref: `projects/sdp-setup-gate/secrets/sdp-provider-credentials-${required(row).id}/versions/1`,
+    },
+  };
 }
 
 function completionBody(environment: SdpEnvironment, connectionId: string) {
@@ -272,42 +276,30 @@ function refusalLog(
 
 describe("Custody setup by project environment", () => {
   const original = {
-    privyAppId: env.PRIVY_APP_ID,
-    privyAppSecret: env.PRIVY_APP_SECRET,
-    fireblocksApiKey: env.FIREBLOCKS_API_KEY,
-    fireblocksApiSecret: env.FIREBLOCKS_API_SECRET,
-    backend: env.CREDENTIAL_SECRET_STORE_BACKEND,
-    encryptionKey: env.CUSTODY_ENCRYPTION_KEY,
+    gcpProjectId: env.GCP_SECRET_MANAGER_PROJECT_ID,
     fingerprintPepper: env.CREDENTIAL_FINGERPRINT_PEPPER,
     deploymentMode: env.SDP_DEPLOYMENT_MODE,
     custodyPrivateKey: env.CUSTODY_PRIVATE_KEY,
   };
+  let safeProxy: ReturnType<typeof stubSafeProxyCredentials>;
 
   beforeEach(async () => {
     custodyReleaseChannel.outOfChannelMode = null;
     custodyReleaseChannel.stageOverride = null;
     vi.clearAllMocks();
-    env.PRIVY_APP_ID = "managed-privy-app-id";
-    env.PRIVY_APP_SECRET = "managed-privy-app-secret";
-    env.FIREBLOCKS_API_KEY = "managed-fireblocks-key";
-    env.FIREBLOCKS_API_SECRET = "managed-fireblocks-secret";
-    env.CREDENTIAL_SECRET_STORE_BACKEND = "encrypted_db";
-    env.CUSTODY_ENCRYPTION_KEY = Buffer.alloc(32, 13).toString("base64");
+    env.GCP_SECRET_MANAGER_PROJECT_ID = "sdp-setup-gate";
     env.CREDENTIAL_FINGERPRINT_PEPPER = "custody-setup-gate-fingerprint-pepper";
     await seedTestDatabase(env);
     await clearKVStores(env);
     await seedFixture();
     vi.stubGlobal("fetch", vi.fn<typeof fetch>());
+    safeProxy = stubSafeProxyCredentials();
   });
 
   afterEach(async () => {
     vi.unstubAllGlobals();
-    env.PRIVY_APP_ID = original.privyAppId;
-    env.PRIVY_APP_SECRET = original.privyAppSecret;
-    env.FIREBLOCKS_API_KEY = original.fireblocksApiKey;
-    env.FIREBLOCKS_API_SECRET = original.fireblocksApiSecret;
-    env.CREDENTIAL_SECRET_STORE_BACKEND = original.backend;
-    env.CUSTODY_ENCRYPTION_KEY = original.encryptionKey;
+    for (const spy of Object.values(safeProxy.spies)) spy.mockRestore();
+    env.GCP_SECRET_MANAGER_PROJECT_ID = original.gcpProjectId;
     env.CREDENTIAL_FINGERPRINT_PEPPER = original.fingerprintPepper;
     env.SDP_DEPLOYMENT_MODE = original.deploymentMode;
     env.CUSTODY_PRIVATE_KEY = original.custodyPrivateKey;
@@ -334,15 +326,16 @@ describe("Custody setup by project environment", () => {
   });
 
   it("submits and completes BYOK Privy in a Production project", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ data: [] }));
+    const sent = stubCustodyProvider(PRIVY_CHECK, ...PRIVY_INSTALLATION);
     const connectionId = await submittedConnectionId(await submit("production", "gate-prod-byok"));
-    stubSuccessfulPrivyInstallation(connectionId);
 
     const response = await complete("production", connectionId);
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(completionBody("production", connectionId));
-    expect(fetch).toHaveBeenCalledTimes(4);
+    const byok = await byokAccess(connectionId);
+    expect(sent.map(({ access }) => access)).toEqual([byok, byok, byok]);
+    expect(fetch).not.toHaveBeenCalled();
     expect(
       await getDb(env).queryOne(
         "SELECT project_id, provider, status, provider_account_fingerprint FROM custody_connections WHERE id = ?",
@@ -352,7 +345,8 @@ describe("Custody setup by project environment", () => {
       project_id: PROJECT_IDS.production,
       provider: "privy",
       status: "active",
-      provider_account_fingerprint: await getPrivyProviderAccountFingerprint(APP_ID),
+      provider_account_fingerprint:
+        "sha256:2a43dcef3d3d5995d489a4a8d2c2e09a4da1f065fd122875861c6959f43420b1",
     });
   });
 
@@ -362,9 +356,8 @@ describe("Custody setup by project environment", () => {
         id: "wallet_setup_gate_managed",
         address: TEST_SOLANA_ADDRESSES.wallet2,
       }),
-      () => ({ status: 200, body: { data: [] } }),
-      () => ({ status: 200, body: { data: [], next_cursor: null } }),
-      privyWalletCreated({ id: PRIVY_WALLET_ID, address: PRIVY_WALLET_ADDRESS })
+      PRIVY_CHECK,
+      ...PRIVY_INSTALLATION
     );
 
     const managed = await createManagedWallet("sandbox", "privy", "gate-privy-first");
@@ -374,14 +367,13 @@ describe("Custody setup by project environment", () => {
     const completed = await complete("sandbox", connectionId);
 
     expect(completed.status).toBe(200);
-    const byok = { provider: "privy", appId: APP_ID, appSecret: SUBMISSION_BODY.fields.appSecret };
-    expect(sent.map(({ credential }) => credential)).toEqual([
-      { provider: "privy", appId: "managed-privy-app-id", appSecret: "managed-privy-app-secret" },
+    const byok = await byokAccess(connectionId);
+    expect(sent.map(({ access }) => access)).toEqual([
+      { provider: "privy", credential: { mode: "managed" } },
       byok,
       byok,
       byok,
     ]);
-    expect(fetch).not.toHaveBeenCalled();
     expect(await completed.json()).toEqual(completionBody("sandbox", connectionId));
     expect(
       await getDb(env).queryMany(
@@ -420,7 +412,7 @@ describe("Custody setup by project environment", () => {
     ]);
   });
 
-  it("creates a project's first and later Managed Fireblocks wallets with the deployment key", async () => {
+  it("creates a project's first and later Managed Fireblocks wallets under the deployment's credential", async () => {
     const sent = stubCustodyProvider(
       ...fireblocksVaultCreated({ id: "41", address: TEST_SOLANA_ADDRESSES.wallet2 }),
       ...fireblocksVaultCreated({ id: "42", address: TEST_SOLANA_ADDRESSES.wallet3 })
@@ -432,10 +424,8 @@ describe("Custody setup by project environment", () => {
     expect([first.status, second.status]).toEqual([201, 201]);
     expect(custodyWalletResponse.parse(await first.json()).data.wallet.walletId).toBe("fb_41");
     expect(custodyWalletResponse.parse(await second.json()).data.wallet.walletId).toBe("fb_42");
-    expect(sent.map(({ credential }) => credential)).toEqual(
-      Array.from({ length: 6 }, () =>
-        expect.objectContaining({ provider: "fireblocks", apiKey: "managed-fireblocks-key" })
-      )
+    expect(sent.map(({ access }) => access)).toEqual(
+      Array.from({ length: 6 }, () => ({ provider: "fireblocks", credential: { mode: "managed" } }))
     );
     expect(
       await getDb(env).queryMany(
@@ -589,7 +579,7 @@ describe("Custody setup by project environment", () => {
     });
 
     it("reads a Production installation the gate refuses without logging, and logs its refused completion exactly once", async () => {
-      vi.mocked(fetch).mockResolvedValueOnce(Response.json({ data: [] }));
+      stubCustodyProvider(PRIVY_CHECK);
       const connectionId = await submittedConnectionId(
         await submit("production", "gate-prod-read-then-complete")
       );
@@ -626,7 +616,7 @@ describe("Custody setup by project environment", () => {
     });
 
     it("replays a Production submission the gate refuses without logging, and logs a refused new submission exactly once", async () => {
-      vi.mocked(fetch).mockResolvedValueOnce(Response.json({ data: [] }));
+      stubCustodyProvider(PRIVY_CHECK);
       await submittedConnectionId(await submit("production", "gate-prod-log-replay"));
       custodyReleaseChannel.outOfChannelMode = "byok";
 

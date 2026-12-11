@@ -6,6 +6,7 @@ import { wellKnownMint } from "@sdp/types/well-known-tokens";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { encodeKeysetCursor } from "@/lib/keyset-cursor";
+import { unifiedTransactionsQuerySchema } from "@/routes/transactions/schemas";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
@@ -25,6 +26,7 @@ async function seedTransfer(input: {
   status: string;
   custodyWalletId: string | null;
   counterpartyId: string | null;
+  createdAt?: string;
 }): Promise<void> {
   if (input.counterpartyId !== null) {
     await getDb(env).execute(
@@ -52,7 +54,7 @@ async function seedTransfer(input: {
       input.type,
       input.status,
       input.counterpartyId,
-      CREATED_AT,
+      input.createdAt ?? CREATED_AT,
       CREATED_AT
     )
     .run();
@@ -122,6 +124,48 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
       limit: 25,
     });
     expect(result.rows.map((row) => row.id)).toEqual(["xfr_unified_match"]);
+  });
+
+  it("includes the same instant at both bounds regardless of fractional precision and offset", async () => {
+    for (const [id, createdAt] of [
+      ["xfr_canonical", CREATED_AT],
+      ["xfr_older", "2026-09-15 09:59:59"],
+      ["xfr_legacy", "2026-09-15 10:00:00"],
+      ["xfr_newer", "2026-09-15 10:00:01"],
+      ["xfr_invalid", "2026-09-15 25:00:00"],
+      ["xfr_prior_date", "2026-09-14T22:00:00-12:00"],
+      ["xfr_later_date", "2026-09-16T00:00:00+14:00"],
+    ] as const) {
+      await seedTransfer({
+        id,
+        type: "transfer",
+        status: "confirmed",
+        custodyWalletId: CUSTODY_WALLET,
+        counterpartyId: null,
+        createdAt,
+      });
+    }
+    const query = unifiedTransactionsQuerySchema.parse({
+      createdAtFrom: "2026-09-15T10:00:00Z",
+      createdAtTo: "2026-09-15T05:00:00.0-05:00",
+      limit: 2,
+    });
+    const repository = createPostgresUnifiedTransactionsRepository(getDb(env));
+    const scope = {
+      ...query,
+      organizationId: TEST_ORG.id,
+      projectId: PROJECT,
+      modules: ["payments"] as const,
+      excludedRampProviders: [],
+      paymentKinds: PAYMENT_TRANSACTION_KINDS,
+    };
+    const first = await repository.list(scope);
+    expect(first.rows.map((row) => row.id)).toEqual(["xfr_later_date", "xfr_canonical"]);
+    expect(first.nextCursor).not.toBeNull();
+    const second = await repository.list({ ...scope, cursor: first.nextCursor ?? undefined });
+    expect(second.rows.map((row) => row.id)).toEqual(["xfr_legacy", "xfr_prior_date"]);
+    expect(second.nextCursor).toBeNull();
+    expect([...first.rows, ...second.rows].every((row) => row.createdAt === CREATED_AT)).toBe(true);
   });
 
   it("matches search as a prefix of the identifier, never a substring", async () => {
