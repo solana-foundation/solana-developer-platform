@@ -876,8 +876,8 @@
       "expiredOn": "Expired {date}",
       "walletCount": "{count} wallets",
       "walletCountOne": "1 wallet",
-      "emptyTitle": "No API keys yet",
-      "emptyDescription": "Create a key to call the SDP API from your own services.",
+      "emptyTitle": "You haven’t created an API key yet",
+      "emptyDescription": "A key lets your own services call the SDP API, with only the permissions and wallets you give it.",
       "noMatches": "No keys match this search or filter.",
       "clearFilters": "Clear filters"
     },

@@ -939,6 +939,7 @@ function getAccessControlPageConfig(
   if (pathname === "/dashboard/api-keys") {
     return {
       title: t("Shared.dashboardShell.apiKeys"),
+      titlePosition: "left",
       contentWidthClass: PAGE_WIDTH,
       headerAction: {
         label: t("Shared.dashboardShell.createApiKey"),
