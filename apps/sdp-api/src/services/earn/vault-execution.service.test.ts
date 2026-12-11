@@ -297,6 +297,41 @@ describe("vault execution validation", () => {
     expect(simulateSend).not.toHaveBeenCalled();
   });
 
+  it("reserves async provider additions before simulation so the compact retry can run", async () => {
+    const nearLimit: EarnVaultTransactionPlan = {
+      ...planForOwner(ownerAddress),
+      instructions: [
+        {
+          programAddress: "11111111111111111111111111111111",
+          accounts: [{ address: ownerAddress, role: AccountRole.READONLY_SIGNER }],
+          data: Buffer.alloc(1_000).toString("base64"),
+        },
+      ],
+    };
+    // The SDP message itself fits, but the final provider-executed shape does not.
+    const base = compileUnsignedVaultTransaction({
+      deadline: createVaultDeadline(),
+      expectedAssetIdentity: nearLimit.assetIdentity,
+      plan: nearLimit,
+      owner: ownerAddress,
+      prepared: { plan: nearLimit, lookupTables: {}, blockhash, lastValidBlockHeight: 100n },
+    });
+    expect(base.bytes.length).toBeLessThanOrEqual(1232);
+    expect(base.bytes.length + 204).toBeGreaterThan(1232);
+    await expect(
+      simulateVaultPlan({
+        deadline: createVaultDeadline(),
+        expectedAssetIdentity: nearLimit.assetIdentity,
+        plan: nearLimit,
+        owner: ownerAddress,
+        fee: { kind: "provider-executed", additionalTransactionBytes: 204 },
+      })
+    ).rejects.toBeInstanceOf(VaultTransactionTooLargeError);
+    expect(factory.createClusterRpc).not.toHaveBeenCalled();
+    expect(solanaRpc.getRecentBlockhash).not.toHaveBeenCalled();
+    expect(simulateSend).not.toHaveBeenCalled();
+  });
+
   it("blocks simulation and broadcast on wrong genesis", async () => {
     const methods = useRealPoolWithDevnetGenesis(GENESIS_HASH_BY_CLUSTER["mainnet-beta"]);
     const _owner = createNoopSigner(ownerAddress);

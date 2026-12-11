@@ -8,7 +8,7 @@ import type { Address } from "@solana/kit";
 import { isEarnVaultSponsorshipEnabled } from "@/lib/feature-flags";
 import {
   custodyProviderCanUseSponsorship,
-  custodyWalletExecutionMode,
+  custodyWalletExecutionProfile,
 } from "@/services/custody/execution-mode";
 import {
   createSponsorshipFeePayment,
@@ -60,7 +60,8 @@ export type VaultFeeMode =
    * stays with the owner.
    */
   | { kind: "caller-provided"; feePayer: Address }
-  | { kind: "wallet-pays" };
+  | { kind: "wallet-pays" }
+  | { kind: "provider-executed"; additionalTransactionBytes: number };
 
 export interface ResolveVaultSponsorshipInput {
   /** The movement the sponsored transaction serves (HOO-1955). */
@@ -74,20 +75,6 @@ export interface ResolveVaultSponsorshipInput {
   deadline: VaultDeadline;
 }
 
-/**
- * Decide who pays, and resolve the sponsor when that is SDP.
- *
- * CALL THIS AFTER the idempotency replay short-circuit, never before. A replay
- * is a pure durable read that must keep answering during a paymaster or RPC
- * outage; resolving sponsorship first would make a already-signed movement
- * un-returnable exactly when a caller is retrying.
- *
- * The movement executes on the open cluster scope's cluster, never the
- * process's default network, and the sponsor reads the same scope. Fail-closed
- * by construction: an ineligible movement answers `wallet-pays` before Kora
- * is called. The shared sponsorship boundary owns the budget reservation and
- * Kora usage identity in managed deployments.
- */
 /** Position projections use the same wallet capability as fee preparation and the sponsor waist. */
 export function isEarnPositionFeeSponsored(
   env: Env,
@@ -105,11 +92,36 @@ export function isEarnPositionFeeSponsored(
   );
 }
 
+/**
+ * Decide who pays, and resolve the sponsor when that is SDP.
+ *
+ * CALL THIS AFTER the idempotency replay short-circuit, never before. A replay
+ * is a pure durable read that must keep answering during a paymaster or RPC
+ * outage; resolving sponsorship first would make a already-signed movement
+ * un-returnable exactly when a caller is retrying.
+ *
+ * The movement executes on the open cluster scope's cluster, never the
+ * process's default network, and the sponsor reads the same scope. Fail-closed
+ * by construction: an ineligible movement answers `wallet-pays` before Kora
+ * is called. The shared sponsorship boundary owns the budget reservation and
+ * Kora usage identity in managed deployments.
+ */
 export async function resolveVaultSponsorship(
   env: Env,
   input: ResolveVaultSponsorshipInput
 ): Promise<VaultFeeMode> {
   const { cluster } = currentClusterScope();
+  const execution = await custodyWalletExecutionProfile(env, {
+    organizationId: input.organizationId,
+    projectId: input.projectId,
+    custodyWalletId: input.walletId,
+    movement: input.movement,
+  });
+  if (execution.mode === "async")
+    return {
+      kind: "provider-executed",
+      additionalTransactionBytes: execution.additionalTransactionBytes,
+    };
   if (
     !isEarnVaultSponsorshipEnabled(env, {
       cluster,
@@ -120,16 +132,6 @@ export async function resolveVaultSponsorship(
   ) {
     return { kind: "wallet-pays" };
   }
-  if (
-    (await custodyWalletExecutionMode(env, {
-      organizationId: input.organizationId,
-      projectId: input.projectId,
-      custodyWalletId: input.walletId,
-      movement: input.movement,
-    })) === "async"
-  )
-    return { kind: "wallet-pays" };
-
   const feePayment = createSponsorshipFeePayment<"earn">(
     env,
     await resolveProjectSponsorshipScope(env, {
@@ -163,6 +165,7 @@ export function vaultRentPayer(fee: VaultFeeMode): string | undefined {
       return fee.sponsor;
     case "caller-provided":
       return fee.feePayer;
+    case "provider-executed":
     case "wallet-pays":
       return undefined;
   }

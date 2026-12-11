@@ -163,6 +163,8 @@ export interface CustodyProviderDefinition {
   };
   /** An unsigned program call the provider finalizes, signs and broadcasts itself. */
   asyncTransaction?: {
+    /** Bytes reserved for provider-added instructions, accounts and signatures before signing. */
+    additionalTransactionBytes: number;
     /** Checks the provider's permitted message transformations against the finalized chain receipt. */
     verifyExecution(
       requested: TransactionMessage &

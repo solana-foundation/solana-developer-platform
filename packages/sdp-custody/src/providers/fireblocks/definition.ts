@@ -98,6 +98,10 @@ export const fireblocksProvider = {
     cancel: cancelTransaction,
   },
   asyncTransaction: {
+    // Nonce + recent-blockhashes sysvar + system program + a distinct nonce authority (128),
+    // its possible signature (64), AdvanceNonce instruction (10), and two compact-u16 boundaries.
+    // Shared accounts only reduce this conservative allowance. SDP never allocates the nonce.
+    additionalTransactionBytes: 204,
     verifyExecution: verifyFireblocksAsyncExecution,
     async create(send, { wallet, transaction, externalId }): Promise<AsyncTransaction> {
       assertFireblocksAsyncInput({ wallet, transaction });

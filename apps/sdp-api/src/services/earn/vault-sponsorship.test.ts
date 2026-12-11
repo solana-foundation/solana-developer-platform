@@ -60,7 +60,7 @@ function resolveIn(
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.spyOn(executionMode, "custodyWalletExecutionMode").mockResolvedValue("sync");
+  vi.spyOn(executionMode, "custodyWalletExecutionProfile").mockResolvedValue({ mode: "sync" });
   vi.spyOn(sponsorshipService, "resolveProjectSponsorshipScope").mockImplementation(
     resolveProjectSponsorshipScope
   );
@@ -81,6 +81,17 @@ describe("resolveVaultSponsorship", () => {
       expect(isEarnPositionFeeSponsored(env, "kamino", undefined)).toBe(false);
       expect(isEarnPositionFeeSponsored(env, "kamino", { provider: "privy" })).toBe(true);
     });
+  });
+  it("reserves provider packet space even with sponsorship disabled, without touching Kora", async () => {
+    vi.mocked(executionMode.custodyWalletExecutionProfile).mockResolvedValue({
+      mode: "async",
+      additionalTransactionBytes: 204,
+    });
+    const { env, input } = scope({ EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "false" });
+    const fee = await resolveIn("sandbox", env, input);
+    expect(fee).toEqual({ kind: "provider-executed", additionalTransactionBytes: 204 });
+    expect(vaultRentPayer(fee)).toBeUndefined();
+    expect(createSponsorshipFeePayment).not.toHaveBeenCalled();
   });
   it("sponsors devnet when the flag is on, resolving the sponsor once", async () => {
     const { env, input } = scope(MAINNET_KORA);

@@ -3,6 +3,8 @@ import {
   type Address,
   getAbortablePromise,
   getPublicKeyFromAddress,
+  getTransactionSize,
+  getTransactionSizeLimit,
   isSignatureBytes,
   type ReadonlyUint8Array,
   type SignatureBytes,
@@ -72,6 +74,15 @@ export function proposesInsteadOfSigning(provider: CustodyProvider): boolean {
     definition.sign === undefined &&
     (definition.proposal !== undefined || definition.transfer !== undefined)
   );
+}
+
+/** Packet space an async provider reserves for the changes it makes before signing. */
+export function asyncTransactionAdditionalBytes(provider: CustodyProvider): number {
+  if (!hasCustodyDefinition(provider)) throw new Error(`No async definition for ${provider}`);
+  const definition: CustodyProviderDefinition = CUSTODY_PROVIDER_DEFINITIONS[provider];
+  if (definition.asyncTransaction === undefined)
+    throw new Error(`No async execution for ${provider}`);
+  return definition.asyncTransaction.additionalTransactionBytes;
 }
 
 /**
@@ -481,6 +492,12 @@ export function createCustodyClient(
                   return send(outgoing);
                 };
                 try {
+                  if (
+                    getTransactionSize(request.transaction) +
+                      asyncTransaction.additionalTransactionBytes >
+                    getTransactionSizeLimit(request.transaction)
+                  )
+                    throw new UnattributedCallError({ kind: "rejected" }, null);
                   return await asyncTransaction.create(sendBeforeDeadline, forProvider(request));
                 } catch (cause) {
                   // A failure before the POST left nothing at the provider for the permanent

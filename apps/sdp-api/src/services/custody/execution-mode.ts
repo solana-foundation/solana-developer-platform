@@ -1,3 +1,4 @@
+import { asyncTransactionAdditionalBytes } from "@sdp/custody/client";
 import { CUSTODY_PROVIDER_CAPABILITIES, type CustodyProvider } from "@sdp/types/custody";
 import type { MovementId } from "@sdp/types/movements";
 import { getDb } from "@/db/client";
@@ -16,16 +17,15 @@ const ASYNC_EXECUTION_MOVEMENTS: ReadonlySet<MovementId> = new Set<MovementId>([
   "earn.queued_withdraw_cancel",
 ]);
 
-/**
- * Which lane a movement runs in for a provider: "async" only when the provider cannot sign
- * synchronously and the movement is one the provider may execute itself. A provider that signs
- * synchronously always runs the sync lane — even when it also offers async execution — so a
- * sponsored build never crosses into provider-owned execution.
- */
+/** Synchronous signing is required for SDP sponsorship of the final transaction. */
 export function custodyProviderCanUseSponsorship(provider: CustodyProvider): boolean {
   return CUSTODY_PROVIDER_CAPABILITIES[provider].supportsSynchronousSigning;
 }
 
+/**
+ * Async-only providers execute admitted movements themselves. A provider with synchronous
+ * signing stays in that lane even if it also offers async execution.
+ */
 export function custodyExecutionMode(
   provider: CustodyProvider,
   movement: MovementId
@@ -35,7 +35,11 @@ export function custodyExecutionMode(
     : "sync";
 }
 
-export async function custodyWalletExecutionMode(
+export type CustodyExecutionProfile =
+  | { mode: "sync" }
+  | { mode: "async"; additionalTransactionBytes: number };
+
+export async function custodyWalletExecutionProfile(
   env: Env,
   scope: {
     organizationId: string;
@@ -43,13 +47,25 @@ export async function custodyWalletExecutionMode(
     custodyWalletId: string;
     movement: MovementId;
   }
-): Promise<"sync" | "async"> {
+): Promise<CustodyExecutionProfile> {
   const wallet = await getDb(env).queryOne<{ provider: CustodyProvider }>(
     "SELECT provider FROM custody_wallets WHERE id = ? AND organization_id = ? AND project_id = ?",
     [scope.custodyWalletId, scope.organizationId, scope.projectId]
   );
   if (wallet === null) throw walletNotFound();
-  return custodyExecutionMode(wallet.provider, scope.movement);
+  return custodyExecutionMode(wallet.provider, scope.movement) === "async"
+    ? {
+        mode: "async",
+        additionalTransactionBytes: asyncTransactionAdditionalBytes(wallet.provider),
+      }
+    : { mode: "sync" };
+}
+
+export async function custodyWalletExecutionMode(
+  env: Env,
+  scope: Parameters<typeof custodyWalletExecutionProfile>[1]
+): Promise<"sync" | "async"> {
+  return (await custodyWalletExecutionProfile(env, scope)).mode;
 }
 
 export async function assertSynchronousCustodyWallet(

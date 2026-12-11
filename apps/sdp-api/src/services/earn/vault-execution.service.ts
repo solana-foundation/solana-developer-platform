@@ -250,12 +250,18 @@ export class VaultTransactionTooLargeError extends Error {
  * would spend a budget reservation (`signAsFeePayer` admits before it signs, and
  * nothing after that releases it) on a plan that can never be sent.
  */
+function providerTransactionAllowance(fee: VaultFeeMode): number {
+  return fee.kind === "provider-executed" ? fee.additionalTransactionBytes : 0;
+}
+
 function assertVaultTransactionFits(
   bytes: Uint8Array,
-  extraSigner: "sponsored" | "caller-provided" | false
+  extraSigner: "sponsored" | "caller-provided" | false,
+  additionalTransactionBytes = 0
 ): void {
-  if (bytes.length <= SDP_TRANSACTION_SIZE_LIMIT_BYTES) return;
-  throw new VaultTransactionTooLargeError(bytes.length, extraSigner);
+  const finalSize = bytes.length + additionalTransactionBytes;
+  if (finalSize <= SDP_TRANSACTION_SIZE_LIMIT_BYTES) return;
+  throw new VaultTransactionTooLargeError(finalSize, extraSigner);
 }
 
 /**
@@ -490,6 +496,11 @@ export async function simulateVaultPlan(
           ? input.fee.feePayer
           : input.owner;
     const transaction = immutableVaultTransaction(input.plan, input.owner, feePayer);
+    assertVaultTransactionFits(
+      new Uint8Array(getTransactionEncoder().encode(transaction)),
+      false,
+      providerTransactionAllowance(input.fee)
+    );
     const result = await input.deadline.run("Simulating the provider vault transaction", () =>
       createClusterRpc()
         .simulateTransaction(getBase64EncodedWireTransaction(transaction), {
@@ -543,6 +554,7 @@ export async function simulateVaultPlan(
       : input.fee.kind === "caller-provided"
         ? input.fee.feePayer
         : input.owner;
+  const additionalTransactionBytes = providerTransactionAllowance(input.fee);
   const extraSigner =
     input.fee.kind === "sponsored"
       ? "sponsored"
@@ -563,7 +575,8 @@ export async function simulateVaultPlan(
           compileTransaction(vaultTransactionMessage(input.plan, feePayer, SIZING_LIFETIME, {}))
         )
       ),
-      extraSigner
+      extraSigner,
+      additionalTransactionBytes
     );
   }
 
@@ -590,7 +603,11 @@ export async function simulateVaultPlan(
     partiallySignTransactionMessageWithSigners(message)
   );
   // A plan with lookup tables is sized here, once its tables have compressed it.
-  assertVaultTransactionFits(new Uint8Array(getTransactionEncoder().encode(compiled)), extraSigner);
+  assertVaultTransactionFits(
+    new Uint8Array(getTransactionEncoder().encode(compiled)),
+    extraSigner,
+    additionalTransactionBytes
+  );
   const wire = getBase64EncodedWireTransaction(compiled);
   const result = await input.deadline.run("Simulating the vault transaction", () =>
     rpc

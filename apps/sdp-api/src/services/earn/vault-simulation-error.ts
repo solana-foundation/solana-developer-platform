@@ -54,6 +54,7 @@ const BLOCKHASH_NOT_FOUND_VARIANT = "BlockhashNotFound";
 export type VaultFeeAttribution =
   | { kind: "sponsored" }
   | { kind: "wallet-pays" }
+  | { kind: "provider-executed" }
   | { kind: "caller-provided"; feePayer: string };
 
 export interface VaultSimulationVerdict {
@@ -465,6 +466,7 @@ function feePayerWording(fee?: VaultFeeAttribution): {
         feeFault: "caller",
         feeCause: {},
       };
+    case "provider-executed":
     case "wallet-pays":
       return {
         feePayerNoun: "the wallet",

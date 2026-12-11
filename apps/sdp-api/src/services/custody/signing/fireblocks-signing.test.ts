@@ -1,3 +1,4 @@
+import { asyncTransactionAdditionalBytes } from "@sdp/custody/client";
 import { stubProviderFetch } from "@sdp/custody/testing/provider-fetch";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
@@ -11,6 +12,7 @@ import {
   getBase58Decoder,
   getBase64EncodedWireTransaction,
   getSignatureFromTransaction,
+  getTransactionEncoder,
   partiallySignTransaction,
   pipe,
   setTransactionMessageFeePayer,
@@ -780,6 +782,42 @@ describe("Fireblocks executes asynchronously", () => {
     });
     expect(providerFetch).not.toHaveBeenCalled();
   });
+});
+
+it("budgets nonce accounts and a separate authority signature", async () => {
+  const nonce = await generateKeyPairSigner();
+  const authority = await generateKeyPairSigner();
+  const ownerMessage = pipe(
+    createTransactionMessage({ version: 0 }),
+    (message) => setTransactionMessageFeePayer(WALLET.address, message),
+    (message) =>
+      setTransactionMessageLifetimeUsingBlockhash(
+        {
+          blockhash: blockhash("11111111111111111111111111111111"),
+          lastValidBlockHeight: 1n,
+        },
+        message
+      )
+  );
+  let requested = ownerMessage;
+  for (let i = 0; i < 63; i++) {
+    requested = appendTransactionMessageInstruction(
+      {
+        programAddress: MEMO_PROGRAM_ADDRESS,
+        data: new Uint8Array(),
+      },
+      requested
+    );
+  }
+  const executed = appendTransactionMessageInstruction(
+    getAdvanceNonceAccountInstruction({ nonceAccount: nonce.address, nonceAuthority: authority }),
+    requested
+  );
+  const encode = (message: typeof requested) =>
+    getTransactionEncoder().encode(compileTransaction(message)).length;
+  const addedBytes = encode(executed) - encode(requested);
+  expect(addedBytes).toBe(202);
+  expect(asyncTransactionAdditionalBytes("fireblocks")).toBeGreaterThanOrEqual(addedBytes);
 });
 
 async function nonceExecution(memo = "approved economic input") {
