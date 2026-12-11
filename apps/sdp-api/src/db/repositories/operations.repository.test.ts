@@ -160,18 +160,31 @@ describe("durable operations repository", () => {
   it("rolls back async ownership with its reservation and permits the same attempt to retry", async () => {
     const claim = await createClaim();
     const repo = repository();
-    await expect(getDb(env).transaction(async (tx) => {
-      expect(await repo.markAsyncDispatchStarted(scope, claim, tx)).toBe(true);
-      throw new Error("Reservation failed");
-    })).rejects.toThrow("Reservation failed");
-    expect(await repo.getAttempt(scope, claim.operation.id)).toMatchObject({executionLane: "sync", dispatchStartedAt: null, observationOnly: false});
+    await expect(
+      getDb(env).transaction(async (tx) => {
+        expect(await repo.markAsyncDispatchStarted(scope, claim, tx)).toBe(true);
+        throw new Error("Reservation failed");
+      })
+    ).rejects.toThrow("Reservation failed");
+    expect(await repo.getAttempt(scope, claim.operation.id)).toMatchObject({
+      executionLane: "sync",
+      dispatchStartedAt: null,
+      observationOnly: false,
+    });
     await getDb(env).transaction(async (tx) => {
       expect(await repo.markAsyncDispatchStarted(scope, claim, tx)).toBe(true);
       expect(await repo.markAsyncDispatchStarted(scope, claim, tx)).toBe(true);
     });
-    expect(await repo.getAttempt(scope, claim.operation.id)).toMatchObject({executionLane: "async", observationOnly: true});
-    await expect(getDb(env).execute("UPDATE operation_attempts SET proposal_binding = '{}'::jsonb WHERE id = ?", [claim.attempt.id]))
-      .rejects.toThrow("Async custody attempt permits observation only");
+    expect(await repo.getAttempt(scope, claim.operation.id)).toMatchObject({
+      executionLane: "async",
+      observationOnly: true,
+    });
+    await expect(
+      getDb(env).execute(
+        "UPDATE operation_attempts SET proposal_binding = '{}'::jsonb WHERE id = ?",
+        [claim.attempt.id]
+      )
+    ).rejects.toThrow("Async custody attempt permits observation only");
   });
 
   it("omits stale swap terms after a previous image replaces the reviewed action", async () => {

@@ -605,6 +605,30 @@ describe("Earn operation review", () => {
     expect(screen.queryByRole("button", { name: /^submit/ })).toBeNull();
   });
 
+  it("requests provider cancellation from a pending custody review and keeps its outcome open", async () => {
+    const pending = operation({
+      status: "awaiting_signature",
+      canCancel: true,
+      nextAction: {
+        type: "sign_in_provider",
+        provider: "fireblocks",
+        providerTransactionId: "provider-1",
+        instructions: "Approve",
+        handoffUrl: null,
+      },
+    });
+    mocks.cancel.mockResolvedValue({
+      ...pending,
+      canCancel: false,
+      cancelRequestedAt: "2026-12-11T00:00:00.000Z",
+      nextAction: { type: "wait", reason: "Waiting for provider cancellation" },
+    });
+    render(<EarnOperationReview operation={pending} canAct />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "cancel" })));
+    expect(mocks.cancel).toHaveBeenCalledWith("operation", expect.any(String));
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
   it("retries cancellation of an unsubmitted preparation with its saved key", async () => {
     mocks.cancel.mockRejectedValueOnce(new Error("Lost response"));
     const cancelled = operation({ status: "cancelled", nextAction: null });
