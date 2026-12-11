@@ -85,6 +85,8 @@ jobs:
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
 
       - name: Show what approval would apply
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           applied="$(gcloud run jobs describe sdp-prod-api-public-migrate \
@@ -97,13 +99,39 @@ jobs:
             fi
             pending="$(git diff --name-only "${applied}..${IMAGE_SHA}" -- apps/sdp-api/src/db/migrations/postgres)"
             commits="$(git log --oneline "${applied}..${IMAGE_SHA}")"
+            since="${applied}"
           else
             pending="prod schema position unknown (sdp_schema_sha=${applied:-unset}); approval seeds it"
             commits="$(git log --oneline -1 "${IMAGE_SHA}")"
+            since="$(git describe --tags --abbrev=0 --match 'v*' origin/main)"
           fi
           {
             printf 'Approving deploys %s to prod and runs these migrations:\n\n%s\n\nCommits since the schema prod last applied:\n\n%s\n' \
               "${IMAGE_SHA}" "${pending:-none}" "${commits}"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+          # Who may approve: the deploy refuses an approver who authored or committed a pending
+          # migration (the same range and logins as its check), so name them and the reviewers left.
+          authors="$(
+            for commit in $(git log --format=%H "${since}..${IMAGE_SHA}" -- apps/sdp-api/src/db/migrations/postgres); do
+              gh api "repos/${GITHUB_REPOSITORY}/commits/${commit}" \
+                --jq '[.author.login // "unlinked", .committer.login // "unlinked"] | .[]'
+            done | grep -vx 'web-flow' | sort -u || true
+          )"
+          if reviewers="$(gh api "repos/${GITHUB_REPOSITORY}/environments/release-production" \
+            --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]
+                   | if .type == "User" then .reviewer.login else "team:" + .reviewer.slug end] | unique | .[]')"; then
+            eligible="$(comm -23 <(sort -u <<<"${reviewers}") <(sort -u <<<"${authors}") | paste -sd ',' - | sed 's/,/, /g')"
+          else
+            eligible="unknown (could not read the release-production reviewers)"
+          fi
+          {
+            printf '\nCannot approve (authored or committed a pending migration): %s\n\n' \
+              "$(paste -sd ',' - <<<"${authors}" | sed 's/,/, /g' | sed 's/^$/none/')"
+            printf 'Can approve: %s\n' "${eligible:-nobody; add a release-production reviewer who wrote none of these}"
+            if grep -qx 'unlinked' <<<"${authors}"; then
+              printf '\nA pending migration commit has no GitHub-linked author, so the deploy refuses every approval until it is linked or re-committed.\n'
+            fi
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Refuse while prod is held unless this run lifts the hold
