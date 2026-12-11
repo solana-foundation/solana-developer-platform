@@ -14,9 +14,9 @@
 SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE custody_async_transactions
-    ADD COLUMN resolved_lookup_accounts JSONB;
+    ADD COLUMN resolved_lookup_accounts JSONB NOT NULL DEFAULT '{}'::jsonb;
 
 ALTER TABLE custody_async_transactions
     ADD CONSTRAINT custody_async_transactions_resolved_lookups_check
-        CHECK (resolved_lookup_accounts IS NULL OR jsonb_typeof(resolved_lookup_accounts) = 'object')
+        CHECK (jsonb_typeof(resolved_lookup_accounts) = 'object')
         NOT VALID;

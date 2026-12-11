@@ -19,7 +19,6 @@ import { getAdvanceNonceAccountInstruction } from "@solana-program/system";
 import { afterEach, aroundEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { asTransactionalClient, getDb } from "@/db/client";
 import {
-  CUSTODY_EXECUTION_REFUSAL_PREFIX,
   CustodyAsyncTransactionsRepository,
 } from "@/db/repositories/custody-async-transactions.repository";
 import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositories/earn-wallet-transactions.repository";
@@ -167,7 +166,7 @@ async function setup(walletId: string) {
     approvalDeadline: new Date(Date.now() + 60_000),
     allowCreate: true,
     cancelRequested: false,
-    resolvedLookupAccounts: null,
+    resolvedLookupAccounts: {},
     reserve: null,
   };
 }
@@ -275,7 +274,7 @@ describe("Fireblocks executes asynchronously", () => {
       fingerprint: asyncTransactionFingerprint(input.transaction),
       approvalDeadline: input.approvalDeadline,
       principal: { kind: "member", userId: "a-different-principal" },
-      resolvedLookupAccounts: null,
+      resolvedLookupAccounts: {},
       reserve: null,
     });
     await expect(advanceAsyncCustodyTransaction(input)).rejects.toMatchObject({ code: "CONFLICT" });
@@ -524,8 +523,8 @@ describe("finalized async custody evidence", () => {
     });
     const refused = await input.repository.get(input.externalId);
     assert.isNotNull(refused);
-    expect(refused.verification_status).toBe("failed");
-    expect(refused.error?.startsWith(CUSTODY_EXECUTION_REFUSAL_PREFIX)).toBe(true);
+    expect(refused.verification_status).toBe("refused");
+    expect(refused.error).toBeTruthy();
     expect(rpc.calls.map((call) => call.method)).not.toContain("getBlock");
     expect(rpc.calls.map((call) => call.method)).not.toContain("sendTransaction");
     // A later pass answers from the recorded refusal without reading the chain again.
@@ -562,7 +561,7 @@ describe("finalized async custody evidence", () => {
     });
     const refused = await input.repository.get(input.externalId);
     assert.isNotNull(refused);
-    expect(refused.verification_status).toBe("failed");
+    expect(refused.verification_status).toBe("refused");
     expect(refused.error).toContain("1000001");
     expect(rpc.calls.map((call) => call.method)).not.toContain("getBlock");
     expect(rpc.calls.map((call) => call.method)).not.toContain("sendTransaction");

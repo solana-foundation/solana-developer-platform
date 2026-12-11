@@ -16,11 +16,10 @@ CREATE TABLE custody_async_transactions (
   provider_transaction_id TEXT,
   provider_status TEXT,
   signature TEXT,
-  verification_status TEXT NOT NULL DEFAULT 'unverified' CHECK (verification_status IN ('unverified','verified','failed')),
+  verification_status TEXT NOT NULL DEFAULT 'unverified' CHECK (verification_status IN ('unverified','verified','failed','refused')),
   verified_transaction TEXT,
   executed_block_height NUMERIC,
   error TEXT,
-  last_polled_at TIMESTAMPTZ,
   version INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -31,8 +30,6 @@ CREATE TABLE custody_async_transactions (
   CHECK ((status = 'completed') = (signature IS NOT NULL)),
   CHECK (status NOT IN ('pending','executing','completed') OR provider_transaction_id IS NOT NULL)
 );
-CREATE INDEX custody_async_transactions_pending_idx ON custody_async_transactions (environment, updated_at, id)
-  WHERE status IN ('submitting','pending','executing');
 CREATE INDEX custody_async_transactions_signature_idx
   ON custody_async_transactions (organization_id, environment, signature) WHERE signature IS NOT NULL;
 ALTER TABLE custody_async_transactions ENABLE ROW LEVEL SECURITY;

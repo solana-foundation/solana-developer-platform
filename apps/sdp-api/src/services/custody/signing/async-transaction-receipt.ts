@@ -8,6 +8,7 @@ import {
   type CompiledTransactionMessage,
   decompileTransactionMessage,
   fetchAddressesForLookupTables,
+  getBase64Encoder,
   getCompiledTransactionMessageDecoder,
   getSignatureFromTransaction,
   getTransactionDecoder,
@@ -16,11 +17,10 @@ import {
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import {
-  CUSTODY_EXECUTION_REFUSAL_PREFIX,
   type CustodyAsyncTransactionRow,
   CustodyAsyncTransactionsRepository,
 } from "@/db/repositories/custody-async-transactions.repository";
-import { AppError, conflict, serviceUnavailable } from "@/lib/errors";
+import { custodyExecutionRefused, transactionFailed, conflict, serviceUnavailable } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
 
@@ -35,13 +35,8 @@ export const MAX_CUSTODY_EXECUTION_FEE_LAMPORTS = 1_000_000;
 export async function verifiedAsyncTransactionReceipt(env: Env, row: CustodyAsyncTransactionRow) {
   if (row.status !== "completed" || row.signature === null)
     throw conflict("Custody execution has not completed");
-  if (row.verification_status === "failed") {
-    // A refusal the provider executed is terminal and already recorded: it is never an on-chain
-    // failure and is never re-verified.
-    if (row.error?.startsWith(CUSTODY_EXECUTION_REFUSAL_PREFIX))
-      throw new AppError("CUSTODY_EXECUTION_REFUSED", row.error);
-    throw new AppError("TRANSACTION_FAILED", "The custody transaction failed on chain");
-  }
+  if (row.verification_status === "refused") throw custodyExecutionRefused();
+  if (row.verification_status === "failed") throw transactionFailed("The custody transaction failed on chain");
   if (row.verification_status === "verified")
     return { transaction: row.verified_transaction, blockHeight: row.executed_block_height };
   const repository = new CustodyAsyncTransactionsRepository(getDb(env), {
@@ -62,17 +57,17 @@ export async function verifiedAsyncTransactionReceipt(env: Env, row: CustodyAsyn
     const recorded = await repository.verificationFailed(row);
     if (recorded.verification_status === "verified")
       throw conflict("Finalized custody evidence disagrees with the recorded receipt");
-    throw new AppError("TRANSACTION_FAILED", "The custody transaction failed on chain");
+    throw transactionFailed("The custody transaction failed on chain");
   }
   const wire = receipt.transaction[0];
-  const executed = getTransactionDecoder().decode(Buffer.from(wire, "base64"));
+  const executed = getTransactionDecoder().decode(getBase64Encoder().encode(wire));
   if (getSignatureFromTransaction(executed) !== row.signature)
     throw conflict("Custody receipt identity changed");
   let refusal: string | null =
     Number(receipt.meta.fee) > MAX_CUSTODY_EXECUTION_FEE_LAMPORTS
       ? `the receipt fee ${receipt.meta.fee} lamports exceeds the ${MAX_CUSTODY_EXECUTION_FEE_LAMPORTS} lamport execution ceiling`
       : null;
-  const original = getTransactionDecoder().decode(Buffer.from(row.unsigned_transaction, "base64"));
+  const original = getTransactionDecoder().decode(getBase64Encoder().encode(row.unsigned_transaction));
   const decoder = getCompiledTransactionMessageDecoder();
   const requestedMessage = decoder.decode(original.messageBytes);
   const executedMessage = decoder.decode(executed.messageBytes);
@@ -80,8 +75,7 @@ export async function verifiedAsyncTransactionReceipt(env: Env, row: CustodyAsyn
   // table closing; a row prepared before that existed reads its tables live instead. The
   // executed half rebuilds the provider's own loads from the receipt, which name every account
   // the landed transaction used, so a closed table never blocks verification of either half.
-  const requestedAddresses =
-    row.resolved_lookup_accounts ?? (await lookupTableContents(requestedMessage, rpc));
+  const requestedAddresses = row.resolved_lookup_accounts;
   const executedAddresses = executedMessageLookupTables(
     executedMessage,
     receipt.meta.loadedAddresses
@@ -133,8 +127,7 @@ async function refuseCustodyExecution(
   row: CustodyAsyncTransactionRow,
   reason: string
 ): Promise<never> {
-  const message = CUSTODY_EXECUTION_REFUSAL_PREFIX + reason;
-  const recorded = await repository.verificationRefused(row, message);
+  const recorded = await repository.verificationRefused(row, reason);
   if (recorded.verification_status === "verified")
     throw conflict("Finalized custody evidence disagrees with the recorded receipt");
   getLogger().fatal({
@@ -144,7 +137,7 @@ async function refuseCustodyExecution(
     signature: row.signature,
     reason,
   });
-  throw new AppError("CUSTODY_EXECUTION_REFUSED", message);
+  throw custodyExecutionRefused();
 }
 
 /** Resolve a recovery batch once, before any unused block-height or expiry-proof RPC reads. */
@@ -186,25 +179,22 @@ export async function isAsyncCustodySignature(
  * to persist beside the build. Null when the message names no lookup table.
  */
 export async function resolveRequestedLookupTables(
-  unsignedTransaction: string,
-  rpc: ReturnType<typeof createClusterRpc>
-): Promise<Record<string, string[]> | null> {
+  unsignedTransaction: string
+): Promise<AddressesByLookupTableAddress> {
   const message = getCompiledTransactionMessageDecoder().decode(
-    getTransactionDecoder().decode(Buffer.from(unsignedTransaction, "base64")).messageBytes
+    getTransactionDecoder().decode(getBase64Encoder().encode(unsignedTransaction)).messageBytes
   );
-  const contents = await lookupTableContents(message, rpc);
-  return Object.keys(contents).length === 0 ? null : contents;
+  return lookupTableContents(message);
 }
 
 /** Reads a message's named tables live: the fallback for rows prepared before contents were kept. */
 async function lookupTableContents(
-  message: CompiledTransactionMessage,
-  rpc: ReturnType<typeof createClusterRpc>
+  message: CompiledTransactionMessage
 ): Promise<AddressesByLookupTableAddress> {
   const lookups = message.version === 0 ? (message.addressTableLookups ?? []) : [];
   if (lookups.length === 0) return {};
   const tables = [...new Set(lookups.map((table) => table.lookupTableAddress))];
-  return fetchAddressesForLookupTables(tables, rpc);
+  return fetchAddressesForLookupTables(tables, createClusterRpc());
 }
 
 /** Each message lookup's indexes name positions in its table; the receipt's flat loads fill them. */

@@ -43,6 +43,8 @@ export const CUSTODY_ASYNC_OPEN_STATUSES = [
   "executing",
 ] as const satisfies readonly CustodyAsyncTransactionStatus[];
 
+export const CUSTODY_ASYNC_ENDED_STATUSES = ["failed", "cancelled"] as const satisfies readonly CustodyAsyncTransactionStatus[];
+
 export const CUSTODY_EXECUTION_LANES = ["sync", "async"] as const;
 
 /** Successful verification is immutable and caches the exact finalized evidence. */
@@ -56,6 +58,11 @@ export const custodyAsyncVerificationSchema = z.discriminatedUnion("verification
     verification_status: z.literal("verified"),
     verified_transaction: z.string(),
     executed_block_height: z.coerce.string().regex(/^\d+$/),
+  }),
+  z.object({
+    verification_status: z.literal("refused"),
+    verified_transaction: z.null(),
+    executed_block_height: z.null(),
   }),
   z.object({
     verification_status: z.literal("failed"),
