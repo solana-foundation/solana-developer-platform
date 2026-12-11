@@ -99,7 +99,7 @@ async function openNamedKey() {
   return user;
 }
 
-type FormSelect = "Access" | "Wallets" | "Expires";
+type FormSelect = "API permissions" | "Wallet access" | "Expires";
 
 function selectNamed(name: FormSelect) {
   return screen.getByRole("combobox", { name });
@@ -148,21 +148,21 @@ describe("ApiKeyAuthoringWorkspace access", () => {
       "checked",
       false
     );
-    expect(selectNamed("Access").textContent).toBe("Developer");
+    expect(selectNamed("API permissions").textContent).toBe("Developer");
 
     await user.click(screen.getByRole("checkbox", { name: "Execute on Transfers" }));
-    expect(selectNamed("Access").textContent).toBe("Custom");
+    expect(selectNamed("API permissions").textContent).toBe("Custom");
     expect(screen.getByText("5 permissions")).toBeTruthy();
     const includedRead = screen.getByRole("checkbox", { name: "Read on Transfers" });
     expect(includedRead).toHaveProperty("checked", true);
     expect(includedRead.hasAttribute("disabled")).toBe(true);
 
-    await user.click(selectNamed("Access"));
+    await user.click(selectNamed("API permissions"));
     expect(screen.getByRole("option", { name: "Custom" }).getAttribute("aria-disabled")).toBe(
       "true"
     );
     await user.click(screen.getByRole("option", { name: "Read only" }));
-    expect(selectNamed("Access").textContent).toBe("Read only");
+    expect(selectNamed("API permissions").textContent).toBe("Read only");
     expect(screen.getByRole("checkbox", { name: "Execute on Transfers" })).toHaveProperty(
       "checked",
       false
@@ -177,7 +177,7 @@ describe("ApiKeyAuthoringWorkspace access", () => {
 describe("ApiKeyAuthoringWorkspace wallets", () => {
   it("counts the ticked wallets out of every wallet, signing or not, when restricted", async () => {
     const user = renderNamedKey();
-    await pick(user, "Wallets", "Restricted wallet access");
+    await pick(user, "Wallet access", "Restricted wallet access");
     expect(screen.getByText("0 of 2 selected")).toBeTruthy();
     await user.click(screen.getByRole("checkbox", { name: "Select Ops" }));
     expect(screen.getByText("1 of 2 selected")).toBeTruthy();
@@ -188,17 +188,17 @@ describe("ApiKeyAuthoringWorkspace wallets", () => {
   it("follows the role to restricted wallets and back until the user picks a scope, then keeps it", async () => {
     const fetchMock = answerCreated();
     const user = await openNamedKey();
-    await pick(user, "Access", "Admin");
-    expect(selectNamed("Wallets").textContent).toBe("Restricted wallet access");
-    await pick(user, "Access", "Developer");
-    expect(selectNamed("Wallets").textContent).toBe("All wallets in this project");
+    await pick(user, "API permissions", "Admin");
+    expect(selectNamed("Wallet access").textContent).toBe("Restricted wallet access");
+    await pick(user, "API permissions", "Developer");
+    expect(selectNamed("Wallet access").textContent).toBe("All wallets in this project");
 
-    await pick(user, "Wallets", "Restricted wallet access");
-    await pick(user, "Access", "Admin");
-    await pick(user, "Access", "Developer");
-    expect(selectNamed("Wallets").textContent).toBe("Restricted wallet access");
+    await pick(user, "Wallet access", "Restricted wallet access");
+    await pick(user, "API permissions", "Admin");
+    await pick(user, "API permissions", "Developer");
+    expect(selectNamed("Wallet access").textContent).toBe("Restricted wallet access");
 
-    await pick(user, "Access", "Admin");
+    await pick(user, "API permissions", "Admin");
     await user.click(screen.getByRole("checkbox", { name: "Select Ops" }));
     await user.click(createButton());
 

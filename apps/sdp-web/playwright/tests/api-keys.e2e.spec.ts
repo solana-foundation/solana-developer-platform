@@ -41,9 +41,9 @@ test.describe
       await page.goto(listPath);
       await page.getByRole("link", { name: "Create key", exact: true }).click();
       await page.getByLabel("Name").fill(keyName);
-      await page.getByRole("combobox", { name: "Access" }).click();
+      await page.getByRole("combobox", { name: "API permissions" }).click();
       await page.getByRole("option", { name: "Read only" }).click();
-      await page.getByRole("combobox", { name: "Wallets" }).click();
+      await page.getByRole("combobox", { name: "Wallet access" }).click();
       await page.getByRole("option", { name: "Restricted wallet access" }).click();
       await page
         .getByRole("checkbox", { name: /^Select / })
