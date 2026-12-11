@@ -99,15 +99,13 @@ async function openNamedKey() {
   return user;
 }
 
-function selectNamed(name: "Access" | "Expires") {
+type FormSelect = "Access" | "Wallets" | "Expires";
+
+function selectNamed(name: FormSelect) {
   return screen.getByRole("combobox", { name });
 }
 
-async function pick(
-  user: ReturnType<typeof userEvent.setup>,
-  select: "Access" | "Expires",
-  option: string
-) {
+async function pick(user: ReturnType<typeof userEvent.setup>, select: FormSelect, option: string) {
   await user.click(selectNamed(select));
   await user.click(screen.getByRole("option", { name: option }));
 }
@@ -177,26 +175,30 @@ describe("ApiKeyAuthoringWorkspace access", () => {
 });
 
 describe("ApiKeyAuthoringWorkspace wallets", () => {
-  it("counts the project's wallets that can sign", () => {
-    renderNamedKey();
+  it("notes how many wallets can sign for All, and how many are ticked for Selected", async () => {
+    const user = renderNamedKey();
     expect(screen.getByText("1 of 2 can sign")).toBeTruthy();
+
+    await pick(user, "Wallets", "Selected wallets");
+    expect(screen.getByText("0 of 2 selected")).toBeTruthy();
+    await user.click(screen.getByRole("checkbox", { name: "Select Ops" }));
+    expect(screen.getByText("1 of 2 selected")).toBeTruthy();
+    await user.click(screen.getByRole("checkbox", { name: "Select Treasury" }));
+    expect(screen.getByText("2 of 2 selected")).toBeTruthy();
   });
 
   it("follows the role to Selected wallets and back until the user picks a scope, then keeps it", async () => {
     const fetchMock = answerCreated();
     const user = await openNamedKey();
-    const all = screen.getByRole("radio", { name: /^All wallets in this project/ });
-    const selected = screen.getByRole("radio", { name: /^Selected wallets/ });
-
     await pick(user, "Access", "Admin");
-    expect(selected).toHaveProperty("checked", true);
+    expect(selectNamed("Wallets").textContent).toBe("Selected wallets");
     await pick(user, "Access", "Developer");
-    expect(all).toHaveProperty("checked", true);
+    expect(selectNamed("Wallets").textContent).toBe("All wallets in this project");
 
-    await user.click(selected);
+    await pick(user, "Wallets", "Selected wallets");
     await pick(user, "Access", "Admin");
     await pick(user, "Access", "Developer");
-    expect(selected).toHaveProperty("checked", true);
+    expect(selectNamed("Wallets").textContent).toBe("Selected wallets");
 
     await pick(user, "Access", "Admin");
     await user.click(screen.getByRole("checkbox", { name: "Select Ops" }));

@@ -43,7 +43,8 @@ test.describe
       await page.getByLabel("Name").fill(keyName);
       await page.getByRole("combobox", { name: "Access" }).click();
       await page.getByRole("option", { name: "Read only" }).click();
-      await page.getByText("Selected wallets", { exact: true }).click();
+      await page.getByRole("combobox", { name: "Wallets" }).click();
+      await page.getByRole("option", { name: "Selected wallets" }).click();
       await page
         .getByRole("checkbox", { name: /^Select / })
         .first()
