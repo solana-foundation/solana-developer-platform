@@ -96,13 +96,6 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
   });
   for (const direction of ["deposit", "withdraw"] as const) {
     const response = operationResponseExample(EARN_OPERATION_EXAMPLES[direction]);
-    const request = (
-      direction === "deposit" ? prepareEarnDepositSchema : prepareEarnWithdrawalSchema
-    ).extend({
-      feePayer: prepareEarnDepositSchema.shape.feePayer.describe(
-        "Optional Solana address that pays the network fee and any account rent. For a custody wallet, specify its own address to pay from that wallet, or omit to use the configured payer. An external wallet can name a separate payer that also signs."
-      ),
-    });
     registry.registerPath({
       ...common,
       method: "post",
@@ -116,7 +109,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
             "\n\nIf either instruction fails on-chain, both roll back. The network can still charge its transaction fee. A funding swap on devnet returns 400 BAD_REQUEST with details.reason swap_requires_mainnet before contacting Jupiter. Other swap funding refusals can report invalid_swap_amount, swap_route_unavailable, atomic_swap_route_unavailable, atomic_swap_deposit_too_large, or slippage_exceeded in details.reason. Use a valid token amount, select a different funding token, or use the strategy's deposit token. For a slippage refusal, get a fresh quote. Provider outages return 503. The vault exposure cap measures the amount going into the vault, in the strategy's deposit token." +
             "\n\nOn a production project, a deposit the organization's declared jurisdiction doesn't admit returns 403 FORBIDDEN with details.reason region_unavailable. details.jurisdictionReason says why: jurisdiction_undeclared (the organization declared no jurisdiction), jurisdiction_prohibited (the provider's terms exclude it), jurisdiction_sanctioned, or terms_unreviewed (SDP has not reviewed the provider's terms). Withdrawals never check jurisdiction." +
             "\n\nWhen SDP configures a deposit limit for a project and input mint, the allowance covers all API keys in the project. Each committed owner-address preparation counts once in the rolling window, even if it is never signed. Idempotent replay does not add volume. A deposit that would exceed an enforced limit returns 409 PARTNER_DEPOSIT_LIMIT before SDP returns a transaction to sign. If SDP cannot read usage for an enforced limit, preparation returns 503. With a shadow limit, preparation continues."
-          : "Prepares a withdrawal from a position and returns an operation to review, sign and submit. The position sets the strategy and the owner. amount.kind is all, shares, token or intermediate. With amount.kind token, an amount above the position's live value, worth less than one share unit, or outside the supported range or precision returns 400 BAD_REQUEST. SDP prepares the best open route itself: the instant exit, else a delayed one (a provider order, a redemption at par or a queued withdrawal). terms.selectedOptionId names it, and intent.route keeps what the request asked for. terms.options lists it first, then every other route open right now, each with its settlement and estimate. To take another route, send its id as route (direct, provider_order, operator_redemption or solver_queue), or for an SDP custody wallet call POST /v1/operations/{operationId}/refresh with it as optionId. A named route that's closed returns 400 with its reason, and SDP never swaps in another. When the instant route's build finds the vault can't pay it right now, for any amount.kind but shares, the 400 has details.reason withdrawal_route_unavailable, details.route (the route tried) and details.routes, the other open routes to name instead. An exit SDP can't read returns 503 rather than falling back to a slower one. If SDP can't fit the withdrawal in one Solana transaction, preparation returns 400 BAD_REQUEST with details.reason transaction_too_large before anything is signed. If you named a separate partner as feePayer, retry without the partner address. nextAction is select_option only when the position holds a recovery, which pays nothing, so SDP doesn't pick for you. With amount.kind all, an expired solver escrow can offer a recovery option, even at a zero share balance. Recovery prepares a new transaction that returns the escrowed shares. Once it lands, the original withdrawal reads cancelled, with no payout. It checks up to three recorded requests, oldest first, and offers the first live escrow that can still be recovered, skipping closed requests and requests that are no longer expired. If all three are stale and more remain, the recovery option is left out and the other withdrawal routes still work. Preparation returns 503 SERVICE_UNAVAILABLE only when no route is left. A tracked operator_redemption request can offer release_current_redemption, even with no free shares or intermediate token. SDP never selects it for you, even when it's the only option. Selecting it authorizes releasing the wallet's current pending redemption when the transaction executes, including any replacement request. The release leaves the intermediate token available in the wallet, returns no shares, pays out no deposit token and never rewrites an older withdrawal. Its completed result has settlementOutcome recovered and settledAmount null, and position.parIntermediate reports the live balances. A release that never lands fails with TRANSACTION_EXPIRED once its blockhash expires. Preparing never signs or broadcasts anything. A queued request is not a payout, so track the operation through settlement.",
+          : "Prepares a withdrawal from a position and returns an operation to review, sign and submit. The position sets the strategy and the owner. amount.kind is all, shares, token or intermediate. With amount.kind token, an amount above the position's live value, worth less than one share unit, or outside the supported range or precision returns 400 BAD_REQUEST. SDP prepares the best open route itself: the instant exit, else a delayed one (a provider order, a redemption at par or a queued withdrawal). terms.selectedOptionId names it, and intent.route keeps what the request asked for. terms.options lists it first, then every other route open right now, each with its settlement and estimate. To take another route, send its id as route (direct, provider_order, operator_redemption or solver_queue), or for an SDP custody wallet call POST /v1/operations/{operationId}/refresh with it as optionId. A named route that's closed returns 400 with its reason, and SDP never swaps in another. When the instant route's build finds the vault can't pay it right now, for any amount.kind but shares, the 400 has details.reason withdrawal_route_unavailable, details.route (the route tried) and details.routes, the other open routes to name instead. An exit SDP can't read returns 503 rather than falling back to a slower one. If SDP can't fit the withdrawal in one Solana transaction, preparation returns 400 BAD_REQUEST with details.reason transaction_too_large before anything is signed. With feePayer set, retry without it. nextAction is select_option only when the position holds a recovery, which pays nothing, so SDP doesn't pick for you. With amount.kind all, an expired solver escrow can offer a recovery option, even at a zero share balance. Recovery prepares a new transaction that returns the escrowed shares. Once it lands, the original withdrawal reads cancelled, with no payout. It checks up to three recorded requests, oldest first, and offers the first live escrow that can still be recovered, skipping closed requests and requests that are no longer expired. If all three are stale and more remain, the recovery option is left out and the other withdrawal routes still work. Preparation returns 503 SERVICE_UNAVAILABLE only when no route is left. A tracked operator_redemption request can offer release_current_redemption, even with no free shares or intermediate token. SDP never selects it for you, even when it's the only option. Selecting it authorizes releasing the wallet's current pending redemption when the transaction executes, including any replacement request. The release leaves the intermediate token available in the wallet, returns no shares, pays out no deposit token and never rewrites an older withdrawal. Its completed result has settlementOutcome recovered and settledAmount null, and position.parIntermediate reports the live balances. A release that never lands fails with TRANSACTION_EXPIRED once its blockhash expires. Preparing never signs or broadcasts anything. A queued request is not a payout, so track the operation through settlement.",
       request: {
         headers: declaredIdempotencyHeaders({
           key: "required",
@@ -127,19 +120,22 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
         body: {
           required: true,
           content: jsonContent(
-            withOpenApi(request, {
-              example:
-                direction === "deposit"
-                  ? {
-                      strategyId: EARN_EXAMPLE_IDS.strategy,
-                      source: { ownerAddress: EARN_OWNER_ADDRESS_EXAMPLE },
-                      amount: {
-                        mint: EARN_DEVNET_USDC_MINT,
-                        value: "100",
-                      },
-                    }
-                  : { positionId: EARN_EXAMPLE_IDS.position, amount: { kind: "all" } },
-            })
+            withOpenApi(
+              direction === "deposit" ? prepareEarnDepositSchema : prepareEarnWithdrawalSchema,
+              {
+                example:
+                  direction === "deposit"
+                    ? {
+                        strategyId: EARN_EXAMPLE_IDS.strategy,
+                        source: { ownerAddress: EARN_OWNER_ADDRESS_EXAMPLE },
+                        amount: {
+                          mint: EARN_DEVNET_USDC_MINT,
+                          value: "100",
+                        },
+                      }
+                    : { positionId: EARN_EXAMPLE_IDS.position, amount: { kind: "all" } },
+              }
+            )
           ),
         },
       },
@@ -152,7 +148,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
         400: {
           description:
             direction === "deposit"
-              ? "Bad request. If a deposit funded in the strategy's deposit token cannot fit in one Solana transaction, details.reason is transaction_too_large. If you named a separate partner as feePayer, retry without the partner address."
+              ? "Bad request. If a deposit funded in the strategy's deposit token cannot fit in one Solana transaction, details.reason is transaction_too_large. If you set feePayer, retry without it."
               : "Error",
           content: jsonContent(errorResponseSchema),
         },

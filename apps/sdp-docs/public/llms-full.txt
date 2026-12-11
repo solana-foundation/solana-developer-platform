@@ -1612,12 +1612,11 @@ See [all deposit parameters](/docs/reference/api/earn/prepare-earn-deposit).
 | `source.ownerAddress` | The wallet that signs and owns the position. |
 | `amount` | The `mint` you fund with, and `value` as a decimal string in whole tokens. `"10"` is 10 USDC, not base units. |
 | `slippageBps` | Optional, at the top level. `50` is 0.5%, at most `500`. Sets the share floor, `terms.minimum`, below the quote. Defaults to the strategy's `depositSlippage.defaultToleranceBps`. A strategy whose `depositSlippage` is `null` takes no floor. |
-| `feePayer` | Optional [fee payer](/docs/earn/integration-details#fees-and-rates). Set it to the custody wallet's address to pay from that wallet, or name a co-signing partner for an owner-address deposit. |
+| `feePayer` | Optional address that pays network fees and rent instead of the owner. It must also sign. |
 
 If a deposit funded in the strategy's deposit token can't fit in one Solana
 transaction, preparation returns `400 BAD_REQUEST` with `details.reason` set
-to `transaction_too_large`. If you named a separate partner as `feePayer`, retry
-without the partner address.
+to `transaction_too_large`. If you set `feePayer`, retry without it.
 
 On mainnet you can fund an atomically settling deposit with USDC, USDG, PYUSD or
 USDT. Set `amount.mint` to the token you fund with. If it differs from the
@@ -1932,10 +1931,6 @@ The prepared transaction's [network fee and payer](/docs/earn/integration-detail
 are in `terms.fees`. For a delayed exit this prices the transaction that opens
 the request or order. Final settlement happens later.
 
-A custody wallet can pay for any withdrawal or recovery it can prepare. Set
-`feePayer` to that wallet's Solana address. See
-[fee payment and retries](/docs/earn/integration-details#fees-and-rates).
-
 A queued withdrawal also carries its terms. `discountBps` is the discount a
 solver takes to fill it, already off its `amount`, and `fillWindowSeconds` is
 how long solvers have once it matures. If none fills it in time, the request
@@ -1973,8 +1968,7 @@ it. With no route open, `400 BAD_REQUEST` gives each route's reason.
 
 If SDP can't fit a withdrawal in one Solana transaction, it returns
 `400 BAD_REQUEST` with `details.reason` `transaction_too_large` before anything
-is signed. If you named a separate partner as `feePayer`, retry without the
-partner address.
+is signed. If you set `feePayer`, retry without it.
 
 ## Take another route
 
@@ -2460,18 +2454,12 @@ caps or an unreadable exposure figure block new deposits.
 
 ## Fees and rates
 
-`feeSponsored` on a strategy indicates whether SDP can sponsor a custody-wallet
-deposit in the strategy's deposit token for your project. On a position it
-indicates whether SDP can sponsor a custody-wallet withdrawal. Use the prepared
-operation's `terms.fees` to show the actual payer when available.
+SDP automatically pays the network fee and eligible account rent for supported
+Earn custody transactions submitted through SDP. The custody wallet pays on
+other routes. Sponsorship is subject to spend limits at signing.
 
-Set `feePayer` to the custody wallet's Solana address to pay network fees and
-account rent from that wallet. Omit it to use the configured payer. An
-owner-address operation can name a separate payer that also signs.
-
-After a final sponsorship refusal, a custody wallet with enough SOL can prepare
-again with its address as `feePayer` and a new `Idempotency-Key`. If the outcome
-is uncertain, [retry the original request](#retries-and-idempotency).
+`feeSponsored` is a discovery hint for a direct custody deposit or withdrawal.
+Show the payer from the prepared operation's `terms.fees[].kind` when quoted.
 
 For a funding swap, compare `terms.inputAmount` with
 `terms.swap.quotedOutput` to show the quoted conversion. Show

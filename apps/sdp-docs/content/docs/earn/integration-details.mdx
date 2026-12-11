@@ -239,18 +239,12 @@ caps or an unreadable exposure figure block new deposits.
 
 ## Fees and rates
 
-`feeSponsored` on a strategy indicates whether SDP can sponsor a custody-wallet
-deposit in the strategy's deposit token for your project. On a position it
-indicates whether SDP can sponsor a custody-wallet withdrawal. Use the prepared
-operation's `terms.fees` to show the actual payer when available.
+SDP automatically pays the network fee and eligible account rent for supported
+Earn custody transactions submitted through SDP. The custody wallet pays on
+other routes. Sponsorship is subject to spend limits at signing.
 
-Set `feePayer` to the custody wallet's Solana address to pay network fees and
-account rent from that wallet. Omit it to use the configured payer. An
-owner-address operation can name a separate payer that also signs.
-
-After a final sponsorship refusal, a custody wallet with enough SOL can prepare
-again with its address as `feePayer` and a new `Idempotency-Key`. If the outcome
-is uncertain, [retry the original request](#retries-and-idempotency).
+`feeSponsored` is a discovery hint for a direct custody deposit or withdrawal.
+Show the payer from the prepared operation's `terms.fees[].kind` when quoted.
 
 For a funding swap, compare `terms.inputAmount` with
 `terms.swap.quotedOutput` to show the quoted conversion. Show

@@ -152,13 +152,11 @@ export async function resolveStrategySource(
   return { source, ownerAddress: wallet.publicKey, wallet };
 }
 
-/** A custody wallet may choose to pay for itself. An owner may name a co-signer. */
+/** A named fee payer co-signs an owner's transaction; a custody wallet keeps its configured one. */
 function assertFeePayer(feePayer: string | undefined, source: EarnStrategySource): void {
   if (feePayer === undefined) return;
   if (!isAddress(feePayer)) throw badRequest("feePayer must be a Solana address");
-  if (source.wallet !== null && feePayer !== source.ownerAddress) {
-    throw badRequest("A custody wallet uses its configured fee payer");
-  }
+  if (source.wallet !== null) throw badRequest("A custody wallet uses its configured fee payer");
 }
 
 /**
@@ -326,8 +324,8 @@ function preparationContext(actor: EarnOperationActor) {
 const DEFAULT_DEPOSIT_SLIPPAGE_BPS = 50;
 
 /**
- * Resolve fee payment once for all Earn builders. A custody wallet can pay
- * explicitly or use the deployment's sponsorship policy.
+ * Resolve fee payment for all Earn builders. SDP selects the payer for a
+ * custody wallet. An owner-address operation can name a co-signer.
  */
 async function strategySigning(
   c: AppContext,
@@ -338,9 +336,6 @@ async function strategySigning(
 ): Promise<{ custodyWalletId?: string; fee?: VaultFeeMode; feePayer?: string }> {
   if (source.wallet === null) return { feePayer: intent.feePayer };
   const custodyWalletId = source.wallet.id;
-  if (intent.feePayer === source.ownerAddress) {
-    return { custodyWalletId, fee: { kind: "wallet-pays" } };
-  }
   const fee = await resolveVaultSponsorship(c.env, {
     movement,
     provider,
