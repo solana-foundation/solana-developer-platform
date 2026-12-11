@@ -9,7 +9,10 @@ import Link from "next/link";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { ACCOUNT_TABS } from "@/app/(session)/dashboard/[projectId]/account/account-tabs";
-import { API_KEY_DETAIL_TABS } from "@/app/(session)/dashboard/[projectId]/api-keys/api-key-detail-tabs";
+import {
+  API_KEY_DETAIL_TABS,
+  API_KEY_NEW_TABS,
+} from "@/app/(session)/dashboard/[projectId]/api-keys/api-key-detail-tabs";
 import { NewApiKeySubline } from "@/app/(session)/dashboard/[projectId]/api-keys/api-key-new-subline";
 import {
   INTEGRATION_FAMILY_COPY_KEYS,
@@ -954,6 +957,10 @@ function getAccessControlPageConfig(
       contentWidthClass: "max-w-none",
       headerWidthClass: "max-w-flow",
       backAction: { href: "/dashboard/api-keys", label: t("Shared.dashboardShell.apiKeys") },
+      headerTabs: {
+        tabs: API_KEY_NEW_TABS.map((tab) => ({ id: tab.id, label: t(tab.labelKey) })),
+        hideOnMobile: false,
+      },
     };
   }
   if (/^\/dashboard\/api-keys\/[^/]+$/.test(pathname)) {

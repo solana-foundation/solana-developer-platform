@@ -10,6 +10,8 @@ import { WizardFrame } from "@/components/wizard-frame";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useTranslations } from "@/i18n/provider";
 import { invalidateQuickStartStatus } from "@/lib/dashboard-quick-start";
+import { selectActiveDashboardTab, useDashboardTab } from "@/lib/dashboard-url-state";
+import { invalidAllowedIps } from "@/lib/ip-allowlist-input";
 import { useClientNow } from "@/lib/use-client-now";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useOutcomeUnknownNotice } from "@/lib/use-outcome-unknown";
@@ -25,9 +27,10 @@ import {
   ApiKeyAccessSection,
   ApiKeyExpirySection,
   ApiKeyNameSection,
-  ApiKeyNetworkAccessSection,
+  ApiKeyNetworkSection,
   ApiKeyWalletsSection,
 } from "./api-key-create-sections";
+import { API_KEY_NEW_TABS } from "./api-key-detail-tabs";
 import { type ApiKeyDraftFailure, createApiKey, type IssuedApiKey } from "./api-key-mutations";
 import { API_KEYS_PAGE_PATH, fetchApiKeyWalletsClient } from "./api-keys.data";
 import { apiKeysQueryKeys, evictApiKeys } from "./api-keys-query-key";
@@ -80,6 +83,7 @@ export function ApiKeyAuthoringWorkspace({
   });
   const notice = useOutcomeUnknownNotice(apiKeysQueryKeys.isApiKeysKey);
   const { selectedProjectId } = useDashboardWorkspace();
+  const activeTab = selectActiveDashboardTab(API_KEY_NEW_TABS, useDashboardTab());
   const [form, setForm] = useState<ApiKeyCreateForm>(() => createApiKeyCreateForm(offeredActions));
   const [stage, setStage] = useState<SubmitStage>({ kind: "editing" });
   const now = useClientNow(EXPIRY_CLOCK_INTERVAL_MS);
@@ -161,6 +165,10 @@ export function ApiKeyAuthoringWorkspace({
               <p role="alert" className="mr-auto min-w-0 text-sm text-error">
                 {stage.error}
               </p>
+            ) : activeTab.id !== "network" && invalidAllowedIps(form.allowedIps).length > 0 ? (
+              <p role="alert" className="mr-auto min-w-0 text-sm text-error">
+                {t("DashboardCustody.apiKeyNetworkAllowedIpsInvalid")}
+              </p>
             ) : null}
             <Button
               type="button"
@@ -184,28 +192,46 @@ export function ApiKeyAuthoringWorkspace({
             handleCreate();
           }}
         >
-          <ApiKeyNameSection value={form.name} onChange={(name) => update({ name })} />
-          <ApiKeyAccessSection
-            offered={offeredActions}
-            grants={form.grants}
-            onChange={(grants) => update({ grants })}
-          />
-          <ApiKeyWalletsSection
-            walletScope={walletScopeOf(form.walletScope, form.grants)}
-            selectedWalletIds={form.selectedWalletIds}
-            wallets={wallets}
-            onScopeChange={(scope) => update({ walletScope: { kind: "chosen", scope } })}
-            onSelectedWalletsChange={(selectedWalletIds) => update({ selectedWalletIds })}
-          />
-          <ApiKeyExpirySection
-            choice={form.expiry}
-            expiry={expiry}
-            onChange={(choice) => update({ expiry: choice })}
-          />
-          <ApiKeyNetworkAccessSection
-            allowedIps={form.allowedIps}
-            onChange={(allowedIps) => update({ allowedIps })}
-          />
+          {(() => {
+            switch (activeTab.id) {
+              case "details":
+                return (
+                  <>
+                    <div className="grid gap-10 sm:grid-cols-[minmax(0,1fr)_16rem] sm:gap-8">
+                      <ApiKeyNameSection value={form.name} onChange={(name) => update({ name })} />
+                      <ApiKeyExpirySection
+                        choice={form.expiry}
+                        expiry={expiry}
+                        onChange={(choice) => update({ expiry: choice })}
+                      />
+                    </div>
+                    <ApiKeyAccessSection
+                      offered={offeredActions}
+                      grants={form.grants}
+                      onChange={(grants) => update({ grants })}
+                    />
+                    <ApiKeyWalletsSection
+                      walletScope={walletScopeOf(form.walletScope, form.grants)}
+                      selectedWalletIds={form.selectedWalletIds}
+                      wallets={wallets}
+                      onScopeChange={(scope) => update({ walletScope: { kind: "chosen", scope } })}
+                      onSelectedWalletsChange={(selectedWalletIds) => update({ selectedWalletIds })}
+                    />
+                  </>
+                );
+              case "network":
+                return (
+                  <ApiKeyNetworkSection
+                    allowedIps={form.allowedIps}
+                    onChange={(allowedIps) => update({ allowedIps })}
+                  />
+                );
+              default: {
+                const unknownTab: never = activeTab;
+                throw new Error(`Unknown new API key tab: ${JSON.stringify(unknownTab)}`);
+              }
+            }
+          })()}
         </form>
       </WizardFrame>
       {stage.kind === "showingSecret" ? (

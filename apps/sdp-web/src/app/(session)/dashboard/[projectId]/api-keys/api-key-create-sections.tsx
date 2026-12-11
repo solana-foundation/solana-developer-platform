@@ -10,9 +10,8 @@ import { InfoHint } from "@sdp/ui/info-hint";
 import { Input } from "@sdp/ui/input";
 import { Label } from "@sdp/ui/label";
 import { Select, SelectItem } from "@sdp/ui/select";
-import { ChevronDownIcon } from "lucide-react";
 import { AnimatePresence } from "motion/react";
-import { type ReactNode, useId, useState } from "react";
+import type { ReactNode } from "react";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { formatDateTime } from "@/lib/date-format";
@@ -110,7 +109,7 @@ export function ApiKeyNameSection({
       <Input
         id="api-key-name"
         size="xl"
-        className="mt-2"
+        className="mt-3"
         value={value}
         onChange={(event) => onChange(event.currentTarget.value)}
         placeholder={t("DashboardCustody.apiKeyNamePlaceholder")}
@@ -402,12 +401,11 @@ export function ApiKeyExpirySection({
         label={t("DashboardCustody.apiKeyExpiresLabel")}
         hint={t("DashboardCustody.apiKeyExpiresHint")}
       />
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-8">
+      <div className="flex flex-col gap-2">
         <Select
           id="api-key-expiry"
           ariaLabel={t("DashboardCustody.apiKeyExpiresLabel")}
           size="xl"
-          className="sm:w-64"
           value={expiryOptionOf(choice)}
           onValueChange={(value) => onChange(expiryChoiceFor(parseExpiryOption(value), choice))}
         >
@@ -422,7 +420,7 @@ export function ApiKeyExpirySection({
       <AnimatePresence initial={false}>
         {choice.kind === "custom" ? (
           <HeightReveal key="custom-expiry">
-            <div className="pt-4 sm:w-64">
+            <div className="pt-4">
               <Label htmlFor="api-key-expiry-date" className="sr-only">
                 {t("DashboardCustody.apiKeyExpiryDateLabel")}
               </Label>
@@ -447,45 +445,12 @@ export function ApiKeyExpirySection({
   );
 }
 
-export function ApiKeyNetworkAccessSection({
+export function ApiKeyNetworkSection({
   allowedIps,
   onChange,
 }: {
   allowedIps: string;
   onChange: (allowedIps: string) => void;
 }) {
-  const t = useTranslations();
-  const [open, setOpen] = useState(false);
-  const panelId = useId();
-  return (
-    <div>
-      <button
-        type="button"
-        className={cn(SECTION_LABEL_CLASS, "transition-colors hover:text-secondary")}
-        aria-expanded={open}
-        aria-controls={panelId}
-        onClick={() => setOpen((value) => !value)}
-      >
-        {t("DashboardCustody.apiKeyNetworkAccessOptional")}
-        <ChevronDownIcon
-          aria-hidden="true"
-          className={cn(
-            "size-4 text-secondary transition-transform motion-reduce:transition-none",
-            open && "rotate-180"
-          )}
-        />
-      </button>
-      <div id={panelId}>
-        <AnimatePresence initial={false}>
-          {open ? (
-            <HeightReveal key="network-access">
-              <div className="pt-4">
-                <ApiKeyAllowedIpsField value={allowedIps} onChange={onChange} />
-              </div>
-            </HeightReveal>
-          ) : null}
-        </AnimatePresence>
-      </div>
-    </div>
-  );
+  return <ApiKeyAllowedIpsField value={allowedIps} onChange={onChange} />;
 }
