@@ -14,6 +14,9 @@ const state = vi.hoisted(() => ({
   calls: [] as { subscriptionId: string; principal: unknown; walletId: string }[],
   /** Subscriptions whose held attempt recovery resolves without a collector. */
   heldRecoveries: new Set<string>(),
+  /** Subscriptions whose collection throws before recording an attempt. */
+  failing: new Set<string>(),
+  deferred: [] as { subscriptionId: string; retryAt: string }[],
 }));
 
 vi.mock("@sdp/rpc/scope", async (importOriginal) => ({
@@ -29,6 +32,9 @@ vi.mock("@/db/repositories/payment-subscriptions.repository.postgres", () => ({
       return state.recoverable;
     },
     getPlanById: async ({ planId }: { planId: string }) => state.plans.get(planId) ?? null,
+    deferDirectCollection: async (input: { subscriptionId: string; retryAt: string }) => {
+      state.deferred.push({ subscriptionId: input.subscriptionId, retryAt: input.retryAt });
+    },
   }),
 }));
 vi.mock("@/services/custody/signing/custody-runtime-target", () => ({
@@ -61,6 +67,7 @@ vi.mock("@/services/payments/subscriptions/collection", () => ({
     subscription: { id: string };
     pullerWallet: { id: string };
   }) => {
+    if (state.failing.has(input.subscription.id)) throw new Error("mint unreadable");
     state.calls.push({
       subscriptionId: input.subscription.id,
       principal: currentMoneyPrincipal(),
@@ -115,6 +122,21 @@ describe("collectDueDirectSubscriptions", () => {
     ]);
     state.calls = [];
     state.heldRecoveries = new Set();
+    state.failing = new Set();
+    state.deferred = [];
+  });
+
+  it("defers a due subscription that fails before an attempt, and only a due one", async () => {
+    state.recoverable = [row("psub_held", "psp_ok")];
+    state.due = [row("psub_broken", "psp_ok"), row("psub_fine", "psp_ok")];
+    state.failing = new Set(["psub_held", "psub_broken"]);
+    const now = new Date("2026-12-11T10:00:00.000Z");
+    const result = await collectDueDirectSubscriptions(env, now);
+    expect(result).toMatchObject({ collected: 1, errors: 2 });
+    expect(state.deferred).toEqual([
+      { subscriptionId: "psub_broken", retryAt: expect.stringMatching(/^2026-12-11T1/) },
+    ]);
+    expect(new Date(state.deferred[0]?.retryAt ?? "").getTime()).toBeGreaterThan(now.getTime());
   });
 
   it("collects each due subscription as its own mandate, with its plan's collector", async () => {

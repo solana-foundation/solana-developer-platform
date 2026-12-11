@@ -1162,6 +1162,37 @@ describe("PaymentSubscriptionsRepository direct collections (postgres)", () => {
     ]);
     expect(await listDue()).toEqual([]);
   });
+
+  it("leaves a deferred subscription out of the due list until its retry time", async () => {
+    const subscriptionId = await seedDirect();
+    const listDue = async (dueBefore: string) =>
+      (
+        await repo.listDueDirectSubscriptions({
+          environment,
+          dueBefore,
+          retryBefore: "2026-12-01T01:00:00.000Z",
+          limit: 10,
+        })
+      ).map((row) => row.id);
+    const before = await getDb(env).queryOne<{ updated_at: string }>(
+      "SELECT updated_at FROM payment_subscriptions WHERE id = ?",
+      [subscriptionId]
+    );
+    await repo.deferDirectCollection({
+      subscriptionId,
+      organizationId: TEST_ORG.id,
+      projectId: tenant.projectId,
+      retryAt: "2026-12-01T02:30:00.000Z",
+    });
+    expect(await listDue("2026-12-01T02:00:00.000Z")).toEqual([]);
+    expect(await listDue("2026-12-01T02:30:00.000Z")).toEqual([subscriptionId]);
+    // A scheduling write: the subscription's public updated_at is unchanged.
+    const after = await getDb(env).queryOne<{ updated_at: string }>(
+      "SELECT updated_at FROM payment_subscriptions WHERE id = ?",
+      [subscriptionId]
+    );
+    expect(after?.updated_at).toBe(before?.updated_at);
+  });
 });
 
 describe("PaymentSubscriptionsRepository prepared transactions (postgres)", () => {

@@ -70,6 +70,7 @@ export async function collectDueDirectSubscriptions(
     limit: BATCH,
   });
   const targets = new CustodyRuntimeTargets(getDb(env), env);
+  const recoverableIds = new Set(recoverable.map((row) => row.id));
   for (const row of [...recoverable, ...due]) {
     try {
       // Sequential on purpose: a bounded batch, each a guarded signing.
@@ -85,9 +86,35 @@ export async function collectDueDirectSubscriptions(
         subscription_id: row.id,
         reason: error instanceof Error ? error.name : "unknown",
       });
+      // A due row that failed before recording an attempt (an unreadable mint, say) waits out
+      // the retry interval, so rows that keep failing never hold the front of every batch.
+      if (!recoverableIds.has(row.id)) {
+        await deferDueRow(repo, row, new Date(now.getTime() + RETRY_AFTER_MS));
+      }
     }
   }
   return result;
+}
+
+async function deferDueRow(
+  repo: ReturnType<typeof createPostgresPaymentSubscriptionsRepository>,
+  row: PaymentSubscriptionRow,
+  retryAt: Date
+): Promise<void> {
+  await repo
+    .deferDirectCollection({
+      subscriptionId: row.id,
+      organizationId: row.organization_id,
+      projectId: row.project_id,
+      retryAt: retryAt.toISOString(),
+    })
+    .catch((deferError: unknown) => {
+      logEvent("warn", {
+        event: "sdp_api_direct_subscription_collection_defer_failed",
+        subscription_id: row.id,
+        reason: deferError instanceof Error ? deferError.name : "unknown",
+      });
+    });
 }
 
 /**

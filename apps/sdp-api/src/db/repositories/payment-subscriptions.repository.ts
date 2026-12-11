@@ -493,8 +493,8 @@ export interface PaymentSubscriptionsRepository {
    */
   /**
    * Direct subscriptions in an environment due a collection: `active` or `canceling`, due by
-   * `dueBefore`, with an active plan, no collection in flight for the due period and no failed one
-   * since `retryBefore`. None a recurring payment owns.
+   * `dueBefore`, with an active plan, no collection in flight for the due period, no failed one
+   * since `retryBefore` and no deferral past `dueBefore`. None a recurring payment owns.
    */
   listDueDirectSubscriptions(params: {
     environment: string;
@@ -502,6 +502,16 @@ export interface PaymentSubscriptionsRepository {
     retryBefore: string;
     limit: number;
   }): Promise<PaymentSubscriptionRow[]>;
+  /**
+   * Leaves a due subscription out of the due scan until `retryAt`, after a collection pass failed
+   * before recording an attempt. A scheduling write: it leaves `updated_at` alone.
+   */
+  deferDirectCollection(params: {
+    subscriptionId: string;
+    organizationId: string;
+    projectId: string;
+    retryAt: string;
+  }): Promise<void>;
   /**
    * Direct subscriptions in an environment whose due period an attempt still holds: one
    * in flight (`processing` or `sent`) since before `staleBefore` (its run may have died), or a `confirmed` one whose
