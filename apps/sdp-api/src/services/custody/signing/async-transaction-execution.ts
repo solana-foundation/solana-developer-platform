@@ -11,8 +11,8 @@ import type { MovementId } from "@sdp/types/movements";
 import {
   type Address,
   type AddressesByLookupTableAddress,
-  getBase64Encoder,
   getBase64EncodedWireTransaction,
+  getBase64Encoder,
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
   type Transaction,
@@ -23,8 +23,8 @@ import type {
   CustodyAsyncTransactionsRepository,
 } from "@/db/repositories/custody-async-transactions.repository";
 import { conflict, internalError } from "@/lib/errors";
-import { getLogger } from "@/runtime/logger";
 import { currentMoneyPrincipal } from "@/lib/money-principal";
+import { getLogger } from "@/runtime/logger";
 
 /** The custody waist refused before the create could reach a provider. */
 export class AsyncTransactionNotSentError extends AsyncCreateNotSentError {
@@ -56,7 +56,9 @@ export interface CustodyAsyncTransactionHandle {
 
 /** The input blockhash and empty signature slots are transport details, not another economic request. */
 export function asyncTransactionFingerprint(transaction: Transaction): string {
-  const compiled = getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
+  const compiled = getCompiledTransactionMessageDecoder().decode(
+    Uint8Array.from(transaction.messageBytes)
+  );
   return createHash("sha256")
     .update(JSON.stringify({ ...compiled, lifetimeToken: null }))
     .digest("hex");
@@ -179,15 +181,25 @@ async function observeAsyncTransaction(
   if (observation === null) {
     // A missing lookup never establishes that the original POST was refused.
     if (Date.now() >= row.approval_deadline.getTime())
-      getLogger().error({event: "sdp_api_custody_async_overdue", execution_id: row.id,
-        provider: handle.provider, status: row.status, provider_missing: true});
+      getLogger().error({
+        event: "sdp_api_custody_async_overdue",
+        execution_id: row.id,
+        provider: handle.provider,
+        status: row.status,
+        provider_missing: true,
+      });
     return row;
   }
   await repository.observe(row, observation);
   const current = await requireRow(repository, row.external_id);
   if (Date.now() >= current.approval_deadline.getTime())
-    getLogger().warn({event: "sdp_api_custody_async_overdue", execution_id: row.id,
-      provider: handle.provider, status: current.status, provider_missing: false});
+    getLogger().warn({
+      event: "sdp_api_custody_async_overdue",
+      execution_id: row.id,
+      provider: handle.provider,
+      status: current.status,
+      provider_missing: false,
+    });
   if (
     (cancelRequested || Date.now() >= current.approval_deadline.getTime()) &&
     current.status === "pending" &&
