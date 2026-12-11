@@ -35,6 +35,22 @@ describe("createOriginMatcher", () => {
 });
 
 describe("corsMiddleware", () => {
+  it("allows browser operation reads to negotiate custody deadlines", async () => {
+    const app = buildApp("production");
+    const response = await app.request("/v1/operations/op_test", {
+      method: "OPTIONS",
+      headers: {
+        Origin: "https://solana.com",
+        "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Headers": "authorization,sdp-operation-features",
+      },
+    });
+    expect(response.headers.get("access-control-allow-origin")).toBe("https://solana.com");
+    expect(
+      response.headers.get("access-control-allow-headers")?.toLowerCase().split(",")
+    ).toContain("sdp-operation-features");
+  });
+
   function buildApp(environment: "production" | "development", extraOrigin?: string) {
     const app = new Hono();
     app.use("*", corsMiddleware(environment, extraOrigin));
