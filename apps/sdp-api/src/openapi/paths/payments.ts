@@ -5,6 +5,9 @@ import { errorResponseSchema } from "@/openapi/schemas/base";
 
 import {
   activateRecurringPaymentRequestSchema,
+  activateSubscriptionPlanRequestSchema,
+  buildSubscriptionTransactionRequestSchema,
+  cancelSubscriptionRequestSchema,
   createOnrampQuoteRequestSchema,
   createPaymentRequestRequestSchema,
   createRecurringPaymentRequestSchema,
@@ -29,11 +32,9 @@ import {
   paymentTransferBatchIdParamsSchema,
   paymentTransferIdParamsSchema,
   paymentWalletIdParamsSchema,
-  prepareSubscriptionAuthorizationRequestSchema,
   prepareSubscriptionCollectionRequestSchema,
-  prepareSubscriptionLifecycleRequestSchema,
-  prepareSubscriptionPlanCreateRequestSchema,
   simulateSandboxTransferRequestSchema,
+  submitSubscriptionTransactionRequestSchema,
   updateRecurringPaymentRequestSchema,
   updateSubscriptionPlanRequestSchema,
 } from "@/openapi/schemas/payments";
@@ -54,11 +55,9 @@ import {
   paymentSubscriptionListResponse,
   paymentSubscriptionPlanListResponse,
   paymentSubscriptionPlanResponse,
+  paymentSubscriptionPreparedTransactionResponse,
   paymentSubscriptionResponse,
-  preparePaymentSubscriptionAuthorizationResponse,
   preparePaymentSubscriptionCollectionResponse,
-  preparePaymentSubscriptionLifecycleResponse,
-  preparePaymentSubscriptionPlanResponse,
   transferBatchEstimateResponse,
   transferBatchListResponse,
   transferBatchResponse,
@@ -98,6 +97,12 @@ const keyAcceptedHeaders = declaredIdempotencyHeaders({
 });
 const keyAcceptedRerunHeaders = declaredIdempotencyHeaders({
   key: "accepted",
+  serverErrors: "rerun",
+});
+
+// Plan activation and subscriber submit recover from their own row, so a retry reruns them.
+const keyRequiredRowRerunHeaders = declaredIdempotencyHeaders({
+  key: "required",
   serverErrors: "rerun",
 });
 
@@ -681,7 +686,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Create subscription plan",
     operationId: "createPaymentSubscriptionPlan",
     description:
-      "Creates a recurring-payment subscription plan record. This stores SDP backend state and Solana subscriptions program identifiers; it does not by itself create the on-chain plan.",
+      "Creates a `draft` subscription plan: its owner wallet, token, amount, period, and optionally its destination (an address-book entry), collector wallet and metadata. A draft changes nothing on chain. Activate it to create it on chain.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,
@@ -706,7 +711,8 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptionPlans,
     summary: "List subscription plans",
     operationId: "listPaymentSubscriptionPlans",
-    description: "Lists recurring-payment subscription plans.",
+    description:
+      "Lists the project's direct subscription plans. A plan a recurring payment created is not listed.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: paymentListSubscriptionPlansQuerySchema,
@@ -722,27 +728,28 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
 
   registry.registerPath({
     method: "post",
-    path: "/v1/payments/subscription-plans/{planId}/create/build-unsigned-transaction",
+    path: "/v1/payments/subscription-plans/{planId}/activate",
     tags: ["Payments"],
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptionPlans,
-    summary: "Build unsigned subscription plan creation transaction",
-    operationId: "buildPaymentSubscriptionPlanCreateUnsignedTransaction",
+    summary: "Activate subscription plan",
+    operationId: "activatePaymentSubscriptionPlan",
     description:
-      "Prepares an unsigned Solana subscriptions program create-plan transaction from an SDP subscription plan. This derives and stores the plan PDA but does not submit the transaction.",
+      "Creates the draft plan on chain, signed by its owner wallet with SDP sponsoring the fee, and makes it `active` once SDP reads the plan back with the same terms, destination and collector. The plan needs a destination first. An `active` plan answers as it is, so a retry is safe; while an earlier activation is still landing the answer is 409, and you retry once it settles.",
     security: [{ apiKeyAuth: [] }],
     request: {
+      headers: keyRequiredRowRerunHeaders,
       params: paymentSubscriptionPlanIdParamsSchema,
       body: {
         required: false,
-        content: jsonContent(prepareSubscriptionPlanCreateRequestSchema),
+        content: jsonContent(activateSubscriptionPlanRequestSchema),
       },
     },
     responses: {
       200: {
-        description: "Subscription plan creation prepared",
-        content: jsonContent(preparePaymentSubscriptionPlanResponse),
+        description: "Subscription plan active",
+        content: jsonContent(paymentSubscriptionPlanResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 429, 500, 503]),
     },
   });
 
@@ -753,7 +760,8 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptionPlans,
     summary: "Get subscription plan",
     operationId: "getPaymentSubscriptionPlan",
-    description: "Retrieves a recurring-payment subscription plan record.",
+    description:
+      "Retrieves a direct subscription plan. A plan a recurring payment created answers 404.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: paymentSubscriptionPlanIdParamsSchema,
@@ -774,7 +782,8 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptionPlans,
     summary: "Update subscription plan",
     operationId: "updatePaymentSubscriptionPlan",
-    description: "Updates mutable subscription plan fields and on-chain identifiers.",
+    description:
+      "Changes a `draft` plan's destination, collector wallet or metadata, or archives a plan. An `active` plan's terms are fixed on chain, so it accepts only `status: \"archived\"`. A plan being activated (`activating` or `activation_sent`) may still land on chain, so archiving it answers 409 until that activation settles. A plan a recurring payment created answers 404.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,
@@ -801,7 +810,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Create subscription",
     operationId: "createPaymentSubscription",
     description:
-      "Creates a recurring-payment subscription record tied to a counterparty. The customer must still sign the Solana subscription authorization transaction. The subscriber must be the customer's own wallet: a subscriber that is one of the organization's SDP wallets answers 409, because to pay on a schedule from an SDP wallet you create a recurring payment, which keeps the wallet's token approval bounded.",
+      "Creates a direct subscription to an `active` plan, tied to a counterparty. The customer must still sign the Solana subscription authorization transaction. The subscriber must be the customer's own wallet: a subscriber that is one of the organization's SDP wallets answers 409, because to pay on a schedule from an SDP wallet you create a recurring payment, which keeps the wallet's token approval bounded.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,
@@ -826,7 +835,8 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
     summary: "List subscriptions",
     operationId: "listPaymentSubscriptions",
-    description: "Lists recurring-payment subscriptions.",
+    description:
+      "Lists the project's direct subscriptions. A subscription a recurring payment owns is not listed.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: paymentListSubscriptionsQuerySchema,
@@ -848,21 +858,52 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Build unsigned subscription authorization transaction",
     operationId: "buildPaymentSubscriptionAuthorizationUnsignedTransaction",
     description:
-      "Prepares the subscriber-signed Solana transaction that initializes the subscription authority and subscribes to the plan. The transaction must still be signed and submitted by the client. A subscriber that is one of the organization's SDP wallets answers 409: pay from an SDP wallet through a recurring payment.",
+      "Builds the transaction the subscriber signs to authorize the subscription: it sets up the subscriber's per-mint authority when they have none, then subscribes to the plan. SDP derives every account and pays the fee and rent, so the subscriber needs no SOL. The plan must be `active` and the subscription `pending_authorization`. While the build's blockhash is live, the same build is answered again. A subscriber that is one of the organization's SDP wallets answers 409: pay from an SDP wallet through a recurring payment.",
     security: [{ apiKeyAuth: [] }],
     request: {
+      headers: keyAcceptedHeaders,
       params: paymentSubscriptionIdParamsSchema,
       body: {
+        required: false,
+        content: jsonContent(buildSubscriptionTransactionRequestSchema),
+      },
+    },
+    responses: {
+      201: {
+        description: "Authorization transaction built",
+        content: jsonContent(paymentSubscriptionPreparedTransactionResponse),
+      },
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 429, 500, 503]),
+    },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/v1/payments/subscriptions/{subscriptionId}/prepared-transactions/{transactionId}/submit",
+    tags: ["Payments"],
+    [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
+    summary: "Submit subscriber transaction",
+    operationId: "submitPaymentSubscriptionTransaction",
+    description:
+      "Submits a prepared transaction the subscriber signed. SDP checks it is exactly the built transaction with a valid subscriber signature, adds its fee-payer signature, broadcasts it and waits briefly for it to confirm. Once an authorization confirms and SDP reads the subscription back from chain, the subscription is `active` and its first collection is due. A transaction still landing when the wait ends stays `submitted`, and SDP finishes it in the background. Resubmitting the same signed bytes answers the build as it stands. A build whose blockhash passed answers 409: build again.",
+    security: [{ apiKeyAuth: [] }],
+    request: {
+      headers: keyRequiredRowRerunHeaders,
+      params: z.object({
+        subscriptionId: z.string().openapi({ example: "psub_example" }),
+        transactionId: z.string().openapi({ example: "pspt_example" }),
+      }),
+      body: {
         required: true,
-        content: jsonContent(prepareSubscriptionAuthorizationRequestSchema),
+        content: jsonContent(submitSubscriptionTransactionRequestSchema),
       },
     },
     responses: {
       200: {
-        description: "Subscription authorization prepared",
-        content: jsonContent(preparePaymentSubscriptionAuthorizationResponse),
+        description: "Transaction submitted",
+        content: jsonContent(paymentSubscriptionPreparedTransactionResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 429, 500, 503]),
     },
   });
 
@@ -871,24 +912,25 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     path: "/v1/payments/subscriptions/{subscriptionId}/cancel/build-unsigned-transaction",
     tags: ["Payments"],
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
-    summary: "Build unsigned subscription cancellation transaction",
+    summary: "Build unsigned subscription cancel transaction",
     operationId: "buildPaymentSubscriptionCancelUnsignedTransaction",
     description:
-      "Prepares the subscriber-signed Solana transaction that cancels a subscription. The transaction must still be signed and submitted by the client.",
+      "Builds the transaction the subscriber signs to cancel an `active` or `paused` subscription; submit it like an authorization, and SDP pays the fee. The cancel takes effect at the end of the current period: until then SDP may still collect that period and the subscriber may resume, and the subscription is `canceling`. After it, the subscription is `canceled` and the subscriber cannot subscribe to the plan again. A subscription a recurring payment owns answers 404.",
     security: [{ apiKeyAuth: [] }],
     request: {
+      headers: keyAcceptedHeaders,
       params: paymentSubscriptionIdParamsSchema,
       body: {
         required: false,
-        content: jsonContent(prepareSubscriptionLifecycleRequestSchema),
+        content: jsonContent(buildSubscriptionTransactionRequestSchema),
       },
     },
     responses: {
-      200: {
-        description: "Subscription cancellation prepared",
-        content: jsonContent(preparePaymentSubscriptionLifecycleResponse),
+      201: {
+        description: "Subscriber cancel transaction built",
+        content: jsonContent(paymentSubscriptionPreparedTransactionResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 429, 500, 503]),
     },
   });
 
@@ -900,21 +942,49 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Build unsigned subscription resume transaction",
     operationId: "buildPaymentSubscriptionResumeUnsignedTransaction",
     description:
-      "Prepares the subscriber-signed Solana transaction that resumes a canceled subscription before revocation. The transaction must still be signed and submitted by the client. A subscription that belongs to a recurring payment answers 409: a recurring payment's cancel is final.",
+      "Builds the transaction the subscriber signs to resume a `canceling` subscription before its cancel takes effect; submit it like an authorization. Once the period has ended the program refuses a resume, and this answers 409. A subscription a recurring payment owns answers 404.",
     security: [{ apiKeyAuth: [] }],
     request: {
+      headers: keyAcceptedHeaders,
       params: paymentSubscriptionIdParamsSchema,
       body: {
         required: false,
-        content: jsonContent(prepareSubscriptionLifecycleRequestSchema),
+        content: jsonContent(buildSubscriptionTransactionRequestSchema),
+      },
+    },
+    responses: {
+      201: {
+        description: "Subscriber resume transaction built",
+        content: jsonContent(paymentSubscriptionPreparedTransactionResponse),
+      },
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 429, 500, 503]),
+    },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/v1/payments/subscriptions/{subscriptionId}/cancel",
+    tags: ["Payments"],
+    [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
+    summary: "Cancel subscription",
+    operationId: "cancelPaymentSubscription",
+    description:
+      "Stops the subscription for the merchant: SDP never collects from it again, and any build not yet submitted expires. It signs nothing: the subscriber's delegation stays on chain until they cancel it, and the program still lets the plan's owner wallet or its collector wallet pull from it, though SDP sends no collection for a canceled subscription. A canceled subscription answers as it is. A subscription a recurring payment owns answers 404.",
+    security: [{ apiKeyAuth: [] }],
+    request: {
+      headers: keyAcceptedHeaders,
+      params: paymentSubscriptionIdParamsSchema,
+      body: {
+        required: false,
+        content: jsonContent(cancelSubscriptionRequestSchema),
       },
     },
     responses: {
       200: {
-        description: "Subscription resume prepared",
-        content: jsonContent(preparePaymentSubscriptionLifecycleResponse),
+        description: "Subscription canceled",
+        content: jsonContent(paymentSubscriptionResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500]),
     },
   });
 
@@ -951,7 +1021,8 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
     summary: "Get subscription",
     operationId: "getPaymentSubscription",
-    description: "Retrieves a recurring-payment subscription record.",
+    description:
+      "Retrieves a direct subscription. A subscription a recurring payment owns answers 404.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: paymentSubscriptionIdParamsSchema,
@@ -972,7 +1043,8 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
     summary: "List subscription collection attempts",
     operationId: "listPaymentSubscriptionCollectionAttempts",
-    description: "Lists collection attempts for a recurring-payment subscription.",
+    description:
+      "Lists a direct subscription's collection attempts. A subscription a recurring payment owns answers 404.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: paymentSubscriptionIdParamsSchema,

@@ -5,7 +5,6 @@ import {
   PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_TERMINAL_STATUSES,
   PAYMENT_SUBSCRIPTION_COLLECTION_ATTEMPT_TRANSITIONS,
   PAYMENT_SUBSCRIPTION_IN_FLIGHT_STATUSES,
-  PAYMENT_SUBSCRIPTION_PLAN_CALLER_STATUSES,
   PAYMENT_SUBSCRIPTION_PLAN_IN_FLIGHT_STATUSES,
   PAYMENT_SUBSCRIPTION_PLAN_RESTING_STATUSES,
   PAYMENT_SUBSCRIPTION_PLAN_STATUSES,
@@ -166,9 +165,10 @@ describe.each(LIFECYCLES)("$table lifecycle", (lifecycle) => {
 });
 
 describe("subscription lifecycle subsets", () => {
-  it("never lets a caller write a status a job holds", () => {
+  it("archives a plan only from a status no job holds", () => {
+    expect(paymentSubscriptionPlanSourcesOf("archived")).toEqual(["draft", "active"]);
     for (const status of Object.keys(PAYMENT_SUBSCRIPTION_PLAN_IN_FLIGHT_STATUSES)) {
-      expect(PAYMENT_SUBSCRIPTION_PLAN_CALLER_STATUSES).not.toContain(status);
+      expect(paymentSubscriptionPlanSourcesOf("archived")).not.toContain(status);
     }
   });
 

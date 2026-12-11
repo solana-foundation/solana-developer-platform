@@ -88,7 +88,10 @@ import { resolveSourceTokenAccountOrAta } from "@/routes/payments/token-accounts
 import { getLogger } from "@/runtime/logger";
 import { logEvent } from "@/runtime/money-path-events";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
-import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
+import {
+  RECURRING_PAYMENT_ACCOUNT_USE,
+  resolveSolanaCounterpartyAccount,
+} from "@/services/payments/counterparty-account-resolution";
 import type { TransferSignedSubmissionStore } from "@/services/payments/signed-submission";
 import { loadPaymentMint, loadPaymentMintFacts } from "@/services/payments/token-amount";
 import {
@@ -2007,6 +2010,7 @@ async function admitCollectionDestination(input: {
 }): Promise<void> {
   try {
     await resolveSolanaCounterpartyAccount({
+      use: RECURRING_PAYMENT_ACCOUNT_USE,
       env: input.env,
       organizationId: input.organizationId,
       projectId: input.projectId,

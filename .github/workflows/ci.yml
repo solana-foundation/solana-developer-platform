@@ -848,6 +848,12 @@ jobs:
             test_files: src/tests/recurring-payments-authority-revocation.test.ts
             rpc_provider: alchemy
             custody_provider: local
+          - name: Surfpool / Direct Subscriptions
+            provider: surfpool
+            kora_mode: docker
+            test_files: src/tests/direct-subscriptions.test.ts
+            rpc_provider: alchemy
+            custody_provider: local
           - name: Surfpool / Token and Payment Flows (Kora)
             provider: surfpool
             kora_mode: docker
@@ -941,15 +947,22 @@ jobs:
           fi
           EOF
 
+      # A shard on Privy custody reaches Privy only through Safe Proxy, as the Kora shards do.
       - name: Surfpool integration tests
         if: matrix.provider == 'surfpool'
         env:
           DOPPLER_CONFIG: dev_ci
-          DOPPLER_PRESERVE_ENV: TEST_DATABASE_URL,REDIS_URL,KORA_SURFPOOL_MODE
+          DOPPLER_PRESERVE_ENV: TEST_DATABASE_URL,REDIS_URL,KORA_SURFPOOL_MODE,GCP_SECRET_MANAGER_PROJECT_ID,GCP_SECRET_MANAGER_SECRET_PREFIX
           SDP_INTEGRATION_CUSTODY_PROVIDER: ${{ matrix.custody_provider }}
+          GCP_SECRET_MANAGER_PROJECT_ID: sdp-local
+          GCP_SECRET_MANAGER_SECRET_PREFIX: sdp-provider-credentials
+          SDP_SAFE_PROXY_PORT: "8791"
+          SAFE_PROXY_PROVIDER_TIMEOUT_MS: "60000"
         run: |
           read -r -a test_files <<< "${INTEGRATION_TEST_FILES}"
-          if [ "${CI_HAS_DOPPLER_TOKEN}" = "true" ]; then
+          if [ "${CI_HAS_DOPPLER_TOKEN}" = "true" ] && [ "${SDP_INTEGRATION_CUSTODY_PROVIDER}" = "privy" ]; then
+            scripts/doppler/run-with-config.sh scripts/safe-proxy/run.sh -- pnpm kora:surfpool:integration -- "${test_files[@]}"
+          elif [ "${CI_HAS_DOPPLER_TOKEN}" = "true" ]; then
             scripts/doppler/run-with-config.sh pnpm kora:surfpool:integration -- "${test_files[@]}"
           elif [ "${CI_IS_FORK_PULL_REQUEST}" = "true" ]; then
             echo "::notice title=Fork-safe Surfpool integration skip::Forked pull requests cannot access managed Solana RPC secrets, so this Surfpool shard is skipped."

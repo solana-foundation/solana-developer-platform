@@ -11,7 +11,7 @@ import {
 import { withTransientRpcRetry } from "@sdp/rpc/transient";
 import { assertValidAddress } from "@sdp/solana/address";
 import type { ApiKeyWalletScope, SdpEnvironment } from "@sdp/types/api-keys";
-import type { MovementOf } from "@sdp/types/movements";
+import type { MovementOf, WaistMovement } from "@sdp/types/movements";
 import type { PreparedPaymentSubscriptionTransaction } from "@sdp/types/payments";
 import { SOL_MINT, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import {
@@ -280,10 +280,19 @@ export function assertRecurringPaymentSourceWallet(
   }
 }
 
-export async function sendSubscriptionInstructions(input: {
+export function sendSubscriptionInstructions(
+  input: SubscriptionInstructionsSend<"recurring_payments">
+): Promise<Signature> {
+  return sendCustodySignedSubscriptionInstructions<"recurring_payments">(input);
+}
+
+/** One send of Subscriptions program instructions a custody wallet signs, sponsored. */
+export interface SubscriptionInstructionsSend<
+  Module extends "recurring_payments" | "subscriptions",
+> {
   env: Env;
   /** The movement these instructions serve; the custody signer decides on it. */
-  movement: MovementOf<"recurring_payments">;
+  movement: WaistMovement<Module>;
   organizationId: string;
   projectId: string;
   sourceWallet: CustodyWallet;
@@ -291,10 +300,20 @@ export async function sendSubscriptionInstructions(input: {
   instructions: Instruction[];
   feePayer?: Address;
   submissionStore: SignedSubmissionStore;
-}): Promise<Signature> {
+}
+
+/**
+ * Signs with the custody wallet, sponsors the fee and sends, for recurring payments and for
+ * direct subscription plans (PRO-2493). The module names which movements may pass.
+ *
+ * @returns The landed send's signature.
+ */
+export async function sendCustodySignedSubscriptionInstructions<
+  Module extends "recurring_payments" | "subscriptions",
+>(input: SubscriptionInstructionsSend<Module>): Promise<Signature> {
   const signer =
     input.sourceSigner ??
-    (await new CustodyRuntimeTargets(getDb(input.env), input.env).signer<"recurring_payments">(
+    (await new CustodyRuntimeTargets(getDb(input.env), input.env).signer<Module>(
       {
         organizationId: input.organizationId,
         projectId: input.projectId,
@@ -309,7 +328,7 @@ export async function sendSubscriptionInstructions(input: {
 
   const rpc = createClusterRpc();
   const { blockhash, lastValidBlockHeight } = await getRecentBlockhash(rpc, "confirmed");
-  const feePayment = createSponsorshipFeePayment<"recurring_payments">(
+  const feePayment = createSponsorshipFeePayment<Module>(
     input.env,
     await resolveProjectSponsorshipScope(input.env, {
       organizationId: input.organizationId,
@@ -741,7 +760,13 @@ export async function readSavedSend(
   return "expired";
 }
 
-function savedSendStatusOutcome(status: SignatureStatusInfo): SavedSendOutcome {
+/**
+ * What one signature status says about a saved send: the mapping every reader of a send's status
+ * shares, so no call site decides success from `err` on its own.
+ */
+export function savedSendStatusOutcome(
+  status: Pick<SignatureStatusInfo, "confirmationStatus"> & { err: unknown }
+): SavedSendOutcome {
   // Seen only at "processed", the verdict may be on a fork the cluster drops: a failure
   // there does not stop the same send landing, so resending it could collect twice
   // (APE SOLA9-708).

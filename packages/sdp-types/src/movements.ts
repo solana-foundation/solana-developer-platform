@@ -117,6 +117,40 @@ export const MOVEMENTS = {
   "recurring.revoke_authority": { module: "recurring_payments", kind: "exit" },
 
   /**
+   * A direct subscription plan's `createPlan` (PRO-2493): its owner wallet opens the plan that
+   * external subscribers delegate to and SDP later pulls from.
+   */
+  "subscriptions.plan_activate": {
+    module: "subscriptions",
+    kind: "start",
+    actions: ["subscriptions.execute"],
+  },
+  /**
+   * The fee sponsor's signature on a direct subscription's authorization, which only the external
+   * subscriber signs otherwise: it sets up the subscriber's per-mint authority and delegation, with
+   * the sponsor paying fee and rent.
+   */
+  "subscriptions.authorize": {
+    module: "subscriptions",
+    kind: "start",
+    actions: ["subscriptions.execute"],
+  },
+  /**
+   * The fee sponsor's signature on a subscriber's resume of a direct subscription that is
+   * `canceling`, before its cancel takes effect.
+   */
+  "subscriptions.resume": {
+    module: "subscriptions",
+    kind: "start",
+    actions: ["subscriptions.execute"],
+  },
+  /**
+   * The fee sponsor's signature on a subscriber's cancel of a direct subscription. It moves
+   * nothing and only ends the delegation at the period's end.
+   */
+  "subscriptions.cancel": { module: "subscriptions", kind: "exit" },
+
+  /**
    * Mint, deploy, thaw, unpause, metadata and authority changes, and
    * control-list changes that grant access (allowlist additions, blocklist
    * removals).

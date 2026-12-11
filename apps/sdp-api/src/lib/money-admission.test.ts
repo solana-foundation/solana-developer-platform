@@ -148,6 +148,7 @@ describe("MOVEMENTS exits", () => {
       "recurring.cancel",
       "recurring.revoke_authority",
       "recurring.update_cancel_old",
+      "subscriptions.cancel",
     ]);
   });
 });
@@ -648,6 +649,9 @@ describe("MOVEMENTS starts", () => {
       "recurring.update": ["recurring.execute"],
       "recurring.collect": ["recurring.execute"],
       "recurring.resume": ["recurring.execute"],
+      "subscriptions.plan_activate": ["subscriptions.execute"],
+      "subscriptions.authorize": ["subscriptions.execute"],
+      "subscriptions.resume": ["subscriptions.execute"],
       "issuance.authority": [
         "issuance.manage",
         "issuance.execute",
