@@ -102,7 +102,7 @@ columns when their readers are ready to move over.
 4. Once stage reports `pending: 0` and `mismatched: 0`, repeat using the
    production release SHA and `target=prod`. Both production actions require
    **release-production** approval. To continue a partial production backfill,
-   dispatch a fresh run for approval. Leave readers on `expires_at` until the
+   dispatch a fresh run for approval. Keep the text fallback until the
    backfill passes in each target and the typed indexes are ready.
 
 Set `release_sha` to the full serving commit before dispatching. The target
@@ -118,8 +118,26 @@ gh workflow run backoffice-mainnet-access.yml --ref main \
 Migration `0270` builds an index for awaiting and expired requests. The API,
 sponsorship checks, and reconciliation lanes prefer `expires_at_ts`. An
 environment with pending historical rows can still read their legacy UTC expiry.
-Unreadable legacy values cannot authorize payment. Keep the text write source
-and mirror through the rollback window.
+Unreadable legacy values cannot authorize payment.
+
+### Create Payment Requests with the typed expiry
+
+Deploy `0285` before the new API revision. New creates write `expires_at_ts`
+and the trigger derives the UTC text in `expires_at` for rollback. Earlier
+revisions can still create requests using `expires_at`, and backfill writes
+preserve the original text.
+
+The create transaction verifies the expiry in both columns before committing.
+An outdated trigger or a mirror mismatch aborts the transaction, so a request
+with an expiry cannot be stored without one.
+
+Before removing the read fallback, run `payment-expiry-check` against the
+reviewed serving release in stage and production. Confirm `pending: 0` and
+`mismatched: 0` in the report. If the run summary omits the counts, read the
+execution logs. Once verified, switch reads and the create verification to use
+the typed expiry alone. Retire the backfill and keep the mirror until both the
+serving revision and the rollback revision can run without the text column.
+Then drop the mirror and old column in a separate schema migration.
 
 API keys, invitations, Earn leases and reservations, Fireblocks CSR and
 proposal deadlines, and provider credential retention still store legacy text.

@@ -419,6 +419,8 @@ jobs:
             TZ="$zone" pnpm exec vitest run \
               src/cron/runner.node.test.ts \
               src/db/migrations/0267_timestamp_helpers.migration.test.ts \
+              src/db/migrations/0268_payment_request_expiry_instant.migration.test.ts \
+              src/db/migrations/0285_payment_request_native_expiry_writes.migration.test.ts \
               src/db/repositories/dvp-trade.repository.test.ts \
               src/services/dvp/leg-action-idempotency.test.ts \
               src/services/jobs/prune-account-pii.test.ts

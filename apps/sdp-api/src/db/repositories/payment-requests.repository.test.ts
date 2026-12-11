@@ -186,6 +186,29 @@ describe("PaymentRequestsRepository (postgres)", () => {
       expect(second.public_token).not.toBe(first.public_token);
       expect(second.reference).not.toBe(first.reference);
     });
+
+    it.each([
+      {
+        label: "an offset expiry",
+        input: "2099-01-01T04:30:00.123+04:30",
+        expected: "2099-01-01T00:00:00.123Z",
+      },
+      { label: "no expiry", input: null, expected: null },
+    ])(
+      "mirrors $label from the native expiry into the legacy column",
+      async ({ input, expected }) => {
+        const request = await repo.createPaymentRequest(createInput({ expiresAt: input }));
+
+        expect(request.expires_at).toBe(expected);
+        expect(
+          await getDb(env).queryOne(
+            `SELECT sdp_format_timestamp(expires_at_ts) AS native_expiry, expires_at AS legacy_expiry
+           FROM payment_requests WHERE id = ?`,
+            [request.id]
+          )
+        ).toEqual({ native_expiry: expected, legacy_expiry: expected });
+      }
+    );
   });
 
   describe("getPaymentRequestByPublicToken", () => {
