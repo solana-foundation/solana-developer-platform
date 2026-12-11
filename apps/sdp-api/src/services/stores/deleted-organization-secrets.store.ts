@@ -90,11 +90,12 @@ const AWAITS_CUSTODY_WORK = `(
           AND (sdp_try_parse_timestamp(op.updated_at) <= clock_timestamp() - ${RINGS_PREPARATION_WINDOW}) IS NOT TRUE)))
 )`;
 
-// Time since the soft delete. 0259 backfilled deleted_at; only an organization
-// the previous image deleted during that rollout falls back to its last
-// update, which the deletion set.
-const WAITING_MS = `floor(extract(epoch FROM
-  clock_timestamp() - sdp_try_parse_timestamp(COALESCE(o.deleted_at, o.updated_at))) * 1000)`;
+// When the soft delete happened. 0259 backfilled deleted_at; only an
+// organization the previous image deleted during that rollout falls back to
+// its last update, which the deletion set. NULL when the stored time is
+// unreadable, so that wait has no known age.
+const WAIT_START = "sdp_try_parse_timestamp(COALESCE(o.deleted_at, o.updated_at))";
+const WAITING_MS = `floor(extract(epoch FROM clock_timestamp() - ${WAIT_START}) * 1000)`;
 
 export interface DeletedOrganizationProposal {
   id: string;
@@ -111,8 +112,8 @@ export interface RetiredOrganizationSecrets {
 
 export type OrganizationSecretRetirement =
   | { outcome: "retired"; retired: RetiredOrganizationSecrets }
-  /** `waitingMs` counts from the soft delete. */
-  | { outcome: "awaiting_custody_work"; waitingMs: number }
+  /** `waitingMs` counts from the soft delete; null when that time is unreadable. */
+  | { outcome: "awaiting_custody_work"; waitingMs: number | null }
   | { outcome: "not_deleted" };
 
 export class DeletedOrganizationSecretsStore {
@@ -194,24 +195,42 @@ export class DeletedOrganizationSecretsStore {
       );
       if (!state) return { outcome: "not_deleted" };
       if (state.awaits)
-        return { outcome: "awaiting_custody_work", waitingMs: Number(state.waiting_ms ?? 0) };
+        return {
+          outcome: "awaiting_custody_work",
+          waitingMs: state.waiting_ms === null ? null : Number(state.waiting_ms),
+        };
       return { outcome: "retired", retired: await retireWithin(tx, organizationId) };
     });
   }
 
   /**
    * Every deleted organization still waiting on custody work, however many
-   * the sweep's batch reaches: how many, and the longest wait.
+   * the sweep's batch reaches: how many, the longest wait with a readable
+   * start, and how many waits have an unreadable one.
    */
-  async waitingSummary(): Promise<{ waiting: number; oldestWaitingMs: number }> {
-    const row = await this.db.queryOne<{ waiting: number; oldest_waiting_ms: string | null }>(
-      `SELECT count(*)::int AS waiting, max(${WAITING_MS})::text AS oldest_waiting_ms
+  async waitingSummary(): Promise<{
+    waiting: number;
+    oldestWaitingMs: number | null;
+    unknownWaits: number;
+  }> {
+    const row = await this.db.queryOne<{
+      waiting: number;
+      oldest_waiting_ms: string | null;
+      unknown_waits: number;
+    }>(
+      `SELECT count(*)::int AS waiting, max(${WAITING_MS})::text AS oldest_waiting_ms,
+         (count(*) FILTER (WHERE ${WAIT_START} IS NULL))::int AS unknown_waits
        FROM organizations o
        WHERE o.status = 'deleted' AND ${HOLDS_SECRETS} AND ${AWAITS_CUSTODY_WORK}`
     );
-    // An aggregate always returns its one row; only max() is null when none wait.
+    // An aggregate always returns its one row. max() is null when no wait has a
+    // readable start, which includes when none wait.
     if (!row) throw new Error("Missing deleted organization wait summary");
-    return { waiting: row.waiting, oldestWaitingMs: Number(row.oldest_waiting_ms ?? 0) };
+    return {
+      waiting: row.waiting,
+      oldestWaitingMs: row.oldest_waiting_ms === null ? null : Number(row.oldest_waiting_ms),
+      unknownWaits: row.unknown_waits,
+    };
   }
 }
 

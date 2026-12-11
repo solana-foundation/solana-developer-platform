@@ -116,12 +116,13 @@ export async function retireDeletedOrganizationSecrets(
     }
   }
   // Counted over every waiting organization, not just this batch, so a wait
-  // past a day warns however many organizations are queued. A proposal or
+  // past a day warns however many organizations are queued. A wait whose start
+  // is unreadable may already be past a day, so it warns too. A proposal or
   // operation that never reaches a terminal result is what alerting keys on.
-  const { waiting, oldestWaitingMs } = await store.waitingSummary();
+  const { waiting, oldestWaitingMs, unknownWaits } = await store.waitingSummary();
   if (waiting > 0) {
-    const log = { waiting, oldestWaitingMs };
-    if (oldestWaitingMs > WAIT_WARNING_MS)
+    const log = { waiting, oldestWaitingMs, unknownWaits };
+    if (unknownWaits > 0 || (oldestWaitingMs !== null && oldestWaitingMs > WAIT_WARNING_MS))
       getLogger().warn(log, "deleted_organization_secrets_wait_summary");
     else getLogger().info(log, "deleted_organization_secrets_wait_summary");
   }
