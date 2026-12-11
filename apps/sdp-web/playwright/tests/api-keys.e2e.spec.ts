@@ -45,10 +45,12 @@ test.describe
       await page.getByRole("option", { name: "Read only" }).click();
       await page.getByRole("combobox", { name: "Wallet access" }).click();
       await page.getByRole("option", { name: "Restricted wallet access" }).click();
-      await page
-        .getByRole("checkbox", { name: /^Select / })
-        .first()
-        .check();
+      const walletRow = page
+        .locator("label")
+        .filter({ has: page.getByRole("checkbox", { name: /^Select / }) })
+        .first();
+      await walletRow.click();
+      await expect(walletRow.getByRole("checkbox")).toBeChecked();
       await page.getByRole("button", { name: "Create key", exact: true }).click();
 
       await acknowledgeSecret(page);

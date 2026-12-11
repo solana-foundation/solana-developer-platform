@@ -2,7 +2,7 @@
 
 import type { Action } from "@sdp/types/actions";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -68,18 +68,20 @@ function Providers({ children }: { children: ReactNode }) {
 }
 
 /** Answers the background wallet read with both wallets, and every write with `write`. */
-function answerWalletsAnd(write: () => Response) {
+function answerWalletsAnd(write: () => Response | Promise<Response>) {
   return stubDashboardFetch(({ method }) =>
     method === "GET" ? Response.json({ data: { wallets: [WALLET_A, WALLET_B] } }) : write()
   );
 }
 
+function createdResponse() {
+  return dashboardDataResponse(201, {
+    apiKey: { id: "key_new", name: "Partner backend", key: NEW_KEY_SECRET, keyPrefix: "sf_t" },
+  });
+}
+
 function answerCreated() {
-  return answerWalletsAnd(() =>
-    dashboardDataResponse(201, {
-      apiKey: { id: "key_new", name: "Partner backend", key: NEW_KEY_SECRET, keyPrefix: "sf_t" },
-    })
-  );
+  return answerWalletsAnd(createdResponse);
 }
 
 function renderNamedKey() {
@@ -121,6 +123,7 @@ function createButton() {
 beforeEach(() => {
   resetDashboardNavigation();
   vi.setSystemTime(new Date(NOW));
+  stubResizeObserver();
   answerWalletsAnd(() => dashboardErrorResponse(400, "No write expected"));
 });
 
@@ -183,6 +186,16 @@ describe("ApiKeyAuthoringWorkspace wallets", () => {
     expect(screen.getByText("1 of 2 selected")).toBeTruthy();
     await user.click(screen.getByRole("checkbox", { name: "Select Treasury" }));
     expect(screen.getByText("2 of 2 selected")).toBeTruthy();
+  });
+
+  it("keeps Enter in the wallet search from submitting the key", async () => {
+    const user = await openNamedKey();
+    await pick(user, "Wallet access", "Restricted wallet access");
+    await user.click(screen.getByRole("checkbox", { name: "Select Ops" }));
+
+    expect(fireEvent.keyDown(screen.getByLabelText("Search wallets"), { key: "Enter" })).toBe(
+      false
+    );
   });
 
   it("follows the role to restricted wallets and back until the user picks a scope, then keeps it", async () => {
@@ -268,7 +281,6 @@ describe("ApiKeyAuthoringWorkspace saving", () => {
 
   it("holds Create until a custom expiry is picked, and sends the viewer's wall time in UTC", async () => {
     vi.stubEnv("TZ", "America/Toronto");
-    stubResizeObserver();
     const fetchMock = answerCreated();
     const user = await openNamedKey();
     await pick(user, "Expires", "Custom date");
@@ -320,6 +332,21 @@ describe("ApiKeyAuthoringWorkspace saving", () => {
         allowedIps: ["203.0.113.10"],
       },
     ]);
+  });
+
+  it("locks the form while a create is in flight, so what it shows is what was sent", async () => {
+    const created = Promise.withResolvers<Response>();
+    answerWalletsAnd(() => created.promise);
+    const user = await openNamedKey();
+    await user.click(createButton());
+
+    await user.type(screen.getByLabelText("Name"), " v2");
+    await user.click(selectNamed("API permissions"));
+    expect(screen.getByLabelText("Name")).toHaveProperty("value", "Partner backend");
+    expect(screen.queryByRole("option", { name: "Admin" })).toBeNull();
+
+    created.resolve(createdResponse());
+    await screen.findByDisplayValue(NEW_KEY_SECRET);
   });
 
   it("tells the user to check the list when a create's answer is lost", async () => {
