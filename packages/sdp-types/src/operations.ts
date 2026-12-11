@@ -402,7 +402,7 @@ export const operationSchema = z.strictObject({
   canCancel: z
     .boolean()
     .describe(
-      "Whether this preparation can still be cancelled, before any submission is accepted. It doesn't grant permission, and cancelling can't revoke a transaction the wallet already has."
+      "Whether the caller can cancel the preparation or request best-effort cancellation of an open async custody execution. Requires the operation's management grant. A pending request can still execute."
     ),
   cancelRequestedAt: z.string().datetime().nullable(),
   error: z.strictObject({ code: identifier, message: z.string().min(1).max(2000) }).nullable(),

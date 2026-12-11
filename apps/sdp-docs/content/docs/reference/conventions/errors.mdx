@@ -38,6 +38,11 @@ A failed request returns an error status and this body. The health checks are th
 
 Each operation's page lists its statuses and shows a success example. The OpenAPI spec carries every response schema.
 
+An operation can report `CUSTODY_EXECUTION_REFUSED` when finalized custody execution
+fails SDP verification, including its instruction comparison or network fee ceiling.
+The operation ends failed and its deposit exposure stays reserved for investigation.
+Retain the operation ID and provider transaction ID when reporting the issue.
+
 ## Preconditions
 
 A write that should apply only to the version you last read takes an optional `expectedUpdatedAt` field in its request body: the `updatedAt` from your last read of the resource. When the resource has changed since, the write changes nothing and returns `409`, carrying the current `updatedAt` in `error.details`. The operation's page says whether it takes the field, and names the code it returns. Omit it to write whatever the current version is.

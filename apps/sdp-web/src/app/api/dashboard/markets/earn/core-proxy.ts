@@ -20,6 +20,9 @@ export function proxyEarnCore(request: Request, path: string, allowed: readonly 
   return proxyToSdpApi({
     request,
     traceSource: "route.dashboard.earn.core",
+    upstreamHeaders: path.startsWith("/v1/operations")
+      ? { "sdp-operation-features": "custody-deadline" }
+      : undefined,
     path: `${path}${query.size > 0 ? `?${query}` : ""}`,
   });
 }
