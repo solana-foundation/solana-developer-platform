@@ -120,12 +120,28 @@ export function reserveAsyncEarnDeposit(
 export function holdQueuedWithdrawalPdaLease(buildId: string) {
   return async (transaction: DatabaseExecutor) => {
     const db = asTransactionalClient(transaction);
+    const reservation = await db.queryOne<{ id: string }>(
+      "SELECT id FROM earn_vault_withdrawal_request_reservations WHERE id = ? AND environment = ? FOR UPDATE",
+      [buildId, currentClusterScope().environment]
+    );
+    if (reservation === null)
+      throw conflict("Queued withdrawal reservation is unavailable", {
+        reason: "queued_withdrawal_lease_unavailable",
+      });
+    await db.execute(
+      `UPDATE earn_vault_withdrawal_request_reservations
+       SET expires_at = ?, last_valid_block_height = NULL WHERE id = ? AND environment = ?`,
+      ["9999-12-31T23:59:59.999Z", buildId, currentClusterScope().environment]
+    );
     const changed = await db.execute(
       `UPDATE earn_vault_withdrawal_request_pda_leases
           SET expires_at = ?, last_valid_block_height = NULL
         WHERE lease_token = ? AND NOT occupied`,
       ["9999-12-31T23:59:59.999Z", buildId]
     );
-    if (changed !== 1) throw conflict("Queued withdrawal PDA lease is unavailable");
+    if (changed !== 1)
+      throw conflict("Queued withdrawal PDA lease is unavailable", {
+        reason: "queued_withdrawal_lease_unavailable",
+      });
   };
 }

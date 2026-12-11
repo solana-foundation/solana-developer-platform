@@ -82,10 +82,20 @@ export async function advanceAsyncEarnOperation(input: {
       completedOutcome(input, handle, row, refusal, (change) =>
         service.transition(scope, claim, change)
       ),
-    refuse: (cause) =>
-      cause instanceof AppError && cause.code === "VAULT_EXPOSURE_CAP"
-        ? { code: "DEPOSIT_REFUSED", message: cause.message }
-        : null,
+    refuse: (cause) => {
+      if (!(cause instanceof AppError)) return null;
+      if (cause.code === "VAULT_EXPOSURE_CAP")
+        return { code: "DEPOSIT_REFUSED", message: cause.message };
+      if (
+        cause.code === "CONFLICT" &&
+        cause.details?.reason === "queued_withdrawal_lease_unavailable"
+      )
+        return {
+          code: "TRANSACTION_EXPIRED",
+          message: "The prepared withdrawal reservation is no longer usable",
+        };
+      return null;
+    },
   });
 }
 

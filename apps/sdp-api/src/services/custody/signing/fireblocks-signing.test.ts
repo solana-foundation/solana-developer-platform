@@ -277,6 +277,13 @@ describe("Fireblocks executes asynchronously", () => {
       VALUES ('sandbox', ?, ?, '2026-01-01T00:00:00.000Z', 1)`,
       [WALLET.address, buildId]
     );
+    await db.execute(
+      `INSERT INTO earn_vault_withdrawal_request_reservations
+       (id, organization_id, project_id, environment, provider, vault_address, owner_address,
+        request_address, client_request_id, idempotency_fingerprint, expires_at)
+       VALUES (?, ?, ?, 'sandbox', 'veda', ?, ?, ?, 'lease-key', 'lease-fingerprint', '2026-01-01T00:00:00.000Z')`,
+      [buildId, ORGANIZATION_ID, PROJECT_ID, WALLET.address, WALLET.address, WALLET.address]
+    );
     const input = {
       ...(await setup(BYOK_WALLET)),
       externalId: claim.attempt.id,

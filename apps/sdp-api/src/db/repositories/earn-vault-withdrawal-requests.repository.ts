@@ -1921,11 +1921,22 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
     async cleanupExpiredWalletBuilds(params) {
       return db.transaction(async (executor) => {
         const tx = asTransactionalClient(executor);
+        // Both expiry and async preparation lock the reservation before the PDA lease.
+        // A separate statement rechecks custody ownership after the locks have been acquired.
+        const candidates = await tx.queryMany<{ id: string }>(
+          `SELECT r.id FROM earn_vault_withdrawal_request_reservations r
+           JOIN earn_wallet_withdrawal_request_transactions b ON b.id = r.id
+           WHERE b.environment = ? AND b.consumed_action_id IS NULL AND b.last_valid_block_height < ?
+           ORDER BY r.id FOR UPDATE OF r SKIP LOCKED`,
+          [params.environment, params.currentBlockHeight]
+        );
+        if (candidates.length === 0) return 0;
         const expired = await tx
           .prepare(
             `DELETE FROM earn_vault_withdrawal_request_reservations r
               USING earn_wallet_withdrawal_request_transactions b
               WHERE r.id = b.id AND b.environment = ?
+                AND r.id = ANY(?::text[])
                 AND b.consumed_action_id IS NULL AND b.last_valid_block_height < ?
                 -- An execution the custody provider owns still works from its
                 -- build: no block height protects the nonce while the provider
@@ -1945,7 +1956,11 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
                 )
               RETURNING r.id`
           )
-          .bind(params.environment, params.currentBlockHeight)
+          .bind(
+            params.environment,
+            candidates.map((row) => row.id),
+            params.currentBlockHeight
+          )
           .all<{ id: string }>();
         const ids = expired.results.map((row) => row.id);
         if (ids.length > 0) {

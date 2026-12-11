@@ -7,11 +7,13 @@ import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.
 import { createPostgresEarnMovementsRepository } from "@/db/repositories/earn-movements.repository";
 import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositories/earn-wallet-transactions.repository";
 import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
+import { holdQueuedWithdrawalPdaLease } from "@/services/earn/async-custody";
 import { recordSignedWalletQueuedRequest } from "@/services/earn/vault-queued-withdraw.service";
 import { reconcileEarnVaultQueuedWithdrawals } from "@/services/earn/vault-queued-withdrawal-reconciliation.service";
 import { ENVIRONMENT_CLUSTER_CASES, installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
+import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -3024,6 +3026,51 @@ describe("Earn queued withdrawal repository", () => {
         currentBlockHeight: "10000",
       });
     }
+
+    it("skips expiry while async preparation owns the reservation lock", async () => {
+      const build = await buildIn("sandbox", "100");
+      const held = deferred<void>();
+      const finish = deferred<void>();
+      const holding = runInEnvironmentClusterScope("sandbox", () =>
+        getDb(env).transaction(async (tx) => {
+          await holdQueuedWithdrawalPdaLease(build.id)(tx);
+          held.resolve();
+          await finish.promise;
+        })
+      );
+      await held.promise;
+      try {
+        expect(
+          await repository.cleanupExpiredWalletBuilds({
+            environment: "sandbox",
+            currentBlockHeight: "101",
+          })
+        ).toBe(0);
+      } finally {
+        finish.resolve();
+      }
+      await holding;
+      const lease = await getDb(env).queryOne<{ lease_token: string }>(
+        "SELECT lease_token FROM earn_vault_withdrawal_request_pda_leases WHERE lease_token = ?",
+        [build.id]
+      );
+      expect(lease?.lease_token).toBe(build.id);
+    });
+
+    it("refuses a build whose reservation expired before async preparation", async () => {
+      const build = await buildIn("sandbox", "100");
+      expect(
+        await repository.cleanupExpiredWalletBuilds({
+          environment: "sandbox",
+          currentBlockHeight: "101",
+        })
+      ).toBe(1);
+      await expect(
+        runInEnvironmentClusterScope("sandbox", () =>
+          getDb(env).transaction((tx) => holdQueuedWithdrawalPdaLease(build.id)(tx))
+        )
+      ).rejects.toMatchObject({ details: { reason: "queued_withdrawal_lease_unavailable" } });
+    });
 
     /** A signed request in `environment` whose create was submitted, so both claims take it. */
     async function openRequestIn(environment: SdpEnvironment) {
