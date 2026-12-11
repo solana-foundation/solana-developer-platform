@@ -288,7 +288,7 @@ jobs:
           for file in "${breaking[@]}"; do
             edited="$(git log --format=%H -n 1 "${since}..${DEPLOY_IMAGE_SHA}" -- "${file}")"
             if ! git merge-base --is-ancestor "${edited}^" "${serving}"; then
-              echo "${file} is marked breaking, so it runs only once prod serves ${edited}^, the commit before its last pending edit. Prod serves ${serving}; deploy that parent first." >&2
+              echo "${file} is marked breaking, so it runs only once prod serves ${edited}^, the commit before its last pending edit. Prod serves ${serving}; deploy that parent first. The pull request carrying ${file} merges on its own push once prod serves the commit below it; if that commit landed in the same push, revert the migration, let the revert deploy, and land it again." >&2
               exit 1
             fi
           done
