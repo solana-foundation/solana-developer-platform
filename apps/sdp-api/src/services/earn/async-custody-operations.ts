@@ -193,7 +193,13 @@ export async function routeAsyncEarnOperation(input: {
     custodyWalletId,
   };
   const handle = await custody.asyncTransactionHandle<"earn">(wallet, built.movement);
-  if (handle === null) return { kind: "continue", observeOnly: input.observeOnly };
+  if (handle === null) {
+    if (isAsyncOwnedAttempt(claim.attempt))
+      throw conflict("Restore the async custody provider to observe this execution");
+    return { kind: "continue", observeOnly: input.observeOnly };
+  }
+  if (claim.attempt.executionLane === "sync" && input.signedTransaction !== null)
+    return { kind: "continue", observeOnly: true };
   if (claim.attempt.proposalBinding !== null) {
     // A legacy sign-only attempt keeps its own lane: stored signed bytes are the wallet's own
     // signature over the prepared build, which the legacy observation verifies. One that never
