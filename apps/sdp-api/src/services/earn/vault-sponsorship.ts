@@ -88,6 +88,7 @@ export async function resolveVaultSponsorship(
   if (
     !isEarnVaultSponsorshipEnabled(env, {
       cluster,
+      projectId: input.projectId,
       provider: input.provider,
       movement: input.movement,
     })

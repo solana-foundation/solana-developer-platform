@@ -1,6 +1,5 @@
 import { KORA_ENV_KEYS } from "@sdp/fee-payment";
 import type { FeePaymentEnv } from "@sdp/fee-payment/port";
-import { currentClusterScope } from "@sdp/rpc/scope";
 import { CUSTODY_MODES, type CustodyMode, type CustodyProvider } from "@sdp/types/custody";
 import type { MovementOf } from "@sdp/types/movements";
 import type { RampProviderId } from "@sdp/types/provider-access";
@@ -160,11 +159,13 @@ export type EarnVaultSponsorshipEnv = Pick<
  * Select sponsorship in the movement's cluster. The bounded mainnet window
  * covers one approved project and Kamino's direct movements. Other projects
  * and providers keep a usable wallet-paid path when the window opens.
+ * Workers check the authorized operation's project in their cluster-wide scope.
  */
 export function isEarnVaultSponsorshipEnabled(
   env: EarnVaultSponsorshipEnv,
   scope: {
     cluster: SolanaCluster;
+    projectId: string | null;
     provider: string;
     movement: MovementOf<"earn">;
   }
@@ -176,7 +177,7 @@ export function isEarnVaultSponsorshipEnabled(
   const projectId = env.EARN_MAINNET_SPONSORSHIP_PROJECT_ID?.trim();
   return (
     !!projectId &&
-    currentClusterScope().projectId === projectId &&
+    scope.projectId === projectId &&
     scope.provider === "kamino" &&
     (scope.movement === "earn.deposit" || scope.movement === "earn.withdraw")
   );

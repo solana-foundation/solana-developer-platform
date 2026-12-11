@@ -2,6 +2,7 @@ import { runInClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { Address } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
 import * as sponsorshipService from "@/services/sponsorship.service";
 import type { Env } from "@/types/env";
 import { createVaultDeadline } from "./vault-deadline";
@@ -150,6 +151,25 @@ describe("resolveVaultSponsorship", () => {
       });
     }
   );
+
+  it("uses the operation project for mainnet sponsorship inside the worker's cluster scope", async () => {
+    const { env, input } = scope(MAINNET_WINDOW);
+    const productionScope = { ...WALLET_SCOPE, environment: "production" } as const;
+    resolveProjectSponsorshipScope.mockResolvedValue(productionScope);
+
+    await runInEnvironmentClusterScope("production", async () => {
+      const eligible = await resolveVaultSponsorship(env, input);
+      const other = await resolveVaultSponsorship(env, { ...input, projectId: "prj_2" });
+
+      expect(eligible).toMatchObject({ kind: "sponsored", sponsor: SPONSOR });
+      expect(other).toEqual({ kind: "wallet-pays" });
+    });
+    expect(resolveProjectSponsorshipScope).toHaveBeenCalledExactlyOnceWith(env, {
+      organizationId: input.organizationId,
+      projectId: input.projectId,
+      actor: { type: "wallet", id: input.walletId },
+    });
+  });
 
   it("goes through the shared sponsorship boundary, scoped to the custody wallet", async () => {
     // Not a raw fee-payment adapter: that boundary is what applies the budget

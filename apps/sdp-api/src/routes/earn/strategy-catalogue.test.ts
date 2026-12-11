@@ -34,11 +34,15 @@ const hastraRow: EarnStrategyRow = {
 
 const productionProject = { environment: "production", projectId: "prj_earn_read" } as const;
 
+function mapMainnetStrategy(row: EarnStrategyRow, env: Parameters<typeof mapToEarnStrategy>[2]) {
+  return runInClusterScope(productionProject, () => mapToEarnStrategy(row, "production", env));
+}
+
 describe("mapToEarnStrategy Hastra withdrawal metadata", () => {
   it("publishes no DEX floor by default or when the Jupiter key is missing", () => {
-    expect(mapToEarnStrategy(hastraRow, "production", {}).withdrawalSlippage).toBeNull();
+    expect(mapMainnetStrategy(hastraRow, {}).withdrawalSlippage).toBeNull();
     expect(
-      mapToEarnStrategy(hastraRow, "production", {
+      mapMainnetStrategy(hastraRow, {
         EARN_HASTRA_DEX_EXIT_ENABLED: "true",
       }).withdrawalSlippage
     ).toBeNull();
@@ -46,7 +50,7 @@ describe("mapToEarnStrategy Hastra withdrawal metadata", () => {
 
   it("publishes the DEX floor only when the optional rail is fully configured", () => {
     expect(
-      mapToEarnStrategy(hastraRow, "production", {
+      mapMainnetStrategy(hastraRow, {
         EARN_HASTRA_DEX_EXIT_ENABLED: "true",
         JUPITER_SWAP_API_KEY: "jup_test_key",
       }).withdrawalSlippage
@@ -63,10 +67,8 @@ describe("mapToEarnStrategy sponsorship metadata", () => {
     };
     const kaminoRow = { ...hastraRow, provider: "kamino" };
 
-    runInClusterScope(productionProject, () => {
-      expect(mapToEarnStrategy(kaminoRow, "production", env).feeSponsored).toBe(true);
-      expect(mapToEarnStrategy(hastraRow, "production", env).feeSponsored).toBe(false);
-    });
+    expect(mapMainnetStrategy(kaminoRow, env).feeSponsored).toBe(true);
+    expect(mapMainnetStrategy(hastraRow, env).feeSponsored).toBe(false);
     runInClusterScope({ ...productionProject, projectId: "prj_other" }, () => {
       expect(mapToEarnStrategy(kaminoRow, "production", env).feeSponsored).toBe(false);
     });
@@ -170,9 +172,8 @@ describe("strategy participation metadata", () => {
   it.each([null, { requiresKyc: false }, { requiresKyc: "false", unexpected: true }])(
     "uses provider defaults regardless of unused stored participation metadata %j",
     (participation) => {
-      const strategy = mapToEarnStrategy(
+      const strategy = mapMainnetStrategy(
         { ...hastraRow, provider: "wisdomtree", risk_metadata: { participation } },
-        "production",
         {}
       );
       expect(strategy).toMatchObject(earnStrategyParticipation("wisdomtree"));

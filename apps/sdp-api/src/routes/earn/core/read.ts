@@ -481,6 +481,7 @@ async function loadEarnPositions(
       discovered: discoveredIds.has(row.id),
       feeSponsored: isEarnVaultSponsorshipEnabled(c.env, {
         cluster,
+        projectId,
         provider: row.provider,
         movement: "earn.withdraw",
       }),
