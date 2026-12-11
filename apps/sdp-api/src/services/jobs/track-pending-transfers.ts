@@ -66,6 +66,11 @@ import type { Env } from "@/types/env";
 
 // Allow 5 minutes before treating a signature-less "processing" transfer as stuck.
 export const STUCK_PROCESSING_AFTER_MS = 5 * 60 * 1000;
+// A landed transaction reaches confirmed in about a second and finalized in
+// about 13s, so a row younger than this that reads processed_only or
+// error_unfinalized is still settling, not unresolved: it rotates and logs at
+// info instead of raising the paging event.
+export const UNRESOLVED_SETTLING_GRACE_MS = 60 * 1000;
 // getSignatureStatuses accepts at most 256 signatures per call.
 const MAX_SIGNATURES_PER_BATCH = 256;
 // A confirmed transaction finalizes within ~30s or never (fork, ledger reset);
@@ -984,7 +989,30 @@ async function rotateProcessingTransfer(
 }
 
 /**
- * Keep an unresolved started row visible to operators and rotate the polling queue.
+ * Whether a row's unsettled status is the normal climb from processed to finalized.
+ *
+ * @param transfer - The row this pass could not settle.
+ * @param nowIso - This pass's timestamp.
+ * @param unresolved - Why it stays processing.
+ * @returns True for `processed_only` or `error_unfinalized` on a row submitted inside the grace.
+ */
+function isStillSettling(
+  transfer: PaymentTransferRow,
+  nowIso: string,
+  unresolved: UnresolvedVerdict
+): boolean {
+  if (unresolved.reason !== "processed_only" && unresolved.reason !== "error_unfinalized") {
+    return false;
+  }
+  const submittedAt = Date.parse(transfer.submission_started_at ?? transfer.created_at);
+  return Date.parse(nowIso) - submittedAt < UNRESOLVED_SETTLING_GRACE_MS;
+}
+
+/**
+ * Keep an unresolved started row visible to operators and rotate the polling queue. A row still
+ * inside `UNRESOLVED_SETTLING_GRACE_MS` whose only problem is a commitment below its verdict logs
+ * `sdp_api_payment_submission_settling` at info; every other case raises
+ * `sdp_api_payment_submission_unresolved`.
  *
  * @param repo - System payments repository.
  * @param transfer - The row this pass could not settle.
@@ -999,8 +1027,11 @@ async function keepStartedSubmissionForReconciliation(
   unresolved: UnresolvedVerdict
 ): Promise<void> {
   if (!(await rotateProcessingTransfer(repo, transfer, nowIso))) return;
-  logEvent("warn", {
-    event: "sdp_api_payment_submission_unresolved",
+  const settling = isStillSettling(transfer, nowIso, unresolved);
+  logEvent(settling ? "info" : "warn", {
+    event: settling
+      ? "sdp_api_payment_submission_settling"
+      : "sdp_api_payment_submission_unresolved",
     flow: "reconciler",
     reason: unresolved.reason,
     organization_id: transfer.organization_id,

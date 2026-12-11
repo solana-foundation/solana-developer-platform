@@ -186,7 +186,7 @@ function minutesAgo(n: number): string {
   return new Date(Date.now() - n * 60 * 1000).toISOString();
 }
 
-function spyOnLog(level: "warn" | "error") {
+function spyOnLog(level: "info" | "warn" | "error") {
   const log = vi.spyOn(rootLogger, level).mockImplementation(() => undefined);
   onTestFinished(() => log.mockRestore());
   return log;
@@ -384,7 +384,7 @@ describe("trackPendingTransfers", () => {
           err: { InstructionError: [0, "InsufficientFunds"] },
         }));
         const warn = spyOnLog("warn");
-        const staleAt = minutesAgo(1);
+        const staleAt = minutesAgo(2);
 
         await insertTransfer(
           signedSubmission({
@@ -408,6 +408,55 @@ describe("trackPendingTransfers", () => {
             transfer_id: "xfr_processing_unfinalized_error",
           }),
           "sdp_api_payment_submission_unresolved"
+        );
+      }
+    );
+
+    it.each([
+      { confirmationStatus: "processed", err: null, reason: "processed_only" },
+      {
+        confirmationStatus: "confirmed",
+        err: { InstructionError: [0, "InsufficientFunds"] },
+        reason: "error_unfinalized",
+      },
+    ] as const)(
+      "rotates a $reason row inside the settling grace without the unresolved event",
+      async ({ confirmationStatus, err, reason }) => {
+        rpc.respondSignatureStatuses(() => ({
+          slot: 55557,
+          confirmations: 0,
+          confirmationStatus,
+          err,
+        }));
+        const info = spyOnLog("info");
+        const warn = spyOnLog("warn");
+        const submittedAt = new Date(Date.now() - 1000).toISOString();
+
+        await insertTransfer(
+          signedSubmission({
+            id: "xfr_processing_settling",
+            signature: TEST_SIG_1,
+            submissionStartedAt: submittedAt,
+            updatedAt: submittedAt,
+          })
+        );
+
+        await trackSandboxTransfers();
+
+        const unchanged = await getTransfer("xfr_processing_settling");
+        expect(unchanged.status).toBe("processing");
+        expect(unchanged.updated_at).not.toBe(submittedAt);
+        expect(info).toHaveBeenCalledWith(
+          expect.objectContaining({
+            event: "sdp_api_payment_submission_settling",
+            reason,
+            transfer_id: "xfr_processing_settling",
+          }),
+          "sdp_api_payment_submission_settling"
+        );
+        expect(warn).not.toHaveBeenCalledWith(
+          expect.objectContaining({ event: "sdp_api_payment_submission_unresolved" }),
+          expect.anything()
         );
       }
     );
