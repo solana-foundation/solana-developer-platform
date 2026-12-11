@@ -968,6 +968,7 @@ export function createPostgresPaymentSubscriptionsRepository(
                        AND failed_attempt.due_at = s.next_collection_due_at
                        AND failed_attempt.status = 'failed'
                        AND failed_attempt.updated_at > ?)
+              AND (s.collection_retry_at IS NULL OR s.collection_retry_at <= ?::timestamptz)
             ORDER BY s.next_collection_due_at ASC, s.id ASC
             LIMIT ?`
         )
@@ -977,10 +978,22 @@ export function createPostgresPaymentSubscriptionsRepository(
           dueBefore,
           [...COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE],
           retryBefore,
+          dueBefore,
           limit
         )
         .all<Record<string, unknown>>();
       return result.rows.map(mapSubscriptionRow);
+    },
+
+    async deferDirectCollection({ subscriptionId, organizationId, projectId, retryAt }) {
+      // A scheduling write: the subscription's public updated_at stays as it was.
+      await db
+        .prepare(
+          `UPDATE payment_subscriptions SET collection_retry_at = ?::timestamptz
+            WHERE id = ? AND organization_id = ? AND project_id = ?`
+        )
+        .bind(retryAt, subscriptionId, organizationId, projectId)
+        .run();
     },
 
     async listRecoverableDirectCollections({ environment, staleBefore, limit }) {
