@@ -10,7 +10,7 @@ import {
   custodyAsyncVerificationSchema,
 } from "@sdp/types/custody-async-transactions";
 import { isMovementId, type MovementId } from "@sdp/types/movements";
-import { address, type AddressesByLookupTableAddress } from "@solana/kit";
+import { type AddressesByLookupTableAddress, address } from "@solana/kit";
 import { z } from "zod";
 import { asTransactionalClient, type DatabaseClient, type DatabaseExecutor } from "@/db/client";
 import { conflict, internalError } from "@/lib/errors";
@@ -36,7 +36,10 @@ const rowSchema = z
     fingerprint: z.string(),
     principal: moneyPrincipalSchema.nullable(),
     /** Lookup-table contents persisted at prepare time, for verifying the requested message after its tables close. */
-    resolved_lookup_accounts: z.record(z.string().transform(address), z.array(z.string().transform(address))),
+    resolved_lookup_accounts: z.record(
+      z.string().transform(address),
+      z.array(z.string().transform(address))
+    ),
     status: z.enum(CUSTODY_ASYNC_TRANSACTION_STATUSES),
     provider_transaction_id: z.string().nullable(),
     provider_status: z.string().nullable(),
@@ -172,7 +175,9 @@ export class CustodyAsyncTransactionsRepository {
         observation.phase,
         observation.providerId,
         observation.providerStatus,
-        observation.phase === "completed" ? observation.signature : null,
+        observation.phase === "completed" || observation.phase === "failed"
+          ? (observation.signature ?? null)
+          : null,
         observation.phase === "failed" ? observation.reason : null,
         ...this.values(),
         row.external_id,
