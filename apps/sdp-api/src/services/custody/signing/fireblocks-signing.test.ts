@@ -571,8 +571,8 @@ async function nonceExecution(memo = "approved economic input") {
   return partiallySignTransaction([WALLET.keyPair], tx);
 }
 
-async function completedExecution(memo?: string) {
-  const input = await setup(BYOK_WALLET);
+async function completedExecution(memo?: string, externalId = "durable-attempt") {
+  const input = { ...(await setup(BYOK_WALLET)), externalId };
   await advanceAsyncCustodyTransaction(input);
   const signed = await nonceExecution(memo);
   const wire = getBase64EncodedWireTransaction(signed);
@@ -611,6 +611,133 @@ async function completedExecution(memo?: string) {
 }
 
 describe("finalized async custody evidence", () => {
+  it.each(["cancelled", "failed"] as const)(
+    "records a later %s withdrawal outcome after verified execution is handed to Earn",
+    async (status) => {
+      const db = getDb(env);
+      const operations = createOperationsRepository(db);
+      const operationScope = { ...scope, environment: "sandbox" as const };
+      const positionId = "async-outcome-position";
+      const resourceRef = { kind: "earn.withdrawal_request", id: "async-outcome-request" };
+      const { record } = await operations.createOrReplay({
+        ...operationScope,
+        source: { walletId: BYOK_WALLET },
+        intent: { kind: "earn.withdraw", positionId, amount: { kind: "all" } },
+        principal: { kind: "member", userId: "usr_async" },
+        requestKey: `async-outcome-${status}`,
+        fingerprint: "action",
+        prepared: {
+          nextAction: { type: "submit" },
+          terms: { expiresAt: null, estimate: null, minimum: null, fees: null, options: [] },
+          buildRef: { kind: "earn.queued_transaction", id: "async-outcome-build" },
+        },
+      });
+      const claim = await operations.claimAction(
+        operationScope,
+        record.operation.id,
+        record.operation
+      );
+      await operations.requestExecution(operationScope, claim);
+      await db.transaction((tx) => operations.markAsyncDispatchStarted(operationScope, claim, tx));
+      const { input, row, wire } = await completedExecution(undefined, claim.attempt.id);
+      const terminal = {
+        status,
+        resourceRef,
+        nextAction: null,
+        error:
+          status === "failed"
+            ? { code: "REDEMPTION_SUPERSEDED", message: "A finalized release ended tracking" }
+            : null,
+      };
+      // Neither a proposed domain reference nor provider COMPLETED permits dropping unverified work.
+      await expect(operations.transition(operationScope, claim, terminal)).rejects.toThrow(
+        "Async custody execution still requires observation"
+      );
+      await expect(
+        db.transaction(async (tx) => {
+          const within = createOperationsRepository(asTransactionalClient(tx));
+          await within.transition(operationScope, claim, {
+            status: "submitted",
+            resourceRef,
+            error: null,
+            nextAction: { type: "wait", reason: "Unverified domain handoff" },
+          });
+          await within.transition(operationScope, claim, terminal);
+        })
+      ).rejects.toThrow("Async custody execution still requires observation");
+      await verifiedAsyncTransactionReceipt(env, row);
+      // Verification alone also cannot bypass the accounting handoff.
+      await expect(operations.transition(operationScope, claim, terminal)).rejects.toThrow(
+        "Async custody execution still requires observation"
+      );
+      // A custody receipt reference is still execution evidence, not a domain handoff.
+      await expect(
+        db.transaction(async (tx) => {
+          const within = createOperationsRepository(asTransactionalClient(tx));
+          const custodyRef = { kind: "custody.async_transaction", id: row.id };
+          await within.transition(operationScope, claim, {
+            status: "submitted",
+            resourceRef: custodyRef,
+            error: null,
+            nextAction: { type: "wait", reason: "Custody receipt" },
+          });
+          await within.transition(operationScope, claim, { ...terminal, resourceRef: custodyRef });
+        })
+      ).rejects.toThrow("Async custody execution still requires observation");
+      await db.execute(
+        `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
+           kind, custody_wallet_id, vault_address, token_mint, share_mint, label, activated_at,
+           cost_basis_known)
+         VALUES (?, ?, ?, 'sandbox', 'veda', 'vault_direct', ?, 'vault', 'token', 'share',
+           'Async withdrawal', sdp_iso_now(), FALSE)`,
+        [positionId, ORGANIZATION_ID, PROJECT_ID, BYOK_WALLET]
+      );
+      await db.execute(
+        `INSERT INTO earn_vault_withdrawal_requests (id, organization_id, project_id, environment,
+           provider, position_id, custody_wallet_id, owner_address, vault_address, token_mint,
+           share_mint, request_address, status, shares, quoted_assets, share_decimals, asset_decimals,
+           discount_bps, maturity_timestamp, deadline_timestamp, client_request_id,
+           idempotency_fingerprint, creation_signature)
+         VALUES (?, ?, ?, 'sandbox', 'veda', ?, ?, ?, 'vault', 'token', 'share', ?, 'pending',
+           '10', '9', 6, 6, 25, 1700000060, 1700000120, 'async-outcome-key',
+           'async-outcome-fingerprint', ?)`,
+        [
+          resourceRef.id,
+          ORGANIZATION_ID,
+          PROJECT_ID,
+          positionId,
+          BYOK_WALLET,
+          WALLET.address,
+          WALLET.address,
+          row.signature,
+        ]
+      );
+      await operations.transition(operationScope, claim, {
+        status: "submitted",
+        resourceRef,
+        nextAction: { type: "wait", reason: "Waiting for payment" },
+        error: null,
+      });
+      await operations.transition(operationScope, claim, {
+        status: "settling",
+        resourceRef,
+        nextAction: { type: "wait", reason: "Waiting for payment" },
+        error: null,
+      });
+      await expect(operations.transition(operationScope, claim, terminal)).resolves.toMatchObject({
+        status,
+        resourceRef,
+        error: terminal.error,
+      });
+      expect(await input.repository.get(input.externalId)).toMatchObject({
+        status: "completed",
+        verification_status: "verified",
+        verified_transaction: wire,
+      });
+      expect(rpc.calls.map((call) => call.method)).not.toContain("sendTransaction");
+    }
+  );
+
   it("accepts only the nonce transformation, caches finalized evidence, and never broadcasts", async () => {
     const { input, row, wire } = await completedExecution();
     await expect(verifiedAsyncTransactionReceipt(env, row)).resolves.toEqual({
