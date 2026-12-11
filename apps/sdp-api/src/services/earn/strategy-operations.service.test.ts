@@ -519,6 +519,7 @@ describe("asynchronous operation execution", () => {
       provider_status: "PENDING_AUTHORIZATION",
       signature: null,
       verification_status: "unverified",
+      finalized_context: null,
       cancel_state: "not_requested",
       cancel_attempt: 0,
       cancel_requested_at: null,
@@ -714,6 +715,7 @@ describe("asynchronous operation execution", () => {
       verification_status: "verified",
       verified_transaction: signed,
       executed_block_height: "40",
+      finalized_context: { slot: "50", blockTime: "1" },
     };
     asyncProvider(row);
     mocks.submit.mockResolvedValue({ kind: "earn.redemption_release", id: target.id });

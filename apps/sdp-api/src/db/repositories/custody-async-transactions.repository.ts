@@ -10,8 +10,10 @@ import {
   CUSTODY_ASYNC_UNSENT_STATUSES,
   type CustodyAsyncTransactionBinding,
   type CustodyAsyncTransactionStatus,
+  type CustodyFinalizedContext,
   custodyAsyncTransactionBindingSchema,
   custodyAsyncVerificationSchema,
+  custodyFinalizedContextSchema,
 } from "@sdp/types/custody-async-transactions";
 import {
   CUSTODY_PROPOSAL_CANCELLATION_RETRY_INTERVAL_MS,
@@ -55,6 +57,7 @@ const rowSchema = z
     error: z.string().nullable(),
     version: z.number(),
     approval_deadline: z.coerce.date(),
+    finalized_context: custodyFinalizedContextSchema.nullable(),
     cancel_state: z.enum(CUSTODY_ASYNC_CANCELLATION_STATUSES),
     cancel_attempt: z.number().int().nonnegative(),
     cancel_requested_at: z.coerce.date().nullable(),
@@ -236,14 +239,24 @@ export class CustodyAsyncTransactionsRepository {
   async verified(
     row: CustodyAsyncTransactionRow,
     transaction: string,
-    height: string
+    height: string,
+    finalizedContext: CustodyFinalizedContext
   ): Promise<CustodyAsyncTransactionRow> {
     await this.db.execute(
-      `UPDATE custody_async_transactions SET verification_status = 'verified', verified_transaction = ?, executed_block_height = ?,
+      `UPDATE custody_async_transactions SET verification_status = 'verified', verified_transaction = ?, executed_block_height = ?, finalized_context = ?::jsonb,
        version = version + 1, updated_at = now()
        WHERE organization_id = ? AND project_id = ? AND environment = ? AND external_id = ?
-       AND status = 'completed' AND verification_status = 'unverified'`,
-      [transaction, height, ...this.values(), row.external_id]
+       AND status = 'completed' AND (verification_status = 'unverified' OR
+         (verification_status = 'verified' AND finalized_context IS NULL AND verified_transaction = ? AND executed_block_height = ?))`,
+      [
+        transaction,
+        height,
+        JSON.stringify(finalizedContext),
+        ...this.values(),
+        row.external_id,
+        transaction,
+        height,
+      ]
     );
     return this.require(row.external_id);
   }

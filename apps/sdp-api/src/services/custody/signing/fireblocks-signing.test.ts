@@ -987,6 +987,7 @@ describe("finalized async custody evidence", () => {
     await expect(verifiedAsyncTransactionReceipt(env, row)).resolves.toEqual({
       transaction: wire,
       blockHeight: "40",
+      finalizedContext: { slot: "50", blockTime: "1" },
     });
     const verified = await input.repository.get(input.externalId);
     assert.isNotNull(verified);
@@ -1000,6 +1001,7 @@ describe("finalized async custody evidence", () => {
     await expect(verifiedAsyncTransactionReceipt(env, verified)).resolves.toEqual({
       transaction: wire,
       blockHeight: "40",
+      finalizedContext: { slot: "50", blockTime: "1" },
     });
     expect(rpc.calls).toHaveLength(reads);
     expect(rpc.calls.map((call) => call.method)).not.toContain("sendTransaction");
@@ -1097,6 +1099,7 @@ describe("finalized async custody evidence", () => {
     await expect(verifiedAsyncTransactionReceipt(env, row)).resolves.toEqual({
       transaction: wire,
       blockHeight: "40",
+      finalizedContext: { slot: "50", blockTime: "1" },
     });
     expect(rpc.calls.map((call) => call.method)).not.toContain("getMultipleAccounts");
     expect(rpc.calls.map((call) => call.method)).not.toContain("sendTransaction");

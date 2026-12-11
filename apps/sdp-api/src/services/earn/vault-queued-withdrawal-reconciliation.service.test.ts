@@ -345,6 +345,49 @@ describe("queued withdrawal reconciliation", () => {
     );
   });
 
+  it("reuses verified async creation evidence while still checking live redemption closure history", async () => {
+    const current = parRequest();
+    const input = signedRequestInput(current);
+    const write = vi
+      .fn<EarnVaultWithdrawalRequestsRepository["createSignedRequest"]>()
+      .mockResolvedValue({ request: current, action: action(), replayed: false });
+    clusterRpc.answer("getSignaturesForAddress", []);
+    parProvider.client = { decodeParRedemptionLifecycleEvents: vi.fn().mockResolvedValue([]) };
+    const evidence = { executionResultKnown: true, err: null, blockTime: 1_700_000_000n };
+    await expect(
+      inSandboxScope(() =>
+        recordSignedWalletQueuedRequest(env, { createSignedRequest: write }, input, evidence)
+      )
+    ).resolves.toMatchObject({ alreadyFinalized: true });
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(clusterRpc.calls.filter((call) => call.method === "getTransaction")).toHaveLength(0);
+    expect(clusterRpc.calls.filter((call) => call.method === "getBlockHeight")).toHaveLength(0);
+    expect(
+      clusterRpc.calls.filter((call) => call.method === "getSignaturesForAddress")
+    ).toHaveLength(1);
+
+    clusterRpc.answer("getSignaturesForAddress", [{ signature: "closing", err: null }]);
+    clusterRpc.answer("getTransaction", historicalTransaction(1_700_000_001));
+    parProvider.client = {
+      decodeParRedemptionLifecycleEvents: vi.fn().mockResolvedValue([
+        {
+          kind: "redemptionCancelled",
+          requestAddress: PAR_REQUEST_ADDRESS,
+          owner: OWNER,
+          intermediateMint: INTERMEDIATE_MINT,
+          intermediateAmount: "10.25",
+          occurredAt: "1700000001",
+        },
+      ]),
+    };
+    await expect(
+      inSandboxScope(() =>
+        recordSignedWalletQueuedRequest(env, { createSignedRequest: write }, input, evidence)
+      )
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     { name: "missing", result: null, code: "CONFLICT", statusCode: 409 },
     {

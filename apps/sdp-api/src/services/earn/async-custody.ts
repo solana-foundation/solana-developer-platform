@@ -46,6 +46,7 @@ export async function verifyEarnTransactionSubmission(
     return {
       ...(await verifySignedWalletTransaction(built, input.signedTransaction)),
       lastValidBlockHeight: built.last_valid_block_height,
+      finalizedExecution: null,
     };
   if (input.broadcast !== false)
     throw internalError("Provider-owned transactions cannot be submitted by SDP");
@@ -74,6 +75,7 @@ export async function verifyEarnTransactionSubmission(
     // Recovery compares this to the prepared build's blockhash cutoff, never to the executed
     // transaction's inclusion height, which the custody ledger already records beside the receipt.
     lastValidBlockHeight: built.last_valid_block_height,
+    finalizedExecution: receipt.finalizedContext,
   };
 }
 

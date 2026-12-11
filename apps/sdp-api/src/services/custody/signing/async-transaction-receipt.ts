@@ -43,8 +43,12 @@ export async function verifiedAsyncTransactionReceipt(env: Env, row: CustodyAsyn
   if (row.verification_status === "refused") throw custodyExecutionRefused();
   if (row.verification_status === "failed")
     throw transactionFailed("The custody transaction failed on chain");
-  if (row.verification_status === "verified")
-    return { transaction: row.verified_transaction, blockHeight: row.executed_block_height };
+  if (row.verification_status === "verified" && row.finalized_context !== null)
+    return {
+      transaction: row.verified_transaction,
+      blockHeight: row.executed_block_height,
+      finalizedContext: row.finalized_context,
+    };
   const repository = new CustodyAsyncTransactionsRepository(getDb(env), {
     organizationId: row.organization_id,
     projectId: row.project_id,
@@ -114,14 +118,20 @@ export async function verifiedAsyncTransactionReceipt(env: Env, row: CustodyAsyn
   // Preserve the actual inclusion height as chain evidence. Legacy build validation retains
   // its original cutoff; this observed height never becomes the request's approval deadline.
   const blockHeight = block.blockHeight.toString();
-  const recorded = await repository.verified(row, wire, blockHeight);
+  const recorded = await repository.verified(row, wire, blockHeight, {
+    slot: receipt.slot.toString(),
+    blockTime: receipt.blockTime === null ? null : receipt.blockTime.toString(),
+  });
   if (recorded.verification_status !== "verified")
     throw conflict("Finalized custody evidence disagrees with the recorded receipt");
   if (recorded.verified_transaction !== wire || recorded.executed_block_height !== blockHeight)
     throw conflict("Finalized custody receipt changed");
+  if (recorded.finalized_context === null)
+    throw serviceUnavailable("Waiting for finalized execution context");
   return {
     transaction: recorded.verified_transaction,
     blockHeight: recorded.executed_block_height,
+    finalizedContext: recorded.finalized_context,
   };
 }
 

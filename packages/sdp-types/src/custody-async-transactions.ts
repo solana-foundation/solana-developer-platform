@@ -78,6 +78,12 @@ export const CUSTODY_ASYNC_CANCELLATION_TRANSITIONS = {
   readonly CustodyAsyncCancellationStatus[]
 >;
 
+export const custodyFinalizedContextSchema = z.object({
+  slot: z.string().regex(/^\d+$/),
+  blockTime: z.string().regex(/^\d+$/).nullable(),
+});
+export type CustodyFinalizedContext = z.infer<typeof custodyFinalizedContextSchema>;
+
 /** Successful verification is immutable and caches the exact finalized evidence. */
 export const custodyAsyncVerificationSchema = z.discriminatedUnion("verification_status", [
   z.object({
