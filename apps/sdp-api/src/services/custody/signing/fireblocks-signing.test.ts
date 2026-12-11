@@ -155,7 +155,7 @@ function answer(status: string) {
     operation: "PROGRAM_CALL",
     assetId: "SOL_TEST",
     source: { type: "VAULT_ACCOUNT", id: "42" },
-    ...(status === "COMPLETED" ? { txHash: chainSignature } : {}),
+    txHash: status === "COMPLETED" ? chainSignature : undefined,
   });
 }
 async function setup(walletId: string) {

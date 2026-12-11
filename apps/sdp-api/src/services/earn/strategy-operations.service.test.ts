@@ -413,6 +413,31 @@ function walletBuild() {
 }
 
 describe("asynchronous operation execution", () => {
+  it("interprets legacy acceptance clocks as UTC outside UTC", async () => {
+    const handle = asyncProvider(null);
+    claim.attempt.executionRequestedAt = "2026-12-10 12:00:00";
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-11T12:00:00.000Z"));
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    try {
+      expect(await advance()).toMatchObject({
+        status: "failed",
+        error: { code: "CUSTODY_APPROVAL_EXPIRED" },
+      });
+      expect(handle.prepare).not.toHaveBeenCalled();
+      expect(handle.create).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("rejects an unreadable acceptance time before provider dispatch", async () => {
+    const handle = asyncProvider(null);
+    claim.attempt.executionRequestedAt = "unreadable";
+    await expect(advance()).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+    expect(handle.prepare).not.toHaveBeenCalled();
+    expect(handle.create).not.toHaveBeenCalled();
+  });
+
   function asyncProvider(row: CustodyAsyncTransactionRow | null) {
     if (row !== null) {
       claim.attempt.executionLane = "async";

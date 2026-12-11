@@ -1,5 +1,6 @@
 import { isTerminalCustodyProposalPhase } from "@sdp/types/custody-proposals";
 import { type Operation, operationSchema } from "@sdp/types/operations";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { getBase64Encoder, getSignatureFromTransaction, getTransactionDecoder } from "@solana/kit";
 import { z } from "zod";
 import { getDb } from "@/db/client";
@@ -30,10 +31,13 @@ const SWAP_APPROVAL_WINDOW_MS = 5 * 60_000;
 function earnApprovalDeadline({ operation, attempt }: OperationClaim): Date {
   if (attempt.executionRequestedAt === null)
     throw internalError("Missing async operation acceptance time");
-  const accepted = Date.parse(attempt.executionRequestedAt);
+  const accepted = parseStoredTimestamp(attempt.executionRequestedAt);
+  if (!Number.isFinite(accepted)) throw internalError("Unreadable async operation acceptance time");
   const window = operation.terms.swap ? SWAP_APPROVAL_WINDOW_MS : EARN_APPROVAL_WINDOW_MS;
-  const termsEnd = operation.terms.expiresAt;
-  return new Date(Math.min(accepted + window, termsEnd === null ? Infinity : Date.parse(termsEnd)));
+  if (operation.terms.expiresAt === null) return new Date(accepted + window);
+  const termsEnd = parseStoredTimestamp(operation.terms.expiresAt);
+  if (!Number.isFinite(termsEnd)) throw internalError("Unreadable async operation terms deadline");
+  return new Date(Math.min(accepted + window, termsEnd));
 }
 
 export async function advanceAsyncEarnOperation(input: {

@@ -1,5 +1,6 @@
 import type { AsyncTransaction } from "@sdp/custody/outcome";
 import { currentClusterScope } from "@sdp/rpc/scope";
+import { SDP_ENVIRONMENTS } from "@sdp/types/api-keys";
 import {
   CUSTODY_ASYNC_TRANSACTION_STATUSES,
   CUSTODY_ASYNC_TRANSACTION_TRANSITIONS,
@@ -21,7 +22,7 @@ const rowSchema = z
     id: z.string(),
     organization_id: z.string(),
     project_id: z.string(),
-    environment: z.enum(["sandbox", "production"]),
+    environment: z.enum(SDP_ENVIRONMENTS),
     custody_wallet_id: z.string(),
     external_id: z.string(),
     movement: z.string().transform((value, context) => {
