@@ -129,9 +129,8 @@ No RAW-signing permission or SDP Signer check is required for these payments.
 USDC is resolved by its exact Solana mint (`issuerAddress`) and `nativeAsset` in Fireblocks'
 asset catalogue, never by symbol alone. The Pay token picker offers only native SOL and the
 current network's canonical USDC mint for Fireblocks BYOK. Other tokens and ramp-deposit
-reuse are rejected by this direct-payment path. Managed Fireblocks wallets retain their existing sponsored
-signing path. Batch and custom-program signing use sign-only PROGRAM_CALL through SDP's custody client;
-they have not been converted to native transfers.
+reuse are rejected by this direct-payment path. Managed Fireblocks native payments refuse synchronous signing. Custom program calls use provider-owned async PROGRAM_CALL through the custody client.
+Sync-only endpoints reject Fireblocks instead of waiting for signed bytes.
 
 SDP sends the exact selected address using `ONE_TIME_ADDRESS`. Fireblocks resolves matching
 whitelisted destinations in its workspace; unmatched destinations require one-time transfers
@@ -197,91 +196,132 @@ refreshes every 15 seconds while pending. The bounded local signing timeout desc
 to these intents.
 Existing failed RAW attempts remain failed and are never retried by this implementation.
 
-## Arbitrary transaction proposals and local deadlines
+## Async arbitrary program calls
 
-BYOK and managed Fireblocks wallets sign through SDP's own custody client behind the existing
-custody signing waist. Its `PROGRAM_CALL` contains the entire legacy or v0 wire transaction, including
-existing signatures, with `signOnly: true` and `useDurableNonce: false`. No provider
-specific instructions or yield-provider allowlist are needed. Fireblocks approvals
-must permit the actual programs and accounts. The workspace must support program calls
-and use a hot wallet; see the [Fireblocks program-call contract](https://developers.fireblocks.com/reference/interact-with-solana-programs).
+Every new Managed and BYOK program-call create uses the provider-neutral async custody capability
+on `CustodyRuntimeTargets`. Earn operations drive it for this launch; legacy sync-only module endpoints explicitly refuse Fireblocks until their domain workflows migrate. Fireblocks receives the unsigned legacy or v0 transaction
+with `signOnly: false` and `useDurableNonce: true`. It owns approvals, nonce management,
+fee payment and broadcast. Fund the vault's SOL balance for fees and rent. No Kora
+address lookup, sponsorship signature or SDP submission runs for this path.
 
-The client accepts `SIGNED`, verifies the Ed25519 signature against the exact local message
-and vault address, and returns only the signature. It does not rebuild the message,
-refresh its blockhash or fall back to RAW. A transaction Fireblocks went on to broadcast
-(`BROADCASTING`, `CONFIRMING`, `COMPLETED` or a transaction hash) fails the signing request;
-SDP must not submit a replacement. A status SDP does not recognise stays pending. SDP's
-existing flow owns admission, sponsorship, blockhash validation and broadcast. Fireblocks
-wallets sign transactions only; SDP sends no RAW requests and no off-chain message signing.
-Managed Fireblocks uses the same sign-only `PROGRAM_CALL` proposals as BYOK, without a
-proposal row.
+`custody_async_transactions` holds one immutable execution per operation attempt.
+The row and any pending Earn deposit-exposure reservation commit before the create
+is claimed. The row id is the provider's permanent `externalTxId`. A timeout or
+unknown response remains `submitting` and is recovered by that id; it never sends
+another create. The operation worker is the mover for these rows. A missing read
+retains the original request rather than inferring nonexecution from the input
+blockhash. The approval deadline is stored before provider submission. Earn allows
+24 hours from accepted submit, five minutes for a swap-funded deposit, or less if
+the reviewed terms expire earlier. After the deadline the worker requests cancellation
+on its next cancellable observation and continues reconciling until terminal evidence.
 
-This is a **bounded signing operation**, not a durable asynchronous proposal API:
+The wallet overview warns below 0.01 native SOL using the existing balance read
+(zero extra RPCs). This is an advisory fee and rent buffer.
 
-- The shared base signing bound is 60 seconds. `custodySigningTimeoutMs({})` gives
-  **75 seconds**: the default 60 × 1-second poll budget plus 15 seconds for requests.
-  Configuration can raise that bound, capped at **90 seconds**. These are not five-minute
-  approval windows. Some workflows have shorter deadlines.
-- The create is sent once. SDP then reads the proposal once a second until Fireblocks
-  decides or the wait ends. The wait ends before the signing bound, leaving room inside
-  it to withdraw the proposal.
-- A wait that ends without Fireblocks' verdict (the bound, an abort, a failed read, or a
-  proposal Fireblocks no longer holds) withdraws the proposal, using a separate 10-second
-  provider signal. If the create never returned an ID, withdrawal first attempts one GET by
-  external ID. A proposal already decided is recorded without a cancel, and a signature it
-  carries is recorded as withheld. A proposal Fireblocks does not show is recorded as never
-  accepted only when Fireblocks refused the create; otherwise the row is stopped and stays
-  open for reconciliation. A pending proposal gets one best-effort cancel POST. Withdrawal
-  never resubmits the proposal. A withdrawal that overruns does not delay the request's answer;
-  process termination can interrupt it.
-- Every PROGRAM_CALL proposal has a unique caller-supplied `externalTxId`.
-  BYOK IDs are the `fbp_` proposal row ID, minted per request before the provider POST;
-  the row records its request ID, project, exact wallet, connection, account and vault.
-  Every withdrawal emits `sdp_custody_signing_withdrawn` with `proposal_id` (the external
-  ID) and `outcome`: `cancel_accepted`, `cancel_ambiguous`, `decided`, `never_accepted`,
-  `not_found` or `unknown`. A withdrawal whose record cannot be written emits
-  `sdp_custody_signing_withdrawal_failed` instead. Request log context and the durable
-  proposal row link it to the SDP request.
-- A successful cancel response only acknowledges the request. It does not prove
-  `CANCELLED`; failures and unknown results remain ambiguous. Operators must inspect
-  Fireblocks before retrying. Late approval can race cancellation. A sign-only proposal
-  cannot independently broadcast, and SDP discards a signature after its local timeout.
+Fireblocks alone manages durable nonces. SDP neither tracks the nonce account as
+a separate record nor advances or invalidates it. Cancellation is best effort via
+the Fireblocks API. Acknowledgement leaves the request open. A terminal cancellation
+is based on Fireblocks' status, without independent proof that previously signed
+bytes became unusable. [Cancel a transaction](https://developers.fireblocks.com/api-reference/transactions/cancel-a-transaction).
 
-The signer holds its own bound, so a caller that forwards no abort signal still gets the
-withdrawal when the wait ends. The wallet proposal list refreshes pending
-provider status on demand. The `reconcile-fireblocks-proposals` cron (every 30 seconds)
-reconciles status only for these sign-only rows — the same read-and-record path the page
-uses; it never resumes, retries or submits a signing request. Native TRANSFER intents
-retain their existing persisted, asynchronous approval/reconciliation flow. Durable
-generic asynchronous program-call submission is separate work.
+Fireblocks offers an optional API Co-signer Callback Handler for a workspace that
+designates a paired API signer. It can approve or reject before signing. SDP neither
+integrates nor requires the handler, and broadcast can still race a cancellation.
+[Fireblocks API Co-signer architecture](https://fireblocks.readme.io/docs/cosigner-architecture-overview).
 
-The Signer check uses a sign-only memo program call, verifies and simulates without
-broadcasting. It needs an allowed Program Call policy and a funded SDP fee payer;
-approve within the signing window. It does not test TRANSFER policy. Privy and other
-providers retain their existing signing modes.
+The provider adapter maps status and verifies its permitted transaction transformations.
+Fireblocks' `SIGNED`, broadcasting and unfamiliar states remain in progress. On
+`COMPLETED`, SDP reads a successful finalized chain receipt, permits only the nonce
+and compute-budget changes, and verifies every value-bearing instruction and fee
+payer against the stored request. Chain bytes are retained for accounting only.
+Execution height is recorded separately from the prepared build's validation cutoff;
+recovery never rebroadcasts a signature owned by the async ledger. Provider completion alone does
+not establish an Earn payout.
+
+Both the signer waist and sponsor boundary reject async-only wallets with
+`BAD_REQUEST`, reason `async_custody_required`. The sync signer check is unavailable
+for Fireblocks, and the dashboard hides it. Existing sync-only product flows are
+not converted into implicit live broadcasts. Private Channels withdrawal signing
+remains unsupported and is outside Fireblocks/Earn launch scope. Payloads needing
+another signer are refused before a provider create, because nonce insertion would
+invalidate that signature.
+
+Historical sign-only rows remain readable and cancellable. The old reconciliation
+cron drains those rows; the operation worker observes or cancels a legacy attempt
+without creating a replacement. Already returned signed bytes are observation-only.
+Native BYOK `TRANSFER` retains its existing asynchronous flow.
+
+An accepted provider execution can outlive SDP permission revocation. Recovery
+rechecks the original operation authority and requests best-effort cancellation
+only while the provider reports a cancellable state. Acknowledgement never proves
+cancellation; settled execution is still recorded if it wins the race. See
+[the admission decision](../decisions/0007-money-admission.md) and
+[async custody architecture](../architecture/custody-async-execution.md).
+
+## Legacy obligation check before rollout
+
+The launch owner reports no mainnet funds through Fireblocks yet. Confirm the
+absence of recurring delegations, funded DvP escrows and pending legacy approvals
+immediately before enabling this revision. Record the operator, environment,
+time and evidence in the release record. These queries identify candidates.
+Run them using an authorized read-only session with visibility across the
+production tenants being enabled.
+
+```sql
+SELECT DISTINCT recurring.id, recurring.project_id, recurring.status,
+       recurring.subscription_pda, wallet.id AS custody_wallet_id
+FROM payment_recurring_payments recurring
+JOIN custody_wallets wallet
+  ON wallet.public_key = recurring.source_address
+ AND wallet.organization_id = recurring.organization_id
+ AND wallet.project_id = recurring.project_id
+WHERE wallet.provider = 'fireblocks' AND wallet.environment = 'production';
+
+SELECT DISTINCT trade.id, trade.project_id, trade.status,
+       trade.swap_dvp, trade.escrow_a, trade.escrow_b
+FROM dvp_trades trade
+JOIN projects project ON project.id = trade.project_id
+JOIN custody_wallets wallet ON wallet.public_key IN
+  (trade.user_a, trade.user_b, trade.settlement_authority)
+WHERE wallet.provider = 'fireblocks' AND wallet.environment = 'production'
+  AND project.environment = 'production';
+
+SELECT proposal.id, proposal.project_id, proposal.kind, proposal.provider_phase
+FROM custody_proposals proposal
+JOIN projects project ON project.id = proposal.project_id
+WHERE proposal.provider = 'fireblocks' AND project.environment = 'production';
+```
+
+Inspect each candidate's on-chain delegation or escrow and original Fireblocks
+approval. Resolve any outstanding obligation before enabling the sync ban.
+An operator must hold rollout if an obligation still needs a legacy SDP exit.
+The sync ban includes Managed devnet wallets. Confirm the Managed sandbox owner
+and policy as part of live devnet testing.
 
 ## Request budget
 
 All operations below make **zero Solana RPC calls** in the custody adapter:
 
-| Operation                                 | Before                                                                                         | After                                                                                                                                                        |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| CSR generation / download                 | Unsupported                                                                                    | Zero Fireblocks requests                                                                                                                                     |
-| Named vault discovery                     | Manual vault-ID entry                                                                          | One Fireblocks GET per page of up to 50 vaults                                                                                                               |
-| Initial BYOK verification                 | One address GET for a manually entered vault                                                   | Two Fireblocks GETs per selected vault: current metadata and address; no duplicate primary-address read. Legacy single-ID submissions retain one address GET |
-| Credential check                          | Unsupported                                                                                    | One Fireblocks address GET                                                                                                                                   |
-| Rotation or rollback verification         | One primary-vault address GET                                                                  | One Fireblocks address GET per distinct vault across the primary and attached wallets; reuse the primary result                                              |
-| New vault provisioning                    | Three Fireblocks requests for managed wallets                                                  | Same three requests for managed and BYOK: vault POST, asset POST, address GET; reuse the returned address                                                    |
-| Native SOL payment                        | Address GET, RAW POST, approval polls, local blockhash/sponsorship/submission/confirmation RPC | One TRANSFER POST, zero Solana RPC at send; one GET per status poll, throttled to once per 15 seconds per transfer                                           |
-| Native USDC payment                       | Same RAW path plus live mint/token-account reads                                               | Same as SOL plus one static catalogue GET on a five-minute cache miss; concurrent reads shared, failures not cached                                          |
-| First signature for a wallet              | Managed: address GET, proposal POST, approval polls                                            | Same path for managed and BYOK                                                                                                                               |
-| Signing timeout cleanup                   | No cancellation request                                                                        | One cancel POST, plus one external-ID GET only when the create response ID is unknown; zero Solana RPC                                                       |
-| Subsequent signatures on a cached adapter | Managed: proposal POST and approval polls                                                      | Same path for managed and BYOK; no duplicate address GET                                                                                                     |
+| Operation                         | Before                                                                                         | After                                                                                                                                                        |
+| --------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| CSR generation / download         | Unsupported                                                                                    | Zero Fireblocks requests                                                                                                                                     |
+| Named vault discovery             | Manual vault-ID entry                                                                          | One Fireblocks GET per page of up to 50 vaults                                                                                                               |
+| Initial BYOK verification         | One address GET for a manually entered vault                                                   | Two Fireblocks GETs per selected vault: current metadata and address; no duplicate primary-address read. Legacy single-ID submissions retain one address GET |
+| Credential check                  | Unsupported                                                                                    | One Fireblocks address GET                                                                                                                                   |
+| Rotation or rollback verification | One primary-vault address GET                                                                  | One Fireblocks address GET per distinct vault across the primary and attached wallets; reuse the primary result                                              |
+| New vault provisioning            | Three Fireblocks requests for managed wallets                                                  | Same three requests for managed and BYOK: vault POST, asset POST, address GET; reuse the returned address                                                    |
+| Native SOL payment                | Address GET, RAW POST, approval polls, local blockhash/sponsorship/submission/confirmation RPC | One TRANSFER POST, zero Solana RPC at send; one GET per status poll, throttled to once per 15 seconds per transfer                                           |
+| Native USDC payment               | Same RAW path plus live mint/token-account reads                                               | Same as SOL plus one static catalogue GET on a five-minute cache miss; concurrent reads shared, failures not cached                                          |
+| Arbitrary program call            | Address GET, sign-only POST, approval polls, SDP sponsorship and broadcast                     | One address GET and one durable program-call POST; recovery reads the external id, never repeats the POST                                                    |
+| Async execution cancellation      | Signing timeout cleanup                                                                        | One external-id GET per observation; at most one cancel POST when that observation is cancellable                                                            |
+| Finalized async receipt           | Signature returned for local submission                                                        | One `getTransaction` and one `getBlock`; v0 lookup tables add one batched account read when present; later accounting reuses the verified receipt            |
 
 Credential-version changes select a fresh adapter. No provider-account address is inferred from
 deployment credentials or another connection's signer cache.
 
-Payment RPC budget for non-native-provider signing: single-payment builds still use one `getLatestBlockhash` call, moved after
+The receipt reads above add two Solana RPC requests (three with lookup tables) after provider completion and replace local sponsorship, broadcast and post-sign lifetime checks. Instruction preparation and domain settlement reads are unchanged. A recovery batch containing only provider-owned signatures with missing history uses one status batch read and skips height and expiry-proof reads; mixed batches retain those shared reads only for SDP-submitted transactions.
+
+Payment RPC budget for synchronous custodians: single-payment builds still use one `getLatestBlockhash` call, moved after
 instruction preparation. Fast signing adds zero reads. Signing lasting at least 15 seconds
 adds one `isBlockhashValid` call per signed transaction (including each slow batch chunk),
 whose result gates sponsorship and broadcast. The helper resolves the memoized RPC client
@@ -291,7 +331,7 @@ requests beyond the lifetime check above. There is no automatic rebuild or signi
 ## Opt-in live tests on local mainnet
 
 `scripts/fireblocks-live.mjs` exercises a running local SDP API using an SDP API key. The
-`signer` reaches Fireblocks sign-only PROGRAM_CALL through SDP's custody client; `payment` uses native TRANSFER through SDP;
+`signer` is a legacy unsupported diagnostic; `payment` uses native TRANSFER through SDP;
 the runner never receives or exports a Fireblocks private key. These commands do not run in CI.
 
 Before testing:
@@ -299,9 +339,9 @@ Before testing:
 1. Use a production SDP project, a mainnet RPC, and a Fireblocks Mainnet workspace (production
    projects always call `https://api.fireblocks.io`). Complete CSR registration and connect the existing SOL vault in the
    dashboard. Enable the connection for runtime execution. Allow TRANSFER initiation and the intended one-time destination in the workspace policy.
-   Keep SOL in the source vault for network fees. Program Call permission is needed for the optional signer check.
+   Keep SOL in the source vault for network fees. Enable Program Call permission when testing async operation execution.
 2. Fund the source vault with the payment asset and enough SOL for fees and any token-account
-   rent. Fund SDP's separate local fee payer only if running the optional program-call signer check.
+   rent. Async program calls use the vault as fee and rent payer.
 3. Create a production SDP API key bound to the selected wallet. Grant `projects:read`,
    `wallets:read`, and `wallets:write`; payment testing additionally requires `payments:write`
    `payments:read`, and authorization for `payment_transfer_execute`. Keep the API key locally.
@@ -317,16 +357,12 @@ From the repository root, enter the SDP key without putting it in shell history 
 read -rs 'SDP_LIVE_API_KEY?SDP API key: '
 export SDP_LIVE_API_KEY
 node scripts/fireblocks-live.mjs preflight --config .secrets/fireblocks-mainnet/live-test.json
-# Optional: sign-only program-call check, unrelated to native TRANSFER payments.
-# node scripts/fireblocks-live.mjs signer --config .secrets/fireblocks-mainnet/live-test.json
 ```
 
-`preflight` reads the project and wallet from SDP, verifies the mainnet genesis hash, and reads
-the source vault account. It does not contact Fireblocks. Only the optional signer mode
-checks the separate SDP fee payer, in the same account batch. `signer`
-additionally invokes SDP's signer check, creates a real Fireblocks sign-only memo program-call proposal, waits
-for approval, verifies the signature, and simulates it. It never broadcasts or moves funds.
-Have Fireblocks open and approve promptly because of the synchronous approval limit above.
+`preflight` reads the project and wallet from SDP, verifies the mainnet genesis hash,
+and reads the source vault account. It does not contact Fireblocks. The historical
+`signer` command now receives `async_custody_required`; use the operation API and
+its original provider transaction id for async program-call testing.
 
 Only after reviewing the configured destination and amount, explicitly send one real payment:
 
@@ -682,19 +718,19 @@ execution. Manual cancellation remains available.
 
 ## Sandbox evidence still required
 
-Mock HTTP tests prove SDP's request shape, signature checks, deadline signalling and
-single cancellation attempt. They do not establish Fireblocks workspace behavior.
-For PRO-2474, use a designated sandbox workspace and retain sanitized transaction IDs
-and timestamps for RAW, PROGRAM_CALL and TRANSFER:
+Mocked regressions cover request shape, immutable identity, lost-create recovery,
+Managed/BYOK sync refusal, finalized instruction verification, no local broadcast,
+exposure reservation, cancellation acknowledgement and another custodian adapter.
+They do not establish live workspace behavior. Before rollout, retain sanitized
+transaction IDs and timestamps from a designated hot sandbox workspace:
 
-1. Confirm GET by `externalTxId` finds each operation, including an interrupted create.
-2. Attempt cancellation in SUBMITTED, pending approval, pending signature and later
-   states. Record the acknowledgement and final status separately.
-3. Approve after local timeout; verify cancellation races and that sign-only proposals
-   never broadcast. Verify that a successful program call signs the submitted bytes.
-4. Separately establish whether provider-broadcast program calls refresh expired
-   blockhashes before implementing durable async submission. This branch does not
-   enable that mode or durable nonce accounts.
+1. Submit a SOL_TEST program call and approve after the input blockhash expires.
+   Confirm Fireblocks added a nonce and broadcast successfully, with no Kora or SDP send.
+2. Interrupt the create response and verify lookup by the original external id recovers
+   the same execution without another POST.
+3. Request cancellation during approval and during signing; retain acknowledgement
+   and final outcome separately. Verify a racing settled execution is still recorded.
+4. Repeat the supported path with the production workspace's SOL policies before release.
 
 ## Stable-train requirements coverage
 

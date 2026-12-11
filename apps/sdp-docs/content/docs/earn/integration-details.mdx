@@ -36,8 +36,8 @@ Every operation says what to do next in `nextAction`:
 | `sign_transaction` | Have the owner, and any `feePayer`, sign `transaction` unchanged. Call `/submit` with `signedTransaction` and the current `actionId` and `version`. |
 | `select_option` | A recovery is on record, and it pays nothing, so you choose. Call `/refresh` with an `id` from `terms.options` as `optionId`, plus the current `actionId` and `version`. Review the new transaction. |
 | `wait` | Keep polling. `reason` says what SDP is waiting for. |
-| `submit` | SDP custody wallets only. Call `/submit` with the current `actionId` and `version` and no `signedTransaction`. SDP requests the custody provider's signature. |
-| `sign_in_provider` | SDP custody wallets only. Sign at the custody provider by following `instructions`, or `handoffUrl` when present, then keep polling. Don't call `/submit` again. |
+| `submit` | SDP custody wallets only. Call `/submit` with the current `actionId` and `version` and no `signedTransaction`. SDP starts the custody provider's supported execution mode. |
+| `sign_in_provider` | SDP custody wallets only. Follow `instructions` or `handoffUrl` to sign before `expiresAt` when supplied, then keep polling. Don't call `/submit` again. |
 | `refresh` | Earn doesn't return this type today. If it appears, call `/refresh` with the current `actionId` and `version`, then review the new transaction. |
 | `null` | Nothing left to do. The operation is final. |
 
@@ -45,8 +45,9 @@ Treat any other `type` as unsupported. Don't submit, refresh or prepare again
 because of it, and stop polling the operation automatically until someone
 reviews it.
 
-These calls live under `/v1/operations/{operationId}`. SDP sends a transaction
-only after you call `/submit`, and there's no separate approval step. `actionId`
+These calls live under `/v1/operations/{operationId}`. Execution starts
+only after you call `/submit`. An async custodian can then require approval in its
+own workspace. `actionId`
 and `version` identify the exact transaction you were shown. Each refresh
 issues a new pair, and submitting an old pair returns `409`. Submit and refresh
 with the API key that prepared the operation: another key gets `409`.
@@ -54,6 +55,44 @@ with the API key that prepared the operation: another key gets `409`.
 Signing or broadcasting outside SDP doesn't update the operation. Send the same
 signed transaction to `/submit` even if you already broadcast it yourself, so
 SDP can track it.
+
+## Async custody execution
+
+An async-only custody provider keeps the approval request and submits the transaction
+itself. Submit the reviewed operation once without `signedTransaction`, follow
+`sign_in_provider`, and keep polling. The provider pays network fees and account
+rent from the custody wallet, so fund its SOL balance before preparing the operation.
+SDP does not use its fee sponsor or broadcast the provider's transaction.
+
+The prepared transaction's recent blockhash is not an approval deadline for this
+mode. An uncertain create is recovered under its original provider identity;
+repeating `/submit`, refreshing, or changing the transaction cannot replace it.
+SDP verifies the finalized execution before recording the settlement result.
+Pending deposits reserve exposure before provider acceptance.
+
+For a queued withdrawal, the custody transaction creates the withdrawal request.
+Keep polling while Earn waits for payment. A later withdrawal cancellation ends
+the operation `cancelled`. A superseding redemption release ends it `failed` with
+`REDEMPTION_SUPERSEDED`. The completed custody transaction stays recorded in both cases.
+
+The approval window starts when SDP accepts the submit. It lasts 24 hours, or
+five minutes for a deposit with a funding swap. An earlier `terms.expiresAt`
+takes precedence. Send `sdp-operation-features: custody-deadline` on operation reads to receive the UTC deadline in `nextAction.expiresAt` while
+`nextAction.type` is `sign_in_provider`.
+
+After the deadline, stop approving the request. An open operation can report
+`CUSTODY_APPROVAL_EXPIRED` and `wait`. SDP asks the provider to cancel when
+possible and keeps tracking the same request, including an uncertain create.
+Cancellation is best effort. A transaction that lands can still settle.
+
+While `canCancel` is true, call `/v1/operations/{operationId}/cancel` with an
+Idempotency-Key and `earn.manage`. The activity row opens a review with **Cancel**.
+A pending cancellation continues to show its status until the provider ends it.
+A `CUSTODY_EXECUTION_REFUSED` result requires investigation. SDP retains its exposure
+reservation because the landed transaction differed from the approved execution.
+
+Sync-only endpoints, including the signer diagnostic, refuse async-only wallets
+with `400 BAD_REQUEST` and `details.reason: async_custody_required`.
 
 ## Provider settlement
 
@@ -94,9 +133,11 @@ SDP custody wallet, both work on any preparation until it's submitted:
   `earn.manage` grant. Check `canCancel` instead of inferring it from `status`
   or time.
 
-After SDP accepts a `/submit`, both return `409 CONFLICT` with `details.reason`
-`operation_already_submitted`, even if the operation later fails. Track the
-operation to the end instead.
+After SDP accepts a `/submit`, refresh returns `409 CONFLICT` with
+`details.reason` `operation_already_submitted`. An open async custody execution
+can still accept a best-effort cancellation while `canCancel` is true.
+For other accepted submissions, cancellation returns `409`. Track the original
+operation to the end.
 
 Once an operation shows `sign_transaction`, refresh and cancel return `409`
 with `details.reason` `wallet_transaction_outcome_unknown`, because you could

@@ -8,7 +8,14 @@ import { PRIVY } from "./privy";
 const TRANSACTIONS = ["fireblocks", "POST", "/v1/transactions"] as const;
 
 const REFUSED_PROGRAM_CALLS = [
-  ["signOnly false", '{"operation":"PROGRAM_CALL","extraParameters":{"signOnly":false}}'],
+  [
+    "signOnly false without a durable nonce",
+    '{"operation":"PROGRAM_CALL","extraParameters":{"signOnly":false}}',
+  ],
+  [
+    "signOnly false with a non-boolean durable nonce",
+    '{"operation":"PROGRAM_CALL","extraParameters":{"signOnly":false,"useDurableNonce":1}}',
+  ],
   ["signOnly omitted", '{"operation":"PROGRAM_CALL","extraParameters":{}}'],
   ["signOnly not a boolean", '{"operation":"PROGRAM_CALL","extraParameters":{"signOnly":"true"}}'],
   ["no extraParameters", '{"operation":"PROGRAM_CALL"}'],
@@ -72,6 +79,12 @@ const cases = [
     "matches a sign-only PROGRAM_CALL to its own endpoint",
     ...TRANSACTIONS,
     '{"operation":"PROGRAM_CALL","extraParameters":{"signOnly":true}}',
+    "/v1/transactions for api cron",
+  ],
+  [
+    "matches the durable-nonce PROGRAM_CALL the provider executes to its own endpoint",
+    ...TRANSACTIONS,
+    '{"operation":"PROGRAM_CALL","extraParameters":{"signOnly":false,"useDurableNonce":true}}',
     "/v1/transactions for api cron",
   ],
   [

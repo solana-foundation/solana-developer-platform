@@ -11,7 +11,7 @@ import {
   compressTransactionMessageUsingAddressLookupTables,
   createTransactionMessage,
   generateKeyPairSigner,
-  getBase64EncodedWireTransaction,
+  getBase58Decoder,
   getBase64Encoder,
   getTransactionDecoder,
   type Instruction,
@@ -22,6 +22,7 @@ import {
 } from "@solana/kit";
 import { z } from "zod";
 import { createCustodyClient } from "#/client";
+import { AsyncCreateNotSentError, ProviderCallError, UnattributedCallError } from "#/outcome";
 import { inClusterScope } from "#/test/cluster-scope";
 import { TEST_PROVIDER_ORIGIN, wireSender } from "#/test/wire-sender";
 
@@ -35,8 +36,8 @@ const proposalSchema = z
     extraParameters: z
       .object({
         programCallData: z.string(),
-        signOnly: z.literal(true),
-        useDurableNonce: z.literal(false),
+        signOnly: z.literal(false),
+        useDurableNonce: z.literal(true),
       })
       .strict(),
     externalTxId: z.literal(EXTERNAL_ID),
@@ -104,33 +105,29 @@ export async function assertFireblocksProposal(
   await assertFireblocksTransaction(transaction, wallet, plan.cluster);
 }
 
-/**
- * Proposes `transaction` for sign-only signing on a Fireblocks vault and reads it back signed.
- * Also exercises immutable provider transactions with existing protocol signatures.
- */
+/** Exercises provider-owned execution, including refusal of transactions requiring another signer. */
 export async function assertFireblocksTransaction(
   transaction: Parameters<TransactionPartialSigner["signTransactions"]>[0][number],
   wallet: TransactionPartialSigner,
   cluster: SolanaCluster
 ): Promise<void> {
   const assetId = FIREBLOCKS_ASSET_BY_CLUSTER[cluster];
-  const [expected] = await wallet.signTransactions([transaction]);
-  const expectedSignature = expected[wallet.address];
+  const txHash = getBase58Decoder().decode(new Uint8Array(64).fill(7));
+  const previousFetch = globalThis.fetch;
+  const requests: Request[] = [];
   const answers = [
+    Response.json({ addresses: [{ address: wallet.address }] }),
     Response.json({ id: "proposal", status: "PENDING_AUTHORIZATION" }),
     Response.json({
       id: "proposal",
-      status: "SIGNED",
+      status: "COMPLETED",
+      txHash,
       externalTxId: EXTERNAL_ID,
       operation: "PROGRAM_CALL",
       assetId,
       source: { type: "VAULT_ACCOUNT", id: VAULT_ACCOUNT_ID },
-      signedMessages: [{ signature: { fullSig: Buffer.from(expectedSignature).toString("hex") } }],
     }),
   ];
-  // Swapped by hand and put back as found: a caller's suite may hold its own fetch stub.
-  const previousFetch = globalThis.fetch;
-  const requests: Request[] = [];
   try {
     globalThis.fetch = async (input, init) => {
       const request = new Request(input, init);
@@ -139,41 +136,63 @@ export async function assertFireblocksTransaction(
       assert(answer, `Unexpected Fireblocks request: ${request.method} ${request.url}`);
       return answer;
     };
-    const { proposal } = createCustodyClient("fireblocks", wireSender("fireblocks"), {
+    const { asyncTransaction } = createCustodyClient("fireblocks", wireSender("fireblocks"), {
       admit: async () => {},
       onCall: () => {},
     });
-    assert(proposal, "Fireblocks signs through Custody Proposals");
-    const signed = {
+    assert(asyncTransaction);
+    const request = {
       wallet: { walletId: `fb_${VAULT_ACCOUNT_ID}`, address: wallet.address },
       transaction,
+      externalId: EXTERNAL_ID,
+      approvalDeadline: new Date(Date.now() + 60_000),
     };
-    const read = await inClusterScope(cluster, async () => {
-      const created = await proposal.create({ ...signed, externalId: EXTERNAL_ID });
-      return proposal.read({ by: "provider_id", id: created.providerId }, signed);
+    await inClusterScope(cluster, async () => {
+      if (
+        Object.keys(transaction.signatures).length !== 1 ||
+        transaction.signatures[wallet.address] !== null
+      ) {
+        await assert.rejects(
+          () => asyncTransaction.create(request),
+          (error) =>
+            (error instanceof ProviderCallError && error.kind === "rejected") ||
+            // The client classifies every pre-POST refusal as one that provably
+            // sent nothing, wrapping the adapter's rejected verdict.
+            (error instanceof AsyncCreateNotSentError &&
+              error.cause instanceof UnattributedCallError &&
+              error.cause.kind === "rejected")
+        );
+        assert.equal(
+          requests.length,
+          0,
+          "Durable-nonce replacement must not invalidate another signature"
+        );
+        return;
+      }
+      const created = await asyncTransaction.create(request);
+      const read = await asyncTransaction.read(
+        { by: "provider_id", id: created.providerId },
+        request.wallet
+      );
+      assert(read?.phase === "completed");
+      assert.equal(read.signature, txHash);
+      assert.deepEqual(
+        requests.map(({ method, url }) => `${method} ${url}`),
+        [
+          `GET ${TEST_PROVIDER_ORIGIN}/v1/vault/accounts/${VAULT_ACCOUNT_ID}/${assetId}/addresses_paginated`,
+          `POST ${TEST_PROVIDER_ORIGIN}/v1/transactions`,
+          `GET ${TEST_PROVIDER_ORIGIN}/v1/transactions/proposal`,
+        ]
+      );
+      const create = requests[1];
+      assert(create);
+      const body = proposalSchema.parse(await create.json());
+      assert.equal(body.assetId, assetId);
+      const decoded = getTransactionDecoder().decode(
+        getBase64Encoder().encode(body.extraParameters.programCallData)
+      );
+      assert.deepEqual(Buffer.from(decoded.messageBytes), Buffer.from(transaction.messageBytes));
     });
-    assert(read?.phase === "signed", "Expected the proposal to read back signed");
-    assert.deepEqual(Buffer.from(read.signature), Buffer.from(expectedSignature));
-    assert.deepEqual(
-      requests.map(({ method, url }) => `${method} ${url}`),
-      [
-        `POST ${TEST_PROVIDER_ORIGIN}/v1/transactions`,
-        `GET ${TEST_PROVIDER_ORIGIN}/v1/transactions/proposal`,
-      ],
-      "One sign-only proposal and one read; no broadcast"
-    );
-    const [create] = requests;
-    assert(create);
-    const body = proposalSchema.parse(await create.json());
-    assert.equal(body.assetId, assetId);
-    assert.equal(
-      body.extraParameters.programCallData,
-      getBase64EncodedWireTransaction(transaction)
-    );
-    const decoded = getTransactionDecoder().decode(
-      getBase64Encoder().encode(body.extraParameters.programCallData)
-    );
-    assert.deepEqual(Buffer.from(decoded.messageBytes), Buffer.from(transaction.messageBytes));
   } finally {
     globalThis.fetch = previousFetch;
   }

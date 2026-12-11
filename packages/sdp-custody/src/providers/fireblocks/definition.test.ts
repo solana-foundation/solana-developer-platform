@@ -138,16 +138,30 @@ describe("fireblocksProvider on each cluster", () => {
   it.each<[SolanaCluster, string]>([
     ["devnet", "SOL_TEST"],
     ["mainnet-beta", "SOL"],
-  ])("creates a sign-only program call from the vault in %s's %s", async (cluster, assetId) => {
-    const { sent, proposal } = fireblocksAnswering({
-      status: 200,
-      body: { id: "tx-1", status: "SUBMITTED" },
-    });
-
+  ])("creates a provider-owned durable-nonce program call in %s's %s", async (cluster, assetId) => {
+    const { sent, client } = fireblocksSending(async (request) =>
+      request.method === "GET"
+        ? { status: 200, body: { addresses: [{ address: walletAddress }] } }
+        : { status: 200, body: { id: "tx-1", status: "SUBMITTED" } }
+    );
+    const { asyncTransaction } = client;
+    assert.isDefined(asyncTransaction);
     await expect(
-      inClusterScope(cluster, () => proposal.create({ ...SIGNED, externalId: "sdp-proposal-1" }))
-    ).resolves.toEqual({ phase: "pending", providerId: "tx-1", providerStatus: "SUBMITTED" });
+      inClusterScope(cluster, () =>
+        asyncTransaction.create({
+          ...SIGNED,
+          externalId: "sdp-proposal-1",
+          approvalDeadline: new Date(Date.now() + 60_000),
+        })
+      )
+    ).resolves.toEqual({
+      phase: "pending",
+      providerId: "tx-1",
+      providerStatus: "SUBMITTED",
+      providerSubStatus: null,
+    });
     expect(sent).toEqual([
+      { method: "GET", path: `/v1/vault/accounts/vault-7/${assetId}/addresses_paginated` },
       {
         method: "POST",
         path: "/v1/transactions",
@@ -158,8 +172,8 @@ describe("fireblocksProvider on each cluster", () => {
           source: { type: "VAULT_ACCOUNT", id: "vault-7" },
           extraParameters: {
             programCallData: getBase64EncodedWireTransaction(transaction),
-            signOnly: true,
-            useDurableNonce: false,
+            signOnly: false,
+            useDurableNonce: true,
           },
         },
         idempotencyKey: "sdp-proposal-1",
@@ -349,16 +363,15 @@ describe("fireblocksProvider", () => {
     await expect(cancelling).rejects.toMatchObject({ kind: "unreadable_answer" });
   });
 
-  it("returns no verdict on a created proposal whose transaction id is malformed", async () => {
-    const { proposal } = fireblocksAnswering({
+  it("refuses every new legacy sign-only request without sending", async () => {
+    const { sent, proposal } = fireblocksAnswering({
       status: 200,
-      body: { id: "tx 1", status: "SUBMITTED" },
+      body: { id: "tx-1", status: "SUBMITTED" },
     });
-
-    const creating = proposal.create({ ...SIGNED, externalId: "sdp-proposal-1" });
-
-    await expect(creating).rejects.toBeInstanceOf(ProviderCallError);
-    await expect(creating).rejects.toMatchObject({ kind: "unreadable_answer" });
+    await expect(
+      proposal.create({ ...SIGNED, externalId: "sdp-proposal-1" })
+    ).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+    expect(sent).toEqual([]);
   });
 
   it("answers a mint with the one Solana asset on this cluster issued under it", async () => {

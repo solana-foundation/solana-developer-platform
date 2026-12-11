@@ -3,6 +3,7 @@ import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { Address } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
+import * as executionMode from "@/services/custody/execution-mode";
 import * as sponsorshipService from "@/services/sponsorship.service";
 import type { Env } from "@/types/env";
 import { createVaultDeadline } from "./vault-deadline";
@@ -55,6 +56,7 @@ function resolveIn(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.spyOn(executionMode, "custodyWalletExecutionMode").mockResolvedValue("sync");
   vi.spyOn(sponsorshipService, "resolveProjectSponsorshipScope").mockImplementation(
     resolveProjectSponsorshipScope
   );

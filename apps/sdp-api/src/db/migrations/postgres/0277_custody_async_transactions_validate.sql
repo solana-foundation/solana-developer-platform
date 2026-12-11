@@ -1,0 +1,2 @@
+ALTER TABLE custody_async_transactions VALIDATE CONSTRAINT custody_async_transactions_project_fk;
+ALTER TABLE custody_async_transactions VALIDATE CONSTRAINT custody_async_transactions_wallet_fk;

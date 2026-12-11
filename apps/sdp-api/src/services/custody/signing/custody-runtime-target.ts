@@ -1,7 +1,8 @@
-import { proposesInsteadOfSigning } from "@sdp/custody/client";
+import { hasCustodyDefinition, proposesInsteadOfSigning } from "@sdp/custody/client";
 import type { CreatedWallet } from "@sdp/custody/provider";
 import { SigningError } from "@sdp/custody/signing";
 import {
+  CUSTODY_PROVIDER_CAPABILITIES,
   CUSTODY_PROVIDERS,
   type CustodyConnectionCheckStatus,
   type CustodyConnectionLifecycle,
@@ -13,6 +14,7 @@ import {
   isProviderCredentialRevoked,
   type ProviderCredentialStatus,
 } from "@sdp/types/custody";
+import type { CustodyAsyncTransactionBinding } from "@sdp/types/custody-async-transactions";
 import type { MovementId, WaistMovement } from "@sdp/types/movements";
 import type { OperationProposalBinding } from "@sdp/types/operations";
 import type { OrganizationProviderAvailabilityResponse } from "@sdp/types/provider-access";
@@ -23,7 +25,14 @@ import type { Context } from "hono";
 import type { DatabaseClient } from "@/db/client";
 import { currentDatabaseIdentity } from "@/db/identity";
 import { isCustodyWalletRequestRecorded } from "@/db/postgres-utils";
-import { AppError, conflict, internalError, notFound, providerUnavailable } from "@/lib/errors";
+import {
+  AppError,
+  badRequest,
+  conflict,
+  internalError,
+  notFound,
+  providerUnavailable,
+} from "@/lib/errors";
 import { isCustodyProviderAvailable } from "@/lib/feature-flags";
 import {
   decideMovement,
@@ -36,10 +45,12 @@ import { logEvent } from "@/runtime/money-path-events";
 import { AuditService } from "@/services/audit.service";
 import type { CredentialSecretStorageBackend } from "@/services/credential-secret-store";
 import { byokCredentialRef } from "@/services/custody/byok-credential";
+import { custodyExecutionMode } from "@/services/custody/execution-mode";
 import { trackFireblocksProposals } from "@/services/custody/fireblocks-proposal-tracking";
 import { managedSignerFactory } from "@/services/custody/managed-custody";
 import { privyWalletExternalId } from "@/services/custody/managed-wallets";
 import {
+  asyncTransactionsFor,
   createWalletWithCredential,
   type WalletSignerFactory,
   walletSignerFactory,
@@ -82,7 +93,13 @@ import {
   rethrowProposalAdmissionError,
   type TransferProposalIntent,
 } from "./admitted-transfer-proposer";
+import {
+  AsyncTransactionNotSentError,
+  type CustodyAsyncTransactionHandle,
+} from "./async-transaction-execution";
 import type { CustodyAccess } from "./custody-sender";
+import { managedAccess } from "./provider-config";
+
 import type { CustodyCredential } from "./safe-proxy-sender";
 import { type SigningProposalObserver, signingProposalObserver } from "./signing-proposal-observer";
 import { custodySigningTimeoutMs } from "./signing-timeout";
@@ -123,7 +140,7 @@ export type CustodyRuntimeTarget = ManagedRuntimeTarget | ConnectionRuntimeTarge
 
 /**
  * Whether the waist resolves a proposer for this wallet rather than a signer: a Connection whose
- * provider proposes instead of signing. Managed wallets always sign.
+ * provider proposes instead of signing. This helper describes the legacy sign-only/native-transfer lane; async transactions use their own capability.
  */
 function isProposingTarget(
   target: CustodyRuntimeTarget
@@ -674,6 +691,11 @@ export class CustodyRuntimeTargets {
     const { organizationId, projectId, custodyWalletId } = wallet;
     const target = await this.resolveExactWalletRecord(organizationId, projectId, custodyWalletId);
     this.assertRuntimeExecutionAllowed(target, custodyWalletId);
+    if (!CUSTODY_PROVIDER_CAPABILITIES[target.provider].supportsSynchronousSigning)
+      throw badRequest("This custody provider requires async transaction execution", {
+        reason: "async_custody_required",
+        provider: target.provider,
+      });
     const decide = await this.admitWalletRecord(target, {
       organizationId,
       projectId,
@@ -688,6 +710,7 @@ export class CustodyRuntimeTargets {
         organizationId: target.organizationId,
         projectId: target.projectId,
         provider: target.provider,
+        movement,
       });
     } else {
       const connection = await this.getConnectionSigner(target, target.wallet, movement);
@@ -728,7 +751,7 @@ export class CustodyRuntimeTargets {
   ): Promise<CustodyTransferHandle> {
     const { organizationId, projectId, custodyWalletId } = wallet;
     const target = await this.resolveExactWalletRecord(organizationId, projectId, custodyWalletId);
-    // Managed Fireblocks wallets keep the existing sponsored-signing path.
+    // Managed wallets without a native-transfer proposer resolve through their declared execution mode.
     if (!isProposingTarget(target)) return { kind: "signer" };
     this.assertRuntimeExecutionAllowed(target, custodyWalletId);
     const decide = await this.admitWalletRecord(target, {
@@ -767,7 +790,140 @@ export class CustodyRuntimeTargets {
     };
   }
 
-  /** Earn-only async transaction capability; other custody providers retain their existing signer. */
+  /** Resolves an async provider without exposing credentials, a signer or a sponsor. */
+  async asyncTransactionHandle<Module extends SdpModule = never>(
+    wallet: CustodyWalletRef,
+    movement: WaistMovement<Module>
+  ): Promise<CustodyAsyncTransactionHandle | null> {
+    const ids = { ...wallet, movement };
+    const initial = await this.resolveExactWalletRecord(
+      wallet.organizationId,
+      wallet.projectId,
+      wallet.custodyWalletId
+    );
+    if (!CUSTODY_PROVIDER_CAPABILITIES[initial.provider].supportsAsyncTransactions) return null;
+    // A provider that also signs synchronously keeps every movement on the sync lane: the
+    // provider-owned execution lane exists only where no synchronous signature is possible.
+    if (custodyExecutionMode(initial.provider, movement) !== "async") return null;
+    if (initial.wallet === null) throw notFound("Custody wallet");
+    const resolveAccess = async (
+      binding: CustodyAsyncTransactionBinding | null,
+      creates: boolean
+    ) => {
+      const target = await this.resolveExactWalletRecord(
+        wallet.organizationId,
+        wallet.projectId,
+        wallet.custodyWalletId
+      );
+      if (!CUSTODY_PROVIDER_CAPABILITIES[target.provider].supportsAsyncTransactions)
+        throw conflict("Custody execution account changed");
+      if (custodyExecutionMode(target.provider, movement) !== "async")
+        throw conflict("Custody execution account changed");
+      if (creates) this.assertRuntimeExecutionAllowed(target, wallet.custodyWalletId);
+      if (target.wallet === null) throw notFound("Custody wallet");
+      const boundWallet = { walletId: target.wallet.walletId, address: target.wallet.publicKey };
+      let access: CustodyAccess;
+      let account: CustodyAsyncTransactionBinding["account"];
+      if (target.kind === "connection") {
+        const loaded = await this.loadConnectionCredential(target);
+        if (
+          loaded === null ||
+          loaded.credential_status !== "active" ||
+          loaded.provider_account_fingerprint === null
+        )
+          throw conflict("Custody Connection is unavailable");
+        if (creates && !isUsableCredentialOwner(loaded))
+          throw conflict("Custody Connection is unavailable");
+        access = byokAccess(loaded);
+        account = {
+          mode: "byok",
+          connectionId: target.connectionId,
+          accountFingerprint: loaded.provider_account_fingerprint,
+        };
+      } else {
+        if (!hasCustodyDefinition(target.provider))
+          throw conflict("Custody provider has no async implementation");
+        if (creates)
+          await assertManagedCustodyUseAllowed(this.db, {
+            organizationId: wallet.organizationId,
+            projectId: wallet.projectId,
+            provider: target.provider,
+          });
+        access = managedAccess(this.env, target.provider);
+        account = { mode: "managed" };
+      }
+      const current: CustodyAsyncTransactionBinding = {
+        provider: target.provider,
+        walletId: boundWallet.walletId,
+        sourceAddress: boundWallet.address,
+        account,
+      };
+      if (binding !== null && JSON.stringify(current) !== JSON.stringify(binding))
+        throw conflict("Custody execution account changed");
+      return { binding: current, wallet: boundWallet, access };
+    };
+    const clientFor = (current: Awaited<ReturnType<typeof resolveAccess>>) =>
+      asyncTransactionsFor({
+        env: this.env,
+        access: current.access,
+        custodyMode: current.binding.account.mode,
+        admit: async () => {
+          try {
+            // Re-resolve the immutable account and live authority immediately before the create.
+            await resolveAccess(current.binding, true);
+            const live = await this.resolveExactWalletRecord(
+              wallet.organizationId,
+              wallet.projectId,
+              wallet.custodyWalletId
+            );
+            if (live.wallet === null) throw notFound("Custody wallet");
+            assertWalletMovementAdmitted(
+              await (await this.admitWalletRecord({ ...live, wallet: live.wallet }, ids))(),
+              ids
+            );
+          } catch (error) {
+            throw new AsyncTransactionNotSentError(error);
+          }
+        },
+      });
+    return {
+      provider: initial.provider,
+      scope: Object.freeze({ ...wallet }),
+      movement,
+      address: initial.wallet.publicKey,
+      prepare: async () => (await resolveAccess(null, true)).binding,
+      create: async (binding, externalId, transaction, approvalDeadline) => {
+        let current: Awaited<ReturnType<typeof resolveAccess>>;
+        try {
+          current = await resolveAccess(binding, true);
+        } catch (error) {
+          throw new AsyncTransactionNotSentError(error);
+        }
+        const calls = await clientFor(current).catch((cause: unknown) => {
+          throw new AsyncTransactionNotSentError(cause);
+        });
+        return calls.create({
+          approvalDeadline,
+          wallet: current.wallet,
+          transaction,
+          externalId,
+        });
+      },
+      read: async (binding, externalId) => {
+        const current = await resolveAccess(binding, false);
+        return (await clientFor(current)).read(
+          { by: "external_id", id: externalId },
+          current.wallet
+        );
+      },
+      cancel: async (binding, providerId) => {
+        const current = await resolveAccess(binding, false);
+        return (await clientFor(current)).cancel(providerId);
+      },
+    };
+  }
+
+  /** Legacy sign-only transaction capability, retained to drain existing requests. */
   async transactionHandle(
     wallet: CustodyWalletRef,
     movement: WaistMovement<"earn">
@@ -1227,6 +1383,7 @@ export class CustodyRuntimeTargets {
       access,
       custodyMode: "byok",
       requestDelayMs: row.request_delay_ms ?? 0,
+      movement,
       tracking:
         access.provider === "fireblocks"
           ? trackFireblocksProposals(this.db, target, {

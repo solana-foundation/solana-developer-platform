@@ -24,6 +24,7 @@ import {
   PAYMENTS_TABLE_HEAD,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
 import { DASHBOARD_TABLE_ROW_LINK } from "@/components/dashboard-table-row-link";
+import { useCanWrite } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
@@ -253,6 +254,22 @@ function EarnActivityToolbar({
  * it started. A row still moving opens its review; one that has ended opens its strategy's
  * record, and stays a plain row when no shelf lists the strategy.
  */
+function ActivityCancel({
+  operation,
+  onReview,
+}: {
+  operation: Operation;
+  onReview: (operation: Operation) => void;
+}) {
+  const canWrite = useCanWrite();
+  const t = useTranslations();
+  return canWrite ? (
+    <Button size="sm" variant="outline" type="button" onClick={() => onReview(operation)}>
+      {t("DashboardEarn.core.cancel")}
+    </Button>
+  ) : null;
+}
+
 function EarnActivityRowView({
   linked,
   onReview,
@@ -324,6 +341,9 @@ function EarnActivityRowView({
         <span className="block min-w-0" ref={anchorRef}>
           {opener}
         </span>
+        {pending && operation.canCancel ? (
+          <ActivityCancel operation={operation} onReview={onReview} />
+        ) : null}
       </TableCell>
       <TableCell
         className={cn(

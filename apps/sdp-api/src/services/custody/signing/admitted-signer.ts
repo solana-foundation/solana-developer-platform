@@ -10,6 +10,7 @@ import { SigningError } from "@sdp/custody/signing";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { CustodyMode } from "@sdp/types/custody";
 import { isTerminalCustodyProposalPhase } from "@sdp/types/custody-proposals";
+import type { MovementId } from "@sdp/types/movements";
 import type { SafeProxyProvider } from "@sdp/types/safe-proxy";
 import {
   getAbortablePromise,
@@ -150,6 +151,8 @@ interface WalletSignerSetup extends WalletSignerInput {
   env: Env;
   access: CustodyAccess;
   custodyMode: CustodyMode;
+  /** The movement this wallet signs for, which scopes the provider's execution mode. */
+  movement: MovementId;
   /** Spacing between the requests of one batch, as the provider's request delay asks. */
   requestDelayMs: number;
   /** Where this wallet's Custody Proposals are recorded, or null for a wallet signed for without a record. */
@@ -173,6 +176,7 @@ async function walletSigner({
   env,
   access,
   custodyMode,
+  movement,
   requestDelayMs,
   tracking,
   wallet,
@@ -204,7 +208,7 @@ async function walletSigner({
           signWithWallet(
             client,
             { wallet, transaction },
-            { provider, admit, signal, startedAt, timeoutMs, tracking }
+            { provider, movement, admit, signal, startedAt, timeoutMs, tracking }
           ),
           signal
         ),
@@ -258,7 +262,12 @@ function throwApiError(cause: unknown, signal: AbortSignal): never {
 
 /** A read that found no verdict yet: the request is still waiting, or the read carries none. */
 function isUndecidedRead(record: ProviderCallRecord & { outcome: "succeeded" }): boolean {
-  if (record.operation !== "proposal.read" && record.operation !== "transfer.read") return false;
+  if (
+    record.operation !== "proposal.read" &&
+    record.operation !== "transfer.read" &&
+    record.operation !== "async_transaction.read"
+  )
+    return false;
   return record.verdict === null || !isTerminalCustodyProposalPhase(record.verdict.phase);
 }
 
@@ -275,4 +284,12 @@ function logProviderCall(record: ProviderCallRecord, details: VendorCallDetails)
     // A proposal or transfer is read many times while it waits; only a read that decides it is logged.
     logVendorCallSuccess(record.provider, record.operation, startedAt, details);
   }
+}
+
+/** Provider-owned execution is separate from both signing and sponsorship. */
+export async function asyncTransactionsFor(setup: CustodyClientSetup) {
+  const calls = (await custodyClient(setup)).asyncTransaction;
+  if (!calls)
+    throw new SigningError("Custody provider cannot submit program calls", "INVALID_REQUEST");
+  return calls;
 }

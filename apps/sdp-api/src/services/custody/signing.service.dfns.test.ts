@@ -24,7 +24,7 @@ describe("Managed Dfns signer", () => {
       Response.json({ id: "wa_managed_1", address, signingKey: { id: "key-managed-1" } })
     );
 
-    const makeSigner = await createManagedSigner(env, "dfns");
+    const makeSigner = await createManagedSigner(env, "dfns", "earn.deposit");
     const signer = await makeSigner({
       wallet: { walletId: "wa_managed_1", address },
       admit: async () => {},

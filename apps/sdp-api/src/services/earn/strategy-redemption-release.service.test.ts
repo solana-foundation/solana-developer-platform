@@ -24,6 +24,7 @@ import type { EarnWalletWithdrawalRequestTransactionRow } from "@/db/repositorie
 import * as queueRepositories from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import type { OperationClaim, OperationScope } from "@/db/repositories/operations.repository";
 import { conflict } from "@/lib/errors";
+import * as custodyReceipts from "@/services/custody/signing/async-transaction-receipt";
 import * as operationServices from "@/services/operations.service";
 import { env } from "@/test/helpers/env";
 import type { OperationObservationRpc } from "./operation-observation-rpc";
@@ -98,6 +99,7 @@ function receiptWithLogs(logs = cancelledLogs(50_000_000n)): Receipt {
 }
 
 beforeEach(async () => {
+  vi.spyOn(custodyReceipts, "isAsyncCustodySignature").mockResolvedValue(false);
   absence = {
     unsentVerdict: vi.fn<OperationObservationRpc["unsentVerdict"]>().mockResolvedValue("expired"),
   };
@@ -206,6 +208,7 @@ beforeEach(async () => {
       signedTransaction: signed,
       signature: getSignatureFromTransaction(authorized),
       lastValidBlockHeight: "100",
+      executionLane: "sync",
       dispatchStartedAt: null,
       executionRequestedAt: timestamp,
       auditIntentId: "audit",
@@ -404,6 +407,19 @@ describe("current Hastra redemption release", () => {
     );
     expect(result.status).toBe("settling");
     expect(absence.unsentVerdict).not.toHaveBeenCalled();
+  });
+
+  it("never expires a finalized provider-owned release when RPC history temporarily misses it", async () => {
+    vi.mocked(custodyReceipts.isAsyncCustodySignature).mockResolvedValue(true);
+    const recordAbsent = vi.spyOn(repository, "recordCurrentRedemptionReleaseAbsent");
+    build.release_absence_observed_at = new Date(Date.now() - 31_000).toISOString();
+    expect(
+      await scoped(() =>
+        advanceCurrentRedemptionRelease(env, scope, claim, absence, async () => null, expiredHeight)
+      )
+    ).toMatchObject({ status: "settling" });
+    expect(absence.unsentVerdict).not.toHaveBeenCalled();
+    expect(recordAbsent).not.toHaveBeenCalled();
   });
 
   it("fails a release missing twice only once every endpoint's floored history proves it absent", async () => {

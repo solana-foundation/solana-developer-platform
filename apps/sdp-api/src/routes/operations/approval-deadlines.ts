@@ -1,0 +1,41 @@
+import type { Operation } from "@sdp/types/operations";
+import { z } from "zod";
+import { getDb } from "@/db/client";
+import type { OperationScope } from "@/db/repositories/operations.repository";
+import type { AppContext } from "@/routes/earn/context";
+
+/** Negotiate new response fields while old API and dashboard readers drain. Stored JSON stays compatible. */
+export async function approvalDeadlines(
+  c: AppContext,
+  scope: OperationScope,
+  operations: Operation[]
+): Promise<Operation[]> {
+  if (c.req.header("sdp-operation-features") !== "custody-deadline") return operations;
+  const ids = operations
+    .filter((operation) => operation.nextAction?.type === "sign_in_provider")
+    .map((operation) => operation.id);
+  if (ids.length === 0) return operations;
+  const rows = await getDb(c.env).queryMany(
+    `SELECT attempt.operation_id, execution.approval_deadline FROM operation_attempts attempt
+      JOIN custody_async_transactions execution ON execution.external_id = attempt.id
+        AND execution.organization_id = attempt.organization_id AND execution.project_id = attempt.project_id
+        AND execution.environment = attempt.environment
+      JOIN operations operation ON operation.id = attempt.operation_id AND operation.action_id = attempt.action_id
+      WHERE attempt.organization_id = ? AND attempt.project_id = ? AND attempt.environment = ?
+        AND attempt.operation_id = ANY(?::text[])`,
+    [scope.organizationId, scope.projectId, scope.environment, ids]
+  );
+  const deadlines = new Map(
+    z
+      .array(z.object({ operation_id: z.string(), approval_deadline: z.coerce.date() }))
+      .parse(rows)
+      .map((row) => [row.operation_id, row.approval_deadline.toISOString()])
+  );
+  c.header("Vary", "sdp-operation-features", { append: true });
+  return operations.map((operation) => {
+    const expiresAt = deadlines.get(operation.id);
+    if (operation.nextAction?.type !== "sign_in_provider" || expiresAt === undefined)
+      return operation;
+    return { ...operation, nextAction: { ...operation.nextAction, expiresAt } };
+  });
+}

@@ -2,6 +2,11 @@ import { randomUUID } from "node:crypto";
 import { isDecimalString } from "@sdp/solana/amount";
 import { SDP_ENVIRONMENTS, type SdpEnvironment } from "@sdp/types/api-keys";
 import {
+  CUSTODY_ASYNC_ENDED_STATUSES,
+  CUSTODY_ASYNC_OPEN_STATUSES,
+  CUSTODY_EXECUTION_LANES,
+} from "@sdp/types/custody-async-transactions";
+import {
   isTerminalOperationStatus,
   NON_MOVEMENT_OPERATION_STATUSES,
   OPERATION_STATUSES,
@@ -89,6 +94,7 @@ export interface OperationAttempt {
   signedTransaction: string | null;
   signature: string | null;
   lastValidBlockHeight: string | null;
+  executionLane: (typeof CUSTODY_EXECUTION_LANES)[number];
   dispatchStartedAt: string | null;
   executionRequestedAt: string | null;
   /** Audit admission is linked atomically with this action's queue request. */
@@ -226,6 +232,7 @@ const rowSchema = z.object({
   created_at: z.string(),
   updated_at: z.string(),
   has_submitted: z.boolean(),
+  has_async_execution: z.boolean(),
 });
 const attemptRowSchema = z.object({
   id: z.string(),
@@ -237,6 +244,7 @@ const attemptRowSchema = z.object({
   signed_transaction: z.string().nullable(),
   signature: z.string().nullable(),
   last_valid_block_height: z.string().nullable(),
+  execution_lane: z.enum(CUSTODY_EXECUTION_LANES),
   dispatch_started_at: z.string().nullable(),
   execution_requested_at: z.string().nullable(),
   audit_intent_id: z.string().nullable(),
@@ -255,7 +263,12 @@ const OPERATION_COLUMNS = `id, organization_id, project_id, environment, kind, s
       AND attempt.organization_id = operations.organization_id
       AND attempt.project_id = operations.project_id
       AND attempt.environment = operations.environment
-      AND attempt.execution_requested_at IS NOT NULL) AS has_submitted`;
+      AND attempt.execution_requested_at IS NOT NULL) AS has_submitted,
+  EXISTS (SELECT 1 FROM operation_attempts attempt JOIN custody_async_transactions execution
+    ON execution.external_id = attempt.id AND execution.organization_id = attempt.organization_id
+    AND execution.project_id = attempt.project_id AND execution.environment = attempt.environment
+    WHERE attempt.operation_id = operations.id AND attempt.execution_lane = 'async'
+      AND execution.status IN (${sqlLiteralList(CUSTODY_ASYNC_OPEN_STATUSES)})) AS has_async_execution`;
 const scopeSql = "organization_id = ? AND project_id = ? AND environment = ?";
 const scopeValues = (scope: OperationScope) => [
   scope.organizationId,
@@ -324,14 +337,15 @@ function parseRecord(value: unknown): OperationRecord {
     buildRef: row.build_ref,
     resourceRef: row.resource_ref,
     canCancel:
-      row.status === "prepared" &&
-      row.action_purpose === "execute" &&
-      row.resource_ref === null &&
-      !row.has_submitted &&
-      (row.claim_until === null || Date.parse(row.claim_until) <= Date.now()) &&
-      (("walletId" in row.source && row.next_action?.type === "submit") ||
-        (row.next_action?.type === "select_option" &&
-          row.build_ref?.kind === "earn.withdrawal_options")),
+      (row.has_async_execution && row.cancel_requested_at === null) ||
+      (row.status === "prepared" &&
+        row.action_purpose === "execute" &&
+        row.resource_ref === null &&
+        !row.has_submitted &&
+        (row.claim_until === null || Date.parse(row.claim_until) <= Date.now()) &&
+        (("walletId" in row.source && row.next_action?.type === "submit") ||
+          (row.next_action?.type === "select_option" &&
+            row.build_ref?.kind === "earn.withdrawal_options"))),
     error: row.error,
     result: null,
     cancelRequestedAt: row.cancel_requested_at,
@@ -368,6 +382,7 @@ function parseAttempt(value: unknown): OperationAttempt {
     signedTransaction: row.signed_transaction,
     signature: row.signature,
     lastValidBlockHeight: row.last_valid_block_height,
+    executionLane: row.execution_lane,
     dispatchStartedAt: row.dispatch_started_at,
     executionRequestedAt: row.execution_requested_at,
     auditIntentId: row.audit_intent_id,
@@ -474,6 +489,22 @@ export function createOperationsRepository(db: DatabaseClient) {
       [id, ...scopeValues(scope)]
     );
   }
+  async function releaseAsyncLeaseWithin(
+    tx: DatabaseExecutor,
+    scope: OperationScope,
+    claim: OperationClaim,
+    resourceRef: OperationReference | null
+  ) {
+    if (resourceRef?.kind === "custody.async_transaction" && claim.attempt.buildRef !== null)
+      await tx.execute(
+        `DELETE FROM earn_vault_withdrawal_request_pda_leases
+                WHERE lease_token = ? AND environment = ? AND NOT occupied AND EXISTS (
+                  SELECT 1 FROM custody_async_transactions execution WHERE execution.id = ?
+                    AND (execution.status IN (${sqlLiteralList(CUSTODY_ASYNC_ENDED_STATUSES)}) OR execution.verification_status = 'failed'))`,
+        [claim.attempt.buildRef.id, scope.environment, resourceRef.id]
+      );
+  }
+
   async function writeSignedAttempt(
     tx: DatabaseExecutor,
     scope: OperationScope,
@@ -1055,9 +1086,15 @@ export function createOperationsRepository(db: DatabaseClient) {
         if (refusal !== undefined) {
           const error = operationSchema.shape.error.parse(refusal);
           await tx.execute(
-            `UPDATE operations SET error=?::jsonb, updated_at=sdp_iso_now()
+            `UPDATE operations SET error=?::jsonb, updated_at=sdp_iso_now(),
+              cancel_requested_at = CASE WHEN ? = 'async' THEN COALESCE(cancel_requested_at, sdp_iso_now()) ELSE cancel_requested_at END
             WHERE id=? AND ${scopeSql}`,
-            [JSON.stringify(error), claim.operation.id, ...scopeValues(scope)]
+            [
+              JSON.stringify(error),
+              attempt.executionLane,
+              claim.operation.id,
+              ...scopeValues(scope),
+            ]
           );
         }
         return parseAttempt(updated);
@@ -1084,6 +1121,43 @@ export function createOperationsRepository(db: DatabaseClient) {
           )) === 1
         );
       });
+    },
+
+    /**
+     * Atomically assign the async lane and legacy observation/dispatch fences before create.
+     * Only an unsigned, unbound sync attempt can enter this lane. An existing async attempt
+     * may restore its observation fence after migration without opening a replacement.
+     */
+    async markAsyncDispatchStarted(
+      scope: OperationScope,
+      claim: OperationClaim,
+      tx: DatabaseExecutor
+    ): Promise<boolean> {
+      {
+        const row = await requireClaim(tx, scope, claim);
+        const attempt = await currentAttempt(tx, scope, row.operation);
+        if (attempt === null) throw internalError("Operation attempt is missing");
+        if (attempt.executionLane === "async") {
+          await tx.execute(
+            `UPDATE operation_attempts SET observation_only = TRUE WHERE id = ? AND ${scopeSql}`,
+            [attempt.id, ...scopeValues(scope)]
+          );
+          return true;
+        }
+        if (row.operation.cancelRequestedAt !== null && row.actionPurpose === "execute")
+          throw conflict("Operation cancellation was requested");
+        if (attempt.observationOnly) throw conflict("Operation attempt permits observation only");
+        if (attempt.dispatchStartedAt !== null) return false;
+        if (attempt.signedTransaction !== null || attempt.proposalBinding !== null)
+          throw conflict("A bound or signed attempt has no async execution to start");
+        await wakeRecovery(tx, scope, claim.operation.id);
+        return (
+          (await tx.execute(
+            `UPDATE operation_attempts SET execution_lane = 'async', observation_only = TRUE, dispatch_started_at = sdp_iso_now() WHERE id = ? AND ${scopeSql} AND execution_lane = 'sync' AND dispatch_started_at IS NULL AND proposal_binding IS NULL AND signed_transaction IS NULL`,
+            [attempt.id, ...scopeValues(scope)]
+          )) === 1
+        );
+      }
     },
 
     async transition(
@@ -1133,8 +1207,10 @@ export function createOperationsRepository(db: DatabaseClient) {
             `UPDATE operation_attempts SET resource_ref = ?::jsonb WHERE id = ? AND ${scopeSql}`,
             [JSON.stringify(resourceRef), claim.attempt.id, ...scopeValues(scope)]
           );
-        if (isTerminalOperationStatus(update.status))
+        if (isTerminalOperationStatus(update.status)) {
           await releaseCurrentRedemptionReleaseWithin(tx, scope, claim.attempt);
+          await releaseAsyncLeaseWithin(tx, scope, claim, resourceRef);
+        }
         // Open pages re-read the operation on commit instead of on their next poll.
         await notifyChangeWithin(tx, {
           environment: scope.environment,
@@ -1162,6 +1238,16 @@ export function createOperationsRepository(db: DatabaseClient) {
     async cancelPreparation(scope: OperationScope, id: string): Promise<Operation> {
       return db.transaction(async (tx) => {
         const row = await requireRecord(tx, scope, id, true);
+        const attempt = await currentAttempt(tx, scope, row.operation);
+        if (attempt?.executionLane === "async" && row.operation.canCancel) {
+          await tx.execute(
+            `UPDATE operations SET cancel_requested_at = COALESCE(cancel_requested_at, sdp_iso_now())
+            WHERE id = ? AND ${scopeSql}`,
+            [id, ...scopeValues(scope)]
+          );
+          await wakeRecovery(tx, scope, id);
+          return (await requireRecord(tx, scope, id, false)).operation;
+        }
         await assertUnsubmitted(tx, scope, row);
         if (row.operation.status === "cancelled") return row.operation;
         if (row.operation.nextAction?.type === "sign_transaction")

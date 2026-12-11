@@ -1,11 +1,12 @@
 import { CUSTODY_PROVIDER_CATALOG_BY_ID, type CustodyProvider } from "@sdp/types/custody";
-import type {
-  CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND,
-  CustodySigningFailureReason,
+import {
+  type CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND,
+  CUSTODY_SIGNING_FAILURE_REASONS,
+  type CustodySigningFailureReason,
 } from "@sdp/types/custody-proposals";
 import type { SafeProxyErrorCode } from "@sdp/types/safe-proxy";
 import type { Signature, SignatureBytes } from "@solana/kit";
-import type { z } from "zod";
+import { z } from "zod";
 import type { CustodyOperation } from "#/client";
 import type { ProviderResponse } from "#/provider";
 
@@ -97,6 +98,50 @@ export type Transfer =
   | (TransferVerdict<"completed"> & { settlement: TransferSettlement })
   | (TransferVerdict<"failed"> & { reason: CustodySigningFailureReason })
   | TransferVerdict<"cancelled">;
+
+/** A local approval deadline prevented the client from dispatching any mutation. */
+export class CustodyApprovalExpiredError extends Error {
+  constructor() {
+    super("The custody approval deadline passed before submission");
+  }
+}
+
+/**
+ * A provider create failed before its request could reach the provider, so nothing was sent and
+ * the executor may end the attempt: no permanent external identity exists to observe. Never
+ * thrown once the request itself may have left.
+ */
+export class AsyncCreateNotSentError extends Error {
+  constructor(cause: unknown) {
+    super("The custody create failed before its request was sent", { cause });
+    this.name = "AsyncCreateNotSentError";
+  }
+}
+
+/** A program call the provider signs and broadcasts, never returning signed bytes to SDP. */
+const asyncTransactionVerdict = z.object({
+  providerId: z.string(),
+  providerStatus: z.string(),
+  /** The provider's bare sub-status code, when it gave one. Never its wording. */
+  providerSubStatus: z.string().nullable(),
+});
+
+export const asyncTransactionSchema = z.discriminatedUnion("phase", [
+  asyncTransactionVerdict.extend({ phase: z.literal("pending") }),
+  asyncTransactionVerdict.extend({ phase: z.literal("executing") }),
+  asyncTransactionVerdict.extend({
+    phase: z.literal("completed"),
+    signature: z.custom<Signature>(),
+  }),
+  asyncTransactionVerdict.extend({
+    phase: z.literal("failed"),
+    reason: z.enum(CUSTODY_SIGNING_FAILURE_REASONS),
+    signature: z.custom<Signature>().nullable().optional(),
+  }),
+  asyncTransactionVerdict.extend({ phase: z.literal("cancelled") }),
+]);
+
+export type AsyncTransaction = z.infer<typeof asyncTransactionSchema>;
 
 /**
  * What a failed provider call settled. `refused`: nothing reached the provider, or the provider

@@ -1,5 +1,9 @@
 import type { KnownCustodyProvider } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
-import { formatCustodyProviderName } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
+import {
+  formatCustodyProviderName,
+  getCustodyProviderEntry,
+  isKnownCustodyProvider,
+} from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import type {
   ApiPlaygroundEndpointConfig,
   ApiPlaygroundFieldConfig,
@@ -73,6 +77,14 @@ export function buildWalletsPlaygroundEndpointConfigs({
   t,
 }: BuildWalletsPlaygroundConfigOptions): ApiPlaygroundEndpointConfig[] {
   const walletOptions = buildWalletOptions(wallets);
+  const synchronousWalletOptions = buildWalletOptions(
+    wallets.filter(
+      ({ provider }) =>
+        provider !== null &&
+        isKnownCustodyProvider(provider) &&
+        getCustodyProviderEntry(provider).technicalCapabilities.supportsSynchronousSigning
+    )
+  );
   const providerOptions = buildProviderOptions(managedProviders);
   const firstWallet = wallets[0];
   const exampleWalletId = firstWallet?.walletId ?? "privy_wallet_123";
@@ -202,7 +214,7 @@ export function buildWalletsPlaygroundEndpointConfigs({
           "walletId",
           "walletId",
           t("DashboardCustody.walletId"),
-          walletOptions
+          synchronousWalletOptions
         ),
       ],
       expectedResponse: {

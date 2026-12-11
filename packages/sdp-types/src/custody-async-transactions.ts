@@ -1,0 +1,94 @@
+import { z } from "zod";
+import { CUSTODY_PROVIDERS } from "./custody";
+
+/** Provider-owned execution never uses the input transaction blockhash as an approval deadline. */
+export const CUSTODY_ASYNC_TRANSACTION_STATUSES = [
+  "prepared",
+  "submitting",
+  "pending",
+  "executing",
+  "completed",
+  "failed",
+  "cancelled",
+] as const;
+export type CustodyAsyncTransactionStatus = (typeof CUSTODY_ASYNC_TRANSACTION_STATUSES)[number];
+
+export const CUSTODY_ASYNC_TRANSACTION_TRANSITIONS = {
+  prepared: ["submitting", "failed"],
+  submitting: ["pending", "executing", "completed", "failed", "cancelled"],
+  pending: ["pending", "executing", "completed", "failed", "cancelled"],
+  executing: ["executing", "completed", "failed", "cancelled"],
+  completed: [],
+  failed: [],
+  cancelled: [],
+} as const satisfies Record<
+  CustodyAsyncTransactionStatus,
+  readonly CustodyAsyncTransactionStatus[]
+>;
+
+/** A pre-create refusal is definitive only in these ledger states. */
+export const CUSTODY_ASYNC_UNSENT_STATUSES = [
+  "prepared",
+  "submitting",
+] as const satisfies readonly CustodyAsyncTransactionStatus[];
+
+/**
+ * An execution the provider may still settle. The provider's own schedule, not an SDP broadcast,
+ * decides when these end, so a deleted organization's Connection stays until none are left.
+ */
+export const CUSTODY_ASYNC_OPEN_STATUSES = [
+  "prepared",
+  "submitting",
+  "pending",
+  "executing",
+] as const satisfies readonly CustodyAsyncTransactionStatus[];
+
+export const CUSTODY_ASYNC_ENDED_STATUSES = [
+  "failed",
+  "cancelled",
+] as const satisfies readonly CustodyAsyncTransactionStatus[];
+
+export function isOpenCustodyAsyncTransaction(status: CustodyAsyncTransactionStatus): boolean {
+  return CUSTODY_ASYNC_OPEN_STATUSES.some((value) => value === status);
+}
+
+export const CUSTODY_EXECUTION_LANES = ["sync", "async"] as const;
+
+/** Successful verification is immutable and caches the exact finalized evidence. */
+export const custodyAsyncVerificationSchema = z.discriminatedUnion("verification_status", [
+  z.object({
+    verification_status: z.literal("unverified"),
+    verified_transaction: z.null(),
+    executed_block_height: z.null(),
+  }),
+  z.object({
+    verification_status: z.literal("verified"),
+    verified_transaction: z.string(),
+    executed_block_height: z.coerce.string().regex(/^\d+$/),
+  }),
+  z.object({
+    verification_status: z.literal("refused"),
+    verified_transaction: z.null(),
+    executed_block_height: z.null(),
+  }),
+  z.object({
+    verification_status: z.literal("failed"),
+    verified_transaction: z.null(),
+    executed_block_height: z.null(),
+  }),
+]);
+
+export const custodyAsyncTransactionBindingSchema = z.object({
+  provider: z.enum(CUSTODY_PROVIDERS),
+  walletId: z.string().min(1),
+  sourceAddress: z.string().min(1),
+  account: z.discriminatedUnion("mode", [
+    z.object({ mode: z.literal("managed") }),
+    z.object({
+      mode: z.literal("byok"),
+      connectionId: z.string().min(1),
+      accountFingerprint: z.string().min(1),
+    }),
+  ]),
+});
+export type CustodyAsyncTransactionBinding = z.infer<typeof custodyAsyncTransactionBindingSchema>;

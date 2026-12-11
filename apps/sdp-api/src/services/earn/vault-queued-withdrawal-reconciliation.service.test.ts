@@ -1,3 +1,4 @@
+import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -7,6 +8,7 @@ import {
   type EarnVaultWithdrawalRequestsRepository,
   QueuedWithdrawalLeaseConflictError,
 } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
+import * as custodyReceipts from "@/services/custody/signing/async-transaction-receipt";
 import { installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
 import { env } from "@/test/helpers/env";
 import { recordSignedWalletQueuedRequest } from "./vault-queued-withdraw.service";
@@ -218,6 +220,7 @@ describe("queued withdrawal reconciliation", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.spyOn(custodyReceipts, "isAsyncCustodySignature").mockResolvedValue(false);
     provider.client = null;
     parProvider.client = null;
   });
@@ -432,6 +435,22 @@ describe("queued withdrawal reconciliation", () => {
     expect(write).not.toHaveBeenCalledWith(
       expect.objectContaining({ recoverFinalizedWalletBuild: true })
     );
+  });
+
+  it("keeps finalized provider-owned actions pending through a history miss beyond the input lifetime", async () => {
+    vi.mocked(custodyReceipts.isAsyncCustodySignature).mockResolvedValueOnce(true);
+    const ledger = fakeLedger(request());
+    await expect(
+      inSandboxScope(() =>
+        reconcileAction(env, ledger, action(), null, {
+          rpc: createClusterRpc(),
+          currentHeight: 999n,
+        })
+      )
+    ).resolves.toBe("unchanged");
+    expect(ledger.advanceAction).not.toHaveBeenCalled();
+    expect(ledger.observeExpiredUnknownSignature).not.toHaveBeenCalled();
+    expect(broadcast).not.toHaveBeenCalled();
   });
 
   it("backs pending provider reads off without adding delay past maturity", () => {

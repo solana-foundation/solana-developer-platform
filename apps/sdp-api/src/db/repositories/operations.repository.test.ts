@@ -602,6 +602,36 @@ describe("durable operations repository", () => {
     ).rejects.toThrow("authoritative resource");
   });
 
+  it("rolls back async ownership with its reservation and permits the same attempt to retry", async () => {
+    const claim = await createClaim();
+    const repo = repository();
+    await expect(
+      getDb(env).transaction(async (tx) => {
+        expect(await repo.markAsyncDispatchStarted(scope, claim, tx)).toBe(true);
+        throw new Error("Reservation failed");
+      })
+    ).rejects.toThrow("Reservation failed");
+    expect(await repo.getAttempt(scope, claim.operation.id)).toMatchObject({
+      executionLane: "sync",
+      dispatchStartedAt: null,
+      observationOnly: false,
+    });
+    await getDb(env).transaction(async (tx) => {
+      expect(await repo.markAsyncDispatchStarted(scope, claim, tx)).toBe(true);
+      expect(await repo.markAsyncDispatchStarted(scope, claim, tx)).toBe(true);
+    });
+    expect(await repo.getAttempt(scope, claim.operation.id)).toMatchObject({
+      executionLane: "async",
+      observationOnly: true,
+    });
+    await expect(
+      getDb(env).execute(
+        "UPDATE operation_attempts SET proposal_binding = '{}'::jsonb WHERE id = ?",
+        [claim.attempt.id]
+      )
+    ).rejects.toThrow("Async custody attempt permits observation only");
+  });
+
   it("retains observation-only recovery after takeover and cannot restore dispatch", async () => {
     const claim = await createClaim();
     await repository().recordSignedAttempt(scope, claim, signed);
@@ -1370,6 +1400,7 @@ describe("durable operations repository", () => {
     expect(replay.attempt).toMatchObject({
       id: first.attempt.id,
       executionRequestedAt: requested.executionRequestedAt,
+      executionLane: "sync",
       dispatchStartedAt: null,
       signedTransaction: signed.signedTransaction,
     });
@@ -1499,7 +1530,7 @@ describe("durable operations repository", () => {
         const result = await getDb(env).queryOne<{ waiting: boolean }>(
           `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
              WHERE datname = current_database() AND pid <> pg_backend_pid()
-               AND wait_event_type = 'Lock' AND query LIKE '%FROM operations WHERE id%') AS waiting`
+               AND wait_event_type = 'Lock' AND query LIKE 'SELECT id, organization_id, project_id,%') AS waiting`
         );
         waiting = result?.waiting === true;
         if (!waiting) await new Promise((resolve) => setTimeout(resolve, 10));

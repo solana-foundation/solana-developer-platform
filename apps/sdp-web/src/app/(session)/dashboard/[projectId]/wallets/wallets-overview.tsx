@@ -107,7 +107,7 @@ function toFavorite(item: WalletItem): WalletFavorite {
 /** The same test the wallet page uses: a known provider says; an unknown one is the local signer. */
 function walletSupportsSignerCheck(item: WalletItem): boolean {
   return item.provider
-    ? getCustodyProviderEntry(item.provider).supportsSigning
+    ? getCustodyProviderEntry(item.provider).technicalCapabilities.supportsSynchronousSigning
     : !item.wallet.provider;
 }
 

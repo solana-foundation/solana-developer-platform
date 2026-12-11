@@ -2,6 +2,7 @@ import {
   FIREBLOCKS_CSR_OPEN_STATUSES,
   PROVIDER_CREDENTIAL_UNENDED_STATUSES,
 } from "@sdp/types/custody";
+import { CUSTODY_ASYNC_OPEN_STATUSES } from "@sdp/types/custody-async-transactions";
 import {
   HELIUS_RINGS_IN_PROGRESS_OPERATION_STATUSES,
   HELIUS_RINGS_SETTLED_OPERATION_STATUSES,
@@ -65,7 +66,8 @@ const HOLDS_SECRETS = `(
 // Retirement waits for every piece of work that still needs the org's
 // Credentials or Connections: cancelling or observing a provider proposal,
 // an unfinished Earn operation
-// bound to a provider proposal, and reconciling a Helius Rings
+// bound to a provider proposal, an execution the custody provider may still
+// settle on its own schedule, and reconciling a Helius Rings
 // operation through its pinned connection. A Rings operation with signed bytes
 // or a started submission may be on chain, so it waits until it settles; a
 // signed failure is voided by the Rings poll once its blockhash expires with no
@@ -82,6 +84,9 @@ const AWAITS_CUSTODY_WORK = `(
     JOIN operations op ON op.id = a.operation_id
     WHERE op.organization_id = o.id AND op.status NOT IN ${OPERATION_TERMINAL}
       AND a.proposal_binding IS NOT NULL)
+  OR EXISTS (SELECT 1 FROM custody_async_transactions cat
+    WHERE cat.organization_id = o.id
+      AND cat.status IN (${sqlLiteralList(CUSTODY_ASYNC_OPEN_STATUSES)}))
   OR EXISTS (SELECT 1 FROM helius_rings_operations op
     WHERE op.organization_id = o.id AND op.state NOT IN ${RINGS_SETTLED}
       AND (op.outer_tx_signature IS NOT NULL OR op.signed_transaction IS NOT NULL

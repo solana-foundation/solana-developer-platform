@@ -3,9 +3,21 @@ import type {
   CustodyProvider,
   ProviderPolicyCheck,
 } from "@sdp/types/custody";
-import type { Address, Transaction } from "@solana/kit";
+import type {
+  Address,
+  Transaction,
+  TransactionMessage,
+  TransactionMessageWithFeePayer,
+  TransactionMessageWithLifetime,
+} from "@solana/kit";
 import type { z } from "zod";
-import type { CustodySignOnlyPhase, ProposalAnswer, SignResult, Transfer } from "#/outcome";
+import type {
+  AsyncTransaction,
+  CustodySignOnlyPhase,
+  ProposalAnswer,
+  SignResult,
+  Transfer,
+} from "#/outcome";
 
 /** One request in a provider's own vocabulary. It carries no auth and no host: the sender adds both. */
 export interface ProviderRequest {
@@ -147,6 +159,19 @@ export interface CustodyProviderDefinition {
      */
     read(send: Send, ref: ProposalRef, wallet: WalletRef): Promise<ProposalAnswer | null>;
     /** Whether the provider took the cancellation request. That is not proof the proposal is cancelled. */
+    cancel(send: Send, providerId: string): Promise<boolean>;
+  };
+  /** An unsigned program call the provider finalizes, signs and broadcasts itself. */
+  asyncTransaction?: {
+    /** Checks the provider's permitted message transformations against the finalized chain receipt. */
+    verifyExecution(
+      requested: TransactionMessage &
+        TransactionMessageWithFeePayer &
+        TransactionMessageWithLifetime,
+      executed: TransactionMessage & TransactionMessageWithFeePayer & TransactionMessageWithLifetime
+    ): void;
+    create(send: Send, request: CreateProposalRequest): Promise<AsyncTransaction>;
+    read(send: Send, ref: ProposalRef, wallet: WalletRef): Promise<AsyncTransaction | null>;
     cancel(send: Send, providerId: string): Promise<boolean>;
   };
   /** A transfer the provider builds, signs and broadcasts itself. */

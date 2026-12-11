@@ -1,0 +1,210 @@
+import type { Operation } from "@sdp/types/operations";
+import {
+  type AddressesByLookupTableAddress,
+  getBase64Encoder,
+  getTransactionDecoder,
+} from "@solana/kit";
+import { z } from "zod";
+import { type DatabaseExecutor, getDb } from "@/db/client";
+import {
+  type CustodyAsyncTransactionRow,
+  CustodyAsyncTransactionsRepository,
+} from "@/db/repositories/custody-async-transactions.repository";
+import type { OperationClaim, OperationScope } from "@/db/repositories/operations.repository";
+import { conflict, custodyPolicyRefusalMessage } from "@/lib/errors";
+import { getLogger } from "@/runtime/logger";
+import { createOperationsService } from "@/services/operations.service";
+import type { Env } from "@/types/env";
+import {
+  advanceAsyncCustodyTransaction,
+  type CustodyAsyncTransactionHandle,
+} from "./async-transaction-execution";
+import { resolveRequestedLookupTables } from "./async-transaction-receipt";
+
+/** Whether an async execution may start now, and the operation error to show when it may not. */
+export const asyncAdmissionSchema = z.discriminatedUnion("allowed", [
+  z.object({ allowed: z.literal(true) }),
+  z.object({
+    allowed: z.literal(false),
+    error: z.strictObject({ code: z.string(), message: z.string() }).nullable(),
+  }),
+]);
+
+export type AsyncAdmission = z.infer<typeof asyncAdmissionSchema>;
+
+const APPROVAL_EXPIRED = {
+  code: "CUSTODY_APPROVAL_EXPIRED",
+  message: "The approval window for this custody request has closed",
+};
+
+function custodyFailure(row: CustodyAsyncTransactionRow): NonNullable<Operation["error"]> {
+  switch (row.error) {
+    case "approval_expired":
+      return APPROVAL_EXPIRED;
+    case "policy":
+      return {
+        code: "CUSTODY_POLICY_REFUSED",
+        message: custodyPolicyRefusalMessage(row.binding.provider),
+      };
+    default:
+      return { code: "SIGNING_REJECTED", message: "The custody provider refused this transaction" };
+  }
+}
+
+function pendingAction(
+  row: CustodyAsyncTransactionRow,
+  canApprove: boolean
+): NonNullable<Operation["nextAction"]> {
+  if (!canApprove || row.status !== "pending" || row.provider_transaction_id === null)
+    return { type: "wait", reason: "Waiting for custody provider execution" };
+  return {
+    type: "sign_in_provider",
+    provider: row.binding.provider,
+    providerTransactionId: row.provider_transaction_id,
+    handoffUrl: null,
+    // GET decorates this action for clients that negotiate custody-deadline support.
+    // Persisted JSON remains readable by the previous strict reader.
+    instructions: `Approve this transaction with your custody provider before ${row.approval_deadline.toISOString()}`,
+  };
+}
+
+/** Shared request driver. Modules supply their reservation, accounting and refusal rules. */
+export async function advanceAsyncOperation(input: {
+  env: Env;
+  scope: OperationScope;
+  claim: OperationClaim;
+  handle: CustodyAsyncTransactionHandle;
+  unsignedTransaction: string;
+  approvalDeadline: () => Date;
+  admit: () => Promise<AsyncAdmission>;
+  reserve: (transaction: DatabaseExecutor, executionId: string) => Promise<void>;
+  settle: (row: CustodyAsyncTransactionRow, refusal: Operation["error"]) => Promise<Operation>;
+  refuse: (cause: unknown) => Operation["error"];
+}): Promise<Operation> {
+  const { env, scope, claim, handle } = input;
+  const service = createOperationsService(env);
+  const update = (change: Parameters<typeof service.transition>[2]) =>
+    service.transition(scope, claim, change);
+  const repository = new CustodyAsyncTransactionsRepository(getDb(env), scope);
+  const existing = await repository.get(claim.attempt.id);
+  if (existing !== null && !claim.attempt.observationOnly)
+    await getDb(env).transaction((tx) =>
+      service.repository.markAsyncDispatchStarted(scope, claim, tx)
+    );
+  const approvalDeadline = existing?.approval_deadline ?? input.approvalDeadline();
+  const expired = () => Date.now() >= approvalDeadline.getTime();
+  const admission = await operationAdmission(
+    existing,
+    expired(),
+    claim.operation.error,
+    input.admit
+  );
+  const refusal = admission.allowed ? null : admission.error;
+  let resolvedLookupAccounts: AddressesByLookupTableAddress = {};
+  if (existing === null && (!admission.allowed || expired()))
+    return update({
+      status: "failed",
+      resourceRef: null,
+      nextAction: null,
+      error: refusal ?? (expired() ? APPROVAL_EXPIRED : null),
+    });
+  if (existing === null && admission.allowed) {
+    // The async lane's ownership fence, taken before the first provider call: from here a legacy
+    // signing pass sees a dispatch mark over an unbound, unsigned attempt and stalls instead of
+    // preparing its own proposal or signature over the same build.
+    // The requested half of a completed receipt verifies from these contents even after its
+    // lookup tables close, so they persist beside the prepared build.
+    resolvedLookupAccounts = await resolveRequestedLookupTables(input.unsignedTransaction);
+  }
+  const progress = () =>
+    advanceAsyncCustodyTransaction({
+      repository,
+      handle,
+      externalId: claim.attempt.id,
+      transaction: getTransactionDecoder().decode(
+        getBase64Encoder().encode(input.unsignedTransaction)
+      ),
+      approvalDeadline,
+      allowCreate: admission.allowed,
+      cancelRequested:
+        claim.operation.cancelRequestedAt !== null ||
+        (!admission.allowed && admission.error !== null),
+      resolvedLookupAccounts,
+      reserve: async (transaction, executionId) => {
+        if (!(await service.repository.markAsyncDispatchStarted(scope, claim, transaction)))
+          throw conflict("This operation's execution was already claimed");
+        await input.reserve(transaction, executionId);
+      },
+    });
+  let row: CustodyAsyncTransactionRow;
+  try {
+    row = await progress();
+  } catch (cause) {
+    if (existing !== null) throw cause;
+    const refusal = input.refuse(cause);
+    if (refusal === null) throw cause;
+    return update({ status: "failed", resourceRef: null, nextAction: null, error: refusal });
+  }
+  const approvalClosed = Date.now() >= row.approval_deadline.getTime();
+  const waitingError = refusal ?? (approvalClosed ? APPROVAL_EXPIRED : null);
+  switch (row.status) {
+    case "prepared":
+    case "submitting":
+    case "pending":
+    case "executing":
+      return update({
+        status: "awaiting_signature",
+        resourceRef: null,
+        error: waitingError,
+        nextAction: pendingAction(
+          row,
+          claim.operation.cancelRequestedAt === null && refusal === null && !approvalClosed
+        ),
+      });
+    case "cancelled": {
+      const operation = await update({
+        status: "cancelled",
+        resourceRef: { kind: "custody.async_transaction", id: row.id },
+        nextAction: null,
+        error: waitingError,
+      });
+      return operation;
+    }
+    case "failed": {
+      const operation = await update({
+        status: "failed",
+        resourceRef: { kind: "custody.async_transaction", id: row.id },
+        nextAction: null,
+        error: refusal ?? custodyFailure(row),
+      });
+      return operation;
+    }
+    case "completed":
+      return input.settle(row, refusal);
+    default: {
+      const exhaustive: never = row.status;
+      throw new Error(`Unhandled custody execution status: ${exhaustive}`);
+    }
+  }
+}
+
+async function operationAdmission(
+  row: CustodyAsyncTransactionRow | null,
+  expired: boolean,
+  error: Operation["error"],
+  admit: () => Promise<AsyncAdmission>
+): Promise<AsyncAdmission> {
+  if (expired || row?.status === "completed")
+    return { allowed: false, error: error?.code === "CUSTODY_APPROVAL_EXPIRED" ? null : error };
+  if (row === null || row.status === "prepared") return admit();
+  try {
+    return await admit();
+  } catch (cause) {
+    getLogger().warn({
+      event: "sdp_api_custody_async_admission_unavailable",
+      execution_id: row.id,
+      error_name: cause instanceof Error ? cause.name : "UnknownError",
+    });
+    return { allowed: false, error };
+  }
+}

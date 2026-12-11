@@ -2,7 +2,13 @@ import type { FireblocksAddressStatus } from "@sdp/types/fireblocks";
 import type { Address } from "@solana/kit";
 import { z } from "zod";
 import { custodyClusterConfig } from "#/cluster-config";
-import { type ProposalAnswer, parseAnswer, type Transfer, UnattributedCallError } from "#/outcome";
+import {
+  type AsyncTransaction,
+  type ProposalAnswer,
+  parseAnswer,
+  type Transfer,
+  UnattributedCallError,
+} from "#/outcome";
 import type {
   CustodyProviderDefinition,
   CustodyVault,
@@ -26,7 +32,7 @@ import {
   fireblocksApiError,
   fireblocksCancelAnswerSchema,
   fireblocksCancelPath,
-  fireblocksSignOnlyBody,
+  fireblocksProgramCallBody,
   fireblocksSupportedAssetsSchema,
   fireblocksTransactionPath,
   fireblocksTransactionSchema,
@@ -38,8 +44,9 @@ import {
   fireblocksVaultSchema,
   isFireblocksSuccess,
 } from "./api";
+import { assertFireblocksAsyncInput, verifyFireblocksAsyncExecution } from "./program-call";
 import { createFireblocksVaultWallet } from "./provisioning";
-import { fireblocksProposal, fireblocksTransfer } from "./status";
+import { fireblocksProgramCall, fireblocksProposal, fireblocksTransfer } from "./status";
 
 const VAULT_ACCOUNT_ID = /^\d{1,100}$/;
 
@@ -52,11 +59,9 @@ type FireblocksAccount = z.infer<typeof fireblocksAccountSchema>;
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
- * Fireblocks vault accounts. It has no Direct Signing: every signature is a sign-only request
- * that is created, read until Fireblocks decides, and cancelled if SDP gives up on it. A transfer
- * is built, signed and broadcast by Fireblocks. The wallet id is the vault account id.
- * `vaults.read` throws a `FireblocksApiError` for an error status, which its callers branch on,
- * and a `SigningError` for a vault it cannot read or one that is another vault.
+ * Fireblocks owns async program-call and native-transfer submission. The legacy proposal
+ * capability can observe/cancel historical sign-only requests but refuses every new create.
+ * Vault reads preserve provider error attribution for callers that inspect it.
  */
 export const fireblocksProvider = {
   id: "fireblocks",
@@ -83,14 +88,29 @@ export const fireblocksProvider = {
     return { address: answer.addresses[0].address };
   },
   proposal: {
-    async create(send, { wallet, transaction, externalId }): Promise<ProposalAnswer> {
-      return fireblocksProposal(
+    async create(): Promise<ProposalAnswer> {
+      throw new SigningError("Fireblocks requires async transaction execution", "INVALID_REQUEST");
+    },
+    async read(send, ref, wallet): Promise<ProposalAnswer | null> {
+      const transaction = await signingRequest(send, ref, wallet);
+      return transaction && fireblocksProposal(transaction);
+    },
+    cancel: cancelTransaction,
+  },
+  asyncTransaction: {
+    verifyExecution: verifyFireblocksAsyncExecution,
+    async create(send, { wallet, transaction, externalId }): Promise<AsyncTransaction> {
+      assertFireblocksAsyncInput({ wallet, transaction });
+      const liveWallet = await fireblocksProvider.getWallet(send, wallet.walletId);
+      if (liveWallet.address !== wallet.address)
+        throw new UnattributedCallError({ kind: "conflict", reason: "other_request" }, null);
+      return fireblocksProgramCall(
         parseAnswer(
           fireblocksTransactionSchema,
           await send({
             method: "POST",
             path: FIREBLOCKS_TRANSACTIONS_PATH,
-            body: fireblocksSignOnlyBody({
+            body: fireblocksProgramCallBody({
               externalId,
               vaultAccountId: wallet.walletId,
               assetId: custodyClusterConfig().fireblocks.nativeAsset,
@@ -101,9 +121,9 @@ export const fireblocksProvider = {
         )
       );
     },
-    async read(send, ref, wallet): Promise<ProposalAnswer | null> {
+    async read(send, ref, wallet): Promise<AsyncTransaction | null> {
       const transaction = await signingRequest(send, ref, wallet);
-      return transaction && fireblocksProposal(transaction);
+      return transaction && fireblocksProgramCall(transaction);
     },
     cancel: cancelTransaction,
   },

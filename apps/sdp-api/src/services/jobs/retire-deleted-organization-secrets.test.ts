@@ -1,8 +1,10 @@
 import type { ByokCustodyProvider, ProviderCredentialStatus } from "@sdp/types/custody";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
+import { CustodyAsyncTransactionsRepository } from "@/db/repositories/custody-async-transactions.repository";
 import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
 import { TEST_CUSTODY_PUBLIC_KEY } from "@/test/fixtures/custody";
+import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { testCredentialFingerprint } from "@/test/helpers/custody-connections";
 import { env as baseEnv } from "@/test/helpers/env";
 import {
@@ -471,6 +473,52 @@ describe("retireOrganizationSecrets", () => {
       expect.objectContaining({ id: "cred_fb", status: "deactivated" })
     );
   });
+
+  it("retains credentials until an async program call has a definitive outcome", async () =>
+    inSandboxScope(async () => {
+      await seedSecrets();
+      const executions = new CustodyAsyncTransactionsRepository(db(), {
+        organizationId: ORG,
+        projectId: PROJECT,
+      });
+      const row = await executions.prepare({
+        externalId: "async-deleted",
+        custodyWalletId: "wallet_fb",
+        movement: "earn.withdraw",
+        binding: {
+          provider: "fireblocks",
+          walletId: "fb_0",
+          sourceAddress: TEST_CUSTODY_PUBLIC_KEY,
+          account: { mode: "byok", connectionId: "conn_fb", accountFingerprint: "workspace" },
+        },
+        unsignedTransaction: "AQ==",
+        fingerprint: "prepared",
+        principal: null,
+        resolvedLookupAccounts: {},
+        approvalDeadline: new Date(Date.now() + 60_000),
+        reserve: null,
+      });
+      await markDeleted();
+      expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({
+        outcome: "awaiting_custody_work",
+      });
+      await executions.refused(row, "not_sent");
+      expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({ outcome: "retired" });
+      await expect(
+        executions.prepare({
+          externalId: "after-retirement",
+          custodyWalletId: "wallet_fb",
+          movement: "earn.withdraw",
+          binding: row.binding,
+          unsignedTransaction: "AQ==",
+          fingerprint: "prepared",
+          principal: null,
+          resolvedLookupAccounts: {},
+          approvalDeadline: row.approval_deadline,
+          reserve: null,
+        })
+      ).rejects.toThrow("Custody Connection is unavailable");
+    }));
 
   it("waits on an active transfer proposal and asks the recovery sweep to recheck it", async () => {
     await seedSecrets();

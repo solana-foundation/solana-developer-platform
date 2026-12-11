@@ -16,6 +16,7 @@ import type { MoneyAdmissionSubject } from "@/lib/money-admission";
 import { getDeploymentMode } from "@/lib/runtime-env";
 import { logEvent } from "@/runtime/money-path-events";
 import { instrumentVendorPort } from "@/runtime/vendor-calls";
+import { assertSynchronousCustodyWallet } from "@/services/custody/execution-mode";
 import type { Env } from "@/types/env";
 import { ProjectService } from "./project.service";
 import { assertSponsorshipAdmitted, readSponsorshipAdmissionFacts } from "./sponsorship-admission";
@@ -72,6 +73,38 @@ export interface SponsorshipFeePayment extends FeePaymentPort {
     transaction: Uint8Array,
     lifecycle: OwnedSubmissionLifecycle
   ): Promise<PreparedOwnedSubmission>;
+}
+
+/** Async-only wallets cannot reach a sync sponsor, including address and configuration reads. */
+function syncSponsorshipProvider(
+  env: Env,
+  scope: SponsorshipMovementScope,
+  provider: FeePaymentPort
+): FeePaymentPort {
+  const admit = async () => {
+    if (scope.custodyWalletId !== null)
+      await assertSynchronousCustodyWallet(env, {
+        organizationId: scope.organizationId,
+        projectId: scope.projectId,
+        custodyWalletId: scope.custodyWalletId,
+        movement: scope.movement,
+      });
+  };
+  return {
+    providerId: provider.providerId,
+    getFeePayer: async () => {
+      await admit();
+      return provider.getFeePayer();
+    },
+    getSponsorshipConfiguration: async () => {
+      await admit();
+      return provider.getSponsorshipConfiguration();
+    },
+    signAsFeePayer: async (transaction) => {
+      await admit();
+      return provider.signAsFeePayer(transaction);
+    },
+  };
 }
 
 /**
@@ -218,7 +251,10 @@ export function createSponsorshipFeePayment<Module extends SdpModule = never>(
     movement,
     custodyWalletId: subject.custodyWalletId,
   };
-  const provider = withRefusalEvents(instrumentedAdapter(env, buildKoraUserId(admitted)), admitted);
+  const provider = withRefusalEvents(
+    syncSponsorshipProvider(env, admitted, instrumentedAdapter(env, buildKoraUserId(admitted))),
+    admitted
+  );
   const mode = getDeploymentMode(env);
   switch (mode) {
     case "managed":
