@@ -192,7 +192,7 @@ export function ApiKeyAuthoringWorkspace({
       >
         <form
           id={formId}
-          className="flex flex-col gap-6"
+          className="flex flex-col gap-10"
           onSubmit={(event) => {
             event.preventDefault();
             handleCreate();
