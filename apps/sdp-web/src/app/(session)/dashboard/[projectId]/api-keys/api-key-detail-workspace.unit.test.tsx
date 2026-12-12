@@ -271,6 +271,19 @@ describe("ApiKeyDetailWorkspace in-place editing", () => {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
   });
+
+  it("holds a Wallets save while Selected wallets has none ticked", async () => {
+    serveKey(KEY, noWrite, KEY);
+    const user = renderKey(KEY);
+    switchTab("?tab=configuration");
+
+    const wallets = required(screen.getByRole("heading", { name: "Wallets" }).closest("section"));
+    await user.click(within(wallets).getByRole("button", { name: "Edit" }));
+    expect(button("Save")).toHaveProperty("disabled", false);
+    await user.click(within(wallets).getByRole("radio", { name: /^Selected wallets/ }));
+
+    expect(button("Save")).toHaveProperty("disabled", true);
+  });
 });
 
 describe("ApiKeyDetailWorkspace key actions while a section saves", () => {

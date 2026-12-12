@@ -25,6 +25,8 @@ test.describe
 
       await page.getByRole("link", { name: "Create key", exact: true }).click();
       await page.getByLabel("Name").fill(keyName);
+      await page.getByRole("combobox", { name: "Wallet access" }).click();
+      await page.getByRole("option", { name: "All wallets in this project" }).click();
       await page.getByRole("button", { name: "Create key" }).click();
       await expect(page.getByText("API key generated")).toBeVisible({ timeout: 120_000 });
       await page.getByRole("button", { name: "Done", exact: true }).click();

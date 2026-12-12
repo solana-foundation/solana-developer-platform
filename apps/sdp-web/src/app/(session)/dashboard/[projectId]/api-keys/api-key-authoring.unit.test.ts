@@ -9,6 +9,8 @@ import {
   type ApiKeyAccessRole,
   type ApiKeyAuthoringDraft,
   type ApiKeyCreateForm,
+  type ApiKeyWalletAccess,
+  type ApiKeyWalletAccessResolution,
   accessPresetGrants,
   accessRoleOf,
   apiKeyCreateDraft,
@@ -20,9 +22,9 @@ import {
   grantModuleRows,
   grantToggleState,
   heldGrantsNotOffered,
+  resolveWalletAccess,
   summarizeGrants,
   toggleGrant,
-  walletScopeOf,
 } from "./api-key-authoring";
 
 describe("API-key authoring: wallet access", () => {
@@ -41,14 +43,17 @@ describe("API-key authoring: wallet access", () => {
     });
   });
 
-  it("follows the grants until a scope is picked: execute on selected wallets, else all", () => {
-    const followsGrants = { kind: "followsGrants" } as const;
-    expect(walletScopeOf(followsGrants, ["transfers.execute"])).toBe("selected");
-    expect(walletScopeOf(followsGrants, ["transfers.read", "recurring.manage"])).toBe("all");
-    expect(walletScopeOf({ kind: "chosen", scope: "all" }, ["transfers.execute"])).toBe("all");
-    expect(walletScopeOf({ kind: "chosen", scope: "selected" }, ["transfers.read"])).toBe(
-      "selected"
-    );
+  it.each<[string, ApiKeyWalletAccess, ApiKeyWalletAccessResolution]>([
+    ["not chosen yet", { kind: "unchosen" }, { kind: "incomplete" }],
+    ["selected with no wallet picked", { kind: "selected", walletIds: [] }, { kind: "incomplete" }],
+    ["all wallets", { kind: "all" }, { kind: "ready", walletScope: "all", selectedWalletIds: [] }],
+    [
+      "selected with a wallet picked",
+      { kind: "selected", walletIds: ["cwlt_a"] },
+      { kind: "ready", walletScope: "selected", selectedWalletIds: ["cwlt_a"] },
+    ],
+  ])("resolves wallet access %s", (_case, access, resolution) => {
+    expect(resolveWalletAccess(access)).toEqual(resolution);
   });
 });
 
@@ -229,21 +234,20 @@ const NOW_MS = Date.parse("2026-03-01T12:00:00.000Z");
 const READY_FORM: ApiKeyCreateForm = {
   name: "k".repeat(100),
   grants: ["transfers.execute"],
-  walletScope: { kind: "chosen", scope: "selected" },
-  selectedWalletIds: [],
+  walletAccess: { kind: "selected", walletIds: ["cwlt_a"] },
   expiry: { kind: "never" },
   allowedIps: "203.0.113.10",
 };
 
 describe("API-key authoring: create readiness", () => {
-  it("drafts a complete form, a selected key with no wallet yet included", () => {
+  it("drafts a complete form with its selected wallets", () => {
     expect(apiKeyCreateDraft(READY_FORM, NOW_MS)).toEqual({
       kind: "ready",
       draft: {
         name: "k".repeat(100),
         grants: ["transfers.execute"],
         walletScope: "selected",
-        selectedWalletIds: [],
+        selectedWalletIds: ["cwlt_a"],
         expiresAt: "",
         allowedIps: "203.0.113.10",
       },
@@ -254,6 +258,7 @@ describe("API-key authoring: create readiness", () => {
     ["a blank name", { name: "   " }],
     ["a name over 100 characters", { name: "k".repeat(101) }],
     ["no grants", { grants: [] }],
+    ["wallet access not chosen yet", { walletAccess: { kind: "unchosen" } }],
     ["an allowed IP that is not one", { allowedIps: "203.0.113.10\nnot-an-ip" }],
     ["a custom expiry not picked yet", { expiry: { kind: "custom", wallTime: null } }],
     ["a custom expiry in the past", { expiry: { kind: "custom", wallTime: "2026-02-27T12:00" } }],

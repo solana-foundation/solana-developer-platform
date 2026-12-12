@@ -44,7 +44,7 @@ test.describe
       await page.getByRole("combobox", { name: "API permissions" }).click();
       await page.getByRole("option", { name: "Read only" }).click();
       await page.getByRole("combobox", { name: "Wallet access" }).click();
-      await page.getByRole("option", { name: "Restricted wallet access" }).click();
+      await page.getByRole("option", { name: "Selected wallets" }).click();
       const walletRow = page
         .locator("label")
         .filter({ has: page.getByRole("checkbox", { name: /^Select / }) })
