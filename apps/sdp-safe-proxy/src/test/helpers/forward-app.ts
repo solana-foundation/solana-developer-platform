@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import type { TestContext } from "node:test";
+import { CUSTODY_MODES } from "@sdp/types/custody";
 import type { SdpReleaseChannel } from "@sdp/types/release-channels";
 import { SAFE_PROXY_CALLERS, type SafeProxyCaller } from "@sdp/types/safe-proxy";
 import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
@@ -57,6 +58,7 @@ const LogLine = z.strictObject({
   provider: providerSchema.nullable(),
   cluster: z.enum(SOLANA_CLUSTERS).nullable(),
   endpoint: z.string().nullable(),
+  custody_mode: z.enum(CUSTODY_MODES).nullable(),
   error: z.string().nullable(),
   store_cause: z.string().nullable(),
   status: z.number(),
