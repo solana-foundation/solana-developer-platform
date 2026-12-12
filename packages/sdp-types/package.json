@@ -34,6 +34,11 @@
       "import": "./src/audit.ts",
       "default": "./src/audit.ts"
     },
+    "./canonical-json.model": {
+      "types": "./src/canonical-json.model.ts",
+      "import": "./src/canonical-json.model.ts",
+      "default": "./src/canonical-json.model.ts"
+    },
     "./counterparties": {
       "types": "./src/counterparties.ts",
       "import": "./src/counterparties.ts",

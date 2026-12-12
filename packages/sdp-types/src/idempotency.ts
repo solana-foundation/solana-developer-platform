@@ -99,6 +99,10 @@ export type CanonicalJsonValue =
  * equal values always produce equal text whatever the runtime's locale. The
  * API's Idempotency-Key fingerprints and the dashboard's browser keys both use
  * it, so a body that only reorders keys is one request on either side.
+ *
+ * The algorithm is mirrored and formally verified in `canonical-json.model.ts`
+ * (`lsc check --backend=dafny`); this object branch is extracted into
+ * `canonicalObjectText` so the parity test runs both spellings on one input.
  */
 export function canonicalJson(value: CanonicalJsonValue): string {
   if (value === null || typeof value !== "object") {
@@ -107,10 +111,32 @@ export function canonicalJson(value: CanonicalJsonValue): string {
   if (Array.isArray(value)) {
     return `[${value.map(canonicalJson).join(",")}]`;
   }
-  const members = Object.keys(value)
-    // With no comparator, sort orders strings by UTF-16 code unit: RFC 8785's order.
-    .sort()
-    // SAFETY: every key comes from Object.keys(value), so the member is present.
-    .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key] as CanonicalJsonValue)}`);
+  return canonicalObjectText(
+    Object.keys(value)
+      // With no comparator, sort orders strings by UTF-16 code unit: RFC 8785's order.
+      .sort()
+      // SAFETY: every key comes from Object.keys(value), so the member is present.
+      .map((key) => ({ key, value: value[key] as CanonicalJsonValue })),
+  );
+}
+
+/** One object member on the way into `canonicalObjectText`. */
+export interface CanonicalJsonEntry {
+  key: string;
+  value: CanonicalJsonValue;
+}
+
+/**
+ * Serializes an object as canonical JSON from entries already ordered the way
+ * `Object.keys(value).sort()` orders them: keys spelled by `JSON.stringify`,
+ * member values canonicalized in entry order, joined with commas inside
+ * braces. The object branch of `canonicalJson`, extracted so the verified
+ * model and the parity test can run the exact spelling the middleware's
+ * fingerprints use.
+ */
+export function canonicalObjectText(entries: CanonicalJsonEntry[]): string {
+  const members = entries.map(
+    (entry) => `${JSON.stringify(entry.key)}:${canonicalJson(entry.value)}`,
+  );
   return `{${members.join(",")}}`;
 }
