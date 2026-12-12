@@ -21,15 +21,12 @@ test.describe
       await page.goto(projectHref(projects.sandbox, "/dashboard/api-keys"));
       const productionTab = await page.context().newPage();
       await productionTab.goto(projectHref(projects.production, "/dashboard/api-keys"));
-      await expect(productionTab.getByText("No API keys yet")).toBeVisible();
+      await expect(productionTab.getByText("You haven’t created an API key yet")).toBeVisible();
 
       await page.getByRole("link", { name: "Create key", exact: true }).click();
       await page.getByLabel("Name").fill(keyName);
-      await page.getByRole("button", { name: "Continue" }).click();
-      // A read-only grant leaves the key on all wallets, so Access needs no pick.
-      await page.getByRole("checkbox", { name: "Read on Transfers" }).check();
-      await page.getByRole("button", { name: "Continue" }).click();
-      await page.getByRole("button", { name: "Continue" }).click();
+      await page.getByRole("combobox", { name: "Wallet access" }).click();
+      await page.getByRole("option", { name: "All wallets in this project" }).click();
       await page.getByRole("button", { name: "Create key" }).click();
       await expect(page.getByText("API key generated")).toBeVisible({ timeout: 120_000 });
       await page.getByRole("button", { name: "Done", exact: true }).click();
@@ -37,7 +34,7 @@ test.describe
       await page.goto(projectHref(projects.sandbox, "/dashboard/api-keys"));
       await expect(page.getByRole("row", { name: keyName })).toBeVisible({ timeout: 120_000 });
       await productionTab.reload();
-      await expect(productionTab.getByText("No API keys yet")).toBeVisible();
+      await expect(productionTab.getByText("You haven’t created an API key yet")).toBeVisible();
       await expect(productionTab.getByRole("row", { name: keyName })).toHaveCount(0);
     });
 

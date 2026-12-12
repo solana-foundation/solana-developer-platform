@@ -1,7 +1,6 @@
 "use client";
 
 import type { Action } from "@sdp/types/actions";
-import type { ApiKeyWalletScope } from "@sdp/types/api-keys";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
 import { Button } from "@sdp/ui/button";
 import { Input } from "@sdp/ui/input";
@@ -11,6 +10,11 @@ import { useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { dateTimePickerValue, parseBrowserDateTimePickerValue } from "@/lib/date-format";
 import { invalidAllowedIps } from "@/lib/ip-allowlist-input";
+import {
+  type ApiKeyWalletAccess,
+  resolveWalletAccess,
+  walletAccessOfKey,
+} from "./api-key-authoring";
 import {
   ApiKeyAllowedIpsField,
   ApiKeyExpiryField,
@@ -238,24 +242,24 @@ export function WalletsSectionForm({
   onSave,
   onCancel,
 }: SectionFormProps & { wallets: readonly PaymentsDashboardWallet[] }) {
-  const [access, setAccess] = useState<{
-    walletScope: ApiKeyWalletScope;
-    selectedWalletIds: string[];
-  }>({ walletScope: apiKey.walletScope, selectedWalletIds: apiKey.walletIds });
+  const [access, setAccess] = useState<ApiKeyWalletAccess>(() => walletAccessOfKey(apiKey));
+  const resolved = resolveWalletAccess(access);
   return (
     <SectionForm
       title={title}
       stage={stage}
-      canSave
-      onSave={() => onSave({ section: "wallets", ...access })}
+      canSave={resolved.kind === "ready"}
+      onSave={() => {
+        if (resolved.kind !== "ready") return;
+        onSave({
+          section: "wallets",
+          walletScope: resolved.walletScope,
+          selectedWalletIds: resolved.selectedWalletIds,
+        });
+      }}
       onCancel={onCancel}
     >
-      <ApiKeyWalletAccessFields
-        walletScope={access.walletScope}
-        selectedWalletIds={access.selectedWalletIds}
-        wallets={wallets}
-        onChange={(change) => setAccess((current) => ({ ...current, ...change }))}
-      />
+      <ApiKeyWalletAccessFields access={access} wallets={wallets} onChange={setAccess} />
     </SectionForm>
   );
 }

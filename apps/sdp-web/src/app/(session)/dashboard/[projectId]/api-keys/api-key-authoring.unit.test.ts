@@ -6,31 +6,33 @@ import {
 } from "@sdp/types/release-channels";
 import { describe, expect, it } from "vitest";
 import {
+  type ApiKeyAccessRole,
   type ApiKeyAuthoringDraft,
+  type ApiKeyCreateForm,
+  type ApiKeyWalletAccess,
+  type ApiKeyWalletAccessResolution,
+  accessPresetGrants,
+  accessRoleOf,
+  apiKeyCreateDraft,
   buildEndpointWalletPayload,
   clearModuleGrants,
   clearOfferedGrants,
-  createApiKeyAuthoringDraft,
-  defaultWalletScopeForGrants,
   everythingGrants,
   grantableActionsInChannel,
   grantModuleRows,
   grantToggleState,
   heldGrantsNotOffered,
+  resolveWalletAccess,
   summarizeGrants,
   toggleGrant,
 } from "./api-key-authoring";
 
-function draftWith(overrides: Partial<ApiKeyAuthoringDraft>): ApiKeyAuthoringDraft {
-  return { ...createApiKeyAuthoringDraft(), ...overrides };
-}
-
 describe("API-key authoring: wallet access", () => {
   it("sends a selected key's custody wallet ids, and none for all wallets", () => {
-    const selected = draftWith({
+    const selected: Pick<ApiKeyAuthoringDraft, "walletScope" | "selectedWalletIds"> = {
       walletScope: "selected",
       selectedWalletIds: ["cwlt_a", "cwlt_b", "cwlt_a"],
-    });
+    };
 
     expect(buildEndpointWalletPayload(selected)).toEqual({
       walletScope: "selected",
@@ -41,10 +43,17 @@ describe("API-key authoring: wallet access", () => {
     });
   });
 
-  it("starts a key that can execute on selected wallets, and a read-only key on all", () => {
-    expect(defaultWalletScopeForGrants(["transfers.read", "transfers.execute"])).toBe("selected");
-    expect(defaultWalletScopeForGrants(["transfers.read", "recurring.manage"])).toBe("all");
-    expect(defaultWalletScopeForGrants([])).toBe("all");
+  it.each<[string, ApiKeyWalletAccess, ApiKeyWalletAccessResolution]>([
+    ["not chosen yet", { kind: "unchosen" }, { kind: "incomplete" }],
+    ["selected with no wallet picked", { kind: "selected", walletIds: [] }, { kind: "incomplete" }],
+    ["all wallets", { kind: "all" }, { kind: "ready", walletScope: "all", selectedWalletIds: [] }],
+    [
+      "selected with a wallet picked",
+      { kind: "selected", walletIds: ["cwlt_a"] },
+      { kind: "ready", walletScope: "selected", selectedWalletIds: ["cwlt_a"] },
+    ],
+  ])("resolves wallet access %s", (_case, access, resolution) => {
+    expect(resolveWalletAccess(access)).toEqual(resolution);
   });
 });
 
@@ -148,5 +157,114 @@ describe("API-key authoring: grant toggles", () => {
       { module: "transfers", verbs: ["read", "execute"] },
       { module: "wallets", verbs: ["read"] },
     ]);
+  });
+});
+
+const PRESET_OFFER: Action[] = [
+  "transfers.read",
+  "transfers.execute",
+  "recurring.read",
+  "recurring.manage",
+  "recurring.execute",
+  "issuance.read",
+  "issuance.enforce",
+  "issuance.authority",
+];
+
+describe("API-key authoring: access roles", () => {
+  it("builds each role from the offered actions, storing no read a write includes", () => {
+    expect(accessPresetGrants("read_only", PRESET_OFFER)).toEqual([
+      "transfers.read",
+      "recurring.read",
+      "issuance.read",
+    ]);
+    expect(accessPresetGrants("developer", PRESET_OFFER)).toEqual([
+      "transfers.read",
+      "recurring.manage",
+      "issuance.read",
+    ]);
+    expect(accessPresetGrants("admin", PRESET_OFFER)).toEqual([
+      "transfers.execute",
+      "recurring.manage",
+      "recurring.execute",
+      "issuance.read",
+      "issuance.enforce",
+      "issuance.authority",
+    ]);
+  });
+
+  it.each<[string, Action[], ApiKeyAccessRole]>([
+    ["read only", ["issuance.read", "recurring.read", "transfers.read"], "read_only"],
+    [
+      "developer, with a read its manage includes",
+      ["recurring.read", "recurring.manage", "transfers.read", "issuance.read"],
+      "developer",
+    ],
+    [
+      "admin",
+      [
+        "transfers.execute",
+        "recurring.manage",
+        "recurring.execute",
+        "issuance.read",
+        "issuance.enforce",
+        "issuance.authority",
+      ],
+      "admin",
+    ],
+    [
+      "one grant past developer",
+      ["transfers.execute", "recurring.manage", "issuance.read"],
+      "custom",
+    ],
+    ["no grants", [], "custom"],
+  ])("derives %s", (_case, grants, role) => {
+    expect(accessRoleOf(grants, PRESET_OFFER)).toBe(role);
+  });
+
+  it("names the lowest role when the offered actions make two the same", () => {
+    expect(
+      accessRoleOf(["transfers.read", "wallets.read"], ["transfers.read", "wallets.read"])
+    ).toBe("read_only");
+  });
+});
+
+const NOW_MS = Date.parse("2026-03-01T12:00:00.000Z");
+
+const READY_FORM: ApiKeyCreateForm = {
+  name: "k".repeat(100),
+  grants: ["transfers.execute"],
+  walletAccess: { kind: "selected", walletIds: ["cwlt_a"] },
+  expiry: { kind: "never" },
+  allowedIps: "203.0.113.10",
+};
+
+describe("API-key authoring: create readiness", () => {
+  it("drafts a complete form with its selected wallets", () => {
+    expect(apiKeyCreateDraft(READY_FORM, NOW_MS)).toEqual({
+      kind: "ready",
+      draft: {
+        name: "k".repeat(100),
+        grants: ["transfers.execute"],
+        walletScope: "selected",
+        selectedWalletIds: ["cwlt_a"],
+        expiresAt: "",
+        allowedIps: "203.0.113.10",
+      },
+    });
+  });
+
+  it.each<[string, Partial<ApiKeyCreateForm>]>([
+    ["a blank name", { name: "   " }],
+    ["a name over 100 characters", { name: "k".repeat(101) }],
+    ["no grants", { grants: [] }],
+    ["wallet access not chosen yet", { walletAccess: { kind: "unchosen" } }],
+    ["an allowed IP that is not one", { allowedIps: "203.0.113.10\nnot-an-ip" }],
+    ["a custom expiry not picked yet", { expiry: { kind: "custom", wallTime: null } }],
+    ["a custom expiry in the past", { expiry: { kind: "custom", wallTime: "2026-02-27T12:00" } }],
+  ])("holds back a form with %s", (_case, change) => {
+    expect(apiKeyCreateDraft({ ...READY_FORM, ...change }, NOW_MS)).toEqual({
+      kind: "incomplete",
+    });
   });
 });

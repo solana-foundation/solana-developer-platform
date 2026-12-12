@@ -12,11 +12,8 @@ import {
 } from "@sdp/types/actions";
 import type { ApiKeyWalletScope } from "@sdp/types/api-keys";
 import type { SdpModule } from "@sdp/types/release-channels";
+import { parseBrowserDateTimePickerValue } from "@/lib/date-format";
 import { invalidAllowedIps } from "@/lib/ip-allowlist-input";
-
-export const API_KEY_AUTHORING_STEPS = ["details", "permissions", "wallets", "review"] as const;
-
-export type ApiKeyAuthoringStep = (typeof API_KEY_AUTHORING_STEPS)[number];
 
 export interface ApiKeyAuthoringDraft {
   name: string;
@@ -29,17 +26,6 @@ export interface ApiKeyAuthoringDraft {
   grants: Action[];
   /** The key's IP allowlist as typed: one address or CIDR range per line. */
   allowedIps: string;
-}
-
-export function createApiKeyAuthoringDraft(): ApiKeyAuthoringDraft {
-  return {
-    name: "",
-    expiresAt: "",
-    walletScope: "all",
-    selectedWalletIds: [],
-    grants: [],
-    allowedIps: "",
-  };
 }
 
 /**
@@ -181,20 +167,6 @@ export function summarizeGrants(
   return rows;
 }
 
-/** Whether any grant lets the key move money or sign (an `execute` action). */
-function grantsIncludeExecute(grants: readonly Action[]): boolean {
-  return grants.some((grant) => actionVerbOf(grant) === "execute");
-}
-
-/**
- * The wallet scope a new key starts with, until the person picks one: a key
- * that can execute starts on Selected wallets, so it signs with nothing it
- * was not given (HOO-2099); a read-only key starts on All.
- */
-export function defaultWalletScopeForGrants(grants: readonly Action[]): ApiKeyWalletScope {
-  return grantsIncludeExecute(grants) ? "selected" : "all";
-}
-
 export type EndpointWalletPayload =
   | { walletScope: "all" }
   | { walletScope: "selected"; walletIds: string[] };
@@ -209,23 +181,220 @@ export function buildEndpointWalletPayload(
   return { walletScope: "selected", walletIds: Array.from(new Set(draft.selectedWalletIds)) };
 }
 
-/** Whether the draft has what a step needs before the next one opens. */
-export function isAuthoringStepComplete(
-  step: ApiKeyAuthoringStep,
-  draft: ApiKeyAuthoringDraft
-): boolean {
-  switch (step) {
-    case "details":
-      return draft.name.trim().length > 0 && invalidAllowedIps(draft.allowedIps).length === 0;
-    case "permissions":
-      return draft.grants.length > 0;
-    case "wallets":
-      return true;
-    case "review":
+export const API_KEY_ACCESS_PRESETS = ["read_only", "developer", "admin"] as const;
+
+export type ApiKeyAccessPreset = (typeof API_KEY_ACCESS_PRESETS)[number];
+
+export type ApiKeyAccessRole = ApiKeyAccessPreset | "custom";
+
+function presetHoldsVerb(preset: ApiKeyAccessPreset, verb: ActionVerb): boolean {
+  switch (preset) {
+    case "read_only":
+      return verb === "read";
+    case "developer":
+      return verb === "read" || verb === "manage";
+    case "admin":
       return true;
     default: {
-      const unknownStep: never = step;
-      throw new Error(`Unknown API-key authoring step: ${String(unknownStep)}`);
+      const unknownPreset: never = preset;
+      throw new Error(`Unknown API key access preset: ${String(unknownPreset)}`);
     }
   }
+}
+
+export function accessPresetGrants(
+  preset: ApiKeyAccessPreset,
+  offered: readonly Action[]
+): Action[] {
+  return withoutIncludedReads(
+    offered.filter((action) => presetHoldsVerb(preset, actionVerbOf(action)))
+  );
+}
+
+function sameGrants(left: readonly Action[], right: readonly Action[]): boolean {
+  return left.length === right.length && left.every((grant, index) => grant === right[index]);
+}
+
+export function accessRoleOf(
+  grants: readonly Action[],
+  offered: readonly Action[]
+): ApiKeyAccessRole {
+  if (grants.length === 0) return "custom";
+  const held = withoutIncludedReads(grants);
+  const preset = API_KEY_ACCESS_PRESETS.find((candidate) =>
+    sameGrants(held, accessPresetGrants(candidate, offered))
+  );
+  return preset === undefined ? "custom" : preset;
+}
+
+export type ApiKeyWalletAccess =
+  | { kind: "unchosen" }
+  | { kind: "all" }
+  | { kind: "selected"; walletIds: string[] };
+
+export function walletAccessOfKey(key: {
+  walletScope: ApiKeyWalletScope;
+  walletIds: string[];
+}): ApiKeyWalletAccess {
+  switch (key.walletScope) {
+    case "all":
+      return { kind: "all" };
+    case "selected":
+      return { kind: "selected", walletIds: key.walletIds };
+    default: {
+      const unknownScope: never = key.walletScope;
+      throw new Error(`Unknown wallet scope: ${String(unknownScope)}`);
+    }
+  }
+}
+
+export function withWalletScope(
+  access: ApiKeyWalletAccess,
+  scope: ApiKeyWalletScope
+): ApiKeyWalletAccess {
+  switch (scope) {
+    case "all":
+      return { kind: "all" };
+    case "selected":
+      return access.kind === "selected" ? access : { kind: "selected", walletIds: [] };
+    default: {
+      const unknownScope: never = scope;
+      throw new Error(`Unknown wallet scope: ${String(unknownScope)}`);
+    }
+  }
+}
+
+export type ApiKeyWalletAccessResolution =
+  | { kind: "ready"; walletScope: ApiKeyWalletScope; selectedWalletIds: string[] }
+  | { kind: "incomplete" };
+
+export function resolveWalletAccess(access: ApiKeyWalletAccess): ApiKeyWalletAccessResolution {
+  switch (access.kind) {
+    case "unchosen":
+      return { kind: "incomplete" };
+    case "all":
+      return { kind: "ready", walletScope: "all", selectedWalletIds: [] };
+    case "selected":
+      return access.walletIds.length === 0
+        ? { kind: "incomplete" }
+        : { kind: "ready", walletScope: "selected", selectedWalletIds: access.walletIds };
+    default: {
+      const unknownAccess: never = access;
+      throw new Error(`Unknown wallet access: ${JSON.stringify(unknownAccess)}`);
+    }
+  }
+}
+
+export const API_KEY_EXPIRY_PRESET_DAYS = [30, 90, 365] as const;
+
+export type ApiKeyExpiryPresetDays = (typeof API_KEY_EXPIRY_PRESET_DAYS)[number];
+
+export type ApiKeyExpiryChoice =
+  | { kind: "preset"; days: ApiKeyExpiryPresetDays }
+  | { kind: "custom"; wallTime: string | null }
+  | { kind: "never" };
+
+export type ApiKeyExpiryResolution =
+  | { kind: "at"; expiresAt: string }
+  | { kind: "never" }
+  | { kind: "unset" }
+  | { kind: "invalid" }
+  | { kind: "notInFuture" };
+
+const DAY_MS = 86_400_000;
+
+export function resolveApiKeyExpiry(
+  choice: ApiKeyExpiryChoice,
+  nowMs: number
+): ApiKeyExpiryResolution {
+  switch (choice.kind) {
+    case "preset":
+      return { kind: "at", expiresAt: new Date(nowMs + choice.days * DAY_MS).toISOString() };
+    case "never":
+      return { kind: "never" };
+    case "custom": {
+      if (choice.wallTime === null) return { kind: "unset" };
+      const expiresAt = parseBrowserDateTimePickerValue(choice.wallTime);
+      if (expiresAt === null) return { kind: "invalid" };
+      return Date.parse(expiresAt) > nowMs ? { kind: "at", expiresAt } : { kind: "notInFuture" };
+    }
+    default: {
+      const unknownChoice: never = choice;
+      throw new Error(`Unknown API key expiry choice: ${JSON.stringify(unknownChoice)}`);
+    }
+  }
+}
+
+export const API_KEY_NAME_MAX_LENGTH = 100;
+
+export type ApiKeyNameIssue = "empty" | "tooLong";
+
+export function apiKeyNameIssue(name: string): ApiKeyNameIssue | null {
+  const trimmed = name.trim();
+  if (trimmed.length === 0) return "empty";
+  return trimmed.length > API_KEY_NAME_MAX_LENGTH ? "tooLong" : null;
+}
+
+export interface ApiKeyCreateForm {
+  name: string;
+  grants: Action[];
+  walletAccess: ApiKeyWalletAccess;
+  expiry: ApiKeyExpiryChoice;
+  allowedIps: string;
+}
+
+export function createApiKeyCreateForm(offered: readonly Action[]): ApiKeyCreateForm {
+  return {
+    name: "",
+    grants: accessPresetGrants("developer", offered),
+    walletAccess: { kind: "unchosen" },
+    expiry: { kind: "preset", days: 90 },
+    allowedIps: "",
+  };
+}
+
+export type ApiKeyCreateDraftResult =
+  | { kind: "ready"; draft: ApiKeyAuthoringDraft }
+  | { kind: "incomplete" };
+
+function expiresAtField(expiry: ApiKeyExpiryResolution): string | null {
+  switch (expiry.kind) {
+    case "at":
+      return expiry.expiresAt;
+    case "never":
+      return "";
+    case "unset":
+    case "invalid":
+    case "notInFuture":
+      return null;
+    default: {
+      const unknownExpiry: never = expiry;
+      throw new Error(`Unknown API key expiry: ${JSON.stringify(unknownExpiry)}`);
+    }
+  }
+}
+
+export function apiKeyCreateDraft(form: ApiKeyCreateForm, nowMs: number): ApiKeyCreateDraftResult {
+  const expiresAt = expiresAtField(resolveApiKeyExpiry(form.expiry, nowMs));
+  const walletAccess = resolveWalletAccess(form.walletAccess);
+  if (
+    expiresAt === null ||
+    walletAccess.kind === "incomplete" ||
+    apiKeyNameIssue(form.name) !== null ||
+    form.grants.length === 0 ||
+    invalidAllowedIps(form.allowedIps).length > 0
+  ) {
+    return { kind: "incomplete" };
+  }
+  return {
+    kind: "ready",
+    draft: {
+      name: form.name,
+      expiresAt,
+      walletScope: walletAccess.walletScope,
+      selectedWalletIds: walletAccess.selectedWalletIds,
+      grants: form.grants,
+      allowedIps: form.allowedIps,
+    },
+  };
 }

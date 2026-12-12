@@ -421,12 +421,24 @@ function keysView(awaitingClock: boolean, rowCount: number): KeysView {
 
 function EmptyApiKeys() {
   const t = useTranslations();
-  const { dashboardAccess } = useDashboardWorkspace();
+  const projectHref = useProjectHref();
+  const { canManageApiKeys } = useDashboardWorkspace().dashboardAccess.capabilities;
   return (
     <ListEmptyState
       message={t("DashboardCustody.apiKeysPage.emptyTitle")}
       description={t("DashboardCustody.apiKeysPage.emptyDescription")}
-      action={dashboardAccess.capabilities.canManageApiKeys ? undefined : <ReadOnlyEmptyNote />}
+      hidesPageAction={canManageApiKeys}
+      action={
+        canManageApiKeys ? (
+          <Button asChild>
+            <Link href={projectHref(`${API_KEYS_PAGE_PATH}/new`)}>
+              {t("Shared.dashboardShell.createApiKey")}
+            </Link>
+          </Button>
+        ) : (
+          <ReadOnlyEmptyNote />
+        )
+      }
     />
   );
 }

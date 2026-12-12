@@ -1,6 +1,6 @@
 import { isValidIpRange } from "@sdp/ip/ip-range";
 import { ACTIONS, isApiKeyGrantableAction } from "@sdp/types/actions";
-import { API_KEY_WALLET_SCOPES } from "@sdp/types/api-keys";
+import { API_KEY_MAX_SIGNING_WALLETS, API_KEY_WALLET_SCOPES } from "@sdp/types/api-keys";
 import { timestampInputSchema } from "@sdp/types/timestamps";
 import { z } from "zod";
 
@@ -52,9 +52,6 @@ const retiredApiKeyFields = {
   signingWalletIds: retiredApiKeyField("signingWalletIds", WALLETS_REPLACEMENT),
   walletBindings: retiredApiKeyField("walletBindings", WALLETS_REPLACEMENT),
 };
-
-/** The most custody wallets one key may list. */
-const API_KEY_MAX_SIGNING_WALLETS = 100;
 
 /**
  * The custody wallets a selected key may sign with: exact `GET /v1/wallets`

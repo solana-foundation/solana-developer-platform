@@ -73,6 +73,9 @@ function renderKey(apiKey: ApiKeyDetail) {
 const header = () => screen.getByRole("banner");
 const button = (name: string) => screen.getByRole("button", { name });
 const nameField = () => within(header()).getByRole("textbox", { name: "Name" });
+/** Read fresh each time: Edit swaps the section's view for its form, a new element. */
+const walletsSection = () =>
+  required(screen.getByRole("heading", { name: "Wallets" }).closest("section"));
 
 async function setExpiryHour(user: ReturnType<typeof userEvent.setup>, hour: string) {
   await user.click(screen.getByLabelText("Expiration (optional)"));
@@ -271,6 +274,18 @@ describe("ApiKeyDetailWorkspace in-place editing", () => {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
   });
+
+  it("holds a Wallets save while Selected wallets has none ticked", async () => {
+    serveKey(KEY, noWrite, KEY);
+    const user = renderKey(KEY);
+    switchTab("?tab=configuration");
+
+    await user.click(within(walletsSection()).getByRole("button", { name: "Edit" }));
+    expect(button("Save")).toHaveProperty("disabled", false);
+    await user.click(within(walletsSection()).getByRole("radio", { name: /^Selected wallets/ }));
+
+    expect(button("Save")).toHaveProperty("disabled", true);
+  });
 });
 
 describe("ApiKeyDetailWorkspace key actions while a section saves", () => {
@@ -306,8 +321,7 @@ describe("ApiKeyDetailWorkspace key actions while a section saves", () => {
     const user = renderKey(KEY);
     switchTab("?tab=configuration");
 
-    const wallets = required(screen.getByRole("heading", { name: "Wallets" }).closest("section"));
-    await user.click(within(wallets).getByRole("button", { name: "Edit" }));
+    await user.click(within(walletsSection()).getByRole("button", { name: "Edit" }));
     await user.click(button("Save"));
     await waitFor(() => expect(sentDashboardWrites(fetchMock)).toHaveLength(1));
 

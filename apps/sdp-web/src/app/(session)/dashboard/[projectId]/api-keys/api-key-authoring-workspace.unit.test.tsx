@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 
+import type { Action } from "@sdp/types/actions";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
-import { isModuleInReleaseChannel, SDP_RAMP_PROVIDER_MATURITY } from "@sdp/types/release-channels";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { z } from "zod";
+import { replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
 import {
   dashboardDataResponse,
   dashboardErrorResponse,
@@ -19,7 +19,7 @@ import { required } from "@/test/required";
 import { stubResizeObserver } from "@/test/resize-observer";
 import { FreshSWRCache } from "@/test/swr";
 import { syntheticWalletAddress } from "@/test/wallets";
-import { everythingGrants, grantableActionsInChannel } from "./api-key-authoring";
+import { restoreWindowLocation } from "@/test/window-location";
 import { ApiKeyAuthoringWorkspace } from "./api-key-authoring-workspace";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
@@ -40,19 +40,24 @@ const WALLET_A: PaymentsDashboardWallet = {
   isRuntimeExecutionAllowed: true,
 };
 const WALLET_B: PaymentsDashboardWallet = {
-  ...WALLET_A,
   id: "wallet_b",
   walletId: "wallet_b",
   publicKey: syntheticWalletAddress(2),
   label: "Ops",
+  isRuntimeExecutionAllowed: false,
 };
-const WALLETS = [WALLET_A, WALLET_B];
 
-// A stable deployment, as production runs (code standards: gate with stable-capped flags).
-const STABLE_ACTIONS = grantableActionsInChannel((module) =>
-  isModuleInReleaseChannel("stable", module, SDP_RAMP_PROVIDER_MATURITY)
-);
+const OFFERED: Action[] = [
+  "transfers.read",
+  "transfers.execute",
+  "recurring.read",
+  "recurring.manage",
+  "recurring.execute",
+  "wallets.read",
+];
+const DEVELOPER_GRANTS = ["transfers.read", "recurring.manage", "wallets.read"];
 
+const NOW = "2026-03-01T12:00:00.000Z";
 const NEW_KEY_SECRET = "sf_test_new_key_secret";
 
 function Providers({ children }: { children: ReactNode }) {
@@ -63,150 +68,177 @@ function Providers({ children }: { children: ReactNode }) {
   );
 }
 
-/** Answers the background wallet read with the seeded wallets, and every write with `write`. */
-function answerWalletsAnd(write: () => Response) {
+/** Answers the background wallet read with both wallets, and every write with `write`. */
+function answerWalletsAnd(write: () => Response | Promise<Response>) {
   return stubDashboardFetch(({ method }) =>
-    method === "GET" ? Response.json({ data: { wallets: WALLETS } }) : write()
+    method === "GET" ? Response.json({ data: { wallets: [WALLET_A, WALLET_B] } }) : write()
   );
 }
 
-async function openPermissionsStep() {
-  const user = userEvent.setup();
-  render(<ApiKeyAuthoringWorkspace initialWallets={WALLETS} offeredActions={STABLE_ACTIONS} />, {
-    wrapper: Providers,
+function createdResponse() {
+  return dashboardDataResponse(201, {
+    apiKey: { id: "key_new", name: "Partner backend", key: NEW_KEY_SECRET, keyPrefix: "sf_t" },
   });
-  await user.type(screen.getByLabelText("Name"), "Partner backend");
-  await user.click(screen.getByRole("button", { name: "Continue" }));
+}
+
+function answerCreated() {
+  return answerWalletsAnd(createdResponse);
+}
+
+function renderNamedKey() {
+  const user = userEvent.setup();
+  render(
+    <ApiKeyAuthoringWorkspace initialWallets={[WALLET_A, WALLET_B]} offeredActions={OFFERED} />,
+    {
+      wrapper: Providers,
+    }
+  );
   return user;
 }
 
-async function openAccessStep() {
-  const user = await openPermissionsStep();
-  await user.click(screen.getByRole("checkbox", { name: "Execute on Transfers" }));
-  await user.click(screen.getByRole("button", { name: "Continue" }));
+async function openNamedKey() {
+  const user = renderNamedKey();
+  await user.type(screen.getByLabelText("Name"), "Partner backend");
   return user;
+}
+
+type FormSelect = "API permissions" | "Wallet access" | "Expires";
+
+function selectNamed(name: FormSelect) {
+  return screen.getByRole("combobox", { name });
+}
+
+async function openSelect(user: ReturnType<typeof userEvent.setup>, select: FormSelect) {
+  const trigger = selectNamed(select);
+  await user.click(trigger);
+  await waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("true"));
+}
+
+async function pick(user: ReturnType<typeof userEvent.setup>, select: FormSelect, option: string) {
+  await openSelect(user, select);
+  await user.click(await screen.findByRole("option", { name: option }));
+}
+
+async function openReadyKey() {
+  const user = await openNamedKey();
+  await pick(user, "Wallet access", "All wallets in this project");
+  return user;
+}
+
+function openTab(tab: "details" | "security") {
+  act(() => replaceDashboardSearchParams({ tab: tab === "details" ? null : tab }));
+}
+
+function createButton() {
+  return screen.getByRole("button", { name: "Create key" });
 }
 
 beforeEach(() => {
   resetDashboardNavigation();
+  vi.setSystemTime(new Date(NOW));
+  stubResizeObserver();
   answerWalletsAnd(() => dashboardErrorResponse(400, "No write expected"));
 });
 
 afterEach(() => {
   cleanup();
+  restoreWindowLocation();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.useRealTimers();
 });
 
-describe("ApiKeyAuthoringWorkspace permissions", () => {
-  it("shows one row per module in the release channel, and none outside it", async () => {
-    await openPermissionsStep();
+describe("ApiKeyAuthoringWorkspace access", () => {
+  it("opens the collapsed grid on the role's grants, and a single edit there shows Custom until a role is picked", async () => {
+    const user = renderNamedKey();
+    const viewPermissions = screen.getByRole("button", { name: "View permissions" });
+    expect(viewPermissions.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("checkbox")).toBeNull();
 
-    expect(screen.getByRole("group", { name: "Transfers" })).toBeTruthy();
-    expect(screen.getByRole("group", { name: "Recurring payments" })).toBeTruthy();
-    expect(screen.queryByRole("group", { name: "Issuance" })).toBeNull();
-  });
+    await user.click(viewPermissions);
+    expect(screen.getByRole("checkbox", { name: "Manage on Recurring payments" })).toHaveProperty(
+      "checked",
+      true
+    );
+    expect(screen.getByRole("checkbox", { name: "Execute on Transfers" })).toHaveProperty(
+      "checked",
+      false
+    );
+    expect(selectNamed("API permissions").textContent).toBe("Developer");
 
-  it("offers only each module's own verbs", async () => {
-    await openPermissionsStep();
+    await user.click(screen.getByRole("checkbox", { name: "Execute on Transfers" }));
+    expect(selectNamed("API permissions").textContent).toBe("Custom");
+    expect(screen.getByText("5 permissions")).toBeTruthy();
+    const includedRead = screen.getByRole("checkbox", { name: "Read on Transfers" });
+    expect(includedRead).toHaveProperty("checked", true);
+    expect(includedRead.hasAttribute("disabled")).toBe(true);
 
-    const transfers = within(screen.getByRole("group", { name: "Transfers" }));
-    expect(transfers.getAllByRole("checkbox").map((box) => box.getAttribute("aria-label"))).toEqual(
-      ["Read on Transfers", "Execute on Transfers"]
+    await openSelect(user, "API permissions");
+    expect(
+      (await screen.findByRole("option", { name: "Custom" })).getAttribute("aria-disabled")
+    ).toBe("true");
+    await user.click(screen.getByRole("option", { name: "Read only" }));
+    expect(selectNamed("API permissions").textContent).toBe("Read only");
+    expect(screen.getByRole("checkbox", { name: "Execute on Transfers" })).toHaveProperty(
+      "checked",
+      false
+    );
+    expect(screen.getByRole("checkbox", { name: "Manage on Recurring payments" })).toHaveProperty(
+      "checked",
+      false
     );
   });
+});
 
-  it("blocks Continue until something is granted, then locks the Read a write includes", async () => {
-    const user = await openPermissionsStep();
-    const continueButton = screen.getByRole("button", { name: "Continue" });
-    expect(continueButton.hasAttribute("disabled")).toBe(true);
-
-    await user.click(screen.getByRole("checkbox", { name: "Manage on Recurring payments" }));
-    await user.click(screen.getByRole("checkbox", { name: "Execute on Recurring payments" }));
-
-    const read = screen.getByRole("checkbox", { name: "Read on Recurring payments" });
-    expect(read).toHaveProperty("checked", true);
-    expect(read.hasAttribute("disabled")).toBe(true);
-    expect(continueButton.hasAttribute("disabled")).toBe(false);
+describe("ApiKeyAuthoringWorkspace wallets", () => {
+  it("counts the ticked wallets out of every wallet, signing or not, when restricted", async () => {
+    const user = renderNamedKey();
+    await pick(user, "Wallet access", "Selected wallets");
+    expect(screen.getByText("0 of 2 selected")).toBeTruthy();
+    await user.click(screen.getByRole("checkbox", { name: "Select Ops" }));
+    expect(screen.getByText("1 of 2 selected")).toBeTruthy();
+    await user.click(screen.getByRole("checkbox", { name: "Select Treasury" }));
+    expect(screen.getByText("2 of 2 selected")).toBeTruthy();
   });
 
-  it("saves Everything as the explicit list of offered actions, less included reads", async () => {
-    const fetchMock = answerWalletsAnd(() =>
-      dashboardDataResponse(201, {
-        apiKey: { id: "key_new", name: "Partner backend", key: NEW_KEY_SECRET, keyPrefix: "sf_t" },
-      })
-    );
-    const user = await openPermissionsStep();
-    await user.click(screen.getByRole("button", { name: "Everything" }));
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-    await user.click(screen.getByRole("radio", { name: /All wallets/ }));
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-    await user.click(screen.getByRole("button", { name: "Create key" }));
+  it("keeps the chosen wallet access, and leaves it unchosen, when the role changes", async () => {
+    const fetchMock = answerCreated();
+    const user = await openNamedKey();
+    await pick(user, "API permissions", "Admin");
+    expect(selectNamed("Wallet access").textContent).toBe("Choose wallet access");
+
+    await pick(user, "Wallet access", "Selected wallets");
+    await user.click(screen.getByRole("checkbox", { name: "Select Ops" }));
+    await pick(user, "API permissions", "Read only");
+    expect(selectNamed("Wallet access").textContent).toBe("Selected wallets");
+    expect(screen.getByRole("checkbox", { name: "Select Ops" })).toHaveProperty("checked", true);
+    await user.click(createButton());
+
     await screen.findByDisplayValue(NEW_KEY_SECRET);
-
-    // `everythingGrants` is pinned on its own; this proves the button saves what it returns.
-    const [write, ...more] = sentDashboardWrites(fetchMock);
-    expect(more).toEqual([]);
-    expect(z.object({ grants: z.array(z.string()) }).parse(required(write).body).grants).toEqual(
-      everythingGrants(STABLE_ACTIONS)
-    );
-  });
-
-  it("allows an execute key to keep zero selected signing wallets", async () => {
-    await openAccessStep();
-    expect(screen.getByRole("radio", { name: /Selected wallets/ })).toHaveProperty("checked", true);
-    expect(screen.getByRole("button", { name: "Continue" }).hasAttribute("disabled")).toBe(false);
+    expect(sentDashboardWrites(fetchMock).map((write) => write.body)).toEqual([
+      {
+        name: "Partner backend",
+        grants: ["transfers.read", "recurring.read", "wallets.read"],
+        walletScope: "selected",
+        walletIds: [WALLET_B.id],
+        expiresAt: "2026-05-30T12:00:00.000Z",
+      },
+    ]);
   });
 });
 
 describe("ApiKeyAuthoringWorkspace saving", () => {
-  it("shows a picked expiry in the viewer's time zone and sends it in UTC", async () => {
+  it("holds Create until wallet access is chosen, then creates a Developer key expiring 90 days from Create, shows its secret once, and Done opens it", async () => {
     vi.stubEnv("TZ", "America/Toronto");
-    vi.setSystemTime(new Date("2026-03-01T12:00:00.000Z"));
-    stubResizeObserver();
-    const fetchMock = answerWalletsAnd(() =>
-      dashboardDataResponse(201, {
-        apiKey: { id: "key_new", name: "Partner backend", key: NEW_KEY_SECRET, keyPrefix: "sf_t" },
-      })
-    );
-    const user = userEvent.setup();
-    render(<ApiKeyAuthoringWorkspace initialWallets={WALLETS} offeredActions={STABLE_ACTIONS} />, {
-      wrapper: Providers,
-    });
-
+    const fetchMock = answerCreated();
+    const user = renderNamedKey();
+    expect(screen.getByText(/^Expires on May 30, 2026.*8:00\sAM$/)).toBeTruthy();
     await user.type(screen.getByLabelText("Name"), "Partner backend");
-    await user.click(screen.getByLabelText("Expiration (optional)"));
-    await user.click(screen.getByRole("button", { name: /March 8th, 2026/ }));
-    await user.click(screen.getByRole("combobox", { name: "Time Hours" }));
-    await user.click(screen.getByRole("option", { name: "03" }));
-    await user.click(screen.getByRole("button", { name: "Done" }));
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-    await user.click(screen.getByRole("checkbox", { name: "Execute on Transfers" }));
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(createButton().hasAttribute("disabled")).toBe(true);
+    await pick(user, "Wallet access", "All wallets in this project");
 
-    expect(screen.getByText(/Mar 08, 2026.*03:00 AM EDT/)).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Create key" }));
-
-    expect(await screen.findByDisplayValue(NEW_KEY_SECRET)).toBeTruthy();
-    expect(sentDashboardWrites(fetchMock)).toEqual([
-      expect.objectContaining({
-        body: expect.objectContaining({ expiresAt: "2026-03-08T07:00:00.000Z" }),
-      }),
-    ]);
-  });
-
-  it("creates the key on the wallets picked, shows its secret once, and Done opens the new key", async () => {
-    const fetchMock = answerWalletsAnd(() =>
-      dashboardDataResponse(201, {
-        apiKey: { id: "key_new", name: "Partner backend", key: NEW_KEY_SECRET, keyPrefix: "sf_t" },
-      })
-    );
-    const user = await openAccessStep();
-    await user.click(screen.getByRole("checkbox", { name: /Ops/ }));
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-    await user.click(screen.getByRole("button", { name: "Create key" }));
+    vi.setSystemTime(new Date("2026-03-01T12:05:00.000Z"));
+    await user.click(createButton());
 
     expect(await screen.findByDisplayValue(NEW_KEY_SECRET)).toBeTruthy();
     expect(sentDashboardWrites(fetchMock)).toEqual([
@@ -216,9 +248,9 @@ describe("ApiKeyAuthoringWorkspace saving", () => {
         idempotencyKey: expect.any(String),
         body: {
           name: "Partner backend",
-          grants: ["transfers.execute"],
-          walletScope: "selected",
-          walletIds: [WALLET_B.id],
+          grants: DEVELOPER_GRANTS,
+          walletScope: "all",
+          expiresAt: "2026-05-30T12:05:00.000Z",
         },
       },
     ]);
@@ -231,15 +263,120 @@ describe("ApiKeyAuthoringWorkspace saving", () => {
     );
   });
 
+  it("creates the key from Create only, never from submitting the form (Enter in Name)", async () => {
+    const fetchMock = answerCreated();
+    const user = await openReadyKey();
+    fireEvent.submit(required(screen.getByLabelText("Name").closest("form")));
+    await user.type(screen.getByLabelText("Name"), " v2");
+    expect(sentDashboardWrites(fetchMock)).toEqual([]);
+
+    await user.click(createButton());
+    await screen.findByDisplayValue(NEW_KEY_SECRET);
+    expect(sentDashboardWrites(fetchMock).map((write) => write.body)).toEqual([
+      {
+        name: "Partner backend v2",
+        grants: DEVELOPER_GRANTS,
+        walletScope: "all",
+        expiresAt: "2026-05-30T12:00:00.000Z",
+      },
+    ]);
+  });
+
+  it.each([
+    ["In 30 days", { expiresAt: "2026-03-31T12:00:00.000Z" }],
+    ["In 1 year", { expiresAt: "2027-03-01T12:00:00.000Z" }],
+    ["Never", {}],
+  ])("sends the expiry %s picks", async (option, expiry) => {
+    const fetchMock = answerCreated();
+    const user = await openReadyKey();
+    await pick(user, "Expires", option);
+    await user.click(createButton());
+
+    await screen.findByDisplayValue(NEW_KEY_SECRET);
+    expect(sentDashboardWrites(fetchMock).map((write) => write.body)).toEqual([
+      { name: "Partner backend", grants: DEVELOPER_GRANTS, walletScope: "all", ...expiry },
+    ]);
+  });
+
+  it("holds Create until a custom expiry is picked, and sends the viewer's wall time in UTC", async () => {
+    vi.stubEnv("TZ", "America/Toronto");
+    const fetchMock = answerCreated();
+    const user = await openReadyKey();
+    await pick(user, "Expires", "Custom date");
+    expect(createButton().hasAttribute("disabled")).toBe(true);
+
+    await user.click(screen.getByLabelText("Expiry date"));
+    await user.click(screen.getByRole("button", { name: /March 8th, 2026/ }));
+    await user.click(screen.getByRole("combobox", { name: "Time Hours" }));
+    await user.click(await screen.findByRole("option", { name: "03" }));
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await user.click(createButton());
+
+    await screen.findByDisplayValue(NEW_KEY_SECRET);
+    expect(sentDashboardWrites(fetchMock).map((write) => write.body)).toEqual([
+      {
+        name: "Partner backend",
+        grants: DEVELOPER_GRANTS,
+        walletScope: "all",
+        expiresAt: "2026-03-08T07:00:00.000Z",
+      },
+    ]);
+  });
+
+  it("sends Security's allowed IPs from Details, holding Create while one is invalid", async () => {
+    const fetchMock = answerCreated();
+    const user = await openReadyKey();
+
+    openTab("security");
+    const allowedIps = screen.getByLabelText("Allowed IP addresses (optional)");
+    await user.type(allowedIps, "203.0.113.10{Enter}not-an-ip");
+    openTab("details");
+    expect(screen.getByText("Fix the allowed IPs on the Security tab.")).toBeTruthy();
+    expect(createButton().hasAttribute("disabled")).toBe(true);
+
+    openTab("security");
+    await user.clear(screen.getByLabelText("Allowed IP addresses (optional)"));
+    await user.type(screen.getByLabelText("Allowed IP addresses (optional)"), "203.0.113.10");
+    openTab("details");
+    expect(screen.queryByText("Fix the allowed IPs on the Security tab.")).toBeNull();
+    await user.click(createButton());
+
+    await screen.findByDisplayValue(NEW_KEY_SECRET);
+    expect(sentDashboardWrites(fetchMock).map((write) => write.body)).toEqual([
+      {
+        name: "Partner backend",
+        grants: DEVELOPER_GRANTS,
+        walletScope: "all",
+        expiresAt: "2026-05-30T12:00:00.000Z",
+        allowedIps: ["203.0.113.10"],
+      },
+    ]);
+  });
+
+  it("locks the form while a create is in flight, so what it shows is what was sent", async () => {
+    const created = Promise.withResolvers<Response>();
+    answerWalletsAnd(() => created.promise);
+    const user = await openReadyKey();
+    await user.click(createButton());
+
+    await user.type(screen.getByLabelText("Name"), " v2");
+    expect(screen.getByLabelText("Name")).toHaveProperty("value", "Partner backend");
+    expect(selectNamed("API permissions").hasAttribute("disabled")).toBe(true);
+
+    created.resolve(createdResponse());
+    await screen.findByDisplayValue(NEW_KEY_SECRET);
+  });
+
   it("tells the user to check the list when a create's answer is lost", async () => {
     answerWalletsAnd(() => dashboardErrorResponse(503, "Service unavailable"));
-    const user = await openAccessStep();
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-    await user.click(screen.getByRole("button", { name: "Create key" }));
+    const user = await openReadyKey();
+    await user.click(createButton());
 
-    expect((await screen.findByRole("alert")).textContent).toBe(
-      "We couldn’t confirm whether this was created — check the list before trying again."
-    );
+    expect(
+      await screen.findByText(
+        "We couldn’t confirm whether this was created — check the list before trying again."
+      )
+    ).toBeTruthy();
     expect(dashboardRouter.push).not.toHaveBeenCalled();
   });
 });

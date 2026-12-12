@@ -4,6 +4,7 @@ import type { PaymentsDashboardWallet } from "@sdp/types/payments";
 import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import type { useTranslations } from "@/i18n/provider";
 import { formatDate, formatDateTime } from "@/lib/date-format";
+import type { ApiKeyExpiryResolution } from "./api-key-authoring";
 import { grantSummaryLines, grantsSummaryLabel } from "./api-key-grant-labels";
 import type { ApiKeyListItem } from "./api-keys.data";
 
@@ -190,6 +191,27 @@ export function apiKeyWalletScopeSummary(
     default: {
       const unknownScope: never = key.walletScope;
       throw new Error(`Unknown wallet scope: ${String(unknownScope)}`);
+    }
+  }
+}
+
+export function apiKeyExpiryError(
+  expiry: ApiKeyExpiryResolution | null,
+  t: Translate
+): string | null {
+  if (expiry === null) return null;
+  switch (expiry.kind) {
+    case "invalid":
+      return t("DashboardCustody.invalidExpirationDate");
+    case "notInFuture":
+      return t("DashboardCustody.apiKeyExpiryNotInFuture");
+    case "at":
+    case "never":
+    case "unset":
+      return null;
+    default: {
+      const unknownExpiry: never = expiry;
+      throw new Error(`Unknown API key expiry: ${JSON.stringify(unknownExpiry)}`);
     }
   }
 }
