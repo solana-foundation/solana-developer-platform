@@ -178,7 +178,7 @@ export function ApiKeyAuthoringWorkspace({
         progressLabel=""
         hideProgress
         footer={
-          <div className="flex items-center justify-end gap-4 [--button-padding-x-lg:1rem]">
+          <div className="flex items-center justify-end gap-4">
             {footerMessage !== null ? (
               <p role="alert" className="mr-auto min-w-0 text-sm text-error">
                 {footerMessage}
@@ -187,12 +187,19 @@ export function ApiKeyAuthoringWorkspace({
             <Button
               type="button"
               variant="ghost"
+              className="px-4"
               disabled={isPending}
               onClick={() => router.push(href(API_KEYS_PAGE_PATH))}
             >
               {t("DashboardCustody.cancel")}
             </Button>
-            <Button type="button" disabled={!canCreate} loading={isPending} onClick={handleCreate}>
+            <Button
+              type="button"
+              className="px-4"
+              disabled={!canCreate}
+              loading={isPending}
+              onClick={handleCreate}
+            >
               {t("DashboardCustody.createKey")}
             </Button>
           </div>
