@@ -69,6 +69,29 @@ beforeEach(async () => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("canonical sign-only proposals", () => {
+  it("normalizes a legacy creation instant and requires a readable poll cooldown", async () => {
+    const id = await create();
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-12T10:00:00.000Z"));
+    await db().execute("UPDATE custody_proposals SET created_at = ? WHERE id = ?", [
+      "2026-11-12 08:00:00",
+      id,
+    ]);
+    expect(await repo().require(id)).toMatchObject({ created_at: "2026-11-12T08:00:00.000Z" });
+    for (const clock of ["2026-11-12 09:59:45", "0000-02-31 00:00:00"]) {
+      await db().execute("UPDATE custody_proposals SET last_polled_at = ? WHERE id = ?", [
+        clock,
+        id,
+      ]);
+      expect(await repo().claimPoll(id)).toBe(false);
+    }
+    await db().execute("UPDATE custody_proposals SET last_polled_at = ? WHERE id = ?", [
+      "2026-11-12T10:59:44.999+01:00",
+      id,
+    ]);
+    expect(await repo().claimPoll(id)).toBe(true);
+    expect(await repo().claimPoll(id)).toBe(false);
+  });
+
   it("persists the request deadline, movement and correlation before submission with no payment", async () => {
     const id = await create();
     expect(await repo().require(id)).toMatchObject({
@@ -125,19 +148,22 @@ describe("canonical sign-only proposals", () => {
     });
   });
 
-  it("expires an ambiguous submission before accepting a late signature", async () => {
-    const id = await create();
-    await db().execute("UPDATE custody_proposals SET signing_deadline = ? WHERE id = ?", [
-      new Date(Date.now() - 1).toISOString(),
-      id,
-    ]);
-    expect(await repo().observe(id, seen("signed", "SIGNED"))).toBe(false);
-    expect((await repo().require(id)).state).toMatchObject({
-      providerPhase: "signed",
-      authorizationState: "refused",
-      refusal: { reason: "deadline_elapsed" },
-    });
-  });
+  it.each(["2026-01-02T03:04:05.000Z", "2026-01-02 03:04:05", "malformed"])(
+    "refuses a late signature with stored signing deadline %s",
+    async (deadline) => {
+      const id = await create();
+      await db().execute("UPDATE custody_proposals SET signing_deadline = ? WHERE id = ?", [
+        deadline,
+        id,
+      ]);
+      expect(await repo().observe(id, seen("signed", "SIGNED"))).toBe(false);
+      expect((await repo().require(id)).state).toMatchObject({
+        providerPhase: "signed",
+        authorizationState: "refused",
+        refusal: { reason: "deadline_elapsed" },
+      });
+    }
+  );
 
   it("retries ambiguous cancellation after cooldown and ignores the previous attempt result", async () => {
     const id = await pending();

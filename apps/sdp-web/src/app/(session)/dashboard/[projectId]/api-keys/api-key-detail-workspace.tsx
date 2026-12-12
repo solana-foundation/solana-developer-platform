@@ -31,6 +31,7 @@ import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { selectActiveDashboardTab, useDashboardTab } from "@/lib/dashboard-url-state";
+import { formatDateTime } from "@/lib/date-format";
 import { useClientNow } from "@/lib/use-client-now";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { grantModuleRows, heldGrantsNotOffered } from "./api-key-authoring";
@@ -516,7 +517,8 @@ function ApiKeyDetailsTab({
             >
               {apiKey.expiresAt === null
                 ? t("DashboardCustody.apiKeysPage.expiryNone")
-                : formatKeyDateTime(locale, timeZone, apiKey.expiresAt)}
+                : (formatDateTime(locale, timeZone, apiKey.expiresAt) ??
+                  t("DashboardCustody.invalidDate"))}
             </RecordRow>
           </SectionBody>
           <RecordRow label={t("DashboardCustody.created")}>

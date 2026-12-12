@@ -12,14 +12,18 @@ import { FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL } from "./earn-
 /** All values describe outstanding durable work; the snapshot never claims or changes it. */
 export interface EarnRecoveryHealth {
   queue: string;
-  overdue_seconds: number;
+  /** Null when the queue has an unreadable timestamp. */
+  overdue_seconds: number | null;
   held_count: number;
+  unreadable_timestamp_count: number;
 }
+
+const DELIVERY_INVESTIGATION_SECONDS = 24 * 60 * 60;
 
 /**
  * One database round trip per minute, over active partial-index subsets only.
- * Provider delivery without a recorded deadline gets a conservative one-day
- * investigation budget, not an asserted provider SLA. Poll lateness is separate.
+ * Provider delivery without a recorded deadline gets 24 elapsed hours before
+ * investigation. Keep protocol deadlines in epoch seconds to preserve their range.
  */
 export async function readEarnRecoveryHealth(
   db: DatabaseClient,
@@ -27,11 +31,14 @@ export async function readEarnRecoveryHealth(
 ): Promise<EarnRecoveryHealth[]> {
   const rows = await db.queryMany<{
     queue: string;
-    overdue_seconds: number | string;
+    overdue_seconds: number | string | null;
     held_count: number | string;
+    unreadable_timestamp_count: number | string;
   }>(
     `WITH obligations AS (
-      SELECT 'operations' AS queue, MIN(operation.next_check_at) AS due_at
+      SELECT 'operations' AS queue,
+        EXTRACT(EPOCH FROM MIN(operation.next_check_at)) AS due_epoch_seconds,
+        0::bigint AS unreadable_timestamp_count
       FROM operations operation
       WHERE operation.environment = ? AND operation.next_check_at <= now()
         AND operation.status NOT IN (${sqlLiteralList(TERMINAL_OPERATION_STATUSES)})
@@ -43,60 +50,88 @@ export async function readEarnRecoveryHealth(
             AND (attempt.execution_requested_at IS NOT NULL OR attempt.dispatch_started_at IS NOT NULL
               OR attempt.signed_transaction IS NOT NULL))
       UNION ALL
-      SELECT 'accepted', MIN(attempt.execution_requested_at::timestamptz)
+      SELECT 'accepted', EXTRACT(EPOCH FROM MIN(due.instant)), COUNT(*) - COUNT(due.instant)
       FROM operations operation JOIN operation_attempts attempt
         ON attempt.operation_id = operation.id AND attempt.environment = operation.environment
           AND attempt.organization_id = operation.organization_id AND attempt.project_id = operation.project_id
           AND attempt.action_id = operation.action_id AND attempt.action_version = operation.action_version
+      CROSS JOIN LATERAL (VALUES (sdp_try_parse_timestamp(attempt.execution_requested_at))) AS due(instant)
       WHERE operation.environment = ? AND operation.next_check_at IS NOT NULL
         AND operation.status = 'queued' AND attempt.execution_requested_at IS NOT NULL
       UNION ALL
-      SELECT 'movements', MIN(COALESCE(item.observation_due_at, item.created_at::timestamptz))
-      FROM earn_movements item WHERE item.environment = ? AND ${EARN_OBSERVATION_PREDICATES.movement}
+      SELECT 'movements', EXTRACT(EPOCH FROM MIN(due.instant)), COUNT(*) - COUNT(due.instant)
+      FROM earn_movements item
+      CROSS JOIN LATERAL (VALUES (
+        COALESCE(item.observation_due_at, sdp_try_parse_timestamp(item.created_at))
+      )) AS due(instant)
+      WHERE item.environment = ? AND ${EARN_OBSERVATION_PREDICATES.movement}
         AND (item.observation_claim_until IS NULL OR item.observation_claim_until <= now())
       UNION ALL
-      SELECT 'withdrawal_actions', MIN(item.observation_due_at)
+      SELECT 'withdrawal_actions', EXTRACT(EPOCH FROM MIN(item.observation_due_at)), 0
       FROM earn_vault_withdrawal_request_actions item
       WHERE item.environment = ? AND item.observation_due_at IS NOT NULL
         AND ${EARN_OBSERVATION_PREDICATES.withdrawal_action}
         AND (item.observation_claim_until IS NULL OR item.observation_claim_until <= now())
       UNION ALL
-      SELECT 'provider_poll', MIN(COALESCE(reconciliation_attempted_at, chain_finalized_at)::timestamptz + interval '1 minute')
-      FROM earn_movements WHERE environment = ? AND execution_model = 'vault_direct'
+      SELECT 'provider_poll', EXTRACT(EPOCH FROM MIN(due.instant)) + 60,
+        COUNT(*) - COUNT(due.instant)
+      FROM earn_movements
+      CROSS JOIN LATERAL (VALUES (
+        sdp_try_parse_timestamp(COALESCE(reconciliation_attempted_at, chain_finalized_at))
+      )) AS due(instant)
+      WHERE environment = ? AND execution_model = 'vault_direct'
         AND status = 'confirmed' AND chain_finalized_at IS NOT NULL
         AND provider_data -> 'providerSettlementHold' IS NULL
       UNION ALL
-      SELECT 'provider_delivery', MIN(chain_finalized_at::timestamptz + interval '1 day')
-      FROM earn_movements WHERE environment = ? AND execution_model = 'vault_direct'
+      SELECT 'provider_delivery',
+        EXTRACT(EPOCH FROM MIN(due.instant)) + ${DELIVERY_INVESTIGATION_SECONDS},
+        COUNT(*) - COUNT(due.instant)
+      FROM earn_movements
+      CROSS JOIN LATERAL (VALUES (sdp_try_parse_timestamp(chain_finalized_at))) AS due(instant)
+      WHERE environment = ? AND execution_model = 'vault_direct'
         AND status = 'confirmed' AND chain_finalized_at IS NOT NULL
         AND provider_data -> 'providerSettlementHold' IS NULL
       UNION ALL
-      SELECT 'queued_poll', MIN(COALESCE(request.next_check_at, request.updated_at)::timestamptz)
+      SELECT 'queued_poll', EXTRACT(EPOCH FROM MIN(due.instant)), COUNT(*) - COUNT(due.instant)
       FROM earn_vault_withdrawal_requests request
+      CROSS JOIN LATERAL (VALUES (
+        sdp_try_parse_timestamp(COALESCE(request.next_check_at, request.updated_at))
+      )) AS due(instant)
       WHERE request.environment = ? AND request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
         AND NOT ${FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL}
         AND EXISTS (SELECT 1 FROM earn_vault_withdrawal_request_actions action
           WHERE action.withdrawal_request_id = request.id AND action.action = 'request'
             AND action.status IN (${sqlLiteralList(EARN_CONFIRMED_VAULT_WITHDRAWAL_ACTION_STATUSES)}))
       UNION ALL
-      SELECT 'queued_delivery', MIN(CASE
-        WHEN request.deadline_timestamp IS NOT NULL THEN to_timestamp(request.deadline_timestamp::double precision)
-        WHEN request.maturity_timestamp IS NOT NULL THEN to_timestamp(request.maturity_timestamp::double precision) + interval '1 day'
-        ELSE request.created_at::timestamptz + interval '1 day' END)
+      SELECT 'queued_delivery', MIN(due.epoch_seconds),
+        COUNT(*) FILTER (WHERE due.epoch_seconds IS NULL
+          OR due.epoch_seconds IN ('-Infinity'::numeric, 'Infinity'::numeric, 'NaN'::numeric))
       FROM earn_vault_withdrawal_requests request
+      CROSS JOIN LATERAL (VALUES (
+        COALESCE(request.deadline_timestamp, COALESCE(
+          request.maturity_timestamp,
+          EXTRACT(EPOCH FROM sdp_try_parse_timestamp(request.created_at))
+        ) + ${DELIVERY_INVESTIGATION_SECONDS})
+      )) AS due(epoch_seconds)
       WHERE request.environment = ? AND request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
         AND NOT ${FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL}
       UNION ALL
-      SELECT 'valuation', MIN(settled_at::timestamptz + interval '1 hour')
-      FROM earn_movements WHERE environment = ? AND execution_model = 'vault_direct'
+      SELECT 'valuation', EXTRACT(EPOCH FROM MIN(due.instant)) + 3600,
+        COUNT(*) - COUNT(due.instant)
+      FROM earn_movements
+      CROSS JOIN LATERAL (VALUES (sdp_try_parse_timestamp(settled_at))) AS due(instant)
+      WHERE environment = ? AND execution_model = 'vault_direct'
         AND status = 'finalized' AND signature IS NOT NULL
         AND ((direction = 'withdrawal' AND token_amount_settled IS NULL)
           OR (provider = 'kamino' AND direction = 'deposit' AND deposit_receipt_observed_at IS NULL))
-    ) SELECT queue, GREATEST(0, COALESCE(EXTRACT(EPOCH FROM (now() - due_at)), 0)) AS overdue_seconds,
-        0 AS held_count
+    ) SELECT queue,
+        CASE WHEN unreadable_timestamp_count = 0
+          THEN GREATEST(0, COALESCE(EXTRACT(EPOCH FROM now()) - due_epoch_seconds, 0))
+        END AS overdue_seconds,
+        0 AS held_count, unreadable_timestamp_count
       FROM obligations
       UNION ALL
-      SELECT 'provider_hold', 0, COUNT(*) AS held_count
+      SELECT 'provider_hold', 0, COUNT(*) AS held_count, 0
       FROM earn_movements WHERE environment = ? AND execution_model = 'vault_direct'
         AND status = 'confirmed' AND chain_finalized_at IS NOT NULL
         AND provider_data -> 'providerSettlementHold' IS NOT NULL`,
@@ -104,7 +139,8 @@ export async function readEarnRecoveryHealth(
   );
   return rows.map((row) => ({
     queue: row.queue,
-    overdue_seconds: Number(row.overdue_seconds),
+    overdue_seconds: row.overdue_seconds === null ? null : Number(row.overdue_seconds),
     held_count: Number(row.held_count),
+    unreadable_timestamp_count: Number(row.unreadable_timestamp_count),
   }));
 }

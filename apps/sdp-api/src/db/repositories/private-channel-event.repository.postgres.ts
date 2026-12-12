@@ -4,15 +4,27 @@ import type {
   PrivateChannelEventType,
 } from "@sdp/types/private-channels";
 import type { DatabaseClient as AppDb } from "@/db/client";
-import { asPostgresJsonObject } from "@/db/postgres-utils";
+import {
+  asPostgresJsonObject,
+  storedTimestampCursorUpperDay,
+  storedTimestampPageWindowSql,
+  storedTimestampWireRangeSql,
+} from "@/db/postgres-utils";
 import { internalError } from "@/lib/errors";
+import { encodeTimestampKeysetCursor } from "@/lib/keyset-cursor";
 import type {
   ListPrivateChannelEventsParams,
   ListProjectPrivateChannelEventsParams,
+  PrivateChannelEventPage,
   PrivateChannelEventRepository,
   PrivateChannelEventRow,
   PrivateChannelEventWriteInput,
 } from "./private-channel-event.repository";
+
+const EVENT_COLUMNS = `id, organization_id, project_id, instance_id, channel_id,
+  sdp_user_id, family, type, status, payload`;
+const OCCURRED_INSTANT = "sdp_try_parse_timestamp(occurred_at)";
+const CREATED_INSTANT = "sdp_try_parse_timestamp(created_at)";
 
 function mapPrivateChannelEventRow(row: Record<string, unknown>): PrivateChannelEventRow {
   return {
@@ -48,6 +60,92 @@ function bindWriteArgs(input: PrivateChannelEventWriteInput) {
   ] as const;
 }
 
+async function listEvents(
+  db: AppDb,
+  params: ListPrivateChannelEventsParams | ListProjectPrivateChannelEventsParams,
+  clauses: string[],
+  binds: (string | number | string[])[]
+): Promise<PrivateChannelEventPage> {
+  const { cursor, family, status, type } = params;
+  const limit = Math.min(Math.max(params.limit, 1), 100);
+  if (family) {
+    clauses.push("family = ?");
+    binds.push(family);
+  }
+  if (type) {
+    clauses.push("type = ?");
+    binds.push(type);
+  }
+  if (status) {
+    clauses.push("status = ?");
+    binds.push(status);
+  }
+
+  // Keep the original cursor order for pages already started before the rollout.
+  const order = cursor?.order ?? "instant";
+  const orderKey = order === "legacy" ? "private_channel_events.occurred_at" : OCCURRED_INSTANT;
+  // Keep unreadable dates and dates outside the four-digit wire year range
+  // in storage. Filter them before LIMIT so they cannot break another page.
+  const instantClauses = [
+    storedTimestampWireRangeSql("occurred_at"),
+    storedTimestampWireRangeSql("created_at"),
+  ];
+  if (cursor) {
+    if (cursor.order === "instant") {
+      const upperDay = storedTimestampCursorUpperDay(cursor.value);
+      if (upperDay !== undefined) {
+        clauses.push("occurred_at < ?");
+        binds.push(upperDay);
+      }
+      instantClauses.push(`(${orderKey}, id) < (sdp_parse_timestamp(?), ?)`);
+    } else {
+      clauses.push(`(${orderKey}, id) < (?, ?)`);
+    }
+    binds.push(cursor.value, cursor.id);
+  }
+
+  // Estimating the parsed predicates independently can steer the seed toward
+  // a bitmap scan and sort. Keep them together so the raw index supplies order.
+  clauses.push(`COALESCE(${instantClauses.join(" AND ")}, false)`);
+
+  const where = clauses.join(" AND ");
+  const fetchLimit = limit + 1;
+  const lowerBound =
+    order === "instant"
+      ? storedTimestampPageWindowSql("private_channel_events", "occurred_at", where)
+      : "";
+
+  const result = await db
+    .prepare(
+      `SELECT ${EVENT_COLUMNS},
+              sdp_format_timestamp(${OCCURRED_INSTANT}) AS occurred_at,
+              sdp_format_timestamp(${CREATED_INSTANT}) AS created_at,
+              private_channel_events.occurred_at AS raw_occurred_at
+       FROM private_channel_events
+       WHERE ${where} ${lowerBound}
+       ORDER BY ${orderKey} DESC, id DESC
+       LIMIT ?`
+    )
+    .bind(...binds, ...(order === "instant" ? [...binds, fetchLimit] : []), fetchLimit)
+    .all<Record<string, unknown> & { id: string; occurred_at: string; raw_occurred_at: string }>();
+
+  const hasMore = result.results.length > limit;
+  const page = result.results.slice(0, limit);
+  const last = page.at(-1);
+  return {
+    rows: page.map(mapPrivateChannelEventRow),
+    nextCursor:
+      hasMore && last
+        ? encodeTimestampKeysetCursor(
+            order === "legacy" ? last.raw_occurred_at : last.occurred_at,
+            last.id,
+            order
+          )
+        : null,
+    hasMore,
+  };
+}
+
 export function createPostgresPrivateChannelEventRepository(
   db: AppDb
 ): PrivateChannelEventRepository {
@@ -59,7 +157,7 @@ export function createPostgresPrivateChannelEventRepository(
              id, organization_id, project_id, instance_id, channel_id, sdp_user_id,
              family, type, status, payload, occurred_at, created_at
            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)
-           RETURNING *`
+           RETURNING ${EVENT_COLUMNS}, occurred_at, created_at`
         )
         .bind(...bindWriteArgs(input))
         .first<Record<string, unknown>>();
@@ -70,9 +168,6 @@ export function createPostgresPrivateChannelEventRepository(
     },
 
     async listByChannel(params: ListPrivateChannelEventsParams) {
-      const limit = Math.min(Math.max(params.limit, 1), 100);
-      const fetchLimit = limit + 1;
-
       // Channel-less rows carry instance-wide context. Lifecycle stays visible to
       // everyone in the channel; anything else (member/error) is only the author's
       // to see, and transfers never belong to a single channel.
@@ -86,61 +181,13 @@ export function createPostgresPrivateChannelEventRepository(
         binds.push(params.viewer.userId);
       }
 
-      if (params.family) {
-        clauses.push("family = ?");
-        binds.push(params.family);
-      }
-      if (params.type) {
-        clauses.push("type = ?");
-        binds.push(params.type);
-      }
-      if (params.status) {
-        clauses.push("status = ?");
-        binds.push(params.status);
-      }
-      // Composite cursor: (occurred_at, id) is a total order, so ties on
-      // occurred_at can't skip or duplicate rows across pages.
-      if (params.beforeOccurredAt && params.beforeId) {
-        clauses.push("(occurred_at < ? OR (occurred_at = ? AND id < ?))");
-        binds.push(params.beforeOccurredAt, params.beforeOccurredAt, params.beforeId);
-      }
-
-      binds.push(fetchLimit);
-
-      const result = await db
-        .prepare(
-          `SELECT * FROM private_channel_events
-             WHERE ${clauses.join(" AND ")}
-             ORDER BY occurred_at DESC, id DESC
-             LIMIT ?`
-        )
-        .bind(...binds)
-        .all<Record<string, unknown>>();
-
-      const mapped = result.results.map(mapPrivateChannelEventRow);
-      const hasMore = mapped.length > limit;
-      return { rows: hasMore ? mapped.slice(0, limit) : mapped, hasMore };
+      return listEvents(db, params, clauses, binds);
     },
 
     async listByProject(params: ListProjectPrivateChannelEventsParams) {
-      const limit = Math.min(Math.max(params.limit, 1), 100);
-      const fetchLimit = limit + 1;
-
       const clauses = ["organization_id = ?", "project_id = ?"];
       const binds: (string | number | string[])[] = [params.organizationId, params.projectId];
 
-      if (params.family) {
-        clauses.push("family = ?");
-        binds.push(params.family);
-      }
-      if (params.type) {
-        clauses.push("type = ?");
-        binds.push(params.type);
-      }
-      if (params.status) {
-        clauses.push("status = ?");
-        binds.push(params.status);
-      }
       if (params.viewer.scope === "member") {
         // Instance lifecycle context comes with channel membership; a viewer who
         // belongs to no channel only keeps the channel-less events they authored.
@@ -152,26 +199,7 @@ export function createPostgresPrivateChannelEventRepository(
         );
         binds.push(params.viewer.channelIds, params.viewer.userId);
       }
-      if (params.beforeOccurredAt && params.beforeId) {
-        clauses.push("(occurred_at < ? OR (occurred_at = ? AND id < ?))");
-        binds.push(params.beforeOccurredAt, params.beforeOccurredAt, params.beforeId);
-      }
-
-      binds.push(fetchLimit);
-
-      const result = await db
-        .prepare(
-          `SELECT * FROM private_channel_events
-             WHERE ${clauses.join(" AND ")}
-             ORDER BY occurred_at DESC, id DESC
-             LIMIT ?`
-        )
-        .bind(...binds)
-        .all<Record<string, unknown>>();
-
-      const mapped = result.results.map(mapPrivateChannelEventRow);
-      const hasMore = mapped.length > limit;
-      return { rows: hasMore ? mapped.slice(0, limit) : mapped, hasMore };
+      return listEvents(db, params, clauses, binds);
     },
   };
 }

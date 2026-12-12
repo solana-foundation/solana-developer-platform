@@ -3,10 +3,15 @@ import type {
   PaymentRequestLifecycleEvent,
   PaymentRequestStatus,
 } from "@sdp/types/payments";
-import { normalizeNullableStoredTimestamp, parseStoredTimestamp } from "@sdp/types/timestamps";
+import {
+  normalizeNullableStoredTimestamp,
+  normalizeStoredTimestamp,
+  parseStoredTimestamp,
+} from "@sdp/types/timestamps";
 import { z } from "zod";
 import { withPaymentRequestChangeHint } from "@/db/change-notifications";
 import type { DatabaseClient as AppDb } from "@/db/client";
+import { paymentRequestExpiryTextSql } from "@/db/postgres-utils";
 import { internalError } from "@/lib/errors";
 import { parseNullableCustodyWalletId } from "./payment-execution-identity";
 import type {
@@ -41,7 +46,6 @@ const paymentRequestColumns = [
   "amount",
   "reference",
   "status",
-  "expires_at",
   "fulfilled_by_transfer_id",
   "canceled_by_api_key_id",
   "canceled_by_user_id",
@@ -62,10 +66,8 @@ const paymentRequestColumns = [
   "signature_scan_stuck_since",
   "sponsored_tx_last_valid_block_height",
 ];
-const PAYMENT_REQUEST_COLUMNS = paymentRequestColumns.join(", ");
-const QUALIFIED_PAYMENT_REQUEST_COLUMNS = paymentRequestColumns
-  .map((column) => `pr.${column}`)
-  .join(", ");
+const PAYMENT_REQUEST_COLUMNS = `${paymentRequestColumns.join(", ")}, ${paymentRequestExpiryTextSql()} AS expires_at`;
+const QUALIFIED_PAYMENT_REQUEST_COLUMNS = `${paymentRequestColumns.map((column) => `pr.${column}`).join(", ")}, ${paymentRequestExpiryTextSql("pr.")} AS expires_at`;
 
 const reconcilerColumnsSchema = z.object({
   project_id: z.string(),
@@ -186,13 +188,101 @@ async function markClosedPaymentRequestPaid(
   return row ? mapPaymentRequestRow(row) : null;
 }
 
-// Keep the legacy expiry index usable. The extra UTC day covers any stored
-// offset, and the typed predicate decides whether the instant has passed.
-const LAPSED_PAYMENT_REQUEST_EXPIRY = `pr.expires_at < left(sdp_format_timestamp(now() + interval '48 hours'), 10)
-              AND sdp_try_parse_timestamp(pr.expires_at) <= now()`;
+// During the backfill, a missing typed value can still represent a real expiry.
+function expiryInstantSql(qualifier: "" | "pr." = ""): string {
+  return `COALESCE(${qualifier}expires_at_ts, sdp_try_parse_timestamp(${qualifier}expires_at))`;
+}
 
-function expiryLookupDay(closedSince: string): string {
-  return new Date(Date.parse(closedSince) - 86_400_000).toISOString().slice(0, 10);
+function noExpirySql(qualifier: "" | "pr." = ""): string {
+  return `(${qualifier}expires_at_ts IS NULL AND ${qualifier}expires_at IS NULL)`;
+}
+
+function liveExpirySql(qualifier: "" | "pr." = ""): string {
+  return `(${noExpirySql(qualifier)} OR ${expiryInstantSql(qualifier)} > now())`;
+}
+
+const QUALIFIED_EXPIRY = expiryInstantSql("pr.");
+const CREATED_INSTANT = "sdp_try_parse_timestamp(pr.created_at)";
+const LAST_CHECKED_INSTANT = "sdp_try_parse_timestamp(pr.last_checked_at)";
+const LAST_VERIFIED_INSTANT = "sdp_try_parse_timestamp(pr.last_verified_at)";
+// An unreadable check time needs another check. Each attempt writes a fresh timestamp.
+const CHECK_DUE = `(${LAST_CHECKED_INSTANT} >= ?::timestamptz) IS NOT TRUE`;
+const CANONICAL_CHECK_DUE = "(pr.last_checked_at IS NULL OR pr.last_checked_at < ?)";
+const CANONICAL_CHECK_ORDER = "pr.last_checked_at ASC NULLS FIRST, pr.created_at ASC, pr.id ASC";
+const CHECK_ORDER = `${LAST_CHECKED_INSTANT} ASC NULLS FIRST, ${CREATED_INSTANT} ASC NULLS LAST, pr.id ASC`;
+// Matches the predicate of idx_payment_requests_awaiting_legacy_clocks.
+const HAS_LEGACY_CLOCKS = `(
+  pr.last_checked_at IS DISTINCT FROM sdp_format_timestamp(${LAST_CHECKED_INSTANT})
+  OR pr.created_at IS DISTINCT FROM sdp_format_timestamp(${CREATED_INSTANT})
+)`;
+const PENDING_TYPED_EXPIRY = "pr.expires_at_ts IS NULL AND pr.expires_at IS NOT NULL";
+// Keep the native bounds directly indexable. An offset on a legacy row can
+// shift its displayed date by a day, so widen the fallback text bounds.
+const LAPSED_PAYMENT_REQUEST_EXPIRY = `(
+  pr.expires_at_ts <= now()
+  OR (${PENDING_TYPED_EXPIRY}
+      AND pr.expires_at < left(sdp_format_timestamp(now() + interval '48 hours'), 10)
+      AND sdp_try_parse_timestamp(pr.expires_at) <= now())
+)`;
+const LAPSED_SCOPE = `FROM payment_requests pr
+  JOIN projects p ON p.id = pr.project_id
+  WHERE p.environment = ?
+    AND pr.status = 'awaiting_payment'
+    AND ${LAPSED_PAYMENT_REQUEST_EXPIRY}`;
+const LAPSED_CHECK_ORDER = `${LAST_CHECKED_INSTANT} ASC NULLS FIRST, expiry_instant ASC, pr.id ASC`;
+const CANCELED_INSTANT = "sdp_try_parse_timestamp(pr.canceled_at)";
+const LATE_WATCH_WINDOW = `(
+  (pr.status = 'expired' AND (
+    pr.expires_at_ts >= ?::timestamptz
+    OR (${PENDING_TYPED_EXPIRY} AND pr.expires_at >= ?
+        AND sdp_try_parse_timestamp(pr.expires_at) >= ?::timestamptz)
+    OR (pr.signature_scan_stuck_signature IS NOT NULL
+        AND (${noExpirySql("pr.")} OR ${QUALIFIED_EXPIRY} IS NOT NULL))
+  ))
+  OR (pr.status = 'canceled' AND (
+    (pr.canceled_at >= ? AND ${CANCELED_INSTANT} >= ?::timestamptz)
+    OR (pr.signature_scan_stuck_signature IS NOT NULL AND ${CANCELED_INSTANT} IS NOT NULL)
+  ))
+)`;
+
+function lateWatchBounds(closedSince: string): string[] {
+  const priorDay = new Date(parseStoredTimestamp(closedSince) - 86_400_000);
+  // A lower bound outside the four-digit years cannot be used lexically.
+  const year = priorDay.getUTCFullYear();
+  const day = year >= 0 && year <= 9999 ? priorDay.toISOString().slice(0, 10) : "";
+  return [closedSince, day, closedSince, day, closedSince];
+}
+
+// Canonical strings sort chronologically in the existing index. Take the
+// oldest batch from each group before merging them by instant.
+function awaitingCheckBatchSql({
+  scope,
+  canonicalDue,
+  legacyDue,
+  canonicalOrder,
+  instantOrder,
+  columns = QUALIFIED_PAYMENT_REQUEST_COLUMNS,
+}: {
+  scope: string;
+  canonicalDue: string;
+  legacyDue: string;
+  canonicalOrder: string;
+  instantOrder: string;
+  columns?: string;
+}): string {
+  return `SELECT * FROM (
+    (SELECT ${columns} ${scope}
+        AND NOT ${HAS_LEGACY_CLOCKS} AND ${canonicalDue}
+      ORDER BY ${canonicalOrder}
+      LIMIT ?)
+    UNION ALL
+    (SELECT ${columns} ${scope}
+        AND ${HAS_LEGACY_CLOCKS} AND ${legacyDue}
+      ORDER BY ${instantOrder}
+      LIMIT ?)
+  ) pr
+  ORDER BY ${instantOrder}
+  LIMIT ?`;
 }
 
 function paymentRequestStatusFilter(status: PaymentRequestStatus | undefined): {
@@ -204,13 +294,13 @@ function paymentRequestStatusFilter(status: PaymentRequestStatus | undefined): {
       return { sql: "TRUE", binds: [] };
     case "awaiting_payment":
       return {
-        sql: "status = 'awaiting_payment' AND (expires_at IS NULL OR sdp_try_parse_timestamp(expires_at) > now())",
+        sql: `status = 'awaiting_payment' AND ${liveExpirySql()}`,
         binds: [],
       };
     case "expired":
       return {
-        sql: `(status = 'expired' OR (status = 'awaiting_payment' AND expires_at IS NOT NULL
-                 AND COALESCE(sdp_try_parse_timestamp(expires_at) <= now(), true)))`,
+        sql: `(status = 'expired' OR (status = 'awaiting_payment' AND NOT ${noExpirySql()}
+                 AND COALESCE(${expiryInstantSql()} <= now(), true)))`,
         binds: [],
       };
     default:
@@ -325,7 +415,7 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
              AND organization_id = ?
              AND project_id = ?
              AND status = 'awaiting_payment'
-             AND (expires_at IS NULL OR sdp_parse_timestamp(expires_at) > now())
+             AND ${liveExpirySql()}
              AND (
                sponsored_tx_last_valid_block_height IS NULL
                OR sponsored_tx_last_valid_block_height < ?::bigint
@@ -370,7 +460,7 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
                  updated_at = sdp_iso_now()
            WHERE id = ?
              AND status = 'awaiting_payment'
-             AND (expires_at IS NULL OR sdp_parse_timestamp(expires_at) > now())
+             AND ${liveExpirySql()}
              AND (
                sponsored_tx_last_valid_block_height IS NULL
                OR sponsored_tx_last_valid_block_height < ?
@@ -487,7 +577,7 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
               AND pr.status = 'awaiting_payment'
               AND pr.custody_wallet_id IS NOT NULL
               AND pr.sponsored_tx_last_valid_block_height IS NOT NULL
-              AND (pr.expires_at IS NULL OR sdp_try_parse_timestamp(pr.expires_at) > now())
+              AND ${liveExpirySql("pr.")}
               AND (?::text IS NULL OR pr.custody_wallet_id = ?::text)
             LIMIT 1`
         )
@@ -505,9 +595,9 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
               AND pr.status = 'awaiting_payment'
               AND pr.custody_wallet_id IS NOT NULL
               AND pr.sponsored_tx_last_valid_block_height >= ?
-              AND (pr.expires_at IS NULL OR sdp_try_parse_timestamp(pr.expires_at) > now())
+              AND ${liveExpirySql("pr.")}
               AND (?::text IS NULL OR pr.custody_wallet_id = ?::text)
-            ORDER BY pr.last_checked_at ASC NULLS FIRST, pr.created_at ASC, pr.id ASC
+            ORDER BY ${CHECK_ORDER}
             LIMIT ?`
         )
         .bind(
@@ -528,28 +618,43 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
       agedCreatedBefore,
       limit,
     }) {
+      const ageCutoff = normalizeStoredTimestamp(agedCreatedBefore);
+      const recentCheckCutoff = normalizeStoredTimestamp(recentCheckedBefore);
+      const agedCheckCutoff = normalizeStoredTimestamp(agedCheckedBefore);
       const result = await db
         .prepare(
-          `SELECT ${QUALIFIED_PAYMENT_REQUEST_COLUMNS} FROM payment_requests pr
-             JOIN projects p ON p.id = pr.project_id
-            WHERE p.environment = ?
-              AND pr.status = 'awaiting_payment'
-              AND pr.custody_wallet_id IS NOT NULL
-              AND (pr.expires_at IS NULL OR sdp_try_parse_timestamp(pr.expires_at) > now())
-              AND (
-                pr.last_checked_at IS NULL
-                OR (pr.created_at >= ? AND pr.last_checked_at < ?)
-                OR (pr.created_at < ? AND pr.last_checked_at < ?)
-              )
-            ORDER BY pr.last_checked_at ASC NULLS FIRST, pr.created_at ASC, pr.id ASC
-            LIMIT ?`
+          awaitingCheckBatchSql({
+            scope: `FROM payment_requests pr
+              JOIN projects p ON p.id = pr.project_id
+              WHERE p.environment = ?
+                AND pr.status = 'awaiting_payment'
+                AND pr.custody_wallet_id IS NOT NULL
+                AND ${liveExpirySql("pr.")}`,
+            canonicalDue: `(
+              pr.last_checked_at IS NULL
+              OR (pr.created_at >= ? AND pr.last_checked_at < ?)
+              OR (pr.created_at < ? AND pr.last_checked_at < ?)
+            )`,
+            legacyDue: `(${LAST_CHECKED_INSTANT} >= CASE
+              WHEN ${CREATED_INSTANT} >= ?::timestamptz THEN ?::timestamptz
+              ELSE ?::timestamptz
+            END) IS NOT TRUE`,
+            canonicalOrder: CANONICAL_CHECK_ORDER,
+            instantOrder: CHECK_ORDER,
+          })
         )
         .bind(
           environment,
-          agedCreatedBefore,
-          recentCheckedBefore,
-          agedCreatedBefore,
-          agedCheckedBefore,
+          ageCutoff,
+          recentCheckCutoff,
+          ageCutoff,
+          agedCheckCutoff,
+          limit,
+          environment,
+          ageCutoff,
+          recentCheckCutoff,
+          agedCheckCutoff,
+          limit,
           limit
         )
         .all<Record<string, unknown>>();
@@ -557,18 +662,17 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
     },
 
     async hasLapsedPaymentRequests({ environment, checkedBefore }) {
+      const cutoff = normalizeStoredTimestamp(checkedBefore);
       const row = await db
         .prepare(
-          `SELECT 1 AS present FROM payment_requests pr
-             JOIN projects p ON p.id = pr.project_id
-            WHERE p.environment = ?
-              AND pr.status = 'awaiting_payment'
-              AND pr.expires_at IS NOT NULL
-              AND ${LAPSED_PAYMENT_REQUEST_EXPIRY}
-              AND (pr.last_checked_at IS NULL OR pr.last_checked_at < ?)
-            LIMIT 1`
+          `SELECT 1 AS present
+            WHERE EXISTS (
+              SELECT 1 ${LAPSED_SCOPE} AND NOT ${HAS_LEGACY_CLOCKS} AND ${CANONICAL_CHECK_DUE}
+            ) OR EXISTS (
+              SELECT 1 ${LAPSED_SCOPE} AND ${HAS_LEGACY_CLOCKS} AND ${CHECK_DUE}
+            )`
         )
-        .bind(environment, checkedBefore)
+        .bind(environment, cutoff, environment, cutoff)
         .first<{ present: number }>();
       return row !== null;
     },
@@ -579,23 +683,33 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
       liveClaimMinLastValidBlockHeight,
       limit,
     }) {
+      const cutoff = normalizeStoredTimestamp(checkedBefore);
+      const liveClaimFloor = liveClaimMinLastValidBlockHeight.toString();
       const result = await db
         .prepare(
-          `SELECT ${QUALIFIED_PAYMENT_REQUEST_COLUMNS} FROM payment_requests pr
-             JOIN projects p ON p.id = pr.project_id
-            WHERE p.environment = ?
-              AND pr.status = 'awaiting_payment'
-              AND pr.expires_at IS NOT NULL
-              AND ${LAPSED_PAYMENT_REQUEST_EXPIRY}
-              AND (pr.last_checked_at IS NULL OR pr.last_checked_at < ?)
-              AND (
-                pr.sponsored_tx_last_valid_block_height IS NULL
-                OR pr.sponsored_tx_last_valid_block_height < ?
-              )
-            ORDER BY pr.last_checked_at ASC NULLS FIRST, sdp_try_parse_timestamp(pr.expires_at) ASC, pr.id ASC
-            LIMIT ?`
+          awaitingCheckBatchSql({
+            scope: `${LAPSED_SCOPE} AND (
+              pr.sponsored_tx_last_valid_block_height IS NULL
+              OR pr.sponsored_tx_last_valid_block_height < ?
+            )`,
+            canonicalDue: CANONICAL_CHECK_DUE,
+            legacyDue: CHECK_DUE,
+            canonicalOrder: "pr.last_checked_at ASC NULLS FIRST, expiry_instant ASC, pr.id ASC",
+            instantOrder: LAPSED_CHECK_ORDER,
+            columns: `${QUALIFIED_PAYMENT_REQUEST_COLUMNS}, ${QUALIFIED_EXPIRY} AS expiry_instant`,
+          })
         )
-        .bind(environment, checkedBefore, liveClaimMinLastValidBlockHeight.toString(), limit)
+        .bind(
+          environment,
+          liveClaimFloor,
+          cutoff,
+          limit,
+          environment,
+          liveClaimFloor,
+          cutoff,
+          limit,
+          limit
+        )
         .all<Record<string, unknown>>();
       return result.results.map(mapPaymentRequestRow);
     },
@@ -611,29 +725,15 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
           `SELECT ${QUALIFIED_PAYMENT_REQUEST_COLUMNS} FROM payment_requests pr
              JOIN projects p ON p.id = pr.project_id
             WHERE p.environment = ?
-              AND (
-                (pr.status = 'expired'
-                  AND (pr.expires_at IS NULL OR sdp_try_parse_timestamp(pr.expires_at) IS NOT NULL)
-                  AND (
-                    (pr.expires_at >= ? AND sdp_try_parse_timestamp(pr.expires_at) >= ?::timestamptz)
-                    OR pr.signature_scan_stuck_signature IS NOT NULL
-                  ))
-                OR (pr.status = 'canceled' AND sdp_try_parse_timestamp(pr.canceled_at) IS NOT NULL
-                    AND (pr.canceled_at >= ? OR pr.signature_scan_stuck_signature IS NOT NULL))
-              )
+              AND ${LATE_WATCH_WINDOW}
               AND pr.custody_wallet_id IS NOT NULL
-              AND (pr.last_checked_at IS NULL OR pr.last_checked_at < ?)
-            ORDER BY pr.last_checked_at ASC NULLS FIRST, sdp_try_parse_timestamp(COALESCE(pr.canceled_at, pr.expires_at)) ASC, pr.id ASC
+              AND ${CHECK_DUE}
+            ORDER BY ${LAST_CHECKED_INSTANT} ASC NULLS FIRST,
+                     CASE WHEN pr.status = 'canceled' THEN ${CANCELED_INSTANT} ELSE ${QUALIFIED_EXPIRY} END ASC,
+                     pr.id ASC
             LIMIT ?`
         )
-        .bind(
-          environment,
-          expiryLookupDay(closedSince),
-          closedSince,
-          closedSince,
-          checkedBefore,
-          limit
-        )
+        .bind(environment, ...lateWatchBounds(closedSince), checkedBefore, limit)
         .all<Record<string, unknown>>();
       // Canceled requests use canceled_at for late settlement, independent of expiry.
       return result.results.map(mapListedPaymentRequestRow);
@@ -725,9 +825,9 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
             WHERE p.environment = ?
               AND pr.status = 'awaiting_payment'
               AND pr.custody_wallet_id IS NOT NULL
-              AND (pr.expires_at IS NULL OR sdp_try_parse_timestamp(pr.expires_at) > now())
+              AND ${liveExpirySql("pr.")}
               AND pr.settlement_blocked_reason IS NULL
-              AND COALESCE(pr.last_verified_at, pr.created_at) < ?`
+              AND COALESCE(${LAST_VERIFIED_INSTANT}, ${CREATED_INSTANT}) < ?::timestamptz`
         )
         .bind(environment, checkedBefore)
         .first<{ stale: number }>();
@@ -745,9 +845,8 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
             WHERE p.environment = ?
               AND pr.status = 'awaiting_payment'
               AND pr.custody_wallet_id IS NOT NULL
-              AND pr.expires_at IS NOT NULL
               AND ${LAPSED_PAYMENT_REQUEST_EXPIRY}
-              AND sdp_try_parse_timestamp(COALESCE(pr.last_verified_at, pr.expires_at)) < ?::timestamptz`
+              AND COALESCE(${LAST_VERIFIED_INSTANT}, ${QUALIFIED_EXPIRY}) < ?::timestamptz`
         )
         .bind(environment, checkedBefore)
         .first<{ stale: number }>();
@@ -763,21 +862,12 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
           `SELECT COUNT(*)::int AS stale FROM payment_requests pr
              JOIN projects p ON p.id = pr.project_id
             WHERE p.environment = ?
-              AND (
-                (pr.status = 'expired'
-                  AND (pr.expires_at IS NULL OR sdp_try_parse_timestamp(pr.expires_at) IS NOT NULL)
-                  AND (
-                    (pr.expires_at >= ? AND sdp_try_parse_timestamp(pr.expires_at) >= ?::timestamptz)
-                    OR pr.signature_scan_stuck_signature IS NOT NULL
-                  ))
-                OR (pr.status = 'canceled' AND sdp_try_parse_timestamp(pr.canceled_at) IS NOT NULL
-                    AND (pr.canceled_at >= ? OR pr.signature_scan_stuck_signature IS NOT NULL))
-              )
+              AND ${LATE_WATCH_WINDOW}
               AND pr.custody_wallet_id IS NOT NULL
               AND pr.settlement_blocked_reason IS NULL
-              AND COALESCE(pr.last_verified_at, pr.updated_at) < ?`
+              AND COALESCE(${LAST_VERIFIED_INSTANT}, sdp_try_parse_timestamp(pr.updated_at)) < ?::timestamptz`
         )
-        .bind(environment, expiryLookupDay(closedSince), closedSince, closedSince, checkedBefore)
+        .bind(environment, ...lateWatchBounds(closedSince), checkedBefore)
         .first<{ stale: number }>();
       if (!row) {
         throw internalError("payment_requests late-watch stale COUNT returned no row");

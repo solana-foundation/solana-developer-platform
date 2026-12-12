@@ -6,6 +6,7 @@ import {
   OPERATION_NETWORK_FEE_KIND,
   type Operation,
 } from "@sdp/types/operations";
+import { isStoredDeadlineReached } from "@sdp/types/timestamps";
 import { SOL_DECIMALS } from "@sdp/types/well-known-tokens";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
@@ -19,6 +20,7 @@ import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { isEarnOperationTerminal, useEarnOperation } from "@/lib/earn-operations";
+import { useClientNow } from "@/lib/use-client-now";
 import { useModalFocus } from "@/lib/use-modal-focus";
 import {
   EARN_OPERATION_STATUS_TONE,
@@ -132,7 +134,7 @@ function EarnReviewDialogFrame({
  * @param props.canAct - Whether the member may act on it. A member who cannot write gets the
  *   review and Close: no submission, refresh, route choice, cancellation or recovery.
  * @param props.onRecover - Opens the recovery of a position whose shares a provider request
- *   holds (`recoverableWithdrawalPosition`); absent offers no recovery.
+ *   holds (`reviewRecoveryPosition`); absent offers no recovery.
  * @returns The review dialog.
  */
 export function EarnOperationReviewModal({
@@ -300,10 +302,9 @@ export function useEarnOperationReview(
     refresh
   );
   const review = useEarnReviewRefresh(operation, reviewVisible, busy, act);
+  const nowMs = useClientNow(1_000);
   const expired =
-    operation !== undefined &&
-    operation.terms.expiresAt !== null &&
-    Date.parse(operation.terms.expiresAt) <= Date.now();
+    nowMs !== null && isStoredDeadlineReached(operation?.terms.expiresAt ?? null, nowMs);
   return {
     operation,
     readError: Boolean(readError),
@@ -523,7 +524,7 @@ function EarnOperationActions({
     operation.nextAction?.type !== "submit"
   ) {
     // Accepted work with nothing left to decide: the dialog can close while it carries on. A
-    // provider request holding every share can still be recovered from here.
+    // provider request holding every share, or one that ended unpaid, can be recovered from here.
     return onDone ? (
       <div className="flex items-center justify-between gap-3 pt-4">
         <p className="text-meta text-secondary">{t("DashboardEarn.core.continuesInActivity")}</p>

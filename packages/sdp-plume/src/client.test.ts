@@ -7,10 +7,12 @@ import { createSolanaRpcFromTransport, type RpcTransport } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as chain from "./chain";
 import { PlumeVaultDirectClient } from "./client";
+import { SdpPlumeError } from "./errors";
 import * as plan from "./plan";
 
 const request = vi.fn(),
   read = vi.fn(),
+  readMany = vi.fn<typeof chain.readPlumeVaults>(),
   admit = vi.fn();
 
 /** The RPC the client builds only flows into the spied chain read and plan admission. */
@@ -19,14 +21,15 @@ const unusedTransport: RpcTransport = async <T>(): Promise<T> => {
 };
 vi.spyOn(plumeApi, "plumeRequest").mockImplementation(request);
 vi.spyOn(chain, "readPlumeVault").mockImplementation(read);
+vi.spyOn(chain, "readPlumeVaults").mockImplementation(readMany);
 vi.spyOn(plan, "admitPlumeTransaction").mockImplementation(admit);
 vi.spyOn(rpcFactory, "createClusterRpc").mockReturnValue(
   createSolanaRpcFromTransport(unusedTransport)
 );
 
 const ctx = { env: {}, environment: "production" } as const;
-const vault = PLUME_VAULTS[0];
-if (!vault) throw new Error("Missing deployment fixture");
+const [vault, nBnd] = PLUME_VAULTS;
+if (!vault || !nBnd) throw new Error("Missing deployment fixture");
 const owner = "11111111111111111111111111111112";
 const base = { providerReference: vault.shareMint, owner };
 const production = <T>(operation: () => Promise<T>) =>
@@ -105,21 +108,27 @@ describe("Plume provider contract", () => {
       )
     ).rejects.toMatchObject({ code: "COMPLIANCE_APPROVAL_REQUIRED" });
   });
-  it.each(["standard", "instant"] as const)(
+  it.each([
+    ["nOPAL standard", vault, "standard", "/solana/nest/async-redeem/build-tx", "1500000"],
+    ["nBND standard", nBnd, "standard", "/solana/nest/async-redeem/request/build-tx", "1500000"],
+    ["nOPAL instant", vault, "instant", "/solana/nest/redeem/build-tx", 1500000],
+    ["nBND instant", nBnd, "instant", "/solana/nest/redeem/build-tx", 1500000],
+  ] as const)(
     "builds %s redemption with the documented amount wire type",
-    async (mode) => {
+    async (_name, deployment, mode, path, rawAmountNestToken) => {
       await production(() =>
         new PlumeVaultDirectClient().buildVaultWithdrawal(ctx, {
-          ...base,
+          providerReference: deployment.shareMint,
+          owner,
           shares: "1.5",
           redemptionMode: mode,
         })
       );
-      expect(request.mock.calls[0]?.[0]).toBe(
-        mode === "standard" ? "/solana/nest/async-redeem/build-tx" : "/solana/nest/redeem/build-tx"
-      );
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(request.mock.calls[0]?.[0]).toBe(path);
       expect(request.mock.calls[0]?.[2]).toMatchObject({
-        rawAmountNestToken: mode === "standard" ? "1500000" : 1500000,
+        nestVaultSlug: deployment.slug,
+        rawAmountNestToken,
         complianceVersion: "v1",
       });
     }
@@ -163,4 +172,61 @@ describe("Plume provider contract", () => {
       )
     ).rejects.toMatchObject({ code: "VAULT_UNREADABLE" });
   });
+});
+
+describe("Plume position reads", () => {
+  const holding = {
+    status: "fulfilled",
+    value: { shareAta: "expected-account", shares: 10_000_000n, shareAccountExists: true },
+  } as const;
+
+  it.each(["account", "price"])("keeps nOPAL available after an nBND %s failure", async (kind) => {
+    const reason = new SdpPlumeError("VAULT_UNREADABLE", "nBND unavailable");
+    readMany.mockResolvedValue(
+      new Map([
+        [vault.shareMint, holding],
+        [nBnd.shareMint, kind === "account" ? { status: "rejected", reason } : holding],
+      ])
+    );
+    request.mockImplementation(async (path: string) => {
+      if (kind === "price" && path === `/vaults/${nBnd.slug}/price`) throw reason;
+      return { price: 1.25 };
+    });
+
+    await expect(
+      production(() =>
+        new PlumeVaultDirectClient().readVaultPositions(ctx, { owner, providerReferences: [] })
+      )
+    ).rejects.toMatchObject({
+      name: "PartialEarnVaultPositionReadError",
+      snapshots: [{ providerReference: vault.shareMint, shares: "10", tokenValue: "12.5" }],
+      failures: [{ providerReference: nBnd.shareMint, cause: reason }],
+    });
+    expect(readMany).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { label: "discovery", providerReferences: [] },
+    { label: "one vault", providerReferences: [nBnd.shareMint] },
+  ])(
+    "passes through a wholly unavailable position read ($label)",
+    async ({ providerReferences }) => {
+      const reason = new SdpEarnError("PROVIDER_UNAVAILABLE", "Plume price unavailable");
+      readMany.mockResolvedValue(
+        new Map([
+          [vault.shareMint, holding],
+          [nBnd.shareMint, holding],
+        ])
+      );
+      request.mockRejectedValue(reason);
+
+      await expect(
+        production(() =>
+          new PlumeVaultDirectClient().readVaultPositions(ctx, { owner, providerReferences })
+        )
+      ).rejects.toBe(reason);
+      expect(readMany).toHaveBeenCalledTimes(1);
+    }
+  );
 });

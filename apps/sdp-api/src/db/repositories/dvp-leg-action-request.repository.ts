@@ -225,7 +225,7 @@ export function createPostgresDvpLegActionRequestRepository(
               SET signature = NULL, amount = NULL, expiry_height = NULL, updated_at = sdp_iso_now()
             WHERE id = ? AND status = 'pending'
               AND signature IS NOT DISTINCT FROM ?
-              AND (signature IS NOT NULL OR updated_at < ?)
+              AND (signature IS NOT NULL OR sdp_try_parse_timestamp(updated_at) < ?::timestamptz)
             RETURNING id`
         )
         .bind(id, expectedSignature, staleBefore)

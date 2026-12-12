@@ -3,6 +3,16 @@ export interface KeysetCursor {
   id: string;
 }
 
+export type TimestampCursorOrder = "legacy" | "instant";
+
+export interface TimestampKeysetCursor extends KeysetCursor {
+  order: TimestampCursorOrder;
+}
+
+// Outside the base64url alphabet so an older reader rejects a new cursor
+// instead of applying the legacy text order to it during a rolling deploy.
+const INSTANT_CURSOR_PREFIX = "v2.";
+
 /** Encode an ordered value and stable row id as an opaque, URL-safe cursor. */
 export function encodeKeysetCursor(value: string, id: string): string {
   return btoa(`${value}|${id}`).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -18,4 +28,21 @@ export function decodeKeysetCursor(cursor: string): KeysetCursor | null {
   } catch {
     return null;
   }
+}
+
+export function encodeTimestampKeysetCursor(
+  value: string,
+  id: string,
+  order: TimestampCursorOrder
+): string {
+  const envelope = encodeKeysetCursor(value, id);
+  return order === "instant" ? `${INSTANT_CURSOR_PREFIX}${envelope}` : envelope;
+}
+
+export function decodeTimestampKeysetCursor(cursor: string): TimestampKeysetCursor | null {
+  const instant = cursor.startsWith(INSTANT_CURSOR_PREFIX);
+  const envelope = decodeKeysetCursor(
+    instant ? cursor.slice(INSTANT_CURSOR_PREFIX.length) : cursor
+  );
+  return envelope && { ...envelope, order: instant ? "instant" : "legacy" };
 }

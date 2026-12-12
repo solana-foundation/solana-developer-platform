@@ -1,7 +1,7 @@
 import { SDP_ENVIRONMENTS, type SdpEnvironment } from "@sdp/types/api-keys";
 import { CLUSTER_BY_SDP_ENVIRONMENT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { getDb } from "@/db/client";
+import { asTransactionalClient, getDb } from "@/db/client";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { seedProjectCryptoWalletCounterparty } from "@/test/helpers/counterparties";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
@@ -723,6 +723,104 @@ describe("PaymentRecurringPaymentsRepository collection job reads (postgres)", (
       const rows = await list(environment);
 
       expect(rows.map((row) => row.id)).toEqual([recurringPaymentId(environment)]);
+    });
+  });
+
+  it("uses the same stale cutoff for scans and claims with historical timestamps", async () => {
+    await getDb(env).transaction(async (tx) => {
+      await tx.queryOne("SELECT set_config('TimeZone', ?, true)", [
+        Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ]);
+      const repo = createPostgresPaymentRecurringPaymentsRepository(asTransactionalClient(tx));
+      const id = recurringPaymentId("sandbox");
+      const storedUpdatedAt = "2026-07-01T01:00:00+01:00";
+      await tx.execute(
+        "UPDATE payment_recurring_payments SET status = 'updating', updated_at = ? WHERE id = ?",
+        [storedUpdatedAt, id]
+      );
+      const scan = { environment: "sandbox", staleBefore: READ_AT, limit: 10 } as const;
+      const claim = {
+        organizationId: TEST_ORG.id,
+        projectId: PROJECT_ID_BY_ENVIRONMENT.sandbox,
+        recurringPaymentId: id,
+        updatedAt: READ_AT,
+        activatedBy: null,
+      };
+      const before = "2026-06-30T23:59:59.999Z";
+      expect(await repo.listStaleUpdatePayments({ ...scan, staleBefore: before })).toEqual([]);
+      expect(await repo.claimRecurringPaymentUpdate({ ...claim, staleBefore: before })).toBeNull();
+      expect(await repo.listStaleUpdatePayments(scan)).toMatchObject([
+        { id, updated_at: storedUpdatedAt, oldest_updated_at: READ_AT, stale_count: 1 },
+      ]);
+      expect(
+        await repo.claimRecurringPaymentUpdate({ ...claim, staleBefore: READ_AT })
+      ).toMatchObject({
+        id,
+        updated_at: READ_AT,
+      });
+    });
+  });
+
+  it("agrees on the failed attempt cooldown in the scan and collection recheck", async () => {
+    await getDb(env).transaction(async (tx) => {
+      await tx.queryOne("SELECT set_config('TimeZone', ?, true)", [
+        Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ]);
+      const db = asTransactionalClient(tx);
+      const repo = createPostgresPaymentRecurringPaymentsRepository(db);
+      const subscriptions = createPostgresPaymentSubscriptionsRepository(db);
+      const id = recurringPaymentId("sandbox");
+      const dueAt = "2026-07-01T01:00:00+01:00";
+      await tx.execute(
+        "UPDATE payment_recurring_payments SET next_collection_due_at = ? WHERE id = ?",
+        [dueAt, id]
+      );
+      const cycle = {
+        organizationId: TEST_ORG.id,
+        projectId: PROJECT_ID_BY_ENVIRONMENT.sandbox,
+        subscriptionId: subscriptionId("sandbox"),
+        dueAt,
+      };
+      const attemptId = "psca_recurring_repo_cooldown";
+      await subscriptions.createCollectionAttempt({
+        ...cycle,
+        id: attemptId,
+        transferId: null,
+        token: usdcMint("sandbox"),
+        amount: "10.00",
+        attemptedAt: READ_AT,
+        status: "failed",
+        signature: null,
+        error: "Collection failed",
+        metadata: { source: "automated", recurringPaymentId: id, initiatedByKeyId: null },
+        createdAt: READ_AT,
+        updatedAt: READ_AT,
+      });
+
+      const cases = [
+        { updatedAt: "2026-07-01 00:00:00.001", blocks: true },
+        { updatedAt: "2026-07-01T00:00:00Z", blocks: false },
+        { updatedAt: "unreadable", blocks: true },
+      ];
+      for (const { updatedAt, blocks } of cases) {
+        await tx.execute(
+          "UPDATE payment_subscription_collection_attempts SET updated_at = ? WHERE id = ?",
+          [updatedAt, attemptId]
+        );
+        const due = await repo.listDueCollectionPayments({
+          environment: "sandbox",
+          dueBefore: READ_AT,
+          retryBefore: READ_AT,
+          limit: 10,
+        });
+        const failure = await subscriptions.getCollectionAttemptByDue({
+          ...cycle,
+          statuses: ["failed"],
+          updatedAfterOrUnreadable: READ_AT,
+        });
+        expect(due.map((row) => row.next_collection_due_at)).toEqual(blocks ? [] : [dueAt]);
+        expect(failure?.id ?? null).toBe(blocks ? attemptId : null);
+      }
     });
   });
 });

@@ -4,10 +4,14 @@ import {
   type PrivateChannelEventFamily,
   type PrivateChannelEventStatus,
 } from "@sdp/types/private-channels";
-import type { PrivateChannelEventRow } from "@/db/repositories/private-channel-event.repository";
+import { utcTimestampSchema } from "@sdp/types/timestamps";
+import type {
+  PrivateChannelEventPage,
+  PrivateChannelEventRow,
+} from "@/db/repositories/private-channel-event.repository";
 import { getAuth, requireProjectId } from "@/lib/auth";
 import { badRequest, notFound } from "@/lib/errors";
-import { decodeKeysetCursor, encodeKeysetCursor } from "@/lib/keyset-cursor";
+import { decodeTimestampKeysetCursor, type TimestampKeysetCursor } from "@/lib/keyset-cursor";
 import { success } from "@/lib/response";
 import { callerMayPerform } from "@/middleware/require-action";
 import {
@@ -56,7 +60,7 @@ interface ParsedEventsQuery {
   type?: string;
   status?: PrivateChannelEventStatus;
   limit: number;
-  cursor: { occurredAt: string; id: string } | null;
+  cursor?: TimestampKeysetCursor;
 }
 
 function parseEventsQuery(c: AppContext): ParsedEventsQuery {
@@ -71,17 +75,17 @@ function parseEventsQuery(c: AppContext): ParsedEventsQuery {
     throw badRequest("Invalid events query");
   }
   const { family, type, status, before } = parsed.data;
-  const decodedCursor = before ? decodeKeysetCursor(before) : null;
-  const cursor = decodedCursor ? { occurredAt: decodedCursor.value, id: decodedCursor.id } : null;
-  if (before && !cursor) {
+  const cursor = before ? decodeTimestampKeysetCursor(before) : undefined;
+  if (
+    cursor === null ||
+    (cursor?.order === "instant" && !utcTimestampSchema.safeParse(cursor.value).success)
+  ) {
     throw badRequest("Invalid pagination cursor");
   }
   return { family, type, status, limit: parsed.data.limit ?? 50, cursor };
 }
 
-function eventsEnvelope(c: AppContext, rows: PrivateChannelEventRow[], hasMore: boolean) {
-  const last = rows.at(-1);
-  const nextCursor = hasMore && last ? encodeKeysetCursor(last.occurred_at, last.id) : null;
+function eventsEnvelope(c: AppContext, { rows, hasMore, nextCursor }: PrivateChannelEventPage) {
   const auth = getAuth(c);
   const includeRawPayload =
     auth.authType !== "api_key" && callerMayPerform(c, "organizations.manage");
@@ -111,12 +115,12 @@ export async function listChannelEvents(c: AppContext) {
   const { family, type, status, limit, cursor } = parseEventsQuery(c);
   const viewer = await resolveEventViewer(c);
   if (viewer.scope === "none") {
-    return eventsEnvelope(c, [], false);
+    return eventsEnvelope(c, { rows: [], hasMore: false, nextCursor: null });
   }
   if (viewer.scope === "member" && !viewer.channelIds.includes(channelId)) {
-    return eventsEnvelope(c, [], false);
+    return eventsEnvelope(c, { rows: [], hasMore: false, nextCursor: null });
   }
-  const { rows, hasMore } = await getPrivateChannelEventRepository(c).listByChannel({
+  const page = await getPrivateChannelEventRepository(c).listByChannel({
     channelId,
     instanceId: instance.id,
     family,
@@ -124,11 +128,10 @@ export async function listChannelEvents(c: AppContext) {
     status,
     viewer,
     limit,
-    beforeOccurredAt: cursor?.occurredAt,
-    beforeId: cursor?.id,
+    cursor,
   });
 
-  return eventsEnvelope(c, rows, hasMore);
+  return eventsEnvelope(c, page);
 }
 
 /**
@@ -141,9 +144,9 @@ export async function listProjectEvents(c: AppContext) {
   const { family, type, status, limit, cursor } = parseEventsQuery(c);
   const viewer = await resolveEventViewer(c);
   if (viewer.scope === "none") {
-    return eventsEnvelope(c, [], false);
+    return eventsEnvelope(c, { rows: [], hasMore: false, nextCursor: null });
   }
-  const { rows, hasMore } = await getPrivateChannelEventRepository(c).listByProject({
+  const page = await getPrivateChannelEventRepository(c).listByProject({
     organizationId,
     projectId,
     family,
@@ -151,9 +154,8 @@ export async function listProjectEvents(c: AppContext) {
     status,
     viewer,
     limit,
-    beforeOccurredAt: cursor?.occurredAt,
-    beforeId: cursor?.id,
+    cursor,
   });
 
-  return eventsEnvelope(c, rows, hasMore);
+  return eventsEnvelope(c, page);
 }

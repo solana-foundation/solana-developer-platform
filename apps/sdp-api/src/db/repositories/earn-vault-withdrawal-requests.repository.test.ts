@@ -631,6 +631,30 @@ describe("Earn queued withdrawal repository", () => {
     expect((await health()).queued_delivery).toBe(0);
   });
 
+  it("keeps a far-future protocol deadline in epoch seconds", async () => {
+    await createRequest({ deadlineTimestamp: "18446744073709551615" });
+
+    const rows = await readEarnRecoveryHealth(getDb(env), "sandbox");
+
+    expect(rows.find((row) => row.queue === "queued_delivery")?.overdue_seconds).toBe(0);
+  });
+
+  it.each(["NaN", "Infinity"])("reports a non-finite protocol deadline (%s)", async (deadline) => {
+    const { request } = await createRequest();
+    const db = getDb(env);
+    await db.execute(
+      "UPDATE earn_vault_withdrawal_requests SET deadline_timestamp = ? WHERE id = ?",
+      [deadline, request.id]
+    );
+
+    const rows = await readEarnRecoveryHealth(db, "sandbox");
+
+    expect(rows.find((row) => row.queue === "queued_delivery")).toMatchObject({
+      overdue_seconds: null,
+      unreadable_timestamp_count: 1,
+    });
+  });
+
   it("rejects null mechanism-required terms at the database boundary", async () => {
     const db = getDb(env);
     const solverRequest = await createRequest();
@@ -1513,6 +1537,30 @@ describe("Earn queued withdrawal repository", () => {
     expect(lease).toEqual({
       lease_token: "earn_vault_withdrawal_reservation_replacement",
       occupied: false,
+    });
+  });
+
+  it("keeps a legacy offset lease active until its actual expiry", async () => {
+    const held = await reserveInput(requestInput());
+
+    // The local clock part is an hour behind UTC, but the instant remains an hour ahead.
+    const expiry = "replace(sdp_format_timestamp(now() - interval '1 hour'), 'Z', '-02:00')";
+    await getDb(env).execute(
+      `UPDATE earn_vault_withdrawal_request_pda_leases
+          SET expires_at = ${expiry}
+        WHERE environment = ? AND request_address = ?`,
+      [held.environment, held.requestAddress]
+    );
+    await getDb(env).execute(
+      `UPDATE earn_vault_withdrawal_request_reservations SET expires_at = ${expiry} WHERE id = ?`,
+      [held.pdaLeaseToken]
+    );
+
+    await repository.cleanupExpiredReservations({ environment: held.environment });
+    const retry = requestInput({ requestAddress: held.requestAddress });
+    await expect(reserveInput(retry)).rejects.toThrow(/already reserving this provider nonce/i);
+    await expect(repository.createSignedRequest(held)).resolves.toMatchObject({
+      request: { id: held.requestId },
     });
   });
 

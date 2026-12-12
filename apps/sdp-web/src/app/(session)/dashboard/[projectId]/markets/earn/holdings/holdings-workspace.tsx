@@ -114,6 +114,7 @@ export function EarnHoldingsWorkspace({
     positionsLoading,
     positionsReadAt,
     wallets,
+    walletsError,
     balancesRefreshing,
     balanceOf,
     refresh: refreshHoldingsBalances,
@@ -178,6 +179,9 @@ export function EarnHoldingsWorkspace({
               items={needsYou}
               positions={positions}
               strategies={catalogueStrategies}
+              variant="actions"
+              wallets={wallets}
+              walletsFailed={Boolean(walletsError)}
             />
           }
           onOperationUpdated={onOperationUpdated}

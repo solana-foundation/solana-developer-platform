@@ -3,6 +3,7 @@ import type {
   PrivateChannelEventStatus,
   PrivateChannelEventType,
 } from "@sdp/types/private-channels";
+import type { TimestampKeysetCursor } from "@/lib/keyset-cursor";
 
 export function generatePrivateChannelEventId(): string {
   return `pce_${crypto.randomUUID()}`;
@@ -42,43 +43,40 @@ export type PrivateChannelEventViewerScope =
   | { scope: "all" }
   | { scope: "member"; channelIds: string[]; userId: string };
 
-export interface ListPrivateChannelEventsParams {
-  channelId: string;
-  instanceId: string;
+interface PrivateChannelEventListOptions {
   family?: PrivateChannelEventFamily;
   type?: string;
   status?: PrivateChannelEventStatus;
+  limit: number;
+  cursor?: TimestampKeysetCursor;
+}
+
+export interface ListPrivateChannelEventsParams extends PrivateChannelEventListOptions {
+  channelId: string;
+  instanceId: string;
   /**
    * Event viewer scope. For members, channel-less events are narrowed to
    * lifecycle events plus events this SDP user authored.
    */
   viewer: PrivateChannelEventViewerScope;
-  /** Capped at 100 by callers. */
-  limit: number;
-  /** Cursor: occurred_at of the last row from the previous page. */
-  beforeOccurredAt?: string;
-  /** Cursor tiebreaker: id of the last row from the previous page. */
-  beforeId?: string;
 }
 
-export interface ListProjectPrivateChannelEventsParams {
+export interface ListProjectPrivateChannelEventsParams extends PrivateChannelEventListOptions {
   organizationId: string;
   projectId: string;
-  family?: PrivateChannelEventFamily;
-  type?: string;
-  status?: PrivateChannelEventStatus;
   /**
    * Event viewer scope. For members, the feed is narrowed to the member's
    * channels plus the channel-less events this SDP user authored, and to
    * channel-less lifecycle events once they belong to at least one channel.
    */
   viewer: PrivateChannelEventViewerScope;
-  /** Capped at 100 by callers. */
-  limit: number;
-  /** Cursor: occurred_at of the last row from the previous page. */
-  beforeOccurredAt?: string;
-  /** Cursor tiebreaker: id of the last row from the previous page. */
-  beforeId?: string;
+}
+
+/** Event rows with canonical wire timestamps and the matching continuation key. */
+export interface PrivateChannelEventPage {
+  rows: PrivateChannelEventRow[];
+  nextCursor: string | null;
+  hasMore: boolean;
 }
 
 export interface PrivateChannelEventRepository {
@@ -89,15 +87,11 @@ export interface PrivateChannelEventRepository {
    * channel-less financial events into every channel. Member viewers only see
    * the channel-less events they authored, alongside lifecycle.
    */
-  listByChannel(
-    params: ListPrivateChannelEventsParams
-  ): Promise<{ rows: PrivateChannelEventRow[]; hasMore: boolean }>;
+  listByChannel(params: ListPrivateChannelEventsParams): Promise<PrivateChannelEventPage>;
   /**
    * Project feed: every event for the project regardless of instance/channel.
    * Instance-independent (survives instance deletion), so this is the durable
    * history read path.
    */
-  listByProject(
-    params: ListProjectPrivateChannelEventsParams
-  ): Promise<{ rows: PrivateChannelEventRow[]; hasMore: boolean }>;
+  listByProject(params: ListProjectPrivateChannelEventsParams): Promise<PrivateChannelEventPage>;
 }

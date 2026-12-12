@@ -1,5 +1,6 @@
 import { isTerminalCustodyProposalPhase } from "@sdp/types/custody-proposals";
 import { isMovementId, type MovementId } from "@sdp/types/movements";
+import { normalizeStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { proposalStateFromColumns } from "./custody-proposal-lifecycle";
 
@@ -24,10 +25,10 @@ const signingRowBaseSchema = z.object({
   kind: z.literal("sign_only"),
   payment_transfer_id: z.null(),
   binding: signingBindingSchema,
-  signing_deadline: z.string().datetime(),
+  signing_deadline: z.string(),
   request_id: z.string().nullable(),
   version: z.number().int(),
-  created_at: z.string().datetime(),
+  created_at: z.string(),
   updated_at: z.string().datetime(),
 });
 
@@ -41,7 +42,11 @@ const signingRowSchema = z.discriminatedUnion("signing_origin", [
 
 export function signingRow(value: Record<string, unknown>) {
   const row = signingRowSchema.parse(value);
-  return { ...row, state: proposalStateFromColumns(value) };
+  return {
+    ...row,
+    created_at: normalizeStoredTimestamp(row.created_at),
+    state: proposalStateFromColumns(value),
+  };
 }
 export type FireblocksSigningProposalRow = ReturnType<typeof signingRow>;
 

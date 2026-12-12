@@ -14,6 +14,7 @@ import {
   type PrivateChannelTransferStatus,
 } from "./private-channels";
 import type { PersistedRampProviderId, RampProviderId } from "./provider-access";
+import { isStoredDeadlineReached } from "./timestamps";
 import type { PaymentTransactionKind } from "./unified-transactions";
 
 export const RECURRING_PAYMENT_COLLECTION_CONFIG = {
@@ -105,6 +106,7 @@ export const RAMP_WEBHOOK_REFUSAL_REASONS = [
   "asset_mismatch",
   "settled_after_cancel",
   "provider_reference_conflict",
+  "provider_observation_unreadable",
   "moonpay_attempt_revived",
   "moonpay_failure_after_funding",
   "moonpay_terminal_conflict",
@@ -1371,7 +1373,7 @@ export function isPaymentRequestPayableAt(
 ): boolean {
   return (
     isPayablePaymentRequestStatus(request.status) &&
-    (request.expiresAt === null || Date.parse(request.expiresAt) > now)
+    !isStoredDeadlineReached(request.expiresAt, now)
   );
 }
 

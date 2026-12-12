@@ -277,6 +277,32 @@ describe("PaymentRequestsRepository (postgres)", () => {
       expect(await listed("canceled")).toEqual({ ids: [canceled.id], total: 1 });
     });
 
+    it("uses the typed expiry first and preserves legacy UTC until a row is backfilled", async () => {
+      const typed = await repo.createPaymentRequest(createInput({ expiresAt: FUTURE }));
+      const legacy = await repo.createPaymentRequest(createInput({ expiresAt: null }));
+      // Different mirrors expose readers that still derive state from text on a typed row.
+      await setPaymentRequestColumns(env, typed.id, { expires_at_ts: PAST });
+      await setPaymentRequestColumns(env, legacy.id, { expires_at: "2000-01-02 03:04:05" });
+      await setPaymentRequestColumns(env, legacy.id, { expires_at_ts: null });
+
+      const expired = await repo.listPaymentRequests({
+        organizationId: TEST_ORG.id,
+        projectId: TEST_PROJECT_ID,
+        status: "expired",
+        limit: 50,
+        offset: 0,
+      });
+      expect(expired.total).toBe(2);
+      expect(expired.rows).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: typed.id, expires_at: PAST }),
+          expect.objectContaining({ id: legacy.id, expires_at: "2000-01-02T03:04:05.000Z" }),
+        ])
+      );
+      await expect(repo.cancelPaymentRequest(cancelInput(typed, null))).resolves.toBeNull();
+      await expect(repo.cancelPaymentRequest(cancelInput(legacy, null))).resolves.toBeNull();
+    });
+
     it("expires a UTC value without fractional seconds at the current second", async () => {
       const request = await repo.createPaymentRequest(createInput({}));
 
@@ -822,6 +848,15 @@ describe("PaymentRequestsRepository (postgres)", () => {
   });
 
   describe("reconciler queries", () => {
+    function inTimestampSession<T>(run: (repository: PaymentRequestsRepository) => Promise<T>) {
+      return getDb(env).transaction(async (tx) => {
+        await tx.queryOne("SELECT set_config('TimeZone', ?, true)", [
+          Intl.DateTimeFormat().resolvedOptions().timeZone,
+        ]);
+        return run(createPostgresPaymentRequestsRepository(asTransactionalClient(tx)));
+      });
+    }
+
     it("lists hot requests whose sponsored transaction can still land", async () => {
       const live = await repo.createPaymentRequest(
         createInput({ token: SOL_MINT, expiresAt: null })
@@ -858,6 +893,26 @@ describe("PaymentRequestsRepository (postgres)", () => {
       await expect(
         systemRepo.listHotPaymentRequests({ ...query, custodyWalletId: live.wallet_id })
       ).resolves.toEqual([]);
+    });
+
+    it("orders hot requests by the last check instant even with different stored spellings", async () => {
+      const older = await repo.createPaymentRequest(createInput({ token: SOL_MINT }));
+      const newer = await repo.createPaymentRequest(createInput({ token: SOL_MINT }));
+      await claimWindow(older.id, "1000");
+      await claimWindow(newer.id, "1000");
+      await setPaymentRequestColumns(env, older.id, {
+        last_checked_at: "2026-07-02T13:00:00+01:00",
+      });
+      await setPaymentRequestColumns(env, newer.id, { last_checked_at: "2026-07-02 12:15:00" });
+
+      const rows = await inTimestampSession((repository) =>
+        repository.listHotPaymentRequests({
+          environment: "sandbox",
+          minLastValidBlockHeight: 500n,
+          limit: 1,
+        })
+      );
+      expect(rows.map((row) => row.id)).toEqual([older.id]);
     });
 
     it("probes for an open sponsored window in one environment only", async () => {
@@ -944,6 +999,112 @@ describe("PaymentRequestsRepository (postgres)", () => {
       expect(rows.map((row) => row.id)).not.toContain(lapsed.id);
     });
 
+    it("uses UTC for age and retry cutoffs and orders mixed clocks across the batch limit", async () => {
+      const fixtures = [
+        { created_at: "2026-07-01T00:00:00.000Z", last_checked_at: "unreadable" },
+        { created_at: "2026-07-01T00:00:00.000Z", last_checked_at: "2026-07-02T11:40:00.000Z" },
+        { created_at: "2026-07-01T00:00:00.000Z", last_checked_at: "2026-07-02T12:49:00+01:00" },
+        { created_at: "2026-07-01 00:00:00", last_checked_at: "2026-07-02T11:59:30.000Z" },
+        {
+          created_at: "2026-07-01T00:59:59.999+01:00",
+          last_checked_at: "2026-07-02T11:59:30.000Z",
+        },
+        { created_at: "2026-07-01T00:00:00.000Z", last_checked_at: "2026-07-02T12:00:00Z" },
+        { created_at: "2026-07-01T00:00:00.000Z", last_checked_at: "2026-07-02 12:00:00.001" },
+        { created_at: "unreadable", last_checked_at: "2026-07-02T11:59:30.000Z" },
+      ];
+      const ids: string[] = [];
+      for (const fields of fixtures) {
+        const request = await repo.createPaymentRequest(
+          createInput({ token: SOL_MINT, expiresAt: null })
+        );
+        await setPaymentRequestColumns(env, request.id, fields);
+        ids.push(request.id);
+      }
+
+      const cutoffs = {
+        environment: "sandbox" as const,
+        recentCheckedBefore: "2026-07-02T12:00:00.000Z",
+        agedCheckedBefore: "2026-07-02T11:50:00.000Z",
+        agedCreatedBefore: "2026-07-01T00:00:00.000Z",
+      };
+      await inTimestampSession(async (repository) => {
+        const batch = await repository.listPaymentRequestsDueForCheck({ ...cutoffs, limit: 3 });
+        expect(batch.map((row) => row.id)).toEqual(ids.slice(0, 3));
+        const allDue = await repository.listPaymentRequestsDueForCheck({ ...cutoffs, limit: 10 });
+        expect(allDue.map((row) => row.id)).toEqual(ids.slice(0, 4));
+      });
+    });
+
+    it("agrees on the strict UTC recheck cutoff for lapsed and closed requests", async () => {
+      const lapsed = await repo.createPaymentRequest(
+        createInput({ token: SOL_MINT, expiresAt: PAST })
+      );
+      const closed = await repo.createPaymentRequest(
+        createInput({ token: SOL_MINT, expiresAt: ago(DAY) })
+      );
+      await setPaymentRequestColumns(env, closed.id, { status: "expired" });
+      const checkedBefore = "2026-07-02T12:00:00.000Z";
+      const cases = [
+        { checkedAt: "2026-07-02T12:59:59.999+01:00", due: true },
+        { checkedAt: "2026-07-02T12:00:00Z", due: false },
+        { checkedAt: "2026-07-02 12:00:00.001", due: false },
+        { checkedAt: "unreadable", due: true },
+      ];
+      for (const { checkedAt, due } of cases) {
+        await setPaymentRequestColumns(env, lapsed.id, { last_checked_at: checkedAt });
+        await setPaymentRequestColumns(env, closed.id, { last_checked_at: checkedAt });
+        await inTimestampSession(async (repository) => {
+          const cutoff = { environment: "sandbox" as const, checkedBefore };
+          expect(await repository.hasLapsedPaymentRequests(cutoff)).toBe(due);
+          const lapsedRows = await repository.listLapsedPaymentRequests({
+            ...cutoff,
+            liveClaimMinLastValidBlockHeight: 0n,
+            limit: 10,
+          });
+          expect(lapsedRows.map((row) => row.id)).toEqual(due ? [lapsed.id] : []);
+          const closedRows = await repository.listClosedPaymentRequestsForLateCheck({
+            ...cutoff,
+            closedSince: ago(7 * DAY),
+            limit: 10,
+          });
+          expect(closedRows.map((row) => row.id)).toEqual(due ? [closed.id] : []);
+        });
+      }
+    });
+
+    it("counts the backlog by the verification instant with a readable fallback", async () => {
+      const awaiting = await repo.createPaymentRequest(
+        createInput({ token: SOL_MINT, expiresAt: null })
+      );
+      const expired = await repo.createPaymentRequest(
+        createInput({ token: SOL_MINT, expiresAt: ago(DAY) })
+      );
+      const fallbackAt = "2026-07-02T12:59:59.999+01:00";
+      await setPaymentRequestColumns(env, awaiting.id, {
+        created_at: fallbackAt,
+        last_verified_at: "unreadable",
+      });
+      await setPaymentRequestColumns(env, expired.id, {
+        status: "expired",
+        updated_at: fallbackAt,
+        last_verified_at: "2026-07-02 12:00:00",
+      });
+      await inTimestampSession(async (repository) => {
+        const cutoff = {
+          environment: "sandbox" as const,
+          checkedBefore: "2026-07-02T12:00:00.000Z",
+        };
+        expect(await repository.countStaleAwaitingPaymentRequests(cutoff)).toBe(1);
+        expect(
+          await repository.countStaleLateWatchPaymentRequests({
+            ...cutoff,
+            closedSince: ago(7 * DAY),
+          })
+        ).toBe(0);
+      });
+    });
+
     it("does not list another environment's requests", async () => {
       await repo.createPaymentRequest(createInput({ token: SOL_MINT, expiresAt: null }));
       const rows = await createSystemPaymentRequestsRepository(env).listPaymentRequestsDueForCheck({
@@ -973,7 +1134,7 @@ describe("PaymentRequestsRepository (postgres)", () => {
       expect(rows.map((row) => row.id)).toEqual([lapsed.id]);
     });
 
-    it("lists never-checked lapses first, oldest lapse first, then the longest unchecked", async () => {
+    it("orders lapses without a readable last check first, then by oldest check", async () => {
       const recentlyChecked = await repo.createPaymentRequest(
         createInput({ token: SOL_MINT, expiresAt: "2019-01-01T00:00:00.000Z" })
       );
@@ -986,6 +1147,7 @@ describe("PaymentRequestsRepository (postgres)", () => {
       const neverCheckedOlder = await repo.createPaymentRequest(
         createInput({ token: SOL_MINT, expiresAt: PAST })
       );
+      await setPaymentRequestColumns(env, neverCheckedOlder.id, { last_checked_at: "unreadable" });
       await setPaymentRequestColumns(env, recentlyChecked.id, { last_checked_at: ago(MINUTE) });
       await setPaymentRequestColumns(env, longUnchecked.id, { last_checked_at: ago(DAY) });
 

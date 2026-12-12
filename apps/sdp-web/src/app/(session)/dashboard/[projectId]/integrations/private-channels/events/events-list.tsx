@@ -21,6 +21,7 @@ import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import type { TranslationValues } from "@/i18n/translate";
+import { formatDateTime } from "@/lib/date-format";
 import { type LoadEventsResult, loadProjectEventsAction } from "./actions";
 import { EventDetail } from "./event-detail";
 import {
@@ -67,16 +68,6 @@ const FAMILY_FILTERS = [
   PRIVATE_CHANNEL_EVENT_FAMILIES.TRANSFER,
   PRIVATE_CHANNEL_EVENT_FAMILIES.ERROR,
 ] as const satisfies readonly EventFamilyFilter[];
-
-function formatWhen(iso: string, locale: string, timeZone: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString(locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone,
-  });
-}
 
 function resolveFamilyFilter(value: string | null): EventFamilyFilter | null {
   return FAMILY_FILTERS.find((family) => family === value) ?? null;
@@ -390,7 +381,7 @@ export function EventsList({
           event,
           label: eventTypeLabel(t, event.type),
           detail: formatRowSummary(t, summary, locale, names),
-          when: formatWhen(event.occurredAt, locale, timeZone),
+          when: formatDateTime(locale, timeZone, event.occurredAt) ?? event.occurredAt,
           channelLabel: labelFor(names, event.channelId) ?? null,
         };
       }),
@@ -536,7 +527,9 @@ export function EventsList({
         <EventDetail
           event={selectedEvent}
           summary={selectedSummary}
-          formattedOccurredAt={formatWhen(selectedEvent.occurredAt, locale, timeZone)}
+          formattedOccurredAt={
+            formatDateTime(locale, timeZone, selectedEvent.occurredAt) ?? selectedEvent.occurredAt
+          }
           canViewRawPayload={canViewRawPayload}
           names={names}
           onClose={() => setSelectedEvent(null)}

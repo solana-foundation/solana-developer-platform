@@ -42,7 +42,8 @@ export async function retireOrphanedSecrets(
   const result: RetireSecretsResult = { retired: 0, failed: 0 };
   const repo = createSecretRetirementsRepository(env);
 
-  const due = await repo.listDueRetirements({ dueBefore: now.toISOString(), limit: BATCH_SIZE });
+  const dueBefore = now.toISOString();
+  const due = await repo.listDueRetirements({ dueBefore, limit: BATCH_SIZE });
   if (due.length === 0) {
     return result;
   }
@@ -57,6 +58,7 @@ export async function retireOrphanedSecrets(
     const claimed = await repo.claimRetirement({
       id: row.id,
       expectedAttemptCount: row.attempt_count,
+      dueBefore,
       nextAttemptAt: nextAttemptIso(now, row.attempt_count + 1),
     });
     if (!claimed) {

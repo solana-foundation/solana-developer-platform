@@ -16,6 +16,7 @@ import type {
   EarnDiscoveryResponse,
   EarnPositionsResponse,
 } from "@sdp/types/earn-core";
+import { findEarnProviderId } from "@sdp/types/provider-access";
 import type { z } from "zod";
 import { getDb } from "@/db/client";
 import { createEarnCompositionsRepository } from "@/db/repositories/earn-compositions.repository";
@@ -327,7 +328,9 @@ export async function readEarnPositions(
     wallets
       .map(({ id, publicKey }) => [id, publicKey] as const)
       .sort(([left], [right]) => left.localeCompare(right)),
-    isEarnVaultSponsorshipEnabled(c.env, cluster),
+    c.env.EARN_VAULT_FEE_SPONSORSHIP_ENABLED,
+    Boolean(c.env.KORA_DEVNET_URL?.trim()),
+    Boolean(c.env.KORA_MAINNET_URL?.trim()),
   ]);
   let reads = inFlightPositionSummaries.get(c.env);
   if (!reads) {
@@ -459,7 +462,6 @@ async function loadEarnPositions(
       : observedRows;
   const visible = eligible.slice(0, query.limit);
   const hasMore = page.hasMore || eligible.length > query.limit;
-  const feeSponsored = isEarnVaultSponsorshipEnabled(c.env, cluster);
   const [principals, strategies] = await Promise.all([
     // After every live read, so each movement those reads reflect has a ledger row.
     readSettledPrincipals(
@@ -477,7 +479,11 @@ async function loadEarnPositions(
     if (!holding) throw internalError("Earn position is missing its instrument identity");
     return projectEarnCorePosition(row, holding, live.get(row.id), {
       discovered: discoveredIds.has(row.id),
-      feeSponsored,
+      feeSponsored: isEarnVaultSponsorshipEnabled(c.env, {
+        cluster,
+        provider: findEarnProviderId(row.provider),
+        movement: "earn.withdraw",
+      }),
       strategyIds,
       principal: settledPrincipalOf(principals, row.id),
     });

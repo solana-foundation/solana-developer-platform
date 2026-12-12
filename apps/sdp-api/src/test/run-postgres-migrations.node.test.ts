@@ -63,6 +63,7 @@ const LAST_SHARED_MIGRATION_NUMBER = 125;
  * - 226: #2849 and #2864.
  * - 247: #3006 and #3004.
  * - 259: #3113, #3086, and #3111.
+ * - 270: #3182 and #3178.
  */
 const SHIPPED_SHARED_MIGRATIONS: ReadonlyMap<number, readonly string[]> = new Map([
   [226, ["0226_payment_transfer_batches_drop_options.sql", "0226_payment_transfer_principal.sql"]],
@@ -73,6 +74,13 @@ const SHIPPED_SHARED_MIGRATIONS: ReadonlyMap<number, readonly string[]> = new Ma
       "0259_operations_movement_history_index.sql",
       "0259_organization_deleted_at.sql",
       "0259_organization_member_muted_alert_topics.sql",
+    ],
+  ],
+  [
+    270,
+    [
+      "0270_member_clerk_membership_restored_to.sql",
+      "0270_payment_request_expiry_instant_index.sql",
     ],
   ],
 ]);
@@ -140,6 +148,18 @@ describe("Postgres migration numbering", () => {
 
     const replacement = [shippedTrio[0], shippedTrio[1], "0259_another_migration.sql"];
     expect(invalidSharedMigrationNumbers(replacement)).toEqual([[...replacement].sort()]);
+  });
+
+  it("allows only the exact shipped 0270 pair", () => {
+    const membership = "0270_member_clerk_membership_restored_to.sql";
+    const expiry = "0270_payment_request_expiry_instant_index.sql";
+    const other = "0270_another_migration.sql";
+
+    expect(invalidSharedMigrationNumbers([expiry, membership])).toEqual([]);
+    expect(invalidSharedMigrationNumbers([expiry, membership, other])).toEqual([
+      [other, membership, expiry],
+    ]);
+    expect(invalidSharedMigrationNumbers([expiry, other])).toEqual([[other, expiry]]);
   });
 });
 

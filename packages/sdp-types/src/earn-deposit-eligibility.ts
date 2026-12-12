@@ -18,10 +18,8 @@ export const earnDepositEligibilitySchema: z.ZodType<EarnDepositEligibility> = z
 });
 
 /**
- * The dashboard's deposit-eligibility preflight states. Status sets and their
- * meanings live once, here: the hook maps a read to one of these, and the
- * modal's Review gate reads `isEarnDepositReviewAllowed`, so a future control
- * cannot define approval differently.
+ * The dashboard's deposit-eligibility preflight states. The hook derives one
+ * status, and the dashboard uses the predicates below to offer actions.
  *
  * - `not_required` — the strategy has no eligibility gate.
  * - `select_wallet` — a gate exists and no wallet is selected yet.
@@ -48,4 +46,16 @@ export type EarnDepositEligibilityStatus = (typeof EARN_DEPOSIT_ELIGIBILITY_STAT
  */
 export function isEarnDepositReviewAllowed(status: EarnDepositEligibilityStatus): boolean {
   return status === "not_required" || status === "approved";
+}
+
+/** Whether the user can start or continue onboarding with the issuer. */
+export function isEarnDepositOnboardingOffered(status: EarnDepositEligibilityStatus): boolean {
+  return status === "select_wallet" || status === "not_approved";
+}
+
+/** Whether the user can retry a completed check for the selected wallet. */
+export function isEarnDepositEligibilityRetryAllowed(
+  status: EarnDepositEligibilityStatus
+): boolean {
+  return status === "not_approved" || status === "unavailable";
 }

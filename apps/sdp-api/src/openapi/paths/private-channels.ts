@@ -510,7 +510,7 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     summary: "List activity events for a channel",
     operationId: "listPrivateChannelEvents",
     description:
-      "Paginated activity feed for a channel (newest first). Includes instance-level lifecycle events (channel_id null) for the active instance. Paginate with the opaque `before` cursor from `nextCursor`.",
+      "Lists channel activity newest first by `occurredAt`. Includes instance-level lifecycle events (channel_id null) for the active instance. Event timestamps use UTC with milliseconds. Paginate with the opaque `before` cursor from `nextCursor`.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: privateChannelIdParamSchema,
@@ -550,7 +550,7 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     summary: "List activity events for the project",
     operationId: "listProjectPrivateChannelEvents",
     description:
-      "Project-scoped activity feed across all instances and channels (newest first). Instance-independent, so retained history stays readable after an instance is deleted. Paginate with the opaque `before` cursor from `nextCursor`.",
+      "Lists project activity across instances and channels, newest first by `occurredAt`. Retained history stays readable after an instance is deleted. Event timestamps use UTC with milliseconds. Paginate with the opaque `before` cursor from `nextCursor`.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: privateChannelEventsQuerySchema,

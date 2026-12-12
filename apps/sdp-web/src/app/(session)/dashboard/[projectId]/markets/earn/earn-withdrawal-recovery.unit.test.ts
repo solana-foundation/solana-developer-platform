@@ -4,6 +4,7 @@ import {
   earnWithdrawalPositionIds,
   firstRecoverableWithdrawal,
   isWithdrawalPosition,
+  reviewRecoveryPosition,
 } from "./earn-withdrawal-recovery";
 
 function operation(overrides: Partial<Operation>): Operation {
@@ -74,5 +75,42 @@ describe("firstRecoverableWithdrawal", () => {
     expect(firstRecoverableWithdrawal(undefined, recovery)).toBeUndefined();
     const unlisted = { positions: [{ id: "other" }] };
     expect(firstRecoverableWithdrawal(operations, unlisted)).toBeUndefined();
+  });
+});
+
+describe("reviewRecoveryPosition", () => {
+  const request = operation({ resourceRef: { kind: "earn.withdrawal_request", id: "request" } });
+  const unpaid = operation({
+    resourceRef: { kind: "earn.withdrawal_request", id: "request" },
+    result: {
+      positionId: "recorded",
+      source: { walletId: "wallet" },
+      signature: "signature",
+      settledAmount: null,
+      settlementOutcome: null,
+      withdrawalRequest: {
+        status: "expired_cancelable",
+        paymentCanStartAt: "2026-11-05T00:00:00Z",
+        sharesRecoverableAfter: "2026-11-12T00:00:00Z",
+      },
+    },
+  });
+  const held = { id: "recorded", closedAt: null };
+  const none = { positions: [] };
+
+  it("offers an escrowed position while its request is open, as the parent offers it", () => {
+    expect(reviewRecoveryPosition(request, { positions: [held] }, undefined)).toBe(held);
+  });
+
+  it("offers a position still holding shares only once its request ended unpaid", () => {
+    expect(reviewRecoveryPosition(request, none, [held])).toBeUndefined();
+    expect(reviewRecoveryPosition(unpaid, none, [held])).toBe(held);
+    const closed = { id: "recorded", closedAt: "2026-11-13T00:00:00Z" };
+    expect(reviewRecoveryPosition(unpaid, none, [closed])).toBeUndefined();
+    expect(reviewRecoveryPosition(unpaid, none, [{ id: "other", closedAt: null }])).toBeUndefined();
+  });
+
+  it("offers a viewer nothing", () => {
+    expect(reviewRecoveryPosition(unpaid, undefined, [held])).toBeUndefined();
   });
 });

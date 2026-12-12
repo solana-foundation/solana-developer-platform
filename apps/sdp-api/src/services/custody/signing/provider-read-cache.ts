@@ -4,7 +4,7 @@ const MAX_ENTRIES = 100;
 interface Entry<T> {
   value: Promise<T>;
   /** While the read is in flight it is shared and never expires; null until it settles. */
-  expiresAt: number | null;
+  expiresAtMs: number | null;
 }
 
 export interface ProviderReadCache<T> {
@@ -21,17 +21,17 @@ export function createProviderReadCache<T>(ttlMs: number): ProviderReadCache<T> 
   return {
     read(key, load) {
       const cached = entries.get(key);
-      if (cached && (cached.expiresAt === null || cached.expiresAt > Date.now()))
+      if (cached && (cached.expiresAtMs === null || cached.expiresAtMs > Date.now()))
         return cached.value;
       if (!entries.has(key) && entries.size >= MAX_ENTRIES) {
         const oldest = entries.keys().next();
         if (!oldest.done) entries.delete(oldest.value);
       }
-      const entry: Entry<T> = { value: load(), expiresAt: null };
+      const entry: Entry<T> = { value: load(), expiresAtMs: null };
       entries.set(key, entry);
       entry.value.then(
         () => {
-          entry.expiresAt = Date.now() + ttlMs;
+          entry.expiresAtMs = Date.now() + ttlMs;
         },
         () => {
           if (entries.get(key) === entry) entries.delete(key);

@@ -78,6 +78,11 @@ export const EARN_PROVIDERS = [
 ] as const;
 export type EarnProviderId = (typeof EARN_PROVIDERS)[number];
 
+/** Resolve a stored provider name against the providers known to this revision. */
+export function findEarnProviderId(provider: string): EarnProviderId | undefined {
+  return EARN_PROVIDERS.find((id) => id === provider);
+}
+
 /**
  * How money reaches a provider's vault — the shape of its deposit, not whether
  * it is offered.
@@ -376,9 +381,9 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     // review. Add it to the Earn shelf last, per the Earn provider playbook;
     // exits stay registered while it is off.
     //
-    // Participation verified 2026-12-01: the Terms of Use (updated 2026-09-23)
-    // cover the USDC -> wYLDS -> PRIME route (§2B), bar US persons (§1) and say
-    // Hastra "may" require eligibility documents.
+    // Participation verified 2026-12-11 against the 2026-12-10 Terms of Use.
+    // §1 bars US persons and other named jurisdictions and allows Hastra to
+    // request eligibility documents. §2 covers the USDC -> wYLDS -> PRIME route.
     participation: {
       requiresKyc: null,
       requiresKyb: null,
@@ -408,12 +413,9 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     deployedClusters: deployedClusters(HASTRA_DEPLOYMENTS),
   },
   wisdomtree: {
-    // Registered ahead of launch: catalogue, execution client and eligibility
-    // checks are integrated, but the go-live gate (playbook §4: add it to the
-    // Earn shelf LAST, in its own PR, after an end-to-end deposit works) has not
-    // been passed. WisdomTree is Solana-mainnet-only, so that E2E is blocked on
-    // production vault deposits opening (PRO-1703) and on real WisdomTree
-    // Connect credentials.
+    // Earn's provider guide adds a strategy to the shelf after end-to-end
+    // validation. WTGXX needs a credentialed mainnet subscription and actual
+    // USDC redemption before SDP offers it.
     //
     // Participation verified 2026-12-01: the Connect Terms of Service (updated
     // 2026-03-11; curl gets a Cloudflare 403, a browser loads them) require

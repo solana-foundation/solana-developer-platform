@@ -34,9 +34,12 @@ const GCP_UNREFERENCED = `NOT EXISTS (
   WHERE c.provider_credential_id = pc.id AND c.status <> 'deactivated'
     AND NOT (pc.status = 'failed_validation' AND c.status = 'failed')
 )`;
-const RETENTION_DUE = `(pc.secret_retention_expires_at::timestamptz <= clock_timestamp()
+const RETENTION_INSTANT = "sdp_try_parse_timestamp(pc.secret_retention_expires_at)";
+// A malformed retained deadline holds that credential while valid rows proceed.
+const RETENTION_DUE = `(${RETENTION_INSTANT} IS NOT NULL AND (
+  ${RETENTION_INSTANT} <= clock_timestamp()
   OR NOT EXISTS (SELECT 1 FROM provider_credentials child
-    WHERE child.rotated_from_provider_credential_id = pc.id AND child.status = 'active'))`;
+    WHERE child.rotated_from_provider_credential_id = pc.id AND child.status = 'active')))`;
 const GCP_TERMINAL = `(pc.status IN ('failed_validation', 'deactivated')
   OR (pc.status = 'retired' AND (pc.secret_retention_expires_at IS NULL OR ${RETENTION_DUE})))`;
 const COLUMNS = `pc.id, pc.organization_id, pc.provider, pc.storage_backend, pc.status,
@@ -51,7 +54,7 @@ export class ProviderCredentialSecretCleanupStore {
        WHERE pc.source = 'stored' AND pc.storage_backend = 'encrypted_db'
          AND pc.status = 'retired' AND pc.secret_retention_expires_at IS NOT NULL
          AND ${RETENTION_DUE} AND ${UNREFERENCED}
-       ORDER BY pc.updated_at, pc.id LIMIT ?`,
+       ORDER BY sdp_try_parse_timestamp(pc.updated_at), pc.id LIMIT ?`,
       [limit]
     );
   }
@@ -105,7 +108,7 @@ export class ProviderCredentialSecretCleanupStore {
        WHERE pc.organization_id = ? AND pc.secret_ref = ? AND pc.provider IN ${SECRET_CONTAINER_PROVIDERS_SQL}
          AND pc.source = 'stored' AND pc.storage_backend = 'gcp_secret_manager'
          AND pc.status = 'creating'
-         AND pc.created_at::timestamptz <= clock_timestamp() - interval '2 minutes'
+         AND sdp_try_parse_timestamp(pc.created_at) <= clock_timestamp() - interval '2 minutes'
          AND ${UNREFERENCED}`,
       [owner.organization_id, owner.secret_ref]
     );
@@ -131,7 +134,7 @@ export class ProviderCredentialSecretCleanupStore {
          AND pc.source = 'stored' AND pc.storage_backend = 'gcp_secret_manager'
          AND pc.secret_version_ref IS NOT NULL AND pc.secret_retention_expires_at IS NOT NULL
          AND ${GCP_TERMINAL} AND ${GCP_UNREFERENCED}
-       ORDER BY pc.updated_at, pc.id LIMIT ?`,
+       ORDER BY sdp_try_parse_timestamp(pc.updated_at), pc.id LIMIT ?`,
       [owner.organization_id, owner.secret_ref, limit]
     );
   }

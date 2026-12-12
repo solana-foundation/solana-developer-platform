@@ -138,23 +138,51 @@ describe("isEarnHastraDexExitEnabled", () => {
 });
 
 describe("isEarnVaultSponsorshipEnabled", () => {
-  // Which clusters sponsor is configuration: the flag AND a paymaster for the
-  // cluster. Opening mainnet is wiring its Kora in, never a code change.
-  const devnetOnly: Parameters<typeof isEarnVaultSponsorshipEnabled>[0] = {
+  const env = {
     EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
     KORA_DEVNET_URL: "https://kora-devnet.mock.invalid",
+    KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
   };
+  const mainnet = {
+    cluster: "mainnet-beta",
+    provider: "kamino",
+    movement: "earn.deposit",
+  } as const;
 
-  it("is off without the flag, whatever paymasters are configured", () => {
-    const env = { ...devnetOnly, EARN_VAULT_FEE_SPONSORSHIP_ENABLED: undefined };
-    expect(isEarnVaultSponsorshipEnabled(env, "devnet")).toBe(false);
+  it.each([undefined, "false"])("keeps mainnet sponsorship off when the flag is %o", (flag) => {
+    const disabled = { ...env, EARN_VAULT_FEE_SPONSORSHIP_ENABLED: flag };
+    expect(isEarnVaultSponsorshipEnabled(disabled, mainnet)).toBe(false);
   });
 
-  it("sponsors only the clusters that have a paymaster", () => {
-    expect(isEarnVaultSponsorshipEnabled(devnetOnly, "devnet")).toBe(true);
-    expect(isEarnVaultSponsorshipEnabled(devnetOnly, "mainnet-beta")).toBe(false);
-    const both = { ...devnetOnly, KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid" };
-    expect(isEarnVaultSponsorshipEnabled(both, "mainnet-beta")).toBe(true);
+  it("requires Kora for the movement's cluster", () => {
+    const noMainnetKora = { ...env, KORA_MAINNET_URL: undefined };
+    expect(isEarnVaultSponsorshipEnabled(noMainnetKora, mainnet)).toBe(false);
+  });
+
+  it("limits mainnet sponsorship to direct Kamino movements", () => {
+    expect(isEarnVaultSponsorshipEnabled(env, mainnet)).toBe(true);
+    expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, movement: "earn.withdraw" })).toBe(
+      true
+    );
+    expect(
+      isEarnVaultSponsorshipEnabled(env, { ...mainnet, movement: "earn.queued_withdraw_cancel" })
+    ).toBe(false);
+    expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, provider: "veda" })).toBe(false);
+    expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, provider: undefined })).toBe(false);
+    expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, swapFundedDeposit: true })).toBe(false);
+  });
+
+  it("uses the devnet flag and endpoint independently of the mainnet window", () => {
+    const devnet = {
+      ...mainnet,
+      cluster: "devnet",
+      provider: "veda",
+    } as const;
+    expect(isEarnVaultSponsorshipEnabled(env, devnet)).toBe(true);
+    expect(isEarnVaultSponsorshipEnabled(env, { ...devnet, swapFundedDeposit: true })).toBe(false);
+    expect(isEarnVaultSponsorshipEnabled({ ...env, KORA_DEVNET_URL: undefined }, devnet)).toBe(
+      false
+    );
   });
 });
 

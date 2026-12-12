@@ -840,31 +840,23 @@ So the exit now closes the account and returns the rent to whoever paid it:
   created. (That also means V1 forfeits farm rewards, which is a separate
   question from who pays.)
 
-### Devnet only, and the cluster gate is exit safety
+### Sponsorship scope and exit safety
 
-`isEarnVaultSponsorshipEnabled(env, cluster)` takes the cluster rather than
-reading one deployment-global boolean, because a global flag would be unsafe
-here. One API process serves both clusters, and vault **withdrawals are
-deliberately not environment-gated** under the exit-safety rule above. A global
-flag would therefore flip mainnet exits to sponsored at the instant devnet
-deposits were enabled, against a mainnet Kora whose
-`fee_payer_policy.system.allow_create_account` is false and a mainnet budget
-policy that is seeded disabled: a 5xx on a customer's money-OUT path, the one
-failure this ADR rules out. The policy flag is the durable leg of that argument,
-not the allowlist: sdp-infra#64 puts the mainnet Kamino ids in place while
-leaving the policy shut.
+`isEarnVaultSponsorshipEnabled` requires the deployment flag and a Kora endpoint
+for the movement's cluster. On mainnet this covers direct Kamino custody deposits
+and withdrawals across eligible projects. Preparation and worker signing apply
+the same policy. Each sponsored signature requires custody authorization and a
+reservation under the shared sponsorship budgets. Other exits remain wallet-paid.
 
-**To open mainnet**, three things land together and none is a flag flip: the
-Kamino ids reach `kora.mainnet.toml`'s `allowed_programs`
-([sdp-infra#64](https://github.com/solana-foundation/sdp-infra/pull/64), open as
-of this addendum, and it writes both cluster configs at once so the two cannot
-drift); `allow_create_account` is opened there, deferred until compensated
-pricing ships; and `sbp_mainnet_global.enabled` is turned on. One
-trap worth naming: opening the mainnet policy **without** lowering
-`max_allowed_lamports` from 10,000,000 would push the reservation to 10,005,000,
-past the seeded per-transaction budget, and deny **all** sponsorship, payments
-and issuance included. devnet's 9,900,000 exists precisely to leave that
-headroom.
+`MAINNET_EARN_SPONSORSHIP` declares the verified provider and path pairs. Add a
+pair after confirming Kora can sign the full transaction and any required
+user payment is enforced (PRO-2664). Swap-funded deposits have their own entry.
+The worker compares the recorded funding mint with the prepared deposit mint
+to apply the same decision as preparation.
+
+Production defaults to wallet-paid. Follow the
+[Kora Earn runbook](https://github.com/solana-foundation/sdp-infra/blob/main/kora/OPERATIONS.md#earn-mainnet-sponsorship-window)
+to open the window, set a project budget, and restore the recorded settings.
 
 ### How a future provider inherits this
 

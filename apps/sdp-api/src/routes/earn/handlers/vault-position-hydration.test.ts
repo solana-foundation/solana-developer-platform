@@ -1,9 +1,10 @@
+import { PartialEarnVaultPositionReadError } from "@sdp/earn/errors";
 import type { EarnVaultPositionInput, EarnVaultPositionSnapshot } from "@sdp/earn/types";
 import { readFloor, withRpcReadContext } from "@sdp/rpc/read-context";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { createRpcFromTransport, getAccountInfo } from "@sdp/rpc/solana";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
-import type { Address, RpcTransport } from "@solana/kit";
+import { type Address, address, type RpcTransport } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppContext } from "@/routes/earn/context";
 import { createVaultDeadline, VaultDeadline } from "@/services/earn/vault-deadline";
@@ -300,6 +301,55 @@ describe("hydrateVaultPositions shares identical provider reads in flight", () =
     );
     expect(observations.rejectedPositionIds.size).toBe(0);
   });
+
+  it.each([201, 200, null])(
+    "preserves partial discoveries only with a verified bank slot (%s)",
+    async (bank) => {
+      const transport: RpcTransport = async <T>() =>
+        // SAFETY: this test responds only to the getAccountInfo RPC below.
+        ({ jsonrpc: "2.0", id: 1, result: { context: { slot: bank }, value: null } }) as T;
+      const rpc = createRpcFromTransport(transport, { wrapTransport: withRpcReadContext });
+      mocks.readVaultPositions.mockImplementation(async () => {
+        if (bank !== null) await getAccountInfo(rpc, address(OWNER));
+        throw new PartialEarnVaultPositionReadError(
+          [
+            {
+              providerReference: "vault-a",
+              owner: OWNER,
+              cluster: "devnet",
+              tokenMint: TOKEN,
+              shareMint: SHARE,
+              ...VALUE,
+            },
+          ],
+          [{ providerReference: "vault-b", cause: new Error("Unavailable") }]
+        );
+      });
+      const observations = {
+        completedScopes: new Set<string>(),
+        rejectedPositionIds: new Set<string>(),
+      };
+      const live = await hydrateVaultPositions(
+        context(),
+        "sandbox",
+        [holding("p1", "vault-a"), holding("p2", "vault-b")],
+        {
+          sourceType: "wallet",
+          rowsReadAt: markVaultPositionRowsRead(),
+          discoverAll: true,
+          discoveryObservations: observations,
+          minimumSlotByPositionId: new Map([["p1", 201]]),
+        }
+      );
+      const available = bank === 201;
+      expect(live.get("p1")).toEqual(available ? VALUE : undefined);
+      expect(live.has("p2")).toBe(false);
+      expect(observations.completedScopes.has(vaultPositionDiscoveryScope("kamino", OWNER))).toBe(
+        available
+      );
+      expect(observations.rejectedPositionIds).toEqual(new Set(available ? ["p2"] : []));
+    }
+  );
 
   it("keeps failed and mismatched discovery observations unavailable", async () => {
     const observations = {

@@ -42,6 +42,7 @@ import {
 } from "@sdp/rpc/solana";
 import { parseDecimalAmount } from "@sdp/solana/amount";
 import { PRIVATE_CHANNEL_EVENT_TYPES } from "@sdp/types/private-channels";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { address, type Signature } from "@solana/kit";
 import { findAssociatedTokenPda, TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import type { PrivateChannelInstanceRow } from "@/db/repositories/private-channel-instance.repository";
@@ -77,6 +78,11 @@ const MAX_PER_RUN = 100;
 const RELEASE_SCAN_LIMIT = 100;
 /** Bound concurrent getTransaction lookups while parsing release candidates. */
 const RELEASE_LOOKUP_CONCURRENCY = 5;
+
+function isStale(withdrawal: PrivateChannelWithdrawalRow, now: number): boolean {
+  // An unreadable clock cannot establish that the sending request has stopped.
+  return now - parseStoredTimestamp(withdrawal.updated_at) > STUCK_AFTER_MS;
+}
 
 export async function trackPendingWithdrawals(env: Env): Promise<void> {
   const repo = createPrivateChannelWithdrawalRepository(env);
@@ -315,7 +321,7 @@ async function promoteSignedPending(
   ) => Promise<void>,
   now: number
 ): Promise<void> {
-  if (now - Date.parse(withdrawal.updated_at) <= STUCK_AFTER_MS) {
+  if (!isStale(withdrawal, now)) {
     return;
   }
   const promoted = await repo.updateWithdrawal({
@@ -354,7 +360,7 @@ async function failStale(
   reason: string,
   guard: { expectedSignatureAbsent?: boolean } = {}
 ): Promise<void> {
-  if (now - Date.parse(withdrawal.updated_at) <= STUCK_AFTER_MS) {
+  if (!isStale(withdrawal, now)) {
     return;
   }
   const failed = await repo.updateWithdrawal({
@@ -384,7 +390,7 @@ async function applySubmittedVerdict(
   now: number
 ): Promise<void> {
   if (!status) {
-    if (now - Date.parse(withdrawal.updated_at) > STUCK_AFTER_MS) {
+    if (isStale(withdrawal, now)) {
       const reason = "Withdrawal burn not found on chain.";
       const failed = await repo.updateWithdrawal({
         id: withdrawal.id,
@@ -592,11 +598,11 @@ async function maybeEmitStuckWarning(
   withdrawal: PrivateChannelWithdrawalRow,
   now: number
 ): Promise<void> {
-  if (now - Date.parse(withdrawal.updated_at) <= RELEASE_STUCK_AFTER_MS) {
+  if (!(now - parseStoredTimestamp(withdrawal.updated_at) > RELEASE_STUCK_AFTER_MS)) {
     return;
   }
   const lastRaw = withdrawal.context.lastStuckWarningAt;
-  const lastMs = typeof lastRaw === "string" ? Date.parse(lastRaw) : NaN;
+  const lastMs = typeof lastRaw === "string" ? parseStoredTimestamp(lastRaw) : Number.NaN;
   if (Number.isFinite(lastMs) && now - lastMs < STUCK_WARNING_INTERVAL_MS) {
     return;
   }

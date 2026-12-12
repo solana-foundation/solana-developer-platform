@@ -254,7 +254,12 @@ describe("trackPendingWithdrawals", () => {
 
   it("fails a signature-less pending withdrawal past the stale window", async () => {
     withdrawalRepo.listNonTerminal.mockResolvedValueOnce([
-      withdrawalRow({ id: "w1", status: "pending", signature: null, updated_at: STALE_ISO }),
+      withdrawalRow({
+        id: "w1",
+        status: "pending",
+        signature: null,
+        updated_at: "2026-07-16 23:54:59.999",
+      }),
     ]);
 
     await trackInSandbox();
@@ -262,6 +267,33 @@ describe("trackPendingWithdrawals", () => {
     expect(withdrawalRepo.updateWithdrawal).toHaveBeenCalledWith(
       expect.objectContaining({ id: "w1", status: "failed", expectedStatus: "pending" })
     );
+  });
+
+  it("keeps pending withdrawals with unreadable ages or an age at the cutoff", async () => {
+    withdrawalRepo.listNonTerminal.mockResolvedValueOnce([
+      withdrawalRow({
+        id: "at_cutoff",
+        status: "pending",
+        signature: null,
+        updated_at: "2026-07-16 23:55:00",
+      }),
+      withdrawalRow({
+        id: "unknown",
+        status: "pending",
+        signature: null,
+        updated_at: "unreadable",
+      }),
+      withdrawalRow({
+        id: "signed",
+        status: "pending",
+        signature: "sig",
+        updated_at: "unreadable",
+      }),
+    ]);
+
+    await trackInSandbox();
+
+    expect(withdrawalRepo.updateWithdrawal).not.toHaveBeenCalled();
   });
 
   it("promotes a stale pending withdrawal that carries a burn signature and asks the gateway", async () => {
@@ -404,14 +436,24 @@ describe("trackPendingWithdrawals", () => {
   });
 
   it("does not re-emit the stuck-warning within the debounce interval", async () => {
-    const recentWarn = new Date(Date.parse(NOW_ISO) - 5 * 60 * 1000).toISOString();
     withdrawalRepo.listNonTerminal.mockResolvedValueOnce([
       withdrawalRow({
         id: "w1",
         status: "confirmed",
         updated_at: RELEASE_STALE_ISO,
-        context: { lastStuckWarningAt: recentWarn },
+        context: { lastStuckWarningAt: "2026-07-16 23:55:00" },
       }),
+    ]);
+
+    await trackInSandbox();
+
+    expect(withdrawalRepo.patchContext).not.toHaveBeenCalled();
+    expect(emitWithdrawalEvent).not.toHaveBeenCalled();
+  });
+
+  it("does not report a timeout when the withdrawal age is unreadable", async () => {
+    withdrawalRepo.listNonTerminal.mockResolvedValueOnce([
+      withdrawalRow({ id: "w1", status: "confirmed", updated_at: "unreadable" }),
     ]);
 
     await trackInSandbox();

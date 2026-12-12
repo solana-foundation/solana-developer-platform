@@ -113,6 +113,20 @@ gh workflow run backoffice-mainnet-access.yml --ref main \
   -f target=stage -f action=payment-expiry-check -f release_sha="$release_sha"
 ```
 
+### Read Payment Request expiry from the typed column
+
+Migration `0270` builds an index for awaiting and expired requests. The API,
+sponsorship checks, and reconciliation lanes prefer `expires_at_ts`. An
+environment with pending historical rows can still read their legacy UTC expiry.
+Unreadable legacy values cannot authorize payment. Keep the text write source
+and mirror through the rollback window.
+
+API keys, invitations, Earn leases and reservations, Fireblocks CSR and
+proposal deadlines, and provider credential retention still store legacy text.
+Their writers use the canonical UTC format and their decisions compare parsed
+instants. Convert each table through the same add, mirror, backfill, and read
+cutover sequence.
+
 Use the [legacy column inventory](../../apps/sdp-api/src/db/migrations/legacy-timestamp-columns.txt)
 to track remaining work. Remove an entry when its legacy column is retired.
 The catalog test rejects new text timestamp columns and stale inventory entries.

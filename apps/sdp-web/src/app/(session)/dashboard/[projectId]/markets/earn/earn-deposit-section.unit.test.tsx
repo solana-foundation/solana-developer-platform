@@ -375,17 +375,12 @@ describe("Earn deposit section", () => {
     expect(mocks.deposit.mock.calls[0]?.[0]).toMatchObject({ slippageBps: 50 });
   });
 
-  it("says SDP pays the network fee only for a sponsored deposit that swaps nothing", async () => {
+  it("waits for prepared terms to show the network fee payer", async () => {
     const user = userEvent.setup();
-    const view = renderDeposit();
-    expect(screen.getByText("Paid by SDP")).toBeDefined();
+    renderDeposit();
+    expect(screen.queryByText("Solana network fee")).toBeNull();
     await choose(user, "Pay with", "PYUSD");
-    expect(screen.queryByText("Paid by SDP")).toBeNull();
-    expect(screen.getByText("Paid by the source wallet")).toBeDefined();
-    view.unmount();
-    renderDeposit({ ...steakhouse, feeSponsored: false });
-    expect(screen.queryByText("Paid by SDP")).toBeNull();
-    expect(screen.getByText("Paid by the source wallet")).toBeDefined();
+    expect(screen.queryByText("Solana network fee")).toBeNull();
   });
 
   it("falls back to the strategy's token and tolerance when the next wallet holds no swap source", async () => {
@@ -650,6 +645,22 @@ describe("Earn deposit section", () => {
 });
 
 describe("Earn deposit eligibility", () => {
+  it("offers issuer onboarding before a funding wallet is available", () => {
+    stubFundingWallets();
+    renderWithFreshCache(wisdomTree);
+
+    expect(eligibility()).toBe(
+      "Deposits require an approved account and funding wallet with WisdomTree Connect."
+    );
+    expect(
+      screen
+        .getByRole("link", { name: "Start onboarding with WisdomTree Connect" })
+        .getAttribute("href")
+    ).toBe("https://www.wisdomtreeconnect.com");
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+    expect(mocks.depositEligibility).not.toHaveBeenCalled();
+  });
+
   it("blocks preparation while checking and when unapproved, and allows an explicit recheck", async () => {
     const pending = Promise.withResolvers<{ eligible: boolean }>();
     mocks.depositEligibility.mockReturnValueOnce(pending.promise);
@@ -661,12 +672,15 @@ describe("Earn deposit eligibility", () => {
     expect(mocks.deposit).not.toHaveBeenCalled();
     await act(async () => pending.resolve({ eligible: false }));
     expect(eligibility()).toBe(
-      "This wallet is not cleared for deposits into this fund. Complete KYC/KYB and wallet whitelisting with the issuer before depositing."
+      "Complete onboarding with WisdomTree Connect, then contact SDP to link your approved wallet. Check again once it’s linked."
     );
     expect(review().hasAttribute("disabled")).toBe(true);
     mocks.depositEligibility.mockResolvedValueOnce({ eligible: true });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Check again" })));
     expect(review().hasAttribute("disabled")).toBe(false);
+    expect(
+      screen.queryByRole("link", { name: "Start onboarding with WisdomTree Connect" })
+    ).toBeNull();
     mocks.deposit.mockResolvedValueOnce(directDeposit());
     await act(async () => fireEvent.submit(depositForm()));
     expect(mocks.deposit).toHaveBeenCalledOnce();
@@ -677,7 +691,7 @@ describe("Earn deposit eligibility", () => {
     renderWithFreshCache(wisdomTree);
     await act(async () => {});
     expect(eligibility()).toBe(
-      "This wallet is not cleared for deposits into this fund. Complete KYC/KYB and wallet whitelisting with the issuer before depositing."
+      "Complete onboarding with WisdomTree Connect, then contact SDP to link your approved wallet. Check again once it’s linked."
     );
     const link = screen.getByRole("link", { name: "Start onboarding with WisdomTree Connect" });
     expect(link.getAttribute("href")).toBe("https://www.wisdomtreeconnect.com");
