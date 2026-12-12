@@ -167,20 +167,6 @@ export function summarizeGrants(
   return rows;
 }
 
-/** Whether any grant lets the key move money or sign (an `execute` action). */
-function grantsIncludeExecute(grants: readonly Action[]): boolean {
-  return grants.some((grant) => actionVerbOf(grant) === "execute");
-}
-
-/**
- * The wallet scope a new key starts with, until the person picks one: a key
- * that can execute starts on Selected wallets, so it signs with nothing it
- * was not given (HOO-2099); a read-only key starts on All.
- */
-function defaultWalletScopeForGrants(grants: readonly Action[]): ApiKeyWalletScope {
-  return grantsIncludeExecute(grants) ? "selected" : "all";
-}
-
 export type EndpointWalletPayload =
   | { walletScope: "all" }
   | { walletScope: "selected"; walletIds: string[] };
@@ -241,22 +227,60 @@ export function accessRoleOf(
   return preset === undefined ? "custom" : preset;
 }
 
-export type ApiKeyWalletScopeChoice =
-  | { kind: "followsGrants" }
-  | { kind: "chosen"; scope: ApiKeyWalletScope };
+export type ApiKeyWalletAccess =
+  | { kind: "unchosen" }
+  | { kind: "all" }
+  | { kind: "selected"; walletIds: string[] };
 
-export function walletScopeOf(
-  choice: ApiKeyWalletScopeChoice,
-  grants: readonly Action[]
-): ApiKeyWalletScope {
-  switch (choice.kind) {
-    case "followsGrants":
-      return defaultWalletScopeForGrants(grants);
-    case "chosen":
-      return choice.scope;
+export function walletAccessOfKey(key: {
+  walletScope: ApiKeyWalletScope;
+  walletIds: string[];
+}): ApiKeyWalletAccess {
+  switch (key.walletScope) {
+    case "all":
+      return { kind: "all" };
+    case "selected":
+      return { kind: "selected", walletIds: key.walletIds };
     default: {
-      const unknownChoice: never = choice;
-      throw new Error(`Unknown wallet scope choice: ${JSON.stringify(unknownChoice)}`);
+      const unknownScope: never = key.walletScope;
+      throw new Error(`Unknown wallet scope: ${String(unknownScope)}`);
+    }
+  }
+}
+
+export function withWalletScope(
+  access: ApiKeyWalletAccess,
+  scope: ApiKeyWalletScope
+): ApiKeyWalletAccess {
+  switch (scope) {
+    case "all":
+      return { kind: "all" };
+    case "selected":
+      return access.kind === "selected" ? access : { kind: "selected", walletIds: [] };
+    default: {
+      const unknownScope: never = scope;
+      throw new Error(`Unknown wallet scope: ${String(unknownScope)}`);
+    }
+  }
+}
+
+export type ApiKeyWalletAccessResolution =
+  | { kind: "ready"; walletScope: ApiKeyWalletScope; selectedWalletIds: string[] }
+  | { kind: "incomplete" };
+
+export function resolveWalletAccess(access: ApiKeyWalletAccess): ApiKeyWalletAccessResolution {
+  switch (access.kind) {
+    case "unchosen":
+      return { kind: "incomplete" };
+    case "all":
+      return { kind: "ready", walletScope: "all", selectedWalletIds: [] };
+    case "selected":
+      return access.walletIds.length === 0
+        ? { kind: "incomplete" }
+        : { kind: "ready", walletScope: "selected", selectedWalletIds: access.walletIds };
+    default: {
+      const unknownAccess: never = access;
+      throw new Error(`Unknown wallet access: ${JSON.stringify(unknownAccess)}`);
     }
   }
 }
@@ -314,8 +338,7 @@ export function apiKeyNameIssue(name: string): ApiKeyNameIssue | null {
 export interface ApiKeyCreateForm {
   name: string;
   grants: Action[];
-  walletScope: ApiKeyWalletScopeChoice;
-  selectedWalletIds: string[];
+  walletAccess: ApiKeyWalletAccess;
   expiry: ApiKeyExpiryChoice;
   allowedIps: string;
 }
@@ -324,8 +347,7 @@ export function createApiKeyCreateForm(offered: readonly Action[]): ApiKeyCreate
   return {
     name: "",
     grants: accessPresetGrants("developer", offered),
-    walletScope: { kind: "followsGrants" },
-    selectedWalletIds: [],
+    walletAccess: { kind: "unchosen" },
     expiry: { kind: "preset", days: 90 },
     allowedIps: "",
   };
@@ -354,8 +376,10 @@ function expiresAtField(expiry: ApiKeyExpiryResolution): string | null {
 
 export function apiKeyCreateDraft(form: ApiKeyCreateForm, nowMs: number): ApiKeyCreateDraftResult {
   const expiresAt = expiresAtField(resolveApiKeyExpiry(form.expiry, nowMs));
+  const walletAccess = resolveWalletAccess(form.walletAccess);
   if (
     expiresAt === null ||
+    walletAccess.kind === "incomplete" ||
     apiKeyNameIssue(form.name) !== null ||
     form.grants.length === 0 ||
     invalidAllowedIps(form.allowedIps).length > 0
@@ -367,8 +391,8 @@ export function apiKeyCreateDraft(form: ApiKeyCreateForm, nowMs: number): ApiKey
     draft: {
       name: form.name,
       expiresAt,
-      walletScope: walletScopeOf(form.walletScope, form.grants),
-      selectedWalletIds: form.selectedWalletIds,
+      walletScope: walletAccess.walletScope,
+      selectedWalletIds: walletAccess.selectedWalletIds,
       grants: form.grants,
       allowedIps: form.allowedIps,
     },

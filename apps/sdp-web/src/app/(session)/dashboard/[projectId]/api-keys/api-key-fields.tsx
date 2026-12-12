@@ -1,6 +1,6 @@
 "use client";
 
-import type { ApiKeyWalletScope } from "@sdp/types/api-keys";
+import { API_KEY_MAX_SIGNING_WALLETS } from "@sdp/types/api-keys";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
 import { cn } from "@sdp/ui/cn";
 import { DateTimePicker } from "@sdp/ui/date-picker";
@@ -12,6 +12,7 @@ import { isKnownCustodyProvider } from "@/app/(session)/dashboard/[projectId]/wa
 import { WalletProviderMark } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-provider-mark";
 import { useTranslations } from "@/i18n/provider";
 import { invalidAllowedIps } from "@/lib/ip-allowlist-input";
+import { type ApiKeyWalletAccess, withWalletScope } from "./api-key-authoring";
 import { walletDisplayName } from "./api-key-presentation";
 
 export function ApiKeyExpiryField({
@@ -93,28 +94,36 @@ function shortAddress(value: string): string {
 function WalletRow({
   wallet,
   checked,
+  disabled,
   onToggle,
 }: {
   wallet: PaymentsDashboardWallet;
   checked: boolean;
+  disabled: boolean;
   onToggle: () => void;
 }) {
   const t = useTranslations();
   const label = walletDisplayName(wallet);
   return (
     <li>
-      <label className="flex cursor-pointer items-center gap-3 border-b border-border-subtle px-4 py-3 transition-colors last:border-b-0 hover:bg-fill-subtle motion-reduce:transition-none">
+      <label
+        className={cn(
+          "flex items-center gap-3 border-b border-border-subtle px-4 py-3 transition-colors last:border-b-0 motion-reduce:transition-none",
+          disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer hover:bg-fill-subtle"
+        )}
+      >
         <input
           type="checkbox"
           className="peer sr-only"
           checked={checked}
+          disabled={disabled}
           onChange={onToggle}
           aria-label={t("DashboardCustody.apiKeySelectWallet", { wallet: label })}
         />
         <span
           aria-hidden="true"
           className={cn(
-            "flex size-4 shrink-0 items-center justify-center rounded-sm border transition-colors peer-focus-visible:shadow-[0_0_0_2px_var(--input-focus-ring)] motion-reduce:transition-none",
+            "flex size-4 shrink-0 items-center justify-center rounded-sm border transition-colors peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary motion-reduce:transition-none",
             checked
               ? "border-primary bg-primary text-on-primary"
               : "border-[var(--input-border-idle)]"
@@ -141,10 +150,6 @@ function WalletRow({
   );
 }
 
-export type ApiKeyWalletAccessChange =
-  | { walletScope: ApiKeyWalletScope }
-  | { selectedWalletIds: string[] };
-
 export function ApiKeyWalletPicker({
   selectedWalletIds,
   wallets,
@@ -166,30 +171,34 @@ export function ApiKeyWalletPicker({
         .toLowerCase()
         .includes(query)
   );
-  const allVisibleSelected =
-    visibleWallets.length > 0 && visibleWallets.every((wallet) => selectedIds.has(wallet.id));
+  const unselectedVisibleIds = visibleWallets
+    .map((wallet) => wallet.id)
+    .filter((id) => !selectedIds.has(id));
+  const allVisibleSelected = visibleWallets.length > 0 && unselectedVisibleIds.length === 0;
+  const atLimit = selectedWalletIds.length >= API_KEY_MAX_SIGNING_WALLETS;
+  const selectVisibleExceedsLimit =
+    selectedWalletIds.length + unselectedVisibleIds.length > API_KEY_MAX_SIGNING_WALLETS;
   const toggleWallet = (walletId: string) => {
-    onChange(
-      selectedIds.has(walletId)
-        ? selectedWalletIds.filter((item) => item !== walletId)
-        : [...selectedWalletIds, walletId]
-    );
+    if (selectedIds.has(walletId)) {
+      onChange(selectedWalletIds.filter((item) => item !== walletId));
+      return;
+    }
+    if (atLimit) return;
+    onChange([...selectedWalletIds, walletId]);
   };
   const toggleVisible = () => {
-    const visibleIds = new Set(visibleWallets.map((wallet) => wallet.id));
-    onChange(
-      allVisibleSelected
-        ? selectedWalletIds.filter((id) => !visibleIds.has(id))
-        : [
-            ...selectedWalletIds,
-            ...visibleWallets.map((wallet) => wallet.id).filter((id) => !selectedIds.has(id)),
-          ]
-    );
+    if (allVisibleSelected) {
+      const visibleIds = new Set(visibleWallets.map((wallet) => wallet.id));
+      onChange(selectedWalletIds.filter((id) => !visibleIds.has(id)));
+      return;
+    }
+    if (selectVisibleExceedsLimit) return;
+    onChange([...selectedWalletIds, ...unselectedVisibleIds]);
   };
 
   return (
     <div className="overflow-hidden rounded-lg border border-border-default">
-      <div className="flex items-center gap-3 border-b border-border-subtle px-4">
+      <div className="flex items-center gap-3 border-b border-border-subtle px-4 has-[input:focus-visible]:border-[var(--input-border-focus)] has-[input:focus-visible]:shadow-[inset_0_-1px_0_0_var(--input-border-focus)]">
         <Search aria-hidden="true" className="size-4 shrink-0 text-tertiary" />
         <label htmlFor="api-key-wallet-search" className="sr-only">
           {t("DashboardCustody.apiKeySearchWallets")}
@@ -216,9 +225,11 @@ export function ApiKeyWalletPicker({
         </span>
         <button
           type="button"
-          disabled={visibleWallets.length === 0}
+          disabled={
+            visibleWallets.length === 0 || (!allVisibleSelected && selectVisibleExceedsLimit)
+          }
           onClick={toggleVisible}
-          className="shrink-0 text-sm font-medium text-primary transition-colors hover:text-secondary disabled:pointer-events-none disabled:opacity-40"
+          className="shrink-0 rounded-sm text-sm font-medium text-primary transition-colors hover:text-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:pointer-events-none disabled:opacity-40"
         >
           {allVisibleSelected
             ? t("DashboardCustody.apiKeyWalletsClearVisible")
@@ -232,6 +243,7 @@ export function ApiKeyWalletPicker({
               key={wallet.id}
               wallet={wallet}
               checked={selectedIds.has(wallet.id)}
+              disabled={atLimit && !selectedIds.has(wallet.id)}
               onToggle={() => toggleWallet(wallet.id)}
             />
           ))}
@@ -241,20 +253,23 @@ export function ApiKeyWalletPicker({
           {t("DashboardCustody.apiKeyNoWalletSearchResults")}
         </p>
       )}
+      <p className="border-t border-border-subtle px-4 py-3 text-sm text-secondary">
+        {selectedWalletIds.length === 0
+          ? t("DashboardCustody.apiKeyWalletsPickOne")
+          : t("DashboardCustody.apiKeyWalletsLimit", { max: API_KEY_MAX_SIGNING_WALLETS })}
+      </p>
     </div>
   );
 }
 
 export function ApiKeyWalletAccessFields({
-  walletScope,
-  selectedWalletIds,
+  access,
   wallets,
   onChange,
 }: {
-  walletScope: ApiKeyWalletScope;
-  selectedWalletIds: readonly string[];
+  access: ApiKeyWalletAccess;
   wallets: readonly PaymentsDashboardWallet[];
-  onChange: (change: ApiKeyWalletAccessChange) => void;
+  onChange: (access: ApiKeyWalletAccess) => void;
 }) {
   const t = useTranslations();
 
@@ -265,8 +280,8 @@ export function ApiKeyWalletAccessFields({
           <input
             type="radio"
             name="wallet-scope"
-            checked={walletScope === "all"}
-            onChange={() => onChange({ walletScope: "all" })}
+            checked={access.kind === "all"}
+            onChange={() => onChange(withWalletScope(access, "all"))}
             className="mt-1"
           />
           <span>
@@ -282,8 +297,8 @@ export function ApiKeyWalletAccessFields({
           <input
             type="radio"
             name="wallet-scope"
-            checked={walletScope === "selected"}
-            onChange={() => onChange({ walletScope: "selected" })}
+            checked={access.kind === "selected"}
+            onChange={() => onChange(withWalletScope(access, "selected"))}
             className="mt-1"
           />
           <span>
@@ -296,12 +311,12 @@ export function ApiKeyWalletAccessFields({
           </span>
         </label>
       </div>
-      {walletScope === "selected" ? (
+      {access.kind === "selected" ? (
         <div className="mt-4">
           <ApiKeyWalletPicker
-            selectedWalletIds={selectedWalletIds}
+            selectedWalletIds={access.walletIds}
             wallets={wallets}
-            onChange={(ids) => onChange({ selectedWalletIds: ids })}
+            onChange={(walletIds) => onChange({ kind: "selected", walletIds })}
           />
         </div>
       ) : null}

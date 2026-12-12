@@ -4,7 +4,7 @@ import type { Action } from "@sdp/types/actions";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
 import { Button } from "@sdp/ui/button";
 import { useRouter } from "next/navigation";
-import { useId, useState } from "react";
+import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { WizardFrame } from "@/components/wizard-frame";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
@@ -21,7 +21,6 @@ import {
   apiKeyCreateDraft,
   createApiKeyCreateForm,
   resolveApiKeyExpiry,
-  walletScopeOf,
 } from "./api-key-authoring";
 import {
   ApiKeyAccessSection,
@@ -89,7 +88,6 @@ export function ApiKeyAuthoringWorkspace({
   const t = useTranslations();
   const router = useRouter();
   const href = useProjectHref();
-  const formId = useId();
   const { mutate } = useSWRConfig();
   const { data: wallets } = useSWR(apiKeysQueryKeys.wallets(), fetchApiKeyWalletsClient, {
     fallbackData: initialWallets,
@@ -194,19 +192,13 @@ export function ApiKeyAuthoringWorkspace({
             >
               {t("DashboardCustody.cancel")}
             </Button>
-            <Button type="submit" form={formId} disabled={!canCreate} loading={isPending}>
+            <Button type="button" disabled={!canCreate} loading={isPending} onClick={handleCreate}>
               {t("DashboardCustody.createKey")}
             </Button>
           </div>
         }
       >
-        <form
-          id={formId}
-          onSubmit={(event) => {
-            event.preventDefault();
-            handleCreate();
-          }}
-        >
+        <form onSubmit={(event) => event.preventDefault()}>
           <fieldset disabled={isPending} className="flex min-w-0 flex-col gap-10">
             {(() => {
               switch (activeTab.id) {
@@ -232,16 +224,10 @@ export function ApiKeyAuthoringWorkspace({
                         onChange={(grants) => update({ grants })}
                       />
                       <ApiKeyWalletsSection
-                        walletScope={walletScopeOf(form.walletScope, form.grants)}
-                        selectedWalletIds={form.selectedWalletIds}
+                        access={form.walletAccess}
                         wallets={wallets}
                         disabled={isPending}
-                        onScopeChange={(scope) =>
-                          update({ walletScope: { kind: "chosen", scope } })
-                        }
-                        onSelectedWalletsChange={(selectedWalletIds) =>
-                          update({ selectedWalletIds })
-                        }
+                        onChange={(walletAccess) => update({ walletAccess })}
                       />
                     </>
                   );
