@@ -1,4 +1,6 @@
 import { runInClusterScope } from "@sdp/rpc/scope";
+import type { OperationOption } from "@sdp/types/operations";
+import { EARN_WITHDRAWAL_ROUTE_BY_ID } from "@sdp/types/earn-withdrawal-routes";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { createPostgresEarnVaultWithdrawalRequestsRepository } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
@@ -9,9 +11,14 @@ import { seedTestDatabase } from "@/test/mocks/db";
 import {
   planStrategyWithdrawal,
   prepareQueuedStrategyWithdrawal,
+  type PlannedWithdrawalExit,
+  type PlannedWithdrawalExitOutcome,
+  type PreparedStrategyWithdrawalChoice,
+  type StrategyWithdrawalPlan,
   type StrategyWithdrawalSelection,
   selectStrategyWithdrawal,
 } from "./strategy-queued-operations.service";
+import { StrategyWithdrawalRecoveryDeferredError } from "./strategy-withdrawal-recovery.service";
 
 const { resolve, buildQueued, readRecoveries } = vi.hoisted(() => ({
   resolve: vi.fn(),
@@ -604,5 +611,106 @@ describe("current Hastra redemption release choices", () => {
     await expect(prepare()).rejects.toThrow();
     expect(par.buildParRedemptionCancel).toHaveBeenCalledTimes(1);
     expect(buildQueued).not.toHaveBeenCalled();
+  });
+});
+
+describe("withdrawal routing decisions over hand-built plans", () => {
+  /** Minimal fixtures: the routing rule only reads ids, options and outcomes. */
+  const exitRoute = EARN_WITHDRAWAL_ROUTE_BY_ID;
+  const option = (id: string): OperationOption => ({ id }) as OperationOption;
+  const exitChoice = (id: string): PreparedStrategyWithdrawalChoice => ({
+    id,
+    kind: "direct",
+    option: option(id),
+  });
+  const exitOf = (routeId: keyof typeof exitRoute, outcome: PlannedWithdrawalExitOutcome) =>
+    ({ route: exitRoute[routeId], outcome }) as PlannedWithdrawalExit;
+  const handPlan = (
+    exits: readonly PlannedWithdrawalExit[],
+    {
+      recoveries = [],
+      deferred = null,
+    }: {
+      recoveries?: readonly PreparedStrategyWithdrawalChoice[];
+      deferred?: StrategyWithdrawalPlan["deferred"];
+    } = {}
+  ): StrategyWithdrawalPlan => ({ provider: "veda", exits, recoveries, deferred });
+
+  it("prepares the first open exit with the closed ones logged", async () => {
+    const log = vi.spyOn(moneyPathEvents, "logEvent");
+    const selection = prepared(
+      selectStrategyWithdrawal(
+        handPlan([
+          exitOf("direct", { status: "closed", reason: "Withdrawals are paused" }),
+          exitOf("provider_order", { status: "open", choice: exitChoice("provider_order") }),
+          exitOf("solver_queue", { status: "open", choice: exitChoice("solver_queue") }),
+        ])
+      )
+    );
+    expect(selection.choice.id).toBe("provider_order");
+    expect(optionIds(selection)).toEqual(["provider_order", "solver_queue"]);
+    expect(log).toHaveBeenCalledWith("info", {
+      event: "sdp_api_earn_withdrawal_route_closed",
+      provider: "veda",
+      route: "direct",
+      reason: "Withdrawals are paused",
+    });
+  });
+
+  it("answers 503 at the unreadable exit, never past it", () => {
+    const cause = Object.assign(new Error("Vault state is unreadable"), { code: "VAULT_UNREADABLE" });
+    expect(() =>
+      selectStrategyWithdrawal(
+        handPlan([
+          exitOf("direct", { status: "closed", reason: null }),
+          exitOf("provider_order", { status: "unreadable", cause }),
+          exitOf("solver_queue", { status: "open", choice: exitChoice("solver_queue") }),
+        ])
+      )
+    ).toThrow(expect.objectContaining({ statusCode: 503, code: "PROVIDER_UNAVAILABLE" }));
+  });
+
+  it("offers open exits beside the recoveries instead of picking one", () => {
+    const recoveries = [exitChoice("recover_expired_escrow:1")];
+    const selection = selectStrategyWithdrawal(
+      handPlan(
+        [exitOf("direct", { status: "closed", reason: "Withdrawals are paused" }), exitOf("solver_queue", { status: "open", choice: exitChoice("solver_queue") })],
+        { recoveries }
+      )
+    );
+    expect(selection).toMatchObject({ kind: "choose" });
+    expect(optionIds(selection)).toEqual(["solver_queue", "recover_expired_escrow:1"]);
+  });
+
+  it("refuses with every route's reason unless a recovery read is deferred", () => {
+    const allClosed = [
+      exitOf("direct", { status: "closed", reason: "Withdrawals are paused" }),
+      exitOf("solver_queue", { status: "closed", reason: "Below the queue minimum" }),
+    ];
+    expect(() => selectStrategyWithdrawal(handPlan(allClosed))).toThrow(
+      "No supported withdrawal route is currently available: Withdrawals are paused; Below the queue minimum"
+    );
+    // A recovery SDP couldn't confirm outranks the refusal: retryable 503, not a 400.
+    const deferred = new StrategyWithdrawalRecoveryDeferredError();
+    let caught: unknown = null;
+    try {
+      selectStrategyWithdrawal(handPlan(allClosed, { deferred }));
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBe(deferred);
+  });
+
+  it("keeps the menu free of a closed route's option", () => {
+    const selection = prepared(
+      selectStrategyWithdrawal(
+        handPlan([
+          exitOf("direct", { status: "open", choice: exitChoice("direct") }),
+          exitOf("provider_order", { status: "closed", reason: "Below the redemption minimum" }),
+          exitOf("solver_queue", { status: "open", choice: exitChoice("solver_queue") }),
+        ])
+      )
+    );
+    expect(optionIds(selection)).toEqual(["direct", "solver_queue"]);
   });
 });
