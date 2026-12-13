@@ -1,9 +1,11 @@
 /**
  * Earn strategy-catalogue sync, a Cron Definition (ADR 0011).
  *
- * Every run, scheduled or on Worker start, goes through `runEarnCatalogueSyncIfDue`: it claims
- * an hourly Redis slot first and skips when the slot is held, so a boot run and the same hour's
- * scheduled run never both sync, and neither do two Workers overlapping during a deploy.
+ * Every run, scheduled or on Worker start, goes through `runEarnCatalogueSyncIfDue`: each
+ * provider claims its own hourly Redis slot first and skips when the slot is held, so a boot run
+ * and the same hour's scheduled run never both sync a provider, and neither do two Workers
+ * overlapping during a deploy. A provider whose catalogue could not be read gives its slot back,
+ * so the next run retries that provider alone.
  *
  * The sync iterates every registered vault-infra provider, pulls each of its
  * live strategy catalogues, and upserts them into `earn_strategies` keyed on
@@ -41,6 +43,7 @@ import type {
   ProviderStrategySnapshot,
 } from "@sdp/earn/types";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import type { EarnProviderId } from "@sdp/types/provider-access";
 import { CLUSTER_BY_SDP_ENVIRONMENT, type SolanaCluster } from "@sdp/types/well-known-tokens";
 import type { EarnRepository } from "@/db/repositories/earn.repository";
 import { createEarnRepository } from "@/db/repositories/repository-factory";
@@ -63,16 +66,17 @@ import type { Env } from "@/types/env";
 import { defineCron } from "./define-cron";
 import { whileEarnServed } from "./earn-served";
 
-// Every run claims this Redis slot first, so exactly one run per hourly window
-// syncs (a Worker boot run, the scheduled run, two Workers overlapping during a
-// deploy) and the rest lose cleanly. The claim itself runs before the sync
-// deadline starts, so it is bounded only by the Redis client.
+// Every run claims one Redis slot per provider first, so exactly one run per
+// hourly window syncs that provider (a Worker boot run, the scheduled run, two
+// Workers overlapping during a deploy) and the rest lose cleanly. The claim
+// itself runs before the sync deadline starts, so it is bounded only by the
+// Redis client.
 //
 // The slot value is a unique claim token that embeds its own expiry
 // (`<expiresAtEpochMs>:<uuid>`), and every transition is atomic on the exact
 // prior value: an empty slot is claimed with compareAndSet(null → token), an
 // expired one is taken over with compareAndSet(staleValue → token), and a
-// failed sync releases with compareAndDelete(token) — which is a server-side
+// failed or incomplete sync releases with compareAndDelete(token) — which is a server-side
 // no-op unless the claim still belongs to this run, so a sync that outlives
 // its slot can never delete a newer run's claim. The expiry sits just under
 // the hour so the next hourly run after expiry claims a fresh slot; a Worker
@@ -81,6 +85,10 @@ import { whileEarnServed } from "./earn-served";
 export const EARN_CATALOGUE_SYNC_SLOT_TTL_SECONDS = 3540;
 const EARN_CATALOGUE_SYNC_SLOT_KEY = "cron:earn-catalogue-sync:slot";
 
+function providerSlotKey(provider: EarnProviderId): string {
+  return `${EARN_CATALOGUE_SYNC_SLOT_KEY}:${provider}`;
+}
+
 // Lease validity: a claim only guarantees mutual exclusion while the holder's
 // work is bounded well below the claim's expiry, so the sync itself carries a
 // deadline. A pass is a handful of catalogue GETs (seconds today), so ten
@@ -88,7 +96,7 @@ const EARN_CATALOGUE_SYNC_SLOT_KEY = "cron:earn-catalogue-sync:slot";
 // can therefore never still be syncing when its token expires and a newer run
 // takes over. On the deadline the run fails loudly but keeps its claim: nothing
 // can cancel the sync still running underneath, so the claim is released only
-// once that sync settles (and only if it failed).
+// once that sync settles (and only if it failed or was incomplete).
 export const EARN_CATALOGUE_SYNC_DEADLINE_SECONDS = 600;
 
 // The catalogue is platform-global but environment-scoped (sandbox rows carry
@@ -135,23 +143,6 @@ function withoutEarnCredentials(env: Env): Env {
   return stripped;
 }
 
-async function syncEarnCatalogue(env: Env): Promise<void> {
-  const repo = createEarnRepository(env);
-  // Providers read their own credentials from the raw env keyed by
-  // environment — same contract as the route-layer earnRuntime().
-  const providerEnv = env;
-
-  const passes = await Promise.allSettled(
-    Object.values(EARN_PROVIDER_CLIENTS).map((client) =>
-      syncProviderCatalogue(repo, client, providerEnv)
-    )
-  );
-  const failed = passes.find((pass): pass is PromiseRejectedResult => pass.status === "rejected");
-  if (failed) {
-    throw failed.reason;
-  }
-}
-
 /**
  * One provider, every environment. Production is fetched FIRST because its
  * accepted snapshots serve twice: as production's own catalogue, and as the
@@ -163,7 +154,7 @@ async function syncProviderCatalogue(
   repo: EarnRepository,
   client: EarnVaultProvider,
   env: Env
-): Promise<void> {
+): Promise<CataloguePassOutcome> {
   // Read on every deployment, because the sandbox mirror needs it too: a
   // devnet-only deployment lists the same browse-only Mainnet rows as any
   // other sandbox, and writes no production lane of its own. It reads with no
@@ -188,13 +179,19 @@ async function syncProviderCatalogue(
   }
 
   // A deployment that serves mainnet only has no sandbox shelf to fetch, mirror or write.
-  if (!sandboxProjectsAllowed(env)) return;
+  if (!sandboxProjectsAllowed(env)) {
+    return isTransientFailure(production) ? "incomplete" : "complete";
+  }
+  const outcomes: CataloguePassOutcome[] = [];
   for (const environment of SYNCED_ENVIRONMENTS) {
     if (environment === "production") {
       continue;
     }
-    await syncNonProductionEnvironment(repo, client, env, environment, production);
+    outcomes.push(await syncNonProductionEnvironment(repo, client, env, environment, production));
   }
+  return outcomes.includes("incomplete") || isTransientFailure(production)
+    ? "incomplete"
+    : "complete";
 }
 
 /**
@@ -237,15 +234,15 @@ async function syncNonProductionEnvironment(
   env: Env,
   environment: SdpEnvironment,
   production: CatalogueFetch
-): Promise<void> {
+): Promise<CataloguePassOutcome> {
   const logContext = { provider: client.provider, environment };
 
   const own = await fetchAcceptedSnapshots(client, catalogueRuntime(env, environment));
-  if (!own.ok && !own.steadyState) {
+  if (isTransientFailure(own)) {
     // No reliable read of the environment's own shelf: write nothing here. The
     // mirror lane needs the own reference set too (collision rule below), so it
-    // skips along with it — one hour of staleness, never a wrong write.
-    return;
+    // skips along with it — stale until the next run's retry, never a wrong write.
+    return "incomplete";
   }
   // A steady-state own skip (stub, or no credentials for THIS environment) is
   // a reliable "this environment has no own shelf", not an outage: the own
@@ -298,14 +295,15 @@ async function syncNonProductionEnvironment(
         allowEmptyKeepSet: true,
       });
     } else {
-      // A transient failure is worth a line — the mirrored shelf keeps last
-      // hour's rows until a pass can prove what production currently lists.
+      // A transient failure is worth a line — the mirrored shelf keeps its
+      // stored rows until a pass can prove what production currently lists.
       getLogger().warn(
         logContext,
         "syncEarnCatalogue: mainnet mirror lane skipped — production catalogue unavailable this pass"
       );
+      return "incomplete";
     }
-    return;
+    return "complete";
   }
 
   const ownReferences = new Set(ownRows.map((snapshot) => snapshot.providerReference));
@@ -359,11 +357,18 @@ async function syncNonProductionEnvironment(
     // no longer lists.
     allowEmptyKeepSet: true,
   });
+  return "complete";
 }
 
 type CatalogueFetch =
   | { ok: true; snapshots: ProviderStrategySnapshot[] }
   | { ok: false; steadyState: boolean };
+
+type CataloguePassOutcome = "complete" | "incomplete";
+
+function isTransientFailure(fetch: CatalogueFetch): boolean {
+  return !fetch.ok && !fetch.steadyState;
+}
 
 /**
  * One provider catalogue read, reduced to the snapshots the sync ACCEPTS —
@@ -492,7 +497,13 @@ async function writeCatalogueLane(
   // "before". Scoped to the lane's sub-shelf, since that is the set this
   // lane's snapshots are the truth for. Read-only and never fatal: a failed
   // read costs this pass its diff, not its write.
-  await reportLaneAnomalies(repo, client, dedupedLane, listedProviderReferences.length, logContext);
+  const storedCount = await reportLaneAnomalies(
+    repo,
+    client,
+    dedupedLane,
+    listedProviderReferences.length,
+    logContext
+  );
 
   const upserts = dedupedLane.snapshots.map((snapshot) => {
     listedProviderReferences.push(snapshot.providerReference);
@@ -555,6 +566,7 @@ async function writeCatalogueLane(
   await deprecateUnlistedFromCatalogue(repo, client, dedupedLane, {
     listedProviderReferences,
     upsertFailed,
+    storedCount,
     logContext,
   });
 }
@@ -565,7 +577,8 @@ async function writeCatalogueLane(
  * threat model EARN-010). Emits events only; the write decisions below do not
  * read its outcome. `keptWithoutUpsertCount` is the collided mirror references:
  * they are still listed by the source, so a lane whose only survivors are
- * those has not lost its shelf.
+ * those has not lost its shelf. Returns how many rows the lane's sub-shelf
+ * holds, or null when the stored figures could not be read.
  */
 async function reportLaneAnomalies(
   repo: EarnRepository,
@@ -573,7 +586,7 @@ async function reportLaneAnomalies(
   lane: CatalogueLane,
   keptWithoutUpsertCount: number,
   logContext: Record<string, unknown>
-): Promise<void> {
+): Promise<number | null> {
   let stored: StoredStrategyFigures[];
   try {
     const rows = await repo.listStrategyFigures({
@@ -593,7 +606,7 @@ async function reportLaneAnomalies(
       { ...logContext, error: err instanceof Error ? err.message : String(err) },
       "syncEarnCatalogue: skipped figure anomaly check, stored figures unreadable"
     );
-    return;
+    return null;
   }
 
   reportFigureAnomalies({
@@ -618,6 +631,7 @@ async function reportLaneAnomalies(
       willDelist: lane.allowEmptyKeepSet === true,
     });
   }
+  return stored.length;
 }
 
 /**
@@ -633,7 +647,8 @@ async function reportLaneAnomalies(
  * - `upsertFailed`: a partial write pass cannot distinguish "not listed" from
  *   "listed but not persisted".
  * - empty keep set: never deprecate a whole shelf off one empty response (the
- *   repository refuses this too; the log here is what makes it visible),
+ *   repository refuses this too; the log here is what makes it visible, and
+ *   it stays quiet for a sub-shelf that holds no rows to deprecate),
  *   unless the lane declared its empty read reliable (`allowEmptyKeepSet`,
  *   the mirror lane), where the pass converges the sub-shelf to empty.
  *
@@ -651,12 +666,17 @@ async function deprecateUnlistedFromCatalogue(
   args: {
     listedProviderReferences: readonly string[];
     upsertFailed: boolean;
+    storedCount: number | null;
     logContext: Record<string, unknown>;
   }
 ): Promise<void> {
-  const { listedProviderReferences, upsertFailed, logContext } = args;
+  const { listedProviderReferences, upsertFailed, storedCount, logContext } = args;
 
-  if (upsertFailed || (listedProviderReferences.length === 0 && !lane.allowEmptyKeepSet)) {
+  const emptyKeepSet = listedProviderReferences.length === 0 && !lane.allowEmptyKeepSet;
+  if (emptyKeepSet && !upsertFailed && storedCount === 0) {
+    return;
+  }
+  if (upsertFailed || emptyKeepSet) {
     getLogger().warn(
       {
         ...logContext,
@@ -690,49 +710,128 @@ async function deprecateUnlistedFromCatalogue(
   }
 }
 
-export type EarnCatalogueSyncOutcome = "synced" | "skipped";
+export type EarnCatalogueSyncOutcome = "synced" | "incomplete" | "skipped" | "failed";
+
+export interface EarnCatalogueSyncResult {
+  outcome: EarnCatalogueSyncOutcome;
+  providers: Partial<Record<EarnProviderId, EarnCatalogueSyncOutcome>>;
+}
+
+type ProviderSyncResult =
+  | { provider: EarnProviderId; outcome: Exclude<EarnCatalogueSyncOutcome, "failed"> }
+  | { provider: EarnProviderId; outcome: "failed"; error: unknown };
+
+function runOutcome(results: readonly ProviderSyncResult[]): EarnCatalogueSyncOutcome {
+  const outcomes = results.map((result) => result.outcome);
+  if (outcomes.includes("failed")) return "failed";
+  if (outcomes.includes("incomplete")) return "incomplete";
+  if (outcomes.includes("synced")) return "synced";
+  return "skipped";
+}
+
+function outcomeLogLevel(outcome: EarnCatalogueSyncOutcome): "info" | "warn" | "error" {
+  switch (outcome) {
+    case "synced":
+    case "skipped":
+      return "info";
+    case "incomplete":
+      return "warn";
+    case "failed":
+      return "error";
+    default: {
+      const unreachable: never = outcome;
+      return unreachable;
+    }
+  }
+}
 
 /**
- * One catalogue sync if this hourly window has not had one: claim the slot, then sync. A run
- * that loses the claim skips.
+ * One catalogue sync for every provider whose hourly window has not had one: each provider claims
+ * its own slot, then syncs beside the others. A provider that loses its claim skips.
  *
- * A failed sync releases the slot before rethrowing, so the next run retries instead of waiting
- * out the hour: syncEarnCatalogue already degrades per provider and per row, so anything escaping
- * it is infrastructure-level. A sync past its deadline rethrows WITHOUT releasing: the deadline
- * only stops waiting, the sync itself keeps running in this long-lived Worker, and freeing the
- * slot would let the next run sync beside it and delist rows from a newer snapshot. Its claim is
- * released once the sync settles with a failure, or expires with the token. The release is
- * compareAndDelete on this run's claim token, so it atomically no-ops if a newer run has taken
- * the slot over.
+ * A provider's slot is released when its pass was incomplete (a catalogue could not be read) or
+ * failed, so the next run retries that provider instead of waiting out the hour, and the others
+ * keep their slots. A pass past its deadline fails WITHOUT releasing: the deadline only stops
+ * waiting, the pass itself keeps running in this long-lived Worker, and freeing the slot would let
+ * the next run sync beside it and delist rows from a newer snapshot. Its claim is released once
+ * the pass settles incomplete or failed, or expires with the token. The release is
+ * compareAndDelete on this run's claim token, so it atomically no-ops if a newer run has taken the
+ * slot over.
+ *
+ * Logs `sdp_earn_catalogue_sync` with the run's outcome and each provider's, so a provider that
+ * did not sync is visible next to the run's `sdp_cron_run` event. Rethrows the first provider
+ * failure once every provider has settled.
  *
  * @param env - Process environment.
- * @returns Whether this run synced or found the window's slot already claimed.
+ * @returns The run's outcome and each provider's.
  */
-export async function runEarnCatalogueSyncIfDue(env: Env): Promise<EarnCatalogueSyncOutcome> {
+export async function runEarnCatalogueSyncIfDue(env: Env): Promise<EarnCatalogueSyncResult> {
   const cache = createKVStoreSet(env).cache;
-  const claimToken = await claimEarnCatalogueSyncSlot(cache, EARN_CATALOGUE_SYNC_SLOT_KEY);
+  const repo = createEarnRepository(env);
+
+  const results = await Promise.all(
+    Object.values(EARN_PROVIDER_CLIENTS).map(async (client): Promise<ProviderSyncResult> => {
+      try {
+        return {
+          provider: client.provider,
+          outcome: await runProviderSyncIfDue(cache, repo, client, env),
+        };
+      } catch (error) {
+        return { provider: client.provider, outcome: "failed", error };
+      }
+    })
+  );
+
+  const outcome = runOutcome(results);
+  const providers: EarnCatalogueSyncResult["providers"] = {};
+  for (const result of results) {
+    providers[result.provider] = result.outcome;
+  }
+  logEvent(outcomeLogLevel(outcome), { event: "sdp_earn_catalogue_sync", outcome, providers });
+
+  for (const result of results) {
+    if (result.outcome === "failed") {
+      throw result.error;
+    }
+  }
+  return { outcome, providers };
+}
+
+async function runProviderSyncIfDue(
+  cache: KVStore,
+  repo: EarnRepository,
+  client: EarnVaultProvider,
+  env: Env
+): Promise<Exclude<EarnCatalogueSyncOutcome, "failed">> {
+  const slotKey = providerSlotKey(client.provider);
+  const claimToken = await claimEarnCatalogueSyncSlot(cache, slotKey);
   if (claimToken === null) {
     return "skipped";
   }
 
-  const sync = syncEarnCatalogue(env);
-  const releasedAfterFailure = sync.then(
-    () => undefined,
-    () => releaseEarnCatalogueSyncSlot(cache, claimToken)
+  const pass = syncProviderCatalogue(repo, client, env);
+  const releasedUnlessComplete = pass.then(
+    (passOutcome) =>
+      passOutcome === "complete"
+        ? undefined
+        : releaseEarnCatalogueSyncSlot(cache, slotKey, claimToken),
+    () => releaseEarnCatalogueSyncSlot(cache, slotKey, claimToken)
   );
+  let passOutcome: CataloguePassOutcome;
   try {
-    await withSyncDeadline(sync);
+    passOutcome = await withSyncDeadline(pass);
   } catch (err) {
     if (!(err instanceof EarnCatalogueSyncDeadlineError)) {
-      await releasedAfterFailure;
+      await releasedUnlessComplete;
     }
     throw err;
   }
-  return "synced";
+  await releasedUnlessComplete;
+  return passOutcome === "complete" ? "synced" : "incomplete";
 }
 
 /**
- * Release this run's claim on the hourly slot.
+ * Release this run's claim on a provider's hourly slot.
  *
  * Atomic owner check and delete in one step: no-ops unless the slot still holds this run's
  * token, so a newer run's takeover can never be cancelled from here. Log-and-continue: a release
@@ -740,36 +839,42 @@ export async function runEarnCatalogueSyncIfDue(env: Env): Promise<EarnCatalogue
  * one skipped window.
  *
  * @param cache - The KV store holding the slot.
+ * @param slotKey - The provider's slot.
  * @param claimToken - The token this run claimed the slot with.
  * @returns Resolves once the release was attempted; never rejects.
  */
-async function releaseEarnCatalogueSyncSlot(cache: KVStore, claimToken: string): Promise<void> {
+async function releaseEarnCatalogueSyncSlot(
+  cache: KVStore,
+  slotKey: string,
+  claimToken: string
+): Promise<void> {
   try {
-    await cache.compareAndDelete(EARN_CATALOGUE_SYNC_SLOT_KEY, claimToken);
+    await cache.compareAndDelete(slotKey, claimToken);
   } catch (releaseErr) {
     getLogger().error(
-      { error: releaseErr instanceof Error ? releaseErr.message : String(releaseErr) },
-      "syncEarnCatalogue: failed to release hourly slot after sync failure"
+      {
+        slot_key: slotKey,
+        error: releaseErr instanceof Error ? releaseErr.message : String(releaseErr),
+      },
+      "syncEarnCatalogue: failed to release hourly slot after an unfinished sync"
     );
   }
 }
 
 /**
- * The Cron Definition's work: a slotted sync, logging whether it synced so a run that lost the
- * hourly slot is visible next to its `sdp_cron_run` event.
+ * The Cron Definition's work: a slotted sync.
  *
  * @param env - Process environment.
- * @returns Resolves once the run has synced or skipped.
+ * @returns Resolves once every provider has synced or skipped.
  */
 async function syncEarnCatalogueIfDue(env: Env): Promise<void> {
-  const outcome = await runEarnCatalogueSyncIfDue(env);
-  logEvent("info", { event: "sdp_earn_catalogue_sync", outcome });
+  await runEarnCatalogueSyncIfDue(env);
 }
 
 /**
  * Hourly in effect: catalogue drift is slow (a provider onboarding or delisting a vault). The
- * schedule is every five minutes and the Redis slot keeps it to one sync per window, because the
- * window starts at whichever run first claims it: a Worker booting at 12:05 holds the slot until
+ * schedule is every five minutes and each provider's Redis slot keeps it to one sync per window,
+ * because the window starts at whichever run first claims it: a Worker booting at 12:05 holds the slot until
  * 13:04, so a top-of-hour schedule would skip 13:00 and leave the shelf unsynced until 14:00.
  * Runs on Worker start too, so a fresh database never serves an empty shelf until the next slot.
  */
@@ -833,7 +938,7 @@ function slotExpiresAtMs(value: string): number {
 }
 
 /**
- * Claim the hourly slot, returning this run's token, or null when the
+ * Claim a provider's hourly slot, returning this run's token, or null when the
  * slot is held by a live claim (or a racer wins the same transition). Both
  * claim shapes are single compareAndSet transitions on the exact observed
  * value, so two runs can never both win: null → token for an empty slot,
