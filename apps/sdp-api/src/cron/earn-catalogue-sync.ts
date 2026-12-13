@@ -925,9 +925,8 @@ function makeSlotToken(): string {
   return `${Date.now() + EARN_CATALOGUE_SYNC_SLOT_TTL_SECONDS * 1000}:${randomUUID()}`;
 }
 
-// A value that doesn't parse (including the pre-token "1" a older build's
-// INCR-based claim may have left behind) reads as expired, so it is taken
-// over rather than wedging the slot.
+// A value that doesn't parse reads as expired, so it is taken over rather
+// than wedging the slot.
 function slotExpiresAtMs(value: string): number {
   const separator = value.indexOf(":");
   if (separator === -1) {
