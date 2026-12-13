@@ -141,8 +141,14 @@ async function syncEarnCatalogue(env: Env): Promise<void> {
   // environment — same contract as the route-layer earnRuntime().
   const providerEnv = env;
 
-  for (const client of Object.values(EARN_PROVIDER_CLIENTS)) {
-    await syncProviderCatalogue(repo, client, providerEnv);
+  const passes = await Promise.allSettled(
+    Object.values(EARN_PROVIDER_CLIENTS).map((client) =>
+      syncProviderCatalogue(repo, client, providerEnv)
+    )
+  );
+  const failed = passes.find((pass): pass is PromiseRejectedResult => pass.status === "rejected");
+  if (failed) {
+    throw failed.reason;
   }
 }
 
