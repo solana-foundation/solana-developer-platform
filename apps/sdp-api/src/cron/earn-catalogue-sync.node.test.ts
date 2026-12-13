@@ -438,6 +438,71 @@ describe("runEarnCatalogueSyncIfDue", () => {
     expect(mocks.compareAndDelete).not.toHaveBeenCalled();
   });
 
+  it("writes one provider's catalogue while another provider's read is still pending", async () => {
+    const held = deferred<ProviderStrategySnapshot[]>();
+    installProviders({
+      upshift: makeProvider(
+        "upshift",
+        vi.fn(() => held.promise)
+      ),
+      kamino: makeProvider(
+        "kamino",
+        vi.fn(async () => [makeSnapshot("kamino-vault")])
+      ),
+    });
+
+    const run = runEarnCatalogueSyncIfDue(env);
+    await drainMicrotasks();
+
+    const written = mocks.upsertStrategy.mock.calls.map(([row]) => [row.provider, row.environment]);
+    expect(written).toEqual([
+      ["kamino", "production"],
+      ["kamino", "sandbox"],
+    ]);
+
+    held.resolve([makeSnapshot("upshift-vault")]);
+    await expect(run).resolves.toBe("synced");
+    expect(mocks.upsertStrategy).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: "upshift", providerReference: "upshift-vault" })
+    );
+  });
+
+  it("releases the slot only after every provider's pass settles when one pass fails early", async () => {
+    const held = deferred<ProviderStrategySnapshot[]>();
+    installProviders({
+      veda: makeProvider(
+        "veda",
+        vi.fn(async (): Promise<ProviderStrategySnapshot[]> => {
+          throw new Error("provider API down");
+        })
+      ),
+      upshift: makeProvider(
+        "upshift",
+        vi.fn(() => held.promise)
+      ),
+    });
+    const telemetry = vi.spyOn(vendorCalls, "logVendorCallFailure").mockImplementation(() => {
+      throw new Error("telemetry pipeline down");
+    });
+    const slot = useStatefulSlot();
+
+    const run = runEarnCatalogueSyncIfDue(env);
+    await drainMicrotasks();
+
+    expect(telemetry).toHaveBeenCalledOnce();
+    const claim = slot.value();
+    expect(claim).toMatch(TOKEN_PATTERN);
+    expect(mocks.compareAndDelete).not.toHaveBeenCalled();
+
+    held.resolve([makeSnapshot("upshift-vault")]);
+    await expect(run).rejects.toThrow("telemetry pipeline down");
+    expect(mocks.compareAndDelete).toHaveBeenCalledExactlyOnceWith(SLOT_KEY, claim);
+    expect(slot.value()).toBeNull();
+    expect(mocks.upsertStrategy).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: "upshift", providerReference: "upshift-vault" })
+    );
+  });
+
   it("deduplicates provider references before each lane's batch upsert", async () => {
     mocks.upsertStrategies.mockImplementation(
       async (inputs: Array<{ providerReference: string }>) => {
