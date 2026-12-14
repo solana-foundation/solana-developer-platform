@@ -102,10 +102,25 @@ const STORED_FIGURES_SQL = `jsonb_strip_nulls(jsonb_build_object(${EARN_STRATEGY
   (key) => `'${key}', earn_strategies.risk_metadata->'${key}'`
 ).join(", ")}))`;
 
+// The stored row's cluster, with mapStrategyRow's NULL rule (a pre-0057 row
+// means the environment's own cluster). Static SQL from CLUSTER_BY_SDP_ENVIRONMENT.
+const STORED_HOST_CLUSTER_SQL = `COALESCE(earn_strategies.host_cluster, CASE earn_strategies.environment ${Object.entries(
+  CLUSTER_BY_SDP_ENVIRONMENT
+)
+  .map(([environment, cluster]) => `WHEN '${environment}' THEN '${cluster}'`)
+  .join(" ")} END)`;
+
+// A sandbox reference can move between its own devnet lane and the mainnet
+// mirror lane. Each lane stamps its own provider read, so stamps order writes
+// only within one lane: a write from the other lane replaces the row whatever
+// its stamp, as before stamping existed.
+const OTHER_LANE_SQL = `EXCLUDED.host_cluster IS DISTINCT FROM ${STORED_HOST_CLUSTER_SQL}`;
+
 // Whether the incoming catalogue snapshot read its figures no earlier than the
 // stored ones. A NULL stored stamp predates stamping, so any stamp is newer.
 const CATALOGUE_FIGURES_FRESH_SQL = `(earn_strategies.metrics_observed_at IS NULL
-      OR EXCLUDED.metrics_observed_at >= earn_strategies.metrics_observed_at)`;
+      OR EXCLUDED.metrics_observed_at >= earn_strategies.metrics_observed_at
+      OR ${OTHER_LANE_SQL})`;
 
 // Titles are curated reference data, independent of catalogue syncs. `name`
 // stays the stored provider name so an unmapped or archived override uses it
@@ -205,7 +220,8 @@ const STRATEGY_UPSERT_CONFLICT_SQL = `ON CONFLICT (provider, provider_reference,
     catalogue_delisted_at = NULL,
     updated_at = sdp_iso_now()
   WHERE earn_strategies.catalogue_observed_at IS NULL
-     OR EXCLUDED.catalogue_observed_at >= earn_strategies.catalogue_observed_at`;
+     OR EXCLUDED.catalogue_observed_at >= earn_strategies.catalogue_observed_at
+     OR ${OTHER_LANE_SQL}`;
 
 function strategyBatchRecord(input: UpsertEarnStrategyInput) {
   return {

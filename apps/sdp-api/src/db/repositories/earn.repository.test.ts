@@ -697,6 +697,37 @@ describe("EarnRepository (postgres)", () => {
       expect(row.catalogue_observed_at).toBe(T2);
     });
 
+    it("lets the mainnet mirror take over a reference its devnet lane delisted later", async () => {
+      await seedStrategy({ observedAt: T0, riskMetadata: { tvlUsd: 1 } });
+      // The devnet lane (read at T2) no longer lists it, and keeps restamping it.
+      await repo.deprecateUnlistedStrategies({
+        provider: "veda",
+        environment: "sandbox",
+        hostCluster: "devnet",
+        listedProviderReferences: ["other"],
+        observedAt: T2,
+      });
+      // The mirror carries production's earlier read (T1), which still lists it.
+      await repo.upsertStrategy(
+        strategyInput({
+          observedAt: T1,
+          hostCluster: "mainnet-beta",
+          riskMetadata: { tvlUsd: 20_000_000 },
+        })
+      );
+      const row = await stored();
+      expect(row.status).toBe("active");
+      expect(row.host_cluster).toBe("mainnet-beta");
+      expect(row.risk_metadata.tvlUsd).toBe(20_000_000);
+      expect(row.catalogue_observed_at).toBe(T1);
+      expect(row.metrics_observed_at).toBe(T1);
+      // Within the mirror lane, stamps order writes again.
+      await repo.upsertStrategy(
+        strategyInput({ observedAt: T0, hostCluster: "mainnet-beta", name: "Stale name" })
+      );
+      expect((await stored()).name).toBe("USDC Prime Vault");
+    });
+
     it("leaves an operator deprecation unstamped by a delist pass", async () => {
       await seedStrategy({ observedAt: T0 });
       await getDb(env).execute(
