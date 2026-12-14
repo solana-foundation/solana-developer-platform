@@ -2,6 +2,7 @@ import { currentClusterScope } from "@sdp/rpc/scope";
 import { isEarnVaultHoldingEmpty } from "@sdp/types/earn";
 import type { EarnCorePosition } from "@sdp/types/earn-core";
 import { findEarnProviderId } from "@sdp/types/provider-access";
+import { normalizeNullableStoredTimestamp } from "@sdp/types/timestamps";
 import { isAddress } from "@solana/kit";
 import type { z } from "zod";
 import { getDb } from "@/db/client";
@@ -19,6 +20,7 @@ import type { ValidatedContext } from "@/middleware/validate";
 import { type AppContext, getEarnRepository } from "@/routes/earn/context";
 import { parseQuery } from "@/routes/earn/handlers/shared";
 import type { HydratedVaultPositionValue } from "@/routes/earn/handlers/vault-position-hydration";
+import type { EarnPositionHolding } from "@/routes/earn/position-summary";
 import { listReadableEarnWallets } from "@/routes/earn/wallet-scope";
 import { resolveVaultBalanceReadContext } from "@/services/earn/vault-balance-read-context";
 import {
@@ -54,9 +56,10 @@ function requireDiscoveredHolding(value: HydratedVaultPositionValue | undefined)
 async function readPersistedClosure(
   repository: EarnMovementsRepository,
   row: EarnReadablePositionRow,
+  holding: EarnPositionHolding,
   justClosed: boolean
-): Promise<EarnReadablePositionRow> {
-  if (!justClosed) return row;
+): Promise<EarnPositionHolding> {
+  if (!justClosed) return holding;
   // Return the persisted close time on the first refresh, while respecting a
   // deposit that has already reopened the holding.
   const current = await repository.getPositionById({
@@ -64,7 +67,7 @@ async function readPersistedClosure(
     environment: row.environment,
     positionId: row.id,
   });
-  return { ...row, closed_at: current?.closed_at ?? null };
+  return { ...holding, closedAt: normalizeNullableStoredTimestamp(current?.closed_at ?? null) };
 }
 
 /** Read one authorized holding without scanning its owner's other positions. */
@@ -165,10 +168,9 @@ export async function readEarnPosition(
       [row],
       liveReadStartedAt
     ),
-    readPersistedClosure(repository, row, closedPositionIds.has(row.id)),
+    readPersistedClosure(repository, row, holding, closedPositionIds.has(row.id)),
   ]);
-  row = current;
-  const position = projectEarnCorePosition(row, holding, value, {
+  const position = projectEarnCorePosition(row, current, value, {
     discovered,
     feeSponsored: isEarnVaultSponsorshipEnabled(c.env, {
       cluster,

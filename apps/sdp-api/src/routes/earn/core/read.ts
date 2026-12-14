@@ -28,7 +28,6 @@ import {
 import { getAuth, requireProjectId } from "@/lib/auth";
 import { badRequest, internalError, notFound } from "@/lib/errors";
 import { isEarnVaultSponsorshipEnabled } from "@/lib/feature-flags";
-import { decodeKeysetCursor } from "@/lib/keyset-cursor";
 import { success } from "@/lib/response";
 import type { AppContext } from "@/routes/earn/context";
 import { getEarnRepository } from "@/routes/earn/context";
@@ -189,21 +188,10 @@ export async function listEarnDiscovery(c: AppContext) {
 }
 
 function newestFirst(left: EarnPositionRow, right: EarnPositionRow): number {
-  return right.created_at.localeCompare(left.created_at) || right.id.localeCompare(left.id);
-}
-
-function positionCursor(value: string, discover: boolean | undefined): VaultPositionCursor | null {
-  const durable = decodeVaultPositionCursor(value);
-  if (durable || !discover) return durable;
-  const decoded = decodeKeysetCursor(value);
-  if (
-    !decoded ||
-    !parseDiscoveredEarnPositionLocator(decoded.id) ||
-    !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(decoded.value) ||
-    !Number.isFinite(Date.parse(decoded.value))
-  )
-    return null;
-  return { createdAt: decoded.value, id: decoded.id };
+  // Use the same comparison as the continuation bound for mixed-case discovery IDs.
+  if (left.created_at !== right.created_at) return left.created_at > right.created_at ? -1 : 1;
+  if (left.id === right.id) return 0;
+  return left.id > right.id ? -1 : 1;
 }
 
 /** Merge independently scoped sources before applying their shared page limit. */
@@ -303,7 +291,12 @@ export async function readEarnPositions(
   const auth = getAuth(c);
   const projectId = requireProjectId(c);
   const { environment, cluster } = currentClusterScope();
-  const before = query.before ? positionCursor(query.before, query.discover) : null;
+  const before = query.before
+    ? decodeVaultPositionCursor(
+        query.before,
+        (id) => query.discover === true && parseDiscoveredEarnPositionLocator(id) !== null
+      )
+    : null;
   if (query.before && !before) throw badRequest("Invalid Earn position pagination cursor");
   const includeCustody = query.sourceType !== "address" && query.ownerAddress === undefined;
   const allWallets = includeCustody ? await listReadableEarnWallets(c, auth, projectId) : [];
