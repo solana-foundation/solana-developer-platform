@@ -22,6 +22,7 @@ import {
   type PaymentRecurringPaymentUpdateAttemptMode,
   type UpdatePaymentRecurringPaymentRequest,
 } from "@sdp/types/payments";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import {
   type Address,
   createNoopSigner,
@@ -755,6 +756,19 @@ async function getOrCreateRecurringPaymentUpdateAttempt(input: {
   return attempt;
 }
 
+// Failed attempts use the original due string as their cycle key. Rewriting
+// the same instant in UTC would lose the retry delay and failure count.
+function collectionDueChange(stored: string | null, requested: string | null | undefined) {
+  if (
+    stored !== null &&
+    typeof requested === "string" &&
+    parseStoredTimestamp(stored) === parseStoredTimestamp(requested)
+  ) {
+    return undefined;
+  }
+  return requested;
+}
+
 function activeNextCollectionDueAt(input: {
   requested: string | null | undefined;
   recurringPayment: PaymentRecurringPaymentRow;
@@ -793,7 +807,11 @@ function activeNextCollectionDueAt(input: {
     throw badRequest("nextCollectionDueAt cannot be earlier than the next eligible collection");
   }
 
-  return resolution.nextCollectionDueAt;
+  // A reset or a clamped retry can also land on the existing due time.
+  return collectionDueChange(
+    input.recurringPayment.next_collection_due_at,
+    resolution.nextCollectionDueAt
+  );
 }
 
 function replacementNextCollectionDueAt(input: {
@@ -889,20 +907,16 @@ async function finalizeMetadataScheduleUpdate(input: {
         updatedAt: finalizedAt,
       })
     );
-    const auditAfterValues =
-      input.nextCollectionDueAt !== undefined &&
-      input.resolved.changedFields.includes("nextCollectionDueAt")
-        ? { ...input.resolved.afterValues, nextCollectionDueAt: input.nextCollectionDueAt }
-        : input.resolved.afterValues;
     await recordRecurringPaymentUpdateEvent({
       recurringRepo,
       organizationId: input.organizationId,
       projectId: input.projectId,
       recurringPaymentId: input.claimed.id,
       attemptId: input.attempt.id,
-      changedFields: input.resolved.changedFields.map(String),
-      beforeValues: input.resolved.beforeValues,
-      afterValues: auditAfterValues,
+      ...buildUpdateDiff(
+        recurringPaymentSnapshot(input.claimed),
+        recurringPaymentSnapshot(updated)
+      ),
       createdBy: input.createdBy,
       createdAt: finalizedAt,
     });
@@ -933,7 +947,7 @@ async function runMetadataScheduleUpdate(input: {
   subscription: PaymentSubscriptionRow | null;
   attempt: PaymentRecurringPaymentUpdateAttemptRow;
   resolved: ResolvedRecurringPaymentUpdate;
-  request: UpdatePaymentRecurringPaymentRequest;
+  requestedDueAt: string | null | undefined;
   createdBy: string | null;
   idempotency: RecurringPaymentUpdateIdempotency | null;
 }): Promise<PaymentRecurringPaymentRow> {
@@ -948,7 +962,7 @@ async function runMetadataScheduleUpdate(input: {
   let onChainSubscription: Awaited<
     ReturnType<typeof subscriptionsProgram.fetchMaybeSubscriptionDelegation>
   > | null = null;
-  if (input.request.nextCollectionDueAt !== undefined && input.claimed.subscription_pda) {
+  if (input.requestedDueAt !== undefined && input.claimed.subscription_pda) {
     onChainSubscription = await subscriptionsProgram.fetchMaybeSubscriptionDelegation(
       rpc,
       assertValidAddress(input.claimed.subscription_pda, "subscriptionPda"),
@@ -956,7 +970,7 @@ async function runMetadataScheduleUpdate(input: {
     );
   }
   const nextDueAt = activeNextCollectionDueAt({
-    requested: input.request.nextCollectionDueAt,
+    requested: input.requestedDueAt,
     recurringPayment: input.claimed,
     subscription: input.subscription,
     onChainSubscription,
@@ -2344,7 +2358,17 @@ export async function updateRecurringPayment(input: {
     });
   }
 
-  if (resolved.changedFields.length === 0) {
+  // Keep the original request diff for matching attempts from prior revisions.
+  // Even a date-only retry must finish an attempt that already holds the lease.
+  const requestedDueAt = collectionDueChange(
+    settled.recurringPayment.next_collection_due_at,
+    input.request.nextCollectionDueAt
+  );
+  const hasChanges = resolved.changedFields.some(
+    (field) =>
+      field !== "nextCollectionDueAt" || requestedDueAt !== undefined || recoveringStaleUpdate
+  );
+  if (!hasChanges) {
     await recordAnsweredUpdate({
       ...input,
       recurringRepo,
@@ -2387,7 +2411,7 @@ export async function updateRecurringPayment(input: {
         subscription: settled.subscription,
         attempt,
         resolved,
-        request: input.request,
+        requestedDueAt,
         createdBy: input.createdBy,
         idempotency: input.idempotency,
       });

@@ -16,6 +16,10 @@ such as `2026-12-31T17:00:00-05:00`. SDP returns the same instant in UTC as
 `2026-12-31T22:00:00.000Z`. Omit `expiresAt` or send `null` for a link that
 never expires.
 
+If the link expires while SDP is signing, the payer gets no transaction.
+A transaction the payer already received can still land after expiry. SDP
+records it as paid with `paidLate` set to `true`.
+
 If SDP cannot read a request's stored expiry, the request list shows the expiry
 as `null`. A request that was awaiting payment appears as expired in the list.
 

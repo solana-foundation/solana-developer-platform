@@ -53,6 +53,13 @@ such as `2026-12-31T22:00:00.000Z`.
 
 An outbound transfer starts at `processing`, and a successful `POST` usually answers `finalized`. See [Verifying a payment](/docs/payments/accept-verification#status-lifecycle) for every status and what it means.
 
+## Recurring payments
+
+Unless you set `firstCollectionAt`, the first collection is due one billing
+period after activation. When you edit an active schedule in place, sending
+back the same `nextCollectionDueAt` keeps the failure count and retry delay,
+even if you use a different UTC offset.
+
 ## What SDP does and does not give you
 
 You get what you need to **send**, **track** and **reconcile** payments transfer by transfer: status reads, filtered lists, wallet balances, `Idempotency-Key` replay, and a unique `signature` per transfer (see [Basic payment](/docs/payments/send-basic-payment#deduplication)). The public API has no checkout session or invoice object. [Accept payments](/docs/payments/accept-overview) covers the dashboard's payment links and how to build checkout on transfers.
