@@ -1,4 +1,5 @@
 import type { Operation } from "@sdp/types/operations";
+import { isStoredDeadlineReached } from "@sdp/types/timestamps";
 import {
   type AddressesByLookupTableAddress,
   getBase64Encoder,
@@ -97,7 +98,7 @@ export async function advanceAsyncOperation(input: {
       service.repository.markAsyncDispatchStarted(scope, claim, tx)
     );
   const approvalDeadline = existing?.approval_deadline ?? input.approvalDeadline();
-  const expired = () => Date.now() >= approvalDeadline.getTime();
+  const expired = () => isStoredDeadlineReached(approvalDeadline, Date.now());
   const admission = await operationAdmission(
     existing,
     expired(),
@@ -161,7 +162,7 @@ export async function advanceAsyncOperation(input: {
     if (refusal === null) throw cause;
     return update({ status: "failed", resourceRef: null, nextAction: null, error: refusal });
   }
-  const approvalClosed = Date.now() >= row.approval_deadline.getTime();
+  const approvalClosed = isStoredDeadlineReached(row.approval_deadline, Date.now());
   const waitingError = refusal ?? (approvalClosed ? APPROVAL_EXPIRED : null);
   switch (row.status) {
     case "prepared":

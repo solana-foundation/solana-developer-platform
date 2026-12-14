@@ -11,6 +11,7 @@ import {
   isOpenCustodyAsyncTransaction,
 } from "@sdp/types/custody-async-transactions";
 import type { MovementId } from "@sdp/types/movements";
+import { isStoredDeadlineReached } from "@sdp/types/timestamps";
 import {
   type Address,
   type AddressesByLookupTableAddress,
@@ -116,7 +117,7 @@ export async function advanceAsyncCustodyTransaction(input: {
   if (row.status === "prepared") {
     if (JSON.stringify(row.principal) !== JSON.stringify(currentMoneyPrincipal()))
       throw conflict("Custody execution requires its original principal");
-    if (Date.now() >= row.approval_deadline.getTime()) {
+    if (isStoredDeadlineReached(row.approval_deadline, Date.now())) {
       await repo.refused(row, "approval_expired");
       return requireRow(repo, input.externalId);
     }
@@ -131,7 +132,7 @@ export async function advanceAsyncCustodyTransaction(input: {
   switch (row.status) {
     case "claimed":
       // A stopped preflight loses its dispatch CAS if recovery closes the claim first.
-      if (input.cancelRequested || Date.now() >= row.approval_deadline.getTime()) {
+      if (input.cancelRequested || isStoredDeadlineReached(row.approval_deadline, Date.now())) {
         await repo.refused(row, input.cancelRequested ? "not_sent" : "approval_expired");
         return requireRow(repo, input.externalId);
       }
@@ -206,7 +207,7 @@ async function observeAsyncTransaction(
   const observation = await handle.read(row.binding, row.id);
   if (observation === null) {
     // A missing lookup never establishes that the original POST was refused.
-    if (Date.now() >= row.approval_deadline.getTime())
+    if (isStoredDeadlineReached(row.approval_deadline, Date.now()))
       getLogger().error({
         event: "sdp_api_custody_async_overdue",
         execution_id: row.id,
@@ -218,10 +219,8 @@ async function observeAsyncTransaction(
   }
   await repository.observe(row, observation);
   const current = await requireRow(repository, row.external_id);
-  if (
-    isOpenCustodyAsyncTransaction(current.status) &&
-    Date.now() >= current.approval_deadline.getTime()
-  )
+  const expired = isStoredDeadlineReached(current.approval_deadline, Date.now());
+  if (isOpenCustodyAsyncTransaction(current.status) && expired)
     getLogger().warn({
       event: "sdp_api_custody_async_overdue",
       execution_id: row.id,
@@ -230,7 +229,7 @@ async function observeAsyncTransaction(
       provider_missing: false,
     });
   if (
-    (cancelRequested || Date.now() >= current.approval_deadline.getTime()) &&
+    (cancelRequested || expired) &&
     current.status === "pending" &&
     observation.phase === "pending"
   ) {

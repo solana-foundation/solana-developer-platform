@@ -1,4 +1,5 @@
 import type { CustodyProvider } from "@sdp/types/custody";
+import { isStoredDeadlineReached } from "@sdp/types/timestamps";
 import {
   type Address,
   getAbortablePromise,
@@ -489,11 +490,11 @@ export function createCustodyClient(
                 const sendBeforeDeadline: Send = async (outgoing) => {
                   if (!mutationStarted && outgoing.method === "POST") {
                     await hooks.admit();
-                    if (!(Date.now() < approvalDeadline.getTime()))
+                    if (isStoredDeadlineReached(approvalDeadline, Date.now()))
                       throw new CustodyApprovalExpiredError();
                     await hooks.beforeAsyncCreate?.();
                   }
-                  if (!mutationStarted && !(Date.now() < approvalDeadline.getTime()))
+                  if (!mutationStarted && isStoredDeadlineReached(approvalDeadline, Date.now()))
                     throw new CustodyApprovalExpiredError();
                   if (outgoing.method === "POST") mutationStarted = true;
                   return send(outgoing);
