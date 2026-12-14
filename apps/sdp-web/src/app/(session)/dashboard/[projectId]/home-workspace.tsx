@@ -78,7 +78,7 @@ interface HomeWorkspaceProps {
   walletCount: number;
   issuedTokens: PaymentsIssuedTokenSymbol[];
   /** When the server read the balances; null when there is nothing to keep current. */
-  balancesReadAt: number | null;
+  balancesReadAtMs: number | null;
 }
 
 const BALANCE_ROW_COUNT = 3;
@@ -676,12 +676,12 @@ function useHomeActivity(
 export function HomeWorkspace({
   wallets,
   issuedTokens,
-  balancesReadAt,
+  balancesReadAtMs,
   ...serverBalances
 }: HomeWorkspaceProps) {
   const { totalBalance, totalBalanceError, balances, walletCount } = useHomeBalances(
     serverBalances,
-    serverBalances.walletCount > 0 ? balancesReadAt : null
+    serverBalances.walletCount > 0 ? balancesReadAtMs : null
   );
   const { dashboardAccess, flags } = useDashboardWorkspace();
   const { capabilities } = dashboardAccess;

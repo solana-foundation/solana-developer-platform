@@ -111,11 +111,11 @@ export async function fetchHomeBalances(
  * server's read until the first re-read lands, and keeps the last good read when one fails.
  *
  * @param server - The page's server read.
- * @param readAt - When the server read it; `null` (no custody, no wallet yet) reads nothing.
+ * @param readAtMs - When the server read it; `null` (no custody, no wallet yet) reads nothing.
  */
-export function useHomeBalances(server: HomeBalances, readAt: number | null): HomeBalances {
+export function useHomeBalances(server: HomeBalances, readAtMs: number | null): HomeBalances {
   const { data } = useSWR(
-    readAt === null ? null : homeQueryKeys.balances({ readAt }),
+    readAtMs === null ? null : homeQueryKeys.balances({ readAtMs }),
     () => fetchHomeBalances(),
     {
       // The server just read it; the next read is the interval's or the tab's return.
@@ -124,9 +124,9 @@ export function useHomeBalances(server: HomeBalances, readAt: number | null): Ho
       refreshWhenHidden: false,
       refreshInterval: BALANCE_REFRESH_INTERVAL_MS,
       dedupingInterval: 5_000,
-      keepPreviousData: true,
     }
   );
+  // A new server read (router.refresh) changes the key, so its figures show until a re-read.
   if (!data) return server;
   return {
     totalBalance: resolveTotalBalance(data.balances),

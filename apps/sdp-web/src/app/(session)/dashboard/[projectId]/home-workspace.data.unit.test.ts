@@ -189,6 +189,22 @@ describe("useHomeBalances", () => {
     expect(result.current.totalBalance).toBe(199.884508);
   });
 
+  it("shows a newer server read over an earlier re-read", async () => {
+    vi.useFakeTimers();
+    respond(200, { data: { aggregate: FUNDED } });
+    const { result, rerender } = renderHook(
+      ({ server, readAtMs }: { server: HomeBalances; readAtMs: number }) =>
+        useHomeBalances(server, readAtMs),
+      { wrapper, initialProps: { server: SERVER, readAtMs: 1 } }
+    );
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(result.current.totalBalance).toBe(199.884508);
+
+    const refreshed: HomeBalances = { ...SERVER, totalBalance: 250 };
+    rerender({ server: refreshed, readAtMs: 2 });
+    expect(result.current).toBe(refreshed);
+  });
+
   it("reads nothing without a server read to keep current", async () => {
     vi.useFakeTimers();
     const fetchMock = respond(200, { data: { aggregate: FUNDED } });
