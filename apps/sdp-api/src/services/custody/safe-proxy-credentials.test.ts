@@ -1,7 +1,7 @@
 import { stubProviderFetch } from "@sdp/custody/testing/provider-fetch";
 import {
   CREDENTIAL_SECRET_VERSION_STATES,
-  type CredentialSecretVersionState,
+  isCredentialSecretVersionLive,
 } from "@sdp/types/custody";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -30,12 +30,6 @@ const PRIVY_WRITE = {
   payload: { appId: "app-7f2", appSecret: "secret-7f2" },
 } as const;
 const ORIGIN = "http://127.0.0.1:47901/credentials";
-const DESTROY_CONFIRMED = {
-  enabled: false,
-  disabled: false,
-  destroy_scheduled: true,
-  destroyed: true,
-} as const satisfies Record<CredentialSecretVersionState, boolean>;
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -220,7 +214,7 @@ describe("Safe Proxy credential client", () => {
       answering(200, { ref: `${NUMBERED_SECRET}/versions/2`, state });
       const destroy = destroyCredentialVersion(env, `${SECRET_REF}/versions/2`);
 
-      if (DESTROY_CONFIRMED[state]) {
+      if (!isCredentialSecretVersionLive(state)) {
         await expect(destroy).resolves.toBeUndefined();
       } else {
         expect(await refusalCode(destroy)).toBe("UPSTREAM_ERROR");
