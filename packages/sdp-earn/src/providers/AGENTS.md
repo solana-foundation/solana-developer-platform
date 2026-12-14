@@ -22,10 +22,11 @@ not product-specific HTTP routes.
   `includeCatalogueOnly=true`, as `catalogue_only`.
 - Hide an entire provider and refuse new deposits: follow
   [Hide and restore an offering](#hide-and-restore-an-offering).
-- To stop new deposits without a deploy, follow
-  [Pause and resume deposits](#pause-and-resume-deposits).
-- To stop one project's `earn.deposit` across providers, use
-  [project movement control](../../../../docs/ops/project-movement-control.md).
+- A stored strategy's `paused` or operator-owned `deprecated` status stops new
+  deposits and preserves exits. No strategy-status mutation endpoint exists;
+  do not invent one or treat a credential removal as a pause.
+  See [Pause and resume deposits (SA-7)](https://app.notion.com/421d36dad52d8170ac7dd36260cbcbc4)
+  in the Earn security appendix.
 - Earn has no per-organization provider entitlement. Stale
   `providerOverrides.earn` values are ignored. Credentials and real cluster
   deployment remain execution prerequisites.
@@ -379,43 +380,6 @@ Follow the [shared RPC budget](../../CLAUDE.md#rpc-budget-hard-rule): reuse
 clients, batch independent accounts, share identical authorized reads and avoid
 fetching an input twice. Quotes and builds read every value-bearing input live.
 State before/after request counts when changing these paths.
-
-## Pause and resume deposits
-
-SDP on-call owns the incident. An authorized database operator can pause one
-strategy or all current strategies of a provider across every project in the
-target environment. This is a manual change. There is no status endpoint or
-automatic audit entry. Record the operator, reason and changes in the incident.
-
-1. Confirm the deployment. In `earn_strategies`, select by `environment`,
-   `provider` and `host_cluster`. Treat a null cluster as the environment's
-   own cluster (`devnet` for sandbox, `mainnet-beta` for production), just
-   as discovery does. Match the intended `id` and
-   `provider_reference` for a single strategy. Record the exact active IDs
-   and their references before changing anything.
-2. In one transaction, restrict the update to that scope, those IDs and
-   `status = 'active'`. Set `status = 'paused'` and `updated_at = sdp_iso_now()`.
-   Check the returned IDs against the incident record before committing.
-   Roll back on any difference. Leave existing pauses and deprecations alone.
-3. Read back the rows. Fresh discovery omits them even with
-   `includeCatalogueOnly=true`. Preparation, submit and the worker recheck
-   admission. Keep settlement running because previously signed transactions
-   can still land. Existing positions retain their withdrawal paths.
-4. For a provider pause, recheck after each catalogue sync. Sync preserves
-   existing pauses, but **newly indexed strategies do not inherit them**.
-   Pause any new rows in scope. For a lasting removal,
-   [change the shelf](#hide-and-restore-an-offering).
-5. To resume, confirm each strategy is still listed by the provider. Sync
-   skips paused rows when delisting. Check for other open incidents, then
-   repeat the scoped transaction only for this incident's still-paused IDs,
-   changing `paused` to `active`. Verify the rows and fresh discovery again.
-   All other deposit checks still apply.
-
-In a sandbox drill, use a fresh idempotency key for each preparation. A replay
-can return the original success. For an otherwise eligible paused strategy,
-expect HTTP 400 with `error.details.status` set to `paused`, and verify a
-tracked holding can still prepare a withdrawal. After resuming, verify a new
-deposit prepares. No signing or broadcast is needed.
 
 ## Hide and restore an offering
 

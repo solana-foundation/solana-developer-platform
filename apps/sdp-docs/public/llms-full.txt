@@ -2107,20 +2107,15 @@ for devnet deposits and withdrawals in a Next.js app.
 
 ## Who does what
 
-- **Your backend** holds the SDP API key with Earn Execute access and makes
-  every Earn call. One key covers the strategies your project can access.
-  Never send the key to the browser.
+- **Your backend** keeps the project's Earn Execute API key out of the browser
+  and makes every Earn call. Authenticate each customer and
+  [verify their wallet](/docs/earn/concepts#one-integration-many-customers).
+  Before you return data or act on a `positionId` or `operationId`, check that
+  it belongs to one of that customer's verified wallets.
 - **Your app** connects the customer's wallet (Privy, Wallet Standard or any
   other), shows the terms and asks the wallet to sign.
 - **SDP** builds each transaction, checks the signed one, broadcasts it and
   tracks it until it settles.
-
-Your API key covers the whole project. Authenticate each customer on your
-backend, verify they control the wallet and store that mapping. Use the
-[verified address](/docs/earn/concepts#one-integration-many-customers) for
-deposits and reads. Before you return data or act on a `positionId` or
-`operationId`, check that it belongs to one of that customer's wallets.
-An address or ID from the browser alone proves nothing about ownership.
 
 On production, SDP checks deposits against the jurisdiction your organization
 declared, not each customer's. Screening your own customers for a provider's

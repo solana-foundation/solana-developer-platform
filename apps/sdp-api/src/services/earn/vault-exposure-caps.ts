@@ -16,7 +16,7 @@ import type { SolanaCluster } from "@sdp/types/well-known-tokens";
  * imposes no age limit.
  */
 export interface VaultExposureCap {
-  /** SDP-wide holdings in this vault may not exceed this share of the vault's TVL. */
+  /** Maximum share of the vault's TVL for gross deposits, in basis points. */
   maxShareOfTvlBps: number;
   /** Absolute ceiling in the vault's deposit-token units, decimal string. */
   maxAbsolute: string;

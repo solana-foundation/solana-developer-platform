@@ -102,13 +102,10 @@ stays a small enough fraction of any vault that its customers can always leave.
   keyed by cluster, provider and vault address, and inherits the CODEOWNERS gate from PRO-1869. A missing entry
   means the platform default applies; `null` means uncapped (explicit, so a
   reviewer sees it).
-- The cap evaluator treats an explicit zero TVL as a zero share limit. A
-  missing figure leaves only the absolute ceiling (`absolute_tvl_unavailable`).
-  The separate [mainnet deposit floor](../../packages/sdp-earn/src/providers/AGENTS.md#minimum-mainnet-deposit-tvl)
-  already refuses either case before the build. Devnet skips that floor.
-  A failed refresh can leave an older numeric TVL in place indefinitely.
-- With enforcement on, a vault over its cap refuses new deposits.
-  Withdrawals bypass the cap in either mode.
+- The [mainnet deposit floor](../../packages/sdp-earn/src/providers/AGENTS.md#minimum-mainnet-deposit-tvl)
+  applies even when the cap runs in shadow mode. Withdrawals skip both checks.
+  See the [cap alert runbook](https://github.com/solana-foundation/sdp-infra/blob/main/docs/runbooks/earn-volume-caps.md#where-the-event-comes-from)
+  for how to interpret zero or missing TVL.
 
 ### Layer 2: org velocity defaults
 

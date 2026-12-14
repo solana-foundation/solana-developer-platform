@@ -69,11 +69,6 @@ import type { Env } from "@/types/env";
  *   `exposure`, `projected` and `limit` go to the evaluated event and nowhere
  *   else (SOLA9-9). A response that named them handed one tenant SDP's total
  *   position in the vault.
- *
- * Units: the vault's DEPOSIT-TOKEN units throughout (no price oracle; every V1
- * vault is a dollar stablecoin). The catalogue TVL is USD, so the share bound
- * compares token units against dollars, which for a stablecoin vault is the
- * same approximation. See `VaultExposureCap` for the full statement.
  */
 
 /**
@@ -94,13 +89,13 @@ export interface VaultExposureKey {
 }
 
 export interface VaultExposureEvaluation {
-  /** True when admitting `amount` would push SDP-wide holdings past the cap. */
+  /** True when admitting `amount` would push gross deposits past the cap. */
   wouldBlock: boolean;
   /** Which bound decided, in words: for the event and the refusal message. */
   reason: string;
   /** The binding ceiling in deposit-token units; null when the vault is uncapped. */
   limit: string | null;
-  /** SDP-wide holdings before this deposit, deposit-token units. */
+  /** Gross deposits across organizations before this deposit, in deposit-token units. */
   exposure: string;
   /** `exposure + amount`, the figure compared against `limit`. */
   projected: string;
