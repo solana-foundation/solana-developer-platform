@@ -192,7 +192,6 @@ payment_recurring_payments.plan_created_at
 payment_recurring_payments.updated_at
 payment_requests.canceled_at
 payment_requests.created_at
-payment_requests.expires_at
 payment_requests.last_checked_at
 payment_requests.last_verified_at
 payment_requests.signature_scan_stuck_since

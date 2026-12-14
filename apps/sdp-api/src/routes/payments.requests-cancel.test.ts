@@ -93,7 +93,10 @@ async function markPaid(request: PaymentRequestRow): Promise<void> {
 const REFUSED_STATES: ReadonlyArray<[string, (request: PaymentRequestRow) => Promise<void>]> = [
   ["paid", markPaid],
   ["stored expired", (request) => setPaymentRequestColumns(env, request.id, { status: "expired" })],
-  ["past its expiry", (request) => setPaymentRequestColumns(env, request.id, { expires_at: PAST })],
+  [
+    "past its expiry",
+    (request) => setPaymentRequestColumns(env, request.id, { expires_at_ts: PAST }),
+  ],
   [
     "holding a sponsored transaction that can still land",
     (request) => claimWindow(request, "1000"),

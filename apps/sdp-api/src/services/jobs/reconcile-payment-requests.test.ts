@@ -396,7 +396,7 @@ describe("expirePaymentRequests", () => {
     const watched = await createRequest({ token: SOL_MINT, expiresAt: null });
     await setPaymentRequestColumns(env, watched.id, {
       status: "expired",
-      expires_at: ago(DAY),
+      expires_at_ts: ago(DAY),
       last_checked_at: PAST,
     });
     vi.spyOn(solanaRpc, "getSignaturesForAddress")
@@ -424,7 +424,7 @@ describe("expirePaymentRequests", () => {
     const watched = await createRequest({ token: SOL_MINT, expiresAt: null });
     await setPaymentRequestColumns(env, watched.id, {
       status: "expired",
-      expires_at: ago(DAY),
+      expires_at_ts: ago(DAY),
       last_checked_at: PAST,
     });
     vi.spyOn(solanaRpc, "getSignaturesForAddress").mockRejectedValue(new Error("rpc down"));
@@ -440,12 +440,12 @@ describe("expirePaymentRequests", () => {
     const inside = await createRequest({ token: SOL_MINT, expiresAt: null });
     await setPaymentRequestColumns(env, outside.id, {
       status: "expired",
-      expires_at: ago(8 * DAY),
+      expires_at_ts: ago(8 * DAY),
       last_checked_at: PAST,
     });
     await setPaymentRequestColumns(env, inside.id, {
       status: "expired",
-      expires_at: ago(6 * DAY),
+      expires_at_ts: ago(6 * DAY),
       last_checked_at: PAST,
     });
 
@@ -495,7 +495,7 @@ describe("expirePaymentRequests", () => {
     const request = await createRequest({ token: SOL_MINT, expiresAt: null });
     await setPaymentRequestColumns(env, request.id, {
       status: "expired",
-      expires_at: ago(DAY),
+      expires_at_ts: ago(DAY),
       last_checked_at: PAST,
       last_verified_at: PAST,
     });

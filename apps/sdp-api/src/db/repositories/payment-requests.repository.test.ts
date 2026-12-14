@@ -191,8 +191,7 @@ describe("PaymentRequestsRepository (postgres)", () => {
       const db = getDb(env);
       await expect(
         db.transaction(async (tx) => {
-          // Simulate a trigger erasing the expiry before the mirror runs.
-          // Both columns agree on NULL, so only the native round-trip catches it.
+          // Simulate a trigger silently erasing an expiry during insertion.
           await tx.execute(`CREATE FUNCTION erase_expiry() RETURNS trigger
             LANGUAGE plpgsql AS $$ BEGIN NEW.expires_at_ts := NULL; RETURN NEW; END $$`);
           await tx.execute(`CREATE TRIGGER erase_expiry BEFORE INSERT ON payment_requests
@@ -319,10 +318,11 @@ describe("PaymentRequestsRepository (postgres)", () => {
       expect(await listed("canceled")).toEqual({ ids: [canceled.id], total: 1 });
     });
 
-    it("applies the same expiry to native inserts and writes from the previous release", async () => {
+    it("lists offset and UTC expiries identically", async () => {
       const typed = await repo.createPaymentRequest(createInput({ expiresAt: PAST }));
-      const legacy = await repo.createPaymentRequest(createInput({ expiresAt: null }));
-      await setPaymentRequestColumns(env, legacy.id, { expires_at: "2000-01-02 03:04:05" });
+      const offset = await repo.createPaymentRequest(
+        createInput({ expiresAt: "2000-01-02T05:04:05+02:00" })
+      );
 
       const expired = await repo.listPaymentRequests({
         organizationId: TEST_ORG.id,
@@ -335,22 +335,21 @@ describe("PaymentRequestsRepository (postgres)", () => {
       expect(expired.rows).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ id: typed.id, expires_at: PAST }),
-          expect.objectContaining({ id: legacy.id, expires_at: "2000-01-02T03:04:05.000Z" }),
+          expect.objectContaining({ id: offset.id, expires_at: "2000-01-02T03:04:05.000Z" }),
         ])
       );
       await expect(repo.cancelPaymentRequest(cancelInput(typed, null))).resolves.toBeNull();
-      await expect(repo.cancelPaymentRequest(cancelInput(legacy, null))).resolves.toBeNull();
+      await expect(repo.cancelPaymentRequest(cancelInput(offset, null))).resolves.toBeNull();
     });
 
     it("expires a UTC value without fractional seconds at the current second", async () => {
       const request = await repo.createPaymentRequest(createInput({}));
 
       await getDb(env).transaction(async (tx) => {
-        // The previous API accepted UTC expiries without milliseconds. Use the same
-        // transaction clock for stamping and reading so both values share the second.
+        // Use the same transaction clock for stamping and reading.
         await tx.execute(
           `UPDATE payment_requests
-              SET expires_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+              SET expires_at_ts = date_trunc('second', now(), 'UTC')
             WHERE id = ?`,
           [request.id]
         );
@@ -907,7 +906,7 @@ describe("PaymentRequestsRepository (postgres)", () => {
       await claimWindow(live.id, "1000");
       // The local clock text sorts before now, but this instant is one hour ahead.
       await setPaymentRequestColumns(env, live.id, {
-        expires_at: ago(7 * 60 * MINUTE).replace("Z", "-08:00"),
+        expires_at_ts: ago(7 * 60 * MINUTE).replace("Z", "-08:00"),
       });
 
       const systemRepo = createSystemPaymentRequestsRepository(env);
@@ -981,7 +980,7 @@ describe("PaymentRequestsRepository (postgres)", () => {
       ).toBe(false);
 
       // An expired request belongs to the expiry lane.
-      await setPaymentRequestColumns(env, request.id, { expires_at: PAST });
+      await setPaymentRequestColumns(env, request.id, { expires_at_ts: PAST });
       expect(await systemRepo.hasHotPaymentRequests({ environment: "sandbox" })).toBe(false);
     });
 
@@ -1402,15 +1401,15 @@ describe("PaymentRequestsRepository (postgres)", () => {
       }
 
       it("lists expired requests inside the late-payment window only", async () => {
-        const inside = await closedRequest({ expires_at: ago(6 * DAY) });
-        await closedRequest({ expires_at: ago(8 * DAY) });
+        const inside = await closedRequest({ expires_at_ts: ago(6 * DAY) });
+        await closedRequest({ expires_at_ts: ago(8 * DAY) });
 
         expect((await listLateCheck()).map((row) => row.id)).toEqual([inside.id]);
       });
 
       it("keeps an older expired request in the watch while a signature is unresolved", async () => {
         const unresolved = await closedRequest({
-          expires_at: ago(8 * DAY),
+          expires_at_ts: ago(8 * DAY),
           signature_scan_stuck_signature: "unresolved_signature",
           signature_scan_stuck_since: ago(8 * DAY),
         });
@@ -1422,7 +1421,7 @@ describe("PaymentRequestsRepository (postgres)", () => {
         const canceled = {
           status: "canceled",
           canceled_by_user_id: TEST_USER.id,
-          expires_at: FUTURE,
+          expires_at_ts: FUTURE,
         };
         const inside = await closedRequest({ ...canceled, canceled_at: ago(6 * DAY) });
         await closedRequest({ ...canceled, canceled_at: ago(8 * DAY) });
@@ -1431,20 +1430,20 @@ describe("PaymentRequestsRepository (postgres)", () => {
       });
 
       it("skips expired requests checked since the cutoff", async () => {
-        const due = await closedRequest({ expires_at: ago(DAY) });
-        await closedRequest({ expires_at: ago(DAY), last_checked_at: ago(MINUTE) });
+        const due = await closedRequest({ expires_at_ts: ago(DAY) });
+        await closedRequest({ expires_at_ts: ago(DAY), last_checked_at: ago(MINUTE) });
 
         expect((await listLateCheck()).map((row) => row.id)).toEqual([due.id]);
       });
 
       it("skips expired requests with no resolved receiving wallet", async () => {
-        await closedRequest({ expires_at: ago(DAY), custody_wallet_id: null });
+        await closedRequest({ expires_at_ts: ago(DAY), custody_wallet_id: null });
 
         expect(await listLateCheck()).toEqual([]);
       });
 
       it("does not list another environment's expired requests", async () => {
-        await closedRequest({ expires_at: ago(DAY) });
+        await closedRequest({ expires_at_ts: ago(DAY) });
 
         expect(await listLateCheck("production")).toEqual([]);
       });
@@ -1531,21 +1530,24 @@ describe("PaymentRequestsRepository (postgres)", () => {
       }
 
       it("counts expired requests inside the window not checked since the cutoff", async () => {
-        await expiredRequest({ expires_at: ago(DAY) });
-        await expiredRequest({ expires_at: ago(8 * DAY) });
-        await expiredRequest({ expires_at: ago(DAY), last_verified_at: ago(MINUTE) });
-        await expiredRequest({ expires_at: ago(DAY), last_checked_at: ago(MINUTE) });
-        await expiredRequest({ expires_at: ago(DAY), custody_wallet_id: null });
+        await expiredRequest({ expires_at_ts: ago(DAY) });
+        await expiredRequest({ expires_at_ts: ago(8 * DAY) });
+        await expiredRequest({ expires_at_ts: ago(DAY), last_verified_at: ago(MINUTE) });
+        await expiredRequest({ expires_at_ts: ago(DAY), last_checked_at: ago(MINUTE) });
+        await expiredRequest({ expires_at_ts: ago(DAY), custody_wallet_id: null });
 
         expect(await countStaleLateWatch()).toBe(2);
-        await expiredRequest({ expires_at: ago(DAY), settlement_blocked_reason: "invalid_amount" });
+        await expiredRequest({
+          expires_at_ts: ago(DAY),
+          settlement_blocked_reason: "invalid_amount",
+        });
         expect(await countStaleLateWatch()).toBe(2);
         expect(await countStaleLateWatch("production")).toBe(0);
       });
 
       it("counts an old unresolved signature as still watched", async () => {
         await expiredRequest({
-          expires_at: ago(8 * DAY),
+          expires_at_ts: ago(8 * DAY),
           signature_scan_stuck_signature: "unresolved_signature",
           signature_scan_stuck_since: ago(8 * DAY),
         });

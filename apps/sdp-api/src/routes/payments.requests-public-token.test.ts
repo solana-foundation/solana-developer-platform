@@ -199,7 +199,7 @@ describe("payment request public tokens", () => {
     ];
     await setPaymentRequestColumns(env, request.id, {
       status: "canceled",
-      expires_at: "2026-10-24T05:30:00+05:30",
+      expires_at_ts: "2026-10-24T05:30:00+05:30",
       created_at: "2026-10-23 09:00:00",
       updated_at: "2026-10-23T12:05:00+02:00",
       last_verified_at: "2026-10-23 10:00:00.125",

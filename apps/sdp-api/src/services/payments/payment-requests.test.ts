@@ -516,18 +516,13 @@ describe("reconcilePaymentRequest", () => {
     expect(signaturesSpy).not.toHaveBeenCalled();
   });
 
-  it("lists a legacy whole-second expiry as expired within that database second", async () => {
+  it("lists a whole-second expiry as expired within that database second", async () => {
     const request = await createRequest({ token: SOL_MINT, expiresAt: null });
     await getDb(env).transaction(async (tx) => {
-      const expiry = required(
-        await tx.queryOne<{ value: string }>(
-          `SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS value`
-        )
+      await tx.execute(
+        "UPDATE payment_requests SET expires_at_ts = date_trunc('second', now(), 'UTC') WHERE id = ?",
+        [request.id]
       );
-      await tx.execute("UPDATE payment_requests SET expires_at = ? WHERE id = ?", [
-        expiry.value,
-        request.id,
-      ]);
       const repository = createPostgresPaymentRequestsRepository(asTransactionalClient(tx));
       const args = {
         organizationId: tenant.organizationId,
