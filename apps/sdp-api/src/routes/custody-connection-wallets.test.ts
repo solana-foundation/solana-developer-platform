@@ -103,7 +103,6 @@ async function seedFixture(): Promise<void> {
       connectionId: CONNECTION_ID,
       credentialId: CREDENTIAL_ID,
       createdBy: USER_ID,
-      stored: testSecretManagerCredential(CREDENTIAL_ID),
       providerAccountFingerprint: `sha256:${CREDENTIAL_ID}`,
       lastCheckStatus: "success",
       wallets: [
@@ -324,7 +323,6 @@ describe("Connection-owned wallet control plane", () => {
           projectId: PROJECT_ID,
           provider: "privy",
           label: "Rotated Privy",
-          stored: testSecretManagerCredential(rotatedCredentialId),
           credentialFingerprint: `sha256:${CREDENTIAL_ID}`,
           displayMetadata: {},
           status: "active",

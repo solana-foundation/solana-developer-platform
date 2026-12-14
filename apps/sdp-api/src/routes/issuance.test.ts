@@ -1378,7 +1378,6 @@ describe("Issuance Routes", () => {
             connectionId: "cconn_other_production_project",
             credentialId: "pcred_other_production_project",
             createdBy: TEST_USER.id,
-            stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "not-read" },
             providerAccountFingerprint: "sha256:other-production-project",
             lastCheckStatus: "success",
             wallets: [
