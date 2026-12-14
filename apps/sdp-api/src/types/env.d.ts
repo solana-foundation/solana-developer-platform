@@ -96,10 +96,6 @@ export interface Env extends ManagedRpcEnv {
   SAFE_PROXY_CLOUD_RUN_AUDIENCE?: string;
   SDP_SAFE_PROXY_PORT?: string;
 
-  // Credential secret store selection for BYO custody credentials.
-  // Managed SDP should use GCP Secret Manager. Local deployments default to
-  // encrypted DB storage.
-  CREDENTIAL_SECRET_STORE_BACKEND?: "gcp_secret_manager" | "encrypted_db";
   GCP_SECRET_MANAGER_PROJECT_ID?: string;
   GCP_SECRET_MANAGER_SECRET_PREFIX?: string;
   GCP_SECRET_MANAGER_API_BASE_URL?: string;

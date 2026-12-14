@@ -246,7 +246,7 @@ async function submitRotationCandidate(
     stored =
       container.existingSecretRef === null
         ? prepareRotationSecret(c, candidateId)
-        : { storageBackend: "gcp_secret_manager", secretRef: container.existingSecretRef };
+        : { secretRef: container.existingSecretRef };
   } catch (error) {
     await closeRejectedIntent(
       context,
@@ -1891,7 +1891,7 @@ async function writeRotationSecret(
       target.container,
       target.secretRef
     );
-    return { storageBackend: "gcp_secret_manager", secretRef: target.secretRef, secretVersionRef };
+    return { secretRef: target.secretRef, secretVersionRef };
   } catch (error) {
     logLifecycleFailure(context.c, "secret_write", candidateId, error);
     if (error instanceof CredentialSecretStoreError && error.code === "UPSTREAM_ERROR") {
@@ -1906,10 +1906,7 @@ async function writeRotationSecret(
 }
 
 function replacementCredential(row: LifecycleCredentialWithSecretRow): ReplacementCredential {
-  const credential = byokCredentialRef({
-    storageBackend: row.storage_backend,
-    secretVersionRef: row.secret_version_ref,
-  });
+  const credential = byokCredentialRef({ secretVersionRef: row.secret_version_ref });
   switch (row.provider) {
     case "fireblocks":
       return { provider: "fireblocks", credential };
@@ -1930,11 +1927,11 @@ async function cleanupTerminalCredential(
   c: Context<{ Bindings: Env }>,
   credential: LifecycleCredentialWithSecretRow
 ): Promise<void> {
-  if (credential.storage_backend !== "gcp_secret_manager" || !credential.secret_version_ref) return;
+  if (!credential.secret_version_ref) return;
   try {
     await destroyCredentialVersion(c.env, credential.secret_version_ref);
   } catch {
-    logCleanupFailure(c, credential.id, credential.storage_backend);
+    logCleanupFailure(c, credential.id);
   }
 }
 
@@ -1981,15 +1978,10 @@ function logLifecycleFailure(
   });
 }
 
-function logCleanupFailure(
-  c: Context<{ Bindings: Env }>,
-  credentialId: string,
-  storageBackend: "gcp_secret_manager"
-): void {
+function logCleanupFailure(c: Context<{ Bindings: Env }>, credentialId: string): void {
   getLogger().error(
     {
       providerCredentialId: credentialId,
-      storageBackend,
       requestId: c.get("requestId"),
       reason: "secret_cleanup_failed",
     },
@@ -2006,7 +1998,6 @@ function logSecretWriteOrphanRisk(
   getLogger().error(
     {
       providerCredentialId: credentialId,
-      storageBackend: "gcp_secret_manager",
       requestId: c.get("requestId"),
       reason,
       ...describeError(cause),
