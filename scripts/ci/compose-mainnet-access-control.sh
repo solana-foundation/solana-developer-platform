@@ -6,10 +6,14 @@ set -euo pipefail
 [[ "${TARGET}" == "prod" || "${TARGET}" == "stage" ]] || { echo 'Invalid target.' >&2; exit 1; }
 [[ "${OPERATOR}" =~ ^[A-Za-z0-9-]{1,39}$ ]] || { echo 'Invalid operator.' >&2; exit 1; }
 release_sha="${RELEASE_SHA:-}"
+timestamp_table="${TIMESTAMP_TABLE:-}"
+if [[ -n "${timestamp_table}" && "${ACTION}" != timestamp-* ]]; then
+  echo 'Only timestamp mirror commands accept a table.' >&2; exit 1
+fi
 
 case "${ACTION}" in
   status|reset|set-country)
-    [[ -z "${release_sha}" ]] || { echo 'Only payment expiry operations accept a release SHA.' >&2; exit 1; }
+    [[ -z "${release_sha}" ]] || { echo 'Mainnet access does not accept a release SHA.' >&2; exit 1; }
     [[ "${ORGANIZATION_ID}" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || { echo 'Invalid organization id.' >&2; exit 1; }
     args=(mainnet-access "${ACTION}" --organization-id "${ORGANIZATION_ID}")
     if [[ "${ACTION}" == "set-country" ]]; then
@@ -27,12 +31,19 @@ case "${ACTION}" in
       args+=(--operator "github:${OPERATOR}" --reason "${REASON}" --ticket "${TICKET}")
     fi
     ;;
-  payment-expiry-check|payment-expiry-backfill)
-    [[ "${release_sha}" =~ ^[0-9a-f]{40}$ ]] || { echo 'Payment expiry operations require the reviewed 40-character release SHA.' >&2; exit 1; }
+  payment-expiry-check|payment-expiry-backfill|timestamp-check|timestamp-backfill)
+    [[ "${release_sha}" =~ ^[0-9a-f]{40}$ ]] || { echo 'Timestamp maintenance requires the reviewed 40-character release SHA.' >&2; exit 1; }
     if [[ -n "${ORGANIZATION_ID}${COUNTRY}${REASON}${TICKET}" ]]; then
-      echo 'Leave the mainnet access fields blank for payment expiry operations.' >&2; exit 1
+      echo 'Leave the mainnet access fields blank for timestamp maintenance.' >&2; exit 1
     fi
-    args=(payment-request-expiry "${ACTION#payment-expiry-}")
+    if [[ "${ACTION}" == timestamp-* ]]; then
+      # The deployed release owns the table allowlist. Keep delimiters, flags
+      # and control characters out of the args transport and public summary.
+      [[ "${timestamp_table}" =~ ^[a-z][a-z0-9_]{0,62}$ ]] || { echo 'Invalid timestamp table.' >&2; exit 1; }
+      args=(timestamp-mirrors "${ACTION#timestamp-}" "${timestamp_table}")
+    else
+      args=(payment-request-expiry "${ACTION#payment-expiry-}")
+    fi
     ;;
   *) echo 'Invalid action.' >&2; exit 1 ;;
 esac

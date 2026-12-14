@@ -140,6 +140,11 @@ it("mirrors old writes, resumes after a locked batch, and verifies instants as t
   expect(await typed("fresh_0268_0001")).toEqual([{ expiry: null }]);
   await expect(run("check")).resolves.toMatchObject({ pending: 0, mismatched: 0 });
 
+  // Matching mirrors outside the four-digit UTC range still block cutover.
+  await seedRequests("outside_0268_", 1, "9999-12-31T23:59:59-01:00");
+  await expect(run("backfill")).resolves.toMatchObject({ updated: 0, pending: 0, mismatched: 1 });
+  await client.query("DELETE FROM payment_requests WHERE id = 'outside_0268_0001'");
+
   await client.query("UPDATE payment_requests SET expires_at_ts = now() WHERE id = $1", [LOCKED]);
   await expect(run("backfill")).resolves.toMatchObject({ updated: 0, pending: 0, mismatched: 1 });
 });

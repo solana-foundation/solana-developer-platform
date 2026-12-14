@@ -931,6 +931,13 @@ describe("Earn queued withdrawal repository", () => {
     const rollback = new Error("rollback migration fixture");
     await expect(
       getDb(env).transaction(async (tx) => {
+        // Recreate the pre-0212 table without the later timestamp trigger
+        // that depends on the very column this fixture removes.
+        await tx.execute(
+          `CREATE TEMP TABLE earn_vault_withdrawal_request_actions ON COMMIT DROP AS
+           SELECT * FROM public.earn_vault_withdrawal_request_actions WHERE id = ?`,
+          [created.action.id]
+        );
         await tx.execute(
           "ALTER TABLE earn_vault_withdrawal_request_actions DROP COLUMN absent_creation_observed_at"
         );
@@ -2879,6 +2886,59 @@ describe("Earn queued withdrawal repository", () => {
       next_check_at: "2099-01-01T00:00:00.000Z",
     });
   });
+  it("backfills legacy payout clocks without changing historical keys or aliases", async () => {
+    const created = await createRequest();
+    await repository.advanceRequest({
+      withdrawalRequestId: created.request.id,
+      organizationId: ORG,
+      toStatus: "fulfilled",
+      closingSignature: "backfill-payout",
+      assetsPaid: "9.9",
+    });
+    const rollback = new Error("rollback historical payout");
+    await expect(
+      getDb(env).transaction(async (tx) => {
+        // Restore the original fields of a pre-0123 payout, then exercise the
+        // maintenance update with all production triggers active.
+        await tx.execute("ALTER TABLE earn_movements DISABLE TRIGGER USER");
+        await tx.execute(
+          `UPDATE earn_movements SET request_id = 'historical-key',
+           strategy_reference = NULL, created_at_ts = NULL WHERE withdrawal_request_id = ?`,
+          [created.request.id]
+        );
+        await tx.execute("ALTER TABLE earn_movements ENABLE TRIGGER USER");
+        const row = () =>
+          tx.queryOne(
+            `SELECT request_id, strategy_reference, vault_address,
+           created_at_ts = sdp_parse_timestamp(created_at) AS mirrored
+           FROM earn_movements WHERE withdrawal_request_id = ?`,
+            [created.request.id]
+          );
+        await tx.execute(
+          "UPDATE earn_movements SET created_at_ts = created_at_ts WHERE withdrawal_request_id = ?",
+          [created.request.id]
+        );
+        expect(await row()).toEqual({
+          request_id: "historical-key",
+          strategy_reference: null,
+          vault_address: VAULT,
+          mirrored: true,
+        });
+        await tx.execute(
+          "UPDATE earn_movements SET request_id = 'new-key' WHERE withdrawal_request_id = ?",
+          [created.request.id]
+        );
+        expect(await row()).toEqual({
+          request_id: null,
+          strategy_reference: VAULT,
+          vault_address: VAULT,
+          mirrored: true,
+        });
+        throw rollback;
+      })
+    ).rejects.toBe(rollback);
+  });
+
   it("expands observed payout keys without rewriting historical rows and can rerun", async () => {
     const created = await createRequest();
     await repository.advanceRequest({

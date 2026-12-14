@@ -1,9 +1,19 @@
 import { describe, expect, it } from "vitest";
+import { TIMESTAMP_MIRRORS } from "@/db/timestamp-mirrors";
 import { parseBackofficeCommand } from "@/services/backoffice-ops";
 
 const OPERATOR = ["--operator", "github:oncall", "--reason", "Customer asked", "--ticket", "HOO-1"];
 
 describe("parseBackofficeCommand", () => {
+  it.each(["check", "backfill"])("parses the table-scoped timestamp %s command", (operation) => {
+    const table = TIMESTAMP_MIRRORS[0]?.table;
+    if (!table) throw new Error("Missing timestamp mirror registry");
+    expect(parseBackofficeCommand(["timestamp-mirrors", operation, table])).toEqual({
+      operation: `timestamp-${operation}`,
+      table,
+    });
+  });
+
   it.each(["check", "backfill"])("parses the fixed expiry %s command", (operation) => {
     expect(parseBackofficeCommand(["payment-request-expiry", operation])).toEqual({ operation });
   });
@@ -42,6 +52,11 @@ describe("parseBackofficeCommand", () => {
     ["a reset without a ticket", ["mainnet-access", "reset", "--organization-id", "org_1"]],
     ["no organization", ["mainnet-access", "status"]],
     ["an unknown expiry action", ["payment-request-expiry", "retype"]],
+    ["an unknown timestamp table", ["timestamp-mirrors", "check", "unknown_table"]],
+    ["an unknown timestamp action", ["timestamp-mirrors", "reset", "api_keys"]],
+    ["a missing timestamp table", ["timestamp-mirrors", "backfill"]],
+    ["an extra timestamp table", ["timestamp-mirrors", "backfill", "api_keys", "users"]],
+    ["a qualified timestamp table", ["timestamp-mirrors", "check", "public.api_keys"]],
     ["a mainnet action under the expiry tool", ["payment-request-expiry", "status"]],
     ["an expiry action under the mainnet tool", ["mainnet-access", "backfill"]],
     ["a stray expiry argument", ["payment-request-expiry", "check", "extra"]],

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { DatabaseClient } from "@/db/client";
 import { currentDatabaseIdentity } from "@/db/identity";
+import { TIMESTAMP_WIRE_RANGE_SQL } from "@/db/postgres-utils";
 
 const BATCH_SIZE = 500;
 const MAX_BATCHES = 50;
@@ -25,13 +26,14 @@ async function readStatus(db: DatabaseClient) {
   return statusSchema.parse(
     await db.queryOne(`SELECT
       (count(*) FILTER (
-        WHERE expires_at_ts IS NULL AND sdp_parse_timestamp(expires_at) IS NOT NULL
+        WHERE expires_at_ts IS NULL AND ${TIMESTAMP_WIRE_RANGE_SQL} @> parsed
       ))::int AS pending,
       (count(*) FILTER (
-        WHERE expires_at_ts IS NOT NULL
-          AND expires_at_ts IS DISTINCT FROM sdp_parse_timestamp(expires_at)
+        WHERE (expires_at_ts IS NOT NULL AND expires_at_ts IS DISTINCT FROM parsed)
+           OR NOT (${TIMESTAMP_WIRE_RANGE_SQL} @> parsed)
       ))::int AS mismatched
-      FROM payment_requests`)
+      FROM payment_requests
+      CROSS JOIN LATERAL (SELECT sdp_parse_timestamp(expires_at) AS parsed OFFSET 0) AS expiry`)
   );
 }
 

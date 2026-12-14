@@ -4,6 +4,9 @@
 - **Date** 2026-12-09
 - **Related** [DES-16](https://linear.app/solana-fndn/issue/DES-16/standardize-timestamp-handling-across-the-sdp-platform)
 
+For deployment order, commands and stop conditions, use the
+[timestamp rollout checklist](../ops/timestamp-rollout.md).
+
 ## Decision
 
 New PostgreSQL instants use `timestamptz`. The API emits RFC 3339 UTC with

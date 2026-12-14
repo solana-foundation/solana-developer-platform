@@ -455,13 +455,21 @@ describe("BYOK Privy outside the release channel", () => {
       meta: { requestId: expect.any(String), timestamp: expect.any(String) },
     });
     expect(providerFetch).not.toHaveBeenCalled();
-    expect(await credentialState()).toEqual([
+    const after = await credentialState();
+    const times = z
+      .object({
+        deactivated_at: z.iso.datetime({ precision: 3 }),
+        updated_at: z.iso.datetime({ precision: 3 }),
+      })
+      .parse(after[0]);
+    expect(after).toEqual([
       {
         ...required(before),
         status: "deactivated",
         encrypted_secret_payload: null,
-        deactivated_at: expect.any(String),
-        updated_at: expect.any(String),
+        ...times,
+        deactivated_at_ts: new Date(times.deactivated_at),
+        updated_at_ts: new Date(times.updated_at),
       },
     ]);
   });
