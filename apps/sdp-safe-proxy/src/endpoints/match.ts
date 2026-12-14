@@ -1,7 +1,13 @@
 import { SAFE_PROXY_PROVIDERS, type SafeProxyProvider } from "@sdp/types/safe-proxy";
 import { SOLANA_CLUSTERS, type SolanaCluster } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
-import type { AllowedEndpoint, EndpointResource, ProviderDeclaration } from "./endpoint";
+import {
+  type AllowedEndpoint,
+  type EndpointResource,
+  type EndpointResourceName,
+  endpointResourceNameSchema,
+  type ProviderDeclaration,
+} from "./endpoint";
 import { FIREBLOCKS } from "./fireblocks";
 import { PRIVY } from "./privy";
 
@@ -38,7 +44,7 @@ export type MatchResult =
 
 type PatternSegment =
   | { is: "literal"; value: string }
-  | { is: "parameter"; name: string; parameter: z.ZodType<string> };
+  | { is: "parameter"; name: EndpointResourceName; parameter: z.ZodType<string> };
 
 const segmentsSchema = z.array(z.string().regex(/^[A-Za-z0-9_-]+$/));
 
@@ -48,16 +54,20 @@ function pathSegments(path: string): string[] | null {
   return segments.success ? segments.data : null;
 }
 
+function patternSegment(endpoint: AllowedEndpoint, segment: string): PatternSegment {
+  const placeholder = /^\{(.+)\}$/.exec(segment)?.[1];
+  if (placeholder === undefined) return { is: "literal", value: segment };
+  const name = endpointResourceNameSchema.parse(placeholder);
+  const parameter = endpoint.parameters[name];
+  if (parameter === undefined) throw new Error(`${endpoint.path} declares no parameter ${name}`);
+  return { is: "parameter", name, parameter };
+}
+
 function patternSegments(endpoint: AllowedEndpoint): PatternSegment[] {
   return endpoint.path
     .slice(1)
     .split("/")
-    .map((segment) => {
-      const name = /^\{(.+)\}$/.exec(segment)?.[1];
-      return name === undefined
-        ? { is: "literal", value: segment }
-        : { is: "parameter", name, parameter: endpoint.parameters[name] };
-    });
+    .map((segment) => patternSegment(endpoint, segment));
 }
 
 function segmentAccepts(pattern: PatternSegment, segment: string): boolean {
@@ -97,11 +107,11 @@ function pathMatches(endpoint: AllowedEndpoint, segments: string[], query: strin
 }
 
 function namedInPath(endpoint: AllowedEndpoint, segments: string[]): EndpointResource {
-  return Object.fromEntries(
-    patternSegments(endpoint).flatMap((pattern, index) =>
-      pattern.is === "parameter" ? [[pattern.name, segments[index]]] : []
-    )
-  );
+  const named: Partial<Record<EndpointResourceName, string>> = {};
+  patternSegments(endpoint).forEach((pattern, index) => {
+    if (pattern.is === "parameter") named[pattern.name] = segments[index];
+  });
+  return named;
 }
 
 const jsonSchema = z.json();
