@@ -13,9 +13,14 @@ import {
   earnDepositSlippagePolicy,
   earnStrategyParticipation,
   earnWithdrawSlippageFloor,
+  findEarnProviderId,
 } from "@sdp/types/provider-access";
 import type { EarnStrategyRow, ListEarnStrategiesInput } from "@/db/repositories/earn.repository";
-import { isEarnHastraDexExitConfigured, isEarnVaultSponsorshipEnabled } from "@/lib/feature-flags";
+import {
+  type EarnVaultSponsorshipEnv,
+  isEarnHastraDexExitConfigured,
+  isEarnVaultSponsorshipEnabled,
+} from "@/lib/feature-flags";
 import { type AppContext, getEarnRepository } from "@/routes/earn/context";
 import type { Env } from "@/types/env";
 import { pageWindow } from "./handlers/shared";
@@ -71,10 +76,8 @@ export function earnShelfAdmission(
  * to a sandbox and a production caller. A mainnet-only provider's row is listed
  * in both and fundable in one — see `hostCluster` in @sdp/types.
  *
- * `feeSponsored` is derived the same way, from the deployment's sponsorship
- * gate: the flag plus the cluster allowlist `resolveVaultSponsorship` reads at
- * execution, answered for the row's own cluster. A row that is not fundable is
- * never sponsored (there is no movement to sponsor), so the two agree.
+ * `feeSponsored` uses the project's direct custody deposit eligibility from
+ * the same sponsorship gate as preparation, for the row's own cluster.
  *
  * `depositSlippage` is derived per request too: every production deposit
  * carries a share floor, so the field answers for the caller's environment and
@@ -87,10 +90,7 @@ export function earnShelfAdmission(
 export function mapToEarnStrategy(
   row: EarnStrategyRow,
   environment: SdpEnvironment,
-  env: Pick<
-    Env,
-    "EARN_HASTRA_DEX_EXIT_ENABLED" | "EARN_VAULT_FEE_SPONSORSHIP_ENABLED" | "JUPITER_SWAP_API_KEY"
-  >
+  env: Pick<Env, "EARN_HASTRA_DEX_EXIT_ENABLED" | "JUPITER_SWAP_API_KEY"> & EarnVaultSponsorshipEnv
 ): EarnStrategy {
   const depositSlippage = earnDepositSlippagePolicy(row.provider, environment, row.host_cluster);
   const withdrawalSlippage =
@@ -122,7 +122,13 @@ export function mapToEarnStrategy(
       : null,
     hostCluster: row.host_cluster,
     fundable,
-    feeSponsored: fundable && isEarnVaultSponsorshipEnabled(env, row.host_cluster),
+    feeSponsored:
+      fundable &&
+      isEarnVaultSponsorshipEnabled(env, {
+        cluster: row.host_cluster,
+        provider: findEarnProviderId(row.provider),
+        movement: "earn.deposit",
+      }),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

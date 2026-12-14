@@ -153,6 +153,23 @@ describe("EventsList", () => {
     cleanup();
   });
 
+  it("shows a legacy event timestamp as UTC in the viewer's time zone", async () => {
+    const user = userEvent.setup();
+    const expected = new Intl.DateTimeFormat("en", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(new Date("2026-07-30T00:17:42.000Z"));
+    renderEvents({ initialEvents: [makeEvent({ occurredAt: "2026-07-30 00:17:42" })] });
+
+    expect(eventTable().getByText(expected)).toBeTruthy();
+    expect(eventStack().getByText(expected)).toBeTruthy();
+
+    await user.click(eventStack().getByRole("button"));
+
+    const detail = await screen.findByRole("dialog");
+    expect(within(detail).getByText(expected)).toBeTruthy();
+  });
+
   it("renders a readable transfer summary with shortened row addresses", () => {
     renderEvents({ initialEvents: [makeTransferEvent("pce_transfer")] });
 

@@ -2,10 +2,10 @@ import { dailyGrowthSummaryEnabled, postDailyGrowthSummary } from "@/services/da
 import { defineCron } from "./define-cron";
 
 /**
- * The daily #sdp-requests post of the previous UTC day's new organizations and signups. Fires at
- * the top of each hour from 15:00 to 20:00 in the Worker's time zone (UTC on Cloud Run, so 7 or
- * 8 am Pacific onward): the first slot posts, and a later one retries only if that post failed. Global, because organizations and users have no
- * Environment. Off where the requests webhook is not set.
+ * The daily #sdp-requests post covers the previous UTC day's new organizations
+ * and signups. The 15:00 UTC slot posts, and hourly slots through 20:00 UTC
+ * retry only if the post failed. This runs globally because organizations and
+ * users have no Environment. Off where the requests webhook is unset.
  */
 export const slackDailyGrowthCron = defineCron({
   name: "slack-daily-growth",

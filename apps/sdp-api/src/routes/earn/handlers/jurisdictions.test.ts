@@ -102,6 +102,36 @@ describe("decideEarnJurisdiction", () => {
     }
   });
 
+  it("Hastra refuses US territories and the jurisdictions named in its terms", () => {
+    const route = { provider: "hastra", providerReference: "prime" } as const;
+    for (const countryCode of [
+      "US",
+      "PR",
+      "BY",
+      "CF",
+      "CD",
+      "UA",
+      "LY",
+      "SO",
+      "SD",
+      "SS",
+      "YE",
+      "ZW",
+    ]) {
+      expect(decideEarnJurisdiction({ ...route, countryCode, overrides: [] }), countryCode).toEqual(
+        { available: false, reason: "jurisdiction_prohibited" }
+      );
+    }
+    expect(decideEarnJurisdiction({ ...route, countryCode: "AE", overrides: [] })).toEqual({
+      available: true,
+      override: false,
+    });
+    expect(decideEarnJurisdiction({ ...route, countryCode: "IR", overrides: ["hastra"] })).toEqual({
+      available: false,
+      reason: "jurisdiction_sanctioned",
+    });
+  });
+
   it("both Veda PRIME vaults refuse the US and its territories; other Veda routes do not", () => {
     expect(VEDA_MAINNET_VAULTS).toHaveLength(2);
     for (const vault of VEDA_MAINNET_VAULTS) {

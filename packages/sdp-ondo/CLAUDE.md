@@ -126,14 +126,12 @@ Rent: deposits fund the USDY ATA from the owner (Jupiter's setup
 creates charge the taker), so a foreign `rentPayer` is refused; exits close
 nothing, so `rentRefundTo` is accepted and unused.
 
-## Sponsorship never applies, and the declaration is still honest
+## Owner-funded swaps
 
-`sponsoredPrograms` answers `[]` on devnet (no deployment — Ondo has none, and
-their staging is mainnet too) and the truthful `[ComputeBudget, ATA, Jupiter]`
-set on mainnet. Nothing is ever sponsored in practice: Earn sponsorship is
-devnet-gated and swap plans force wallet-pays anyway, so this is declaration
-hygiene for the allowlist assertions, not a request to allowlist Jupiter in
-Kora.
+`sponsoredPrograms` returns `[ComputeBudget, ATA, Jupiter]` on mainnet for the
+allowlist assertions and an empty set on devnet, where Ondo has no deployment.
+Ondo swaps use the wallet as payer. The mainnet sponsorship window covers
+direct Kamino custody deposits and exits.
 
 ## Tests
 

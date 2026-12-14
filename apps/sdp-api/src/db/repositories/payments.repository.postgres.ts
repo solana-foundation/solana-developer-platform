@@ -15,11 +15,17 @@ import {
   WALLET_TRANSFER_TYPES,
 } from "@sdp/types/payments";
 import { PERSISTED_RAMP_PROVIDERS } from "@sdp/types/provider-access";
+import { normalizeStoredTimestamp } from "@sdp/types/timestamps";
 import type { PaymentTransactionKind } from "@sdp/types/unified-transactions";
 import { tokenFilterAliases } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import type { DatabaseExecutor } from "@/db/client";
-import { appendStoredTimestampRange, buildInClause, escapeLikePattern } from "@/db/postgres-utils";
+import {
+  appendStoredTimestampRange,
+  buildInClause,
+  escapeLikePattern,
+  sqlLiteralList,
+} from "@/db/postgres-utils";
 import { moneyPrincipalSchema } from "@/lib/money-principal";
 import { assertTenantClaim, type TenantScope, TenantScopeViolationError } from "@/lib/tenant-scope";
 import { STATE_COLUMNS, stateValues } from "./custody-proposal-lifecycle";
@@ -60,6 +66,18 @@ const SIGNED_SUBMISSION_STATUS_VALUES = [
   [...SIGNED_TRANSFER_SUBMISSION_STATUSES.offramp],
   [...SIGNED_TRANSFER_SUBMISSION_STATUSES.standard],
 ];
+const RAMP_TYPES_SQL = sqlLiteralList(RAMP_TRANSFER_TYPES);
+const RAMP_POLL_STATUSES_SQL = sqlLiteralList(PROVIDER_OBSERVABLE_RAMP_TRANSFER_STATUSES);
+
+// Matches idx_payment_transfers_ramp_status_poll_legacy. Canonical strings and
+// null poll clocks already sort by instant in the original poll index.
+const HAS_LEGACY_RAMP_POLL_CLOCKS = `(
+  candidate.provider_status_last_polled_at IS DISTINCT FROM
+    sdp_format_timestamp(sdp_try_parse_timestamp(candidate.provider_status_last_polled_at))
+  OR candidate.created_at IS DISTINCT FROM sdp_format_timestamp(sdp_try_parse_timestamp(candidate.created_at))
+)`;
+const RAMP_POLL_INSTANT_ORDER =
+  "sdp_try_parse_timestamp(candidate.provider_status_last_polled_at) ASC NULLS FIRST, sdp_try_parse_timestamp(candidate.created_at) ASC NULLS LAST, candidate.id ASC";
 
 function appendRampTransitionGuards(
   input: RampTransferTransitionInput,
@@ -69,7 +87,10 @@ function appendRampTransitionGuards(
   if (input.providerObservation !== undefined) {
     clauses.push(
       "provider_reference = ?",
-      "(provider_observed_at IS NULL OR provider_observed_at < ?)"
+      `sdp_try_parse_timestamp(?) > CASE
+         WHEN provider_observed_at IS NULL THEN '-infinity'::timestamptz
+         ELSE sdp_try_parse_timestamp(provider_observed_at)
+       END`
     );
     values.push(input.providerObservation.reference, input.providerObservation.observedAt);
   }
@@ -892,21 +913,16 @@ export function createPostgresPaymentsRepository(
            FROM payment_transfers pt ${TRANSFER_ROW_SQL.proposalJoin}
            JOIN projects p ON p.id = pt.project_id
            WHERE p.environment = ? AND pt.status = 'settling'
-             AND pt.type = ANY(?)
+             AND pt.type IN (${RAMP_TYPES_SQL})
              AND jsonb_typeof(pt.provider_data->'providerSettlement') = 'object'
              AND (
                jsonb_typeof(pt.provider_data->'deliveryMismatch') IS DISTINCT FROM 'object'
                OR pt.provider_data->'deliveryMismatch'->>'reason' = ANY(?)
              )
-           ORDER BY pt.finalization_last_polled_at ASC NULLS FIRST, pt.id ASC
+           ORDER BY sdp_try_parse_timestamp(pt.finalization_last_polled_at) ASC NULLS FIRST, pt.id ASC
            LIMIT ?`
         )
-        .bind(
-          environment,
-          [...RAMP_TRANSFER_TYPES],
-          [...RAMP_DELIVERY_RETRYABLE_MISMATCH_REASONS],
-          limit
-        )
+        .bind(environment, [...RAMP_DELIVERY_RETRYABLE_MISMATCH_REASONS], limit)
         .all<PaymentTransferProjectionRow>();
       return rows.results.map(mapTransferRow);
     },
@@ -960,36 +976,67 @@ export function createPostgresPaymentsRepository(
           "PaymentsRepository.claimRampTransferForStatusPull is system-only"
         );
       }
-      const updatedAfterClause =
-        params.updatedAfter === undefined ? "" : "AND candidate.updated_at > ?";
-      const updatedAfterValues = params.updatedAfter === undefined ? [] : [params.updatedAfter];
+      const ageClauses: string[] = [];
+      const ageValues: unknown[] = [];
+      appendStoredTimestampRange(
+        "candidate.updated_at",
+        {
+          from: params.updatedAfter,
+          to: params.updatedBefore,
+          exclusiveFrom: true,
+          exclusiveTo: true,
+        },
+        ageClauses,
+        ageValues
+      );
       // The verifier finishes a settling row once it holds the provider's
       // settlement and, for an onramp, its delivery signature; asking again
       // would only spend a provider request.
+      const candidates = `SELECT candidate.id, candidate.provider_status_last_polled_at, candidate.created_at
+        FROM payment_transfers candidate
+        JOIN projects p ON p.id = candidate.project_id
+        WHERE candidate.provider = ?
+          AND candidate.type IN (${RAMP_TYPES_SQL})
+          AND candidate.status IN (${RAMP_POLL_STATUSES_SQL})
+          AND candidate.status = ANY(?)
+          AND p.environment = ANY(?)
+          AND ${ageClauses.join(" AND ")}
+          AND NOT (
+            candidate.status = 'settling'
+            AND jsonb_typeof(candidate.provider_data->'providerSettlement') = 'object'
+            AND (candidate.type = 'offramp'
+                 OR candidate.provider_data #>> '{providerSettlement,onchain,signature}' IS NOT NULL)
+          )`;
+      const queueBindings = [
+        params.provider,
+        [...params.statuses],
+        [...params.environments],
+        ...ageValues,
+        normalizeStoredTimestamp(params.polledBefore),
+      ];
+      // Pick the first unlocked row from each index path, then stamp only the
+      // earlier one. Both candidate locks last until the statement transaction ends.
       const row = await db
         .prepare(
-          `WITH next AS (
-             SELECT candidate.id
-             FROM payment_transfers candidate
-             JOIN projects p ON p.id = candidate.project_id
-             WHERE candidate.provider = ?
-               AND candidate.type = ANY(?)
-               AND candidate.status = ANY(?)
-               AND p.environment = ANY(?)
-               AND candidate.updated_at < ?
-               AND (candidate.provider_status_last_polled_at IS NULL
-                    OR candidate.provider_status_last_polled_at < ?)
-               ${updatedAfterClause}
-               AND NOT (
-                 candidate.status = 'settling'
-                 AND jsonb_typeof(candidate.provider_data->'providerSettlement') = 'object'
-                 AND (candidate.type = 'offramp'
-                      OR candidate.provider_data #>> '{providerSettlement,onchain,signature}' IS NOT NULL)
-               )
-             ORDER BY candidate.provider_status_last_polled_at ASC NULLS FIRST,
-                      candidate.created_at ASC, candidate.id ASC
+          `WITH canonical AS (
+             ${candidates}
+               AND NOT ${HAS_LEGACY_RAMP_POLL_CLOCKS}
+               AND (candidate.provider_status_last_polled_at IS NULL OR candidate.provider_status_last_polled_at < ?)
+             ORDER BY candidate.provider_status_last_polled_at ASC NULLS FIRST, candidate.created_at ASC, candidate.id ASC
              LIMIT 1
              FOR UPDATE OF candidate SKIP LOCKED
+           ), legacy AS (
+             ${candidates}
+               AND ${HAS_LEGACY_RAMP_POLL_CLOCKS}
+               AND (candidate.provider_status_last_polled_at IS NULL
+                    OR sdp_try_parse_timestamp(candidate.provider_status_last_polled_at) < ?::timestamptz)
+             ORDER BY ${RAMP_POLL_INSTANT_ORDER}
+             LIMIT 1
+             FOR UPDATE OF candidate SKIP LOCKED
+           ), next AS (
+             SELECT id FROM (SELECT * FROM canonical UNION ALL SELECT * FROM legacy) candidate
+             ORDER BY ${RAMP_POLL_INSTANT_ORDER}
+             LIMIT 1
            ), pt AS (
              UPDATE payment_transfers
              SET provider_status_last_polled_at = ?
@@ -1000,16 +1047,7 @@ export function createPostgresPaymentsRepository(
            SELECT ${TRANSFER_ROW_SQL.columns}, p.environment AS project_environment
            FROM pt ${TRANSFER_ROW_SQL.proposalJoin} JOIN projects p ON p.id = pt.project_id`
         )
-        .bind(
-          params.provider,
-          [...RAMP_TRANSFER_TYPES],
-          [...params.statuses],
-          [...params.environments],
-          params.updatedBefore,
-          params.polledBefore,
-          ...updatedAfterValues,
-          params.polledAt
-        )
+        .bind(...queueBindings, ...queueBindings, params.polledAt)
         .first<PaymentTransferProjectionRow & { project_environment: unknown }>();
       if (!row) return null;
       const transfer = mapTransferRow(row);
@@ -1404,12 +1442,20 @@ export function createPostgresPaymentsRepository(
         clauses.push("pt.signature IS NULL");
       }
       if (createdBefore) {
-        clauses.push("pt.created_at < ?");
-        values.push(createdBefore);
+        appendStoredTimestampRange(
+          "pt.created_at",
+          { from: undefined, to: createdBefore, exclusiveTo: true },
+          clauses,
+          values
+        );
       }
       if (updatedBefore) {
-        clauses.push("pt.updated_at < ?");
-        values.push(updatedBefore);
+        appendStoredTimestampRange(
+          "pt.updated_at",
+          { from: undefined, to: updatedBefore, exclusiveTo: true },
+          clauses,
+          values
+        );
       }
 
       const rows = await db
@@ -1418,7 +1464,7 @@ export function createPostgresPaymentsRepository(
            FROM payment_transfers pt ${TRANSFER_ROW_SQL.proposalJoin}
            JOIN projects p ON p.id = pt.project_id
            WHERE ${clauses.join(" AND ")}
-           ORDER BY pt.updated_at ASC, pt.id ASC
+           ORDER BY sdp_try_parse_timestamp(pt.updated_at) ASC NULLS LAST, pt.id ASC
            LIMIT ?
            OFFSET ?`
         )
@@ -1447,7 +1493,7 @@ export function createPostgresPaymentsRepository(
              AND pt.signed_transaction IS NOT NULL
              AND pt.last_valid_block_height IS NOT NULL
              AND (?::text IS NULL OR pt.custody_wallet_id = ?::text)
-           ORDER BY pt.updated_at ASC, pt.id ASC
+           ORDER BY sdp_try_parse_timestamp(pt.updated_at) ASC NULLS LAST, pt.id ASC
            LIMIT ?`
         )
         .bind(
@@ -1477,26 +1523,32 @@ export function createPostgresPaymentsRepository(
           "PaymentsRepository.listConfirmedTransfersToPoll is system-only"
         );
       }
-      const pollableStatus: PaymentTransferStatus = "confirmed";
+      const ageClauses: string[] = [];
+      const ageValues: unknown[] = [];
+      appendStoredTimestampRange(
+        "pt.confirmed_at",
+        { from: confirmedAfter, to: undefined, exclusiveFrom: true },
+        ageClauses,
+        ageValues
+      );
       const rows = await db
         .prepare(
           `SELECT ${TRANSFER_ROW_SQL.columns}
            FROM payment_transfers pt ${TRANSFER_ROW_SQL.proposalJoin}
            JOIN projects p ON p.id = pt.project_id
            WHERE p.environment = ?
-             AND pt.status = ?
+             AND pt.status = 'confirmed'
              AND pt.type IN (${buildInClause(WALLET_TRANSFER_TYPES.length)})
              AND pt.signature IS NOT NULL
-             AND pt.confirmed_at > ?
+             AND ${ageClauses.join(" AND ")}
              AND (?::text IS NULL OR pt.custody_wallet_id = ?::text)
-           ORDER BY pt.finalization_last_polled_at ASC NULLS FIRST, pt.id ASC
+           ORDER BY sdp_try_parse_timestamp(pt.finalization_last_polled_at) ASC NULLS FIRST, pt.id ASC
            LIMIT ?`
         )
         .bind(
           environment,
-          pollableStatus,
           ...WALLET_TRANSFER_TYPES,
-          confirmedAfter,
+          ...ageValues,
           custodyWalletId ?? null,
           custodyWalletId ?? null,
           limit

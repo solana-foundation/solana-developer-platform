@@ -1794,6 +1794,11 @@ describe("Earn core operation HTTP flow", () => {
     "persists the reviewed Mainnet swap amounts for one action with %s",
     async (sourceType) => {
       await seedMainnetTvl(10_000_000);
+      requestEnv = {
+        ...env,
+        EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
+        KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
+      };
       const source =
         sourceType === "walletId"
           ? { walletId: await seedOperationCustodyWallet("swap", "production") }
@@ -1829,11 +1834,14 @@ describe("Earn core operation HTTP flow", () => {
       expect(read.terms).toEqual(operation.terms);
       expect(mocks.build).toHaveBeenCalledOnce();
       expect(mocks.build).toHaveBeenCalledWith(
-        env,
+        requestEnv,
         expect.objectContaining({
           tokenMint: TOKEN,
           swap: { sourceTokenMint: amount.mint, slippageBps: 2 },
         })
+      );
+      expect(mocks.build.mock.calls[0]?.[1].fee).toEqual(
+        sourceType === "walletId" ? { kind: "wallet-pays" } : undefined
       );
       expect(mocks.sign).not.toHaveBeenCalled();
       expect(mocks.transactionHandle).not.toHaveBeenCalled();

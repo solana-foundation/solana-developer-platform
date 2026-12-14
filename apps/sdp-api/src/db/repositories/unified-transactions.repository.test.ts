@@ -5,7 +5,12 @@ import {
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
-import { encodeKeysetCursor } from "@/lib/keyset-cursor";
+import { runWithTenantDatabaseIdentity } from "@/db/identity";
+import {
+  decodeTimestampKeysetCursor,
+  encodeKeysetCursor,
+  encodeTimestampKeysetCursor,
+} from "@/lib/keyset-cursor";
 import { unifiedTransactionsQuerySchema } from "@/routes/transactions/schemas";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
@@ -160,12 +165,73 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
       paymentKinds: PAYMENT_TRANSACTION_KINDS,
     };
     const first = await repository.list(scope);
-    expect(first.rows.map((row) => row.id)).toEqual(["xfr_later_date", "xfr_canonical"]);
-    expect(first.nextCursor).not.toBeNull();
-    const second = await repository.list({ ...scope, cursor: first.nextCursor ?? undefined });
-    expect(second.rows.map((row) => row.id)).toEqual(["xfr_legacy", "xfr_prior_date"]);
+    expect(first.rows.map((row) => row.id)).toEqual(["xfr_prior_date", "xfr_legacy"]);
+    if (first.nextCursor === null) throw new Error("first page did not produce a cursor");
+    const second = await repository.list({ ...scope, cursor: first.nextCursor });
+    expect(second.rows.map((row) => row.id)).toEqual(["xfr_later_date", "xfr_canonical"]);
     expect(second.nextCursor).toBeNull();
     expect([...first.rows, ...second.rows].every((row) => row.createdAt === CREATED_AT)).toBe(true);
+  });
+
+  it("paginates by UTC instant while retaining the original order of legacy walks", async () => {
+    const farAhead = "2026-09-16T00:00:00+23:59";
+    for (const [id, createdAt] of [
+      ["xfr_far_behind", "2026-09-14T23:59:55-23:59"],
+      ["xfr_far_ahead", farAhead],
+      ["xfr_legacy", "2026-09-15 12:00:00+00:00"],
+      ["xfr_canonical", CREATED_AT],
+      ["xfr_unreadable", "2026-09-10 25:00:00"],
+      ["xfr_unrepresentable", "0000-01-01T00:00:00+01:00"],
+    ] as const) {
+      await seedTransfer({
+        id,
+        type: "transfer",
+        status: "confirmed",
+        custodyWalletId: CUSTODY_WALLET,
+        counterpartyId: null,
+        createdAt,
+      });
+    }
+    const repository = createPostgresUnifiedTransactionsRepository(getDb(env));
+    const scope = {
+      organizationId: TEST_ORG.id,
+      projectId: PROJECT,
+      modules: ["payments"] as const,
+      excludedRampProviders: [],
+      paymentKinds: PAYMENT_TRANSACTION_KINDS,
+      limit: 1,
+    };
+    const list = (cursor?: string) =>
+      runWithTenantDatabaseIdentity(scope, () => repository.list({ ...scope, cursor }));
+
+    const first = await list();
+    expect(first.rows.map(({ id, createdAt }) => [id, createdAt])).toEqual([
+      ["xfr_far_behind", "2026-09-15T23:58:55.000Z"],
+    ]);
+    if (first.nextCursor === null) throw new Error("first page did not produce a cursor");
+    expect(decodeTimestampKeysetCursor(first.nextCursor)?.order).toBe("instant");
+    const second = await list(first.nextCursor);
+    expect(second.rows.map(({ id, createdAt }) => [id, createdAt])).toEqual([
+      ["xfr_legacy", "2026-09-15T12:00:00.000Z"],
+    ]);
+    if (second.nextCursor === null) throw new Error("second page did not produce a cursor");
+    const third = await list(second.nextCursor);
+    expect(third.rows.map((row) => row.id)).toEqual(["xfr_canonical"]);
+    if (third.nextCursor === null) throw new Error("third page did not produce a cursor");
+    const fourth = await list(third.nextCursor);
+    expect(fourth.rows.map((row) => row.id)).toEqual(["xfr_far_ahead"]);
+    expect(fourth.nextCursor).toBeNull();
+
+    const legacy = await list(
+      encodeKeysetCursor(
+        JSON.stringify({ createdAt: farAhead, module: "payments" }),
+        "xfr_far_ahead"
+      )
+    );
+    expect(legacy.rows.map((row) => row.id)).toEqual(["xfr_canonical"]);
+    if (legacy.nextCursor === null) throw new Error("legacy page did not produce a cursor");
+    expect(decodeTimestampKeysetCursor(legacy.nextCursor)?.order).toBe("legacy");
+    expect((await list(legacy.nextCursor)).rows.map((row) => row.id)).toEqual(["xfr_legacy"]);
   });
 
   it("matches search as a prefix of the identifier, never a substring", async () => {
@@ -357,7 +423,14 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
     ]);
   });
 
-  it("rejects an invalid inner cursor as a bad request", async () => {
+  it.each([
+    encodeKeysetCursor(JSON.stringify({ createdAt: CREATED_AT }), "missing-fields"),
+    encodeTimestampKeysetCursor(
+      JSON.stringify({ createdAt: "2026-09-15 10:00:00", module: "payments" }),
+      "missing-offset",
+      "instant"
+    ),
+  ])("rejects an invalid inner cursor as a bad request", async (cursor) => {
     const repository = createPostgresUnifiedTransactionsRepository(getDb(env));
     await expect(
       repository.list({
@@ -366,7 +439,7 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
         modules: ["payments"],
         excludedRampProviders: [],
         paymentKinds: PAYMENT_TRANSACTION_KINDS,
-        cursor: encodeKeysetCursor(JSON.stringify({ createdAt: CREATED_AT }), "missing-fields"),
+        cursor,
         limit: 25,
       })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });

@@ -21,3 +21,6 @@ Ask for the next `page` while `hasMore` is `true`.
 ## Cursors
 
 A few lists take a `limit` and a cursor parameter instead. Each page returns a `nextCursor`: send it back in the cursor parameter the operation names, such as `cursor`, to get the next page. It's `null` on the last page.
+
+Keep the cursor as returned and reuse the same filters. If the API rejects a
+previously returned cursor as invalid, start again with no cursor.

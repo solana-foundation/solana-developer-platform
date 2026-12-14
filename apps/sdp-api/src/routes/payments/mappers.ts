@@ -8,6 +8,7 @@ import {
   type RampTransferSettlement,
 } from "@sdp/types/payments";
 import { isRetiredRampProviderId, type PersistedRampProviderId } from "@sdp/types/provider-access";
+import { normalizeNullableStoredTimestamp, normalizeStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
 import type {
   ListPaymentSubscriptionCollectionAttemptsResult,
@@ -71,7 +72,9 @@ function rampFiatPayout(row: TransferRow): RampFiatPayout | undefined {
     amount: settled.receivedAmount,
     currency: settled.receivedCurrency,
   };
-  if (settled.observedAt) payout.reportedAt = settled.observedAt;
+  if (settled.observedAt) {
+    payout.reportedAt = normalizeStoredTimestamp(settled.observedAt);
+  }
   return payout;
 }
 
@@ -99,8 +102,8 @@ export function mapTransferRow(row: TransferRow) {
     // A batch chunk's signed bytes stay server-side; readers get the signature (HOO-2344).
     serializedTx: row.type === "transfer_batch" ? null : row.serialized_tx,
     slot: row.slot,
-    blockTime: row.block_time,
-    confirmedAt: row.confirmed_at ?? undefined,
+    blockTime: normalizeNullableStoredTimestamp(row.block_time),
+    confirmedAt: normalizeNullableStoredTimestamp(row.confirmed_at) ?? undefined,
     fee: row.fee,
     error: row.error,
     fireblocks: isFireblocksTransfer(row) ? fireblocksTransferStatus(row) : undefined,
@@ -122,8 +125,8 @@ export function mapTransferRow(row: TransferRow) {
     rampsMemo: row.ramps_memo,
     token: row.token,
     ...(row.amount ? { amount: row.amount } : {}),
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
+    createdAt: normalizeStoredTimestamp(row.created_at),
+    updatedAt: normalizeStoredTimestamp(row.updated_at),
   };
 
   if (!isRampTransferType(row.type)) {
@@ -137,6 +140,7 @@ export function mapTransferRow(row: TransferRow) {
   const settlement = rampTransferSettlement(row.provider, row.provider_data);
   const cryptoDeposit = row.provider_data.cryptoDeposit as RampCryptoDeposit | null | undefined;
   const providerReference = rampProviderReference(row);
+  const deliveryMismatch = readDeliveryMismatch(row.provider_data);
   return {
     ...base,
     provider: row.provider,
@@ -147,13 +151,17 @@ export function mapTransferRow(row: TransferRow) {
     ...(settlement ? { settlement } : {}),
     ...(cryptoDeposit ? { cryptoDeposit } : {}),
     fiatPayout: rampFiatPayout(row),
-    deliveryMismatch: readDeliveryMismatch(row.provider_data),
+    deliveryMismatch: deliveryMismatch && {
+      ...deliveryMismatch,
+      checkedAt: normalizeStoredTimestamp(deliveryMismatch.checkedAt),
+    },
   };
 }
 
 export function mapCollectionAttemptRow(
   row: PaymentSubscriptionCollectionAttemptRow
 ): PaymentSubscriptionCollectionAttempt {
+  const metadata = row.metadata;
   return {
     id: row.id,
     organizationId: row.organization_id,
@@ -162,14 +170,17 @@ export function mapCollectionAttemptRow(
     transferId: row.transfer_id,
     token: row.token,
     amount: row.amount,
-    dueAt: row.due_at,
-    attemptedAt: row.attempted_at,
+    dueAt: normalizeStoredTimestamp(row.due_at),
+    attemptedAt: normalizeNullableStoredTimestamp(row.attempted_at),
     status: row.status,
     signature: row.signature,
     error: row.error,
-    metadata: row.metadata,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
+    metadata:
+      metadata.source === "retry"
+        ? { ...metadata, retryAfterAt: normalizeStoredTimestamp(metadata.retryAfterAt) }
+        : metadata,
+    createdAt: normalizeStoredTimestamp(row.created_at),
+    updatedAt: normalizeStoredTimestamp(row.updated_at),
   };
 }
 

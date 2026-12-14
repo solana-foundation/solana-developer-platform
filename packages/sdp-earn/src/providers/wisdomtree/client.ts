@@ -1,4 +1,5 @@
 import type { CounterpartyEntityType } from "@sdp/types/counterparties";
+import type { EarnStrategyRiskMetadata } from "@sdp/types/earn";
 import type { EarnDepositEligibility } from "@sdp/types/earn-deposit-eligibility";
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
 import { wisdomTreeFundByMint, wisdomTreeFundsForCluster } from "@sdp/types/wisdomtree-programs";
@@ -24,6 +25,7 @@ import {
   listWisdomTreeProducts,
   WISDOMTREE_DEPOSIT_INELIGIBLE_REASON,
 } from "./connect";
+import { readWisdomTreeFundAumUsd } from "./dataspan";
 import { wisdomTreeOnboardingClient } from "./onboarding";
 
 /**
@@ -49,11 +51,9 @@ import { wisdomTreeOnboardingClient } from "./onboarding";
  * `can_trade !== true`) is NOT listed, so the sync's delist pass retires it —
  * fail-closed in the same direction as everything else on the money-in path.
  *
- * ── No rate, deliberately ───────────────────────────────────────────────────
- * WTGXX's 7-day yield lives in WisdomTree's separate Fund Data API (Dataspan),
- * a second credential SDP does not hold. Until that is provisioned and its
- * routes measured, snapshots carry no `currentApy` and the dashboard renders
- * "—" — the Kamino-devnet rule: a missing rate beats a fabricated one.
+ * Optional DataSpan enrichment supplies issuer-reported USD AUM. The
+ * separate Connect credential continues to determine tradability. Yield stays
+ * unknown until the issuer's seven-day yield response and units are verified.
  */
 export class WisdomTreeEarnClient
   extends StubEarnClient
@@ -177,16 +177,23 @@ export class WisdomTreeEarnClient
       return [];
     }
 
-    return funds.flatMap((fund): ProviderStrategySnapshot[] => {
+    const tradableFunds = funds.filter((fund) => {
       const product = productByExchangeCode.get(fund.exchangeCode);
       // `can_trade === true` exactly: a fund the org cannot trade — or whose
       // tradability the response left unstated — must not be offered as a
       // deposit target. Skipping (not throwing) lets the delist pass retire it.
-      if (product?.can_trade !== true) {
-        return [];
-      }
-      return [
-        {
+      return product?.can_trade === true;
+    });
+    const dataspanKey = ctx.env.WISDOMTREE_DATASPAN_API_KEY?.trim();
+    return Promise.all(
+      tradableFunds.map(async (fund): Promise<ProviderStrategySnapshot> => {
+        const riskMetadata: EarnStrategyRiskMetadata = { curator: "wisdomtree" };
+        if (dataspanKey) {
+          // A configured feed must succeed. Throwing leaves the last successful
+          // catalogue snapshot intact instead of overwriting its fund figures.
+          riskMetadata.tvlUsd = await readWisdomTreeFundAumUsd(dataspanKey, fund.exchangeCode);
+        }
+        return {
           providerReference: fund.mint,
           // Issuer-established (the mint's own TokenMetadata, verified when the
           // registry row was added) — NOT the attacker-controlled free text the
@@ -208,10 +215,10 @@ export class WisdomTreeEarnClient
           redemptionDelayDays: 1,
           // The issuer curates its own fund; "wisdomtree" is establishable from
           // the mint's issuer-controlled metadata, unlike a Kamino vault name.
-          riskMetadata: { curator: "wisdomtree" },
-        },
-      ];
-    });
+          riskMetadata,
+        };
+      })
+    );
   }
 
   /**

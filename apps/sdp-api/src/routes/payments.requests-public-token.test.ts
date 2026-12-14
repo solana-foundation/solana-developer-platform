@@ -192,6 +192,38 @@ describe("payment request public tokens", () => {
     });
   });
 
+  it("returns UTC milliseconds for legacy request and lifecycle timestamps", async () => {
+    const lifecycle = [
+      { status: "awaiting_payment", at: "2026-10-23 09:00:00" },
+      { status: "canceled", at: "2026-10-23T12:05:00+02:00" },
+    ];
+    await setPaymentRequestColumns(env, request.id, {
+      status: "canceled",
+      expires_at: "2026-10-24T05:30:00+05:30",
+      created_at: "2026-10-23 09:00:00",
+      updated_at: "2026-10-23T12:05:00+02:00",
+      last_verified_at: "2026-10-23 10:00:00.125",
+      canceled_at: "2026-10-23T12:05:00+02:00",
+      canceled_by_api_key_id: MANAGE_KEY.id,
+      lifecycle: JSON.stringify(lifecycle),
+    });
+
+    const response = await get(`/v1/payments/requests/${request.id}`, READ_KEY);
+    expect(response.status).toBe(200);
+    expect(readResponseSchema.parse(await response.json()).data).toMatchObject({
+      status: "canceled",
+      expiresAt: "2026-10-24T00:00:00.000Z",
+      createdAt: "2026-10-23T09:00:00.000Z",
+      updatedAt: "2026-10-23T10:05:00.000Z",
+      canceledAt: "2026-10-23T10:05:00.000Z",
+      lastCheckedAt: "2026-10-23T10:00:00.125Z",
+      lifecycle: [
+        { status: "awaiting_payment", at: "2026-10-23T09:00:00.000Z" },
+        { status: "canceled", at: "2026-10-23T10:05:00.000Z" },
+      ],
+    });
+  });
+
   it("returns paidLate true for a request settled late", async () => {
     await setPaymentRequestColumns(env, request.id, {
       status: "paid",

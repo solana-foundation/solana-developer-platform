@@ -38,6 +38,8 @@ export interface EarnRuntimeEnvironment {
    */
   WISDOMTREE_API_KEY?: string;
   WISDOMTREE_SANDBOX_API_KEY?: string;
+  /** Read-only WisdomTree Fund Data key, independent of Connect OAuth. */
+  WISDOMTREE_DATASPAN_API_KEY?: string;
 }
 
 export interface EarnRuntimeContext {
@@ -926,6 +928,8 @@ export interface EarnVaultDirectProvider extends EarnVaultProvider {
    * Live positions. Read from chain per call and never persisted — positions are
    * provider truth (ADR 0002), and for a vault-direct provider "the provider" is
    * the chain itself.
+   * A partial multi-vault read can reject with `PartialEarnVaultPositionReadError`
+   * to carry verified snapshots without treating failed reads as absent holdings.
    */
   readVaultPositions(
     ctx: EarnRuntimeContext,

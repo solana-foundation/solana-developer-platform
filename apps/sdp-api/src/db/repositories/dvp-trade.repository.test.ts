@@ -2,7 +2,7 @@ import { DVP_SETTLEMENT_AVAILABILITY } from "@sdp/types/dvp";
 import { type Address, address, getBase58Decoder, signature } from "@solana/kit";
 import { generateKeyPairSigner } from "@solana/signers";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { getDb } from "@/db/client";
+import { asTransactionalClient, getDb } from "@/db/client";
 import { deriveDvpSettlementAvailability } from "@/services/dvp/observe";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
@@ -24,6 +24,7 @@ import { createPostgresDvpTradeRepository } from "./dvp-trade.repository.postgre
 const TEST_PROJECT_ID = "prj_dvp_repo_test";
 const CUSTODY_WALLET_ID = "cwlt_dvp_repo_test";
 const OTHER_CUSTODY_WALLET_ID = "cwlt_dvp_repo_other";
+const TEST_SESSION_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 // The public keys seeded into custody_wallets below. A wallet-scoped read
 // now admits trades where a bound wallet's public key is a PARTY
@@ -622,7 +623,6 @@ describe("DvpTradeRepository (postgres)", () => {
   });
 
   it("sweeps closed trades by close time and always includes open trades", async () => {
-    const db = getDb(env);
     await repo.create(tradeInsert({ id: "dvp_closed_old" }));
     await repo.create(
       tradeInsert({
@@ -636,35 +636,58 @@ describe("DvpTradeRepository (postgres)", () => {
         swapDvp: address("SwapP11111111111111111111111111111111111111"),
       })
     );
-    await db
-      .prepare(
-        `UPDATE dvp_trades
-            SET status = 'settled',
-                closed_at = CURRENT_TIMESTAMP - INTERVAL '8 days',
-                updated_at = sdp_iso_now()
-          WHERE id = 'dvp_closed_old'`
-      )
-      .run();
-    await db
-      .prepare(
-        `UPDATE dvp_trades
-            SET status = 'cancelled',
-                closed_at = CURRENT_TIMESTAMP - INTERVAL '6 days'
-          WHERE id = 'dvp_closed_recent'`
-      )
-      .run();
-    await db
-      .prepare(
-        `UPDATE dvp_trades
-            SET status = 'created',
-                updated_at = CURRENT_TIMESTAMP - INTERVAL '30 days'
-          WHERE id = 'dvp_open_old'`
-      )
-      .run();
+    const listed = await getDb(env).transaction(async (tx) => {
+      await tx.queryOne("SELECT set_config('TimeZone', ?, true)", [TEST_SESSION_ZONE]);
+      await tx.execute(`
+        UPDATE dvp_trades
+           SET status = 'settled',
+               closed_at = to_char(
+                 (CURRENT_TIMESTAMP - INTERVAL '169 hours') AT TIME ZONE 'UTC',
+                 'YYYY-MM-DD HH24:MI:SS'
+               ),
+               updated_at = sdp_iso_now()
+         WHERE id = 'dvp_closed_old'
+      `);
+      await tx.execute(`
+        UPDATE dvp_trades
+           SET status = 'cancelled',
+               closed_at = sdp_format_timestamp(
+                 CURRENT_TIMESTAMP - INTERVAL '168 hours' + INTERVAL '1 millisecond'
+               )
+         WHERE id = 'dvp_closed_recent'
+      `);
+      await tx.execute(`
+        UPDATE dvp_trades
+           SET status = 'created',
+               updated_at = sdp_format_timestamp(CURRENT_TIMESTAMP - INTERVAL '30 days')
+         WHERE id = 'dvp_open_old'
+      `);
+      return createPostgresDvpTradeRepository(asTransactionalClient(tx)).listOpenForReconciliation({
+        environment: "sandbox",
+        limit: 10,
+      });
+    });
+
+    expect(listed.map((trade) => trade.id).sort()).toEqual(["dvp_closed_recent", "dvp_open_old"]);
+  });
+
+  it("sweeps valid work when a closed trade has an unreadable close time", async () => {
+    await repo.create(tradeInsert({ id: "dvp_open" }));
+    await repo.create(
+      tradeInsert({
+        id: "dvp_closed_bad_timestamp",
+        swapDvp: address("SwapR11111111111111111111111111111111111111"),
+      })
+    );
+    await getDb(env).execute(`
+      UPDATE dvp_trades
+         SET status = 'settled', closed_at = 'unreadable'
+       WHERE id = 'dvp_closed_bad_timestamp'
+    `);
 
     const listed = await repo.listOpenForReconciliation({ environment: "sandbox", limit: 10 });
 
-    expect(listed.map((trade) => trade.id).sort()).toEqual(["dvp_closed_recent", "dvp_open_old"]);
+    expect(listed.map((trade) => trade.id)).toEqual(["dvp_open"]);
   });
 
   it("sweeps only the requested environment's open trades", async () => {
@@ -705,7 +728,7 @@ describe("DvpTradeRepository (postgres)", () => {
         observedAt: string;
         escrows?: [string | null, string | null];
         expiryTimestamp?: string;
-        closedDaysAgo?: number;
+        closedAt?: string;
       }
     ) {
       await repo.create(
@@ -721,8 +744,7 @@ describe("DvpTradeRepository (postgres)", () => {
         .prepare(
           `UPDATE dvp_trades
               SET status = ?, observed_at = ?, escrow_a_amount = ?, escrow_b_amount = ?,
-                  closed_at = CASE WHEN ?::int IS NULL THEN NULL
-                                   ELSE (CURRENT_TIMESTAMP - make_interval(days => ?::int))::text END
+                  closed_at = ?
             WHERE id = ?`
         )
         .bind(
@@ -730,8 +752,7 @@ describe("DvpTradeRepository (postgres)", () => {
           state.observedAt,
           state.escrows?.[0] ?? null,
           state.escrows?.[1] ?? null,
-          state.closedDaysAgo ?? null,
-          state.closedDaysAgo ?? null,
+          state.closedAt ?? null,
           id
         )
         .run();
@@ -739,6 +760,81 @@ describe("DvpTradeRepository (postgres)", () => {
 
     /** An expiry an hour ago, in unix seconds. */
     const RECENT_EXPIRY = String(Math.floor(Date.now() / 1000) - 3_600);
+
+    it.each([
+      {
+        transition: "spring forward",
+        asOf: "2026-03-10T12:00:00.000Z",
+        cutoff: "2026-03-03T12:00:00.000Z",
+      },
+      {
+        transition: "fall back",
+        asOf: "2026-11-03T12:00:00.000Z",
+        cutoff: "2026-10-27T12:00:00.000Z",
+      },
+    ])("uses a 168-hour late-deposit window across $transition", async ({ asOf, cutoff }) => {
+      const cutoffMs = Date.parse(cutoff);
+      const beforeCutoffMs = cutoffMs - 1_000;
+      for (const [label, instantMs, index] of [
+        ["before", beforeCutoffMs, 0],
+        ["at", cutoffMs, 2],
+      ] as const) {
+        await seedLaned(`dvp_closed_${label}`, index, {
+          status: "settled",
+          observedAt: cutoff,
+          closedAt: new Date(instantMs).toISOString(),
+        });
+        await seedLaned(`dvp_empty_expired_${label}`, index + 1, {
+          status: "expired",
+          observedAt: cutoff,
+          escrows: ["0", "0"],
+          expiryTimestamp: String(instantMs / 1_000),
+        });
+      }
+
+      const listed = await getDb(env).transaction(async (tx) => {
+        await tx.queryOne("SELECT set_config('TimeZone', ?, true)", [TEST_SESSION_ZONE]);
+        const transactionRepo = createPostgresDvpTradeRepository(asTransactionalClient(tx));
+        return transactionRepo.listOpenForReconciliation({
+          environment: "sandbox",
+          limit: 10,
+          asOf: new Date(asOf),
+        });
+      });
+
+      expect(listed.map((trade) => trade.id).sort()).toEqual([
+        "dvp_closed_at",
+        "dvp_empty_expired_at",
+      ]);
+    });
+
+    it("orders observations and creation times by instant within a lane", async () => {
+      await seedLaned("dvp_older", 0, {
+        status: "created",
+        observedAt: "2026-09-01T01:00:00.000Z",
+      });
+      await seedLaned("dvp_newer", 1, {
+        status: "created",
+        observedAt: "2026-09-01 02:00:00",
+      });
+      await seedLaned("dvp_created_first", 2, {
+        status: "created",
+        observedAt: "2026-09-01T04:00:00+02:00",
+      });
+      await getDb(env).execute(`
+        UPDATE dvp_trades
+           SET created_at = CASE id WHEN 'dvp_created_first' THEN '2026-08-31T23:00:00.000Z'
+                                                   ELSE '2026-08-31 23:30:00' END
+      `);
+
+      const listed = await repo.listOpenForReconciliation({ environment: "sandbox", limit: 3 });
+
+      expect(listed.map((trade) => trade.id)).toEqual([
+        "dvp_older",
+        "dvp_created_first",
+        "dvp_newer",
+      ]);
+    });
 
     it("gives expired and late-deposit work their share when live trades fill the limit", async () => {
       for (let index = 0; index < 6; index += 1) {
@@ -758,7 +854,7 @@ describe("DvpTradeRepository (postgres)", () => {
       await seedLaned("dvp_recently_settled", 11, {
         status: "settled",
         observedAt: "2026-09-10T00:00:00.000Z",
-        closedDaysAgo: 1,
+        closedAt: new Date().toISOString(),
       });
 
       const listed = await repo.listOpenForReconciliation({ environment: "sandbox", limit: 4 });

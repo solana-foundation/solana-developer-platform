@@ -5,9 +5,11 @@ import {
 } from "@sdp/types/private-channels";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
+import { decodeTimestampKeysetCursor } from "@/lib/keyset-cursor";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
+import { required } from "@/test/helpers/required";
 import { seedTestDatabase } from "@/test/mocks/db";
 import {
   generatePrivateChannelEventId,
@@ -348,39 +350,78 @@ describe("PrivateChannelEventRepository (postgres)", () => {
       instanceId: TEST_INSTANCE_ID,
       viewer: { scope: "all" },
       limit: 2,
-      beforeOccurredAt: page1.rows[1]?.occurred_at,
-      beforeId: page1.rows[1]?.id,
+      cursor: required(decodeTimestampKeysetCursor(required(page1.nextCursor))),
     });
     expect(page2.rows.map((r) => r.id)).toEqual(["pce_a"]);
     expect(page2.hasMore).toBe(false);
   });
 
-  it("paginates deterministically when occurred_at ties (id tiebreaker)", async () => {
-    const ts = "2026-05-01T00:00:00.000Z";
-    await repo.insert(baseEvent({ occurredAt: ts, id: "pce_t1" }));
-    await repo.insert(baseEvent({ occurredAt: ts, id: "pce_t2" }));
-    await repo.insert(baseEvent({ occurredAt: ts, id: "pce_t3" }));
+  it.each(["channel", "project"])(
+    "paginates the %s feed by UTC milliseconds and ID across mixed stored formats",
+    async (scope) => {
+      for (const [id, occurredAt] of [
+        ["pce_new", "2026-06-30T13:00:00-23:30"],
+        ["pce_tie_b", "2026-07-01T17:45:00.1251+05:45"],
+        ["pce_tie_a", "2026-07-01T12:00:00.1259Z"],
+        ["pce_old", "2026-07-02T00:00:00.124+12:00"],
+        ["pce_legacy", "2026-07-01 12:00:00.123"],
+        ["pce_invalid_occurred", "invalid"],
+      ]) {
+        await repo.insert(baseEvent({ id, occurredAt, createdAt: "2026-07-01 18:00:00" }));
+      }
+      await repo.insert(
+        baseEvent({
+          id: "pce_out_of_range_created",
+          occurredAt: "2026-07-01T13:00:00.000Z",
+          createdAt: "9999-12-31T23:59:59-00:01",
+        })
+      );
+      await repo.insert(
+        baseEvent({
+          id: "pce_invalid_created",
+          occurredAt: "2026-07-01T13:00:00.000Z",
+          createdAt: "2026-02-30 13:00:00",
+        })
+      );
 
-    const page1 = await repo.listByChannel({
-      channelId: TEST_CHANNEL_ID,
-      instanceId: TEST_INSTANCE_ID,
-      viewer: { scope: "all" },
-      limit: 2,
-    });
-    expect(page1.rows.map((r) => r.id)).toEqual(["pce_t3", "pce_t2"]);
-    expect(page1.hasMore).toBe(true);
+      const list = scope === "channel" ? repo.listByChannel : repo.listByProject;
+      const params = {
+        channelId: TEST_CHANNEL_ID,
+        instanceId: TEST_INSTANCE_ID,
+        organizationId: TEST_ORG.id,
+        projectId: TEST_PROJECT_ID,
+        viewer: { scope: "all" } as const,
+        limit: 2,
+      };
+      const firstPage = await list(params);
+      expect(firstPage.rows.map((row) => [row.id, row.occurred_at])).toEqual([
+        ["pce_new", "2026-07-01T12:30:00.000Z"],
+        ["pce_tie_b", "2026-07-01T12:00:00.125Z"],
+      ]);
+      expect(firstPage.rows.map((row) => row.created_at)).toEqual([
+        "2026-07-01T18:00:00.000Z",
+        "2026-07-01T18:00:00.000Z",
+      ]);
+      const firstCursor = required(decodeTimestampKeysetCursor(required(firstPage.nextCursor)));
+      expect(firstCursor).toEqual({
+        order: "instant",
+        value: "2026-07-01T12:00:00.125Z",
+        id: "pce_tie_b",
+      });
 
-    const page2 = await repo.listByChannel({
-      channelId: TEST_CHANNEL_ID,
-      instanceId: TEST_INSTANCE_ID,
-      viewer: { scope: "all" },
-      limit: 2,
-      beforeOccurredAt: page1.rows[1]?.occurred_at,
-      beforeId: page1.rows[1]?.id,
-    });
-    expect(page2.rows.map((r) => r.id)).toEqual(["pce_t1"]);
-    expect(page2.hasMore).toBe(false);
-  });
+      const secondPage = await list({ ...params, cursor: firstCursor });
+      expect(secondPage.rows.map((row) => [row.id, row.occurred_at])).toEqual([
+        ["pce_tie_a", "2026-07-01T12:00:00.125Z"],
+        ["pce_old", "2026-07-01T12:00:00.124Z"],
+      ]);
+      const thirdPage = await list({
+        ...params,
+        cursor: required(decodeTimestampKeysetCursor(required(secondPage.nextCursor))),
+      });
+      expect(thirdPage.rows.map((row) => row.id)).toEqual(["pce_legacy"]);
+      expect(thirdPage.hasMore).toBe(false);
+    }
+  );
 
   it("retains events when the channel row is deleted (no FK cascade)", async () => {
     await repo.insert(baseEvent());
@@ -442,8 +483,7 @@ describe("PrivateChannelEventRepository (postgres)", () => {
       projectId: TEST_PROJECT_ID,
       viewer: { scope: "all" },
       limit: 2,
-      beforeOccurredAt: page1.rows[1]?.occurred_at,
-      beforeId: page1.rows[1]?.id,
+      cursor: required(decodeTimestampKeysetCursor(required(page1.nextCursor))),
     });
     expect(page2.rows.map((r) => r.id)).toEqual(["pce_x1"]);
     expect(page2.hasMore).toBe(false);

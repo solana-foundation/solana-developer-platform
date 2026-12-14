@@ -13,6 +13,7 @@ import {
   type RampWebhookProcessResult,
 } from "@sdp/types/payments";
 import { RAMP_PROVIDERS, type RampProviderId } from "@sdp/types/provider-access";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import type {
   PaymentsRepository,
   RampPaymentTransferRow,
@@ -146,7 +147,8 @@ function isAbandoned(
     return false;
   }
   return (
-    Date.parse(transfer.updated_at) <= now - RAMP_ABANDONMENT_HORIZON_MS[provider][transfer.type]
+    parseStoredTimestamp(transfer.updated_at) <=
+    now - RAMP_ABANDONMENT_HORIZON_MS[provider][transfer.type]
   );
 }
 

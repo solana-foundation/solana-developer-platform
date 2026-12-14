@@ -836,7 +836,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "List subscriptions",
     operationId: "listPaymentSubscriptions",
     description:
-      "Lists the project's direct subscriptions. A subscription a recurring payment owns is not listed.",
+      "Lists the project's direct subscriptions. A subscription a recurring payment owns is not listed. `dueBefore` includes subscriptions whose next collection is due at or before that instant.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: paymentListSubscriptionsQuerySchema,

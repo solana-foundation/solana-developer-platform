@@ -239,6 +239,13 @@ caps or an unreadable exposure figure block new deposits.
 
 ## Fees and rates
 
+SDP automatically pays the network fee and eligible account rent for supported
+Earn custody transactions submitted through SDP. The custody wallet pays on
+other routes. Sponsorship is subject to spend limits at signing.
+
+`feeSponsored` is a discovery hint for a direct custody deposit or withdrawal.
+Show the payer from the prepared operation's `terms.fees[].kind` when quoted.
+
 For a funding swap, compare `terms.inputAmount` with
 `terms.swap.quotedOutput` to show the quoted conversion. Show
 `terms.swap.depositAmount` as the amount the transaction sets aside for the
