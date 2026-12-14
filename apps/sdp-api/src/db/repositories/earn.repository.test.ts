@@ -776,6 +776,47 @@ describe("EarnRepository (postgres)", () => {
       expect(row.metrics_observed_at).toBe(confirmedAt);
     });
 
+    it("refuses a metrics read older than a catalogue rewrite of a pending row", async () => {
+      await repo.upsertStrategy(
+        strategyInput({
+          observedAt: T0,
+          metricsRefreshOwnsFigures: true,
+          riskMetadata: { tvlUsd: 20_000_000 },
+        })
+      );
+      const metrics = (observedAt: string, tvlUsd: number) => ({
+        provider: "veda" as const,
+        providerReference: "vault-usdc-prime",
+        environment: "sandbox" as const,
+        currentApy: "0.04",
+        riskMetadata: { tvlUsd },
+        observedAt,
+      });
+      // A metrics read starts after the insert, then a later catalogue read
+      // writes $9M before that metrics response lands.
+      const metricsStartedAt = afterInsert();
+      const catalogueReadAt = new Date(Date.parse(metricsStartedAt) + 1_000).toISOString();
+      await repo.upsertStrategy(
+        strategyInput({
+          observedAt: catalogueReadAt,
+          metricsRefreshOwnsFigures: true,
+          riskMetadata: { tvlUsd: 9_000_000 },
+        })
+      );
+      expect(await repo.updateStrategyMetrics(metrics(metricsStartedAt, 20_000_000))).toBe(false);
+      expect(await repo.updateStrategyMetricsBatch([metrics(metricsStartedAt, 20_000_000)])).toBe(
+        0
+      );
+      let row = await stored();
+      expect(row.figures_status).toBe("awaiting_metrics");
+      expect(row.risk_metadata.tvlUsd).toBe(9_000_000);
+      // A read no older than that catalogue read confirms it (metrics wins a tie).
+      expect(await repo.updateStrategyMetrics(metrics(catalogueReadAt, 9_500_000))).toBe(true);
+      row = await stored();
+      expect(row.figures_status).toBe("observed");
+      expect(row.risk_metadata.tvlUsd).toBe(9_500_000);
+    });
+
     it("keeps a pending row unconfirmed when the catalogue retries it", async () => {
       const input = strategyInput({
         observedAt: T1,

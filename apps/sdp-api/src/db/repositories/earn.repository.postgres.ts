@@ -442,8 +442,10 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
       // The stamp predicate is what keeps figures monotonic: a read that
       // started before the stored figures were read matches nothing. A row
       // `awaiting_metrics` is confirmed only by a read that started after it
-      // entered that state (`figures_awaiting_since`), so a read already in
-      // flight when the catalogue inserted it cannot confirm it.
+      // entered that state (`figures_awaiting_since`) and no earlier than the
+      // catalogue read behind its current figures (`catalogue_observed_at`), so
+      // neither a read in flight at insert time nor one older than a later
+      // catalogue rewrite can confirm it.
       //
       // `metrics_observed_at` dates the stored TVL, so a read that reports no
       // tvlUsd clears it rather than restamping the previous figure as new.
@@ -465,7 +467,9 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
                   updated_at = sdp_iso_now()
             WHERE provider = ? AND provider_reference = ? AND environment = ?
               AND (metrics_observed_at IS NULL OR metrics_observed_at <= ?::timestamptz)
-              AND (figures_status = 'observed' OR figures_awaiting_since <= ?::timestamptz)
+              AND (figures_status = 'observed'
+                   OR (figures_awaiting_since <= ?::timestamptz
+                       AND (catalogue_observed_at IS NULL OR catalogue_observed_at <= ?::timestamptz)))
             RETURNING id`
         )
         .bind(
@@ -479,6 +483,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
           input.provider,
           input.providerReference,
           input.environment,
+          observedAt,
           observedAt,
           observedAt
         )
@@ -522,7 +527,9 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
                 AND (strategy.metrics_observed_at IS NULL
                      OR strategy.metrics_observed_at <= incoming.observed_at::timestamptz)
                 AND (strategy.figures_status = 'observed'
-                     OR strategy.figures_awaiting_since <= incoming.observed_at::timestamptz)
+                     OR (strategy.figures_awaiting_since <= incoming.observed_at::timestamptz
+                         AND (strategy.catalogue_observed_at IS NULL
+                              OR strategy.catalogue_observed_at <= incoming.observed_at::timestamptz)))
              RETURNING strategy.id
            )
            SELECT COUNT(*)::int AS count FROM updated`
