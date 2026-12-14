@@ -305,6 +305,30 @@ describe("assessVaultExposure", () => {
     ]);
   });
 
+  it("applies a zero share limit only when the catalogue reports zero TVL", async () => {
+    const input = {
+      env: {},
+      amount: "1",
+      stage: "admission" as const,
+      readExposure: async () => "0",
+    };
+    const zero = await assessInSandbox({
+      ...input,
+      strategy: { ...strategy, risk_metadata: { tvlUsd: 0 } },
+    });
+    const missing = await assessInSandbox({ ...input, strategy });
+    expect(zero.evaluation).toMatchObject({
+      wouldBlock: true,
+      reason: "share_of_tvl",
+      limit: "0",
+    });
+    expect(missing.evaluation).toMatchObject({
+      wouldBlock: false,
+      reason: "absolute_tvl_unavailable",
+      limit: "100",
+    });
+  });
+
   it("uses the catalogue TVL for the share bound", async () => {
     const verdict = await assessInSandbox({
       env: {},

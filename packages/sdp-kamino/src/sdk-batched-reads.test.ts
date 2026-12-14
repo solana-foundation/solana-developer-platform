@@ -14,8 +14,8 @@ import { readKaminoPositions } from "./sdk";
  * state encoded with farms-sdk's own codec. The kvault global config is encoded
  * with klend-sdk's own `KVaultGlobalConfig` codec from devnet's values (the
  * bytes equal the recorded account), share accounts with
- * `@solana-program/token`'s codec, and the lookup table is devnet's
- * `jsonParsed` answer. The real klend-sdk decodes every batched account, so
+ * `@solana-program/token`'s codec, and the lookup table from devnet.
+ * The real klend-sdk decodes every batched account, so
  * these pin both the request shape and the exact values.
  */
 
@@ -71,52 +71,29 @@ const recorded = {
   },
 } as const;
 
-/**
- * The vault's lookup table as devnet answers a `jsonParsed` read, which is the
- * only form kit's table loader decodes. klend-sdk's own address-lookup-table
- * codec encodes these fields to the recorded 664 bytes.
- */
-const LOOKUP_TABLE_PARSED = {
-  data: {
-    parsed: {
-      info: {
-        addresses: [
-          "J28Aw5VEMxz4Qa8tzBKEvq926CrFgSsEDKdTjVoGMdrC",
-          "7319GuA3DwpJV1SHKKbyLp9MZwiopfc9rUKqZqWJua7J",
-          "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-          "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
-          "AcT1PWFRwqKvaqjpoVdhoL7jRkUWx2SzrWip3vNPGbCi",
-          "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
-          "SysvarRent111111111111111111111111111111111",
-          "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD",
-          "Sysvar1nstructions1111111111111111111111111",
-          "42jc1hiPp48orPVYrpLj3fM8HqZ2zXwSCuA9m3XquD2j",
-          "5AnzjL3J8FKpQuC1VN7ABRwrFTjdsuaoWEyxYz68rZFb",
-          "HRwMj8uuoGVWCanKzKvpTWN5ZvXjtjKGxcFbn2qTPKMW",
-          "GLFLMdujh7ugivsFGxiTxwRfAwrBxqEL5M7FB6wyrxn6",
-          "6aaNTBEmwdN19AAdTwbNrWyUo6iEyiLguxCTePEzSqoH",
-          "6icVFmuKEsH5dzDwTSrxzrnJ14N27gDKRc2XAxPtB4ep",
-          "7UkBn61VcWhvKpzzX1v82yXVRgorUPD4Ukos8jk5b7Ro",
-          "6FY2rwh5wWrtSveAG9t9ANc2YsrChNasVSEpMQubJcXd",
-          "7L481bd3UQgqHbcMDHsKmZvSWvqQx1stvyNcnxbRz8ss",
-          "7Aoc3MHQkYSB5y3g3ipyFKWF2TBsYdvqNWHbQ2btWXJt",
-        ],
-        authority: "J28Aw5VEMxz4Qa8tzBKEvq926CrFgSsEDKdTjVoGMdrC",
-        deactivationSlot: "18446744073709551615",
-        lastExtendedSlot: "455311025",
-        lastExtendedSlotStartIndex: 11,
-      },
-      type: "lookupTable",
-    },
-    program: "address-lookup-table",
-    space: 664,
-  },
-  executable: false,
-  lamports: 5512320,
-  owner: "AddressLookupTab1e1111111111111111111111111",
-  rentEpoch: 0,
-  space: 664,
-};
+/** The recorded 664-byte table, split at the end of its metadata. */
+const TABLE_ADDRESSES = [
+  "J28Aw5VEMxz4Qa8tzBKEvq926CrFgSsEDKdTjVoGMdrC",
+  "7319GuA3DwpJV1SHKKbyLp9MZwiopfc9rUKqZqWJua7J",
+  "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+  "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+  "AcT1PWFRwqKvaqjpoVdhoL7jRkUWx2SzrWip3vNPGbCi",
+  "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
+  "SysvarRent111111111111111111111111111111111",
+  "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD",
+  "Sysvar1nstructions1111111111111111111111111",
+  "42jc1hiPp48orPVYrpLj3fM8HqZ2zXwSCuA9m3XquD2j",
+  "5AnzjL3J8FKpQuC1VN7ABRwrFTjdsuaoWEyxYz68rZFb",
+  "HRwMj8uuoGVWCanKzKvpTWN5ZvXjtjKGxcFbn2qTPKMW",
+  "GLFLMdujh7ugivsFGxiTxwRfAwrBxqEL5M7FB6wyrxn6",
+  "6aaNTBEmwdN19AAdTwbNrWyUo6iEyiLguxCTePEzSqoH",
+  "6icVFmuKEsH5dzDwTSrxzrnJ14N27gDKRc2XAxPtB4ep",
+  "7UkBn61VcWhvKpzzX1v82yXVRgorUPD4Ukos8jk5b7Ro",
+  "6FY2rwh5wWrtSveAG9t9ANc2YsrChNasVSEpMQubJcXd",
+  "7L481bd3UQgqHbcMDHsKmZvSWvqQx1stvyNcnxbRz8ss",
+  "7Aoc3MHQkYSB5y3g3ipyFKWF2TBsYdvqNWHbQ2btWXJt",
+];
+const TABLE_HEADER = "AQAAAP//////////sX4jGwAAAAALAfzgXfsZb3isRL3w9L2iOcwQxp4zL4wVZlFKDCqyExgFAAA=";
 
 interface Sent {
   method: string;
@@ -183,6 +160,17 @@ function chain(options: {
   const sent: Sent[] = [];
   const accounts = new Map<string, { owner: string; lamports: number; data: Buffer } | null>([
     [FARM_USER_STATE_B, null],
+    [
+      LOOKUP_TABLE,
+      {
+        owner: "AddressLookupTab1e1111111111111111111111111",
+        data: Buffer.concat([
+          Buffer.from(TABLE_HEADER, "base64"),
+          ...TABLE_ADDRESSES.map(addressBytes),
+        ]),
+        lamports: 5512320,
+      },
+    ],
     ...(options.missing ?? []).map((key) => [key, null] as const),
   ]);
   for (const [key, account] of Object.entries(recorded)) {
@@ -223,17 +211,10 @@ function chain(options: {
     });
 
   const rpcAccount = (key: unknown, encoding: unknown) => {
-    if (key === LOOKUP_TABLE) {
-      if (encoding !== "jsonParsed") throw new Error(`lookup table read as ${String(encoding)}`);
-      return LOOKUP_TABLE_PARSED;
-    }
     const account = accounts.get(String(key));
     if (account === undefined) throw new Error(`unexpected account ${String(key)}`);
     if (account === null) return null;
-    // Program accounts without an RPC parser come back as base64 either way; a
-    // parsed token account is not modelled.
-    const parsedByRpc = account.owner === TOKEN_PROGRAM_ADDRESS;
-    if (encoding !== "base64" && (encoding !== "jsonParsed" || parsedByRpc)) {
+    if (encoding !== "base64") {
       throw new Error(`account ${String(key)} read as ${String(encoding)}`);
     }
     return {
@@ -643,7 +624,7 @@ describe("KaminoVaultDirectClient quote and build request counts", () => {
       },
     });
     if (plan.status !== "fulfilled") throw plan.reason;
-    expect(plan.value.lookupTableIfOversized).toBeUndefined();
+    expect(plan.value.lookupTableIfOversized).toBe(LOOKUP_TABLE);
     await assertFireblocksProposal(plan.value, HOLDER_A);
   });
 
@@ -683,7 +664,7 @@ describe("KaminoVaultDirectClient quote and build request counts", () => {
     reads: [
       "r1 getSlot",
       `r2 getAccountInfo ${VAULT} base64`,
-      `r3 getMultipleAccounts ${batch.sort()} jsonParsed`,
+      `r3 getMultipleAccounts ${batch.sort()} base64`,
       `r3 getTokenAccountsByOwner ${HOLDER_A} ${SHARE_MINT} jsonParsed`,
     ],
     refused: [],
@@ -713,7 +694,7 @@ describe("KaminoVaultDirectClient quote and build request counts", () => {
     });
     if (plan.status !== "fulfilled") throw plan.reason;
     await assertFireblocksProposal(plan.value, HOLDER_A, {
-      [address(LOOKUP_TABLE)]: LOOKUP_TABLE_PARSED.data.parsed.info.addresses.map(address),
+      [address(LOOKUP_TABLE)]: TABLE_ADDRESSES.map(address),
     });
   });
 
@@ -751,6 +732,18 @@ describe("KaminoVaultDirectClient quote and build request counts", () => {
         )
         .map((instruction) => instruction.accounts.map((account) => account.address))
     ).toEqual([[AUX_SHARE_ACCOUNT, SHARE_MINT, SHARE_ATA_A, HOLDER_A]]);
+  });
+
+  it("keeps the reserve bytes when a configured lookup table is missing", async () => {
+    const sent = chain({ missing: [LOOKUP_TABLE] });
+    const { rpcUrl } = runtime();
+    const plan = await client(rpcUrl).buildVaultWithdrawal(ctx, {
+      providerReference: VAULT,
+      owner: HOLDER_A,
+      shares: "0.4",
+    });
+    expect(plan.lookupTables).toEqual([]);
+    expect(budget(sent)).toEqual(withdrawalBudget([GLOBAL_CONFIG, LOOKUP_TABLE, RESERVE]));
   });
 
   it("builds a withdrawal from a vault without a lookup table in four requests", async () => {

@@ -990,6 +990,28 @@ describe("a sponsored first deposit pre-funds the allowed-user rent", () => {
 });
 
 describe("previewVedaDeposit is an ungated read", () => {
+  it("explains a deposit that rounds to zero shares at quote and build time", async () => {
+    primeVault([{ mint: USDC_DEVNET, allowDeposits: true }]);
+    const { VedaSdkError } = await import("@vedatech/svm-sdk");
+    const error = new VedaSdkError("ZERO_SHARES", "Too small to mint one atomic share");
+    mocks.vault.previewDeposit.mockResolvedValue({
+      sharesOut: 0n,
+      shareDecimals: 6,
+      issues: [error],
+    });
+    mocks.vault.buildDeposit.mockRejectedValueOnce(error);
+    const input = { vault: VAULT, amount: "0.000001" };
+    const message = "Deposit more to receive shares.";
+
+    await expect(previewVedaDeposit(runtime, config, input)).resolves.toMatchObject({
+      sharesOut: "0",
+      issues: [{ code: "ZERO_SHARES", message }],
+    });
+    await expect(
+      buildVedaDepositPlan(runtime, config, { ...input, owner: OWNER, minSharesOut: "0.000001" })
+    ).rejects.toMatchObject({ code: "INVALID_AMOUNT", message });
+  });
+
   it("returns the vault's own numbers and reports issues instead of throwing", async () => {
     primeVault([{ mint: USDC_DEVNET, allowDeposits: true }]);
     mocks.vault.previewDeposit.mockResolvedValue({
@@ -1076,6 +1098,20 @@ describe("buildVedaWithdrawPlan is the ungated instant exit", () => {
 });
 
 describe("previewVedaWithdraw is an ungated read", () => {
+  it("blocks an instant withdrawal that rounds down to zero", async () => {
+    primeVault([{ mint: USDC_DEVNET, allowDeposits: true }]);
+    mocks.vault.previewWithdraw.mockResolvedValue({ assetsOut: 0n, assetDecimals: 6, issues: [] });
+
+    await expect(
+      previewVedaWithdraw(runtime, config, { vault: VAULT, shares: "0.000001" })
+    ).resolves.toMatchObject({
+      assetsOut: "0",
+      issues: [
+        { code: "ZERO_ASSETS_OUT", message: "You'd receive nothing. Try withdrawing more shares." },
+      ],
+    });
+  });
+
   it("returns the vault's own numbers and reports issues instead of throwing", async () => {
     primeVault([{ mint: USDC_DEVNET, allowDeposits: false }]);
     mocks.vault.previewWithdraw.mockResolvedValue({
@@ -1377,6 +1413,27 @@ describe("previewVedaQueuedWithdrawal", () => {
 });
 
 describe("buildVedaQueuedWithdrawalRequestPlan", () => {
+  it("keeps a queue pause ahead of a zero payout at build time", async () => {
+    primeVault([{ mint: USDC_DEVNET, allowDeposits: true }]);
+    mocks.vault.previewRequestWithdrawal.mockResolvedValue({
+      assetsOut: 0n,
+      discountBps: 100,
+      maturityTimestamp: 1_800_000_060n,
+      deadlineTimestamp: 1_800_000_180n,
+      issues: [{ code: "QUEUE_PAUSED", message: "Withdrawal queue is paused" }],
+    });
+    await expect(
+      buildVedaQueuedWithdrawalRequestPlan(runtime, config, {
+        vault: VAULT,
+        owner: OWNER,
+        shares: "0.000001",
+        discountBps: 100,
+        deadlineSeconds: 120,
+      })
+    ).rejects.toMatchObject({ code: "WITHDRAW_REFUSED", message: "Withdrawal queue is paused" });
+    expect(mocks.vault.buildRequestWithdrawal).not.toHaveBeenCalled();
+  });
+
   function primeRequestPlan(includeUserState: boolean): void {
     const setup = queueInstruction(VEDA_SETUP_USER_WITHDRAW_STATE_DISCRIMINATOR, [
       { address: OWNER, role: 3 },

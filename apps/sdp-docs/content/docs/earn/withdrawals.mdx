@@ -31,6 +31,24 @@ SDP converts a `token` amount to whole share units, rounding down. An amount
 above the position's live value, worth less than one share unit, or outside
 the supported range or precision returns `400 BAD_REQUEST`.
 
+## Withdrawal limits
+
+A balance shows what the position is worth. Fees, available funds and
+withdrawal limits affect what you can take out now.
+
+- Kamino checks each redemption against the vault's current minimum after
+  fees, before final rounding. Idle funds and the first reserve count
+  together. If a withdrawal spans several reserves, each redemption must
+  exceed the minimum.
+- Jupiter Lend requires a payout of at least 0.00001 USDC or USDT. Its
+  quoted rate is rounded, so the actual payout can be higher. SDP checks
+  that available funds cover the highest payout the quoted rates allow.
+- A queue can require a minimum number of shares. A request that would pay
+  zero after the discount can't proceed.
+
+Show the selected option's `amount` as an estimate. A `null` `minimum` means
+the transaction doesn't guarantee a payout amount.
+
 ## How SDP picks the route
 
 A strategy pays out through one or more routes. SDP prepares the first open

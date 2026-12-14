@@ -161,6 +161,9 @@ for the live admission checks.
 - `depositSlippage.defaultToleranceBps` is the slippage a deposit uses when you
   omit `slippageBps`. When `depositSlippage` is `null`, the strategy takes no
   share floor and its deposits return `terms.minimum: null`.
+- `withdrawalSlippage` sets the default tolerance for instant withdrawals.
+  If it's `null`, omit the tolerance control. Check the selected route's
+  [withdrawal terms](/docs/earn/withdrawals#withdrawal-limits) before signing.
 - `liquidityTerm` is `instant`, or `delayed` when exits queue or shares are
   locked. For a delayed strategy, `redemptionDelayDays` is the provider's
   stated redemption delay in days, such as a lock after each deposit. It's

@@ -243,8 +243,11 @@ Questions promises a swap.
   its way out. Redeem counts wYLDS, named by the copy since the token list
   doesn't, and has no All: Max sends the free amount. The summary
   (`earn-withdraw-summary.tsx`) draws the prepared route's rows: an instant
-  exit's proceeds, tolerance and minimum received; a queued exit's dates in
-  UTC, a missing one read as unknown.
+  exit's estimated proceeds and, only when enforced, its tolerance and
+  minimum. Use discovery's `withdrawalSlippage` for current strategies and
+  the provider policy for older positions. Show gross token balances before
+  fees. Invalidate an unprepared Max when its share quantity or unit changes.
+  A queued exit shows dates in UTC and labels missing dates as unknown.
 - A deposit's tolerance follows how it funds (`defaultDepositSlippageBps`):
   Jupiter's default for a swap, else `depositSlippage.defaultToleranceBps`,
   else none sent. A choice holds only while the deposit funds the same way.

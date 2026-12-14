@@ -1346,7 +1346,7 @@ One wallet's holding in one strategy. The positions endpoints return these:
 | Field | What it tells you |
 | --- | --- |
 | `id` | Pass it as `positionId` when you withdraw. |
-| `shares` | Strategy shares held. `withdrawableShares` is what you can withdraw now. |
+| `shares` | Strategy shares held. `withdrawableShares` estimates how many you can withdraw now, subject to [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). |
 | `tokenValue` | The live value in the deposit token, `tokenMint`. |
 | `costBasisKnown` | `false` when SDP doesn't know what was paid, so earnings are unknown. |
 | `costBasis` | The net principal in `tokenMint`: deposits minus payouts. `null` while SDP can't state it exactly. |
@@ -1588,6 +1588,9 @@ for the live admission checks.
 - `depositSlippage.defaultToleranceBps` is the slippage a deposit uses when you
   omit `slippageBps`. When `depositSlippage` is `null`, the strategy takes no
   share floor and its deposits return `terms.minimum: null`.
+- `withdrawalSlippage` sets the default tolerance for instant withdrawals.
+  If it's `null`, omit the tolerance control. Check the selected route's
+  [withdrawal terms](/docs/earn/withdrawals#withdrawal-limits) before signing.
 - `liquidityTerm` is `instant`, or `delayed` when exits queue or shares are
   locked. For a delayed strategy, `redemptionDelayDays` is the provider's
   stated redemption delay in days, such as a lock after each deposit. It's
@@ -1622,6 +1625,16 @@ See [all deposit parameters](/docs/reference/api/earn/prepare-earn-deposit).
 | `amount` | The `mint` you fund with, and `value` as a decimal string in whole tokens. `"10"` is 10 USDC, not base units. |
 | `slippageBps` | Optional, at the top level. `50` is 0.5%, at most `500`. Sets the share floor, `terms.minimum`, below the quote. Defaults to the strategy's `depositSlippage.defaultToleranceBps`. A strategy whose `depositSlippage` is `null` takes no floor. |
 | `feePayer` | Optional address that pays network fees and rent instead of the owner. It must also sign. |
+
+Use the funding token's precision. For example, USDC takes up to six decimal
+places. Preparation returns `400 BAD_REQUEST` if the amount is out of range
+or the provider refuses it.
+
+- Kamino checks the amount after vault fees and share rounding. The minimum
+  deposit and remaining capacity can change between requests.
+- Jupiter Lend accepts deposits from 0.00001 USDC or USDT.
+- A protected deposit must have a positive `terms.minimum` after rounding.
+  If it rounds to zero, try a larger deposit.
 
 If a deposit funded in the strategy's deposit token can't fit in one Solana
 transaction, preparation returns `400 BAD_REQUEST` with `details.reason` set
@@ -1928,6 +1941,24 @@ SDP converts a `token` amount to whole share units, rounding down. An amount
 above the position's live value, worth less than one share unit, or outside
 the supported range or precision returns `400 BAD_REQUEST`.
 
+## Withdrawal limits
+
+A balance shows what the position is worth. Fees, available funds and
+withdrawal limits affect what you can take out now.
+
+- Kamino checks each redemption against the vault's current minimum after
+  fees, before final rounding. Idle funds and the first reserve count
+  together. If a withdrawal spans several reserves, each redemption must
+  exceed the minimum.
+- Jupiter Lend requires a payout of at least 0.00001 USDC or USDT. Its
+  quoted rate is rounded, so the actual payout can be higher. SDP checks
+  that available funds cover the highest payout the quoted rates allow.
+- A queue can require a minimum number of shares. A request that would pay
+  zero after the discount can't proceed.
+
+Show the selected option's `amount` as an estimate. A `null` `minimum` means
+the transaction doesn't guarantee a payout amount.
+
 ## How SDP picks the route
 
 A strategy pays out through one or more routes. SDP prepares the first open
@@ -2117,9 +2148,11 @@ for devnet deposits and withdrawals in a Next.js app.
 
 ## Who does what
 
-- **Your backend** holds the SDP API key with Earn Execute access and makes
-  every Earn call. One key covers the strategies your project can access.
-  Never send the key to the browser.
+- **Your backend** keeps the project's Earn Execute API key out of the browser
+  and makes every Earn call. Authenticate each customer and
+  [verify their wallet](/docs/earn/concepts#one-integration-many-customers).
+  Before you return data or act on a `positionId` or `operationId`, check that
+  it belongs to one of that customer's verified wallets.
 - **Your app** connects the customer's wallet (Privy, Wallet Standard or any
   other), shows the terms and asks the wallet to sign.
 - **SDP** builds each transaction, checks the signed one, broadcasts it and
@@ -2141,6 +2174,10 @@ out-of-date TVL refuses new deposits: a figure counts for 15 minutes on the
 five-minute metrics refresh and 2 hours otherwise. Devnet test vaults are exempt, and withdrawals do not
 check this deposit floor.
 
+Check [deposit limits](/docs/earn/deposits#prepare) and
+[withdrawal limits](/docs/earn/withdrawals#withdrawal-limits) when preparing
+each transaction. Show the customer the reason if the amount is refused.
+
 ## The flow
 
 1. List strategies with `GET /v1/earn/discovery` and show the ones that accept
@@ -2158,9 +2195,7 @@ open route, instant when it can be. To offer a customer a queued withdrawal
 instead, [take another route](/docs/earn/withdrawals#take-another-route).
 Once submitted, show its [request state and dates](/docs/earn/withdrawals#track-a-queued-request)
 from the operation. Before you handle retries, refresh or cancellation, read
-[integration details](/docs/earn/integration-details). To scope reads to each
-customer, see
-[one integration, many customers](/docs/earn/concepts#one-integration-many-customers).
+[integration details](/docs/earn/integration-details).
 
 ## Server requests
 
@@ -35111,7 +35146,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`withdrawalSlippage`** · `object | null` · required
 
-        Quote protection supported for withdrawals. Preparation derives the minimum output from the live quote and chosen tolerance.
+        Slippage policy for instant withdrawals. A null policy means the strategy cannot enforce a minimum payout. Check the selected option’s minimum before signing.
 
         - **`quoteRequired`** · `boolean` · required · always `true`
 
@@ -35446,7 +35481,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`withdrawableShares`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-        Shares you can withdraw right now. Absent when the live read is unavailable.
+        Estimated shares available to withdraw now, subject to the route's limits. Absent when the live read is unavailable.
 
       - **`unlockTimestamp`** · `string | null` · pattern `^\d+$` · example `1789722000`
 
@@ -35582,7 +35617,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`withdrawableShares`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-            Shares you can withdraw right now. Absent when the live read is unavailable.
+            Estimated shares available to withdraw now, subject to the route's limits. Absent when the live read is unavailable.
 
           - **`unlockTimestamp`** · `string | null` · pattern `^\d+$` · example `1789722000`
 
@@ -35892,7 +35927,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`withdrawableShares`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-      Shares you can withdraw right now. Absent when the live read is unavailable.
+      Estimated shares available to withdraw now, subject to the route's limits. Absent when the live read is unavailable.
 
     - **`unlockTimestamp`** · `string | null` · pattern `^\d+$` · example `1789722000`
 
@@ -36127,6 +36162,8 @@ If either instruction fails on-chain, both roll back. The network can still char
 On a production project, a deposit the organization's declared jurisdiction doesn't admit returns 403 FORBIDDEN with details.reason region_unavailable. details.jurisdictionReason says why: jurisdiction_undeclared (the organization declared no jurisdiction), jurisdiction_prohibited (the provider's terms exclude it), jurisdiction_sanctioned, or terms_unreviewed (SDP has not reviewed the provider's terms). Withdrawals never check jurisdiction.
 
 When SDP configures a deposit limit for a project and input mint, the allowance covers all API keys in the project. Each committed owner-address preparation counts once in the rolling window, even if it is never signed. Idempotent replay does not add volume. A deposit that would exceed an enforced limit returns 409 PARTNER_DEPOSIT_LIMIT before SDP returns a transaction to sign. If SDP cannot read usage for an enforced limit, preparation returns 503. With a shadow limit, preparation continues.
+
+Use the funding token's precision. Invalid amounts and deposits below the provider minimum or above the vault's remaining capacity return 400 BAD_REQUEST. Kamino checks the deposit after fees and share rounding. Jupiter Lend requires at least 0.00001 USDC or USDT. A protected deposit must yield a positive minimum share amount.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -36814,6 +36851,8 @@ Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-withdra
 `POST /v1/earn/withdraw`
 
 The position sets the strategy and the owner. amount.kind is all, shares, token or intermediate. With amount.kind token, an amount above the position's live value, worth less than one share unit, or outside the supported range or precision returns 400 BAD_REQUEST. SDP prepares the best open route itself: the instant exit, else a delayed one (a provider order, a redemption at par or a queued withdrawal). terms.selectedOptionId names it, and intent.route keeps what the request asked for. terms.options lists it first, then every other route open right now, each with its settlement and estimate. To take another route, send its id as route (direct, provider_order, operator_redemption or solver_queue), or for an SDP custody wallet call POST /v1/operations/\{operationId\}/refresh with it as optionId. A named route that's closed returns 400 with its reason, and SDP never swaps in another. When the instant route's build finds the vault can't pay it right now, for any amount.kind but shares, the 400 has details.reason withdrawal_route_unavailable, details.route (the route tried) and details.routes, the other open routes to name instead. An exit SDP can't read returns 503 rather than falling back to a slower one. If SDP can't fit the withdrawal in one Solana transaction, preparation returns 400 BAD_REQUEST with details.reason transaction_too_large before anything is signed. With feePayer set, retry without it. nextAction is select_option only when the position holds a recovery, which pays nothing, so SDP doesn't pick for you. With amount.kind all, an expired solver escrow can offer a recovery option, even at a zero share balance. Recovery prepares a new transaction that returns the escrowed shares. Once it lands, the original withdrawal reads cancelled, with no payout. It checks up to three recorded requests, oldest first, and offers the first live escrow that can still be recovered, skipping closed requests and requests that are no longer expired. If all three are stale and more remain, the recovery option is left out and the other withdrawal routes still work. Preparation returns 503 SERVICE_UNAVAILABLE only when no route is left. A tracked operator_redemption request can offer release_current_redemption, even with no free shares or intermediate token. SDP never selects it for you, even when it's the only option. Selecting it authorizes releasing the wallet's current pending redemption when the transaction executes, including any replacement request. The release leaves the intermediate token available in the wallet, returns no shares, pays out no deposit token and never rewrites an older withdrawal. Its completed result has settlementOutcome recovered and settledAmount null, and position.parIntermediate reports the live balances. A release that never lands fails with TRANSACTION_EXPIRED once its blockhash expires. Preparing never signs or broadcasts anything. A queued request is not a payout, so track the operation through settlement.
+
+Withdrawal limits vary by route. Kamino checks each redemption after fees against the vault's current minimum. Idle funds and the first reserve count together. Jupiter Lend requires a payout of at least 0.00001 USDC or USDT. SDP checks that available funds cover the highest payout Jupiter Lend's rounded rates allow. A queue can require a minimum number of shares. If every route refuses the amount, preparation returns 400 BAD_REQUEST with the reasons.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 

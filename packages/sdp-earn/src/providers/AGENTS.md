@@ -25,6 +25,8 @@ not product-specific HTTP routes.
 - A stored strategy's `paused` or operator-owned `deprecated` status stops new
   deposits and preserves exits. No strategy-status mutation endpoint exists;
   do not invent one or treat a credential removal as a pause.
+  See [Pause and resume deposits (SA-7)](https://app.notion.com/421d36dad52d8170ac7dd36260cbcbc4)
+  in the Earn security appendix.
 - Earn has no per-organization provider entitlement. Stale
   `providerOverrides.earn` values are ignored. Credentials and real cluster
   deployment remain execution prerequisites.
