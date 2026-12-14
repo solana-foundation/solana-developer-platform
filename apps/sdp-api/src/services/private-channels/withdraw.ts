@@ -26,6 +26,7 @@
 
 import { getRecentBlockhash, sendTransaction } from "@sdp/rpc/solana";
 import { parseDecimalAmount } from "@sdp/solana/amount";
+import { buildTransactionMessageWithFeePayerSigner } from "@sdp/solana/transaction-message";
 import { getWithdrawFundsInstructionAsync } from "@sdp/spc-withdraw";
 import type { PrivateChannelInstance } from "@sdp/types/private-channels";
 import {
@@ -35,15 +36,10 @@ import {
 import {
   type Address,
   address,
-  appendTransactionMessageInstructions,
-  createTransactionMessage,
   getSignatureFromTransaction,
   getTransactionEncoder,
   signature as parseSignature,
-  pipe,
   type Signature,
-  setTransactionMessageFeePayerSigner,
-  setTransactionMessageLifetimeUsingBlockhash,
   type TransactionSigner,
 } from "@solana/kit";
 import { signTransactionMessageWithSigners } from "@solana/signers";
@@ -164,12 +160,11 @@ async function broadcastWithdrawal(
   return withGatewayRpc(env, input.instance.gatewayUrl, input.gatewayAuth, async (gatewayRpc) => {
     const { blockhash, lastValidBlockHeight } = await getRecentBlockhash(gatewayRpc, "confirmed");
 
-    const message = pipe(
-      createTransactionMessage({ version: 0 }),
-      (m) => setTransactionMessageFeePayerSigner(signer, m),
-      (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash, lastValidBlockHeight }, m),
-      (m) => appendTransactionMessageInstructions([burnIx], m)
-    );
+    const message = buildTransactionMessageWithFeePayerSigner({
+      feePayer: signer,
+      lifetime: { blockhash, lastValidBlockHeight },
+      instructions: [burnIx],
+    });
 
     const signed = await signTransactionMessageWithSigners(message);
     await input.onSigned(getSignatureFromTransaction(signed));
