@@ -412,7 +412,10 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
       // the current figures, not the ones from the moment they stopped it.
       //
       // The stamp predicate is what keeps figures monotonic: a read that
-      // started before the stored figures were read matches nothing.
+      // started before the stored figures were read matches nothing. A row
+      // awaiting its first refresh (no figure stamp, `metricsRefreshOwnsFigures`)
+      // holds the figures of the catalogue read that inserted it, so it is
+      // bounded by that read's stamp instead.
       //
       // `metrics_observed_at` dates the stored TVL, so a read that reports no
       // tvlUsd clears it rather than restamping the previous figure as new.
@@ -432,6 +435,8 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
                   updated_at = sdp_iso_now()
             WHERE provider = ? AND provider_reference = ? AND environment = ?
               AND (metrics_observed_at IS NULL OR metrics_observed_at <= ?::timestamptz)
+              AND (metrics_observed_at IS NOT NULL OR catalogue_observed_at IS NULL
+                   OR catalogue_observed_at <= ?::timestamptz)
             RETURNING id`
         )
         .bind(
@@ -445,6 +450,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
           input.provider,
           input.providerReference,
           input.environment,
+          observedAt,
           observedAt
         )
         .first<Record<string, unknown>>();
@@ -484,6 +490,9 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
                 AND strategy.environment = incoming.environment
                 AND (strategy.metrics_observed_at IS NULL
                      OR strategy.metrics_observed_at <= incoming.observed_at::timestamptz)
+                AND (strategy.metrics_observed_at IS NOT NULL
+                     OR strategy.catalogue_observed_at IS NULL
+                     OR strategy.catalogue_observed_at <= incoming.observed_at::timestamptz)
              RETURNING strategy.id
            )
            SELECT COUNT(*)::int AS count FROM updated`

@@ -759,6 +759,40 @@ describe("EarnRepository (postgres)", () => {
       expect(row.metrics_observed_at).toBe(T2);
     });
 
+    it("refuses a metrics read older than the catalogue read that inserted a pending row", async () => {
+      await repo.upsertStrategy(
+        strategyInput({
+          observedAt: T2,
+          metricsRefreshOwnsFigures: true,
+          riskMetadata: { tvlUsd: 9_000_000 },
+        })
+      );
+      const metrics = {
+        provider: "veda" as const,
+        providerReference: "vault-usdc-prime",
+        environment: "sandbox" as const,
+        currentApy: "0.09",
+        riskMetadata: { tvlUsd: 20_000_000 },
+        observedAt: T1,
+      };
+      expect(await repo.updateStrategyMetrics(metrics)).toBe(false);
+      expect(await repo.updateStrategyMetricsBatch([metrics])).toBe(0);
+      let row = await stored();
+      expect(row.risk_metadata.tvlUsd).toBe(9_000_000);
+      expect(row.metrics_observed_at).toBeNull();
+      // A refresh that started with or after the insert's read confirms it.
+      expect(
+        await repo.updateStrategyMetrics({
+          ...metrics,
+          riskMetadata: { tvlUsd: 8_000_000 },
+          observedAt: T2,
+        })
+      ).toBe(true);
+      row = await stored();
+      expect(row.risk_metadata.tvlUsd).toBe(8_000_000);
+      expect(row.metrics_observed_at).toBe(T2);
+    });
+
     it("lets metrics win equal stamps in either completion order", async () => {
       const metrics = {
         provider: "veda" as const,
