@@ -64,6 +64,7 @@ const LAST_SHARED_MIGRATION_NUMBER = 125;
  * - 247: #3006 and #3004.
  * - 259: #3113, #3086, and #3111.
  * - 270: #3182 and #3178.
+ * - 276: #3199 and #3214.
  */
 const SHIPPED_SHARED_MIGRATIONS: ReadonlyMap<number, readonly string[]> = new Map([
   [226, ["0226_payment_transfer_batches_drop_options.sql", "0226_payment_transfer_principal.sql"]],
@@ -83,6 +84,7 @@ const SHIPPED_SHARED_MIGRATIONS: ReadonlyMap<number, readonly string[]> = new Ma
       "0270_payment_request_expiry_instant_index.sql",
     ],
   ],
+  [276, ["0276_credential_storage_backend_default.sql", "0276_earn_positions_created_at_utc.sql"]],
 ]);
 
 function isShippedCollision(number: number, names: readonly string[]): boolean {
