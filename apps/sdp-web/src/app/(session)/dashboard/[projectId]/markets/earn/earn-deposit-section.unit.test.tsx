@@ -20,7 +20,6 @@ import {
   testTokenBalance,
 } from "@/test/earn-funding-wallets";
 import { stubResizeObserver } from "@/test/resize-observer";
-import { earnVaultDepositOnlyEnvironment } from "./earn-deposit-availability";
 import { EarnDepositSection } from "./earn-deposit-section";
 import * as depositConsent from "./use-earn-deposit-consent";
 
@@ -629,18 +628,11 @@ describe("Earn deposit section", () => {
     expect(screen.getByText(/Enable browser storage/)).toBeDefined();
   });
 
-  it("warns before a mainnet-only strategy's first deposit in production", () => {
-    expect(earnVaultDepositOnlyEnvironment("jupiter_lend")).toBe("production");
+  it("shows the funding wallet without a Sandbox notice for mainnet-only strategies", () => {
     workspace.sdpEnvironment = "production";
-    const view = renderDeposit({ ...steakhouse, provider: "jupiter_lend", name: "Jupiter USDC" });
-    expect(screen.getByText("No Sandbox rehearsal for this one")).toBeDefined();
-    expect(
-      screen.getByText("Jupiter USDC runs on mainnet only. Start with a small amount.")
-    ).toBeDefined();
-    view.unmount();
-    // Kamino runs on both clusters, so Sandbox could rehearse it.
-    renderDeposit();
-    expect(screen.queryByText("No Sandbox rehearsal for this one")).toBeNull();
+    renderDeposit({ ...steakhouse, provider: "jupiter_lend", name: "Jupiter Lend USDC" });
+    expect(screen.getByRole("combobox", { name: "From" }).textContent).toBe("Treasury");
+    expect(depositForm().textContent).not.toMatch(/Sandbox rehearsal|runs on mainnet only/i);
   });
 });
 

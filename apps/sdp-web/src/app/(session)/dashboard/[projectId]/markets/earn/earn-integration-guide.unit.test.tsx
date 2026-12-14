@@ -130,7 +130,8 @@ describe("Earn Embed", () => {
 
     expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Core" }).checked).toBe(true);
     await user.click(screen.getByRole("combobox", { name: "Strategy" }));
-    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+    const options = await screen.findAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual([
       "Core8.1%",
       "Growth6.2%",
       "Always first6.2%",

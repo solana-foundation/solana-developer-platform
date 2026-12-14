@@ -42,6 +42,10 @@ settles each event on a zero-delay timer it advances only under Jest. Use
 `vi.useFakeTimers({ shouldAdvanceTime: true })` with
 `userEvent.setup({ advanceTimers: vi.advanceTimersByTime })`.
 
+A Base UI Select opens its list in the animation frame after the press, and
+`user.click` can return before that frame runs, so a test awaits the options
+after clicking a trigger (`findAllByRole("option")`, never `getAllByRole`).
+
 The public pay page (`app/pay/[token]`) reads the API's `/pay/:token` on the
 web server, whose one address every payer shares under the API's per-address
 limit for link reads (20 a minute, counted apart from the wallet's

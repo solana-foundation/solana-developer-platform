@@ -44,6 +44,7 @@ import { strategyOutputFloor } from "./strategy-terms";
 import { createVaultDeadline } from "./vault-deadline";
 import {
   appendVaultRequestMemo,
+  bindSponsoredDeposit,
   compileUnsignedVaultTransaction,
   simulateVaultPlan,
   type UnsignedVaultTransaction,
@@ -306,6 +307,15 @@ interface WalletDepositAttempt {
   quote?: EarnVaultDepositQuote;
 }
 
+function directDepositTooLarge(fee: VaultFeeMode) {
+  return badRequest(
+    fee.kind === "caller-provided"
+      ? "This vault deposit cannot fit in one Solana transaction with a separate fee payer. Retry without feePayer so the owner pays the network fee."
+      : "This vault deposit cannot fit in one Solana transaction, even with a compact request binding.",
+    { reason: "transaction_too_large" }
+  );
+}
+
 async function buildDepositWithCompactRetry(
   attemptBuild: (compact?: boolean) => Promise<WalletDepositAttempt>,
   fee: VaultFeeMode,
@@ -339,12 +349,7 @@ async function buildDepositWithCompactRetry(
         { reason: "atomic_swap_deposit_too_large", depositTokenMint: swapDepositMint }
       );
     }
-    throw badRequest(
-      fee.kind === "caller-provided"
-        ? "This vault deposit cannot fit in one Solana transaction with a separate fee payer. Retry without feePayer so the owner pays the network fee."
-        : "This vault deposit cannot fit in one Solana transaction, even with a compact request binding.",
-      { reason: "transaction_too_large" }
-    );
+    throw directDepositTooLarge(fee);
   }
 }
 
@@ -452,6 +457,7 @@ export async function buildWalletDepositTransaction(
       depositAmount
     );
     let plan: EarnVaultTransactionPlan;
+    let compactedLocally = false;
     try {
       const built = await client.buildVaultDeposit(runtime, {
         providerReference: input.providerReference,
@@ -464,12 +470,18 @@ export async function buildWalletDepositTransaction(
         // for caller-signed movements stays PRO-1744, a separate decision.
         ...(rentPayer === undefined ? {} : { rentPayer }),
       });
-      plan = appendVaultRequestMemo(
-        swapLeg ? prependSwapLegToVaultPlan(built, swapLeg) : built,
-        "strategy-deposit",
-        transactionId,
-        { compact }
-      );
+      if (fee.kind === "sponsored" && swapLeg === undefined && !compact) {
+        const binding = bindSponsoredDeposit(built, transactionId, fee.sponsor);
+        plan = binding.plan;
+        compactedLocally = binding.compact;
+      } else {
+        plan = appendVaultRequestMemo(
+          swapLeg ? prependSwapLegToVaultPlan(built, swapLeg) : built,
+          "strategy-deposit",
+          transactionId,
+          { compact }
+        );
+      }
     } catch (error) {
       rethrowProviderBuildFailure(error, "wallet deposit");
     }
@@ -510,6 +522,13 @@ export async function buildWalletDepositTransaction(
       plan,
       owner: address(input.ownerAddress),
       fee,
+    }).catch((error: unknown) => {
+      // A provider can require the same table even with a full memo. Only
+      // skip the rebuild if local sizing already tried the compact binding.
+      if (compactedLocally && error instanceof VaultTransactionTooLargeError) {
+        throw directDepositTooLarge(fee);
+      }
+      throw error;
     });
     if (!simulation.ok) throwDepositSimulationRefusal(simulation, swapLeg !== undefined, "final");
 

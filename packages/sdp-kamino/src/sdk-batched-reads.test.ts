@@ -643,8 +643,33 @@ describe("KaminoVaultDirectClient quote and build request counts", () => {
       },
     });
     if (plan.status !== "fulfilled") throw plan.reason;
+    expect(plan.value.lookupTableIfOversized).toBeUndefined();
     await assertFireblocksProposal(plan.value, HOLDER_A);
   });
+
+  it.each([
+    { withoutLookupTable: false, expected: LOOKUP_TABLE },
+    { withoutLookupTable: true, expected: undefined },
+  ])(
+    "returns the deposit table without another read (withoutLookupTable: $withoutLookupTable)",
+    async ({ withoutLookupTable, expected }) => {
+      const sent = chain({ withoutLookupTable });
+      const plan = await client(runtime().rpcUrl).buildVaultDeposit(ctx, {
+        providerReference: VAULT,
+        owner: HOLDER_A,
+        rentPayer: HOLDER_B,
+        amount: "1.5",
+      });
+
+      expect(plan.lookupTables).toEqual([]);
+      expect(plan.lookupTableIfOversized).toBe(expected);
+      expect(budget(sent)).toMatchObject({
+        requests: { getAccountInfo: 1, getMultipleAccounts: 1 },
+        rounds: 2,
+        refused: [],
+      });
+    }
+  );
 
   /** Every withdrawal build: the slot, the vault, then the share accounts beside one batch. */
   const withdrawalBudget = (batch: string[]) => ({

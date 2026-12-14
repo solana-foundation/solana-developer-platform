@@ -23,10 +23,7 @@ import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useZodForm } from "@/lib/use-zod-form";
 import { EarnActionSection } from "./earn-action-section";
 import { isPositiveDecimal } from "./earn-decimal";
-import {
-  earnDepositFundingMints,
-  earnVaultDepositOnlyEnvironment,
-} from "./earn-deposit-availability";
+import { earnDepositFundingMints } from "./earn-deposit-availability";
 import {
   depositPayment,
   exceedsSpendable,
@@ -154,13 +151,7 @@ export function EarnDepositSection({
             }
           />
         }
-        fields={
-          <EarnDepositFields
-            canImportFireblocks={canImportFireblocks}
-            form={form}
-            strategy={strategy}
-          />
-        }
+        fields={<EarnDepositFields canImportFireblocks={canImportFireblocks} form={form} />}
         headingRef={headingRef}
         kind="deposit"
         note={depositNote(section, t)}
@@ -386,32 +377,16 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
 
 type EarnDepositForm = ReturnType<typeof useEarnDepositForm>;
 
-/**
- * What a deposit takes: a note when no sandbox runs the strategy, since its first deposit is a
- * real one; From; Pay with; then the amount.
- */
 function EarnDepositFields({
   canImportFireblocks,
   form,
-  strategy,
 }: {
   canImportFireblocks: boolean;
   form: EarnDepositForm;
-  strategy: EarnStrategyWithCapabilities;
 }) {
-  const t = useTranslations();
-  const workspace = useOptionalDashboardWorkspace();
   const walletActions = useFundingWalletActions(canImportFireblocks);
-  const noRehearsal =
-    workspace?.sdpEnvironment === "production" &&
-    earnVaultDepositOnlyEnvironment(strategy.provider) === "production";
   return (
     <>
-      {noRehearsal ? (
-        <Callout title={t("DashboardEarn.core.noRehearsalTitle")} variant="info">
-          {t("DashboardEarn.core.noRehearsal", { name: strategy.name })}
-        </Callout>
-      ) : null}
       {form.noWallets ? (
         <EarnNoFundingWallets walletActions={walletActions} />
       ) : (

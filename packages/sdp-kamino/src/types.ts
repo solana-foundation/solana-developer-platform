@@ -45,6 +45,8 @@ export interface KaminoInstructionPlan {
    * publishes a per-vault LUT precisely because these account lists are large.
    */
   lookupTables: readonly Address[];
+  /** Deposit table from vault state, needed only if the final packet is too large. */
+  lookupTableIfOversized?: Address;
   /** Asset mints observed from the same live vault state used to build. */
   assetIdentity: KaminoVaultAssetIdentity;
   /** What the instructions above actually encode. See `KaminoAcceptedAmounts`. */

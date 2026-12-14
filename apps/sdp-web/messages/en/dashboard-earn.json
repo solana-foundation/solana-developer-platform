@@ -1258,8 +1258,6 @@
       "rateObservationUnknown": "Observation time unavailable.",
       "rateProviderReported": "Provider-reported APY from {provider}.",
       "positiveAmount": "Enter an amount",
-      "noRehearsalTitle": "No Sandbox rehearsal for this one",
-      "noRehearsal": "{name} runs on mainnet only. Start with a small amount.",
       "eligibilityChecking": "Checking this wallet's approval with the issuer…",
       "eligibilityRequired": "Deposits require an approved account and funding wallet with {issuer}.",
       "eligibilityNotApproved": "Complete onboarding with {issuer}, then contact SDP to link your approved wallet. Check again once it’s linked.",
