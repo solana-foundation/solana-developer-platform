@@ -1,4 +1,5 @@
 import type { DatabaseClient as AppDb } from "@/db/client";
+import { rowColumns } from "@/db/row-columns";
 import {
   type ClaimHeliusRingsWalletInput,
   type CreateHeliusRingsWalletInput,
@@ -56,7 +57,7 @@ export function createPostgresHeliusRingsWalletRepository(db: AppDb): HeliusRing
              custody_wallet_id
            ) VALUES (?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (project_id, sdp_wallet_id)
-           -- Self-assignment so RETURNING * emits the row that already exists.
+           -- Self-assignment so RETURNING emits the row that already exists.
            -- DO NOTHING would return zero rows and make a retried provision
            -- look like a failure.
            DO UPDATE SET updated_at = helius_rings_wallets.updated_at,
@@ -68,7 +69,7 @@ export function createPostgresHeliusRingsWalletRepository(db: AppDb): HeliusRing
                            helius_rings_wallets.custody_wallet_id,
                            EXCLUDED.custody_wallet_id
                          )
-           RETURNING *`
+           RETURNING ${rowColumns("helius_rings_wallets")}`
         )
         .bind(
           id,
@@ -86,7 +87,7 @@ export function createPostgresHeliusRingsWalletRepository(db: AppDb): HeliusRing
     async getWalletById(scope: HeliusRingsProjectScope & { id: string }) {
       const row = await db
         .prepare(
-          `SELECT * FROM helius_rings_wallets
+          `SELECT ${rowColumns("helius_rings_wallets")} FROM helius_rings_wallets
             WHERE id = ? AND organization_id = ? AND project_id = ?`
         )
         .bind(scope.id, scope.organizationId, scope.projectId)
@@ -97,7 +98,7 @@ export function createPostgresHeliusRingsWalletRepository(db: AppDb): HeliusRing
     async getWalletBySdpWalletId(scope: HeliusRingsProjectScope & { sdpWalletId: string }) {
       const row = await db
         .prepare(
-          `SELECT * FROM helius_rings_wallets
+          `SELECT ${rowColumns("helius_rings_wallets")} FROM helius_rings_wallets
             WHERE sdp_wallet_id = ? AND organization_id = ? AND project_id = ?`
         )
         .bind(scope.sdpWalletId, scope.organizationId, scope.projectId)
@@ -108,7 +109,7 @@ export function createPostgresHeliusRingsWalletRepository(db: AppDb): HeliusRing
     async listWallets(input: ListHeliusRingsWalletsInput) {
       const result = await db
         .prepare(
-          `SELECT * FROM helius_rings_wallets
+          `SELECT ${rowColumns("helius_rings_wallets")} FROM helius_rings_wallets
             WHERE organization_id = ? AND project_id = ?
             ORDER BY created_at DESC, id DESC
             LIMIT ?`
@@ -131,7 +132,7 @@ export function createPostgresHeliusRingsWalletRepository(db: AppDb): HeliusRing
               AND organization_id = ?
               AND project_id = ?
               AND status = ?
-          RETURNING *`
+          RETURNING ${rowColumns("helius_rings_wallets")}`
         )
         .bind(
           input.shieldedAddress,
@@ -160,7 +161,7 @@ export function createPostgresHeliusRingsWalletRepository(db: AppDb): HeliusRing
             WHERE id = ?
               AND organization_id = ?
               AND project_id = ?
-          RETURNING *`
+          RETURNING ${rowColumns("helius_rings_wallets")}`
         )
         .bind(
           input.shieldedAddress,
@@ -183,7 +184,7 @@ export function createPostgresHeliusRingsWalletRepository(db: AppDb): HeliusRing
               AND organization_id = ?
               AND project_id = ?
               AND shielded_address = ?
-          RETURNING *`
+          RETURNING ${rowColumns("helius_rings_wallets")}`
         )
         .bind(input.id, input.organizationId, input.projectId, input.expectedShieldedAddress)
         .first<Record<string, unknown>>();
@@ -199,7 +200,7 @@ export function createPostgresHeliusRingsWalletRepository(db: AppDb): HeliusRing
               AND organization_id = ?
               AND project_id = ?
               AND updated_at = ?
-          RETURNING *`
+          RETURNING ${rowColumns("helius_rings_wallets")}`
         )
         .bind(input.id, input.organizationId, input.projectId, input.expectedUpdatedAt)
         .first<Record<string, unknown>>();
@@ -212,7 +213,7 @@ export function createPostgresHeliusRingsWalletRepository(db: AppDb): HeliusRing
           `UPDATE helius_rings_wallets
               SET status = ?, updated_at = sdp_iso_now()
             WHERE id = ? AND organization_id = ? AND project_id = ?
-          RETURNING *`
+          RETURNING ${rowColumns("helius_rings_wallets")}`
         )
         .bind(input.status, input.id, input.organizationId, input.projectId)
         .first<Record<string, unknown>>();
@@ -226,7 +227,7 @@ export function createPostgresHeliusRingsWalletRepository(db: AppDb): HeliusRing
               SET last_indexed_slot = GREATEST(COALESCE(last_indexed_slot, 0), ?::numeric),
                   updated_at = sdp_iso_now()
             WHERE id = ? AND organization_id = ? AND project_id = ?
-          RETURNING *`
+          RETURNING ${rowColumns("helius_rings_wallets")}`
         )
         .bind(input.slot, input.id, input.organizationId, input.projectId)
         .first<Record<string, unknown>>();
@@ -239,7 +240,7 @@ export function createPostgresHeliusRingsWalletRepository(db: AppDb): HeliusRing
           `UPDATE helius_rings_wallets
               SET sync_cursor = ?, updated_at = sdp_iso_now()
             WHERE id = ? AND organization_id = ? AND project_id = ?
-          RETURNING *`
+          RETURNING ${rowColumns("helius_rings_wallets")}`
         )
         .bind(input.syncCursor, input.id, input.organizationId, input.projectId)
         .first<Record<string, unknown>>();

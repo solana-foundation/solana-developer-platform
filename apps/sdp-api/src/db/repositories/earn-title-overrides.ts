@@ -1,4 +1,5 @@
 import { CLUSTER_BY_SDP_ENVIRONMENT } from "@sdp/types/well-known-tokens";
+import { rowColumns } from "@/db/row-columns";
 
 /** Display-only overrides for catalogue names and retained holding labels. */
 type EarnTitleTable = "earn_strategies" | "earn_positions";
@@ -43,7 +44,7 @@ export function earnTitleColumnsSql(table: EarnTitleTable): string {
   const title = table === "earn_strategies" ? "name" : "label";
   // Only static table/column names reach this SQL. The composite primary key
   // bounds the lookup to one row; no extra database or provider round trips.
-  return `${table}.*,
+  return `${rowColumns(table)},
     COALESCE((
       SELECT title_override.title
         FROM earn_strategy_title_overrides AS title_override
@@ -65,7 +66,7 @@ export function earnTitleListReadSql(table: EarnTitleTable): {
 } {
   const title = table === "earn_strategies" ? "name" : "label";
   return {
-    columns: `${table}.*, COALESCE(title_override.title, ${table}.${title}) AS ${displayColumnOf(table)}`,
+    columns: `${rowColumns(table)}, COALESCE(title_override.title, ${table}.${title}) AS ${displayColumnOf(table)}`,
     from: `${table}
         LEFT JOIN earn_strategy_title_overrides AS title_override
                ON ${overrideMatchSql(table)}`,

@@ -1,4 +1,5 @@
 import type { DatabaseClient as AppDb } from "@/db/client";
+import { rowColumns } from "@/db/row-columns";
 import type {
   ClaimSettlementInput,
   PrivateChannelSettlementIntentKind,
@@ -37,7 +38,7 @@ export function createPostgresPrivateChannelSettlementObservationRepository(
                destination, mint, amount, block_time
              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT DO NOTHING
-             RETURNING *`
+             RETURNING ${rowColumns("private_channel_settlement_observations")}`
         )
         .bind(
           input.signature,
@@ -56,7 +57,7 @@ export function createPostgresPrivateChannelSettlementObservationRepository(
     async findByIntent(intentKind, intentId) {
       const row = await db
         .prepare(
-          `SELECT * FROM private_channel_settlement_observations
+          `SELECT ${rowColumns("private_channel_settlement_observations")} FROM private_channel_settlement_observations
              WHERE intent_kind = ? AND intent_id = ?`
         )
         .bind(intentKind, intentId)

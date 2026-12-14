@@ -3,6 +3,7 @@ import {
   type PrivateChannelRow,
 } from "@sdp/private-channels/channels";
 import type { DatabaseClient as AppDb } from "@/db/client";
+import { rowColumns } from "@/db/row-columns";
 import {
   generatePrivateChannelId,
   type PrivateChannelRepository,
@@ -30,7 +31,7 @@ async function getByIdInternal(
 ): Promise<PrivateChannelRow | null> {
   const row = await db
     .prepare(
-      "SELECT * FROM private_channels WHERE id = ? AND instance_id = ? AND status = 'active'"
+      `SELECT ${rowColumns("private_channels")} FROM private_channels WHERE id = ? AND instance_id = ? AND status = 'active'`
     )
     .bind(params.channelId, params.instanceId)
     .first<Record<string, unknown>>();
@@ -42,7 +43,9 @@ async function getDefaultInternal(
   instanceId: string
 ): Promise<PrivateChannelRow | null> {
   const row = await db
-    .prepare("SELECT * FROM private_channels WHERE instance_id = ? AND is_default LIMIT 1")
+    .prepare(
+      `SELECT ${rowColumns("private_channels")} FROM private_channels WHERE instance_id = ? AND is_default LIMIT 1`
+    )
     .bind(instanceId)
     .first<Record<string, unknown>>();
   return row ? mapPrivateChannelRow(row) : null;
@@ -110,7 +113,7 @@ export function createPostgresPrivateChannelRepository(db: AppDb): PrivateChanne
     async listChannels({ instanceId }) {
       const result = await db
         .prepare(
-          "SELECT * FROM private_channels WHERE instance_id = ? AND status = 'active' ORDER BY created_at DESC, id DESC"
+          `SELECT ${rowColumns("private_channels")} FROM private_channels WHERE instance_id = ? AND status = 'active' ORDER BY created_at DESC, id DESC`
         )
         .bind(instanceId)
         .all<Record<string, unknown>>();
@@ -136,7 +139,7 @@ export function createPostgresPrivateChannelRepository(db: AppDb): PrivateChanne
     async findInProject({ organizationId, projectId, channelId }) {
       const row = await db
         .prepare(
-          `SELECT c.*
+          `SELECT ${rowColumns("private_channels", "c")}
              FROM private_channels c
              INNER JOIN private_channel_instances i ON i.id = c.instance_id
             WHERE c.id = ?

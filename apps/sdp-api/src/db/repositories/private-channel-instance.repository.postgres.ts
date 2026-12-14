@@ -1,4 +1,5 @@
 import type { DatabaseClient as AppDb } from "@/db/client";
+import { rowColumns } from "@/db/row-columns";
 import {
   type CreateActiveInstanceInput,
   type FindByGatewayInput,
@@ -61,7 +62,7 @@ async function selectActive(
 ): Promise<PrivateChannelInstanceRow | null> {
   const row = await db
     .prepare(
-      `SELECT * FROM private_channel_instances
+      `SELECT ${rowColumns("private_channel_instances")} FROM private_channel_instances
          WHERE organization_id = ?
            AND project_id = ?
            AND is_active = TRUE`
@@ -81,7 +82,9 @@ export function createPostgresPrivateChannelInstanceRepository(
 
     async getById(id: string) {
       const row = await db
-        .prepare("SELECT * FROM private_channel_instances WHERE id = ?")
+        .prepare(
+          `SELECT ${rowColumns("private_channel_instances")} FROM private_channel_instances WHERE id = ?`
+        )
         .bind(id)
         .first<Record<string, unknown>>();
       return row ? mapRow(row) : null;
@@ -90,7 +93,7 @@ export function createPostgresPrivateChannelInstanceRepository(
     async findByProjectAndGateway(input: FindByGatewayInput) {
       const row = await db
         .prepare(
-          `SELECT * FROM private_channel_instances
+          `SELECT ${rowColumns("private_channel_instances")} FROM private_channel_instances
              WHERE organization_id = ?
                AND project_id = ?
                AND gateway_url = ?`
@@ -110,7 +113,7 @@ export function createPostgresPrivateChannelInstanceRepository(
                auth_url,
                is_active, created_by
              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, TRUE, ?)
-          RETURNING *`
+          RETURNING ${rowColumns("private_channel_instances")}`
         )
         .bind(
           generatePrivateChannelInstanceId(),
@@ -141,7 +144,7 @@ export function createPostgresPrivateChannelInstanceRepository(
                   draining_token = NULL,
                   updated_at = sdp_iso_now()
             WHERE id = ?
-          RETURNING *`
+          RETURNING ${rowColumns("private_channel_instances")}`
         )
         .bind(
           input.escrowProgramId,
@@ -177,7 +180,7 @@ export function createPostgresPrivateChannelInstanceRepository(
               AND organization_id = ?
               AND project_id = ?
               AND is_active = TRUE
-          RETURNING *`
+          RETURNING ${rowColumns("private_channel_instances")}`
         )
         .bind(
           input.gatewayUrl,
@@ -202,7 +205,7 @@ export function createPostgresPrivateChannelInstanceRepository(
             WHERE organization_id = ?
               AND project_id = ?
               AND is_active = TRUE
-          RETURNING *`
+          RETURNING ${rowColumns("private_channel_instances")}`
         )
         .bind(scope.organizationId, scope.projectId)
         .first<Record<string, unknown>>();
@@ -222,7 +225,7 @@ export function createPostgresPrivateChannelInstanceRepository(
             WHERE organization_id = ?
               AND project_id = ?
               AND is_active = TRUE
-          RETURNING *`
+          RETURNING ${rowColumns("private_channel_instances")}`
         )
         .bind(scope.organizationId, scope.projectId)
         .first<Record<string, unknown>>();
@@ -242,7 +245,7 @@ export function createPostgresPrivateChannelInstanceRepository(
       // active now.
       const row = await db
         .prepare(
-          `SELECT * FROM private_channel_instances
+          `SELECT ${rowColumns("private_channel_instances")} FROM private_channel_instances
              WHERE organization_id = ?
                AND project_id = ?
                AND is_active = TRUE

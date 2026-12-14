@@ -18,6 +18,7 @@ import {
 import { z } from "zod";
 import type { DatabaseExecutor } from "@/db/client";
 import { appendStoredTimestampRange } from "@/db/postgres-utils";
+import { rowColumns } from "@/db/row-columns";
 import { AppError, conflict } from "@/lib/errors";
 import type {
   ClaimedRecurringPaymentRow,
@@ -269,7 +270,7 @@ async function getRecurringPaymentByIdInternal(
 ): Promise<PaymentRecurringPaymentRow | null> {
   const row = await db
     .prepare(
-      `SELECT *
+      `SELECT ${rowColumns("payment_recurring_payments")}
          FROM payment_recurring_payments
         WHERE id = ?
           AND organization_id = ?
@@ -287,7 +288,7 @@ async function getActivationAttemptByIdInternal(
 ): Promise<PaymentRecurringPaymentActivationAttemptRow | null> {
   const row = await db
     .prepare(
-      `SELECT *
+      `SELECT ${rowColumns("payment_recurring_payment_activation_attempts")}
          FROM payment_recurring_payment_activation_attempts
         WHERE id = ?
           AND organization_id = ?
@@ -305,7 +306,7 @@ async function getLifecycleAttemptByIdInternal(
 ): Promise<PaymentRecurringPaymentLifecycleAttemptRow | null> {
   const row = await db
     .prepare(
-      `SELECT *
+      `SELECT ${rowColumns("payment_recurring_payment_lifecycle_attempts")}
          FROM payment_recurring_payment_lifecycle_attempts
         WHERE id = ?
           AND organization_id = ?
@@ -323,7 +324,7 @@ async function getUpdateAttemptByIdInternal(
 ): Promise<PaymentRecurringPaymentUpdateAttemptRow | null> {
   const row = await db
     .prepare(
-      `SELECT *
+      `SELECT ${rowColumns("payment_recurring_payment_update_attempts")}
          FROM payment_recurring_payment_update_attempts
         WHERE id = ?
           AND organization_id = ?
@@ -341,7 +342,7 @@ async function getUpdateEventByIdInternal(
 ): Promise<PaymentRecurringPaymentUpdateEventRow | null> {
   const row = await db
     .prepare(
-      `SELECT *
+      `SELECT ${rowColumns("payment_recurring_payment_update_events")}
          FROM payment_recurring_payment_update_events
         WHERE id = ?
           AND organization_id = ?
@@ -375,7 +376,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
       );
       const result = await db
         .prepare(
-          `SELECT rp.* FROM payment_recurring_payments rp
+          `SELECT ${rowColumns("payment_recurring_payments", "rp")} FROM payment_recurring_payments rp
            JOIN projects p ON p.id = rp.project_id
           WHERE p.environment = ?
             AND rp.status = ANY(?::text[])
@@ -414,7 +415,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
       const result = await db
         .prepare(
           `SELECT * FROM (
-           SELECT rp.*, a.updated_at AS attempt_updated_at,
+           SELECT ${rowColumns("payment_recurring_payments", "rp")}, a.updated_at AS attempt_updated_at,
                   ROW_NUMBER() OVER (
                     PARTITION BY rp.id ORDER BY CASE WHEN a.status = 'confirmed' THEN 0 ELSE 1 END,
                     sdp_try_parse_timestamp(a.updated_at) NULLS LAST, a.id
@@ -454,7 +455,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
       );
       const result = await db
         .prepare(
-          `SELECT rp.* FROM payment_recurring_payments rp
+          `SELECT ${rowColumns("payment_recurring_payments", "rp")} FROM payment_recurring_payments rp
            JOIN projects p ON p.id = rp.project_id
           WHERE p.environment = ? AND rp.status = 'active' AND ${bounds.join(" AND ")}
             AND NOT EXISTS (SELECT 1 FROM payment_subscription_collection_attempts active_attempt
@@ -597,7 +598,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
               AND project_id = ?
               AND (?::boolean = false OR status = ?)
               AND (?::boolean = false OR updated_at = ?)
-          RETURNING *`
+          RETURNING ${rowColumns("payment_recurring_payments")}`
         )
         .bind(
           input.sourceCustodyWalletId !== undefined,
@@ -725,7 +726,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
                 OR (status = 'activating' AND sdp_try_parse_timestamp(updated_at) <= ?::timestamptz)
               )
               AND (?::text IS NULL OR updated_at = ?)
-          RETURNING *`
+          RETURNING ${rowColumns("payment_recurring_payments")}`
         )
         .bind(
           params.updatedAt,
@@ -756,7 +757,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
               AND organization_id = ?
               AND project_id = ?
               AND status = 'activating'
-          RETURNING *`
+          RETURNING ${rowColumns("payment_recurring_payments")}`
         )
         .bind(params.updatedAt, params.recurringPaymentId, params.organizationId, params.projectId)
         .first<Record<string, unknown>>();
@@ -790,7 +791,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
               AND organization_id = ?
               AND project_id = ?
               AND status = 'activating'
-          RETURNING *`
+          RETURNING ${rowColumns("payment_recurring_payments")}`
         )
         .bind(
           input.status === undefined ? null : input.status,
@@ -838,7 +839,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
               AND project_id = ?
               AND next_collection_due_at = ?
               AND status = 'active'
-          RETURNING *`
+          RETURNING ${rowColumns("payment_recurring_payments")}`
         )
         .bind(
           input.nextCollectionDueAt,
@@ -867,7 +868,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
               AND organization_id = ?
               AND project_id = ?
               AND status = 'active'
-          RETURNING *`
+          RETURNING ${rowColumns("payment_recurring_payments")}`
         )
         .bind(
           input.destinationTokenAccount,
@@ -896,7 +897,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
                 (status = ? AND paused_reason IS NOT DISTINCT FROM ?::text)
                 OR (?::text IS NULL AND status = ? AND sdp_try_parse_timestamp(updated_at) <= ?::timestamptz)
               )
-          RETURNING *`
+          RETURNING ${rowColumns("payment_recurring_payments")}`
         )
         .bind(
           RECURRING_PAYMENT_CANCEL_PROCESSING_STATUS,
@@ -929,7 +930,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
               AND project_id = ?
               AND status = ?
               AND updated_at = ?
-          RETURNING *`
+          RETURNING ${rowColumns("payment_recurring_payments")}`
         )
         .bind(
           input.status,
@@ -957,7 +958,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
               AND organization_id = ?
               AND project_id = ?
               AND status = 'active'
-          RETURNING *`
+          RETURNING ${rowColumns("payment_recurring_payments")}`
         )
         .bind(
           input.reason,
@@ -1004,7 +1005,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
                 status = 'active'
                 OR (status = 'updating' AND sdp_try_parse_timestamp(updated_at) <= ?::timestamptz)
               )
-          RETURNING *`
+          RETURNING ${rowColumns("payment_recurring_payments")}`
         )
         .bind(
           input.updatedAt,
@@ -1029,7 +1030,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
               AND organization_id = ?
               AND project_id = ?
               AND status = ?
-          RETURNING *`
+          RETURNING ${rowColumns("payment_recurring_payments")}`
         )
         .bind(
           input.status,
@@ -1060,7 +1061,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
               AND status = 'paused'
               AND next_collection_due_at = ?
               AND updated_at = ?
-          RETURNING *`
+          RETURNING ${rowColumns("payment_recurring_payments")}`
         )
         .bind(
           input.nextCollectionDueAt,
@@ -1190,7 +1191,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
 
       const row = await db
         .prepare(
-          `SELECT *
+          `SELECT ${rowColumns("payment_recurring_payment_activation_attempts")}
              FROM payment_recurring_payment_activation_attempts
             WHERE ${clauses.join(" AND ")}
             ORDER BY created_at DESC, updated_at DESC, id DESC
@@ -1205,7 +1206,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
     async findActivationAttemptByIdempotencyKey(input) {
       const row = await db
         .prepare(
-          `SELECT *
+          `SELECT ${rowColumns("payment_recurring_payment_activation_attempts")}
              FROM payment_recurring_payment_activation_attempts
             WHERE organization_id = ?
               AND project_id = ?
@@ -1281,7 +1282,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
             WHERE id = ?
               AND organization_id = ?
               AND project_id = ?
-          RETURNING *`
+          RETURNING ${rowColumns("payment_recurring_payment_lifecycle_attempts")}`
         )
         .bind(
           input.status === undefined ? null : input.status,
@@ -1325,7 +1326,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
 
       const row = await db
         .prepare(
-          `SELECT *
+          `SELECT ${rowColumns("payment_recurring_payment_lifecycle_attempts")}
              FROM payment_recurring_payment_lifecycle_attempts
             WHERE ${clauses.join(" AND ")}
             ORDER BY created_at DESC, updated_at DESC, id DESC
@@ -1340,7 +1341,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
     async findLifecycleAttemptByIdempotencyKey(input) {
       const row = await db
         .prepare(
-          `SELECT *
+          `SELECT ${rowColumns("payment_recurring_payment_lifecycle_attempts")}
              FROM payment_recurring_payment_lifecycle_attempts
             WHERE organization_id = ?
               AND project_id = ?
@@ -1492,7 +1493,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
             WHERE id = ?
               AND organization_id = ?
               AND project_id = ?
-          RETURNING *`
+          RETURNING ${rowColumns("payment_recurring_payment_update_attempts")}`
         )
         .bind(
           input.status === undefined ? null : input.status,
@@ -1547,7 +1548,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
 
       const row = await db
         .prepare(
-          `SELECT *
+          `SELECT ${rowColumns("payment_recurring_payment_update_attempts")}
              FROM payment_recurring_payment_update_attempts
             WHERE ${clauses.join(" AND ")}
             ORDER BY created_at DESC, updated_at DESC, id DESC
@@ -1562,7 +1563,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
     async findUpdateAttemptByIdempotencyKey(input) {
       const row = await db
         .prepare(
-          `SELECT *
+          `SELECT ${rowColumns("payment_recurring_payment_update_attempts")}
              FROM payment_recurring_payment_update_attempts
             WHERE organization_id = ?
               AND project_id = ?
@@ -1629,7 +1630,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
                JOIN lineage ON ak.id = lineage.rotated_from
               WHERE ak.organization_id = ? AND ak.project_id = ?
            )
-           SELECT rp.*
+           SELECT ${rowColumns("payment_recurring_payments", "rp")}
              FROM payment_recurring_payments rp
             WHERE rp.organization_id = ?
               AND rp.project_id = ?
@@ -1674,7 +1675,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
 
       const row = await db
         .prepare(
-          `SELECT *
+          `SELECT ${rowColumns("payment_recurring_payments")}
              FROM payment_recurring_payments
             WHERE ${clauses.join(" AND ")}`
         )
@@ -1700,7 +1701,7 @@ export function createPostgresPaymentRecurringPaymentsRepository(
       const [rows, countRow] = await Promise.all([
         db
           .prepare(
-            `SELECT *
+            `SELECT ${rowColumns("payment_recurring_payments")}
                FROM payment_recurring_payments
               WHERE ${whereClause}
               ORDER BY created_at DESC

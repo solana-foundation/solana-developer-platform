@@ -1,4 +1,5 @@
 import type { DatabaseClient as AppDb } from "@/db/client";
+import { rowColumns } from "@/db/row-columns";
 import {
   type AddMembershipInput,
   type CompletePrivateChannelPrincipalInput,
@@ -62,7 +63,7 @@ function mapMembershipWithChannelRow(
 }
 
 const USER_SELECT = `
-  pcu.*,
+  ${rowColumns("private_channel_users", "pcu")},
   u.email AS user_email,
   u.name  AS user_name,
   (
@@ -87,7 +88,7 @@ export function createPostgresPrivateChannelUserRepository(
     async listPrincipals(scope, instanceId) {
       const { results = [] } = await db
         .prepare(
-          `SELECT pcu.*,
+          `SELECT ${rowColumns("private_channel_users", "pcu")},
                   (
                     SELECT COUNT(*)
                       FROM private_channel_verified_wallets vw
@@ -109,7 +110,7 @@ export function createPostgresPrivateChannelUserRepository(
     async findDefaultPrincipal(scope, instanceId) {
       const row = await db
         .prepare(
-          `SELECT *
+          `SELECT ${rowColumns("private_channel_users")}
              FROM private_channel_users
             WHERE organization_id = ?
               AND project_id = ?
@@ -127,7 +128,7 @@ export function createPostgresPrivateChannelUserRepository(
     async findDefaultPrincipalByProject(scope) {
       const row = await db
         .prepare(
-          `SELECT pcu.*
+          `SELECT ${rowColumns("private_channel_users", "pcu")}
              FROM private_channel_users pcu
              INNER JOIN private_channel_instances pci ON pci.id = pcu.instance_id
             WHERE pcu.organization_id = ?
@@ -154,7 +155,7 @@ export function createPostgresPrivateChannelUserRepository(
                invited_by, invite_token
              )
            VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, NULL, NULL)
-          RETURNING *`
+          RETURNING ${rowColumns("private_channel_users")}`
         )
         .bind(
           `pcu_${crypto.randomUUID()}`,
@@ -175,7 +176,7 @@ export function createPostgresPrivateChannelUserRepository(
     async findPrincipalReservation(input) {
       const row = await db
         .prepare(
-          `SELECT *
+          `SELECT ${rowColumns("private_channel_users")}
              FROM private_channel_users
             WHERE organization_id = ?
               AND project_id = ?
@@ -204,7 +205,7 @@ export function createPostgresPrivateChannelUserRepository(
               AND organization_id = ?
               AND project_id = ?
               AND provisioned_at IS NULL
-          RETURNING *`
+          RETURNING ${rowColumns("private_channel_users")}`
         )
         .bind(
           input.spcUserId,
@@ -286,7 +287,7 @@ export function createPostgresPrivateChannelUserRepository(
     async findByProjectAndUser(scope, userId) {
       const row = await db
         .prepare(
-          `SELECT * FROM private_channel_users
+          `SELECT ${rowColumns("private_channel_users")} FROM private_channel_users
             WHERE organization_id = ?
               AND project_id = ?
               AND user_id = ?`
@@ -365,7 +366,7 @@ export function createPostgresPrivateChannelUserRepository(
     async listMembershipsByProject(scope) {
       const { results = [] } = await db
         .prepare(
-          `SELECT m.*,
+          `SELECT ${rowColumns("private_channel_memberships", "m")},
                   c.name       AS channel_name,
                   c.is_default AS channel_is_default
              FROM private_channel_memberships m
@@ -389,7 +390,7 @@ export function createPostgresPrivateChannelUserRepository(
     async listMembershipsForUser(privateChannelUserId) {
       const { results = [] } = await db
         .prepare(
-          `SELECT m.*,
+          `SELECT ${rowColumns("private_channel_memberships", "m")},
                   c.name       AS channel_name,
                   c.is_default AS channel_is_default
              FROM private_channel_memberships m
@@ -424,7 +425,7 @@ export function createPostgresPrivateChannelUserRepository(
              FROM active_principal
           ON CONFLICT (channel_id, private_channel_user_id) DO UPDATE
              SET added_at = private_channel_memberships.added_at
-          RETURNING *`
+          RETURNING ${rowColumns("private_channel_memberships")}`
         )
         .bind(
           input.privateChannelUserId,

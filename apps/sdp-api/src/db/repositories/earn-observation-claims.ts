@@ -8,6 +8,7 @@ import {
 } from "@sdp/types/earn";
 import type { DatabaseClient } from "@/db/client";
 import { sqlLiteralList } from "@/db/postgres-utils";
+import { rowColumns } from "@/db/row-columns";
 import { FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL } from "./earn-redemption-release.repository";
 
 /** Scheduler ownership only; financial transitions stay in their domain repositories. */
@@ -80,7 +81,7 @@ export async function scheduleEarnObservations(
           observation_claim_until = NULL,
           observation_due_at = CASE WHEN decisions.eligible
             THEN now() + make_interval(secs => ?) ELSE NULL END
-      FROM decisions WHERE item.id = decisions.id RETURNING item.*`,
+      FROM decisions WHERE item.id = decisions.id RETURNING ${rowColumns(tables[kind], "item")}`,
     [environment, limit, token, EARN_FAST_OBSERVATION_LEASE_SECONDS]
   );
   return {
@@ -98,7 +99,7 @@ export async function readEarnRecoveryObservations(
 ): Promise<{ rows: Record<string, unknown>[]; skippedLeased: number }> {
   if (rows.length === 0) return { rows: [], skippedLeased: 0 };
   const observed = await db.queryMany<Record<string, unknown>>(
-    `SELECT item.*, (item.observation_claim_until > now()) IS TRUE AS observation_leased FROM ${tables[kind]} item
+    `SELECT ${rowColumns(tables[kind], "item")}, (item.observation_claim_until > now()) IS TRUE AS observation_leased FROM ${tables[kind]} item
       JOIN unnest(?::text[], ?::text[], ?::text[]) AS selected(id, organization_id, environment)
         ON item.id = selected.id AND item.organization_id = selected.organization_id
           AND item.environment = selected.environment
@@ -134,7 +135,7 @@ export async function claimSelectedEarnObservations(
     ) UPDATE ${tables[kind]} item SET observation_claim_token = ?,
       observation_claim_until = now() + make_interval(secs => ?),
           observation_due_at = now() + make_interval(secs => ?)
-      FROM candidates WHERE item.id = candidates.id RETURNING item.*`,
+      FROM candidates WHERE item.id = candidates.id RETURNING ${rowColumns(tables[kind], "item")}`,
     [
       rows.map((row) => row.id),
       rows.map((row) => row.organization_id),

@@ -8,6 +8,7 @@ import {
 import type { MovementId } from "@sdp/types/movements";
 import { isStoredDeadlineReached, timestampInputSchema } from "@sdp/types/timestamps";
 import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
+import { rowColumns } from "@/db/row-columns";
 import { conflict, notFound } from "@/lib/errors";
 import {
   ACTIVE_PHASES_SQL,
@@ -63,7 +64,7 @@ export class FireblocksProposalsRepository {
          WHERE c.id = ? AND c.organization_id = ? AND c.project_id = ? AND w.wallet_id = ? AND c.provider = 'fireblocks'
            AND c.status <> 'deactivated'
          FOR SHARE OF c
-         RETURNING *`,
+         RETURNING ${rowColumns("custody_proposals")}`,
         [
           id,
           JSON.stringify(binding),
@@ -94,7 +95,7 @@ export class FireblocksProposalsRepository {
     id: string
   ): Promise<FireblocksSigningProposalRow | null> {
     const raw = await tx.queryOne(
-      `SELECT * FROM custody_proposals WHERE id = ? AND organization_id = ? AND project_id = ?
+      `SELECT ${rowColumns("custody_proposals")} FROM custody_proposals WHERE id = ? AND organization_id = ? AND project_id = ?
        AND kind = 'sign_only' AND status = 'active' FOR UPDATE`,
       [id, this.scope.organizationId, this.scope.projectId]
     );
@@ -160,7 +161,7 @@ export class FireblocksProposalsRepository {
 
   async list(walletId: string, offset: number): Promise<FireblocksSigningProposalRow[]> {
     const rows = await this.db.queryMany<Record<string, unknown>>(
-      `SELECT * FROM custody_proposals WHERE organization_id = ? AND project_id = ?
+      `SELECT ${rowColumns("custody_proposals")} FROM custody_proposals WHERE organization_id = ? AND project_id = ?
         AND custody_wallet_id = ? AND kind = 'sign_only' AND status = 'active'
        ORDER BY created_at DESC, id DESC LIMIT 21 OFFSET ?`,
       [this.scope.organizationId, this.scope.projectId, walletId, offset]

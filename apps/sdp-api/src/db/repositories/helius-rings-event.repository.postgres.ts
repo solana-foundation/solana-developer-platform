@@ -1,4 +1,5 @@
 import type { DatabaseClient as AppDb } from "@/db/client";
+import { rowColumns } from "@/db/row-columns";
 import {
   type AppendHeliusRingsEventInput,
   DEFAULT_RINGS_EVENT_LIST_LIMIT,
@@ -33,7 +34,7 @@ export function createPostgresHeliusRingsEventRepository(db: AppDb): HeliusRings
         .prepare(
           `INSERT INTO helius_rings_events (id, operation_id, kind, payload)
            VALUES (?, ?, ?, ?::jsonb)
-           RETURNING *`
+           RETURNING ${rowColumns("helius_rings_events")}`
         )
         .bind(id, input.operationId, input.kind, payload)
         .first<Record<string, unknown>>();
@@ -46,7 +47,7 @@ export function createPostgresHeliusRingsEventRepository(db: AppDb): HeliusRings
     async listByOperation(input: ListHeliusRingsEventsInput) {
       const result = await db
         .prepare(
-          `SELECT * FROM helius_rings_events
+          `SELECT ${rowColumns("helius_rings_events")} FROM helius_rings_events
             WHERE operation_id = ?
             ORDER BY created_at ASC, id ASC
             LIMIT ?`

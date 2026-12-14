@@ -1,5 +1,6 @@
 import { HeliusRingsError } from "@sdp/helius-rings/errors";
 import type { DatabaseClient as AppDb } from "@/db/client";
+import { rowColumns } from "@/db/row-columns";
 import {
   DEFAULT_RINGS_IN_FLIGHT_SWEEP_LIMIT,
   DEFAULT_RINGS_OPERATION_LIST_LIMIT,
@@ -143,7 +144,9 @@ export function createPostgresHeliusRingsOperationRepository(
 
       return db.transaction(async (tx) => {
         const existing = await tx
-          .prepare("SELECT * FROM helius_rings_operations WHERE intent_key = ?")
+          .prepare(
+            `SELECT ${rowColumns("helius_rings_operations")} FROM helius_rings_operations WHERE intent_key = ?`
+          )
           .bind(input.intentKey)
           .first<Record<string, unknown>>();
         if (existing) return { operation: mapRow(existing), reserved: false };
@@ -191,7 +194,7 @@ export function createPostgresHeliusRingsOperationRepository(
              -- insert. Assigning updated_at to itself makes RETURNING emit the
              -- row that is already there without altering it.
              DO UPDATE SET updated_at = helius_rings_operations.updated_at
-             RETURNING *`
+             RETURNING ${rowColumns("helius_rings_operations")}`
           )
           .bind(
             id,
@@ -244,7 +247,7 @@ export function createPostgresHeliusRingsOperationRepository(
     async getOperationById(input: HeliusRingsProjectScope & { id: string }) {
       const row = await db
         .prepare(
-          `SELECT * FROM helius_rings_operations
+          `SELECT ${rowColumns("helius_rings_operations")} FROM helius_rings_operations
             WHERE id = ? AND organization_id = ? AND project_id = ?`
         )
         .bind(input.id, input.organizationId, input.projectId)
@@ -255,7 +258,7 @@ export function createPostgresHeliusRingsOperationRepository(
     async getOperationByIntentKey(input: HeliusRingsProjectScope & { intentKey: string }) {
       const row = await db
         .prepare(
-          `SELECT * FROM helius_rings_operations
+          `SELECT ${rowColumns("helius_rings_operations")} FROM helius_rings_operations
             WHERE intent_key = ? AND organization_id = ? AND project_id = ?`
         )
         .bind(input.intentKey, input.organizationId, input.projectId)
@@ -266,7 +269,7 @@ export function createPostgresHeliusRingsOperationRepository(
     async listOperationsByWallet(input: ListHeliusRingsOperationsByWalletInput) {
       const result = await db
         .prepare(
-          `SELECT * FROM helius_rings_operations
+          `SELECT ${rowColumns("helius_rings_operations")} FROM helius_rings_operations
             WHERE wallet_id = ? AND organization_id = ? AND project_id = ?
             ORDER BY created_at DESC, id DESC
             LIMIT ?`
@@ -284,7 +287,7 @@ export function createPostgresHeliusRingsOperationRepository(
     async listOperationsByProject(input: ListHeliusRingsOperationsByProjectInput) {
       const result = await db
         .prepare(
-          `SELECT * FROM helius_rings_operations
+          `SELECT ${rowColumns("helius_rings_operations")} FROM helius_rings_operations
             WHERE organization_id = ? AND project_id = ?
             ORDER BY created_at DESC, id DESC
             LIMIT ?`
@@ -321,7 +324,7 @@ export function createPostgresHeliusRingsOperationRepository(
             `UPDATE helius_rings_operations
                 SET ${assignments.join(", ")}
               WHERE id = ? AND organization_id = ? AND project_id = ?
-            RETURNING *`
+            RETURNING ${rowColumns("helius_rings_operations")}`
           )
           .bind(...values, input.id, input.organizationId, input.projectId)
           .first<Record<string, unknown>>();
@@ -350,7 +353,7 @@ export function createPostgresHeliusRingsOperationRepository(
               AND signed_transaction IS NULL
               AND last_valid_block_height IS NULL
               AND submission_started_at IS NULL
-          RETURNING *`
+          RETURNING ${rowColumns("helius_rings_operations")}`
         )
         .bind(
           input.signature,
@@ -375,7 +378,7 @@ export function createPostgresHeliusRingsOperationRepository(
               AND project_id = ?
               AND signed_transaction IS NOT NULL
               AND submission_started_at IS NULL
-          RETURNING *`
+          RETURNING ${rowColumns("helius_rings_operations")}`
         )
         .bind(input.at, input.id, input.organizationId, input.projectId)
         .first<Record<string, unknown>>();
@@ -385,7 +388,7 @@ export function createPostgresHeliusRingsOperationRepository(
     async listExpiredSubmissions(input: HeliusRingsExpiredSubmissionsInput) {
       const result = await db
         .prepare(
-          `SELECT * FROM helius_rings_operations
+          `SELECT ${rowColumns("helius_rings_operations")} FROM helius_rings_operations
             WHERE signed_transaction IS NOT NULL
               AND last_valid_block_height < ?
               AND state IN ('submitted', 'indexing')
@@ -405,7 +408,7 @@ export function createPostgresHeliusRingsOperationRepository(
       // index gives them a constraint name.
       const row = await db
         .prepare(
-          `SELECT * FROM helius_rings_operations
+          `SELECT ${rowColumns("helius_rings_operations")} FROM helius_rings_operations
             WHERE wallet_id = ?
               AND organization_id = ?
               AND project_id = ?
@@ -440,7 +443,7 @@ export function createPostgresHeliusRingsOperationRepository(
               AND organization_id = ?
               AND project_id = ?
               AND state = 'failed'
-          RETURNING *`
+          RETURNING ${rowColumns("helius_rings_operations")}`
         )
         .bind(input.photonIndexedAt, input.id, input.organizationId, input.projectId)
         .first<Record<string, unknown>>();
@@ -460,7 +463,7 @@ export function createPostgresHeliusRingsOperationRepository(
               AND project_id = ?
               AND state = 'failed'
               AND signed_transaction IS NOT NULL
-          RETURNING *`
+          RETURNING ${rowColumns("helius_rings_operations")}`
         )
         .bind(input.id, input.organizationId, input.projectId)
         .first<Record<string, unknown>>();
@@ -470,7 +473,7 @@ export function createPostgresHeliusRingsOperationRepository(
     async listSignedFailures(input: { limit?: number }) {
       const result = await db
         .prepare(
-          `SELECT * FROM helius_rings_operations
+          `SELECT ${rowColumns("helius_rings_operations")} FROM helius_rings_operations
             WHERE state = 'failed'
               AND signed_transaction IS NOT NULL
             ORDER BY updated_at ASC
@@ -484,7 +487,7 @@ export function createPostgresHeliusRingsOperationRepository(
     async listDeletedOrganizationExpiredFailures(input: HeliusRingsExpiredSubmissionsInput) {
       const result = await db
         .prepare(
-          `SELECT op.* FROM helius_rings_operations op
+          `SELECT ${rowColumns("helius_rings_operations", "op")} FROM helius_rings_operations op
              JOIN organizations o ON o.id = op.organization_id
             WHERE o.status = 'deleted'
               AND op.state = 'failed'
@@ -510,7 +513,7 @@ export function createPostgresHeliusRingsOperationRepository(
       // needs to upgrade so an operator can void the wallet's blocked slot.
       const result = await db
         .prepare(
-          `SELECT * FROM helius_rings_operations
+          `SELECT ${rowColumns("helius_rings_operations")} FROM helius_rings_operations
             WHERE state = 'failed'
               AND signed_transaction IS NOT NULL
               AND failure_code IS NOT NULL
@@ -542,7 +545,7 @@ export function createPostgresHeliusRingsOperationRepository(
               AND signed_transaction IS NOT NULL
               AND failure_code IS NOT NULL
               AND failure_code <> 'manual_reconciliation_required'
-          RETURNING *`
+          RETURNING ${rowColumns("helius_rings_operations")}`
         )
         .bind(input.id, input.organizationId, input.projectId)
         .first<Record<string, unknown>>();
@@ -580,7 +583,7 @@ export function createPostgresHeliusRingsOperationRepository(
                     retryable = ?,
                     updated_at = sdp_iso_now()
               WHERE id = ? AND organization_id = ? AND project_id = ?
-            RETURNING *`
+            RETURNING ${rowColumns("helius_rings_operations")}`
           )
           .bind(
             input.code,
@@ -600,7 +603,7 @@ export function createPostgresHeliusRingsOperationRepository(
       const placeholders = IN_FLIGHT_STATES.map(() => "?").join(", ");
       const result = await db
         .prepare(
-          `SELECT * FROM helius_rings_operations
+          `SELECT ${rowColumns("helius_rings_operations")} FROM helius_rings_operations
             WHERE state IN (${placeholders})
               AND updated_at < ?
             ORDER BY updated_at ASC, id ASC
@@ -617,7 +620,9 @@ export function createPostgresHeliusRingsOperationRepository(
 
     async getTimelock(input: { operationId: string }) {
       const row = await db
-        .prepare(`SELECT * FROM helius_rings_timelocks WHERE operation_id = ?`)
+        .prepare(
+          `SELECT ${rowColumns("helius_rings_timelocks")} FROM helius_rings_timelocks WHERE operation_id = ?`
+        )
         .bind(input.operationId)
         .first<Record<string, unknown>>();
       return row ? mapTimelockRow(row) : null;
@@ -626,7 +631,7 @@ export function createPostgresHeliusRingsOperationRepository(
     async listReleasableTimelocks(input: { asOf: string; limit?: number }) {
       const result = await db
         .prepare(
-          `SELECT * FROM helius_rings_timelocks
+          `SELECT ${rowColumns("helius_rings_timelocks")} FROM helius_rings_timelocks
             WHERE released_at IS NULL AND unlock_at <= ?
             ORDER BY unlock_at ASC, operation_id ASC
             LIMIT ?`
@@ -644,7 +649,7 @@ export function createPostgresHeliusRingsOperationRepository(
           `UPDATE helius_rings_timelocks
               SET released_at = ?
             WHERE operation_id = ? AND released_at IS NULL
-          RETURNING *`
+          RETURNING ${rowColumns("helius_rings_timelocks")}`
         )
         .bind(input.releasedAt, input.operationId)
         .first<Record<string, unknown>>();

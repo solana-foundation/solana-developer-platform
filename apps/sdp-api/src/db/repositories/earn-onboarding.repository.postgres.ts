@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { DatabaseExecutor } from "@/db/client";
+import { rowColumns } from "@/db/row-columns";
 import {
   type EarnOnboardingRepository,
   type EarnOnboardingScope,
@@ -60,7 +61,7 @@ export function createPostgresEarnOnboardingRepository(
       // live row per scope.
       const row = await db
         .prepare(
-          `SELECT * FROM earn_onboarding_customers WHERE ${scopeWhere} AND status <> 'archived'`
+          `SELECT ${rowColumns("earn_onboarding_customers")} FROM earn_onboarding_customers WHERE ${scopeWhere} AND status <> 'archived'`
         )
         .bind(...scopeValues(scope))
         .first<Record<string, unknown>>();
@@ -70,7 +71,7 @@ export function createPostgresEarnOnboardingRepository(
       const row = await db
         .prepare(`INSERT INTO earn_onboarding_customers
         (id, organization_id, project_id, environment, provider, counterparty_id, moderator_guid, entity_type)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING *`)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING ${rowColumns("earn_onboarding_customers")}`)
         .bind(
           `earn_customer_${crypto.randomUUID()}`,
           ...scopeValues(scope),
@@ -85,7 +86,7 @@ export function createPostgresEarnOnboardingRepository(
         .prepare(`UPDATE earn_onboarding_customers
         SET organization_guid = ?, person_guid = ?, status = 'linked', updated_at = sdp_iso_now()
         WHERE ${scopeWhere} AND moderator_guid = ? AND status = 'claimed'
-        AND organization_guid IS NULL AND person_guid IS NULL RETURNING *`)
+        AND organization_guid IS NULL AND person_guid IS NULL RETURNING ${rowColumns("earn_onboarding_customers")}`)
         .bind(input.organizationGuid, input.personGuid, ...scopeValues(scope), input.moderatorGuid)
         .first<Record<string, unknown>>();
       return row === null ? null : earnOnboardingCustomerSchema.parse(row);
@@ -129,7 +130,7 @@ export function createPostgresEarnOnboardingRepository(
     },
     async findByWallet(scope, owner) {
       const row = await db
-        .prepare(`SELECT c.* FROM earn_onboarding_customers c
+        .prepare(`SELECT ${rowColumns("earn_onboarding_customers", "c")} FROM earn_onboarding_customers c
         JOIN earn_onboarding_wallets w USING (organization_id, project_id, environment, provider, counterparty_id)
         JOIN counterparties p ON p.id = c.counterparty_id AND p.organization_id = c.organization_id AND p.project_id = c.project_id
         WHERE c.organization_id = ? AND c.project_id = ? AND c.environment = ? AND c.provider = ?

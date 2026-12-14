@@ -7,6 +7,7 @@ import { timestampInputSchema } from "@sdp/types/timestamps";
 import { z } from "zod";
 import type { DatabaseExecutor } from "@/db/client";
 import { currentDatabaseIdentity } from "@/db/identity";
+import { rowColumns } from "@/db/row-columns";
 import { moneyPrincipalSchema } from "@/lib/money-principal";
 import { assertTenantClaim, type TenantScope, TenantScopeViolationError } from "@/lib/tenant-scope";
 import {
@@ -120,7 +121,7 @@ export function createPostgresCustodyProposalsRepository(
   ): Promise<CustodyProposalRow | null> => {
     assertScope(input);
     const row = await db.queryOne(
-      `SELECT * FROM custody_proposals
+      `SELECT ${rowColumns("custody_proposals")} FROM custody_proposals
         WHERE payment_transfer_id = ? AND organization_id = ? AND project_id = ? AND status = 'active'`,
       [input.transferId, input.organizationId, input.projectId]
     );
@@ -131,7 +132,7 @@ export function createPostgresCustodyProposalsRepository(
     async listForWallet(input) {
       assertScope(input);
       const rows = await db.queryMany(
-        `SELECT * FROM custody_proposals
+        `SELECT ${rowColumns("custody_proposals")} FROM custody_proposals
           WHERE organization_id = ? AND project_id = ? AND custody_wallet_id = ?
             AND kind = 'transfer' AND provider = ? AND status = 'active'
           ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
@@ -183,7 +184,7 @@ export function createPostgresCustodyProposalsRepository(
             AND cp.status = 'active' AND cp.provider_phase IN (${ACTIVE_PHASES_SQL})
             AND ${SUBMISSION_GRACE_SQL}
             AND (cp.last_polled_at IS NULL OR sdp_try_parse_timestamp(cp.last_polled_at) < ?::timestamptz)
-          RETURNING cp.*`,
+          RETURNING ${rowColumns("custody_proposals", "cp")}`,
         [
           now,
           input.transferId,
@@ -248,8 +249,8 @@ export function createPostgresCustodyProposalsRepository(
          ), due AS (SELECT * FROM priority UNION ALL SELECT * FROM ordinary), claimed AS (
            UPDATE custody_proposals cp
               SET recheck_requested_at = NULL, last_checked_at = ?, next_check_at = ?
-             FROM due WHERE cp.id = due.id RETURNING cp.*
-         ) SELECT cp.* FROM claimed cp JOIN due ON cp.id = due.id
+             FROM due WHERE cp.id = due.id RETURNING ${rowColumns("custody_proposals", "cp")}
+         ) SELECT ${rowColumns("custody_proposals", "cp")} FROM claimed cp JOIN due ON cp.id = due.id
             ORDER BY due.priority_requested DESC, due.requested_at, due.scheduled_at, cp.id`,
         [
           input.environment,
@@ -284,7 +285,7 @@ export function createPostgresCustodyProposalsRepository(
       assertSystem("listUnalerted");
       const scope = recoveryScopeWhere(input);
       const rows = await db.queryMany(
-        `SELECT cp.* FROM custody_proposals cp
+        `SELECT ${rowColumns("custody_proposals", "cp")} FROM custody_proposals cp
           JOIN payment_transfers pt ON pt.id = cp.payment_transfer_id
           JOIN projects p ON p.id = cp.project_id
          WHERE p.environment = ? AND cp.status = 'active' AND cp.authorization_state IN (${UNALERTED_STATES_SQL})

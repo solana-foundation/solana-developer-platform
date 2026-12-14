@@ -4,6 +4,7 @@ import { type OperationReference, TERMINAL_OPERATION_STATUSES } from "@sdp/types
 import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
 import { sqlLiteralList } from "@/db/postgres-utils";
 import type { EarnWalletWithdrawalRequestTransactionRow } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
+import { rowColumns } from "@/db/row-columns";
 import { conflict, internalError, notFound } from "@/lib/errors";
 
 /** Current-request release has no historical redemption or economic payout claim. */
@@ -156,7 +157,7 @@ async function lockBuild(
 ): Promise<EarnWalletWithdrawalRequestTransactionRow | null> {
   if (attempt.buildRef?.kind !== "earn.queued_transaction") return null;
   const build = await tx.queryOne<EarnWalletWithdrawalRequestTransactionRow>(
-    `SELECT * FROM earn_wallet_withdrawal_request_transactions
+    `SELECT ${rowColumns("earn_wallet_withdrawal_request_transactions")} FROM earn_wallet_withdrawal_request_transactions
      WHERE id = ? AND organization_id = ? AND project_id = ? AND environment = ? FOR UPDATE`,
     [attempt.buildRef.id, ...values(scope)]
   );
@@ -168,7 +169,7 @@ async function requireAttempt(
   input: CurrentRedemptionReleaseInput
 ): Promise<ReleaseBuild> {
   const row = await tx.queryOne<ReleaseBuild>(
-    `SELECT build.*, attempt.signed_transaction, attempt.signature, attempt.execution_requested_at
+    `SELECT ${rowColumns("earn_wallet_withdrawal_request_transactions", "build")}, attempt.signed_transaction, attempt.signature, attempt.execution_requested_at
      FROM operations operation
      JOIN operation_attempts attempt ON attempt.operation_id = operation.id
        AND attempt.organization_id = operation.organization_id
@@ -367,7 +368,7 @@ export function createCurrentRedemptionReleaseRepository(
         const updated = await tx.queryOne<EarnWalletWithdrawalRequestTransactionRow>(
           `UPDATE earn_wallet_withdrawal_request_transactions
            SET release_finalized_at = COALESCE(release_finalized_at, sdp_iso_now()), updated_at = sdp_iso_now()
-           WHERE id = ? AND organization_id = ? AND project_id = ? AND environment = ? RETURNING *`,
+           WHERE id = ? AND organization_id = ? AND project_id = ? AND environment = ? RETURNING ${rowColumns("earn_wallet_withdrawal_request_transactions")}`,
           [input.transactionId, ...values(input)]
         );
         if (updated === null) throw notFound("Current redemption release");
@@ -390,7 +391,7 @@ export function createCurrentRedemptionReleaseRepository(
            SET release_absence_observed_at = COALESCE(release_absence_observed_at, sdp_iso_now()),
              updated_at = sdp_iso_now()
            WHERE id = ? AND organization_id = ? AND project_id = ? AND environment = ?
-             AND release_finalized_at IS NULL RETURNING *`,
+             AND release_finalized_at IS NULL RETURNING ${rowColumns("earn_wallet_withdrawal_request_transactions")}`,
           [input.transactionId, ...values(input)]
         );
         if (updated === null) throw conflict("Redemption release already finalized");

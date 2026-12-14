@@ -2,6 +2,7 @@ import { formatDecimalAmount } from "@sdp/solana/amount";
 import type { Token, TokenExtensionsConfig, TokenStatus, TokenTemplate } from "@sdp/types/tokens";
 import type { DatabaseClient as AppDb } from "@/db/client";
 import { buildInClause, parsePostgresJsonOr } from "@/db/postgres-utils";
+import { rowColumns } from "@/db/row-columns";
 import { assertTenantClaim, type TenantScope, TenantScopeViolationError } from "@/lib/tenant-scope";
 import type { ListTokensOptions, TokenRepository } from "./token.repository";
 
@@ -63,7 +64,7 @@ export function createPostgresTokenRepository(db: AppDb, scope: TenantScope): To
     async getById(tokenId: string) {
       const row = await db
         .prepare(
-          `SELECT *
+          `SELECT ${rowColumns("issued_tokens")}
            FROM issued_tokens
            WHERE id = ? AND organization_id = ? AND project_id = ?`
         )
@@ -140,7 +141,7 @@ export function createPostgresTokenRepository(db: AppDb, scope: TenantScope): To
           .first<{ count: number }>(),
         db
           .prepare(
-            `SELECT *
+            `SELECT ${rowColumns("issued_tokens")}
              FROM issued_tokens
              WHERE ${whereClause}
              ORDER BY created_at DESC

@@ -1,4 +1,5 @@
 import type { DatabaseClient as AppDb } from "@/db/client";
+import { rowColumns } from "@/db/row-columns";
 import { conflict } from "@/lib/errors";
 import {
   generatePrivateChannelVerifiedWalletId,
@@ -37,7 +38,7 @@ export function createPostgresPrivateChannelVerifiedWalletRepository(
                    verified_at = sdp_iso_now(),
                    updated_at = sdp_iso_now()
              WHERE private_channel_verified_wallets.user_id = excluded.user_id
-          RETURNING *`
+          RETURNING ${rowColumns("private_channel_verified_wallets")}`
         )
         .bind(
           input.userId,
@@ -71,7 +72,7 @@ export function createPostgresPrivateChannelVerifiedWalletRepository(
              ON CONFLICT (user_id, instance_id, pubkey) DO UPDATE
                SET wallet_id = excluded.wallet_id,
                    updated_at = sdp_iso_now()
-          RETURNING *`
+          RETURNING ${rowColumns("private_channel_wallet_revocations")}`
         )
         .bind(
           generatePrivateChannelVerifiedWalletId(),
@@ -92,7 +93,7 @@ export function createPostgresPrivateChannelVerifiedWalletRepository(
     async listPendingRevocations(userId: string, instanceId: string) {
       const result = await db
         .prepare(
-          `SELECT * FROM private_channel_wallet_revocations
+          `SELECT ${rowColumns("private_channel_wallet_revocations")} FROM private_channel_wallet_revocations
              WHERE user_id = ?
                AND instance_id = ?
              ORDER BY created_at ASC, id ASC`
@@ -133,7 +134,7 @@ export function createPostgresPrivateChannelVerifiedWalletRepository(
     async findByInstanceAndPubkey(scope, instanceId, pubkey) {
       const row = await db
         .prepare(
-          `SELECT * FROM private_channel_verified_wallets
+          `SELECT ${rowColumns("private_channel_verified_wallets")} FROM private_channel_verified_wallets
              WHERE organization_id = ?
                AND project_id = ?
                AND instance_id = ?
@@ -148,7 +149,7 @@ export function createPostgresPrivateChannelVerifiedWalletRepository(
     async listByUserAndInstance(userId: string, instanceId: string) {
       const result = await db
         .prepare(
-          `SELECT * FROM private_channel_verified_wallets
+          `SELECT ${rowColumns("private_channel_verified_wallets")} FROM private_channel_verified_wallets
              WHERE user_id = ?
                AND instance_id = ?
              ORDER BY verified_at DESC, id DESC`
@@ -165,7 +166,7 @@ export function createPostgresPrivateChannelVerifiedWalletRepository(
       // credited balance spendable — so the newest row is a fine witness.
       const row = await db
         .prepare(
-          `SELECT * FROM private_channel_verified_wallets
+          `SELECT ${rowColumns("private_channel_verified_wallets")} FROM private_channel_verified_wallets
              WHERE instance_id = ?
                AND pubkey = ?
              ORDER BY verified_at DESC, id DESC

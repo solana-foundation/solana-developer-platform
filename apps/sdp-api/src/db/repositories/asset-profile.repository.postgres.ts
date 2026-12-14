@@ -6,6 +6,7 @@ import type {
 } from "@sdp/types/asset-profiles";
 import type { DatabaseClient as AppDb } from "@/db/client";
 import { buildInClause } from "@/db/postgres-utils";
+import { rowColumns } from "@/db/row-columns";
 import type {
   ArchiveAssetProfileInput,
   AssetProfileRow,
@@ -41,7 +42,7 @@ async function getAssetProfileByIdInternal(
 ): Promise<AssetProfileRow | null> {
   const row = await db
     .prepare(
-      `SELECT * FROM asset_profiles
+      `SELECT ${rowColumns("asset_profiles")} FROM asset_profiles
          WHERE id = ?
            AND organization_id = ?
            AND project_id = ?`
@@ -164,7 +165,7 @@ export function createPostgresAssetProfilesRepository(db: AppDb): AssetProfilesR
     async getAssetProfileById(params) {
       const row = await db
         .prepare(
-          `SELECT * FROM asset_profiles
+          `SELECT ${rowColumns("asset_profiles")} FROM asset_profiles
              WHERE id = ?
                AND organization_id = ?
                AND project_id = ?
@@ -178,7 +179,7 @@ export function createPostgresAssetProfilesRepository(db: AppDb): AssetProfilesR
     async getActiveAssetProfileByTokenId(params) {
       const row = await db
         .prepare(
-          `SELECT * FROM asset_profiles
+          `SELECT ${rowColumns("asset_profiles")} FROM asset_profiles
              WHERE token_id = ?
                AND organization_id = ?
                AND project_id = ?
@@ -234,7 +235,7 @@ export function createPostgresAssetProfilesRepository(db: AppDb): AssetProfilesR
       const [rowsResult, countRow] = await Promise.all([
         db
           .prepare(
-            `SELECT *
+            `SELECT ${rowColumns("asset_profiles")}
                FROM asset_profiles
               ${whereClause}
               ORDER BY created_at DESC, id DESC

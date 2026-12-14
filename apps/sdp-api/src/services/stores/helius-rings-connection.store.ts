@@ -1,5 +1,6 @@
 import { HELIUS_RINGS_SETTLED_OPERATION_STATUSES } from "@sdp/types/helius-rings";
 import type { DatabaseExecutor } from "@/db/client";
+import { rowColumns } from "@/db/row-columns";
 import type { StoredCredentialSecret } from "@/services/credential-secret-store";
 
 const SETTLED_OPERATION_STATUSES = `(${HELIUS_RINGS_SETTLED_OPERATION_STATUSES.map((status) => `'${status}'`).join(", ")})`;
@@ -111,7 +112,7 @@ export class HeliusRingsConnectionStore {
          provider_credential_scope_key, network, status, is_default,
          allow_insecure_http, display_metadata, activated_at, created_by
        ) VALUES (?, ?, ?, ?, ?, ?, 'devnet', 'active', ?, ?, ?::jsonb, sdp_iso_now(), ?)
-       RETURNING *`,
+       RETURNING ${rowColumns("helius_rings_connections")}`,
       [
         input.id,
         input.organizationId,
@@ -195,7 +196,7 @@ export class HeliusRingsConnectionStore {
       `UPDATE helius_rings_connections
           SET is_default = TRUE, updated_at = sdp_iso_now()
         WHERE id = ? AND organization_id = ? AND project_id = ? AND status = 'active'
-        RETURNING *`,
+        RETURNING ${rowColumns("helius_rings_connections")}`,
       [connectionId, organizationId, projectId]
     );
   }
@@ -211,7 +212,7 @@ export class HeliusRingsConnectionStore {
               deactivated_at = sdp_iso_now(), updated_at = sdp_iso_now()
         WHERE id = ? AND organization_id = ? AND project_id = ?
           AND status <> 'deactivated' AND is_default = FALSE
-        RETURNING *`,
+        RETURNING ${rowColumns("helius_rings_connections")}`,
       [connectionId, organizationId, projectId]
     );
   }

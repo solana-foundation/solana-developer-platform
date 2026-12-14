@@ -1,6 +1,7 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { PrivateChannelTransferContext } from "@sdp/types/private-channels";
 import type { DatabaseClient as AppDb } from "@/db/client";
+import { rowColumns } from "@/db/row-columns";
 import {
   type CreateDepositInput,
   type DepositProjectScope,
@@ -75,7 +76,7 @@ export function createPostgresPrivateChannelDepositRepository(
              )
              SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?
                FROM admitting_instance
-          RETURNING *`
+          RETURNING ${rowColumns("private_channel_deposits")}`
         )
         .bind(
           input.instanceId,
@@ -99,7 +100,7 @@ export function createPostgresPrivateChannelDepositRepository(
     async findDepositByIdempotency(scope: DepositProjectScope & { idempotencyKey: string }) {
       const row = await db
         .prepare(
-          `SELECT * FROM private_channel_deposits
+          `SELECT ${rowColumns("private_channel_deposits")} FROM private_channel_deposits
              WHERE organization_id = ? AND project_id = ? AND idempotency_key = ?`
         )
         .bind(scope.organizationId, scope.projectId, scope.idempotencyKey)
@@ -122,7 +123,7 @@ export function createPostgresPrivateChannelDepositRepository(
             WHERE id = ?
               AND (?::text IS NULL OR status = ?)
               AND (?::boolean IS NOT TRUE OR signature IS NULL)
-          RETURNING *`
+          RETURNING ${rowColumns("private_channel_deposits")}`
         )
         .bind(
           input.status,
@@ -141,7 +142,7 @@ export function createPostgresPrivateChannelDepositRepository(
     async getDepositById(scope: DepositProjectScope & { id: string }) {
       const row = await db
         .prepare(
-          `SELECT * FROM private_channel_deposits
+          `SELECT ${rowColumns("private_channel_deposits")} FROM private_channel_deposits
              WHERE organization_id = ? AND project_id = ? AND id = ?`
         )
         .bind(scope.organizationId, scope.projectId, scope.id)
@@ -152,7 +153,7 @@ export function createPostgresPrivateChannelDepositRepository(
     async listDepositsByProject(scope: DepositProjectScope) {
       const result = await db
         .prepare(
-          `SELECT * FROM private_channel_deposits
+          `SELECT ${rowColumns("private_channel_deposits")} FROM private_channel_deposits
              WHERE organization_id = ? AND project_id = ?
              ORDER BY created_at DESC, id DESC`
         )
@@ -164,7 +165,7 @@ export function createPostgresPrivateChannelDepositRepository(
     async listNonTerminalByProject(scope: DepositProjectScope) {
       const result = await db
         .prepare(
-          `SELECT * FROM private_channel_deposits
+          `SELECT ${rowColumns("private_channel_deposits")} FROM private_channel_deposits
              WHERE organization_id = ? AND project_id = ?
                AND status IN ('pending', 'submitted', 'confirmed')
              ORDER BY updated_at ASC, id ASC`
@@ -180,7 +181,7 @@ export function createPostgresPrivateChannelDepositRepository(
           // Tie-broken because of the LIMIT: this is the cron's work queue, so
           // rows sharing an updated_at at the cutoff would otherwise be included
           // or dropped arbitrarily from tick to tick, and one could be starved.
-          `SELECT x.* FROM private_channel_deposits x
+          `SELECT ${rowColumns("private_channel_deposits", "x")} FROM private_channel_deposits x
              JOIN projects p ON p.id = x.project_id
              WHERE p.environment = ?
                AND x.status IN ('pending', 'submitted', 'confirmed')

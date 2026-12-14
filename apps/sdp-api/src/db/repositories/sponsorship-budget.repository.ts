@@ -6,6 +6,7 @@ import {
   DatabaseIdentityError,
   runWithSystemDatabaseIdentity,
 } from "@/db/identity";
+import { rowColumns } from "@/db/row-columns";
 
 export const SPONSORSHIP_BREAKER_OPERATOR = "system:sponsorship-breaker";
 
@@ -157,7 +158,7 @@ export class SponsorshipBudgetRepository {
 
   async getGlobalPolicy(network: SponsorshipNetwork): Promise<SponsorshipBudgetPolicy | null> {
     const row = await this.db.queryOne<PolicyRow>(
-      `SELECT * FROM sponsorship_budget_policies
+      `SELECT ${rowColumns("sponsorship_budget_policies")} FROM sponsorship_budget_policies
        WHERE network = ? AND scope_type = 'global' AND scope_id IS NULL`,
       [network]
     );
@@ -166,7 +167,7 @@ export class SponsorshipBudgetRepository {
 
   async listPolicies(network?: SponsorshipNetwork): Promise<SponsorshipBudgetPolicy[]> {
     const rows = await this.db.queryMany<PolicyRow>(
-      `SELECT * FROM sponsorship_budget_policies
+      `SELECT ${rowColumns("sponsorship_budget_policies")} FROM sponsorship_budget_policies
        WHERE (?::text IS NULL OR network = ?)
        ORDER BY network, CASE scope_type WHEN 'global' THEN 0 WHEN 'organization' THEN 1 ELSE 2 END,
                 scope_id NULLS FIRST`,
@@ -181,7 +182,7 @@ export class SponsorshipBudgetRepository {
     projectId: string;
   }): Promise<SponsorshipBudgetPolicy[]> {
     const rows = await this.db.queryMany<PolicyRow>(
-      `SELECT DISTINCT ON (scope_type) *
+      `SELECT DISTINCT ON (scope_type) ${rowColumns("sponsorship_budget_policies")}
        FROM sponsorship_budget_policies
        WHERE network = ?
          AND (
@@ -224,7 +225,7 @@ export class SponsorshipBudgetRepository {
   }): Promise<SponsorshipBudgetPolicy> {
     return this.db.transaction(async (tx) => {
       const existing = await tx.queryOne<PolicyRow>(
-        `SELECT * FROM sponsorship_budget_policies
+        `SELECT ${rowColumns("sponsorship_budget_policies")} FROM sponsorship_budget_policies
          WHERE network = ? AND scope_type = ? AND scope_id IS NOT DISTINCT FROM ?
          FOR UPDATE`,
         [input.network, input.scopeType, input.scopeId]
@@ -252,7 +253,7 @@ export class SponsorshipBudgetRepository {
            updated_by = EXCLUDED.updated_by,
            update_reason = EXCLUDED.update_reason,
            updated_at = sdp_iso_now()
-         RETURNING *`,
+         RETURNING ${rowColumns("sponsorship_budget_policies")}`,
         [
           id,
           input.network,
@@ -393,7 +394,7 @@ export class SponsorshipBudgetRepository {
            AND (?::int IS NULL OR version = ?)
            AND (enabled <> ?
                 OR (? = TRUE AND ? = FALSE AND (updated_by <> ? OR update_reason <> ?)))
-         RETURNING *`,
+         RETURNING ${rowColumns("sponsorship_budget_policies")}`,
         [
           input.enabled,
           input.operator,
@@ -471,7 +472,7 @@ export class SponsorshipBudgetRepository {
            SET enabled = TRUE, version = version + 1, updated_by = ?, update_reason = ?, updated_at = sdp_iso_now()
          WHERE network = ? AND scope_type = 'global' AND scope_id IS NULL
            AND enabled = FALSE AND updated_by = ? AND update_reason = ?
-         RETURNING *`,
+         RETURNING ${rowColumns("sponsorship_budget_policies")}`,
         [
           SPONSORSHIP_BREAKER_OPERATOR,
           reason,

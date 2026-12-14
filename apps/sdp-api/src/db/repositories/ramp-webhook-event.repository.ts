@@ -15,6 +15,7 @@ import {
 import { z } from "zod";
 import type { DatabaseClient as AppDb } from "@/db/client";
 import { appendStoredTimestampRange } from "@/db/postgres-utils";
+import { rowColumns } from "@/db/row-columns";
 
 function generateRampWebhookEventId(): string {
   return `rwe_${crypto.randomUUID()}`;
@@ -201,7 +202,7 @@ export function createPostgresRampWebhookEventsRepository(db: AppDb): RampWebhoo
         .prepare(
           `INSERT INTO ramp_webhook_events (id, provider, environment, payload)
            VALUES (?, ?, ?, ?)
-           RETURNING *`
+           RETURNING ${rowColumns("ramp_webhook_events")}`
         )
         .bind(
           generateRampWebhookEventId(),
@@ -225,7 +226,7 @@ export function createPostgresRampWebhookEventsRepository(db: AppDb): RampWebhoo
            ON CONFLICT (provider, environment, provider_event_id)
              WHERE status <> 'archived' AND provider_event_id IS NOT NULL
            DO NOTHING
-           RETURNING *`
+           RETURNING ${rowColumns("ramp_webhook_events")}`
         )
         .bind(
           generateRampWebhookEventId(),
@@ -240,7 +241,7 @@ export function createPostgresRampWebhookEventsRepository(db: AppDb): RampWebhoo
       }
       const existing = await db
         .prepare(
-          `SELECT * FROM ramp_webhook_events
+          `SELECT ${rowColumns("ramp_webhook_events")} FROM ramp_webhook_events
            WHERE provider = ? AND environment = ? AND provider_event_id = ?`
         )
         .bind(input.provider, input.environment, input.providerEventId)
@@ -343,7 +344,7 @@ export function createPostgresRampWebhookEventsRepository(db: AppDb): RampWebhoo
               LIMIT ?
               FOR UPDATE SKIP LOCKED
            )
-           RETURNING *`
+           RETURNING ${rowColumns("ramp_webhook_events")}`
         )
         .bind(
           ...ageValues,
@@ -366,7 +367,7 @@ export function createPostgresRampWebhookEventsRepository(db: AppDb): RampWebhoo
            WHERE status = 'pending' AND attempts >= ?
              AND sdp_try_parse_timestamp(updated_at) <= ?::timestamptz
              AND provider = ANY(?::text[]) AND provider <> ALL(?::text[]) AND environment = ANY(?::text[])
-           RETURNING *`
+           RETURNING ${rowColumns("ramp_webhook_events")}`
         )
         .bind(
           input.appRevision,
@@ -398,7 +399,7 @@ export function createPostgresRampWebhookEventsRepository(db: AppDb): RampWebhoo
               LIMIT 100
               FOR UPDATE SKIP LOCKED
            )
-           RETURNING *`
+           RETURNING ${rowColumns("ramp_webhook_events")}`
         )
         .bind(
           input.appRevision,

@@ -9,6 +9,7 @@ import {
 import { z } from "zod";
 import type { DatabaseExecutor } from "@/db/client";
 import { parsePostgresJson } from "@/db/postgres-utils";
+import { rowColumns } from "@/db/row-columns";
 import type { CredentialSecretStorageBackend } from "@/services/credential-secret-store";
 
 const storedPolicySchema = z.object({
@@ -66,7 +67,7 @@ export class CustodyPolicyStore {
         LIMIT ? FOR UPDATE OF w SKIP LOCKED
       ), claimed AS (
         UPDATE custody_wallets w SET policy_check_claimed_at = clock_timestamp()
-        FROM due WHERE w.id = due.id RETURNING w.*
+        FROM due WHERE w.id = due.id RETURNING ${rowColumns("custody_wallets", "w")}
       )
       SELECT w.id, w.wallet_id, c.organization_id, c.project_id, w.custody_connection_id,
         c.provider, c.provider_credential_id, pc.credential_version, pc.source,

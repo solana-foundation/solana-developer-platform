@@ -26,6 +26,7 @@ import {
   escapeLikePattern,
   sqlLiteralList,
 } from "@/db/postgres-utils";
+import { rowColumns } from "@/db/row-columns";
 import { moneyPrincipalSchema } from "@/lib/money-principal";
 import { assertTenantClaim, type TenantScope, TenantScopeViolationError } from "@/lib/tenant-scope";
 import { STATE_COLUMNS, stateValues } from "./custody-proposal-lifecycle";
@@ -227,7 +228,7 @@ type PaymentTransferProjectionRow = Record<string, unknown> & {
  * join that columns list reads. The mapper rejects a row missing the proposal columns.
  */
 const TRANSFER_ROW_SQL = {
-  columns: `pt.*, ${PAYMENT_TRANSACTION_KIND_SQL} AS kind,
+  columns: `${rowColumns("payment_transfers", "pt")}, ${PAYMENT_TRANSACTION_KIND_SQL} AS kind,
     cp.provider AS proposal_provider,
     cp.provider_phase AS proposal_provider_phase,
     cp.provider_status AS proposal_provider_status,
@@ -485,7 +486,7 @@ export function createPostgresPaymentsRepository(
          UPDATE payment_transfers
          SET ${assignments.join(", ")}
          WHERE ${scope.where}
-         RETURNING *
+         RETURNING ${rowColumns("payment_transfers")}
          )
          SELECT ${TRANSFER_ROW_SQL.columns} FROM pt ${TRANSFER_ROW_SQL.proposalJoin}`
       )
@@ -542,7 +543,7 @@ export function createPostgresPaymentsRepository(
              created_at,
              updated_at
            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, CASE WHEN ?::boolean THEN sdp_iso_now() END, sdp_iso_now(), sdp_iso_now())
-           RETURNING *
+           RETURNING ${rowColumns("payment_transfers")}
            ),
            cp AS (
              INSERT INTO custody_proposals
@@ -658,7 +659,7 @@ export function createPostgresPaymentsRepository(
                confirmed_at = CASE WHEN ?::boolean THEN COALESCE(confirmed_at, ?) ELSE confirmed_at END,
                updated_at = ?
            WHERE ${clauses.join(" AND ")}
-           RETURNING *
+           RETURNING ${rowColumns("payment_transfers")}
            )
            SELECT ${TRANSFER_ROW_SQL.columns} FROM pt ${TRANSFER_ROW_SQL.proposalJoin}`
         )
@@ -721,7 +722,7 @@ export function createPostgresPaymentsRepository(
                last_valid_block_height = ?::numeric,
                updated_at = ?
            WHERE ${scope.where}
-           RETURNING *
+           RETURNING ${rowColumns("payment_transfers")}
            )
            SELECT ${TRANSFER_ROW_SQL.columns} FROM pt ${TRANSFER_ROW_SQL.proposalJoin}`
         )
@@ -884,7 +885,7 @@ export function createPostgresPaymentsRepository(
            UPDATE payment_transfers
            SET submission_started_at = ?, updated_at = ?
            WHERE ${scope.where}
-           RETURNING *
+           RETURNING ${rowColumns("payment_transfers")}
            )
            SELECT ${TRANSFER_ROW_SQL.columns} FROM pt ${TRANSFER_ROW_SQL.proposalJoin}`
         )
@@ -1042,7 +1043,7 @@ export function createPostgresPaymentsRepository(
              SET provider_status_last_polled_at = ?
              FROM next
              WHERE payment_transfers.id = next.id
-             RETURNING payment_transfers.*
+             RETURNING ${rowColumns("payment_transfers", "payment_transfers")}
            )
            SELECT ${TRANSFER_ROW_SQL.columns}, p.environment AS project_environment
            FROM pt ${TRANSFER_ROW_SQL.proposalJoin} JOIN projects p ON p.id = pt.project_id`
@@ -1281,7 +1282,7 @@ export function createPostgresPaymentsRepository(
                SELECT 1 FROM projects p
                WHERE p.id = payment_transfers.project_id AND p.environment = ?
              )
-           RETURNING *
+           RETURNING ${rowColumns("payment_transfers")}
            )
            SELECT ${TRANSFER_ROW_SQL.columns} FROM pt ${TRANSFER_ROW_SQL.proposalJoin}`
         )

@@ -1,4 +1,5 @@
 import type { DatabaseClient as AppDb } from "@/db/client";
+import { rowColumns } from "@/db/row-columns";
 import type {
   HeliusRingsHealthRepository,
   HeliusRingsRuntimeHealthRow,
@@ -33,7 +34,7 @@ export function createPostgresHeliusRingsHealthRepository(db: AppDb): HeliusRing
              status = EXCLUDED.status,
              observed_at = EXCLUDED.observed_at,
              detail = EXCLUDED.detail
-           RETURNING *`
+           RETURNING ${rowColumns("helius_rings_runtime_health")}`
         )
         .bind(input.projectId, input.component, input.status, detail)
         .first<Record<string, unknown>>();
@@ -46,7 +47,7 @@ export function createPostgresHeliusRingsHealthRepository(db: AppDb): HeliusRing
     async listHealthByProject(input: { projectId: string }) {
       const result = await db
         .prepare(
-          `SELECT * FROM helius_rings_runtime_health
+          `SELECT ${rowColumns("helius_rings_runtime_health")} FROM helius_rings_runtime_health
             WHERE project_id = ?
             ORDER BY component ASC`
         )

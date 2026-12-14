@@ -1,4 +1,5 @@
 import type { PreparedStatement } from "@/db/client";
+import { rowColumns } from "@/db/row-columns";
 import { notFound } from "@/lib/errors";
 import type { SigningProviderType } from "@/services/adapters/signing";
 
@@ -137,7 +138,7 @@ export class CustodyConfigStore {
     await this.db.batch(statements);
 
     const row = await this.db
-      .prepare("SELECT * FROM custody_wallets WHERE id = ?")
+      .prepare(`SELECT ${rowColumns("custody_wallets")} FROM custody_wallets WHERE id = ?`)
       .bind(id)
       .first<CustodyWalletRow>();
 

@@ -1,5 +1,6 @@
 import type { DatabaseClient as AppDb } from "@/db/client";
 import { isPostgresUniqueViolation } from "@/db/postgres-utils";
+import { rowColumns } from "@/db/row-columns";
 import {
   generateHeliusRingsProjectRingId,
   type HeliusRingsProjectRingRepository,
@@ -70,11 +71,11 @@ export function createPostgresHeliusRingsProjectRingRepository(
              ring_program_id
            ) VALUES (?, ?, ?, ?, ?)
            ON CONFLICT (project_id, name)
-           -- Self-assignment so RETURNING * emits the row that already exists,
+           -- Self-assignment so RETURNING emits the row that already exists,
            -- program id and all: the caller decides whether that is a resume
            -- or a refused re-point of the name.
            DO UPDATE SET updated_at = helius_rings_project_rings.updated_at
-           RETURNING *`,
+           RETURNING ${rowColumns("helius_rings_project_rings")}`,
           [id, input.organizationId, input.projectId, input.name, input.ringProgramId]
         );
       } catch (error) {
@@ -86,7 +87,7 @@ export function createPostgresHeliusRingsProjectRingRepository(
     async listByProject(scope: HeliusRingsProjectScope) {
       const result = await db
         .prepare(
-          `SELECT * FROM helius_rings_project_rings
+          `SELECT ${rowColumns("helius_rings_project_rings")} FROM helius_rings_project_rings
             WHERE organization_id = ? AND project_id = ?
             ORDER BY created_at ASC, id ASC`
         )
@@ -98,7 +99,7 @@ export function createPostgresHeliusRingsProjectRingRepository(
     async getByName(key: HeliusRingsRingKey) {
       return firstRow(
         db,
-        `SELECT * FROM helius_rings_project_rings
+        `SELECT ${rowColumns("helius_rings_project_rings")} FROM helius_rings_project_rings
           WHERE organization_id = ? AND project_id = ? AND name = ?`,
         [key.organizationId, key.projectId, key.name]
       );
@@ -107,7 +108,7 @@ export function createPostgresHeliusRingsProjectRingRepository(
     async getByProgramId(input) {
       return firstRow(
         db,
-        `SELECT * FROM helius_rings_project_rings
+        `SELECT ${rowColumns("helius_rings_project_rings")} FROM helius_rings_project_rings
           WHERE organization_id = ? AND project_id = ? AND ring_program_id = ?`,
         [input.organizationId, input.projectId, input.ringProgramId]
       );
@@ -136,7 +137,7 @@ export function createPostgresHeliusRingsProjectRingRepository(
               -- program; the guard also loses cleanly against a concurrent
               -- activation.
               AND status <> 'active'
-          RETURNING *`,
+          RETURNING ${rowColumns("helius_rings_project_rings")}`,
           [input.ringProgramId, input.organizationId, input.projectId, input.name]
         );
       } catch (error) {
@@ -154,7 +155,7 @@ export function createPostgresHeliusRingsProjectRingRepository(
           WHERE organization_id = ?
             AND project_id = ?
             AND ring_program_id = ?
-        RETURNING *`,
+        RETURNING ${rowColumns("helius_rings_project_rings")}`,
         [input.lookupTableAddress, input.organizationId, input.projectId, input.ringProgramId]
       );
     },
@@ -173,7 +174,7 @@ export function createPostgresHeliusRingsProjectRingRepository(
             AND project_id = ?
             AND name = ?
             AND ring_program_id = ?
-        RETURNING *`,
+        RETURNING ${rowColumns("helius_rings_project_rings")}`,
         [
           input.auditorPublicKey,
           input.lookupTableAddress,
@@ -200,7 +201,7 @@ export function createPostgresHeliusRingsProjectRingRepository(
             -- An active ring's bring-up already confirmed on chain; a late
             -- failure from a lost race must not un-activate it.
             AND status <> 'active'
-        RETURNING *`,
+        RETURNING ${rowColumns("helius_rings_project_rings")}`,
         [
           input.failureCode,
           input.failureMessage,

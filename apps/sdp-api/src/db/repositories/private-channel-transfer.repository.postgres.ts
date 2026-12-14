@@ -1,5 +1,6 @@
 import type { PrivateChannelTransferRecipientDto } from "@sdp/types/private-channels";
 import type { DatabaseClient as AppDb } from "@/db/client";
+import { rowColumns } from "@/db/row-columns";
 import {
   type CreatePrivateChannelTransferInput,
   DEFAULT_TRANSFER_LIST_LIMIT,
@@ -74,7 +75,7 @@ export function createPostgresPrivateChannelTransferRepository(
              )
              SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?
                FROM admitting_instance
-          RETURNING *`
+          RETURNING ${rowColumns("private_channel_transfers")}`
         )
         .bind(
           input.instanceId,
@@ -119,7 +120,7 @@ export function createPostgresPrivateChannelTransferRepository(
     ) {
       const row = await db
         .prepare(
-          `SELECT * FROM private_channel_transfers
+          `SELECT ${rowColumns("private_channel_transfers")} FROM private_channel_transfers
              WHERE organization_id = ? AND project_id = ? AND idempotency_key = ?`
         )
         .bind(scope.organizationId, scope.projectId, scope.idempotencyKey)
@@ -140,7 +141,7 @@ export function createPostgresPrivateChannelTransferRepository(
             WHERE id = ?
               AND (?::text IS NULL OR status = ?)
               AND (?::boolean IS NOT TRUE OR signature IS NULL)
-          RETURNING *`
+          RETURNING ${rowColumns("private_channel_transfers")}`
         )
         .bind(
           input.status,
@@ -158,7 +159,7 @@ export function createPostgresPrivateChannelTransferRepository(
     async getTransferById(scope: PrivateChannelTransferProjectScope & { id: string }) {
       const row = await db
         .prepare(
-          `SELECT * FROM private_channel_transfers
+          `SELECT ${rowColumns("private_channel_transfers")} FROM private_channel_transfers
             WHERE organization_id = ?
               AND project_id = ?
               AND id = ?`
@@ -172,7 +173,7 @@ export function createPostgresPrivateChannelTransferRepository(
       const channelFilter = input.channelId === undefined ? "" : " AND channel_id = ?";
       const limit = input.limit ?? DEFAULT_TRANSFER_LIST_LIMIT;
       const statement = db.prepare(
-        `SELECT * FROM private_channel_transfers
+        `SELECT ${rowColumns("private_channel_transfers")} FROM private_channel_transfers
           WHERE organization_id = ?
             AND project_id = ?
             ${channelFilter}
