@@ -189,12 +189,14 @@ jobs:
             exit 1
           fi
           since="${APPLIED_SCHEMA_SHA:-$(git describe --tags --abbrev=0 --match 'v*' origin/main)}"
-          authors="$(
-            for commit in $(git log --format=%H "${since}..${DEPLOY_IMAGE_SHA}" -- apps/sdp-api/src/db/migrations/postgres); do
-              gh api "repos/${GITHUB_REPOSITORY}/commits/${commit}" \
-                --jq '[.author.login // "unlinked", .committer.login // "unlinked"] | .[]'
-            done | grep -vx 'web-flow' | sort -u || true
-          )"
+          commits="$(git log --format=%H "${since}..${DEPLOY_IMAGE_SHA}" -- apps/sdp-api/src/db/migrations/postgres)"
+          logins=""
+          for commit in ${commits}; do
+            commit_logins="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${commit}" \
+              --jq '[.author.login // "unlinked", .committer.login // "unlinked"] | .[]')"
+            logins+="${commit_logins}"$'\n'
+          done
+          authors="$(sed -e '/^web-flow$/d' -e '/^$/d' <<<"${logins}" | sort -u)"
           if grep -qx 'unlinked' <<<"${authors}"; then
             echo "A pending migration commit has no GitHub-linked author, so self-approval cannot be ruled out. Link the author's email or re-commit before approving." >&2
             exit 1
