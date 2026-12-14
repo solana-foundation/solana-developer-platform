@@ -1,10 +1,12 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
-import type {
-  EarnApyType,
-  EarnLiquidityTerm,
-  EarnStrategyRiskMetadata,
-  EarnStrategySourceKind,
-  EarnStrategyStatus,
+import {
+  EARN_STRATEGY_FIGURE_STATUSES,
+  type EarnApyType,
+  type EarnLiquidityTerm,
+  type EarnStrategyFigureStatus,
+  type EarnStrategyRiskMetadata,
+  type EarnStrategySourceKind,
+  type EarnStrategyStatus,
 } from "@sdp/types/earn";
 import { EARN_MIN_DEPOSIT_TVL_USD } from "@sdp/types/earn-shelf";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
@@ -55,6 +57,7 @@ function mapStrategyRow(row: Record<string, unknown>): EarnStrategyRow {
     rate_observed_at: (row.rate_observed_at as string | null | undefined) ?? null,
     metrics_observed_at: instantOrNull(row.metrics_observed_at),
     catalogue_observed_at: instantOrNull(row.catalogue_observed_at),
+    figures_status: figureStatusOf(row.figures_status),
     liquidity_term: row.liquidity_term as EarnLiquidityTerm,
     redemption_delay_days: row.redemption_delay_days as number | null,
     risk_metadata: row.risk_metadata as EarnStrategyRiskMetadata,
@@ -85,6 +88,14 @@ function observationStamp(observedAt: string): string {
     throw new Error(`earn strategy write: observedAt is not an instant (${observedAt})`);
   }
   return new Date(ms).toISOString();
+}
+
+function figureStatusOf(value: unknown): EarnStrategyFigureStatus {
+  const status = EARN_STRATEGY_FIGURE_STATUSES.find((candidate) => candidate === value);
+  if (status === undefined) {
+    throw new Error(`earn strategy row: unknown figures_status (${String(value)})`);
+  }
+  return status;
 }
 
 /** Only the figure keys of a metadata bag: what a metrics write may touch. */
@@ -125,9 +136,10 @@ const CATALOGUE_FIGURES_FRESH_SQL = `(earn_strategies.metrics_observed_at IS NUL
       OR EXCLUDED.catalogue_observed_at > earn_strategies.metrics_observed_at
       OR ${OTHER_LANE_SQL})`;
 
-// A row the metrics refresh covers is inserted with no figure stamp
-// (`metricsRefreshOwnsFigures`), so it takes no deposits until the refresh
-// confirms its figures. Every other row is stamped with its catalogue read.
+// A row the metrics refresh covers is inserted `awaiting_metrics` with no
+// figure stamp (`metricsRefreshOwnsFigures`), so it takes no deposits until a
+// refresh that started after the insert confirms its figures. Every other row
+// is inserted `observed` and stamped with its catalogue read.
 
 // Titles are curated reference data, independent of catalogue syncs. `name`
 // stays the stored provider name so an unmapped or archived override uses it
@@ -208,15 +220,18 @@ const STRATEGY_UPSERT_CONFLICT_SQL = `ON CONFLICT (provider, provider_reference,
       THEN EXCLUDED.risk_metadata
       ELSE (EXCLUDED.risk_metadata - ${FIGURE_KEYS_ARRAY_SQL}) || ${STORED_FIGURES_SQL}
     END,
-    -- A row awaiting its first metrics refresh stays unconfirmed when the
-    -- catalogue writes it again (a retry, or the next pass): only the refresh
-    -- confirms the figures of a row it covers.
+    -- A catalogue rewrite (a retry, or the next pass) never confirms a row
+    -- awaiting_metrics; only the refresh does. A write from the other cluster
+    -- lane replaces the row, its figure state included.
     metrics_observed_at = CASE
-      WHEN earn_strategies.metrics_observed_at IS NULL
-       AND EXCLUDED.metrics_observed_at IS NULL
-       AND earn_strategies.catalogue_observed_at IS NOT NULL THEN NULL
+      WHEN ${OTHER_LANE_SQL} THEN EXCLUDED.metrics_observed_at
+      WHEN earn_strategies.figures_status = 'awaiting_metrics' THEN NULL
       WHEN ${CATALOGUE_FIGURES_FRESH_SQL}
       THEN EXCLUDED.catalogue_observed_at ELSE earn_strategies.metrics_observed_at END,
+    figures_status = CASE WHEN ${OTHER_LANE_SQL}
+      THEN EXCLUDED.figures_status ELSE earn_strategies.figures_status END,
+    figures_awaiting_since = CASE WHEN ${OTHER_LANE_SQL}
+      THEN EXCLUDED.figures_awaiting_since ELSE earn_strategies.figures_awaiting_since END,
     catalogue_observed_at = EXCLUDED.catalogue_observed_at,
     host_cluster = EXCLUDED.host_cluster,
     -- Migration 0099 clears the tombstone marker when an operator updates
@@ -320,9 +335,11 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
              source_kind, underlying_source, deposit_mints, share_mint,
              apy_type, current_apy, rate_observed_at, liquidity_term, redemption_delay_days,
              risk_metadata, status, host_cluster, environment,
-             metrics_observed_at, catalogue_observed_at
+             metrics_observed_at, catalogue_observed_at, figures_status, figures_awaiting_since
            ) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?,
-             CASE WHEN ?::boolean THEN NULL ELSE ?::timestamptz END, ?::timestamptz)
+             CASE WHEN ?::boolean THEN NULL ELSE ?::timestamptz END, ?::timestamptz,
+             CASE WHEN ?::boolean THEN 'awaiting_metrics' ELSE 'observed' END,
+             CASE WHEN ?::boolean THEN statement_timestamp() END)
            ${STRATEGY_UPSERT_CONFLICT_SQL}
            RETURNING ${STRATEGY_COLUMNS_SQL}`
         )
@@ -346,7 +363,9 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
           input.environment,
           input.metricsRefreshOwnsFigures,
           observedAt,
-          observedAt
+          observedAt,
+          input.metricsRefreshOwnsFigures,
+          input.metricsRefreshOwnsFigures
         )
         .first<Record<string, unknown>>();
 
@@ -386,7 +405,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
                source_kind, underlying_source, deposit_mints, share_mint,
                apy_type, current_apy, rate_observed_at, liquidity_term, redemption_delay_days,
                risk_metadata, status, host_cluster, environment,
-               metrics_observed_at, catalogue_observed_at
+               metrics_observed_at, catalogue_observed_at, figures_status, figures_awaiting_since
              )
              SELECT
                id, provider, provider_reference, name,
@@ -394,7 +413,9 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
                apy_type, current_apy, rate_observed_at, liquidity_term, redemption_delay_days,
                risk_metadata, status, host_cluster, environment,
                CASE WHEN metrics_refresh_owns_figures THEN NULL ELSE observed_at::timestamptz END,
-               observed_at::timestamptz
+               observed_at::timestamptz,
+               CASE WHEN metrics_refresh_owns_figures THEN 'awaiting_metrics' ELSE 'observed' END,
+               CASE WHEN metrics_refresh_owns_figures THEN statement_timestamp() END
              FROM incoming
              ${STRATEGY_UPSERT_CONFLICT_SQL}
              RETURNING id
@@ -420,9 +441,9 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
       //
       // The stamp predicate is what keeps figures monotonic: a read that
       // started before the stored figures were read matches nothing. A row
-      // awaiting its first refresh (no figure stamp, `metricsRefreshOwnsFigures`)
-      // holds the figures of the catalogue read that inserted it, so it is
-      // bounded by that read's stamp instead.
+      // `awaiting_metrics` is confirmed only by a read that started after it
+      // entered that state (`figures_awaiting_since`), so a read already in
+      // flight when the catalogue inserted it cannot confirm it.
       //
       // `metrics_observed_at` dates the stored TVL, so a read that reports no
       // tvlUsd clears it rather than restamping the previous figure as new.
@@ -439,11 +460,12 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
                   current_apy = ?,
                   risk_metadata = (risk_metadata - 'tvlUsd') || ?::jsonb,
                   metrics_observed_at = ?::timestamptz,
+                  figures_status = 'observed',
+                  figures_awaiting_since = NULL,
                   updated_at = sdp_iso_now()
             WHERE provider = ? AND provider_reference = ? AND environment = ?
               AND (metrics_observed_at IS NULL OR metrics_observed_at <= ?::timestamptz)
-              AND (metrics_observed_at IS NOT NULL OR catalogue_observed_at IS NULL
-                   OR catalogue_observed_at <= ?::timestamptz)
+              AND (figures_status = 'observed' OR figures_awaiting_since <= ?::timestamptz)
             RETURNING id`
         )
         .bind(
@@ -490,6 +512,8 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
                     current_apy = incoming.current_apy,
                     risk_metadata = (strategy.risk_metadata - 'tvlUsd') || incoming.risk_metadata,
                     metrics_observed_at = incoming.observed_at::timestamptz,
+                    figures_status = 'observed',
+                    figures_awaiting_since = NULL,
                     updated_at = sdp_iso_now()
                FROM incoming
               WHERE strategy.provider = incoming.provider
@@ -497,9 +521,8 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
                 AND strategy.environment = incoming.environment
                 AND (strategy.metrics_observed_at IS NULL
                      OR strategy.metrics_observed_at <= incoming.observed_at::timestamptz)
-                AND (strategy.metrics_observed_at IS NOT NULL
-                     OR strategy.catalogue_observed_at IS NULL
-                     OR strategy.catalogue_observed_at <= incoming.observed_at::timestamptz)
+                AND (strategy.figures_status = 'observed'
+                     OR strategy.figures_awaiting_since <= incoming.observed_at::timestamptz)
              RETURNING strategy.id
            )
            SELECT COUNT(*)::int AS count FROM updated`
@@ -704,6 +727,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
           CASE WHEN jsonb_typeof(risk_metadata->'tvlUsd') = 'number'
             THEN (risk_metadata->>'tvlUsd')::double precision BETWEEN ? AND ?
             ELSE FALSE END
+          AND earn_strategies.figures_status = 'observed'
           AND earn_strategies.metrics_observed_at >= CASE
             WHEN COALESCE(earn_strategies.host_cluster, ?) = ?
               AND earn_strategies.provider = ANY(?)

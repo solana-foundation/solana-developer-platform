@@ -47,6 +47,7 @@ type ShelfAdmissionRow = Pick<
   | "risk_metadata"
   | "environment"
   | "metrics_observed_at"
+  | "figures_status"
 >;
 
 /**

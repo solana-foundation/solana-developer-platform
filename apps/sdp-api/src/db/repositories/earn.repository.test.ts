@@ -66,6 +66,14 @@ describe("EarnRepository (postgres)", () => {
     repo = createPostgresEarnRepository(db);
   });
 
+  // Each default stamp is strictly later than the last, so back-to-back writes
+  // in one test never tie (catalogue figures need a strictly newer stamp).
+  let lastDefaultStampMs = 0;
+  function nextDefaultStamp(): string {
+    lastDefaultStampMs = Math.max(Date.now(), lastDefaultStampMs + 1);
+    return new Date(lastDefaultStampMs).toISOString();
+  }
+
   function strategyInput(
     overrides: Partial<UpsertEarnStrategyInput> = {}
   ): UpsertEarnStrategyInput {
@@ -85,7 +93,7 @@ describe("EarnRepository (postgres)", () => {
       status: "active",
       hostCluster: "devnet",
       environment: "sandbox",
-      observedAt: new Date().toISOString(),
+      observedAt: nextDefaultStamp(),
       metricsRefreshOwnsFigures: false,
       ...overrides,
     };
@@ -729,34 +737,43 @@ describe("EarnRepository (postgres)", () => {
       expect((await stored()).name).toBe("USDC Prime Vault");
     });
 
-    it("keeps a new metrics-covered row out of admission until the refresh confirms it", async () => {
-      const metrics = {
+    // A read that started after the insert. The insert stamps the database
+    // clock, so leave a second of margin for the test container.
+    const afterInsert = () => new Date(Date.now() + 1_000).toISOString();
+
+    it("confirms a new metrics-covered row only with a read that started after the insert", async () => {
+      const metrics = (observedAt: string, tvlUsd: number) => ({
         provider: "veda" as const,
         providerReference: "vault-usdc-prime",
         environment: "sandbox" as const,
         currentApy: "0.04",
-        riskMetadata: { tvlUsd: 9_000_000 },
-        observedAt: T2,
-      };
-      // The newer metrics read finishes before the row exists.
-      expect(await repo.updateStrategyMetricsBatch([metrics])).toBe(0);
-      // The first catalogue pass (read at T1) inserts it.
+        riskMetadata: { tvlUsd },
+        observedAt,
+      });
+      // Catalogue read at T0, then two metrics reads at T1 ($20M) and T2 ($9M).
+      // The newer one finishes first, before the row exists.
+      expect(await repo.updateStrategyMetricsBatch([metrics(T2, 9_000_000)])).toBe(0);
       await repo.upsertStrategies([
         strategyInput({
-          observedAt: T1,
+          observedAt: T0,
           metricsRefreshOwnsFigures: true,
           riskMetadata: { tvlUsd: 20_000_000 },
         }),
       ]);
       let row = await stored();
+      expect(row.figures_status).toBe("awaiting_metrics");
       expect(row.metrics_observed_at).toBeNull();
-      expect(row.catalogue_observed_at).toBe(T1);
-      // No figure stamp: mainnet admission refuses it as stale_tvl.
-      // The next refresh confirms the figures.
-      expect(await repo.updateStrategyMetricsBatch([metrics])).toBe(1);
+      // The older read lands after the insert: it was in flight, so it cannot confirm.
+      expect(await repo.updateStrategyMetrics(metrics(T1, 20_000_000))).toBe(false);
+      expect(await repo.updateStrategyMetricsBatch([metrics(T2, 9_000_000)])).toBe(0);
+      expect((await stored()).figures_status).toBe("awaiting_metrics");
+      // A refresh that started after the insert confirms it.
+      const confirmedAt = afterInsert();
+      expect(await repo.updateStrategyMetricsBatch([metrics(confirmedAt, 9_000_000)])).toBe(1);
       row = await stored();
+      expect(row.figures_status).toBe("observed");
       expect(row.risk_metadata.tvlUsd).toBe(9_000_000);
-      expect(row.metrics_observed_at).toBe(T2);
+      expect(row.metrics_observed_at).toBe(confirmedAt);
     });
 
     it("keeps a pending row unconfirmed when the catalogue retries it", async () => {
@@ -771,9 +788,11 @@ describe("EarnRepository (postgres)", () => {
       // So does the next pass.
       await repo.upsertStrategy({ ...input, observedAt: T2 });
       let row = await stored();
+      expect(row.figures_status).toBe("awaiting_metrics");
       expect(row.metrics_observed_at).toBeNull();
       expect(row.catalogue_observed_at).toBe(T2);
       // Only the refresh confirms it.
+      const confirmedAt = afterInsert();
       expect(
         await repo.updateStrategyMetrics({
           provider: "veda",
@@ -781,46 +800,13 @@ describe("EarnRepository (postgres)", () => {
           environment: "sandbox",
           currentApy: "0.04",
           riskMetadata: { tvlUsd: 9_000_000 },
-          observedAt: T3,
+          observedAt: confirmedAt,
         })
       ).toBe(true);
       row = await stored();
-      expect(row.metrics_observed_at).toBe(T3);
+      expect(row.figures_status).toBe("observed");
+      expect(row.metrics_observed_at).toBe(confirmedAt);
       expect(row.risk_metadata.tvlUsd).toBe(9_000_000);
-    });
-
-    it("refuses a metrics read older than the catalogue read that inserted a pending row", async () => {
-      await repo.upsertStrategy(
-        strategyInput({
-          observedAt: T2,
-          metricsRefreshOwnsFigures: true,
-          riskMetadata: { tvlUsd: 9_000_000 },
-        })
-      );
-      const metrics = {
-        provider: "veda" as const,
-        providerReference: "vault-usdc-prime",
-        environment: "sandbox" as const,
-        currentApy: "0.09",
-        riskMetadata: { tvlUsd: 20_000_000 },
-        observedAt: T1,
-      };
-      expect(await repo.updateStrategyMetrics(metrics)).toBe(false);
-      expect(await repo.updateStrategyMetricsBatch([metrics])).toBe(0);
-      let row = await stored();
-      expect(row.risk_metadata.tvlUsd).toBe(9_000_000);
-      expect(row.metrics_observed_at).toBeNull();
-      // A refresh that started with or after the insert's read confirms it.
-      expect(
-        await repo.updateStrategyMetrics({
-          ...metrics,
-          riskMetadata: { tvlUsd: 8_000_000 },
-          observedAt: T2,
-        })
-      ).toBe(true);
-      row = await stored();
-      expect(row.risk_metadata.tvlUsd).toBe(8_000_000);
-      expect(row.metrics_observed_at).toBe(T2);
     });
 
     it("lets metrics win equal stamps in either completion order", async () => {

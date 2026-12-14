@@ -26,6 +26,7 @@ const hastraRow: EarnStrategyRow = {
   current_apy: null,
   metrics_observed_at: null,
   catalogue_observed_at: null,
+  figures_status: "observed",
   liquidity_term: "delayed",
   redemption_delay_days: null,
   risk_metadata: {},
@@ -122,6 +123,19 @@ describe("earnShelfAdmission", () => {
     expect(earnShelfAdmission(observed(EARN_LIVE_METRICS_MAX_AGE_MS + 1), NOW)).toBe("stale_tvl");
     expect(
       earnShelfAdmission({ ...row({ tvlUsd: 50_000_000 }), metrics_observed_at: null }, NOW)
+    ).toBe("stale_tvl");
+  });
+
+  it("refuses a row awaiting its first metrics refresh as stale_tvl", () => {
+    expect(
+      earnShelfAdmission(
+        {
+          ...row({ tvlUsd: 50_000_000 }),
+          metrics_observed_at: new Date(NOW).toISOString(),
+          figures_status: "awaiting_metrics",
+        },
+        NOW
+      )
     ).toBe("stale_tvl");
   });
 

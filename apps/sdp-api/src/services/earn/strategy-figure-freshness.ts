@@ -2,6 +2,8 @@ import { EARN_PROVIDER_CLIENTS } from "@sdp/earn";
 import { supportsLiveMetrics } from "@sdp/earn/capabilities";
 import { isClusterFundableInEnvironment } from "@sdp/earn/support";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import type { EarnStrategyFigureStatus } from "@sdp/types/earn";
+import { assertNever } from "@sdp/types/payments";
 import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 
@@ -42,8 +44,9 @@ export function isCoveredByMetricsRefresh(
 }
 
 /**
- * Whether a row's stored figures are recent enough to admit a deposit on. A
- * missing or unreadable stamp is never fresh.
+ * Whether a row's stored figures can be admitted on: `observed`, and recent
+ * enough. A row `awaiting_metrics`, or a missing or unreadable stamp, is never
+ * fresh.
  */
 export function areEarnFiguresFresh(
   row: {
@@ -51,9 +54,18 @@ export function areEarnFiguresFresh(
     host_cluster: SolanaCluster;
     environment: SdpEnvironment;
     metrics_observed_at: string | null;
+    figures_status: EarnStrategyFigureStatus;
   },
   nowMs: number
 ): boolean {
+  switch (row.figures_status) {
+    case "awaiting_metrics":
+      return false;
+    case "observed":
+      break;
+    default:
+      return assertNever(row.figures_status);
+  }
   if (row.metrics_observed_at === null) return false;
   const observedMs = parseStoredTimestamp(row.metrics_observed_at);
   if (!Number.isFinite(observedMs)) return false;

@@ -2,6 +2,7 @@ import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type {
   EarnApyType,
   EarnLiquidityTerm,
+  EarnStrategyFigureStatus,
   EarnStrategyRiskMetadata,
   EarnStrategySourceKind,
   EarnStrategyStatus,
@@ -55,6 +56,8 @@ export interface EarnStrategyRow {
   metrics_observed_at: string | null;
   /** When the provider read behind identity, status and delisting started. */
   catalogue_observed_at: string | null;
+  /** Whether the figures can be admitted on (`EARN_STRATEGY_FIGURE_STATUSES`). */
+  figures_status: EarnStrategyFigureStatus;
   liquidity_term: EarnLiquidityTerm;
   redemption_delay_days: number | null;
   risk_metadata: EarnStrategyRiskMetadata;
