@@ -15,7 +15,16 @@ on:
       action:
         description: "Mainnet access, Payment Request expiry or timestamp mirror maintenance"
         type: choice
-        options: [status, reset, set-country, payment-expiry-check, payment-expiry-backfill, timestamp-check, timestamp-backfill]
+        options:
+          [
+            status,
+            reset,
+            set-country,
+            payment-expiry-check,
+            payment-expiry-backfill,
+            timestamp-check,
+            timestamp-backfill,
+          ]
         required: true
       timestamp_table:
         description: "Timestamp mirrors only: one allowlisted table from the deployed release"

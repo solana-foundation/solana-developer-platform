@@ -1,12 +1,14 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { Client } from "pg";
 import { expect, it } from "vitest";
 import { closeDatabasePools, getDb } from "@/db/client";
 import { runWithSystemDatabaseIdentity } from "@/db/identity";
 import { TIMESTAMP_MIRRORS } from "@/db/timestamp-mirrors";
+import { applyPostgresMigration } from "@/scripts/lib/run-postgres-migrations.mjs";
 import { runTimestampMaintenance } from "@/services/timestamp-backfill";
 import { adminDatabaseUrl, env } from "@/test/helpers/env";
-import { openDatabaseBefore } from "@/test/helpers/migration-db";
+import { MIGRATIONS_DIR, openDatabaseBefore } from "@/test/helpers/migration-db";
 
 it("covers every mutable legacy clock exactly once", () => {
   const separate = new Set([
@@ -94,13 +96,52 @@ it("checks each deployed key, column and trigger against mixed legacy writes", a
   }
 }, 30_000);
 
-it("checks all tables as the runtime role and fills pre-existing system rows", async () => {
-  const client = await openDatabaseBefore("0382");
+// Hold the last table in each module busy. A migration must release its
+// earlier locks, leave no partial migration and succeed on a fresh attempt.
+async function applyWithContention(client: Client, blocker: Client, migrationFile: string) {
+  const sql = readFileSync(path.join(MIGRATIONS_DIR, migrationFile), "utf8");
+  const tables = Array.from(sql.matchAll(/^ALTER TABLE (\w+)/gm), (match) => match[1]);
+  const locks = /LOCK TABLE\s+([a-z_,\s]+)IN ACCESS EXCLUSIVE MODE NOWAIT/.exec(sql);
+  expect(locks?.[1]?.trim().split(/,\s*/), migrationFile).toEqual(tables);
+  const last = tables.at(-1);
+  if (!last) throw new Error(`Missing tables in ${migrationFile}`);
+  const options = { client, migrationFile, sql, lockRetryDelaysMs: [] };
+  await blocker.query("BEGIN");
+  try {
+    await blocker.query(`LOCK TABLE ${last} IN ACCESS SHARE MODE`);
+    await expect(applyPostgresMigration(options)).rejects.toMatchObject({ code: "55P03" });
+    await blocker.query(`LOCK TABLE ${tables[0]} IN ACCESS SHARE MODE NOWAIT`);
+    const result = await client.query("SELECT version FROM schema_migrations WHERE version = $1", [
+      migrationFile,
+    ]);
+    expect(result.rows).toEqual([]);
+  } finally {
+    await blocker.query("ROLLBACK");
+  }
+  await applyPostgresMigration(options);
+}
+
+it("retries each module atomically and checks every table as the runtime role", async () => {
+  const modules = readdirSync(MIGRATIONS_DIR)
+    .filter((name) => name.endsWith("_timestamp_mirrors.sql"))
+    .sort();
+  const firstModule = modules[0];
+  if (!firstModule) throw new Error("Missing timestamp migrations");
+  const client = await openDatabaseBefore(firstModule);
   try {
     const { rows } = await client.query<{ name: string }>("SELECT current_database() AS name");
     if (!rows[0] || !env.DATABASE_URL) throw new Error("Missing mirror test database");
     const url = new URL(env.DATABASE_URL);
     url.pathname = `/${rows[0].name}`;
+    const adminUrl = new URL(adminDatabaseUrl);
+    adminUrl.pathname = url.pathname;
+    const blocker = new Client({ connectionString: adminUrl.toString() });
+    await blocker.connect();
+    try {
+      for (const file of modules) await applyWithContention(client, blocker, file);
+    } finally {
+      await blocker.end();
+    }
     const db = getDb({ ...env, DATABASE_URL: url.toString() });
     await runWithSystemDatabaseIdentity("test:timestamp-mirrors", async () => {
       for (const { table } of TIMESTAMP_MIRRORS) {
