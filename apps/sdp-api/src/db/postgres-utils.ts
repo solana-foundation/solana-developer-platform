@@ -103,7 +103,7 @@ export function storedTimestampWireRangeSql(column: StoredTimestampCursorColumn)
  * same limit (including any lookahead row) in the seed and outer query.
  */
 export function storedTimestampPageWindowSql(
-  table: "earn_positions" | "private_channel_events" | "unified_transactions",
+  table: "private_channel_events" | "unified_transactions",
   column: StoredTimestampCursorColumn,
   where: string
 ): string {

@@ -13,8 +13,7 @@ import { EARN_DISCOVERY_EXAMPLE, EARN_POSITIONS_EXAMPLE } from "./earn-examples"
 const strategySchema = earnStrategiesResponse.shape.data.shape.strategies.element;
 const nullableDate = z.string().datetime().nullable();
 const positionCreatedAt = utcTimestampSchema.nullable().openapi({
-  description:
-    "Creation time in UTC with milliseconds. Null for a discovered holding or when SDP cannot read the creation time.",
+  description: "Creation time in UTC with milliseconds. Null for a discovered holding.",
 });
 const positionClosedAt = utcTimestampSchema.nullable().openapi({
   description: "Closure time in UTC with milliseconds, when known.",

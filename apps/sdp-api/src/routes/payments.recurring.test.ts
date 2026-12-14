@@ -8333,16 +8333,17 @@ describe("Payments routes — recurring", () => {
     // An in-flight update is never an answer: stored, it would hold the key on
     // `updating` for 24 hours, and the cron never finishes an update.
     it.each([
-      { format: "canonical", storedTime: (iso: string) => iso, expectedDelay: "721" },
+      { format: "canonical", storedTime: (iso: string) => iso, status: 409, delay: "721" },
       {
         format: "legacy UTC",
         storedTime: (iso: string) => iso.replace("T", " ").slice(0, -1),
-        expectedDelay: "721",
+        status: 409,
+        delay: "721",
       },
-      { format: "unreadable", storedTime: () => "unreadable", expectedDelay: null },
+      { format: "unreadable", storedTime: () => "unreadable", status: 500, delay: null },
     ])(
-      "refuses a fresh PATCH takeover with a $format update timestamp and leaves it unstored",
-      async ({ storedTime, expectedDelay }) => {
+      "refuses a PATCH takeover with a $format update timestamp and leaves it unstored",
+      async ({ storedTime, status, delay }) => {
         const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
         const key = crypto.randomUUID();
         const body = JSON.stringify({ metadataUri: "https://example.com/recurring/keyed.json" });
@@ -8373,9 +8374,11 @@ describe("Payments routes — recurring", () => {
 
         const retry = await request();
 
-        expect(retry.status).toBe(409);
-        expect(await errorCode(retry)).toBe("IDEMPOTENCY_KEY_IN_FLIGHT");
-        expect(retry.headers.get("Retry-After")).toBe(expectedDelay);
+        expect(retry.status).toBe(status);
+        expect(await errorCode(retry)).toBe(
+          status === 409 ? "IDEMPOTENCY_KEY_IN_FLIGHT" : "INTERNAL_ERROR"
+        );
+        expect(retry.headers.get("Retry-After")).toBe(delay);
         const record = await getDb(env)
           .prepare("SELECT response_status FROM idempotency_keys WHERE idempotency_key = ?")
           .bind(key)

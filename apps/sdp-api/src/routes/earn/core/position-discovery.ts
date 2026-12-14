@@ -1,6 +1,7 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { EarnPositionSource } from "@sdp/types/earn-core";
 import { isEarnProviderOnShelf } from "@sdp/types/earn-shelf";
+import { normalizeStoredTimestamp } from "@sdp/types/timestamps";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
 import type {
   EarnPositionRow,
@@ -44,7 +45,7 @@ export function discoveredEarnPositionRow(
     label: strategy.name,
     display_label: strategy.display_name,
     created_by: null,
-    created_at: strategy.created_at,
+    created_at: normalizeStoredTimestamp(strategy.created_at),
     updated_at: strategy.updated_at,
     activated_at: null,
     closed_at: null,

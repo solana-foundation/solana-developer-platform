@@ -1,11 +1,10 @@
 import { sumDecimalAmounts } from "@sdp/payments/decimal";
-import type { EarnWalletPosition } from "@sdp/types/earn";
 import { isEarnVaultHoldingEmpty } from "@sdp/types/earn";
-import type { EarnCorePositionSummary, EarnCoreTokenTotal } from "@sdp/types/earn-core";
 import type {
-  EarnPositionPageKey,
-  EarnPositionPageOrder,
-} from "@/db/repositories/earn-movements.repository";
+  EarnCorePositionSummary,
+  EarnCoreSummaryPosition,
+  EarnCoreTokenTotal,
+} from "@sdp/types/earn-core";
 import { internalError } from "@/lib/errors";
 import {
   combineSettledPrincipals,
@@ -13,7 +12,7 @@ import {
   earnedFigures,
   settledPrincipalOf,
 } from "./core/position-ledger";
-import { compareEarnPositionKeys, earnPositionPageKey } from "./handlers/vault-position-cursor";
+import type { VaultPositionCursor } from "./handlers/vault-position-cursor";
 import {
   type HydratedVaultPositionValue,
   hydratedHoldingTokenValue,
@@ -21,12 +20,11 @@ import {
 
 /** Scan every page, refusing repeated or non-advancing bounds. */
 export async function collectAllEarnPositionRows<Row extends { id: string; created_at: string }>(
-  readPage: (before: EarnPositionPageKey | null) => Promise<{ rows: Row[]; hasMore: boolean }>,
-  order: EarnPositionPageOrder = "instant"
+  readPage: (before: VaultPositionCursor | null) => Promise<{ rows: Row[]; hasMore: boolean }>
 ): Promise<Row[]> {
   const rows: Row[] = [];
   const seenBounds = new Set<string>();
-  let before: EarnPositionPageKey | null = null;
+  let before: VaultPositionCursor | null = null;
 
   while (true) {
     const result = await readPage(before);
@@ -37,14 +35,21 @@ export async function collectAllEarnPositionRows<Row extends { id: string; creat
     if (!last) {
       throw internalError("Wallet position pagination ended before completion");
     }
-    const next = earnPositionPageKey(last, order);
+    const next = { createdAt: last.created_at, id: last.id };
     const key = JSON.stringify(next);
-    if ((before && compareEarnPositionKeys(next, before) >= 0) || seenBounds.has(key)) {
+    if ((before && !cursorStrictlyPrecedes(next, before)) || seenBounds.has(key)) {
       throw internalError("Wallet position pagination did not advance");
     }
     seenBounds.add(key);
     before = next;
   }
+}
+
+function cursorStrictlyPrecedes(next: VaultPositionCursor, before: VaultPositionCursor): boolean {
+  return (
+    next.createdAt < before.createdAt ||
+    (next.createdAt === before.createdAt && next.id < before.id)
+  );
 }
 
 /** One wallet holding with its owner and instrument columns proven present. */
@@ -58,18 +63,16 @@ export interface EarnPositionHolding {
   shareMint: string;
   shareAtaRentFunder: string | null;
   costBasisKnown?: boolean;
-  createdAt: string | null;
+  createdAt: string;
   closedAt: string | null;
   /** Snapshot boundary for the read-path close-out; see closeEmptyHydratedPositions. */
   updatedAt: string;
 }
 
-type EarnSummaryPosition = Omit<EarnWalletPosition, "createdAt"> & { createdAt: string | null };
-
 function toWalletPositionWire(
   holding: EarnPositionHolding,
   hydrated: HydratedVaultPositionValue | undefined
-): EarnSummaryPosition {
+): EarnCoreSummaryPosition {
   return {
     id: holding.id,
     ownerAddress: holding.ownerAddress,
@@ -109,7 +112,7 @@ interface MutableStrategyTotal {
   providerReference: string;
   label: string;
   owners: Set<string>;
-  positions?: EarnSummaryPosition[];
+  positions?: EarnCoreSummaryPosition[];
   positionCount: number;
   tokens: Map<string, MutableTokenTotal>;
 }

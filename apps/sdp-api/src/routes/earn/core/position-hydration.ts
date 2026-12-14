@@ -1,4 +1,5 @@
 import type { EarnCorePosition } from "@sdp/types/earn-core";
+import { normalizeNullableStoredTimestamp, normalizeStoredTimestamp } from "@sdp/types/timestamps";
 import { getDb } from "@/db/client";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
 import {
@@ -8,10 +9,6 @@ import {
 import { getAuth } from "@/lib/auth";
 import { internalError } from "@/lib/errors";
 import type { AppContext } from "@/routes/earn/context";
-import {
-  earnPositionPageKey,
-  earnPositionTimestamp,
-} from "@/routes/earn/handlers/vault-position-cursor";
 import {
   closeEmptyHydratedPositions,
   type HydratedVaultPositionValue,
@@ -56,8 +53,8 @@ export async function hydrateEarnPositionRows(
       shareMint: row.share_mint,
       shareAtaRentFunder: row.share_ata_rent_funder,
       costBasisKnown: row.cost_basis_known !== false,
-      createdAt: earnPositionPageKey(row).createdAt,
-      closedAt: earnPositionTimestamp(row.closed_at),
+      createdAt: normalizeStoredTimestamp(row.created_at),
+      closedAt: normalizeNullableStoredTimestamp(row.closed_at),
       updatedAt: row.updated_at,
     };
   });
@@ -162,7 +159,7 @@ export function projectEarnCorePosition(
     costBasisKnown: row.cost_basis_known !== false,
     costBasis,
     earned,
-    closedAt: earnPositionTimestamp(row.closed_at),
+    closedAt: holding.closedAt,
     feeSponsored: row.custody_wallet_id !== null && input.feeSponsored,
     shares: live?.shares,
     withdrawableShares: live?.withdrawableShares,

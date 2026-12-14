@@ -22,8 +22,7 @@ import { getDb } from "@/db/client";
 import { createEarnCompositionsRepository } from "@/db/repositories/earn-compositions.repository";
 import {
   createPostgresEarnMovementsRepository,
-  type EarnPositionPageKey,
-  type EarnPositionPageOrder,
+  type EarnPositionRow,
   type EarnReadablePositionRow,
 } from "@/db/repositories/earn-movements.repository";
 import { getAuth, requireProjectId } from "@/lib/auth";
@@ -34,9 +33,7 @@ import type { AppContext } from "@/routes/earn/context";
 import { getEarnRepository } from "@/routes/earn/context";
 import { parseQuery } from "@/routes/earn/handlers/shared";
 import {
-  compareEarnPositionKeys,
   decodeVaultPositionCursor,
-  earnPositionPageKey,
   encodeVaultPositionCursor,
   type VaultPositionCursor,
 } from "@/routes/earn/handlers/vault-position-cursor";
@@ -190,25 +187,19 @@ export async function listEarnDiscovery(c: AppContext) {
   return success(c, await readEarnDiscovery(c, parseQuery(c, schema)));
 }
 
-function newestFirst(order: EarnPositionPageOrder) {
-  return (left: EarnReadablePositionRow, right: EarnReadablePositionRow) => {
-    if (order === "legacy") {
-      return right.created_at.localeCompare(left.created_at) || right.id.localeCompare(left.id);
-    }
-    return compareEarnPositionKeys(
-      earnPositionPageKey(right, order),
-      earnPositionPageKey(left, order)
-    );
-  };
+function newestFirst(left: EarnPositionRow, right: EarnPositionRow): number {
+  // Use the same comparison as the continuation bound for mixed-case discovery IDs.
+  if (left.created_at !== right.created_at) return left.created_at > right.created_at ? -1 : 1;
+  if (left.id === right.id) return 0;
+  return left.id > right.id ? -1 : 1;
 }
 
 /** Merge independently scoped sources before applying their shared page limit. */
 export function mergeEarnPositionPages(
   pages: readonly { rows: EarnReadablePositionRow[]; hasMore: boolean }[],
-  limit: number,
-  order: EarnPositionPageOrder
+  limit: number
 ) {
-  const rows = pages.flatMap((page) => page.rows).sort(newestFirst(order));
+  const rows = pages.flatMap((page) => page.rows).sort(newestFirst);
   return {
     rows: rows.slice(0, limit),
     hasMore: pages.some((page) => page.hasMore) || rows.length > limit,
@@ -372,21 +363,10 @@ async function loadEarnPositions(
   });
   const repo = createPostgresEarnMovementsRepository(getDb(c.env));
   const scope = { organizationId: auth.organizationId, environment };
-  const order = before?.order ?? "instant";
-  const readPage = async (
-    cursor: EarnPositionPageKey | null,
-    limit: number,
-    pageOrder: EarnPositionPageOrder = order
-  ) => {
+  const readPage = async (cursor: VaultPositionCursor | null, limit: number) => {
     const pages = await Promise.all([
       custodyWalletIds.length > 0
-        ? repo.listVaultPositions({
-            ...scope,
-            custodyWalletIds,
-            before: cursor,
-            limit,
-            order: pageOrder,
-          })
+        ? repo.listVaultPositions({ ...scope, custodyWalletIds, before: cursor, limit })
         : Promise.resolve({ rows: [], hasMore: false }),
       includeAddress
         ? repo.listWalletPositions({
@@ -395,20 +375,15 @@ async function loadEarnPositions(
             ownerAddress: query.ownerAddress,
             before: cursor,
             limit,
-            order: pageOrder,
           })
         : Promise.resolve({ rows: [], hasMore: false }),
     ]);
-    return mergeEarnPositionPages(pages, limit, pageOrder);
+    return mergeEarnPositionPages(pages, limit);
   };
   let page =
     query.includeSummary || query.discover
       ? {
-          // A complete-scope read needs no time sort per database page. Gather
-          // in ID order, then sort once for the client's continuation.
-          rows: (
-            await collectAllEarnPositionRows((cursor) => readPage(cursor, 100, "id"), "id")
-          ).sort(newestFirst(order)),
+          rows: await collectAllEarnPositionRows((cursor) => readPage(cursor, 100)),
           hasMore: false,
         }
       : await readPage(before, query.limit);
@@ -431,9 +406,7 @@ async function loadEarnPositions(
       : [];
   const discoveredIds = new Set(discoveredRows.map((row) => row.id));
   const candidateRows =
-    discoveredRows.length > 0
-      ? [...page.rows, ...discoveredRows].sort(newestFirst(order))
-      : page.rows;
+    discoveredRows.length > 0 ? [...page.rows, ...discoveredRows].sort(newestFirst) : page.rows;
   const addresses = new Map(wallets.map((wallet) => [wallet.id, wallet.publicKey]));
   const discoveryObservations = {
     completedScopes: new Set<string>(),
@@ -462,7 +435,7 @@ async function loadEarnPositions(
   while (page.hasMore && observedRows.length < query.limit) {
     const lastScanned = page.rows.at(-1);
     if (!lastScanned) throw internalError("Earn position page has no continuation row");
-    page = await readPage(earnPositionPageKey(lastScanned, order), query.limit);
+    page = await readPage({ createdAt: lastScanned.created_at, id: lastScanned.id }, query.limit);
     const next = await hydrate(page.rows);
     hydratedRows.push(...page.rows);
     holdings.push(...next.holdings);
@@ -475,7 +448,9 @@ async function loadEarnPositions(
     query.includeSummary || query.discover
       ? observedRows.filter(
           (row) =>
-            before === null || compareEarnPositionKeys(earnPositionPageKey(row, order), before) < 0
+            before === null ||
+            row.created_at < before.createdAt ||
+            (row.created_at === before.createdAt && row.id < before.id)
         )
       : observedRows;
   const visible = eligible.slice(0, query.limit);
@@ -510,8 +485,7 @@ async function loadEarnPositions(
   return {
     positions,
     hasMore,
-    nextCursor:
-      hasMore && last ? encodeVaultPositionCursor(earnPositionPageKey(last, order), order) : null,
+    nextCursor: hasMore && last ? encodeVaultPositionCursor(last.created_at, last.id) : null,
     balanceReadContext: balanceContext
       ? {
           afterMovementIds: balanceContext.afterMovementIds,
