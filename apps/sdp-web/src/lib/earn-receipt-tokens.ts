@@ -3,7 +3,7 @@
 import { decimalStringFromNumber, multiplyDecimalAmounts } from "@sdp/payments/decimal";
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import type { EarnCorePosition } from "@sdp/types/earn-core";
-import type { PaymentsDashboardWallet } from "@sdp/types/payments";
+import { assertNever, type PaymentsDashboardWallet } from "@sdp/types/payments";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
@@ -289,6 +289,46 @@ async function readPositions(subject: string, filter: EarnPositionsQuery) {
 
 const UNREAD_SIGNATURE = "unread:";
 
+/**
+ * What a holdings read watches the balances for: `unwatched` without balances, `kept` with
+ * positions to compare share counts against, `failed_first` after a first read failed with no
+ * positions to compare, and `pending` while the first read is in flight.
+ */
+type HoldingsWatch = "unwatched" | "kept" | "failed_first" | "pending";
+
+function holdingsWatch(
+  balances: readonly CustodyWalletTokenBalance[] | undefined,
+  positions: readonly EarnCorePosition[] | undefined,
+  failed: boolean
+): HoldingsWatch {
+  if (!balances) return "unwatched";
+  if (positions) return "kept";
+  return failed ? "failed_first" : "pending";
+}
+
+/**
+ * The balances a read is out of step with, as one string, empty when none are: with kept
+ * positions, the share counts that stop matching them; after a failed first read, every
+ * balance, so any change reads again.
+ */
+function staleSignature(
+  watch: HoldingsWatch,
+  balances: readonly CustodyWalletTokenBalance[],
+  holdings: ReadonlyMap<string, EarnReceiptHolding>
+): string {
+  switch (watch) {
+    case "unwatched":
+    case "pending":
+      return "";
+    case "kept":
+      return staleHoldingsSignature(balances, holdings);
+    case "failed_first":
+      return `${UNREAD_SIGNATURE}${balanceSignature(balances)}`;
+    default:
+      return assertNever(watch);
+  }
+}
+
 /** Every balance's mint and amount, as one string. */
 function balanceSignature(balances: readonly CustodyWalletTokenBalance[]): string {
   return balances
@@ -417,15 +457,11 @@ function useEarnHoldings(
   // stays out of the total, as when Earn is off. The kept data still watches the balances, so
   // a later share change reads again and the value comes back.
   const holdings = error ? NO_HOLDINGS : cachedHoldings;
-  // With kept positions, a share count that stops matching them reads again. After a failed
-  // first read there are none to compare, so any balance change reads again.
-  const stale = !balances
-    ? ""
-    : positions
-      ? staleHoldingsSignature(balances, cachedHoldings)
-      : error
-        ? `${UNREAD_SIGNATURE}${balanceSignature(balances)}`
-        : "";
+  const stale = staleSignature(
+    holdingsWatch(balances, positions, error !== undefined),
+    balances ?? [],
+    cachedHoldings
+  );
   const revalidatedFor = useRef("");
   useEffect(() => {
     const previous = revalidatedFor.current;
