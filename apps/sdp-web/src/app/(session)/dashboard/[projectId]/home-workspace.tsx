@@ -32,7 +32,12 @@ import {
   DASHBOARD_SIDE_NAV_HREFS,
 } from "@/lib/dashboard-navigation-loading";
 import { formatDateTime } from "@/lib/date-format";
-import { useEarnReceiptTokens, withReceiptTokenNames } from "@/lib/earn-receipt-tokens";
+import {
+  useEarnReceiptTokens,
+  useProjectEarnHoldings,
+  withReceiptHoldingValues,
+  withReceiptTokenNames,
+} from "@/lib/earn-receipt-tokens";
 import { explorerAddressUrl, explorerTxUrl } from "@/lib/explorer";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
@@ -59,6 +64,7 @@ import {
   formatTokenAmount,
   normalizeAggregateBalances,
   resolveTokenByMint,
+  resolveTotalBalance,
   resolveTransferTokenLabel,
   resolveUsdBalanceValue,
   selectTopAggregateBalanceRows,
@@ -679,13 +685,24 @@ export function HomeWorkspace({
   balancesReadAtMs,
   ...serverBalances
 }: HomeWorkspaceProps) {
-  const { totalBalance, totalBalanceError, balances, walletCount } = useHomeBalances(
+  const {
+    totalBalance: readTotalBalance,
+    totalBalanceError,
+    balances: readBalances,
+    walletCount,
+  } = useHomeBalances(
     serverBalances,
     // A failed server read leaves the count unknown; keep reading until one lands.
     serverBalances.walletCount > 0 || serverBalances.totalBalanceError !== null
       ? balancesReadAtMs
       : null
   );
+  // Earn receipt tokens count at their deposit-token value, as on each wallet's Overview. The
+  // page totals what the API priced; this adds the positions once their read lands.
+  const receiptHoldings = useProjectEarnHoldings(readBalances, wallets);
+  const balances = withReceiptHoldingValues(readBalances, receiptHoldings);
+  const totalBalance =
+    receiptHoldings.size === 0 ? readTotalBalance : resolveTotalBalance(balances);
   const { dashboardAccess, flags } = useDashboardWorkspace();
   const { capabilities } = dashboardAccess;
   const heroState = resolveHomeHeroState({

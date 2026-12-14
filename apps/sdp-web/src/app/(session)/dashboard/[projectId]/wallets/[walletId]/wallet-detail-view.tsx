@@ -78,6 +78,7 @@ export function WalletDetailView({
         check={wallet.providerPolicy}
         provider={wallet.provider}
         scope="wallet"
+        className="mb-4"
       />
       <Suspense fallback={<TabSkeleton />}>
         {tab === "overview" ? (

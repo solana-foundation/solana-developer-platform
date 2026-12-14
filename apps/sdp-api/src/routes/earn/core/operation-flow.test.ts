@@ -576,7 +576,7 @@ async function seedOperationCustodyWallet(tag: string, environment: SdpEnvironme
   return walletId;
 }
 
-/** Keep real shelf/TVL decisions while this suite stubs only transaction I/O. */
+/** Seed a real shelf entry at the requested TVL. */
 async function seedMainnetTvl(tvlUsd: number) {
   await seedOperationScope("production");
   const entry = earnShelf
@@ -588,6 +588,28 @@ async function seedMainnetTvl(tvlUsd: number) {
     [entry.providerReference, JSON.stringify({ tvlUsd }), strategyId]
   );
   return entry.providerReference;
+}
+
+async function seedAdmittedMainnetStrategy() {
+  await seedMainnetTvl(10_000_000);
+  // An undeclared jurisdiction would independently block the worker.
+  await getDb(env).execute(
+    `UPDATE organizations
+        SET jurisdiction_country_code = 'AE', terms_accepted_version = 'test',
+            mainnet_requested_at = sdp_iso_now(), mainnet_requested_by_user_id = ?
+      WHERE id = ?`,
+    [tenant.user.id, tenant.org.id]
+  );
+  vi.mocked(catalogue.isStrategyRowOnShelf).mockRestore();
+  vi.mocked(admission.assertVaultDepositAdmissible).mockRestore();
+  vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
+}
+
+async function pauseStrategy() {
+  await getDb(env).execute(
+    "UPDATE earn_strategies SET status = 'paused' WHERE id = ? AND status = 'active'",
+    [strategyId]
+  );
 }
 
 async function updateMainnetTvl(tvlUsd: number) {
@@ -799,21 +821,57 @@ describe("Earn core operation HTTP flow", () => {
     expect(mocks.withdrawBuild).toHaveBeenCalledOnce();
   });
 
-  it("rechecks the latest TVL at submit, before creating an attempt", async () => {
-    await seedMainnetTvl(10_000_000);
+  it("hides a paused strategy until the operator resumes deposits", async () => {
+    await seedAdmittedMainnetStrategy();
+    await pauseStrategy();
+    const path = "earn/discovery?provider=kamino&includeCatalogueOnly=true";
+    const hidden = await request(path);
+    expect(await hidden.json()).toMatchObject({ data: { strategies: [], total: 0 } });
+    const refused = await request("earn/deposit", "POST", depositBody("10"), "during-pause");
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({
+      error: { code: "BAD_REQUEST", details: { strategyId, status: "paused" } },
+    });
+    expect(mocks.build).not.toHaveBeenCalled();
+
+    await getDb(env).execute(
+      "UPDATE earn_strategies SET status = 'active' WHERE id = ? AND status = 'paused'",
+      [strategyId]
+    );
+    const visible = await request(path);
+    expect(await visible.json()).toMatchObject({
+      data: { strategies: [{ id: strategyId, capabilities: { deposit: true } }], total: 1 },
+    });
+    await prepare();
+    expect(mocks.build).toHaveBeenCalledOnce();
+  });
+
+  const depositStops = [
+    {
+      change: "a TVL drop",
+      apply: () => updateMainnetTvl(9_999_999.99),
+      details: { reason: "catalogue_only", catalogueReason: "low_tvl" },
+    },
+    {
+      change: "an operator pause",
+      apply: pauseStrategy,
+      details: { status: "paused" },
+    },
+  ];
+
+  it.each(depositStops)("refuses submit after $change", async ({ apply, details }) => {
+    await seedAdmittedMainnetStrategy();
     const operation = await prepare();
-    await updateMainnetTvl(9_999_999.99);
-    vi.mocked(catalogue.isStrategyRowOnShelf).mockRestore();
-    vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
+    await apply();
     const refused = await request(
       `operations/${operation.id}/submit`,
       "POST",
       action(operation),
-      "small-vault-submit"
+      "submit-after-stop"
     );
     expect(refused.status, await refused.clone().text()).toBe(400);
     expect(await refused.json()).toMatchObject({
-      error: { code: "BAD_REQUEST", details: { reason: "catalogue_only" } },
+      error: { code: "BAD_REQUEST", details },
     });
     expect(
       await getDb(env).queryOne<{ attempts: number }>(
@@ -824,19 +882,17 @@ describe("Earn core operation HTTP flow", () => {
     expect(mocks.broadcast).not.toHaveBeenCalled();
   });
 
-  it("rechecks a TVL drop after submit acceptance before worker broadcast", async () => {
-    await seedMainnetTvl(10_000_000);
+  it.each(depositStops)("stops worker broadcast after $change", async ({ apply }) => {
+    await seedAdmittedMainnetStrategy();
     const operation = await prepare();
     const accepted = await request(
       `operations/${operation.id}/submit`,
       "POST",
       action(operation),
-      "accepted-before-tvl-drop"
+      "accepted-before-stop"
     );
     expect(accepted.status, await accepted.clone().text()).toBe(202);
-    await updateMainnetTvl(9_999_999.99);
-    vi.mocked(catalogue.isStrategyRowOnShelf).mockRestore();
-    vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
+    await apply();
     await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
       runInClusterScope({ projectId: null, environment: "production" }, () =>
         reconcileOperations(env)
