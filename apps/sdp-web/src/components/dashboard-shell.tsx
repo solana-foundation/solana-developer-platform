@@ -9,6 +9,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { integrationTabFamilies } from "@/app/(session)/dashboard/[projectId]/integrations/integration-sections";
+import { EarnSubmissionToasts } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-submission-toasts";
 import { isKnownCustodyProvider } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import { WalletProviderMark } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-provider-mark";
 import {
@@ -678,6 +679,7 @@ export function DashboardShell({
         setHeaderTabCount={setHeaderTabCount}
       >
         <SentryUserContext />
+        {earnEnabled ? <EarnSubmissionToasts /> : null}
         <NetworkDebugPanel />
         <div
           className={[

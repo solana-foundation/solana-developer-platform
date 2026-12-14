@@ -1,28 +1,20 @@
 "use client";
 
-import { isSdpProgressOperationStatus, type Operation } from "@sdp/types/operations";
-import { CLUSTER_BY_SDP_ENVIRONMENT } from "@sdp/types/well-known-tokens";
+import type { Operation } from "@sdp/types/operations";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
-import { ExternalLinkIcon } from "lucide-react";
-import { type ReactNode, useCallback, useEffect } from "react";
-import { StateBand, type StateBandTone } from "@/components/refresh-record";
+import { useEffect } from "react";
 import { useTranslations } from "@/i18n/provider";
 import { isEarnOperationTerminal } from "@/lib/earn-operations";
-import { explorerTxUrl } from "@/lib/explorer";
-import {
-  EarnOperationStatus,
-  EarnPendingDot,
-  useEarnOperationReview,
-} from "./earn-operation-review";
+import { EarnOperationStatus, useEarnOperationReview } from "./earn-operation-review";
 import { reviewButtonState } from "./earn-review-rules";
 import { usePreparedOperation } from "./use-earn-prepared-operation";
 
 /**
  * What a deposit and a withdrawal section share: where the section stands, the operation it
- * prepares in place and keeps current, how it reports the work once submitted, and its action
- * row. The sections draw their own fields, terms and outcome copy (`earn-deposit-section.tsx`,
- * `earn-withdraw-section.tsx`).
+ * prepares in place and keeps current, and its action row. Once SDP accepts the work the section
+ * closes and a toast reports it (`use-earn-submission-handoff.ts`). The sections draw their own
+ * fields, terms and outcome copy (`earn-deposit-section.tsx`, `earn-withdraw-section.tsx`).
  */
 
 /**
@@ -55,13 +47,6 @@ export interface EarnSectionOutcome {
   readonly title: string;
   readonly note?: string;
 }
-
-const OUTCOME_BAND_TONES = {
-  pending: "info",
-  landed: "ok",
-  failed: "error",
-  ended: "neutral",
-} as const satisfies Record<EarnSectionOutcomeTone, StateBandTone>;
 
 /**
  * A section's operation: prepared in place on Review, then kept current from the shared feed, its
@@ -97,7 +82,7 @@ export function useEarnSectionOperation(
     review,
     operation,
     step,
-    /** Submitted: the section reports the work in its outcome, in the form's place. */
+    /** Submitted: SDP accepted the work, which the section hands to its toast as it closes. */
     submitted,
     /**
      * A request is in flight: SDP prepares, answers a press or renews the terms under review.
@@ -142,15 +127,14 @@ export type EarnSectionOperation = ReturnType<typeof useEarnSectionOperation>;
 /**
  * The section's action row for its step. Details: Review, which prepares, and Cancel. Review: the
  * submission under its own label, Refresh terms where the terms need renewing, and Cancel. Once
- * submitted: Done when the work landed, else Close, while it carries on or after it ended. Cancel
- * and Close only close the section, and wait while a request is in flight; a preparation left on
- * review moves nothing.
+ * submitted the section closes, its submission held pressed until it has gone. Cancel only closes
+ * the section, and waits while a request is in flight; a preparation left on review moves
+ * nothing.
  *
  * @param props.section - The section's operation (`useEarnSectionOperation`).
  * @param props.submitLabel - What the submission says it does, such as "Withdraw 100 USDC".
  * @param props.submitBlocked - Holds the submission while something it rests on still reads.
  * @param props.reviewBlocked - Holds Review while the fields cannot be prepared.
- * @param props.outcome - The submitted work's outcome, which picks Done or Close.
  * @param props.onClose - Closes the section.
  */
 export function EarnSectionActions({
@@ -158,14 +142,12 @@ export function EarnSectionActions({
   submitLabel,
   submitBlocked = false,
   reviewBlocked = false,
-  outcome,
   onClose,
 }: {
   section: EarnSectionOperation;
   submitLabel: string;
   submitBlocked?: boolean;
   reviewBlocked?: boolean;
-  outcome?: EarnSectionOutcome;
   onClose: () => void;
 }) {
   const t = useTranslations();
@@ -177,25 +159,16 @@ export function EarnSectionActions({
         <Button disabled={reviewBlocked} loading={busy} size="sm" type="submit">
           {t("DashboardEarn.core.review")}
         </Button>
-        <EarnSectionClose
-          disabled={pending}
-          label={t("DashboardEarn.core.cancel")}
-          onClose={onClose}
-          variant="ghost"
-        />
+        <EarnSectionCancel disabled={pending} onClose={onClose} />
       </>
     );
   }
   if (section.submitted) {
+    // The section is closing on its way to the toast: the press stays shown as it went.
     return (
-      <EarnSectionClose
-        disabled={pending}
-        label={t(
-          outcome?.tone === "landed" ? "DashboardEarn.core.done" : "DashboardEarn.core.close"
-        )}
-        onClose={onClose}
-        variant="outline"
-      />
+      <Button loading size="sm" type="button">
+        {submitLabel}
+      </Button>
     );
   }
   const nextAction = operation.nextAction;
@@ -226,30 +199,16 @@ export function EarnSectionActions({
           {t("DashboardEarn.core.refreshTerms")}
         </Button>
       ) : null}
-      <EarnSectionClose
-        disabled={pending}
-        label={t("DashboardEarn.core.cancel")}
-        onClose={onClose}
-        variant="ghost"
-      />
+      <EarnSectionCancel disabled={pending} onClose={onClose} />
     </>
   );
 }
 
-function EarnSectionClose({
-  disabled,
-  label,
-  onClose,
-  variant,
-}: {
-  disabled: boolean;
-  label: string;
-  onClose: () => void;
-  variant: "outline" | "ghost";
-}) {
+function EarnSectionCancel({ disabled, onClose }: { disabled: boolean; onClose: () => void }) {
+  const t = useTranslations();
   return (
-    <Button disabled={disabled} onClick={onClose} size="sm" type="button" variant={variant}>
-      {label}
+    <Button disabled={disabled} onClick={onClose} size="sm" type="button" variant="ghost">
+      {t("DashboardEarn.core.cancel")}
     </Button>
   );
 }
@@ -257,7 +216,7 @@ function EarnSectionClose({
 /**
  * What the operation reports under review, between the terms and the actions: whatever waits on
  * someone (a wallet signature, the provider), terms that lapsed, and errors. Polite, so each
- * change is read out. Empty, it takes no room. Once submitted, the outcome reports instead.
+ * change is read out. Empty, it takes no room. Once submitted, the toast reports instead.
  *
  * @param props.section - The section's operation (`useEarnSectionOperation`).
  */
@@ -278,97 +237,5 @@ export function EarnSectionStatus({ section }: { section: EarnSectionOperation }
         <Callout variant="warning">{t("DashboardEarn.core.refreshFailed")}</Callout>
       ) : null}
     </div>
-  );
-}
-
-/**
- * The submitted work, in the form's place: a band in the outcome's tone with its title and line,
- * the dot of work under way while it moves, and View transaction once it lands. Where the work
- * waits on a person, the band says what: the custody provider's own instructions with a link to
- * it, or the wallet signature it needs. It takes focus as it appears, since the button pressed
- * has gone, and it is polite, so the outcome is read out when it lands.
- *
- * @param props.section - The section's operation (`useEarnSectionOperation`).
- * @param props.outcome - The outcome's tone and copy, which each section words.
- */
-export function EarnSectionResult({
-  section,
-  outcome,
-}: {
-  section: EarnSectionOperation;
-  outcome: EarnSectionOutcome;
-}) {
-  const t = useTranslations();
-  const takeFocus = useCallback((node: HTMLDivElement | null) => {
-    node?.focus({ preventScroll: true });
-  }, []);
-  const { operation, review } = section;
-  if (operation === undefined) return null;
-  const pending = outcome.tone === "pending";
-  const nextAction = operation.nextAction;
-  let note: ReactNode = outcome.note;
-  let action: ReactNode;
-  if (pending && nextAction?.type === "sign_in_provider") {
-    note = nextAction.instructions;
-    if (nextAction.handoffUrl && new URL(nextAction.handoffUrl).protocol === "https:") {
-      action = (
-        <OutcomeLink href={nextAction.handoffUrl}>
-          {t("DashboardEarn.core.openProvider", { provider: nextAction.provider })}
-        </OutcomeLink>
-      );
-    }
-  } else if (pending && nextAction?.type === "sign_transaction") {
-    note = t("DashboardEarn.core.walletSignature");
-  } else if (outcome.tone === "landed" && operation.result?.signature) {
-    action = (
-      <OutcomeLink
-        href={explorerTxUrl(
-          operation.result.signature,
-          CLUSTER_BY_SDP_ENVIRONMENT[operation.environment]
-        )}
-      >
-        {t("DashboardEarn.core.viewTransaction")}
-      </OutcomeLink>
-    );
-  }
-  return (
-    <div
-      aria-live="polite"
-      className="flex flex-col gap-4 rounded-card outline-none"
-      data-earn-section-outcome={outcome.tone}
-      ref={takeFocus}
-      tabIndex={-1}
-    >
-      <StateBand
-        action={action}
-        glyph={
-          pending ? (
-            <span className="flex size-4 items-center justify-center">
-              <EarnPendingDot live={isSdpProgressOperationStatus(operation.status)} />
-            </span>
-          ) : undefined
-        }
-        state={outcome.title}
-        tone={OUTCOME_BAND_TONES[outcome.tone]}
-      >
-        {note}
-      </StateBand>
-      {review.error ? <Callout variant="danger">{review.error}</Callout> : null}
-      {review.readError ? (
-        <Callout variant="warning">{t("DashboardEarn.core.refreshFailed")}</Callout>
-      ) : null}
-    </div>
-  );
-}
-
-/** A link the outcome offers, out to the explorer or the custody provider, in a new tab. */
-function OutcomeLink({ href, children }: { href: string; children: ReactNode }) {
-  return (
-    <Button asChild size="sm" variant="outline">
-      <a href={href} rel="noopener noreferrer" target="_blank">
-        {children}
-        <ExternalLinkIcon aria-hidden="true" className="size-3.5" />
-      </a>
-    </Button>
   );
 }

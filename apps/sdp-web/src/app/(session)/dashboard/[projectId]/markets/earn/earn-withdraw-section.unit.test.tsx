@@ -18,6 +18,11 @@ import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import * as earnOperations from "@/lib/earn-operations";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
 import { stubResizeObserver } from "@/test/resize-observer";
+import {
+  type EarnSubmission,
+  earnSubmissionsForTest,
+  resetEarnSubmissionsForTest,
+} from "./earn-submissions";
 import { EarnWithdrawSection } from "./earn-withdraw-section";
 import type { EarnWithdrawStrategy } from "./earn-withdraw-summary";
 
@@ -223,26 +228,14 @@ const tolerance = () => screen.getByRole("button", { name: /^Slippage tolerance/
 const customTolerance = () =>
   screen.getByLabelText<HTMLInputElement>("Slippage tolerance, custom percentage");
 
-/** The review's observation of the operation, as the shared feed would deliver a newer one. */
-let observe: ((operation: Operation) => void) | undefined;
-function observeOperation(next: Operation) {
-  const take = observe;
-  if (take === undefined) throw new Error("No review observes an operation yet");
-  act(() => take(next));
-}
-
 beforeEach(() => {
-  observe = undefined;
   // The section shows the operation it holds; the shared feed's reads are not under test.
-  vi.spyOn(earnOperations, "useEarnOperation").mockImplementation((_id, initial, onUpdated) => {
-    observe = onUpdated;
-    return {
-      operation: initial,
-      error: undefined,
-      refresh: async () => undefined,
-      update: async () => undefined,
-    };
-  });
+  vi.spyOn(earnOperations, "useEarnOperation").mockImplementation((_id, initial) => ({
+    operation: initial,
+    error: undefined,
+    refresh: async () => undefined,
+    update: async () => undefined,
+  }));
   vi.spyOn(earnDashboardClient, "withdraw").mockImplementation(mocks.withdraw);
   vi.spyOn(earnDashboardClient, "submit").mockImplementation(mocks.submit);
   vi.spyOn(earnDashboardClient, "refresh").mockImplementation(mocks.refresh);
@@ -254,7 +247,17 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   for (const mock of Object.values(mocks)) mock.mockReset();
+  resetEarnSubmissionsForTest();
 });
+
+/** The submission the section handed to its toast as it closed. */
+function handedOff(): EarnSubmission {
+  const [submission, ...others] = earnSubmissionsForTest();
+  if (submission === undefined || others.length > 0) {
+    throw new Error("Expected the section to hand one submission to its toast");
+  }
+  return submission;
+}
 
 describe("Earn withdraw section", () => {
   it("names the strategy in its title and what is free under the amount", () => {
@@ -981,10 +984,9 @@ describe("Earn get shares back", () => {
       { actionId: "recovery", version: 2 },
       expect.any(String)
     );
-    expect(screen.getByText("Returning shares")).toBeDefined();
-    expect(
-      screen.getByText("Veda closes the request onchain. You can leave this page.")
-    ).toBeDefined();
+    // Its toast reads Returning shares from here; the section closes.
+    expect(handedOff().operation.status).toBe("submitted");
+    expect(mocks.onClose).toHaveBeenCalledOnce();
   });
 
   it("keeps the terms it prepared when a later read stops valuing the position", async () => {
@@ -1061,12 +1063,6 @@ describe("Earn withdraw outcome", () => {
     await user.click(await screen.findByRole("button", { name: submitLabel }));
   }
 
-  function outcome(): HTMLElement {
-    const band = document.querySelector<HTMLElement>("[data-earn-section-outcome]");
-    if (band === null) throw new Error("Expected the section's outcome");
-    return band;
-  }
-
   it("keeps a submission's answer when a read during it stops valuing the position", async () => {
     const user = userEvent.setup();
     const submission = Promise.withResolvers<Operation>();
@@ -1083,11 +1079,11 @@ describe("Earn withdraw outcome", () => {
         withdrawal({ status: "submitted", nextAction: { type: "wait", reason: "Confirming" } })
       )
     );
-    expect(outcome().dataset.earnSectionOutcome).toBe("pending");
-    expect(within(outcome()).getByText("Withdrawing 10 USDC")).toBeDefined();
+    expect(handedOff().operation.status).toBe("submitted");
+    expect(mocks.onClose).toHaveBeenCalledOnce();
   });
 
-  it("keeps a submission's answer when the read during it drops the position it takes from", async () => {
+  it("names the wallet it took from when the read during it drops that position", async () => {
     const user = userEvent.setup();
     const submission = Promise.withResolvers<Operation>();
     mocks.withdraw.mockResolvedValue(withdrawal());
@@ -1106,10 +1102,10 @@ describe("Earn withdraw outcome", () => {
         withdrawal({ status: "submitted", nextAction: { type: "wait", reason: "Confirming" } })
       )
     );
-    expect(outcome().dataset.earnSectionOutcome).toBe("pending");
+    expect(handedOff().names.wallet).toBe("Reserve");
   });
 
-  it("reads an instant withdrawal as Withdrawing, then Withdrawal confirmed with its transaction", async () => {
+  it("hands an instant withdrawal to its toast, naming the strategy and wallet, and closes", async () => {
     const user = userEvent.setup();
     await submitWithdrawal(
       user,
@@ -1122,41 +1118,18 @@ describe("Earn withdraw outcome", () => {
       { actionId: "action", version: 1 },
       expect.any(String)
     );
-    expect(outcome().dataset.earnSectionOutcome).toBe("pending");
-    expect(within(outcome()).getByText("Withdrawing 10 USDC")).toBeDefined();
-    expect(
-      within(outcome()).getByText("Paying out to Treasury. You can leave this page.")
-    ).toBeDefined();
-    // The band takes the form's place, and focus, since the button pressed has gone.
-    expect(screen.queryByLabelText("Amount")).toBeNull();
-    expect(document.activeElement).toBe(outcome());
-    expect(screen.getByRole("button", { name: "Close" })).toBeDefined();
-
-    observeOperation(
-      withdrawal({
-        status: "completed",
-        nextAction: null,
-        result: {
-          positionId: "position",
-          signature: "5ignature",
-          source: { walletId: "wallet" },
-          settledAmount: { mint: USDC, value: "9.99" },
-          settlementOutcome: "delivered",
-        },
-      })
-    );
-    expect(outcome().dataset.earnSectionOutcome).toBe("landed");
-    expect(within(outcome()).getByText("Withdrawal confirmed")).toBeDefined();
-    // What SDP verified it delivered, not the amount asked.
-    expect(within(outcome()).getByText("9.99 USDC is in Treasury.")).toBeDefined();
-    expect(
-      within(outcome()).getByRole("link", { name: "View transaction" }).getAttribute("href")
-    ).toContain("5ignature");
-    await user.click(screen.getByRole("button", { name: "Done" }));
+    const submission = handedOff();
+    expect(submission.names).toEqual({
+      strategy: strategy.name,
+      provider: strategy.provider,
+      wallet: "Treasury",
+    });
+    // SDP is confirming it, so the toast loads and the record's Withdraw spins.
+    expect(submission.moving).toBe(true);
     expect(mocks.onClose).toHaveBeenCalledOnce();
   });
 
-  it("reads a queued withdrawal as Requesting, then Withdrawal requested with when payment can start", async () => {
+  it("hands a queued withdrawal request to its toast", async () => {
     const user = userEvent.setup();
     await submitWithdrawal(
       user,
@@ -1164,42 +1137,11 @@ describe("Earn withdraw outcome", () => {
       queuedWithdrawal({ status: "submitted", nextAction: { type: "wait", reason: "Confirming" } }),
       "Request withdrawal"
     );
-    expect(outcome().dataset.earnSectionOutcome).toBe("pending");
-    expect(within(outcome()).getByText("Requesting withdrawal")).toBeDefined();
-    expect(
-      within(outcome()).getByText("Veda records the request onchain. You can leave this page.")
-    ).toBeDefined();
-
-    observeOperation(
-      queuedWithdrawal({
-        status: "settling",
-        nextAction: { type: "wait", reason: "Waiting for a solver" },
-        result: {
-          positionId: "position",
-          signature: "5ignature",
-          source: { walletId: "wallet" },
-          settledAmount: null,
-          settlementOutcome: null,
-          withdrawalRequest: {
-            status: "pending",
-            paymentCanStartAt: "2026-12-13T12:00:00.000Z",
-            sharesRecoverableAfter: "2026-12-18T12:00:00.000Z",
-          },
-        },
-      })
-    );
-    // On record, the request has landed; the provider pays it on its own schedule.
-    expect(outcome().dataset.earnSectionOutcome).toBe("landed");
-    expect(within(outcome()).getByText("Withdrawal requested")).toBeDefined();
-    expect(
-      within(outcome()).getByText(
-        `10 USDC of shares are set aside. Payment can start after ${utc("2026-12-13T12:00:00.000Z")}.`
-      )
-    ).toBeDefined();
-    expect(screen.getByRole("button", { name: "Done" })).toBeDefined();
+    expect(handedOff().operation.status).toBe("submitted");
+    expect(mocks.onClose).toHaveBeenCalledOnce();
   });
 
-  it("shows the custody provider's own instructions while the withdrawal waits on them", async () => {
+  it("hands work that waits on the custody provider to its toast, which does not load", async () => {
     const user = userEvent.setup();
     await submitWithdrawal(
       user,
@@ -1216,20 +1158,12 @@ describe("Earn withdraw outcome", () => {
       }),
       "Withdraw 10 USDC"
     );
-    expect(outcome().dataset.earnSectionOutcome).toBe("pending");
-    expect(within(outcome()).getByText("Withdrawing 10 USDC")).toBeDefined();
-    // The provider's words replace the line about paying out, with a link to act on them.
-    expect(
-      within(outcome()).getByText("Approve the withdrawal in the Fireblocks console.")
-    ).toBeDefined();
-    expect(within(outcome()).queryByText(/Paying out to/)).toBeNull();
-    expect(
-      within(outcome()).getByRole("link", { name: "Open Fireblocks" }).getAttribute("href")
-    ).toBe("https://custody.example/transactions/provider-transaction");
-    expect(screen.getByRole("button", { name: "Close" })).toBeDefined();
+    // A person approves it elsewhere: the toast says so and stays, and Withdraw stays pressable.
+    expect(handedOff().moving).toBe(false);
+    expect(mocks.onClose).toHaveBeenCalledOnce();
   });
 
-  it("says why a submitted withdrawal failed, and offers only Close", async () => {
+  it("hands a withdrawal that failed on submission to its toast too, which says why", async () => {
     const user = userEvent.setup();
     await submitWithdrawal(
       user,
@@ -1241,11 +1175,8 @@ describe("Earn withdraw outcome", () => {
       }),
       "Withdraw 10 USDC"
     );
-    expect(outcome().dataset.earnSectionOutcome).toBe("failed");
-    expect(within(outcome()).getByText("Withdrawal failed")).toBeDefined();
-    expect(within(outcome()).getByText("The vault paid less than the minimum.")).toBeDefined();
-    expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(handedOff().operation.status).toBe("failed");
+    expect(handedOff().moving).toBe(false);
     expect(mocks.onClose).toHaveBeenCalledOnce();
   });
 });

@@ -36,7 +36,6 @@ import {
 } from "./earn-format";
 import { EarnOperationPending } from "./earn-operation-review";
 import { reviewDescription } from "./earn-review-rules";
-import { earnWithdrawOutcome } from "./earn-section-outcome";
 import {
   EARN_SLIPPAGE_PRESETS_BPS,
   EARN_SLIPPAGE_RANGE_BPS,
@@ -54,7 +53,6 @@ import {
 import {
   EarnSectionActions,
   type EarnSectionOperation,
-  EarnSectionResult,
   EarnSectionStatus,
   useEarnSectionOperation,
 } from "./earn-transaction-section";
@@ -77,6 +75,7 @@ import { type EarnWithdrawStrategy, EarnWithdrawSummary } from "./earn-withdraw-
 import { withdrawNote, withdrawSubmitLabel } from "./earn-withdraw-terms";
 import { EarnWithdrawalOpenRoutes, EarnWithdrawalRoutePicker } from "./earn-withdrawal-routes";
 import { useAutoPrepare } from "./use-earn-prepared-operation";
+import { useEarnSubmissionHandoff } from "./use-earn-submission-handoff";
 
 type Translate = ReturnType<typeof useTranslations>;
 
@@ -95,7 +94,7 @@ interface EarnWithdrawRecovery {
  * one wallet holds the strategy, and how much, beside what that comes to. Review prepares the
  * route SDP picks (instant first, ADR 0013) and its terms in place; the other open routes sit
  * under Other ways to withdraw, and only the submission, a press of its own, moves anything.
- * Once submitted, the outcome takes the form's place, worded by the route it took.
+ * Once SDP accepts it, the section closes and a toast follows it, worded by the route it took.
  *
  * @param props.positions - The positions the From field offers, all in this strategy.
  * @param props.initialPosition - The position it opens on, kept while a submitted withdrawal takes
@@ -151,23 +150,21 @@ export function EarnWithdrawSection({
   useRecoveryChoice(section, recover !== undefined);
   const { operation, step } = section;
   const recovering = recover !== undefined;
-  const outcome =
-    section.submitted && operation !== undefined
-      ? earnWithdrawOutcome(operation, {
-          strategy: strategy.name,
-          provider: strategy.provider,
-          wallet: walletName(position.custodyWalletId),
-          locale,
-          t,
-        })
-      : undefined;
+  useEarnSubmissionHandoff(
+    section,
+    {
+      strategy: strategy.name,
+      provider: strategy.provider,
+      wallet: walletName(position.custodyWalletId),
+    },
+    onClose
+  );
   return (
     <form noValidate onSubmit={form.prepare}>
       <EarnActionSection
         actions={
           <EarnSectionActions
             onClose={onClose}
-            outcome={outcome}
             reviewBlocked={form.reviewBlocked}
             section={section}
             submitLabel={withdrawSubmitLabel(operation, locale, t)}
@@ -189,11 +186,6 @@ export function EarnWithdrawSection({
         headingRef={headingRef}
         kind="withdraw"
         note={withdrawNote(operation, step, t)}
-        outcome={
-          outcome === undefined ? undefined : (
-            <EarnSectionResult outcome={outcome} section={section} />
-          )
-        }
         slot={<EarnWithdrawSlot form={form} section={section} />}
         summary={
           <EarnWithdrawSummary

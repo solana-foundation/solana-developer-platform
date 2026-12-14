@@ -1,0 +1,175 @@
+// @vitest-environment jsdom
+
+import type { Operation } from "@sdp/types/operations";
+import { act, cleanup, render } from "@testing-library/react";
+import { toast } from "sonner";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
+import { EARN_OPERATION_WATCH_WINDOW_MS } from "@/lib/earn-operation-observer";
+import * as earnOperations from "@/lib/earn-operations";
+import { testEarnOperation } from "@/test/earn-operations";
+import { EarnSubmissionToastWatch } from "./earn-submission-toast-watch";
+import {
+  announceEarnSubmission,
+  type EarnSubmission,
+  earnSubmissionsForTest,
+  resetEarnSubmissionsForTest,
+} from "./earn-submissions";
+
+vi.mock("sonner", () => ({
+  toast: {
+    loading: vi.fn(),
+    info: vi.fn(),
+    success: vi.fn(),
+    warning: vi.fn(),
+    error: vi.fn(),
+    dismiss: vi.fn(),
+  },
+}));
+
+const PROJECT = "prj_test_sandbox";
+const TOAST_ID = "earn-submission-deposit-1";
+const CONFIRMING = { type: "wait", reason: "Confirming" } as const;
+
+const depositing = () => testEarnOperation({ status: "submitted", nextAction: CONFIRMING });
+
+/** What the shared feed reads for the operation now; the feed itself is not under test. */
+let observed: Operation = depositing();
+const watched = vi.fn<(id: string | undefined, foreground: boolean | undefined) => void>();
+
+beforeEach(() => {
+  observed = depositing();
+  vi.spyOn(earnOperations, "useEarnOperation").mockImplementation(
+    (id, _initial, _onUpdated, foreground) => {
+      watched(id, foreground);
+      return {
+        operation: observed,
+        error: undefined,
+        refresh: async () => undefined,
+        update: async () => undefined,
+      };
+    }
+  );
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+  resetEarnSubmissionsForTest();
+});
+
+const submission: EarnSubmission = {
+  projectId: PROJECT,
+  operation: depositing(),
+  names: { strategy: "Prime USDC", provider: "veda", wallet: "Treasury" },
+  moving: true,
+};
+
+function watch(projectId = PROJECT) {
+  return (
+    <EnglishTestI18n>
+      <EarnSubmissionToastWatch projectId={projectId} submission={submission} />
+    </EnglishTestI18n>
+  );
+}
+
+function renderWatch() {
+  announceEarnSubmission(submission);
+  return render(watch());
+}
+
+describe("Earn submission toast", () => {
+  it("loads in the design's words while SDP moves the deposit, then confirms it with its transaction", () => {
+    const { rerender } = renderWatch();
+    expect(watched).toHaveBeenLastCalledWith("deposit-1", true);
+    expect(toast.loading).toHaveBeenCalledExactlyOnceWith(
+      "Depositing 250 USDC",
+      expect.objectContaining({
+        id: TOAST_ID,
+        description: "Veda counts it once it reads it onchain. You can leave this page.",
+        duration: Number.POSITIVE_INFINITY,
+        action: undefined,
+      })
+    );
+
+    // A read with the same words tells sonner nothing new.
+    observed = depositing();
+    rerender(watch());
+    expect(toast.loading).toHaveBeenCalledOnce();
+
+    observed = testEarnOperation({
+      status: "completed",
+      result: {
+        positionId: "position-1",
+        signature: "5ignature",
+        source: { walletId: "wallet-1" },
+        settledAmount: null,
+        settlementOutcome: null,
+      },
+    });
+    rerender(watch());
+    // The same toast turns into the confirmation, on the toaster's own timer.
+    expect(toast.success).toHaveBeenCalledExactlyOnceWith(
+      "Deposit confirmed",
+      expect.objectContaining({
+        id: TOAST_ID,
+        description: "250 USDC is in Prime USDC, from Treasury.",
+        duration: 4_200,
+        action: expect.objectContaining({ label: "View transaction" }),
+      })
+    );
+    expect(earnSubmissionsForTest()).toEqual([]);
+  });
+
+  it("stops loading once its watch goes cold, and the record's verb stops spinning", () => {
+    vi.useFakeTimers();
+    renderWatch();
+    expect(earnSubmissionsForTest()[0]?.moving).toBe(true);
+    act(() => vi.advanceTimersByTime(EARN_OPERATION_WATCH_WINDOW_MS));
+    expect(toast.info).toHaveBeenCalledExactlyOnceWith(
+      "Depositing 250 USDC",
+      expect.objectContaining({ id: TOAST_ID, duration: Number.POSITIVE_INFINITY })
+    );
+    expect(earnSubmissionsForTest()[0]?.moving).toBe(false);
+  });
+
+  it("states the custody provider's instructions, and leaves the verb pressable", () => {
+    observed = testEarnOperation({
+      status: "awaiting_signature",
+      nextAction: {
+        type: "sign_in_provider",
+        provider: "Fireblocks",
+        providerTransactionId: "provider-transaction",
+        instructions: "Approve the deposit in the Fireblocks console.",
+        handoffUrl: "https://custody.example/transactions/provider-transaction",
+      },
+    });
+    renderWatch();
+    expect(toast.loading).not.toHaveBeenCalled();
+    expect(toast.info).toHaveBeenCalledExactlyOnceWith(
+      "Depositing 250 USDC",
+      expect.objectContaining({
+        id: TOAST_ID,
+        description: "Approve the deposit in the Fireblocks console.",
+        action: expect.objectContaining({ label: "Open Fireblocks" }),
+      })
+    );
+    expect(earnSubmissionsForTest()[0]?.moving).toBe(false);
+  });
+
+  it("ends quietly once the tab leaves the project", () => {
+    const { rerender } = renderWatch();
+    rerender(watch("prj_other"));
+    expect(toast.dismiss).toHaveBeenCalledWith(TOAST_ID);
+    expect(watched).toHaveBeenLastCalledWith(undefined, false);
+    expect(earnSubmissionsForTest()).toEqual([]);
+  });
+
+  it("stops following the work once its toast is dismissed", () => {
+    renderWatch();
+    const options = vi.mocked(toast.loading).mock.calls[0]?.[1];
+    act(() => options?.onDismiss?.({ id: TOAST_ID }));
+    expect(earnSubmissionsForTest()).toEqual([]);
+  });
+});

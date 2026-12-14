@@ -7,6 +7,11 @@ import userEvent from "@testing-library/user-event";
 import { type ReactNode, useState } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { earnStrategyReferenceKey } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
+import {
+  announceEarnSubmission,
+  markEarnSubmissionMoving,
+  resetEarnSubmissionsForTest,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-submissions";
 import * as catalogueShelves from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/use-holdings-catalogue-shelves";
 import * as holdingsSummary from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/use-holdings-summary";
 import * as depositConsent from "@/app/(session)/dashboard/[projectId]/markets/earn/use-earn-deposit-consent";
@@ -355,6 +360,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  resetEarnSubmissionsForTest();
 });
 
 beforeAll(async () => {
@@ -517,6 +523,37 @@ describe("EarnStrategyRecord", () => {
 
     await act(async () => preparation.reject(new Error("The vault can't be read")));
     expect(verbsDisabled()).toEqual([false, false]);
+  });
+
+  it("spins the verb SDP is moving work through, keeping its words, until it stops", () => {
+    const names = { strategy: "Steakhouse USDC", provider: "kamino", wallet: "Treasury" };
+    announceEarnSubmission({
+      projectId: "prj_test_sandbox",
+      operation: testEarnOperation({
+        id: "withdrawal-1",
+        kind: "earn.withdraw",
+        status: "submitted",
+        intent: { kind: "earn.withdraw", positionId: "position-1", amount: { kind: "all" } },
+      }),
+      names,
+      moving: true,
+    });
+    // A deposit into another strategy moves nothing here.
+    announceEarnSubmission({
+      projectId: "prj_test_sandbox",
+      operation: testEarnOperation({ id: "deposit-elsewhere", status: "submitted" }),
+      names,
+      moving: true,
+    });
+    renderRecord();
+    const busy = (name: RegExp) =>
+      headerActions().getByRole("button", { name }).getAttribute("aria-busy") === "true";
+    expect(busy(/^Withdraw/)).toBe(true);
+    expect(busy(/^Deposit/)).toBe(false);
+
+    // Waiting on a person or the provider, or once its watch goes cold, the verb is free again.
+    act(() => markEarnSubmissionMoving("withdrawal-1", false));
+    expect(busy(/^Withdraw/)).toBe(false);
   });
 
   it("shows the rate alone where nothing is held, open to deposits", () => {

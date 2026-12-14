@@ -51,6 +51,7 @@ import {
   preloadEarnWithdrawSection,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-preload";
 import { earnStrategyAsset } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
+import { useEarnSubmissionsMoving } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-submissions";
 import type { EarnVaultParRedemptionSource } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
 import { isOpenVaultPosition } from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/holdings-allocation";
 import {
@@ -709,6 +710,11 @@ function StrategyRecordBody({
   const holdingsLoading = holdings.kind === "loading";
   const openVerb = sectionToggle(section);
   const sectionOpen = section !== null;
+  // A deposit or withdrawal this tab submitted, while SDP moves it: its verb spins.
+  const { deposit: depositMoving, withdraw: withdrawMoving } = useEarnSubmissionsMoving(
+    strategy.id,
+    positionIds
+  );
   const actions = useMemo(() => {
     if (!canWrite) return undefined;
     // The actions show with the record, and closed to deposits they wait on the holdings for a
@@ -718,18 +724,21 @@ function StrategyRecordBody({
       <StrategyRecordActions
         canDeposit={canDeposit}
         closedReason={canDeposit ? undefined : recordClosedReason(availability, strategy, t)}
+        depositMoving={depositMoving}
         exits={exits}
         onToggle={toggle}
         open={openVerb}
         pending={sectionPending}
         sectionOpen={sectionOpen}
         withdrawing={withdrawing}
+        withdrawMoving={withdrawMoving}
       />
     );
   }, [
     availability,
     canDeposit,
     canWrite,
+    depositMoving,
     exits,
     holdingsLoading,
     openVerb,
@@ -740,6 +749,7 @@ function StrategyRecordBody({
     t,
     toggle,
     withdrawing,
+    withdrawMoving,
   ]);
   usePreloadSections(canWrite && ready);
 
@@ -924,21 +934,26 @@ function RecordActionSection({
  * the project holds the strategy, Redeem where it holds a par intermediate, and Deposit while the
  * strategy takes deposits, else why it takes none. Each opens its section under the band and
  * closes it pressed again; Deposit steps back to an outline while any section is open. All wait
- * while the open section has a request in flight.
+ * while the open section has a request in flight, and a verb spins while SDP moves the work this
+ * tab submitted with it (the design's busy Depositing and Withdrawing; ours keeps its words).
  */
 function StrategyRecordActions({
   canDeposit,
   closedReason,
+  depositMoving,
   exits,
   onToggle,
   open,
   pending,
   sectionOpen,
   withdrawing,
+  withdrawMoving,
 }: {
   canDeposit: boolean;
   /** Why the strategy takes no deposit: the band's word, and its sentence behind the (i). */
   closedReason: { label: string; hint: string } | undefined;
+  /** SDP is moving a deposit this tab submitted into the strategy. */
+  depositMoving: boolean;
   exits: readonly StrategyRecordExit[];
   onToggle: (verb: RecordToggle) => void;
   /** The verb whose section is open. */
@@ -948,6 +963,8 @@ function StrategyRecordActions({
   /** Whether any section is open, Get shares back included. */
   sectionOpen: boolean;
   withdrawing: boolean;
+  /** SDP is moving a withdrawal this tab submitted from one of the strategy's positions. */
+  withdrawMoving: boolean;
 }) {
   const t = useTranslations();
   const redeems = exits.some(({ parSource }) => parSource === "intermediate");
@@ -957,12 +974,12 @@ function StrategyRecordActions({
   return (
     <div className="flex items-center gap-2">
       {redeems ? (
-        <RecordToggleButton {...toggle} verb="redeem">
+        <RecordToggleButton {...toggle} loading={withdrawMoving} verb="redeem">
           {t("DashboardMarkets.treasury.redeemIntermediate")}
         </RecordToggleButton>
       ) : null}
       {withdraws ? (
-        <RecordToggleButton {...toggle} verb="withdraw">
+        <RecordToggleButton {...toggle} loading={withdrawMoving} verb="withdraw">
           {t(
             withdrawing
               ? "DashboardMarkets.treasury.withdrawMore"
@@ -971,7 +988,12 @@ function StrategyRecordActions({
         </RecordToggleButton>
       ) : null}
       {canDeposit ? (
-        <RecordToggleButton {...toggle} primary={!sectionOpen} verb="deposit">
+        <RecordToggleButton
+          {...toggle}
+          loading={depositMoving}
+          primary={!sectionOpen}
+          verb="deposit"
+        >
           {t("DashboardMarkets.treasury.deposit")}
         </RecordToggleButton>
       ) : closedReason ? (
@@ -991,6 +1013,7 @@ function StrategyRecordActions({
 /** One header verb, pressed while its section is open. */
 function RecordToggleButton({
   children,
+  loading = false,
   onToggle,
   open,
   pending,
@@ -998,6 +1021,8 @@ function RecordToggleButton({
   verb,
 }: {
   children: ReactNode;
+  /** SDP is moving the work this verb submitted. */
+  loading?: boolean;
   onToggle: (verb: RecordToggle) => void;
   open: RecordToggle | undefined;
   /** The open section has a request in flight. */
@@ -1014,6 +1039,7 @@ function RecordToggleButton({
       className={cn(HEADER_ACTION_SIZE_CLASS, "aria-pressed:bg-fill-subtle")}
       data-earn-action-toggle={verb}
       disabled={pending}
+      loading={loading}
       onClick={() => onToggle(verb)}
       onFocus={preload}
       onPointerEnter={preload}
