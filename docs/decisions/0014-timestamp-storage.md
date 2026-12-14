@@ -92,6 +92,10 @@ when extending a repository.
 
 ### Backfill Payment Request expiry
 
+**Complete these steps before merging the native-only reader release.** That
+release removes the expiry commands from the workflow on `main`. The table
+maintenance command for `payment_requests` excludes expiry.
+
 1. Deploy the explicit Payment Request projections from `0267`'s release to
    the API and cron before merging `0268`. The serving release becomes the
    rollback target for the `0268` deployment. An older prepared wildcard
@@ -140,13 +144,46 @@ The create transaction verifies the expiry in both columns before committing.
 An outdated trigger or a mirror mismatch aborts the transaction, so a request
 with an expiry cannot be stored without one.
 
-Before removing the read fallback, run `payment-expiry-check` against the
-reviewed serving release in stage and production. Confirm `pending: 0` and
-`mismatched: 0` in the report. If the run summary omits the counts, read the
-execution logs. Once verified, switch reads and the create verification to use
-the typed expiry alone. Retire the backfill and keep the mirror until both the
-serving revision and the rollback revision can run without the text column.
-Then drop the mirror and old column in a separate schema migration.
+### Cut over Payment Request expiry
+
+1. While the previous release still serves, run `payment-expiry-check`
+   against each database. Record the serving SHA, execution ID and zero
+   `pending` and `mismatched` counts. Dev and beta require a separate approved
+   execution of the same image's `node backoffice-ops.js payment-request-expiry
+   check` command, with the same controls as stage. If needed, use its
+   `backfill` action first. Stop if any target lacks proof, has unreadable
+   values or has no approved way to run the check.
+2. Finish all maintenance runs before merging. Deploy `0390` and `0391` with
+   the native readers. The first migration checks every expiry before adding
+   the parity constraint. The second verifies both write paths and validates
+   existing rows before enabling the native read functions. If either fails,
+   keep the previous image serving and reconcile the offending data. Do not
+   bypass the constraint or treat a missing mirror as an unlimited deadline.
+3. On stage, create requests with an offset and with no expiry. Confirm the
+   offset returns UTC milliseconds. Confirm sponsorship is refused at expiry,
+   late settlement still runs, and the previous API can read both requests.
+   Verify the lapsed and late settlement plans under the runtime role.
+   Follow normal promotion and independent migration approval for production.
+   The text mirror still supports the previous revision during this release.
+
+### Retire Payment Request expiry text
+
+**Hold the breaking migration until the rollback window has closed.**
+Confirm every serving and rollback API, cron and job image uses only
+`expires_at_ts`. Drain old workers and queued maintenance executions. Verify
+the native index is valid. Confirm backup and restore readiness. Rehearse on
+stage with the native-only image, including a previous revision restart.
+Follow the [breaking migration gate](../ops/release-operations.md#schema-compatibility)
+for each deployment. Production must serve the commit preceding the cleanup.
+
+Migrations `0392` and `0393` require exact millisecond equality and reject
+nonzero sub-millisecond digits. Stop for reconciliation if any check fails.
+`0394` verifies dependencies and drops the mirror, three legacy indexes and
+text column. Original spelling, including offsets, disappears. Recheck
+expiry, sponsorship and late settlement. **Quick rollback cannot cross the
+drop.** Use a forward fix and keep incompatible images out of rotation.
+
+### Other legacy columns
 
 API keys, invitations, Earn leases and reservations, Fireblocks CSR and
 proposal deadlines, and provider credential retention still store legacy text.

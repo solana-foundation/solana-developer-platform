@@ -41,7 +41,7 @@ function compose(t, changes) {
   return { ...result, output: result.status === 0 ? readFileSync(output, "utf8") : "" };
 }
 
-const paymentExpiryInputs = {
+const timestampInputs = {
   ORGANIZATION_ID: "",
   COUNTRY: "",
   REASON: "",
@@ -53,7 +53,7 @@ for (const target of ["prod", "stage"]) {
   for (const action of ["check", "backfill"]) {
     test(`${target} timestamp ${action} targets one table on the reviewed release`, (t) => {
       const result = compose(t, {
-        ...paymentExpiryInputs,
+        ...timestampInputs,
         TARGET: target,
         ACTION: `timestamp-${action}`,
         TIMESTAMP_TABLE: "api_keys",
@@ -62,19 +62,6 @@ for (const target of ["prod", "stage"]) {
       assert.equal(
         result.output,
         `args=timestamp-mirrors|${action}|api_keys\ngated=${target === "prod"}\nrelease_sha=${releaseSha}\n`
-      );
-    });
-
-    test(`${target} payment expiry ${action} composes a fixed command for the reviewed release`, (t) => {
-      const result = compose(t, {
-        ...paymentExpiryInputs,
-        TARGET: target,
-        ACTION: `payment-expiry-${action}`,
-      });
-      assert.equal(result.status, 0, result.stderr);
-      assert.equal(
-        result.output,
-        `args=payment-request-expiry|${action}\ngated=${target === "prod"}\nrelease_sha=${releaseSha}\n`
       );
     });
   }
@@ -108,6 +95,8 @@ for (const target of ["prod", "stage"]) {
 for (const [label, changes] of [
   ["unknown target", { TARGET: "dev" }],
   ["unknown action", { ACTION: "approve" }],
+  ["retired payment expiry reads", { ...timestampInputs, ACTION: "payment-expiry-check" }],
+  ["retired payment expiry writes", { ...timestampInputs, ACTION: "payment-expiry-backfill" }],
   ["wrong organization format", { ORGANIZATION_ID: "org_other|--operator" }],
   ["forged operator", { OPERATOR: "oncall|other" }],
   ["missing reason", { REASON: "" }],
@@ -127,23 +116,9 @@ for (const [label, changes] of [
 }
 
 for (const [label, changes] of [
-  ["a missing release SHA", { RELEASE_SHA: "" }],
-  ["a short release SHA", { RELEASE_SHA: "abcd" }],
-  ["a forged release SHA", { RELEASE_SHA: `${releaseSha}\ngated=false` }],
-  ["a mainnet access field", { ORGANIZATION_ID: "org_drill" }],
-  ["a timestamp table", { TIMESTAMP_TABLE: "api_keys" }],
-]) {
-  test(`payment expiry rejects ${label} before dispatch`, (t) => {
-    const result = compose(t, {
-      ...paymentExpiryInputs,
-      ACTION: "payment-expiry-check",
-      ...changes,
-    });
-    assert.equal(result.status, 1);
-  });
-}
-
-for (const [label, changes] of [
+  ["short release SHA", { RELEASE_SHA: "abcd" }],
+  ["forged release SHA", { RELEASE_SHA: `${releaseSha}\ngated=false` }],
+  ["organization id", { ORGANIZATION_ID: "org_drill" }],
   ["missing release SHA", { RELEASE_SHA: "" }],
   ["missing table", { TIMESTAMP_TABLE: "" }],
   ["argument delimiter", { TIMESTAMP_TABLE: "api_keys|--operator" }],
@@ -153,7 +128,7 @@ for (const [label, changes] of [
 ]) {
   test(`timestamp maintenance rejects ${label} before dispatch`, (t) => {
     const result = compose(t, {
-      ...paymentExpiryInputs,
+      ...timestampInputs,
       ACTION: "timestamp-backfill",
       TIMESTAMP_TABLE: "api_keys",
       ...changes,
@@ -162,8 +137,8 @@ for (const [label, changes] of [
   });
 }
 
-function runPaymentExpiryJob(t, changes = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "payment-expiry-job-"));
+function runTimestampJob(t, changes = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "timestamp-job-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const calls = join(dir, "gcloud-calls");
   writeFileSync(calls, "");
@@ -203,7 +178,7 @@ printf '{"status":"ready","commit":"%s"}' "$SERVING_SHA"`,
       REGION: "us-central1",
       OPS_JOB: "sdp-stage-backoffice-ops",
       MIGRATE_JOB: "sdp-stage-api-public-migrate",
-      ARGS: "payment-request-expiry|backfill",
+      ARGS: "timestamp-mirrors|backfill|api_keys",
       API_READY_URL: "https://example.test/health/ready",
       RELEASE_SHA: releaseSha,
       APPLIED_SHA: "",
@@ -220,19 +195,19 @@ printf '{"status":"ready","commit":"%s"}' "$SERVING_SHA"`,
   return { ...result, calls: readFileSync(calls, "utf8") };
 }
 
-test("payment expiry executes the reviewed migrated image by immutable digest", (t) => {
-  const result = runPaymentExpiryJob(t);
+test("timestamp maintenance executes the reviewed migrated image by immutable digest", (t) => {
+  const result = runTimestampJob(t);
   assert.equal(result.status, 0, result.stderr);
   assert.ok(result.calls.includes(`--image ${pinnedImage}`));
   assert.match(
     result.calls,
     /run jobs update.*\nrun jobs describe .*maxRetries\)\nrun jobs execute/
   );
-  assert.match(result.calls, /--args \^\|\^payment-request-expiry\|backfill/);
+  assert.match(result.calls, /--args \^\|\^timestamp-mirrors\|backfill\|api_keys/);
 });
 
-test("prod payment expiry accepts the applied reviewed release", (t) => {
-  const result = runPaymentExpiryJob(t, {
+test("prod timestamp maintenance accepts the applied reviewed release", (t) => {
+  const result = runTimestampJob(t, {
     OPS_JOB: "sdp-prod-backoffice-ops",
     APPLIED_SHA: releaseSha,
     MIGRATE_IMAGE: pinnedImage,
@@ -250,13 +225,13 @@ for (const [label, changes] of [
       OPS_JOB: "sdp-prod-backoffice-ops",
       APPLIED_SHA: releaseSha,
       MIGRATE_IMAGE: pinnedImage,
-      ARGS: "payment-request-expiry|check",
+      ARGS: "timestamp-mirrors|check|api_keys",
       MAX_RETRIES: "",
     },
   ],
 ]) {
-  test(`payment expiry refuses execution when ${label}`, (t) => {
-    const result = runPaymentExpiryJob(t, changes);
+  test(`timestamp maintenance refuses execution when ${label}`, (t) => {
+    const result = runTimestampJob(t, changes);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /require maxRetries=0/);
     assert.doesNotMatch(result.calls, /run jobs execute/);
@@ -267,11 +242,11 @@ for (const operation of ["check", "backfill"]) {
   test(`timestamp ${operation} enforces the serving SHA and zero task retries`, (t) => {
     const ARGS = `timestamp-mirrors|${operation}|api_keys`;
     for (const changes of [{ MAX_RETRIES: "3" }, { SERVING_SHA: otherSha }]) {
-      const result = runPaymentExpiryJob(t, { ARGS, ...changes });
+      const result = runTimestampJob(t, { ARGS, ...changes });
       assert.equal(result.status, 1);
       assert.doesNotMatch(result.calls, /run jobs execute/);
     }
-    const success = runPaymentExpiryJob(t, { ARGS });
+    const success = runTimestampJob(t, { ARGS });
     assert.equal(success.status, 0, success.stderr);
     assert.ok(success.calls.includes(`--args ^|^${ARGS}`));
     assert.ok(success.calls.includes(`--image ${pinnedImage}`));
@@ -279,7 +254,7 @@ for (const operation of ["check", "backfill"]) {
 }
 
 test("the retry check does not apply to mainnet access", (t) => {
-  const result = runPaymentExpiryJob(t, {
+  const result = runTimestampJob(t, {
     ARGS: "mainnet-access|status|--organization-id|org_drill",
     MAX_RETRIES: "3",
   });
@@ -301,8 +276,8 @@ for (const [label, changes] of [
     { OPS_JOB: "sdp-prod-backoffice-ops", APPLIED_SHA: releaseSha, PROD_HOLD: releaseSha },
   ],
 ]) {
-  test(`payment expiry rejects ${label} before updating the job`, (t) => {
-    const result = runPaymentExpiryJob(t, changes);
+  test(`timestamp maintenance rejects ${label} before updating the job`, (t) => {
+    const result = runTimestampJob(t, changes);
     assert.equal(result.status, 1);
     assert.doesNotMatch(result.calls, /run jobs (update|execute)/);
   });

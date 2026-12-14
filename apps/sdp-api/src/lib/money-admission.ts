@@ -26,7 +26,6 @@ import { normalizeOrganizationRole } from "@sdp/types/roles";
 import { isStoredDeadlineReached } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { type DatabaseExecutor, getDb } from "@/db/client";
-import { paymentRequestExpiryTextSql } from "@/db/postgres-utils";
 import { type ApiKeyLifecycleColumns, apiKeyRowRefusal } from "@/lib/api-key-rotation";
 import { type ApiKeyContext, walletAccessAllows } from "@/lib/auth";
 import { AppError } from "@/lib/errors";
@@ -823,7 +822,7 @@ async function readMoneyAdmissionFactsWith(
               om.status AS member_status, om.role AS member_role,
               pm.id IS NOT NULL AS member_in_project,
               rp.status AS mandate_status, rp.source_custody_wallet_id AS mandate_wallet_id,
-              pr.status AS request_status, ${paymentRequestExpiryTextSql("pr.")} AS request_expires_at
+              pr.status AS request_status, sdp_payment_request_expiry_text(pr.expires_at_ts) AS request_expires_at
          FROM projects p
          JOIN organizations o ON o.id = p.organization_id
          LEFT JOIN api_keys ak

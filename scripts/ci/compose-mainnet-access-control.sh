@@ -31,19 +31,15 @@ case "${ACTION}" in
       args+=(--operator "github:${OPERATOR}" --reason "${REASON}" --ticket "${TICKET}")
     fi
     ;;
-  payment-expiry-check|payment-expiry-backfill|timestamp-check|timestamp-backfill)
+  timestamp-check|timestamp-backfill)
     [[ "${release_sha}" =~ ^[0-9a-f]{40}$ ]] || { echo 'Timestamp maintenance requires the reviewed 40-character release SHA.' >&2; exit 1; }
     if [[ -n "${ORGANIZATION_ID}${COUNTRY}${REASON}${TICKET}" ]]; then
       echo 'Leave the mainnet access fields blank for timestamp maintenance.' >&2; exit 1
     fi
-    if [[ "${ACTION}" == timestamp-* ]]; then
-      # The deployed release owns the table allowlist. Keep delimiters, flags
-      # and control characters out of the args transport and public summary.
-      [[ "${timestamp_table}" =~ ^[a-z][a-z0-9_]{0,62}$ ]] || { echo 'Invalid timestamp table.' >&2; exit 1; }
-      args=(timestamp-mirrors "${ACTION#timestamp-}" "${timestamp_table}")
-    else
-      args=(payment-request-expiry "${ACTION#payment-expiry-}")
-    fi
+    # The deployed release owns the table allowlist. Keep delimiters, flags
+    # and control characters out of the args transport and public summary.
+    [[ "${timestamp_table}" =~ ^[a-z][a-z0-9_]{0,62}$ ]] || { echo 'Invalid timestamp table.' >&2; exit 1; }
+    args=(timestamp-mirrors "${ACTION#timestamp-}" "${timestamp_table}")
     ;;
   *) echo 'Invalid action.' >&2; exit 1 ;;
 esac

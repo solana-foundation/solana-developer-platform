@@ -23,7 +23,7 @@ applied_sha="$(gcloud run jobs describe "${MIGRATE_JOB}" "${scope[@]}" \
   --format 'value(metadata.labels.sdp_schema_sha)')"
 
 timestamp_maintenance=false
-if [[ "${ARGS}" == 'payment-request-expiry|'* || "${ARGS}" == 'timestamp-mirrors|'* ]]; then
+if [[ "${ARGS}" == 'timestamp-mirrors|'* ]]; then
   timestamp_maintenance=true
   : "${API_READY_URL:?}" "${RELEASE_SHA:?}"
   if [[ ! "${RELEASE_SHA}" =~ ^[0-9a-f]{40}$ ]]; then

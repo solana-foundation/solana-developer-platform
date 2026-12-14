@@ -1,3 +1,4 @@
+// Historical 0268 replay only. The deployed job has retired this command.
 import { z } from "zod";
 import type { DatabaseClient } from "@/db/client";
 import { currentDatabaseIdentity } from "@/db/identity";
@@ -14,7 +15,7 @@ const statusSchema = z.strictObject({
 });
 
 /** Aggregate expiry maintenance counts safe for the public job log. */
-export const paymentRequestExpiryOutcomeSchema = statusSchema.extend({
+const paymentRequestExpiryOutcomeSchema = statusSchema.extend({
   operation: z.enum(["check", "backfill"]),
   updated: countSchema,
 });

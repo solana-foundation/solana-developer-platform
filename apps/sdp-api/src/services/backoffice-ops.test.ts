@@ -14,8 +14,8 @@ describe("parseBackofficeCommand", () => {
     });
   });
 
-  it.each(["check", "backfill"])("parses the fixed expiry %s command", (operation) => {
-    expect(parseBackofficeCommand(["payment-request-expiry", operation])).toEqual({ operation });
+  it.each(["check", "backfill"])("rejects the retired expiry %s command", (operation) => {
+    expect(() => parseBackofficeCommand(["payment-request-expiry", operation])).toThrow();
   });
 
   it("parses status, reset and set-country for mainnet access", () => {

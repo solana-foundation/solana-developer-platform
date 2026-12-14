@@ -25,11 +25,6 @@ export function escapeLikePattern(value: string): string {
   return value.replace(/[\\%_]/g, "\\$&");
 }
 
-/** Prefer the typed Payment Request expiry and preserve legacy text for pending backfill rows. */
-export function paymentRequestExpiryTextSql(qualifier: "" | "pr." = ""): string {
-  return `COALESCE(sdp_format_timestamp(${qualifier}expires_at_ts), ${qualifier}expires_at)`;
-}
-
 /** Add instant bounds (inclusive by default) to indexed timestamps stored as text. */
 export function appendStoredTimestampRange(
   column:

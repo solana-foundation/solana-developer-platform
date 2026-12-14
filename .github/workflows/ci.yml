@@ -423,6 +423,7 @@ jobs:
               src/db/migrations/0285_payment_request_native_expiry_writes.migration.test.ts \
               src/db/migrations/0286_timestamp_mirrors.migration.test.ts \
               src/services/timestamp-backfill.test.ts \
+              src/db/migrations/0390_payment_request_expiry_parity.migration.test.ts \
               src/db/repositories/dvp-trade.repository.test.ts \
               src/services/dvp/leg-action-idempotency.test.ts \
               src/services/jobs/prune-account-pii.test.ts

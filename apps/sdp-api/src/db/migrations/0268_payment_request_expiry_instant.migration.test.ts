@@ -5,11 +5,10 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { closeDatabasePools, type DatabaseClient, getDb } from "@/db/client";
 import { runWithSystemDatabaseIdentity, runWithTenantDatabaseIdentity } from "@/db/identity";
 import { createPostgresPaymentRequestsRepository } from "@/db/repositories/payment-requests.repository.postgres";
-import { runBackofficeCommand } from "@/services/backoffice-ops";
-import { runPaymentRequestExpiryBackfill } from "@/services/payment-request-expiry-backfill";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { MIGRATIONS_DIR, openDatabaseBefore, seedOrgProject } from "@/test/helpers/migration-db";
+import { runPaymentRequestExpiryBackfill } from "@/test/helpers/payment-request-expiry-backfill";
 import type { Env } from "@/types/env";
 
 const migrationFile = "0268_payment_request_expiry_instant.sql";
@@ -18,7 +17,6 @@ const migrationSql = readFileSync(path.join(MIGRATIONS_DIR, migrationFile), "utf
 const BASE = "2026-03-08T10:30:00Z";
 const LOCKED = "request_0268_0001";
 let client: Client;
-let runtimeEnv: Env;
 let runtime: DatabaseClient;
 let tenant: Awaited<ReturnType<typeof seedOrgProject>>;
 
@@ -30,7 +28,7 @@ beforeEach(async () => {
   if (!database || !env.DATABASE_URL) throw new Error("Missing expiry test database");
   const url = new URL(env.DATABASE_URL);
   url.pathname = `/${database.name}`;
-  runtimeEnv = { ...env, DATABASE_URL: url.toString() };
+  const runtimeEnv: Env = { ...env, DATABASE_URL: url.toString() };
   runtime = getDb(runtimeEnv);
 }, 60_000);
 
@@ -53,11 +51,11 @@ async function seedRequests(prefix: string, count: number, expiry: string | null
 
 function run(operation: "check" | "backfill") {
   return runWithSystemDatabaseIdentity("test:payment-expiry", () =>
-    runBackofficeCommand(runtimeEnv, { operation })
+    runPaymentRequestExpiryBackfill(runtime, operation)
   );
 }
 
-it("rolls back native creates that would lose their expiry to the old mirror", async () => {
+it("refuses native creates before the expiry cutover", async () => {
   await client.query(migrationSql);
   const { wallet } = await runWithTenantDatabaseIdentity(tenant, () =>
     seedManagedCustodyWallet(runtime, { ...tenant, provider: "local" })
@@ -78,7 +76,7 @@ it("rolls back native creates that would lose their expiry to the old mirror", a
         createdBy: tenant.userId,
       })
     )
-  ).rejects.toThrow("payment request expiry did not round-trip through the compatibility mirror");
+  ).rejects.toMatchObject({ code: "42883" });
   expect(
     (
       await client.query("SELECT id FROM payment_requests WHERE project_id = $1", [
@@ -182,99 +180,42 @@ it("mirrors old writes, resumes after a locked batch, and verifies instants as t
   await expect(run("backfill")).resolves.toMatchObject({ updated: 0, pending: 0, mismatched: 1 });
 });
 
-it("keeps historical malformed expiries readable after enabling strict expiry writes", async () => {
+it("rejects public reads and sponsorship claims before expiry validation", async () => {
   const malformed = "2026-02-31T12:00:00Z";
-  const { wallet } = await runWithTenantDatabaseIdentity(tenant, () =>
-    seedManagedCustodyWallet(runtime, { ...tenant, provider: "local" })
-  );
-  await client.query(
-    `INSERT INTO payment_requests (
-       id, organization_id, project_id, custody_wallet_id, wallet_id, destination_address,
-       token, amount, reference, public_token, expires_at, status, canceled_at,
-       canceled_by_user_id, signature_scan_stuck_signature, signature_scan_stuck_since
-     )
-     SELECT id, $1, $2, $3, $4, $5, 'USDC', '10', id, id, expiry, status, canceled_at,
-            CASE WHEN canceled_at IS NOT NULL THEN $6 END,
-            stuck_signature, CASE WHEN stuck_signature IS NOT NULL THEN $8 END
-     FROM (VALUES
-       ('no_expiry', 'awaiting_payment', NULL, NULL, NULL),
-       ('legacy', 'awaiting_payment', '2000-01-02 03:04:05', NULL, NULL),
-       ('malformed', 'awaiting_payment', $7, NULL, NULL),
-       ('lapsed', 'expired', $8, NULL, NULL),
-       ('broken', 'expired', $7, NULL, 'unresolved_signature'),
-       ('canceled', 'canceled', $7, $8, NULL),
-       ('bad_cutoff', 'canceled', NULL, $7, 'invalid_cutoff_signature')
-     ) AS fixtures(id, status, expiry, canceled_at, stuck_signature)`,
-    [
-      tenant.organizationId,
-      tenant.projectId,
-      wallet.id,
-      wallet.walletId,
-      wallet.publicKey,
-      tenant.userId,
-      malformed,
-      BASE,
-    ]
-  );
+  await seedRequests("malformed_", 1, malformed);
+  await seedRequests("lapsed_", 1, "2000-01-02 03:04:05");
   await client.query(migrationSql);
 
   const repo = createPostgresPaymentRequestsRepository(runtime);
-  const list = (status?: "awaiting_payment" | "expired") =>
-    runWithTenantDatabaseIdentity(tenant, () =>
-      repo.listPaymentRequests({
-        organizationId: tenant.organizationId,
-        projectId: tenant.projectId,
-        status,
-        limit: 50,
-        offset: 0,
-      })
-    );
-
-  const all = await list();
-  expect(all.total).toBe(7);
-  expect(all.rows).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ id: "malformed", status: "expired", expires_at: null }),
-      expect.objectContaining({ id: "legacy", expires_at: "2000-01-02T03:04:05.000Z" }),
-      expect.objectContaining({ id: "no_expiry", status: "awaiting_payment", expires_at: null }),
-    ])
-  );
-  const open = await list("awaiting_payment");
-  expect(open.total).toBe(1);
-  expect(open.rows.map((row) => row.id)).toEqual(["no_expiry"]);
-  const expired = await list("expired");
-  expect(expired.total).toBe(4);
-  expect(expired.rows.map((row) => row.id).sort()).toEqual([
-    "broken",
-    "lapsed",
-    "legacy",
-    "malformed",
-  ]);
-
-  const rows = await runWithSystemDatabaseIdentity("test:payment-expiry", () =>
-    repo.listClosedPaymentRequestsForLateCheck({
-      environment: "sandbox",
-      closedSince: "2026-03-08T00:00:00.000Z",
-      checkedBefore: BASE,
-      limit: 10,
-    })
-  );
-  expect(rows.map((row) => row.id).sort()).toEqual(["canceled", "lapsed"]);
-  expect(rows.find((row) => row.id === "canceled")).toMatchObject({
-    status: "canceled",
-    expires_at: null,
-  });
-  await expect(
-    runWithSystemDatabaseIdentity("test:payment-expiry", () =>
-      repo.getPaymentRequestByPublicToken("malformed")
-    )
-  ).rejects.toThrow();
+  for (const id of ["malformed_0001", "lapsed_0001"]) {
+    await expect(
+      runWithSystemDatabaseIdentity("test:payment-expiry", () =>
+        repo.getPaymentRequestByPublicToken(id)
+      )
+    ).rejects.toMatchObject({ code: "42883" });
+    await expect(
+      runWithSystemDatabaseIdentity("test:payment-expiry", () =>
+        repo.claimSponsoredTransactionWindow({
+          requestId: id,
+          account: "account_0268",
+          unsignedTransaction: "dHhB",
+          lastValidBlockHeight: 1_000n,
+          currentBlockHeight: 900n,
+        })
+      )
+    ).rejects.toMatchObject({ code: "42883" });
+  }
 
   const stored = await client.query(
-    "SELECT expires_at, expires_at_ts FROM payment_requests WHERE id = 'malformed'"
+    "SELECT expires_at, expires_at_ts, sponsored_tx_account FROM payment_requests ORDER BY id"
   );
-  expect(stored.rows).toEqual([{ expires_at: malformed, expires_at_ts: null }]);
+  expect(stored.rows).toEqual([
+    { expires_at: "2000-01-02 03:04:05", expires_at_ts: null, sponsored_tx_account: null },
+    { expires_at: malformed, expires_at_ts: null, sponsored_tx_account: null },
+  ]);
   await expect(
-    client.query("UPDATE payment_requests SET expires_at = $1 WHERE id = 'no_expiry'", [malformed])
+    client.query("UPDATE payment_requests SET expires_at = $1 WHERE id = 'lapsed_0001'", [
+      malformed,
+    ])
   ).rejects.toMatchObject({ code: "22008" });
 });

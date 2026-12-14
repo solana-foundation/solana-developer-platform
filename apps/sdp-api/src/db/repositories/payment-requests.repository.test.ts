@@ -187,6 +187,28 @@ describe("PaymentRequestsRepository (postgres)", () => {
       expect(second.reference).not.toBe(first.reference);
     });
 
+    it("rolls back an insert that silently loses its expiry", async () => {
+      const db = getDb(env);
+      await expect(
+        db.transaction(async (tx) => {
+          // Simulate a trigger erasing the expiry before the mirror runs.
+          // Both columns agree on NULL, so only the native round-trip catches it.
+          await tx.execute(`CREATE FUNCTION erase_expiry() RETURNS trigger
+            LANGUAGE plpgsql AS $$ BEGIN NEW.expires_at_ts := NULL; RETURN NEW; END $$`);
+          await tx.execute(`CREATE TRIGGER erase_expiry BEFORE INSERT ON payment_requests
+            FOR EACH ROW EXECUTE FUNCTION erase_expiry()`);
+          await createPostgresPaymentRequestsRepository(
+            asTransactionalClient(tx)
+          ).createPaymentRequest(createInput({ expiresAt: FUTURE }));
+        })
+      ).rejects.toThrow("payment request expiry did not round-trip");
+      expect(
+        await db.queryMany("SELECT id FROM payment_requests WHERE project_id = ?", [
+          TEST_PROJECT_ID,
+        ])
+      ).toEqual([]);
+    });
+
     it.each([
       {
         label: "an offset expiry",
@@ -194,21 +216,18 @@ describe("PaymentRequestsRepository (postgres)", () => {
         expected: "2099-01-01T00:00:00.123Z",
       },
       { label: "no expiry", input: null, expected: null },
-    ])(
-      "mirrors $label from the native expiry into the legacy column",
-      async ({ input, expected }) => {
-        const request = await repo.createPaymentRequest(createInput({ expiresAt: input }));
+    ])("round-trips $label through the native expiry", async ({ input, expected }) => {
+      const request = await repo.createPaymentRequest(createInput({ expiresAt: input }));
 
-        expect(request.expires_at).toBe(expected);
-        expect(
-          await getDb(env).queryOne(
-            `SELECT sdp_format_timestamp(expires_at_ts) AS native_expiry, expires_at AS legacy_expiry
+      expect(request.expires_at).toBe(expected);
+      expect(
+        await getDb(env).queryOne(
+          `SELECT sdp_format_timestamp(expires_at_ts) AS native_expiry
            FROM payment_requests WHERE id = ?`,
-            [request.id]
-          )
-        ).toEqual({ native_expiry: expected, legacy_expiry: expected });
-      }
-    );
+          [request.id]
+        )
+      ).toEqual({ native_expiry: expected });
+    });
   });
 
   describe("getPaymentRequestByPublicToken", () => {
@@ -300,13 +319,10 @@ describe("PaymentRequestsRepository (postgres)", () => {
       expect(await listed("canceled")).toEqual({ ids: [canceled.id], total: 1 });
     });
 
-    it("uses the typed expiry first and preserves legacy UTC until a row is backfilled", async () => {
-      const typed = await repo.createPaymentRequest(createInput({ expiresAt: FUTURE }));
+    it("applies the same expiry to native inserts and writes from the previous release", async () => {
+      const typed = await repo.createPaymentRequest(createInput({ expiresAt: PAST }));
       const legacy = await repo.createPaymentRequest(createInput({ expiresAt: null }));
-      // Different mirrors expose readers that still derive state from text on a typed row.
-      await setPaymentRequestColumns(env, typed.id, { expires_at_ts: PAST });
       await setPaymentRequestColumns(env, legacy.id, { expires_at: "2000-01-02 03:04:05" });
-      await setPaymentRequestColumns(env, legacy.id, { expires_at_ts: null });
 
       const expired = await repo.listPaymentRequests({
         organizationId: TEST_ORG.id,

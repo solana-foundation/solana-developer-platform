@@ -16,10 +16,6 @@ import {
   readMainnetAccessRow,
 } from "@/services/mainnet-access.service";
 import {
-  paymentRequestExpiryOutcomeSchema,
-  runPaymentRequestExpiryBackfill,
-} from "@/services/payment-request-expiry-backfill";
-import {
   runTimestampMaintenance,
   timestampMaintenanceCommandSchema,
   timestampMaintenanceOutcomeSchema,
@@ -28,7 +24,6 @@ import type { Env } from "@/types/env";
 
 const USAGE = [
   "Usage: backoffice-ops mainnet-access <status|reset|set-country> --organization-id <id> [flags]",
-  "       backoffice-ops payment-request-expiry <check|backfill>",
   "       backoffice-ops timestamp-mirrors <check|backfill> <table>",
 ].join("\n");
 
@@ -43,10 +38,6 @@ const commandSchema = z
     ...mainnetAccessCorrectionSchema.options.map((schema) =>
       schema.extend({ tool: mainnetAccessTool })
     ),
-    z.strictObject({
-      tool: z.literal("payment-request-expiry"),
-      operation: paymentRequestExpiryOutcomeSchema.shape.operation,
-    }),
     timestampMaintenanceCommandSchema.extend({ tool: z.literal("timestamp-mirrors") }),
   ])
   .transform(({ tool: _tool, ...command }) => command);
@@ -68,10 +59,6 @@ export function parseBackofficeCommand(argv: readonly string[]): BackofficeComma
   if (argv[0] === "timestamp-mirrors") {
     if (argv.length !== 3) throw new Error(USAGE);
     return parseCommand({ tool: argv[0], operation: `timestamp-${argv[1]}`, table: argv[2] });
-  }
-  if (argv[0] === "payment-request-expiry") {
-    if (argv.length !== 2) throw new Error(USAGE);
-    return parseCommand({ tool: argv[0], operation: argv[1] });
   }
   const { positionals, values } = parseArgs({
     args: [...argv],
@@ -117,7 +104,6 @@ const backofficeOutcomeSchema = z.discriminatedUnion("operation", [
     requested: z.boolean(),
     operatorEmail: z.enum(["sent", "not_configured"]),
   }),
-  paymentRequestExpiryOutcomeSchema,
   timestampMaintenanceOutcomeSchema,
 ]);
 
@@ -131,11 +117,6 @@ export async function runBackofficeCommand(
 ): Promise<BackofficeOutcome> {
   if ("table" in command) {
     return backofficeOutcomeSchema.parse(await runTimestampMaintenance(getDb(env), command));
-  }
-  if (!("organizationId" in command)) {
-    return backofficeOutcomeSchema.parse(
-      await runPaymentRequestExpiryBackfill(getDb(env), command.operation)
-    );
   }
   if (command.operation === "status") {
     const row = await readMainnetAccessRow(getDb(env), command.organizationId);
