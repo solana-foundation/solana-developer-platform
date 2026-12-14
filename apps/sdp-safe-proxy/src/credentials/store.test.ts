@@ -5,6 +5,7 @@ import {
   CREDENTIAL_SECRET_VERSION_STATES,
   type CredentialSecretVersionChange,
   type CredentialSecretVersionState,
+  type CredentialSecretVersionTarget,
   credentialSecretVersionChange,
 } from "@sdp/types/custody";
 import { z } from "zod";
@@ -32,6 +33,7 @@ const signal = NO_DEADLINE;
 
 interface Backend {
   store: CredentialStore;
+  destroyedAs: CredentialSecretVersionState;
   leaveWithoutVersion(credentialId: string): Promise<void>;
   goDown(): Promise<void>;
 }
@@ -42,6 +44,7 @@ const BACKENDS = {
     const fileSchema = z.object({ secrets: z.record(z.string(), z.json()) });
     return {
       store,
+      destroyedAs: "destroyed",
       async leaveWithoutVersion(credentialId) {
         const file = fileSchema.parse(JSON.parse(await readFile(path, "utf8")));
         file.secrets[`${STORE_LOCATION.secretPrefix}-${credentialId}`] = {
@@ -57,6 +60,7 @@ const BACKENDS = {
     const { google, store } = secretManagerStore();
     return {
       store,
+      destroyedAs: "destroy_scheduled",
       leaveWithoutVersion: async (credentialId) => google.leaveWithoutVersion(credentialId),
       goDown: async () => google.goDown(),
     };
@@ -134,13 +138,18 @@ for (const [backend, open] of Object.entries(BACKENDS)) {
       );
     });
 
-    it("lists only the versions not destroyed when asked for live ones", async (t) => {
-      const { store } = await open(t);
+    it("lists every version when asked for all, and only the versions not destroyed when asked for live ones", async (t) => {
+      const { store, destroyedAs } = await open(t);
       await store.create(CREDENTIAL_ID, "privy", FIRST, signal);
       await store.addVersion(CREDENTIAL_ID, SECOND, signal);
       await store.addVersion(CREDENTIAL_ID, SECOND, signal);
       await store.changeVersionState(CREDENTIAL_ID, 1, "destroyed", signal);
       await store.changeVersionState(CREDENTIAL_ID, 2, "disabled", signal);
+      assert.deepEqual(await store.listVersions(CREDENTIAL_ID, "all", signal), [
+        { ref: VERSION_1, version: 1, state: destroyedAs },
+        { ref: VERSION_2, version: 2, state: "disabled" },
+        { ref: VERSION_3, version: 3, state: "enabled" },
+      ]);
       assert.deepEqual(await store.listVersions(CREDENTIAL_ID, "live", signal), [
         { ref: VERSION_2, version: 2, state: "disabled" },
         { ref: VERSION_3, version: 3, state: "enabled" },
@@ -152,7 +161,7 @@ for (const [backend, open] of Object.entries(BACKENDS)) {
     });
 
     it("disables a version, destroys it, refuses to move it out of destroyed, and reads only an enabled one", async (t) => {
-      const { store } = await open(t);
+      const { store, destroyedAs } = await open(t);
       await store.create(CREDENTIAL_ID, "privy", FIRST, signal);
       const version1 = (state: CredentialSecretVersionState) => ({
         ref: VERSION_1,
@@ -162,9 +171,9 @@ for (const [backend, open] of Object.entries(BACKENDS)) {
       const expected: Step[] = [
         { to: "disabled", answer: version1("disabled"), read: "not_found" },
         { to: "disabled", answer: version1("disabled"), read: "not_found" },
-        { to: "destroyed", answer: version1("destroyed"), read: "not_found" },
+        { to: "destroyed", answer: version1(destroyedAs), read: "not_found" },
         { to: "disabled", answer: "version_destroyed", read: "not_found" },
-        { to: "destroyed", answer: version1("destroyed"), read: "not_found" },
+        { to: "destroyed", answer: version1(destroyedAs), read: "not_found" },
       ];
       const steps: Step[] = [];
       for (const { to } of expected) {
@@ -221,6 +230,30 @@ it("decides a disable again when a destroy lands first, and answers that the ver
   );
 });
 
+it("creates each credential secret in Secret Manager with a one-day destruction delay", async () => {
+  const { google, store } = secretManagerStore();
+  await store.create(CREDENTIAL_ID, "privy", FIRST, signal);
+  assert.equal(google.versionDestroyTtl(CREDENTIAL_ID), "86400s");
+});
+
+it("asks Secret Manager for no further change to a version scheduled for destruction", async () => {
+  const { google, store } = secretManagerStore();
+  await store.create(CREDENTIAL_ID, "privy", FIRST, signal);
+  await store.changeVersionState(CREDENTIAL_ID, 1, "destroyed", signal);
+  assert.deepEqual(
+    [
+      await storeAnswer(store.changeVersionState(CREDENTIAL_ID, 1, "destroyed", signal)),
+      await storeAnswer(store.changeVersionState(CREDENTIAL_ID, 1, "disabled", signal)),
+      google.stateChanges,
+    ],
+    [
+      { ref: VERSION_1, version: 1, state: "destroy_scheduled" },
+      "version_destroyed",
+      [{ version: 1, action: "destroy" }],
+    ]
+  );
+});
+
 it("refuses a repeated create while the version listing has not caught up with the first version", async () => {
   const { google, store } = secretManagerStore();
   await store.create(CREDENTIAL_ID, "privy", FIRST, signal);
@@ -273,26 +306,22 @@ describe("Secret Manager host project", () => {
 });
 
 const CHANGES = {
-  "enabled->enabled": "unchanged",
-  "enabled->disabled": "apply",
-  "enabled->destroyed": "apply",
-  "disabled->enabled": "refused",
-  "disabled->disabled": "unchanged",
-  "disabled->destroyed": "apply",
-  "destroyed->enabled": "refused",
-  "destroyed->disabled": "refused",
-  "destroyed->destroyed": "unchanged",
+  enabled: { disabled: "apply", destroyed: "apply" },
+  disabled: { disabled: "unchanged", destroyed: "apply" },
+  destroy_scheduled: { disabled: "refused", destroyed: "unchanged" },
+  destroyed: { disabled: "refused", destroyed: "unchanged" },
 } as const satisfies Record<
-  `${CredentialSecretVersionState}->${CredentialSecretVersionState}`,
-  CredentialSecretVersionChange
+  CredentialSecretVersionState,
+  Record<CredentialSecretVersionTarget, CredentialSecretVersionChange>
 >;
 
-it("moves a version from enabled to disabled or destroyed, from disabled only to destroyed, and never out of destroyed", () => {
-  const decided = CREDENTIAL_SECRET_VERSION_STATES.flatMap((from) =>
-    CREDENTIAL_SECRET_VERSION_STATES.map((to) => [
-      `${from}->${to}`,
-      credentialSecretVersionChange(from, to),
-    ])
-  );
+it("moves a version from enabled to disabled or destroyed, from disabled only to destroyed, and never out of destroyed or scheduled for it", () => {
+  const decided = CREDENTIAL_SECRET_VERSION_STATES.map((from) => [
+    from,
+    {
+      disabled: credentialSecretVersionChange(from, "disabled"),
+      destroyed: credentialSecretVersionChange(from, "destroyed"),
+    } satisfies Record<CredentialSecretVersionTarget, CredentialSecretVersionChange>,
+  ]);
   assert.deepEqual(Object.fromEntries(decided), CHANGES);
 });

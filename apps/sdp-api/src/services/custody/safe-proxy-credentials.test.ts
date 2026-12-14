@@ -1,4 +1,8 @@
 import { stubProviderFetch } from "@sdp/custody/testing/provider-fetch";
+import {
+  CREDENTIAL_SECRET_VERSION_STATES,
+  type CredentialSecretVersionState,
+} from "@sdp/types/custody";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { JsonValue } from "@/lib/idempotency";
@@ -26,6 +30,12 @@ const PRIVY_WRITE = {
   payload: { appId: "app-7f2", appSecret: "secret-7f2" },
 } as const;
 const ORIGIN = "http://127.0.0.1:47901/credentials";
+const DESTROY_CONFIRMED = {
+  enabled: false,
+  disabled: false,
+  destroy_scheduled: true,
+  destroyed: true,
+} as const satisfies Record<CredentialSecretVersionState, boolean>;
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -196,7 +206,6 @@ describe("Safe Proxy credential client", () => {
   it.each([
     ["another version", { ref: `${NUMBERED_SECRET}/versions/3`, state: "destroyed" }],
     ["another credential's version", { ref: `${OTHER_SECRET}/versions/2`, state: "destroyed" }],
-    ["the version still disabled", { ref: `${NUMBERED_SECRET}/versions/2`, state: "disabled" }],
   ])("refuses a destroy confirmed for %s", async (_case, answer) => {
     answering(200, answer);
 
@@ -204,4 +213,18 @@ describe("Safe Proxy credential client", () => {
       "UPSTREAM_ERROR"
     );
   });
+
+  it.each(CREDENTIAL_SECRET_VERSION_STATES)(
+    "takes a destroy answered with the version %s as confirmed only once the version is retired",
+    async (state) => {
+      answering(200, { ref: `${NUMBERED_SECRET}/versions/2`, state });
+      const destroy = destroyCredentialVersion(env, `${SECRET_REF}/versions/2`);
+
+      if (DESTROY_CONFIRMED[state]) {
+        await expect(destroy).resolves.toBeUndefined();
+      } else {
+        expect(await refusalCode(destroy)).toBe("UPSTREAM_ERROR");
+      }
+    }
+  );
 });
