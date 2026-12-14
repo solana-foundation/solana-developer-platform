@@ -206,18 +206,22 @@ address lookup, sponsorship signature or SDP submission runs for this path.
 
 `custody_async_transactions` holds one immutable execution per operation attempt.
 The row and any pending Earn deposit-exposure reservation commit before the create
-is claimed. The row id is the provider's permanent `externalTxId`. A timeout or
-unknown response remains `submitting` and is recovered by that id; it never sends
-another create. A new claim starts with `create_started = false`. It stays false
-through operation-lock acquisition, credential resolution and vault preflight. Only the
-custody client's hook immediately before its first POST commits true, after live admission
-and a deadline check. Failure before that fence, including an expired worker lease, ends
-as definitely unsent. A claim still false can also end on cancellation or expiry; its
-compare-and-set prevents a suspended preflight from sending later. Historical null values
-and true values remain uncertain, including a crash between committing the fence and the
-network send. No elapsed-time grace period proves those requests were never accepted. The operation worker is the mover for these rows. A missing read
-retains the original request rather than inferring nonexecution from the input
-blockhash. The approval deadline is stored before provider submission. Earn allows
+is claimed. The row id is the provider's permanent `externalTxId`.
+
+- `prepared → claimed` gives one worker the right to start preflight. It acquires
+  the operation lock, resolves credentials and checks the vault. A lease failure,
+  cancellation or expiry can end the unsent claim.
+- `claimed → dispatching` commits immediately before the first POST, after live
+  admission and the deadline check. Both transitions compare status and version.
+  A worker that loses its claim cannot send. A stale refusal cannot overwrite a
+  dispatch that won the race.
+- A timeout or unknown response leaves the request in `dispatching`. Historical
+  `submitting` rows also lack proof of nonexecution. For either status, the operation
+  worker looks up the original external id and never repeats the create. A missing
+  lookup, elapsed approval window or expired input blockhash cannot release the
+  reservation. The same rule covers a crash between the database commit and the POST.
+
+The approval deadline is stored before provider submission. Earn allows
 24 hours from accepted submit, five minutes for a swap-funded deposit, or less if
 the reviewed terms expire earlier. After the deadline the worker requests cancellation
 on its next cancellable observation and continues reconciling until terminal evidence.

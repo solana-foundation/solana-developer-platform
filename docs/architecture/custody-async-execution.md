@@ -35,7 +35,7 @@ Private Channels withdrawal signing is deferred and does not block launch.
 | Async repository/executor                      | Immutable execution identity, claim before create, compare-and-set progress, recovery reads and cancellation.                                         |
 | Module operation worker                        | Economic intent, original principal, scheduling, domain admission/reservations and settlement projection. Earn's existing worker drives its requests. |
 
-`reconcile-operations` wakes the existing operation dispatcher every two seconds per environment. Its fenced claims and recorded-principal recovery drive prepared, submitting and provider-pending requests. Outages leave the original execution available for recovery.
+`reconcile-operations` wakes the existing operation dispatcher every two seconds per environment. It resumes each open request under the recorded principal and checks its ledger status before acting. Outages leave the original execution available for recovery.
 
 The generic ledger, account envelope and worker use custody-provider identifiers
 and phases without a Fireblocks branch. `PROGRAM_CALL`, `SOL`/`SOL_TEST`, the nonce
@@ -49,19 +49,23 @@ identity per economic attempt. The provider receives its generated row id as its
 permanent external id. Its fingerprint binds the message without the replaceable
 input blockhash; instructions, accounts and payer remain immutable.
 
-- Concurrent identical requests share the unique reservation. Only one wins the
-  `prepared → submitting` claim and may create at the provider.
-- A different payload under that identity fails before another provider call.
-- A crash before the claim leaves prepared work. New claims commit `create_started = false`.
-  It remains false while acquiring the operation lock, resolving credentials and reading
-  the vault. The custody client's `beforeAsyncCreate` hook commits true immediately before
-  its first POST, after live re-admission and the deadline check.
-- A failure before that fence is definitely unsent, including an expired operation lease
-  before the dispatch callback runs. A cancelled or expired claim still marked false ends
-  through a compare-and-set that prevents a suspended preflight from sending later.
-  Historical null values remain unknown. A crash after the fence commits is uncertain,
-  including the unavoidable commit-to-network gap; a clock or missing lookup is not proof
-  that those bytes were never sent.
+The ledger uses one status to determine whether a worker may send, stop or observe a request.
+
+| Status | What the worker may do |
+| --- | --- |
+| `prepared` | Claim the reservation once. A different payload under the same identity fails before another provider call. |
+| `claimed` | The winner acquires the operation lock, resolves credentials and checks the vault. No create has left SDP. Cancellation, expiry or preflight failure can still end the claim. |
+| `dispatching` | The owner has committed the right to send one POST. Recovery must look up the original identity, even after a crash between commit and send. |
+| `submitting` | Historical requests lack proof of dispatch. Observe them by the original identity. New workers never write this status. |
+| `pending` or `executing` | Poll the provider. Request best-effort cancellation only while the provider permits it. |
+
+The custody client's `beforeAsyncCreate` hook moves `claimed` to `dispatching`
+after live admission and the deadline check. Each write compares the expected
+status and version. A cancellation that closes the claim prevents a suspended
+worker from sending. Once dispatch wins, a stale claim cannot close the request.
+The SDK can still report a definitive refusal, including a deadline reached
+after the transition and before the POST.
+
 - Once create may have started, a crash, timeout, malformed reply or 5xx can mean
   acceptance: recovery reads the original external id and never repeats the create.
   Missing lookup plus elapsed time, even past a grace period, cannot prove nonexecution.
