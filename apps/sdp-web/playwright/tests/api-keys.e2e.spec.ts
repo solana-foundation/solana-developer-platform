@@ -41,18 +41,16 @@ test.describe
       await page.goto(listPath);
       await page.getByRole("link", { name: "Create key", exact: true }).click();
       await page.getByLabel("Name").fill(keyName);
-      await page.getByRole("button", { name: "Continue" }).click();
-      // Grants are explicit: nothing is granted until a verb is ticked.
-      await expect(page.getByRole("button", { name: "Continue" })).toBeDisabled();
-      await page.getByRole("checkbox", { name: "Execute on Transfers" }).check();
-      await page.getByRole("button", { name: "Continue" }).click();
-      await page.getByRole("radio", { name: /^Selected wallets/ }).check();
-      await page
-        .getByRole("checkbox", { name: /^Select / })
-        .first()
-        .check();
-      await page.getByRole("button", { name: "Continue" }).click();
-      await expect(page.getByText("Transfers: Read, Execute").first()).toBeVisible();
+      await page.getByRole("combobox", { name: "API permissions" }).click();
+      await page.getByRole("option", { name: "Read only" }).click();
+      await page.getByRole("combobox", { name: "Wallet access" }).click();
+      await page.getByRole("option", { name: "Selected wallets" }).click();
+      const walletRow = page
+        .locator("label")
+        .filter({ has: page.getByRole("checkbox", { name: /^Select / }) })
+        .first();
+      await walletRow.click();
+      await expect(walletRow.getByRole("checkbox")).toBeChecked();
       await page.getByRole("button", { name: "Create key", exact: true }).click();
 
       await acknowledgeSecret(page);
@@ -61,7 +59,7 @@ test.describe
 
       // The list opens the key's page from its row.
       await page.goto(listPath);
-      await expect(keyRow).toContainText("Transfers: Read, Execute", { timeout: 120_000 });
+      await expect(keyRow).toContainText("Read only", { timeout: 120_000 });
       await expect(keyRow).toContainText("1 wallet");
       await keyRow.getByRole("link", { name: keyName }).click();
       await expect(page).toHaveURL((url) => url.pathname === createdPath);
@@ -76,7 +74,7 @@ test.describe
       await expect(page).toHaveURL((url) => onKeyPage(url) && url.pathname !== createdPath);
       await page.goto(listPath);
       await expect(keyRow).toHaveCount(1, { timeout: 120_000 });
-      await expect(keyRow).toContainText("Transfers: Read, Execute");
+      await expect(keyRow).toContainText("Read only");
 
       // Revoking the replacement, from its Configuration tab, returns to the list without the key.
       await keyRow.getByRole("link", { name: keyName }).click();
