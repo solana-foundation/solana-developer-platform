@@ -128,6 +128,11 @@ transaction fee; the separate 50 bps DEX tolerance is only a slippage bound.
   account) to the `rentPayer` and pre-fund the owner with exactly the request
   account's rent, which the program's create consumes in the same transaction;
   the completion/cancellation refund still goes to the owner.
+- A composed PRIME-to-par request can fit an ordinary transaction but exceed an async
+  custodian's reserved packet allowance. The current native plan has no lookup tables;
+  the API must compact or refuse it before approval. The Fireblocks regression asserts
+  definite refusal of that oversized shape, rather than claiming nonce-enabled compatibility.
+  This does not remove instructions or relax the provider's nonce allowance.
 - Cancellation is deliberately not pause- or oracle-gated. It releases an
   obligation and Hastra's program permits it while paused, but it can still
   fail when the wYLDS account is frozen and its delegate must be revoked.

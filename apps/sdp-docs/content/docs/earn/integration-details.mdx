@@ -70,8 +70,10 @@ repeating `/submit`, refreshing, or changing the transaction cannot replace it.
 
 SDP verifies the finalized execution before recording the settlement result and
 retains the receipt for recovery. Pending deposits reserve exposure before provider
-acceptance. A claim proven never sent can end on cancellation or expiry. When SDP
-cannot prove that, a missing provider lookup and elapsed time do not release the hold.
+acceptance. Worker-lease and preflight failures before provider dispatch end as
+definitely unsent. A claim interrupted before dispatch can also end on cancellation
+or expiry. Once the dispatch fence has committed, a missing provider lookup and
+elapsed time do not prove nonexecution or release the hold.
 
 For a queued withdrawal, the custody transaction creates the withdrawal request.
 Keep polling while Earn waits for payment. A later withdrawal cancellation ends

@@ -52,10 +52,16 @@ input blockhash; instructions, accounts and payer remain immutable.
 - Concurrent identical requests share the unique reservation. Only one wins the
   `prepared → submitting` claim and may create at the provider.
 - A different payload under that identity fails before another provider call.
-- A crash before the claim leaves prepared work. New claims commit `create_started = false`
-  and commit `true` before entering the provider create boundary. A cancelled or expired
-  claim still marked false is provably unsent and ends through a compare-and-set that
-  prevents a suspended dispatcher from sending later. Historical null values are unknown.
+- A crash before the claim leaves prepared work. New claims commit `create_started = false`.
+  It remains false while acquiring the operation lock, resolving credentials and reading
+  the vault. The custody client's `beforeAsyncCreate` hook commits true immediately before
+  its first POST, after live re-admission and the deadline check.
+- A failure before that fence is definitely unsent, including an expired operation lease
+  before the dispatch callback runs. A cancelled or expired claim still marked false ends
+  through a compare-and-set that prevents a suspended preflight from sending later.
+  Historical null values remain unknown. A crash after the fence commits is uncertain,
+  including the unavoidable commit-to-network gap; a clock or missing lookup is not proof
+  that those bytes were never sent.
 - Once create may have started, a crash, timeout, malformed reply or 5xx can mean
   acceptance: recovery reads the original external id and never repeats the create.
   Missing lookup plus elapsed time, even past a grace period, cannot prove nonexecution.
@@ -140,6 +146,11 @@ Earn includes that allowance in its existing compact-route retry before simulati
 the custody client checks it again before create. Fireblocks reserves 204 bytes for nonce
 accounts, a possible distinct nonce-authority signature and encoding overhead.
 This reserves packet space only; SDP neither creates nor manages the nonce.
+An uncompressed composed plan can fit an ordinary transaction and still fail this
+provider allowance. It must be compacted or refused before approval; tests must not
+declare it compatible just because the original packet fits.
+The create request budget stays one vault-address GET and one POST. Moving the
+dispatch fence adds no Solana or provider RPC; an oversized input makes neither call.
 Account binding, durable identity, Managed/BYOK
 routing, error handling and operation scheduling are reused.
 

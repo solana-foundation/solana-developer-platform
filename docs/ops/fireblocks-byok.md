@@ -208,11 +208,14 @@ address lookup, sponsorship signature or SDP submission runs for this path.
 The row and any pending Earn deposit-exposure reservation commit before the create
 is claimed. The row id is the provider's permanent `externalTxId`. A timeout or
 unknown response remains `submitting` and is recovered by that id; it never sends
-another create. A new claim starts with `create_started = false`, then commits true
-before entering the provider create boundary. A claim still false can end on cancellation
-or expiry without guessing whether a POST arrived; its compare-and-set prevents a
-suspended original worker from sending later. Historical null values and true values
-remain uncertain. The operation worker is the mover for these rows. A missing read
+another create. A new claim starts with `create_started = false`. It stays false
+through operation-lock acquisition, credential resolution and vault preflight. Only the
+custody client's hook immediately before its first POST commits true, after live admission
+and a deadline check. Failure before that fence, including an expired worker lease, ends
+as definitely unsent. A claim still false can also end on cancellation or expiry; its
+compare-and-set prevents a suspended preflight from sending later. Historical null values
+and true values remain uncertain, including a crash between committing the fence and the
+network send. No elapsed-time grace period proves those requests were never accepted. The operation worker is the mover for these rows. A missing read
 retains the original request rather than inferring nonexecution from the input
 blockhash. The approval deadline is stored before provider submission. Earn allows
 24 hours from accepted submit, five minutes for a swap-funded deposit, or less if

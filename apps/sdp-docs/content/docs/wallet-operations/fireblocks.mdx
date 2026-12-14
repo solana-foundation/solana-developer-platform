@@ -159,6 +159,10 @@ integrates nor requires this handler. The callback runs at signing time. It cann
 enforce an atomic SDP admission check at broadcast.
 [Fireblocks API Co-signer architecture](https://fireblocks.readme.io/docs/cosigner-architecture-overview).
 
+SDP reserves packet space for the instructions and accounts Fireblocks adds.
+A composed transaction can fit before those additions and still be too large.
+SDP tries the supported compact form or refuses preparation before requesting approval.
+
 Use the operations API for supported async execution. Other endpoints that require an immediate
 custody signature are unavailable for Fireblocks during this rollout. Sync-only endpoints return
 `400 BAD_REQUEST` with `details.reason: async_custody_required`. The **Prove ownership**
