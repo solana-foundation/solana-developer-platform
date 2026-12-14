@@ -44,6 +44,7 @@ const ARCHIVES_FROM = `status IN (${sqlLiteralList(FIREBLOCKS_CSR_TRANSITIONS.ar
 const NAMED = "provider_credential_id IS NOT NULL";
 const NAMED_CSR = "csr.provider_credential_id IS NOT NULL";
 const UNEXPIRED = "sdp_try_parse_timestamp(expires_at) > clock_timestamp()";
+const CLEANUP_CUTOFF = "now() - interval '1 hour'";
 const ATTEMPT_COLUMNS = `id, status, csr_pem, expires_at, provider_credential_id,
   (${UNEXPIRED}) IS NOT TRUE AS expired`;
 
@@ -161,17 +162,17 @@ export class FireblocksCsrRepository {
 
   /** System worker only: bounded expiration cleanup across tenants. */
   listExpired(limit: number): Promise<ExpiredFireblocksCsrRow[]> {
-    // Widen the indexed date bound for stored offsets. The parsed instant
-    // controls when cleanup may destroy a key.
+    // The widened date bound screens newer rows despite stored offsets. The
+    // parsed instant controls when cleanup may destroy a key.
     return this.db.queryMany<ExpiredFireblocksCsrRow>(
       `SELECT csr.id, csr.organization_id, csr.provider_credential_id,
               EXISTS (SELECT 1 FROM provider_credentials pc
                 WHERE pc.id = csr.provider_credential_id) AS registered
        FROM fireblocks_csr_requests csr
        WHERE ${OPEN_CSR} AND ${NAMED_CSR}
-         AND csr.expires_at < to_char(timezone('UTC', now()) - interval '1 hour' + interval '2 days', 'YYYY-MM-DD')
-         AND sdp_try_parse_timestamp(csr.expires_at) <= now() - interval '1 hour'
-       ORDER BY csr.expires_at, csr.id LIMIT ?`,
+         AND csr.expires_at < left(sdp_format_timestamp(${CLEANUP_CUTOFF} + interval '48 hours'), 10)
+         AND sdp_try_parse_timestamp(csr.expires_at) <= ${CLEANUP_CUTOFF}
+       ORDER BY sdp_try_parse_timestamp(csr.expires_at), csr.id LIMIT ?`,
       [limit]
     );
   }
@@ -179,7 +180,8 @@ export class FireblocksCsrRepository {
   async archiveExpired(id: string): Promise<void> {
     await this.db.execute(
       `UPDATE fireblocks_csr_requests SET status = 'archived'
-       WHERE id = ? AND ${ARCHIVES_FROM} AND sdp_try_parse_timestamp(expires_at) <= clock_timestamp()`,
+       WHERE id = ? AND ${ARCHIVES_FROM}
+         AND sdp_try_parse_timestamp(expires_at) <= ${CLEANUP_CUTOFF}`,
       [id]
     );
   }

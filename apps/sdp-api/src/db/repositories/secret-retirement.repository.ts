@@ -51,7 +51,7 @@ export interface SecretRetirementsRepository {
   listDueRetirements(params: { dueBefore: string; limit: number }): Promise<SecretRetirementRow[]>;
   /**
    * Take ownership of a due row BEFORE destroying its version — an optimistic
-   * claim against the `attempt_count` that was read.
+   * claim against the `attempt_count` that was read and the sweep's due cutoff.
    *
    * Destroying is an external side effect that cannot join a transaction, so
    * the row is the token that decides who may do it. Between listing a row and
@@ -70,6 +70,7 @@ export interface SecretRetirementsRepository {
   claimRetirement(params: {
     id: string;
     expectedAttemptCount: number;
+    dueBefore: string;
     nextAttemptAt: string;
   }): Promise<boolean>;
   // Called once the version is gone from the backend.

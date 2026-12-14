@@ -5,6 +5,7 @@
  * without that webhook posts nothing.
  */
 import { getDb } from "@/db/client";
+import { appendStoredTimestampRange } from "@/db/postgres-utils";
 import { createKVStoreSet } from "@/runtime/kv-redis";
 import {
   contextLine,
@@ -32,7 +33,7 @@ export interface NewSignup {
   name: string | null;
   /**
    * The user's first organization: `created` when they are its first admin, `joined` otherwise.
-   * Null while they belong to none.
+   * Null when they have no membership with a readable creation time.
    */
   organization: { name: string; relation: "created" | "joined" } | null;
 }
@@ -71,16 +72,40 @@ export function previousUtcDay(now: Date): string {
   return shiftUtcDay(now.toISOString().slice(0, 10), -1);
 }
 
+function utcDayRange(
+  column: "created_at" | "mainnet_requested_at",
+  startDay: string,
+  endDay: string
+) {
+  const clauses: string[] = [];
+  const values: unknown[] = [];
+  appendStoredTimestampRange(
+    column,
+    {
+      from: `${startDay}T00:00:00.000Z`,
+      to: `${endDay}T00:00:00.000Z`,
+      exclusiveTo: true,
+    },
+    clauses,
+    values
+  );
+  return { where: clauses.join(" AND "), values };
+}
+
 /**
- * The day's new organizations and signups, and the totals around it. Timestamps are stored as UTC
- * text (`YYYY-MM-DD HH:MM:SS`, or ISO from some writers); both sort by their date prefix, so bounds
- * written as bare dates select whole days in either form. Erased accounts are left out.
+ * The day's new organizations and signups, and the totals around it. Compare
+ * instants at UTC midnight so stored offsets cannot move rows into another
+ * reporting day. Skip erased accounts and unreadable clocks.
  */
 export async function readDailyGrowth(env: Env, day: string): Promise<DailyGrowth> {
   const db = getDb(env);
   const end = shiftUtcDay(day, 1);
   const previous = shiftUtcDay(day, -1);
   const weekStart = shiftUtcDay(day, -6);
+  const today = utcDayRange("created_at", day, end);
+  const priorDay = utcDayRange("created_at", previous, day);
+  const week = utcDayRange("created_at", weekStart, end);
+  const mainnetRequests = utcDayRange("mainnet_requested_at", weekStart, end);
 
   const organizations = await db
     .prepare(
@@ -89,12 +114,13 @@ export async function readDailyGrowth(env: Env, day: string): Promise<DailyGrowt
                  JOIN users u ON u.id = m.user_id
                 WHERE m.organization_id = o.id AND m.role IN ('admin', 'owner')
                   AND u.status <> 'deleted'
-                ORDER BY sdp_parse_timestamp(m.created_at), m.id LIMIT 1) AS admin_email
+                  AND sdp_try_parse_timestamp(m.created_at) IS NOT NULL
+                ORDER BY sdp_try_parse_timestamp(m.created_at), m.id LIMIT 1) AS admin_email
          FROM organizations o
-        WHERE o.created_at >= ? AND o.created_at < ?
-        ORDER BY sdp_parse_timestamp(o.created_at), o.id`
+        WHERE ${today.where}
+        ORDER BY sdp_try_parse_timestamp(o.created_at), o.id`
     )
-    .bind(day, end)
+    .bind(...today.values)
     .all<{ id: string; name: string; admin_email: string | null }>();
 
   // Each signup's first membership, and whether they were that organization's first admin.
@@ -108,19 +134,19 @@ export async function readDailyGrowth(env: Env, day: string): Promise<DailyGrowt
                     SELECT 1 FROM organization_members earlier
                      WHERE earlier.organization_id = m.organization_id
                        AND earlier.role IN ('admin', 'owner')
-                       AND (sdp_parse_timestamp(earlier.created_at), earlier.id)
-                           < (sdp_parse_timestamp(m.created_at), m.id)
+                       AND (sdp_try_parse_timestamp(earlier.created_at), earlier.id)
+                           < (sdp_try_parse_timestamp(m.created_at), m.id)
                   ) AS created
              FROM organization_members m
              JOIN organizations o ON o.id = m.organization_id
-            WHERE m.user_id = u.id
-            ORDER BY sdp_parse_timestamp(m.created_at), m.id
+            WHERE m.user_id = u.id AND sdp_try_parse_timestamp(m.created_at) IS NOT NULL
+            ORDER BY sdp_try_parse_timestamp(m.created_at), m.id
             LIMIT 1
          ) first ON TRUE
-        WHERE u.created_at >= ? AND u.created_at < ? AND u.status <> 'deleted'
-        ORDER BY sdp_parse_timestamp(u.created_at), u.id`
+        WHERE ${today.where} AND u.status <> 'deleted'
+        ORDER BY sdp_try_parse_timestamp(u.created_at), u.id`
     )
-    .bind(day, end)
+    .bind(...today.values)
     .all<{
       email: string;
       name: string | null;
@@ -131,13 +157,19 @@ export async function readDailyGrowth(env: Env, day: string): Promise<DailyGrowt
   const totals = await db
     .prepare(
       `SELECT
-         (SELECT COUNT(*) FROM organizations WHERE created_at >= ? AND created_at < ?) AS previous_organizations,
-         (SELECT COUNT(*) FROM users WHERE created_at >= ? AND created_at < ? AND status <> 'deleted') AS previous_signups,
-         (SELECT COUNT(*) FROM organizations WHERE created_at >= ? AND created_at < ?) AS week_organizations,
-         (SELECT COUNT(*) FROM users WHERE created_at >= ? AND created_at < ? AND status <> 'deleted') AS week_signups,
-         (SELECT COUNT(*) FROM organizations WHERE mainnet_requested_at >= ? AND mainnet_requested_at < ?) AS week_mainnet_requests`
+         (SELECT COUNT(*) FROM organizations WHERE ${priorDay.where}) AS previous_organizations,
+         (SELECT COUNT(*) FROM users WHERE ${priorDay.where} AND status <> 'deleted') AS previous_signups,
+         (SELECT COUNT(*) FROM organizations WHERE ${week.where}) AS week_organizations,
+         (SELECT COUNT(*) FROM users WHERE ${week.where} AND status <> 'deleted') AS week_signups,
+         (SELECT COUNT(*) FROM organizations WHERE ${mainnetRequests.where}) AS week_mainnet_requests`
     )
-    .bind(previous, day, previous, day, weekStart, end, weekStart, end, weekStart, end)
+    .bind(
+      ...priorDay.values,
+      ...priorDay.values,
+      ...week.values,
+      ...week.values,
+      ...mainnetRequests.values
+    )
     .first<{
       previous_organizations: number | string;
       previous_signups: number | string;

@@ -1,32 +1,69 @@
 # WisdomTree Earn customer onboarding
 
-Deposits require both live Connect approval for the mapped customer and fund,
-and the sender's live Token-2022 credential for that fund. The executing client
-derives the issuer-owned `ComplianceConfigPDA` from `compliance_config` and the
-fund mint, validates its discriminator and fund identity, then reads its primary
-SBT mint and the sender's derived credential ATA together. Only the exact owner,
-mint, one-token balance and initialized (unfrozen) state pass. Missing, burned,
-closed, frozen or malformed credentials never authorize a deposit. The
-[published audit, L-14](https://dataspanapi.wisdomtree.com/pdr/documents/REGULATORY_MISC/WDT/US/EN-US/SOLANA-TOKENIZED-FUNDS-AUDIT-REPORT/#page=30)
-identifies frozen SBT accounts as ineligible; non-transferability alone is not
-proof of approval.
+## Launch flow
 
-`GET /v1/earn/deposit-eligibility?strategyId=…&walletId=…` is an internal,
-authenticated `earn.read` route. It resolves the custody wallet within the
-caller's project and wallet bindings, shares money-in eligibility, sends
-`Cache-Control: no-store`, and meters reads at 30 per actor / 120 per organization
-per minute. Negative verdicts stay generic; outages fail closed. The dashboard
-disables Review while checking, unapproved or unavailable, and rechecks when the
-wallet changes or the user selects Check again. Its verdict is advisory:
-preparation and the worker immediately before broadcast independently check
-again, including after delayed custody approval. Exits and settlement stay
-independent. WisdomTree remains off the Earn shelf; this change does not launch it.
+The Earn onboarding link and wallet eligibility check become available once
+WTGXX is offered in the production project.
 
-RPC budget: eligibility previously made zero chain requests. It now makes two
-sequential requests (config, then batched SBT mint + credential ATA), reading
-each account once without caching a live verdict. Connect HTTP counts and the
-builder's own account batch are unchanged. This applies to preparation and each
-pre-broadcast admission; approval and settlement polling add no eligibility reads.
+1. Open **Deposit** and select **Start onboarding with WisdomTree Connect**
+   when prompted, or go directly to the portal. Complete business KYB and
+   register the funding wallet's Solana address.
+   [WisdomTree Connect](https://www.wisdomtreeconnect.com)
+2. Ask SDP to link the approved wallet to the business counterparty in that
+   project. Share the project, counterparty and wallet references with SDP.
+   Keep application documents in Connect.
+3. After SDP confirms the link, select that wallet in the WTGXX deposit form
+   and click **Check again**. A wallet that passes eligibility can proceed to
+   deposit review once the strategy is available in that project.
+
+### Link the wallet as an SDP operator
+
+You can prepare a verified wallet link before WTGXX is offered. Hosted runner
+setup and end-to-end validation are pending. The bundled API command requires
+an approved hosted runner with production SDP Postgres, the audit ledger's
+Redis checkpoint, managed mainnet RPC and the production `WISDOMTREE_API_KEY`
+for the assigned Connect Moderator. Apply the Earn onboarding migrations
+(`0213` and `0214`) to the target database.
+
+1. From the SDP records, take the production project ID (`$project`), its owning
+   organization ID (`$org`) and the existing active business counterparty ID
+   (`$counterparty`). From the project's active connected custody wallet, take
+   `custody_wallets.id` (`$wallet_row`) and its Solana `public_key`
+   (`$wallet_address`). Connect must have approved that same address.
+2. In Connect, verify the business's active KYB and wallet approval. Take the
+   configured Moderator's organization GUID (`$moderator`) and the distinct
+   approved business's child organization GUID (`$child`) from the verified
+   assignment. Record the match to the SDP counterparty and the wallet owner's
+   authorization in a restricted evidence record.
+3. Fill in the required operator identity, tracking ticket, reason and durable
+   HTTPS evidence URL. The URL must be free of credentials, query parameters
+   and fragments. The attestation records your portal verification.
+
+```bash
+node /app/link-wisdomtree-wallet.js \
+  --environment production --organization-id "$org" --project-id "$project" \
+  --counterparty-id "$counterparty" --custody-wallet-id "$wallet_row" \
+  --owner "$wallet_address" --moderator-guid "$moderator" --child-guid "$child" \
+  --operator "$operator" --ticket "$ticket" --reason "$reason" \
+  --evidence "$evidence_url" --attestation verified_wisdomtree_portal_kyb_and_wallet
+```
+
+The command checks live Moderator assignment, wallet approval, WTGXX tradability
+and the wallet's Solana credential. It locks and rechecks the SDP records, then
+commits both links and one audit entry together. The JSON result contains
+`counterpartyId`, `custodyWalletId` and `replayed: false`. Repeating the same
+approved pair returns `replayed: true`.
+
+- If the scope check fails, confirm that the organization, project, business
+  counterparty, wallet and custody connection are active and match.
+- If trading eligibility fails, verify the child assignment, Connect wallet
+  approval, WTGXX trading access and the wallet's live Solana credential.
+- If an identity is already linked elsewhere or a claim is unresolved, follow
+  [Durable state and recovery](#durable-state-and-recovery).
+- If the audit write fails, restore access to Postgres and the audit checkpoint
+  before retrying. The linked records commit only with the audit entry.
+
+## Existing SDP onboarding API
 
 Earn uses WisdomTree Connect **Moderator credentials**, separately for sandbox
 and production. An SDP customer is an existing project-scoped **counterparty**.
@@ -35,13 +72,7 @@ organization GUID. Individual KYC records map to a person GUID. A retail
 person's `organization_guid` identifies its moderator; it is never a child
 mapping and does not enable the business-wallet deposit rail.
 
-This change adds backend onboarding, not a dashboard form. Earn remains held
-out of public OpenAPI/docs and WisdomTree stays off the Earn shelf. Existing launch,
-mainnet-deposit and settlement-tracking requirements still apply. The global
-catalogue remains a separate credential-scoped workflow; this change does not
-claim a production Moderator trading launch.
-
-## Configure
+### Configure
 
 - Set `WISDOMTREE_SANDBOX_API_KEY` / `WISDOMTREE_API_KEY` to the existing packed
   JSON `{ "clientId", "clientSecret", "username", "password" }` for one
@@ -56,7 +87,7 @@ claim a production Moderator trading launch.
   Connect onboarding sandbox works independently of Solana; it does not make
   WisdomTree's mainnet-only funds depositable on devnet.
 
-## API flow
+### API flow
 
 All paths below follow `/v1/earn/onboarding/wisdomtree`. Each request requires
 an SDP API key or project-selected dashboard session. Reads take `earn.read`;
@@ -148,15 +179,26 @@ organization, project, environment and counterparty; filenames stay encrypted.
 
 ## Deposit boundary and request budget
 
-Both custody and wallet deposits require a linked owner/customer
-mapping before provider eligibility. Then each check makes three Connect reads:
-`/organizations/me` (live moderator/assignment), the child's wallet registry,
-and products with `organization_guid=<child>`. The latter two run concurrently.
-Previously a warm direct-org check made two reads after its cached `/me`;
-Moderator checks deliberately add one live assignment read. A cold check also
-needs one OAuth grant. Missing mappings make zero Connect requests. The KYC/KYB
-change adds **zero Solana RPC requests**; chain reads/builds are unchanged.
-Withdrawals do not consult onboarding or these money-in gates.
+Custody and wallet deposits require a linked owner and customer. Each provider
+check reads `/organizations/me` for live Moderator assignment, the child's
+wallet registry and the products for that child GUID. The latter two run
+concurrently. A cold check needs one OAuth grant. Without a local mapping, the
+check stops before calling Connect.
+
+The execution client makes two sequential Solana RPC requests. It validates
+the issuer-owned `ComplianceConfigPDA` and its fund identity, then batches the
+credential mint and the sender's credential ATA. The ATA must have the exact
+owner and mint, hold one token and be initialized and unfrozen. The client
+reads each account once and checks live state for every verdict. [Published
+audit, L-14](https://dataspanapi.wisdomtree.com/pdr/documents/REGULATORY_MISC/WDT/US/EN-US/SOLANA-TOKENIZED-FUNDS-AUDIT-REPORT/#page=30)
+
+`GET /v1/earn/deposit-eligibility?strategyId=…&walletId=…` is an internal
+`earn.read` route. It resolves the wallet inside the caller's project and
+wallet bindings, sends `Cache-Control: no-store` and meters reads at 30 per
+actor and 120 per organization per minute. Negative verdicts stay generic and
+outages fail closed. The dashboard checks when the wallet changes or the user
+clicks **Check again**. Preparation and the operation worker repeat the check
+before money moves, including after delayed custody approval.
 
 ## Evidence and remaining live validation
 

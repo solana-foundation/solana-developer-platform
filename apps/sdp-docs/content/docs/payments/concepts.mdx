@@ -47,6 +47,10 @@ Every transfer SDP sends or records is a `Transfer`. The fields most flows use:
 | `fee` | The network fee in lamports, when known. |
 | `error` | Why the transfer failed. |
 
+SDP returns timestamps on transfers, transfer batches and recipients, payment
+requests, subscription plans, and collection attempts in UTC with milliseconds,
+such as `2026-12-31T22:00:00.000Z`.
+
 An outbound transfer starts at `processing`, and a successful `POST` usually answers `finalized`. See [Verifying a payment](/docs/payments/accept-verification#status-lifecycle) for every status and what it means.
 
 ## What SDP does and does not give you

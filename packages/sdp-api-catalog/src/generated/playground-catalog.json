@@ -3003,6 +3003,7 @@
           {
             "key": "dueBefore",
             "label": "dueBefore",
+            "description": "Inclusive upper bound for the next collection due time. Include `Z` or a UTC offset.",
             "required": false
           },
           {

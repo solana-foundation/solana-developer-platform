@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { PartialEarnVaultPositionReadError } from "@sdp/earn/errors";
 import type { EarnVaultPositionSnapshot } from "@sdp/earn/types";
 import { addDecimalAmounts } from "@sdp/payments/decimal";
 import { readStamp, withMinimumRpcSlot, withReadFloor } from "@sdp/rpc/read-context";
@@ -16,6 +17,11 @@ import { earnRuntime } from "@/services/earn/runtime";
 import { createVaultDeadline, type VaultDeadline } from "@/services/earn/vault-deadline";
 
 const MAX_IN_FLIGHT_VAULT_POSITION_READS = 256;
+
+interface VaultPositionRead {
+  snapshots: readonly EarnVaultPositionSnapshot[];
+  partialFailure?: PartialEarnVaultPositionReadError;
+}
 
 /**
  * Stamp a caller takes as soon as its position rows are read, and passes as
@@ -35,7 +41,7 @@ export function markVaultPositionRowsRead(): number {
  */
 const inFlightVaultPositionReads = new Map<
   string,
-  { read: Promise<EarnVaultPositionSnapshot[]>; startedAt: number }
+  { read: Promise<VaultPositionRead>; startedAt: number }
 >();
 
 /**
@@ -51,8 +57,8 @@ function sharedVaultPositionRead(
   key: string,
   rowsReadAt: number,
   deadline: VaultDeadline,
-  read: () => Promise<EarnVaultPositionSnapshot[]>
-): Promise<EarnVaultPositionSnapshot[]> {
+  read: () => Promise<VaultPositionRead>
+): Promise<VaultPositionRead> {
   const existing = inFlightVaultPositionReads.get(key);
   if (existing && existing.startedAt >= rowsReadAt) {
     return deadline.run("vault position read", () => existing.read);
@@ -134,13 +140,18 @@ function recordDiscoveryObservations(
   owner: string,
   positions: readonly HydratableVaultPosition[],
   snapshots: readonly EarnVaultPositionSnapshot[],
-  live: ReadonlyMap<string, HydratedVaultPositionValue>
+  live: ReadonlyMap<string, HydratedVaultPositionValue>,
+  partialFailure: PartialEarnVaultPositionReadError | undefined
 ): void {
   if (!options.discoverAll || !options.discoveryObservations) return;
   options.discoveryObservations.completedScopes.add(vaultPositionDiscoveryScope(provider, owner));
   const observed = new Set(snapshots.map((snapshot) => snapshot.providerReference));
+  const unavailable = new Set(partialFailure?.failures.map((failure) => failure.providerReference));
   for (const position of positions) {
-    if (observed.has(position.providerReference) && !live.has(position.id))
+    if (
+      unavailable.has(position.providerReference) ||
+      (observed.has(position.providerReference) && !live.has(position.id))
+    )
       options.discoveryObservations.rejectedPositionIds.add(position.id);
   }
 }
@@ -216,10 +227,20 @@ export async function hydrateVaultPositions(
           if (!client) return;
           const runtime = earnRuntime(c.env);
           const providerReferences = options.discoverAll ? [] : [...trustedByReference.keys()];
-          const read = () => client.readVaultPositions(runtime, { owner, providerReferences });
+          const read = async (): Promise<VaultPositionRead> => {
+            try {
+              return {
+                snapshots: await client.readVaultPositions(runtime, { owner, providerReferences }),
+              };
+            } catch (error) {
+              if (!(error instanceof PartialEarnVaultPositionReadError)) throw error;
+              // Carry coverage through the minimum-slot guard before accepting any snapshot.
+              return { snapshots: error.snapshots, partialFailure: error };
+            }
+          };
           // The whole scoped read is shared, never the inner one: a joiner's
           // own minimum-slot scope would observe no RPC context and fail.
-          const snapshots = await sharedVaultPositionRead(
+          const { snapshots, partialFailure } = await sharedVaultPositionRead(
             JSON.stringify([
               environment,
               rpcEndpointIdentity(cluster),
@@ -289,7 +310,16 @@ export async function hydrateVaultPositions(
               );
             }
           }
-          recordDiscoveryObservations(options, provider, owner, ownerPositions, snapshots, live);
+          recordDiscoveryObservations(
+            options,
+            provider,
+            owner,
+            ownerPositions,
+            snapshots,
+            live,
+            partialFailure
+          );
+          if (partialFailure) throw partialFailure;
         },
       });
     }
@@ -314,7 +344,9 @@ export async function hydrateVaultPositions(
           ),
           causeChain: describeHydrationFailure(result.reason, redactedOwner),
         },
-        "vault position: live hydration unavailable"
+        result.reason instanceof PartialEarnVaultPositionReadError
+          ? "vault position: live hydration partially unavailable"
+          : "vault position: live hydration unavailable"
       );
     });
   }

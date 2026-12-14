@@ -258,8 +258,7 @@ Questions promises a swap.
   whose digits would otherwise count in the token that replaces it.
 - The consent line (`useEarnDepositConsent`) names Clerk's organization and
   the country its mainnet access request recorded, read once per organization.
-  It holds Deposit while it reads and falls back to general words. Paid by SDP
-  shows only for `feeSponsored` with no swap.
+  It holds Deposit while it reads and falls back to general words.
 - `useEarnDepositEligibility` checks the selected custody wallet when discovery
   declares a deposit eligibility gate,
   before Review, with separate checking, unapproved and unavailable states.

@@ -12,6 +12,7 @@ import {
   type PaymentRecurringPaymentCollectionResponse,
   type PaymentRecurringPaymentResponse,
 } from "@sdp/types/payments";
+import { normalizeNullableStoredTimestamp, normalizeStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
 import type { PaymentRecurringPaymentRow } from "@/db/repositories/payment-recurring-payments.repository";
 import { getAuth, requireProjectId } from "@/lib/auth";
@@ -90,8 +91,8 @@ function mapRecurringPayment(row: PaymentRecurringPaymentRow): PaymentRecurringP
     token: row.token,
     amount: row.amount,
     periodHours: row.period_hours,
-    firstCollectionAt: row.first_collection_at,
-    nextCollectionDueAt: row.next_collection_due_at,
+    firstCollectionAt: normalizeNullableStoredTimestamp(row.first_collection_at),
+    nextCollectionDueAt: normalizeNullableStoredTimestamp(row.next_collection_due_at),
     planId: row.plan_id,
     subscriptionId: row.subscription_id,
     planPda: row.plan_pda,
@@ -104,7 +105,8 @@ function mapRecurringPayment(row: PaymentRecurringPaymentRow): PaymentRecurringP
     pausedReason: row.paused_reason,
     metadataUri: row.metadata_uri,
     createdBy: row.created_by,
-    createdAt: row.created_at,
+    createdAt: normalizeStoredTimestamp(row.created_at),
+    // expectedUpdatedAt compares this version token byte-for-byte.
     updatedAt: row.updated_at,
   };
 }
@@ -241,10 +243,8 @@ export const findRecurringPaymentResumeReplay = findLifecycleReplay("resume");
  * schedule, so an in-flight attempt of this same request is never an answer:
  * stored, it would hold the key on `updating` for 24 hours. While the schedule
  * is not yet stale (the original may still be running, or another key may be
- * resuming it) the retry is a 409 `IDEMPOTENCY_KEY_IN_FLIGHT` with Retry-After,
- * unstored; once it is stale (it crashed after its claim) the handler runs and
- * resumes the attempt under the same key, as another key with the same terms
- * would.
+ * resuming it), the retry returns an unstored 409 with Retry-After. Once the
+ * attempt is stale, the handler resumes it under the same key.
  */
 export async function findRecurringPaymentUpdateReplay(
   c: AppContext,
@@ -262,20 +262,18 @@ export async function findRecurringPaymentUpdateReplay(
     attempt.idempotency_fingerprint === getIdempotencyFingerprint(c) &&
     isInFlightRecurringPaymentAttemptStatus(attempt.status)
   ) {
-    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
     const transition = decideRecurringPaymentUpdateTransition({
       status: recurringPayment.status,
       updatedAt: recurringPayment.updated_at,
-      nowIso,
+      nowIso: new Date(nowMs).toISOString(),
     });
     if (transition === "recoverable") {
       return null;
     }
     if (transition === "processing") {
-      const staleInMs =
-        new Date(recurringPayment.updated_at).getTime() +
-        RECURRING_PAYMENT_OPERATION_STALE_AFTER_MS -
-        new Date(nowIso).getTime();
+      const updatedAt = normalizeStoredTimestamp(recurringPayment.updated_at);
+      const staleInMs = Date.parse(updatedAt) + RECURRING_PAYMENT_OPERATION_STALE_AFTER_MS - nowMs;
       c.header("Retry-After", String(Math.max(1, Math.ceil(staleInMs / 1000))));
       throw new AppError("IDEMPOTENCY_KEY_IN_FLIGHT");
     }

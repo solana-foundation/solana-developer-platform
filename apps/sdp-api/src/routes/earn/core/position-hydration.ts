@@ -1,4 +1,5 @@
 import type { EarnCorePosition } from "@sdp/types/earn-core";
+import { normalizeNullableStoredTimestamp, normalizeStoredTimestamp } from "@sdp/types/timestamps";
 import { getDb } from "@/db/client";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
 import {
@@ -52,8 +53,8 @@ export async function hydrateEarnPositionRows(
       shareMint: row.share_mint,
       shareAtaRentFunder: row.share_ata_rent_funder,
       costBasisKnown: row.cost_basis_known !== false,
-      createdAt: row.created_at,
-      closedAt: row.closed_at,
+      createdAt: normalizeStoredTimestamp(row.created_at),
+      closedAt: normalizeNullableStoredTimestamp(row.closed_at),
       updatedAt: row.updated_at,
     };
   });
@@ -153,12 +154,12 @@ export function projectEarnCorePosition(
     label: row.display_label,
     tokenMint: holding.tokenMint,
     shareMint: holding.shareMint,
-    createdAt: input.discovered ? null : row.created_at,
+    createdAt: input.discovered ? null : holding.createdAt,
     discovered: input.discovered || undefined,
     costBasisKnown: row.cost_basis_known !== false,
     costBasis,
     earned,
-    closedAt: row.closed_at,
+    closedAt: holding.closedAt,
     feeSponsored: row.custody_wallet_id !== null && input.feeSponsored,
     shares: live?.shares,
     withdrawableShares: live?.withdrawableShares,

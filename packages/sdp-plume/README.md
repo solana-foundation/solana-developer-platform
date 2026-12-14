@@ -7,12 +7,12 @@ observation. Neither package needs a Plume API key.
 
 ## Deployment and rollout
 
-The pinned deployment registry is `@sdp/types/plume-programs`. It contains the
-published mainnet nOPAL deployment. nBND must be added only after Plume supplies its
-slug, share mint, OFT store/escrow, composers, relayer, lookup table and decimals.
-There is no invented devnet deployment. Production-only vaults use the existing
-sandbox mirror behavior. Plume surfacing and money-in remain disabled until live
-validation. Earn documentation follows its normal release-channel maturity.
+The pinned deployment registry in `@sdp/types/plume-programs` holds the mainnet
+nOPAL and nBND identities. The Dec 11 nBND verification matched Plume's guide
+against the Solana mainnet mint, OFT store, escrow and lookup table. Sandbox
+browsing uses the existing mainnet mirror. Earn shelf admission requires reviewed
+eligibility terms, at least $10M in provider-reported TVL, and a live deposit and
+withdrawal with verified Solana settlement.
 
 The API must already have its normal mainnet RPC, custody and optional sponsorship
 configuration. Plume's Predicate v2 attestation checks happen in the mint builder;
@@ -58,10 +58,14 @@ reopen the share position.
 
 ## RPC budget
 
-Before this provider: no Plume calls. Each live position/build proof uses one
-`getMultipleAccounts` batch (five accounts cold; three with mint identities cached
-for five minutes). Concurrent identical proofs share that batch; balances are
-never cached between operations. Transaction admission uses one latest-blockhash
+The catalogue fetches one snapshot per vault. Registering nBND takes the Plume
+catalogue from one request to two in parallel. A position read batches both
+vaults in one `getMultipleAccounts` request with nine cold or six warm accounts,
+up from five cold or three warm with nOPAL alone. One parallel price read per
+vault supplies its value. A single-vault position read or build still uses one
+account batch of five cold or three warm accounts. Mint identities stay cached
+for five minutes. Concurrent identical proofs share a batch and each later
+operation reads fresh holdings. Transaction admission uses one latest-blockhash
 read plus one validity read, and at most one pinned lookup-table read per minute.
 The shared simulation consumes these admitted lookup tables without reading them
 again for pre-signed mints. A destination receipt costs one finalized transaction
@@ -70,12 +74,13 @@ are never cached.
 
 ## Source references
 
-- [Plume Solana integration](https://app.plume.org/docs/developers/integration-guides/nopal#solana-integration)
+- [Plume nOPAL Solana integration](https://app.plume.org/docs/developers/integration-guides/nopal#solana-integration)
+- [Plume nBND Solana integration](https://app.plume.org/docs/developers/integration-guides/nbnd#solana-integration)
 - [Circle pinned CCTP v2 IDL](https://raw.githubusercontent.com/circlefin/solana-cctp-contracts/ec16e95d28ee47f7832df4203ae07b5981d146fc/examples/target/idl/token_messenger_minter_v2.json)
 - [LayerZero OFT 3.0.159 serializer](https://app.unpkg.com/@layerzerolabs/oft-v2-solana-sdk@3.0.159/files/src/generated/oft302/instructions/send.ts)
 
-The Core API reference names standard builds `/solana/nest/async-redeem/build-tx`;
-the integration guide also contains `/async-redeem/request/build-tx`. This
-implementation uses the Core API route. Verify that route, current ABI fixtures,
-fee/rent behavior, keeper signatures and status payloads during live validation
-before enabling the provider. No silent route fallback or transaction rewriting.
+The nOPAL standard redemption builder uses `/solana/nest/async-redeem/build-tx`.
+The nBND guide specifies `/solana/nest/async-redeem/request/build-tx`. Both send
+the raw share amount as a string through the V1 redemption composer. Each build
+makes one provider request. Verify the pinned route, ABI fixtures, fees, rent,
+keeper signatures and status payloads before enabling the provider.

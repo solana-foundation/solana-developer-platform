@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { getDb } from "@/db/client";
+import { asTransactionalClient, getDb } from "@/db/client";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -529,6 +529,37 @@ describe("SponsorshipBudgetRepository", () => {
         candidates.map((candidate) => [candidate.id, candidate.lastValidBlockHeight])
       )
     ).toEqual({ reservation_bounded: 9_007_199_254_740_993n, reservation_pre_height: null });
+  });
+
+  it("selects and orders stale sponsorship reservations by their UTC instant", async () => {
+    const db = getDb(env);
+    const repository = new SponsorshipBudgetRepository(db);
+    const cutoff = "2026-07-01T23:45:00.000Z";
+    const fixtures = [
+      { id: "stale", status: "reserved", updatedAt: "2026-07-02T00:44:59.999+01:00" },
+      { id: "at_cutoff", status: "submitted", updatedAt: "2026-07-01 23:45:00" },
+      { id: "recent", status: "signed", updatedAt: "2026-07-01 23:45:00.001" },
+      { id: "invalid_age", status: "reserved", updatedAt: "1970-01-00" },
+      { id: "redis_pending", status: "released", updatedAt: "1970-01-00" },
+    ];
+    for (const { id, status, updatedAt } of fixtures) {
+      await repository.createReservation({ ...reservationInput(id), transactionDigest: id });
+      await db.execute(
+        "UPDATE sponsorship_budget_reservations SET status = ?, updated_at = ? WHERE id = ?",
+        [status, updatedAt, id]
+      );
+    }
+
+    await db.transaction(async (tx) => {
+      await tx.queryOne("SELECT set_config('TimeZone', ?, true)", [
+        Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ]);
+      const scoped = new SponsorshipBudgetRepository(asTransactionalClient(tx));
+      const candidates = await scoped.listReconciliationCandidates("devnet", cutoff);
+      expect(candidates.map(({ id }) => id)).toEqual(["stale", "at_cutoff", "redis_pending"]);
+      const first = await scoped.listReconciliationCandidates("devnet", cutoff, 1);
+      expect(first.map(({ id }) => id)).toEqual(["stale"]);
+    });
   });
 
   it("retains an ambiguous submitted attempt as charged unknown", async () => {

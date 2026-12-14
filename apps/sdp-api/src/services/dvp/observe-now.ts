@@ -16,6 +16,7 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { confirmTransaction } from "@sdp/rpc/solana";
 import type { DvpTradeStatus } from "@sdp/types/dvp";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import type { Signature } from "@solana/kit";
 import type { DvpTradeRow } from "@/db/repositories/dvp-trade.repository";
 import { createDvpTradeRepository } from "@/db/repositories/repository-factory";
@@ -221,7 +222,7 @@ export async function observeDvpTradeIfStale(
   if (maxAge === null) {
     return trade;
   }
-  const observedAt = trade.observedAt ? Date.parse(trade.observedAt) : Number.NaN;
+  const observedAt = trade.observedAt ? parseStoredTimestamp(trade.observedAt) : Number.NaN;
   // A trade never observed is the strongest case for reading it, not the
   // weakest: NaN must not fall through to "recent enough".
   if (Number.isFinite(observedAt) && now - observedAt < maxAge) {

@@ -121,8 +121,9 @@ const STATUS_COLUMNS = `?::text[] AS subscription_released, ?::text[] AS payment
  * - No collection attempt on any of its subscriptions is in flight: an unsettled collection may
  *   still pull through it, so a revoke (the sweep's, or a cancel's inline one) waits until it
  *   settles rather than lose a period that was already due.
- * - No revoke of it holds it, none failed within the retry window, and none has confirmed since
- *   the last change on it.
+ * - No revoke of it holds it, and any failed revoke has waited out its retry window. A confirmed
+ *   revoke only becomes eligible to repeat when readable activity proves a change after its claim.
+ * - An unreadable timestamp cannot prove an authority is idle or safe to retry.
  */
 const AUTHORITY_IDLE_PREDICATE = `
   NOT EXISTS (
@@ -152,9 +153,9 @@ const AUTHORITY_IDLE_PREDICATE = `
                 AND NOT EXISTS (SELECT 1 FROM payment_recurring_payment_update_attempts linked_by
                                  WHERE linked_by.new_subscription_id = other.id
                                     OR linked_by.old_subscription_id = other.id)
-                AND COALESCE(other.canceled_at, other.updated_at)::timestamptz
+                AND (sdp_try_parse_timestamp(COALESCE(other.canceled_at, other.updated_at))
                       + make_interval(hours => other_plan.period_hours + ${SUBSCRIPTION_AUTHORITY_IDLE_MARGIN_HOURS})
-                    > authority_ref.idle_before::timestamptz)))
+                    <= authority_ref.idle_before) IS NOT TRUE)))
   AND NOT EXISTS (
     SELECT 1 FROM payment_recurring_payments payment
       JOIN projects payment_project ON payment_project.id = payment.project_id
@@ -186,17 +187,25 @@ const AUTHORITY_IDLE_PREDICATE = `
      WHERE revocation.environment = authority_ref.environment
        AND revocation.subscription_authority_address = authority_ref.authority
        AND (revocation.status = ANY(authority_ref.revocation_holding)
-            OR (revocation.status = 'failed' AND revocation.updated_at > authority_ref.retry_failed_before)
+            OR (revocation.status = 'failed'
+                AND (sdp_try_parse_timestamp(revocation.updated_at) <= authority_ref.retry_failed_before) IS NOT TRUE)
             OR (revocation.status = 'confirmed'
-                AND revocation.created_at >= GREATEST(
-                  (SELECT max(changed.updated_at) FROM payment_subscriptions changed
-                     JOIN projects changed_project ON changed_project.id = changed.project_id
-                    WHERE changed.subscription_authority_address = authority_ref.authority
-                      AND changed_project.environment = authority_ref.environment),
-                  (SELECT max(changed.updated_at) FROM payment_recurring_payments changed
-                     JOIN projects changed_project ON changed_project.id = changed.project_id
-                    WHERE changed.subscription_authority_address = authority_ref.authority
-                      AND changed_project.environment = authority_ref.environment)))))`;
+                AND (sdp_try_parse_timestamp(revocation.created_at) < (
+                  SELECT CASE WHEN count(changed_at) = count(*) THEN max(changed_at) END
+                    FROM (
+                      SELECT sdp_try_parse_timestamp(changed.updated_at) AS changed_at
+                        FROM payment_subscriptions changed
+                        JOIN projects changed_project ON changed_project.id = changed.project_id
+                       WHERE changed.subscription_authority_address = authority_ref.authority
+                         AND changed_project.environment = authority_ref.environment
+                      UNION ALL
+                      SELECT sdp_try_parse_timestamp(changed.updated_at) AS changed_at
+                        FROM payment_recurring_payments changed
+                        JOIN projects changed_project ON changed_project.id = changed.project_id
+                       WHERE changed.subscription_authority_address = authority_ref.authority
+                         AND changed_project.environment = authority_ref.environment
+                    ) activity
+                )) IS NOT TRUE)))`;
 
 export interface SubscriptionAuthorityRevocationsRepository {
   /**
@@ -354,15 +363,16 @@ export function createPostgresSubscriptionAuthorityRevocationsRepository(
            JOIN custody_wallets w ON w.public_key = s.subscriber_address AND w.status = 'active'
           CROSS JOIN LATERAL (
             SELECT s.subscription_authority_address AS authority, s.subscriber_address AS wallet,
-                   p.environment AS environment, ?::text AS idle_before,
-                   ?::text AS retry_failed_before, ${STATUS_COLUMNS}
+                   p.environment AS environment, ?::timestamptz AS idle_before,
+                   ?::timestamptz AS retry_failed_before, ${STATUS_COLUMNS}
           ) authority_ref
           WHERE p.environment = ?
             AND s.subscription_authority_address IS NOT NULL
             AND w.organization_id = s.organization_id
             AND w.project_id = s.project_id
             AND ${AUTHORITY_IDLE_PREDICATE}
-          ORDER BY s.subscription_authority_address, s.updated_at DESC, w.id
+          ORDER BY s.subscription_authority_address,
+                   sdp_try_parse_timestamp(s.updated_at) DESC NULLS LAST, w.id, s.id
           LIMIT ?`,
         [idleBefore, retryFailedBefore, ...STATUS_BINDINGS, environment, limit]
       );
@@ -424,7 +434,7 @@ export function createPostgresSubscriptionAuthorityRevocationsRepository(
             token_mint, subscription_authority_address, status, lease_id, created_at, updated_at)
          SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'processing', ?, ?, ?
            FROM (SELECT ?::text AS authority, ?::text AS wallet, ?::text AS environment,
-                        ?::text AS idle_before, ?::text AS retry_failed_before,
+                        ?::timestamptz AS idle_before, ?::timestamptz AS retry_failed_before,
                         ${STATUS_COLUMNS}) authority_ref
           WHERE ${AUTHORITY_IDLE_PREDICATE}
          ON CONFLICT DO NOTHING
@@ -490,8 +500,9 @@ export function createPostgresSubscriptionAuthorityRevocationsRepository(
             SET updated_at = ?, lease_id = 'lease_' || gen_random_uuid()::text
           WHERE id IN (
             SELECT id FROM payment_subscription_authority_revocations
-             WHERE environment = ? AND status = 'processing' AND updated_at <= ?
-             ORDER BY updated_at ASC
+             WHERE environment = ? AND status = 'processing'
+               AND sdp_try_parse_timestamp(updated_at) <= ?::timestamptz
+             ORDER BY sdp_try_parse_timestamp(updated_at), id
              LIMIT ?
              FOR UPDATE SKIP LOCKED)
           RETURNING *`,
@@ -534,7 +545,7 @@ export function createPostgresSubscriptionAuthorityRevocationsRepository(
             AND payment.subscription_authority_address = ?
             AND payment.id <> ?
             AND payment.status <> ALL(?::text[])
-          ORDER BY payment.created_at ASC, payment.id ASC`,
+          ORDER BY sdp_try_parse_timestamp(payment.created_at) NULLS LAST, payment.id`,
         [
           input.environment,
           input.subscriptionAuthorityAddress,
@@ -549,7 +560,8 @@ export function createPostgresSubscriptionAuthorityRevocationsRepository(
       const row = await db.queryOne(
         `SELECT 1 AS revoked FROM payment_subscription_authority_revocations
           WHERE environment = ? AND subscription_authority_address = ?
-            AND status = 'confirmed' AND updated_at >= ?
+            AND status = 'confirmed'
+            AND sdp_try_parse_timestamp(updated_at) >= sdp_try_parse_timestamp(?)
           LIMIT 1`,
         [environment, subscriptionAuthorityAddress, since]
       );

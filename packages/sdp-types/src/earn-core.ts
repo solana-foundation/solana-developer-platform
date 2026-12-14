@@ -98,6 +98,12 @@ export interface EarnCoreTokenTotal extends EarnWalletTokenTotal {
   earned: string | null;
 }
 
+/** Untracked positions have no known acquisition date. */
+export interface EarnCoreSummaryPosition extends Omit<EarnWalletPosition, "createdAt"> {
+  createdAt: string | null;
+  discovered?: boolean;
+}
+
 /** Summary values retain their units and unknown discovered acquisition dates. */
 export interface EarnCorePositionSummary
   extends Omit<EarnWalletPositionSummary, "totalsByStrategy" | "totalsByToken"> {
@@ -105,12 +111,7 @@ export interface EarnCorePositionSummary
   unknownCostBasisPositionCount: number;
   totalsByStrategy: Array<
     Omit<EarnWalletStrategyTotal, "positions" | "totalsByToken"> & {
-      positions?: Array<
-        Omit<EarnWalletPosition, "createdAt"> & {
-          createdAt: string | null;
-          discovered?: boolean;
-        }
-      >;
+      positions?: EarnCoreSummaryPosition[];
       totalsByToken: EarnCoreTokenTotal[];
     }
   >;

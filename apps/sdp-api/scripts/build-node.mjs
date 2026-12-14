@@ -82,6 +82,7 @@ const entryPoints = {
   "backoffice-ops": "scripts/backoffice-ops.ts",
   // Explicit, audited recovery for finalized Earn releases with unavailable provider event evidence.
   "recover-redemption-release": "scripts/recover-redemption-release.ts",
+  "link-wisdomtree-wallet": "scripts/link-wisdomtree-wallet.ts",
 };
 
 const zkSdkNodeEntries = new Set();

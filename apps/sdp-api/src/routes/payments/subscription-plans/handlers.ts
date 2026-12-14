@@ -6,6 +6,7 @@ import type {
   PaymentSubscriptionPlanResponse,
 } from "@sdp/types/payments";
 import { isPaymentSubscriptionPlanTransition } from "@sdp/types/payments";
+import { normalizeStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
 import type { PaymentSubscriptionPlanRow } from "@/db/repositories/payment-subscriptions.repository";
 import { getAuth, requireProjectId } from "@/lib/auth";
@@ -66,8 +67,8 @@ function mapPlan(row: PaymentSubscriptionPlanRow): PaymentSubscriptionPlan {
     destination: mapDestination(row),
     activatedAt: row.activated_at,
     createdBy: row.created_by,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
+    createdAt: normalizeStoredTimestamp(row.created_at),
+    updatedAt: normalizeStoredTimestamp(row.updated_at),
   };
 }
 

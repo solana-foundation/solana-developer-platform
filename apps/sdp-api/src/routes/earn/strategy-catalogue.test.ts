@@ -51,6 +51,20 @@ describe("mapToEarnStrategy Hastra withdrawal metadata", () => {
   });
 });
 
+describe("mapToEarnStrategy sponsorship metadata", () => {
+  it("advertises sponsorship for fundable mainnet Kamino strategies when enabled", () => {
+    const env = {
+      EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
+      KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
+    };
+    const kaminoRow = { ...hastraRow, provider: "kamino" };
+
+    expect(mapToEarnStrategy(kaminoRow, "production", env).feeSponsored).toBe(true);
+    expect(mapToEarnStrategy(hastraRow, "production", env).feeSponsored).toBe(false);
+    expect(mapToEarnStrategy(kaminoRow, "sandbox", env).feeSponsored).toBe(false);
+  });
+});
+
 describe("earnShelfAdmission", () => {
   // A real shelf entry, so the TVL classification is reached without mocking
   // the shelf: the row is listed and only its TVL figure decides.

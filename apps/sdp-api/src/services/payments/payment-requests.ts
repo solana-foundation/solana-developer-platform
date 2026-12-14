@@ -148,7 +148,7 @@ function trackUnreadableCandidate(
   }
   const since =
     stuck.signature === candidate.signature && stuck.since !== null
-      ? Date.parse(stuck.since)
+      ? parseStoredTimestamp(stuck.since)
       : Number.NaN;
   if (Number.isNaN(since)) {
     return { signature: candidate.signature, since: new Date().toISOString() };
@@ -373,7 +373,7 @@ async function findValidPayment(env: Env, row: PaymentRequestRow): Promise<Payme
   await advanceSignatureScan(env, row, from, to);
   // A complete pass can close an expired request after an hour. The safe cursor
   // stays behind every unreadable candidate, so the late watch can retry them.
-  const stuckSince = to.stuckSince === null ? Number.NaN : Date.parse(to.stuckSince);
+  const stuckSince = to.stuckSince === null ? Number.NaN : parseStoredTimestamp(to.stuckSince);
   const agedUnresolved =
     hasUnresolved &&
     !Number.isNaN(stuckSince) &&

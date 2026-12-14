@@ -4,6 +4,7 @@ import {
   PRIVATE_CHANNEL_EVENT_TYPE_VALUES,
   PRIVATE_CHANNEL_EVENT_TYPES,
 } from "@sdp/types/private-channels";
+import { utcTimestampSchema } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { privateChannelTransferAmountSchema } from "@/lib/private-channel-transfer-amount";
 import { solanaAddressSchema, withOpenApi } from "@/openapi/schemas/base";
@@ -560,8 +561,8 @@ const privateChannelEventSchema = z
     type: privateChannelEventTypeSchema,
     status: privateChannelEventStatusSchema,
     payload: z.record(z.string(), z.unknown()),
-    occurredAt: z.string(),
-    createdAt: z.string(),
+    occurredAt: utcTimestampSchema,
+    createdAt: utcTimestampSchema,
   })
   .openapi({ description: "A Private Channels activity event." });
 

@@ -8,6 +8,7 @@ import { Hono } from "hono";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { createPostgresPrivateChannelEventRepository } from "@/db/repositories/private-channel-event.repository.postgres";
+import { decodeKeysetCursor, encodeKeysetCursor } from "@/lib/keyset-cursor";
 import { unifiedAuthMiddleware } from "@/middleware/auth";
 import { projectContextMiddleware } from "@/middleware/project-context";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
@@ -265,6 +266,61 @@ describe("Private Channels event handlers", () => {
       adminOnly: "secret-value",
     });
   });
+
+  it("continues old cursors in text order while emitting canonical event timestamps", async () => {
+    const db = getDb(env);
+    await db.execute("UPDATE private_channel_events SET occurred_at = ? WHERE id = ?", [
+      "2026-07-30 14:00:00",
+      "pce_admin_lifecycle",
+    ]);
+    await createPostgresPrivateChannelEventRepository(db).insert({
+      id: "pce_legacy_lifecycle",
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      instanceId: INSTANCE_ID,
+      channelId: CHANNEL_ID,
+      sdpUserId: USER_ID,
+      family: PRIVATE_CHANNEL_EVENT_FAMILIES.LIFECYCLE,
+      type: PRIVATE_CHANNEL_EVENT_TYPES.LIFECYCLE_CHANNEL_CREATED,
+      status: PRIVATE_CHANNEL_EVENT_STATUSES.INFO,
+      payload: {},
+      occurredAt: "2026-07-30 13:00:00",
+      createdAt: "2026-07-30 18:45:00+05:45",
+    });
+
+    const app = await buildApp(USER_ID, "member");
+    const oldCursor = encodeKeysetCursor(NOW, "pce_member_match");
+    for (const path of ["/events", `/channels/${CHANNEL_ID}/events`]) {
+      const requestPage = async (before?: string) => {
+        const query = new URLSearchParams({ family: "lifecycle", limit: "1" });
+        if (before) query.set("before", before);
+        const res = await app.request(`${path}?${query}`, {}, env);
+        expect(res.status).toBe(200);
+        const body = (await res.json()) as { data: PrivateChannelEventListEnvelope };
+        return body.data;
+      };
+
+      const fresh = await requestPage();
+      expect(fresh.events.map((event) => [event.id, event.occurredAt])).toEqual([
+        ["pce_admin_lifecycle", "2026-07-30T14:00:00.000Z"],
+      ]);
+      expect(decodeKeysetCursor(required(fresh.nextCursor))).toBeNull();
+
+      const continued = await requestPage(oldCursor);
+      expect(continued.events.map((event) => event.id)).toEqual(["pce_admin_lifecycle"]);
+      expect(decodeKeysetCursor(required(continued.nextCursor))).toEqual({
+        value: "2026-07-30 14:00:00",
+        id: "pce_admin_lifecycle",
+      });
+
+      const last = await requestPage(required(continued.nextCursor));
+      expect(last.events.map((event) => [event.id, event.occurredAt, event.createdAt])).toEqual([
+        ["pce_legacy_lifecycle", "2026-07-30T13:00:00.000Z", "2026-07-30T13:00:00.000Z"],
+      ]);
+      expect(last.nextCursor).toBeNull();
+    }
+  });
+
   it("hides another member's channel-less events from both feeds", async () => {
     const app = await buildApp(USER_ID, "member");
     for (const path of ["/events", `/channels/${CHANNEL_ID}/events`]) {

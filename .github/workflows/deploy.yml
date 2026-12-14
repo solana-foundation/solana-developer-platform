@@ -156,6 +156,7 @@ jobs:
           ACTOR: ${{ github.actor }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           RUN_ID: ${{ github.run_id }}
+          APPROVAL_URL: ${{ needs.request-schema-approval.outputs.approval_url }}
         run: |
           set -euo pipefail
           SLACK=$(doppler secrets get SLACK_DEPLOY_WEBHOOK_URL --plain --scope=. --project solana-developer-platform --config dev_ci 2>/dev/null || true)
@@ -175,11 +176,12 @@ jobs:
             --arg services "$SERVICES" \
             --arg short_sha "${SHA:0:7}" --arg commit_msg "$COMMIT_MSG" \
             --arg actor "$ACTOR" --arg run_url "$RUN_URL" --arg run_id "$RUN_ID" \
+            --arg approval_url "$APPROVAL_URL" \
             '{
               text: ("*" + $marker + "* — services: `" + $services + "` · targets: `" + $targets + "`"),
               attachments: [{
                 color: $color,
-                blocks: [
+                blocks: ([
                   {type:"section", text:{type:"mrkdwn", text:("*" + $marker + "*")}},
                   {type:"section", fields:[
                     {type:"mrkdwn",text:("*Services:*\n`"+$services+"`")},
@@ -187,7 +189,9 @@ jobs:
                     {type:"mrkdwn",text:("*Triggered by:*\n"+$actor)},
                     {type:"mrkdwn",text:("*Run:*\n<"+$run_url+"|workflow #"+$run_id+">")}
                   ]}
-                ]
+                ] + (if $approval_url == "" then [] else
+                  [{type:"section", text:{type:"mrkdwn", text:("*Approve prod:* <"+$approval_url+"|Apply pending migrations to prod>")}}]
+                end))
               }]
             }')
           curl -sS --fail-with-body -X POST -H 'Content-Type: application/json' --data "$PAYLOAD" "$SLACK" || true
@@ -302,8 +306,21 @@ jobs:
     timeout-minutes: 2
     permissions:
       actions: write
+    outputs:
+      approval_url: ${{ steps.dispatch.outputs.approval_url }}
     steps:
       - name: Dispatch the approval run
+        id: dispatch
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run apply-prod-migrations.yml --repo "${{ github.repository }}" --ref main -f image_sha="${{ github.sha }}"
+        run: |
+          set -euo pipefail
+          # return_run_details makes GitHub answer with the new run, so Slack can link straight to
+          # the approval prompt; an answer without it still dispatched the run.
+          response="$(jq -n --arg sha "${GITHUB_SHA}" '{ref: "main", inputs: {image_sha: $sha}, return_run_details: true}' \
+            | gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/workflows/apply-prod-migrations.yml/dispatches" --input -)"
+          url=""
+          if [[ -n "${response}" ]]; then
+            url="$(jq -r '.html_url // empty' <<<"${response}" 2>/dev/null || true)"
+          fi
+          echo "approval_url=${url}" >> "${GITHUB_OUTPUT}"

@@ -1,6 +1,10 @@
 "use client";
 
 import type { EarnStrategyWithCapabilities } from "@sdp/types/earn-core";
+import {
+  isEarnDepositEligibilityRetryAllowed,
+  isEarnDepositOnboardingOffered,
+} from "@sdp/types/earn-deposit-eligibility";
 import type { Operation } from "@sdp/types/operations";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
@@ -54,6 +58,7 @@ import {
   EarnSwapRouteRow,
   useEarnDepositConsentLine,
 } from "./earn-operation-review";
+import { EarnProviderOnboardingLink } from "./earn-provider-onboarding-link";
 import { earnDepositOutcome } from "./earn-section-outcome";
 import { EARN_SLIPPAGE_PRESETS_BPS, EARN_SLIPPAGE_RANGE_BPS } from "./earn-slippage";
 import {
@@ -592,10 +597,8 @@ function EarnDepositAmountField({ form }: { form: EarnDepositForm }) {
 }
 
 /**
- * What the deposit comes to. Before Review: the tolerance, where the strategy takes one, who pays
- * the network fee and how a withdrawal pays. Once quoted: the swap's route, the shares it gets,
- * the tolerance, the fewest shares it accepts and the fees, from the terms under review. SDP pays
- * the network fee only where the strategy says so (`feeSponsored`) and the deposit swaps nothing.
+ * The deposit tolerance and withdrawal terms, plus the route, shares, minimum
+ * and costs from the prepared operation.
  */
 function EarnDepositSummary({
   form,
@@ -646,17 +649,7 @@ function EarnDepositSummary({
           {formatReviewAmount(operation.terms.minimum, strategy.shareMint, locale, t)}
         </DetailRow>
       ) : null}
-      {operation ? (
-        <EarnOperationCosts operation={operation} />
-      ) : (
-        <DetailRow fit="wrap" label={t("DashboardEarn.core.networkFee")}>
-          {t(
-            strategy.feeSponsored && form.swapOutputMint === undefined
-              ? "DashboardEarn.core.sdpPaysNetworkFee"
-              : "DashboardEarn.core.walletPaysNetworkFee"
-          )}
-        </DetailRow>
-      )}
+      {operation ? <EarnOperationCosts operation={operation} /> : null}
       {liquidity === undefined ? null : (
         <DetailRow fit="wrap" label={t("DashboardEarn.core.withdrawal")}>
           {liquidity}
@@ -730,9 +723,8 @@ function EarnDepositSlippageRow({
 }
 
 /**
- * Whether the issuer has cleared the chosen wallet, where the strategy gates deposits on it:
- * checking, not cleared (with the issuer's onboarding link) or unverifiable, each with Check again.
- * Nothing while no gate applies or the wallet is cleared.
+ * Shows where to onboard before selecting a wallet, then surfaces the live
+ * wallet verdict and the actions available to resolve it.
  */
 function EarnDepositEligibilityNotice({
   form,
@@ -746,12 +738,15 @@ function EarnDepositEligibilityNotice({
   // The issuer's own onboarding destination, published on the strategy's capability row: the
   // dashboard never names a gated provider itself.
   const onboarding = strategy.capabilities.depositEligibilityOnboarding;
+  if (!onboarding) return null;
   let message: MessageKey;
   switch (status) {
     case "not_required":
-    case "select_wallet":
     case "approved":
       return null;
+    case "select_wallet":
+      message = "DashboardEarn.core.eligibilityRequired";
+      break;
     case "checking":
       message = "DashboardEarn.core.eligibilityChecking";
       break;
@@ -766,31 +761,27 @@ function EarnDepositEligibilityNotice({
       throw new Error(`Unexpected deposit eligibility state: ${exhaustive}`);
     }
   }
+  const canOnboard = isEarnDepositOnboardingOffered(status);
+  const canRetry = isEarnDepositEligibilityRetryAllowed(status);
   return (
     <Callout variant="info">
-      <p role="status">{t(message)}</p>
-      {status === "not_approved" && onboarding != null ? (
-        <a
-          className="mt-3 block underline"
-          href={onboarding.url}
-          rel="noopener noreferrer"
-          target="_blank"
-        >
-          {t("DashboardEarn.core.eligibilityOnboarding", { issuer: onboarding.label })}
-        </a>
+      <p role="status">{t(message, { issuer: onboarding.label })}</p>
+      {canOnboard || canRetry ? (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {canOnboard ? <EarnProviderOnboardingLink onboarding={onboarding} /> : null}
+          {canRetry ? (
+            <Button
+              disabled={form.locked}
+              onClick={() => void refresh()}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              {t("DashboardEarn.core.eligibilityRetry")}
+            </Button>
+          ) : null}
+        </div>
       ) : null}
-      {status === "checking" ? null : (
-        <Button
-          className="mt-3"
-          disabled={form.locked}
-          onClick={() => void refresh()}
-          size="sm"
-          type="button"
-          variant="outline"
-        >
-          {t("DashboardEarn.core.eligibilityRetry")}
-        </Button>
-      )}
     </Callout>
   );
 }

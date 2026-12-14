@@ -140,6 +140,10 @@ describe("verifyRampDeliveries", () => {
 
   it("completes only after finalized quoted-mint delivery and leaves quoted fields intact", async () => {
     await seedTransfer({ id: "xfr_delivered", reference: "moonpay_delivered" });
+    await getDb(env)
+      .prepare("UPDATE payment_transfers SET created_at = ? WHERE id = ?")
+      .bind("2026-10-19 00:00:00", "xfr_delivered")
+      .run();
     await applyRampSettlementEvent(env, "sandbox", {
       provider: "moonpay",
       kind: "settled",
