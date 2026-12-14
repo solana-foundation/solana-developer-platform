@@ -1,4 +1,8 @@
 import { createHash } from "node:crypto";
+import {
+  EARN_DEPOSIT_INELIGIBLE_MESSAGE,
+  type EarnDepositEligibility,
+} from "@sdp/types/earn-deposit-eligibility";
 import type { EarnProviderId } from "@sdp/types/provider-access";
 import type { WisdomTreeFund } from "@sdp/types/wisdomtree-programs";
 import { z } from "zod";
@@ -473,22 +477,13 @@ async function listWisdomTreeSolanaWalletsForOrganization(
   });
 }
 
-export interface WisdomTreeDepositEligibility {
-  eligible: boolean;
-  reason?: string;
-}
-
-/**
- * Deliberately shared by every valid-but-ineligible admission outcome. The
- * authenticated partner must not learn whether another wallet is absent,
- * pending, or approved-but-unentitled from a build refusal.
- */
-export const WISDOMTREE_DEPOSIT_INELIGIBLE_REASON =
-  "This WisdomTree deposit is unavailable for the selected wallet and fund.";
-
-const wisdomTreeDepositIneligible = (): WisdomTreeDepositEligibility => ({
+/** Keep the public reason generic. Only a scoped wallet read can expose the restriction. */
+export const wisdomTreeDepositIneligible = (
+  restriction?: EarnDepositEligibility["restriction"]
+): EarnDepositEligibility => ({
   eligible: false,
-  reason: WISDOMTREE_DEPOSIT_INELIGIBLE_REASON,
+  reason: EARN_DEPOSIT_INELIGIBLE_MESSAGE,
+  ...(restriction && { restriction }),
 });
 
 /**
@@ -513,7 +508,7 @@ export async function checkWisdomTreeDepositEligibility(
     fund: WisdomTreeFund;
     customer?: { moderatorReference: string; customerReference: string };
   }
-): Promise<WisdomTreeDepositEligibility> {
+): Promise<EarnDepositEligibility> {
   // Resolve the customer context before either admission read. Moderator
   // assignment is live; never cache a child's access for the token lifetime.
   // The reads are independent of each other, so they are issued in parallel:
@@ -552,15 +547,12 @@ export async function checkWisdomTreeDepositEligibility(
       product.exchange_code?.trim() === input.fund.exchangeCode && product.can_trade === true
   );
 
-  if (
-    !match ||
-    !WISDOMTREE_APPROVED_WALLET_STATUSES.has(status) ||
-    !productTradable ||
-    isFundFrozen(match, input.fund)
-  ) {
+  if (!match || !WISDOMTREE_APPROVED_WALLET_STATUSES.has(status) || !productTradable) {
     return wisdomTreeDepositIneligible();
   }
-  return { eligible: true };
+  return isFundFrozen(match, input.fund)
+    ? wisdomTreeDepositIneligible("fund_frozen")
+    : { eligible: true };
 }
 
 /**

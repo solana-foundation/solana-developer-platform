@@ -1265,7 +1265,7 @@ Read. Each endpoint links to its full reference.
 Every response puts its payload in `data`, next to a `meta` object with the
 `requestId`. Errors return `{ "error": { "code", "message" } }` with a matching
 HTTP status, plus `details` when there's more to say. See the `409` reasons
-for [a configured deposit limit](/docs/earn/deposits#prepare) and
+for [deposit eligibility and limits](/docs/earn/deposits#prepare) and
 [refresh or cancellation](/docs/earn/integration-details#refresh-and-cancel).
 
 ## How the calls fit together
@@ -1667,9 +1667,11 @@ Devnet test vaults are exempt, and existing positions can still withdraw.
 See [minimum mainnet vault size](/docs/earn/strategies#minimum-mainnet-vault-size)
 for refresh timing.
 
-For funds that require an on-chain credential, a freeze on the selected fund
-can block a deposit even if the wallet is approved. See
-[provider eligibility](/docs/earn/integration-details#provider-eligibility).
+If the wallet fails the issuer's [eligibility check](/docs/earn/integration-details#provider-eligibility),
+preparation returns `409 CONFLICT` with `details.reason` set to
+`deposit_ineligible`. A freeze on the selected fund can block a deposit even
+if the wallet is approved. Wait until eligibility changes before retrying
+with the same `Idempotency-Key` and body.
 
 If SDP configures a rolling deposit limit for your project and funding mint,
 all API keys in the project share the allowance. Each successful preparation
@@ -2176,6 +2178,9 @@ each transaction. Show the customer the reason if the amount is refused.
 1. List strategies with `GET /v1/earn/discovery` and show the ones that accept
    deposits.
 2. Prepare the deposit with the customer's wallet as `source.ownerAddress`.
+   If you get `409 CONFLICT` with `details.reason` set to `deposit_ineligible`,
+   wait until [wallet eligibility](/docs/earn/integration-details#provider-eligibility)
+   changes before retrying.
 3. Show the [deposit terms](/docs/earn/deposits#review). Include the network fee
    and payer from `terms.fees` when quoted, plus any amounts in `terms.swap`.
    Have the wallet sign `nextAction.transaction` and submit it.
@@ -2374,6 +2379,7 @@ The other `409` reasons:
 | `stale_operation_action` | The `actionId` and `version` aren't the current pair, for example after a refresh. |
 | `operation_in_progress` | SDP is working on the operation at that moment, such as sending an accepted submit. Poll it, or retry shortly. |
 | `operation_not_cancellable` | A `/cancel` while `canCancel` is `false`. |
+| `deposit_ineligible` | The custody wallet failed the [issuer's eligibility check](#provider-eligibility) on refresh. Retry only after eligibility changes. |
 
 ## Recover expired withdrawal escrow
 
@@ -2445,7 +2451,7 @@ before you send it. After an uncertain response, such as a timeout or a `5xx`,
 resend the same body with the same key, including the same signed transaction.
 Don't rebuild a retry from a newer quote or balance.
 
-For 24 hours SDP returns the original response. While the original is still
+SDP replays stored responses for 24 hours. While the original request is still
 running, the retry gets `409 IDEMPOTENCY_KEY_IN_FLIGHT`, so resend after
 `Retry-After`. If a retry returns the same `5xx`, read the operation instead.
 
@@ -2565,19 +2571,27 @@ conditional. These fields do not approve a customer, enforce geography or
 record agreement acceptance. The terms link is a starting point; additional
 product agreements can apply.
 
-Where a provider supports an eligibility check, Earn runs it during deposit
-preparation and again before the first broadcast, including after delayed
-custody signing. Preparation returns a generic `400 BAD_REQUEST` for an
-ineligible wallet. A later refusal stops the broadcast while Earn keeps
-observing any exposed signed transaction. Provider outages leave the
-operation retryable.
+Where a provider supports an eligibility check, Earn runs it when you prepare
+or refresh a deposit and again before the first broadcast, including after
+delayed custody signing.
+
+If the wallet is ineligible, preparation or refresh returns `409 CONFLICT`.
+`details.reason` is `deposit_ineligible`. `details.owner` and `details.provider`
+identify the wallet and provider. The response keeps the underlying
+restriction private. Check with the issuer before retrying.
+
+If the wallet fails the last check before broadcast, Earn reports
+`DEPOSIT_REFUSED` and stops the broadcast. Earn keeps watching any signed
+transaction the owner could still send. If Earn can't verify eligibility,
+preparation or refresh returns `503`. Earn retries verification before sending
+a pending transaction.
 
 If the issuer requires an on-chain credential, the sender must hold an active
 one. Missing, burned or frozen credentials block new deposits. Even with an
 active credential, Earn refuses a deposit if the issuer reports a freeze on
 the selected fund for that wallet or the wallet's fund token account is
-frozen on-chain. Unreadable state blocks sending until verification succeeds.
-Eligibility can still change before the issuer delivers the shares.
+frozen on-chain. Eligibility can still change before the issuer delivers the
+shares.
 
 Where a provider has no eligibility check, screen customers yourself and confirm
 the issuer's terms before you offer a strategy. Earn adds no eligibility check
@@ -36151,7 +36165,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-deposit
 
 Send strategyId, source.ownerAddress and the amount. The wallet doesn't need to be registered with SDP. The sign_transaction next action holds the unsigned transaction. Have the owner's wallet sign its exact message, then send signedTransaction with actionId and version to POST /v1/operations/\{operationId\}/submit. Preparing never signs or broadcasts anything. Mainnet strategies must be on the Earn shelf and have at least $10M in the latest stored provider-reported USD TVL. Missing or invalid TVL refuses new deposits. Preparation, submit and worker broadcast recheck that policy. Preparation and submit return 400 BAD_REQUEST with details.reason catalogue_only on refusal. An accepted deposit that later loses eligibility records DEPOSIT_REFUSED and SDP will not broadcast it; exposed signed bytes remain under observation until their outcome is known. Devnet test vaults are exempt, and withdrawals do not check the deposit TVL floor. On mainnet, fund an atomically settling deposit with USDC, USDG, PYUSD or USDT. If the funding mint differs from the strategy's deposit mint, SDP builds one transaction and returns terms.swap.quotedOutput and terms.swap.depositAmount for review. Excess swap output stays in the wallet. If both instructions cannot fit in one transaction, preparation fails before signing. Use the strategy's deposit mint for purchases that settle later or on devnet. A funding swap for a purchase that settles later returns 400 BAD_REQUEST with details.reason swap_requires_atomic_deposit. An SDP custody wallet can send source.walletId instead. Its next action is then submit. SDP requests the signature from the custody provider. After an uncertain response, retry with the original Idempotency-Key and body.
 
-Where an issuer requires wallet eligibility, SDP checks the sender at preparation and again before initial broadcast, including after delayed custody approval. If the fund requires an on-chain credential, the sender must hold an active one. A missing, burned or frozen credential blocks a new deposit. So does a freeze on the selected fund for that wallet, whether the issuer reports it or the wallet's fund token account is frozen on-chain. Preparation returns a generic 400 BAD_REQUEST for ineligibility. Unreadable issuer or chain state blocks sending until verification succeeds. Withdrawals skip this check.
+Where an issuer requires wallet eligibility, SDP checks the sender at preparation and again before initial broadcast, including after delayed custody approval. If the fund requires an on-chain credential, the sender must hold an active one. A missing, burned or frozen credential blocks a new deposit. So does a freeze on the selected fund for that wallet, whether the issuer reports it or the wallet's fund token account is frozen on-chain. If the wallet is ineligible, preparation returns 409 CONFLICT with details.reason deposit_ineligible. The response identifies the owner and provider without disclosing the underlying restriction. Wait until eligibility changes before retrying with the same Idempotency-Key and body. If SDP cannot verify issuer or chain state, preparation returns 503 and SDP pauses any pending broadcast until it can verify eligibility. Withdrawals skip this check.
 
 If either instruction fails on-chain, both roll back. The network can still charge its transaction fee. A funding swap on devnet returns 400 BAD_REQUEST with details.reason swap_requires_mainnet before contacting Jupiter. Other swap funding refusals can report invalid_swap_amount, swap_route_unavailable, atomic_swap_route_unavailable, atomic_swap_deposit_too_large, or slippage_exceeded in details.reason. Use a valid token amount, select a different funding token, or use the strategy's deposit token. For a slippage refusal, get a fresh quote. Provider outages return 503. The vault exposure cap measures the amount going into the vault, in the strategy's deposit token.
 
@@ -36575,7 +36589,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `400`.
 
-- **`409`** Conflict
+- **`409`** When error.code is CONFLICT and details.reason is deposit_ineligible, the wallet cannot receive shares of this fund. Retry only after eligibility changes.
 
   Same fields as `400`.
 
@@ -39399,7 +39413,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/refresh-operation
 
 `POST /v1/operations/{operationId}/refresh`
 
-It never signs, broadcasts or cancels anything. Pass the current actionId and version. To take another withdrawal route, add its id from terms.options as optionId; it's required while nextAction is select_option. Without optionId, a withdrawal keeps its route and returns 400 if that route has closed, never switching it for you. Review the returned action and sign it before you submit. After any accepted submit, refresh returns 409 CONFLICT with details.reason operation_already_submitted, even after a definitive failure. Track that operation, and start a new deposit or withdrawal only after a known failure. Once the owner has a transaction to sign, refresh returns 409 with details.reason wallet_transaction_outcome_unknown, because SDP can't invalidate a transaction the owner already holds. A timeout, an expired blockhash or missing RPC history never permits a replacement. For 24 hours, replaying the original Idempotency-Key returns the original response without rebuilding, and GET returns the current state. Requires earn.execute and a fresh admission check on the source.
+It never signs, broadcasts or cancels anything. Pass the current actionId and version. Refreshing a deposit from an SDP custody wallet rechecks issuer eligibility. An ineligible wallet returns 409 CONFLICT with details.reason deposit_ineligible. If SDP cannot verify eligibility, refresh returns 503. To take another withdrawal route, add its id from terms.options as optionId; it's required while nextAction is select_option. Without optionId, a withdrawal keeps its route and returns 400 if that route has closed, never switching it for you. Review the returned action and sign it before you submit. After any accepted submit, refresh returns 409 CONFLICT with details.reason operation_already_submitted, even after a definitive failure. Track that operation, and start a new deposit or withdrawal only after a known failure. Once the owner has a transaction to sign, refresh returns 409 with details.reason wallet_transaction_outcome_unknown, because SDP can't invalidate a transaction the owner already holds. A timeout, an expired blockhash or missing RPC history never permits a replacement. For 24 hours, replaying a successful refresh with the original Idempotency-Key returns the stored response without rebuilding. GET returns the current state. Requires earn.execute and a fresh admission check on the source.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -39795,7 +39809,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `400`.
 
-- **`409`** Conflict
+- **`409`** When error.code is CONFLICT and details.reason is deposit_ineligible, the wallet cannot receive shares of this fund. Retry only after eligibility changes.
 
   Same fields as `400`.
 

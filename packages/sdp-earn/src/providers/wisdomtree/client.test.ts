@@ -393,7 +393,7 @@ describe("checkDepositEligibility", () => {
     chain_id: null,
   };
   const nonEnumeratingReason =
-    "This WisdomTree deposit is unavailable for the selected wallet and fund.";
+    "This wallet is currently ineligible to receive shares of this fund.";
 
   const walletsReply = (records: unknown) => ({
     body: { data: { Solana: records } },
@@ -469,8 +469,24 @@ describe("checkDepositEligibility", () => {
     assert.deepEqual(await client.checkDepositEligibility(productionCtx, input), {
       eligible: true,
     });
-    assertGenericIneligible(await client.checkDepositEligibility(productionCtx, input));
+    assert.deepEqual(await client.checkDepositEligibility(productionCtx, input), {
+      eligible: false,
+      reason: nonEnumeratingReason,
+      restriction: "fund_frozen",
+    });
     assert.equal(fetchMock.mock.callCount(), 6);
+  });
+
+  it("does not report a fund freeze when trading approval is missing", async () => {
+    stubConnectFetch(
+      { body: tokenReply },
+      { body: { guid: "org-guid" } },
+      walletsReply([{ ...approvedWallet, is_frozen: true, frozen_tokens: [frozenFund] }]),
+      productsReply([{ exchange_code: WTGXX.exchangeCode, can_trade: false }])
+    );
+    assertGenericIneligible(
+      await client.checkDepositEligibility(productionCtx, { providerReference: WTGXX.mint, owner })
+    );
   });
 
   it("never picks a clean record over another freeze for the same Solana wallet", async () => {

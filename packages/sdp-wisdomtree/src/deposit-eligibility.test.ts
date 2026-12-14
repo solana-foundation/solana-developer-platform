@@ -1,6 +1,7 @@
 import { WisdomTreeEarnClient } from "@sdp/earn/providers/wisdomtree/client";
 import * as connectApi from "@sdp/earn/providers/wisdomtree/connect";
 import type { EarnRuntimeContext } from "@sdp/earn/types";
+import { EARN_DEPOSIT_INELIGIBLE_MESSAGE } from "@sdp/types/earn-deposit-eligibility";
 import { SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
 import {
   WISDOMTREE_FUNDS,
@@ -12,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WisdomTreeChainAccount, WisdomTreeChainReader } from "./chain";
 import { WisdomTreeVaultDirectClient } from "./client";
 import { WISDOMTREE_CREDENTIAL_FIXTURE } from "./credential-fixtures.test-helper";
-import { hasWisdomTreeDepositCredential } from "./deposit-eligibility";
+import { readWisdomTreeOnChainEligibility } from "./deposit-eligibility";
 import { fakeReader, wtgxxMintAccountData } from "./fixtures.test-helper";
 import { encodeWisdomTreeFundTokenAccount } from "./token-account";
 
@@ -24,6 +25,10 @@ const tokenProgram = SPL_TOKEN_PROGRAMS["token-2022"];
 
 const runtime: EarnRuntimeContext = { environment: "production", env: {} };
 const input = { providerReference: fund.mint, owner };
+const ineligible = {
+  eligible: false,
+  reason: EARN_DEPOSIT_INELIGIBLE_MESSAGE,
+};
 
 function offlineClient(reader: WisdomTreeChainReader) {
   return new WisdomTreeVaultDirectClient(
@@ -103,7 +108,9 @@ describe("WisdomTree on-chain deposit eligibility", () => {
         data: Uint8Array.from(Buffer.from(real.holderDataBase64, "base64")),
       },
     });
-    expect(await hasWisdomTreeDepositCredential(reader, fund, real.holderOwner)).toBe(true);
+    expect(await readWisdomTreeOnChainEligibility(reader, fund, real.holderOwner)).toEqual({
+      eligible: true,
+    });
     expect(reader.requests).toEqual([
       [configAddress],
       [real.mintAddress, real.holderAddress, await fundAccountAddress(real.holderOwner)],
@@ -116,18 +123,20 @@ describe("WisdomTree on-chain deposit eligibility", () => {
     extended.set(f.credential.data);
     extended.fill(255, 165);
     f.credential.data = extended;
-    expect(await hasWisdomTreeDepositCredential(fakeReader(f.accounts), fund, owner)).toBe(true);
+    expect(await readWisdomTreeOnChainEligibility(fakeReader(f.accounts), fund, owner)).toEqual({
+      eligible: true,
+    });
   });
 
   it("reports a missing cluster deployment as configuration failure", async () => {
     await expect(
-      hasWisdomTreeDepositCredential(fakeReader({}), { ...fund, cluster: "devnet" }, owner)
+      readWisdomTreeOnChainEligibility(fakeReader({}), { ...fund, cluster: "devnet" }, owner)
     ).rejects.toMatchObject({ code: "CLUSTER_UNSUPPORTED" });
   });
   it("requires the issuer's live credential and reads every account once in two requests", async () => {
     const f = await fixture();
     const reader = fakeReader(f.accounts);
-    expect(await hasWisdomTreeDepositCredential(reader, fund, owner)).toBe(true);
+    expect(await readWisdomTreeOnChainEligibility(reader, fund, owner)).toEqual({ eligible: true });
     expect(reader.requests).toEqual([
       [configAddress],
       [f.mintAddress, f.credentialAddress, await fundAccountAddress(owner)],
@@ -147,19 +156,32 @@ describe("WisdomTree on-chain deposit eligibility", () => {
     expect(await client.checkDepositEligibility(runtime, input)).toEqual({ eligible: true });
     data[108] = AccountState.Frozen;
     expect(await client.checkDepositEligibility(runtime, input)).toEqual({
-      eligible: false,
-      reason: "This WisdomTree deposit is unavailable for the selected wallet and fund.",
+      ...ineligible,
+      restriction: "fund_frozen",
     });
     data[108] = AccountState.Initialized;
     expect(await client.checkDepositEligibility(runtime, input)).toEqual({ eligible: true });
     expect(reader.requests).toHaveLength(6);
   });
 
+  it("preserves a Connect freeze without making a Solana request", async () => {
+    const reader = fakeReader({});
+    vi.spyOn(WisdomTreeEarnClient.prototype, "checkDepositEligibility").mockResolvedValue({
+      ...ineligible,
+      restriction: "fund_frozen",
+    });
+    expect(await offlineClient(reader).checkDepositEligibility(runtime, input)).toEqual({
+      ...ineligible,
+      restriction: "fund_frozen",
+    });
+    expect(reader.requests).toEqual([]);
+  });
+
   it("fails closed on a malformed destination instead of treating it as absent", async () => {
     const f = await fixture();
     f.accounts[await fundAccountAddress(owner)] = { owner: tokenProgram, data: new Uint8Array(12) };
     await expect(
-      hasWisdomTreeDepositCredential(fakeReader(f.accounts), fund, owner)
+      readWisdomTreeOnChainEligibility(fakeReader(f.accounts), fund, owner)
     ).rejects.toMatchObject({ code: "VAULT_UNREADABLE" });
   });
 
@@ -176,7 +198,12 @@ describe("WisdomTree on-chain deposit eligibility", () => {
         owner: problem === "wrong program" ? SPL_TOKEN_PROGRAMS["spl-token"] : tokenProgram,
         data,
       };
-      expect(await hasWisdomTreeDepositCredential(fakeReader(f.accounts), fund, owner)).toBe(false);
+      const reader = fakeReader(f.accounts);
+      expect(await readWisdomTreeOnChainEligibility(reader, fund, owner)).toEqual(ineligible);
+      if (problem === "uninitialized") return;
+      // The freeze flag on a mismatched account cannot describe this wallet's fund.
+      data[108] = AccountState.Frozen;
+      expect(await readWisdomTreeOnChainEligibility(reader, fund, owner)).toEqual(ineligible);
     }
   );
 
@@ -202,7 +229,7 @@ describe("WisdomTree on-chain deposit eligibility", () => {
       client.buildVaultDeposit(runtime, { ...input, amount: "1" })
     ).rejects.toMatchObject({
       code: "COMPLIANCE_APPROVAL_REQUIRED",
-      message: "This WisdomTree deposit is unavailable for the selected wallet and fund.",
+      message: EARN_DEPOSIT_INELIGIBLE_MESSAGE,
     });
     expect(reader.requests).toHaveLength(3);
     expect(reader.reads.filter((key) => key === ata)).toHaveLength(1);
@@ -211,10 +238,12 @@ describe("WisdomTree on-chain deposit eligibility", () => {
   it("requires the credential even when the builder will check the fund account", async () => {
     const f = await fixture();
     delete f.accounts[f.credentialAddress];
-    expect(await hasWisdomTreeDepositCredential(fakeReader(f.accounts), fund, owner)).toBe(false);
+    expect(await readWisdomTreeOnChainEligibility(fakeReader(f.accounts), fund, owner)).toEqual(
+      ineligible
+    );
     expect(
-      await hasWisdomTreeDepositCredential(fakeReader(f.accounts), fund, owner, "before_build")
-    ).toBe(false);
+      await readWisdomTreeOnChainEligibility(fakeReader(f.accounts), fund, owner, "before_build")
+    ).toEqual(ineligible);
   });
 
   it.each([
@@ -226,13 +255,17 @@ describe("WisdomTree on-chain deposit eligibility", () => {
   ])("refuses a %s credential", async (_label, offset, value) => {
     const f = await fixture();
     f.credential.data[offset] = value;
-    expect(await hasWisdomTreeDepositCredential(fakeReader(f.accounts), fund, owner)).toBe(false);
+    expect(await readWisdomTreeOnChainEligibility(fakeReader(f.accounts), fund, owner)).toEqual(
+      ineligible
+    );
   });
 
   it("refuses an account owned by a counterfeit token program", async () => {
     const f = await fixture();
     f.credential.owner = SPL_TOKEN_PROGRAMS["spl-token"];
-    expect(await hasWisdomTreeDepositCredential(fakeReader(f.accounts), fund, owner)).toBe(false);
+    expect(await readWisdomTreeOnChainEligibility(fakeReader(f.accounts), fund, owner)).toEqual(
+      ineligible
+    );
   });
 
   it.each(["config", "config owner", "fund identity", "discriminator", "mint", "credential"])(
@@ -260,7 +293,7 @@ describe("WisdomTree on-chain deposit eligibility", () => {
           break;
       }
       await expect(
-        hasWisdomTreeDepositCredential(fakeReader(f.accounts), fund, owner)
+        readWisdomTreeOnChainEligibility(fakeReader(f.accounts), fund, owner)
       ).rejects.toMatchObject({ code: "VAULT_UNREADABLE" });
     }
   );
@@ -268,11 +301,11 @@ describe("WisdomTree on-chain deposit eligibility", () => {
   it("propagates RPC failures and never caches an earlier approval", async () => {
     const f = await fixture();
     const reader = fakeReader(f.accounts);
-    expect(await hasWisdomTreeDepositCredential(reader, fund, owner)).toBe(true);
+    expect(await readWisdomTreeOnChainEligibility(reader, fund, owner)).toEqual({ eligible: true });
     f.credential.data[108] = AccountState.Frozen;
-    expect(await hasWisdomTreeDepositCredential(reader, fund, owner)).toBe(false);
+    expect(await readWisdomTreeOnChainEligibility(reader, fund, owner)).toEqual(ineligible);
     vi.spyOn(reader, "getAccount").mockRejectedValue(new Error("RPC unavailable"));
-    await expect(hasWisdomTreeDepositCredential(reader, fund, owner)).rejects.toThrow(
+    await expect(readWisdomTreeOnChainEligibility(reader, fund, owner)).rejects.toThrow(
       "RPC unavailable"
     );
   });
@@ -291,9 +324,6 @@ describe("WisdomTree on-chain deposit eligibility", () => {
     connect.mockResolvedValue({ eligible: true });
     expect(await client.checkDepositEligibility(runtime, input)).toEqual({ eligible: true });
     f.credential.data[64] = 0;
-    expect(await client.checkDepositEligibility(runtime, input)).toEqual({
-      eligible: false,
-      reason: "This WisdomTree deposit is unavailable for the selected wallet and fund.",
-    });
+    expect(await client.checkDepositEligibility(runtime, input)).toEqual(ineligible);
   });
 });

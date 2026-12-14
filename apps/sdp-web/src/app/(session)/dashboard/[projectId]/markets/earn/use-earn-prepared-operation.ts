@@ -46,10 +46,14 @@ export function usePreparedOperation(
   );
 
   /**
-   * Prepares the request under its retry key. A refusal keeps its message and the exits it
-   * names; a request already running is not sent again.
+   * Prepares the request under its retry key. A refusal keeps its message and
+   * any open exits unless the form handles it with a more specific notice.
    */
-  async function run(fingerprint: string, intent: OperationIntent) {
+  async function run(
+    fingerprint: string,
+    intent: OperationIntent,
+    handleRefusal?: (caught: unknown) => Promise<boolean>
+  ) {
     if (running.current) return;
     running.current = true;
     setBusy(true);
@@ -59,6 +63,7 @@ export function usePreparedOperation(
       setPrepared(operation);
       onUpdated?.(operation);
     } catch (caught) {
+      if (await handleRefusal?.(caught)) return;
       setFailure({
         message: caught instanceof Error ? caught.message : t("DashboardEarn.core.actionFailed"),
         openRoutes: routesStillOpen(caught),

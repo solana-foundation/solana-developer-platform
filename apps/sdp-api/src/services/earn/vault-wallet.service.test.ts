@@ -501,7 +501,7 @@ describe("buildWalletDepositTransaction", () => {
     const reason = client.depositEligibilityCustomerScope.ineligibleReason;
     const checkDepositEligibility = vi
       .fn()
-      .mockResolvedValueOnce({ eligible: false, reason })
+      .mockResolvedValueOnce({ eligible: false, reason, restriction: "fund_frozen" })
       .mockResolvedValueOnce({ eligible: true });
     resolveVaultDirectClient.mockReturnValue({
       ...client,
@@ -510,10 +510,10 @@ describe("buildWalletDepositTransaction", () => {
     });
     const input = depositInput({ provider: scope.provider });
     const refusal = {
-      statusCode: 400,
-      code: "BAD_REQUEST",
+      statusCode: 409,
+      code: "CONFLICT",
       message: reason,
-      details: { provider: scope.provider, owner: ownerAddress, reason },
+      details: { provider: scope.provider, owner: ownerAddress, reason: "deposit_ineligible" },
     };
     await expect(buildDepositRow(input)).rejects.toMatchObject(refusal);
     expect(buildVaultDeposit).not.toHaveBeenCalled();

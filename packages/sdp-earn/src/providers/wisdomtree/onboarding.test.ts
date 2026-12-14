@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
+import { EARN_DEPOSIT_INELIGIBLE_MESSAGE } from "@sdp/types/earn-deposit-eligibility";
 import { WISDOMTREE_FUNDS } from "@sdp/types/wisdomtree-programs";
 import { SdpEarnError } from "#/errors";
 import type { EarnRuntimeContext } from "#/types";
@@ -398,7 +399,8 @@ describe("Moderator deposit identity", () => {
     assert.equal((await earn.checkDepositEligibility(ctx, input)).eligible, true);
     assert.deepEqual(await earn.checkDepositEligibility(ctx, input), {
       eligible: false,
-      reason: "This WisdomTree deposit is unavailable for the selected wallet and fund.",
+      reason: EARN_DEPOSIT_INELIGIBLE_MESSAGE,
+      restriction: "fund_frozen",
     });
     assert.equal(f.mock.callCount(), 7);
     for (const offset of [1, 4]) {

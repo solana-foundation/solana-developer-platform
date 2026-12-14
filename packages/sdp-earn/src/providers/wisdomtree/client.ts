@@ -1,6 +1,9 @@
 import type { CounterpartyEntityType } from "@sdp/types/counterparties";
 import type { EarnStrategyRiskMetadata } from "@sdp/types/earn";
-import type { EarnDepositEligibility } from "@sdp/types/earn-deposit-eligibility";
+import {
+  EARN_DEPOSIT_INELIGIBLE_MESSAGE,
+  type EarnDepositEligibility,
+} from "@sdp/types/earn-deposit-eligibility";
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
 import { wisdomTreeFundByMint, wisdomTreeFundsForCluster } from "@sdp/types/wisdomtree-programs";
 import type { SdpEarnError } from "#/errors";
@@ -23,7 +26,7 @@ import type {
 import {
   checkWisdomTreeDepositEligibility,
   listWisdomTreeProducts,
-  WISDOMTREE_DEPOSIT_INELIGIBLE_REASON,
+  wisdomTreeDepositIneligible,
 } from "./connect";
 import { readWisdomTreeFundAumUsd } from "./dataspan";
 import { wisdomTreeOnboardingClient } from "./onboarding";
@@ -62,7 +65,7 @@ export class WisdomTreeEarnClient
   readonly provider = "wisdomtree" as const;
   readonly depositEligibilityCustomerScope = {
     required: true,
-    ineligibleReason: WISDOMTREE_DEPOSIT_INELIGIBLE_REASON,
+    ineligibleReason: EARN_DEPOSIT_INELIGIBLE_MESSAGE,
   } as const;
   // The dashboard links to Connect's homepage. Confirm the direct KYB URL
   // and how WisdomTree assigns the business before offering the fund.
@@ -230,12 +233,7 @@ export class WisdomTreeEarnClient
     input: EarnDepositEligibilityInput
   ): Promise<EarnDepositEligibility> {
     const fund = wisdomTreeFundByMint(input.providerReference);
-    if (!fund) {
-      return {
-        eligible: false,
-        reason: WISDOMTREE_DEPOSIT_INELIGIBLE_REASON,
-      };
-    }
+    if (!fund) return wisdomTreeDepositIneligible();
     return checkWisdomTreeDepositEligibility(ctx, {
       address: input.owner,
       fund,

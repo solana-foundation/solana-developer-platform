@@ -1,4 +1,6 @@
+import { wisdomTreeDepositIneligible } from "@sdp/earn/providers/wisdomtree/connect";
 import type { EarnDepositEligibilityInput } from "@sdp/earn/types";
+import type { EarnDepositEligibility } from "@sdp/types/earn-deposit-eligibility";
 import { SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
 import type { WisdomTreeFund } from "@sdp/types/wisdomtree-programs";
 import { WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS } from "@sdp/types/wisdomtree-programs";
@@ -36,34 +38,29 @@ function eligibilityUnavailable(cause?: unknown): SdpWisdomTreeError {
 /** First 8 bytes of sha256("account:ComplianceConfigPDA") — pinned by the real mainnet config fixture. */
 const CONFIG_DISCRIMINATOR = Uint8Array.from([110, 88, 226, 115, 225, 234, 164, 138]);
 
-function isActiveTokenAccount(
-  account: WisdomTreeChainAccount,
-  mint: string,
-  owner: string,
-  amount?: bigint
-): boolean {
-  if (account.owner !== SPL_TOKEN_PROGRAMS["token-2022"]) return false;
+function matchingTokenAccount(account: WisdomTreeChainAccount, mint: string, owner: string) {
+  if (account.owner !== SPL_TOKEN_PROGRAMS["token-2022"]) return null;
   try {
     const token = getTokenDecoder().decode(account.data.subarray(0, getTokenSize()));
-    return (
-      token.mint === mint &&
-      token.owner === owner &&
-      token.state === AccountState.Initialized &&
-      (amount === undefined || token.amount === amount)
-    );
+    return token.mint === mint && token.owner === owner ? token : null;
   } catch (cause) {
     throw eligibilityUnavailable(cause);
   }
 }
 
 /** A first purchase creates the ATA. An existing account must accept shares. */
-export function canReceiveFundTokens(
+export function fundTokenEligibility(
   account: WisdomTreeChainAccount | null | undefined,
   mint: string,
   owner: string
-): boolean {
+): EarnDepositEligibility {
   if (account === undefined) throw eligibilityUnavailable();
-  return account === null || isActiveTokenAccount(account, mint, owner);
+  if (account === null) return { eligible: true };
+  const token = matchingTokenAccount(account, mint, owner);
+  if (token?.state === AccountState.Frozen) return wisdomTreeDepositIneligible("fund_frozen");
+  return token?.state === AccountState.Initialized
+    ? { eligible: true }
+    : wisdomTreeDepositIneligible();
 }
 
 /**
@@ -73,12 +70,12 @@ export function canReceiveFundTokens(
  * WisdomTree's published Solana audit L-14 treats a frozen SBT account as ineligible:
  * https://dataspanapi.wisdomtree.com/pdr/documents/REGULATORY_MISC/WDT/US/EN-US/SOLANA-TOKENIZED-FUNDS-AUDIT-REPORT/
  */
-export async function hasWisdomTreeDepositCredential(
+export async function readWisdomTreeOnChainEligibility(
   reader: WisdomTreeChainReader,
   fund: WisdomTreeFund,
   owner: string,
   phase?: EarnDepositEligibilityInput["phase"]
-): Promise<boolean> {
+): Promise<EarnDepositEligibility> {
   const hook = WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS[fund.cluster];
   if (hook === undefined)
     throw new SdpWisdomTreeError(
@@ -131,7 +128,11 @@ export async function hasWisdomTreeDepositCredential(
     throw eligibilityUnavailable(cause);
   }
   if (credential === undefined) throw eligibilityUnavailable();
-  if (credential === null || !isActiveTokenAccount(credential, credentialMint, owner, 1n))
-    return false;
-  return phase === "before_build" || canReceiveFundTokens(destination, fundMint, owner);
+  const sbt = credential && matchingTokenAccount(credential, credentialMint, owner);
+  if (sbt?.state !== AccountState.Initialized || sbt.amount !== 1n) {
+    return wisdomTreeDepositIneligible();
+  }
+  return phase === "before_build"
+    ? { eligible: true }
+    : fundTokenEligibility(destination, fundMint, owner);
 }

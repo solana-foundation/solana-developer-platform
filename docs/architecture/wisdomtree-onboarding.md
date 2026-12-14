@@ -270,11 +270,19 @@ preparing a plan takes three including eligibility.
 `GET /v1/earn/deposit-eligibility?strategyId=…&walletId=…` is an internal
 `earn.read` route. It resolves the wallet inside the caller's project and
 wallet bindings, sends `Cache-Control: no-store` and meters reads at 30 per
-actor and 120 per organization per minute. Negative verdicts stay generic and
-outages fail closed. The dashboard checks when the wallet changes or the user
-clicks **Check again**. Preparation checks eligibility and the operation
-worker repeats it before initial broadcast, including after delayed custody
-approval. If the signature status is unknown,
+actor and 120 per organization per minute. A negative verdict returns 200 with
+`eligible: false`. Only a signed-in dashboard user with access to that custody
+wallet sees `restriction: "fund_frozen"` when Connect or the fund ATA confirms
+a freeze. The dashboard disables **Review** and offers **Check again** without
+prompting the user to repeat onboarding. API keys get a generic verdict.
+
+Deposit preparation and refresh return `409 CONFLICT` with
+`details.reason: "deposit_ineligible"` for a known refusal. A caller can supply
+an arbitrary owner address, so the response never identifies a freeze.
+An unavailable eligibility check returns 503. The operation worker checks
+again before initial broadcast, including after delayed custody approval. A
+known refusal stops the deposit with `DEPOSIT_REFUSED`. If the signature status
+is unknown,
 [recovery](../../apps/sdp-api/src/services/earn/vault-movement-reconciliation.service.ts)
 can resend the same signed bytes while valid without a fresh check.
 Withdrawals and settlement do not use deposit eligibility.

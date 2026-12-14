@@ -6,24 +6,29 @@ import type {
 } from "@sdp/earn/types";
 import { RpcUnavailableError } from "@sdp/rpc/errors";
 import { isRpcUpstreamUnavailable } from "@sdp/rpc/transient";
-import type { EarnDepositEligibility } from "@sdp/types/earn-deposit-eligibility";
+import {
+  EARN_DEPOSIT_INELIGIBLE,
+  EARN_DEPOSIT_INELIGIBLE_MESSAGE,
+  type EarnDepositEligibility,
+} from "@sdp/types/earn-deposit-eligibility";
 import { type DatabaseBindings, getDb } from "@/db/client";
 import { createPostgresEarnOnboardingRepository } from "@/db/repositories/earn-onboarding.repository.postgres";
-import { badRequest } from "@/lib/errors";
+import { conflict } from "@/lib/errors";
 import { rethrowVaultProviderFailure } from "@/services/earn/vault-refusals";
 
 type WalletEligibilityInput = Omit<EarnDepositEligibilityInput, "customer">;
 
-/** Keep build-time and preflight refusals indistinguishable to the caller. */
+/** Preparation accepts arbitrary owner addresses, so never expose a restriction here. */
 export function depositIneligible(
   provider: EarnVaultProvider["provider"],
   owner: string,
   reason?: string
 ) {
-  return badRequest(
-    reason ?? `${provider} reports this wallet as ineligible to receive the instrument.`,
-    { provider, owner, reason }
-  );
+  return conflict(reason ?? EARN_DEPOSIT_INELIGIBLE_MESSAGE, {
+    provider,
+    owner,
+    reason: EARN_DEPOSIT_INELIGIBLE,
+  });
 }
 
 /**
