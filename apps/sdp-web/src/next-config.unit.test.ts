@@ -1,19 +1,49 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import type { NextConfig } from "next";
 import { describe, expect, it } from "vitest";
 import nextConfig from "@/next.config";
 
-describe("Docs proxy rewrites", () => {
-  it.each([
-    ["/llms.txt", "/docs/ai/llms.txt"],
-    ["/llms-full.txt", "/docs/ai/llms-full.txt"],
-    ["/SKILL.md", "/SKILL.md"],
-    ["/docs.md", "/docs.md"],
-  ])("serves %s from the docs app's %s", async (source, docsPath) => {
-    const rewrites = await nextConfig.rewrites?.();
+type Rewrite = { source: string; destination: string };
 
-    expect(rewrites).toContainEqual({
-      source,
-      destination: expect.stringMatching(new RegExp(`^https?://[^/]+${docsPath}$`)),
-    });
+async function rewritesOf(config: NextConfig): Promise<Rewrite[]> {
+  const result = await config.rewrites?.();
+  if (result === undefined) {
+    return [];
+  }
+  if (Array.isArray(result)) {
+    return result;
+  }
+  return [...(result.beforeFiles ?? []), ...(result.afterFiles ?? []), ...(result.fallback ?? [])];
+}
+
+function isOtherOrigin(destination: string): boolean {
+  return !destination.startsWith("/") || destination.startsWith("//");
+}
+
+describe("requests to other origins", () => {
+  // Next forwards every request header with a config rewrite, the Clerk
+  // session cookie included. Requests to another origin go through
+  // rewriteOffOrigin in proxy.ts, which forwards only named headers.
+  it("are never config rewrites", async () => {
+    const offOrigin = (await rewritesOf(nextConfig)).filter((rewrite) =>
+      isOtherOrigin(rewrite.destination)
+    );
+
+    expect(offOrigin).toEqual([]);
+  });
+
+  it("are rewritten only by rewriteOffOrigin", () => {
+    const srcDir = path.resolve(__dirname);
+    const helper = path.join(srcDir, "lib", "off-origin.ts");
+    const offenders = (readdirSync(srcDir, { recursive: true }) as string[])
+      .filter((file) => /\.(ts|tsx)$/.test(file) && !/\.test\.tsx?$/.test(file))
+      .map((file) => path.join(srcDir, file))
+      .filter(
+        (file) => file !== helper && readFileSync(file, "utf8").includes("NextResponse.rewrite(")
+      );
+
+    expect(offenders).toEqual([]);
   });
 });
 

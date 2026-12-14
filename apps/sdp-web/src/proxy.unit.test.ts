@@ -1,6 +1,6 @@
 import { NextFetchEvent } from "next/dist/server/web/spec-extension/fetch-event";
 import { NextRequest } from "next/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const clerk = vi.hoisted(() => {
   const protect = vi.fn(async () => undefined);
@@ -26,6 +26,7 @@ vi.mock("@clerk/nextjs/server", async (importOriginal) => {
 
 import { SENTRY_TUNNEL_PATH } from "@/lib/sentry-tunnel";
 import { PRODUCTION_PROJECT, SANDBOX_PROJECT } from "@/test/projects";
+import { forwardedRequest } from "@/test/rewrite";
 import { isPublicRoute, proxy, rejectCrossSiteWrite } from "./proxy";
 
 describe("public web routes", () => {
@@ -56,18 +57,6 @@ describe("public web routes", () => {
     expect(isPublicRoute(new NextRequest("https://dashboard.example.com/dashboard/payments"))).toBe(
       false
     );
-  });
-
-  it("accepts browser error reports on the Sentry tunnel without a session, and nothing beside it", () => {
-    expect(
-      isPublicRoute(new NextRequest(`https://dashboard.example.com${SENTRY_TUNNEL_PATH}?o=1&p=2`))
-    ).toBe(true);
-    expect(
-      isPublicRoute(new NextRequest(`https://dashboard.example.com${SENTRY_TUNNEL_PATH}/anything`))
-    ).toBe(false);
-    expect(
-      isPublicRoute(new NextRequest(`https://dashboard.example.com${SENTRY_TUNNEL_PATH}x`))
-    ).toBe(false);
   });
 });
 
@@ -306,5 +295,65 @@ describe("signed-out workspace hints", () => {
     );
     expect(response?.headers.get("set-cookie")).toContain("sdp_selected_project_id=;");
     expect(response?.headers.get("set-cookie")).toContain("Max-Age=0");
+  });
+});
+
+describe("requests served by another origin", () => {
+  const SESSION_HEADERS = {
+    cookie: "__session=synthetic.session.jwt; __client_uat=1",
+    authorization: "Bearer synthetic",
+  };
+
+  beforeEach(() => {
+    vi.stubEnv("SDP_DOCS_PROXY_ORIGIN", "");
+    vi.stubEnv("NEXT_PUBLIC_DISABLE_SENTRY", "");
+    vi.stubEnv("NEXT_PUBLIC_SENTRY_DSN", "https://publickey@o1.ingest.sentry.io/2");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  async function runProxy(request: NextRequest) {
+    clerk.protect.mockClear();
+    return proxy(request, new NextFetchEvent({ request, page: "/", context: undefined }));
+  }
+
+  it("sends a docs page to the docs app without the session, and never through Clerk", async () => {
+    const response = await runProxy(
+      new NextRequest("https://dashboard.example.com/docs/getting-started?x=1", {
+        headers: { ...SESSION_HEADERS, accept: "text/html" },
+      })
+    );
+
+    const forwarded = forwardedRequest(response);
+    expect(forwarded.url).toBe("https://docs.platform.solana.com/docs/getting-started?x=1");
+    expect(forwarded.headers).toEqual({ accept: "text/html" });
+    expect(clerk.protect).not.toHaveBeenCalled();
+  });
+
+  it("drops the session from the Sentry tunnel even when the browser sends one", async () => {
+    const response = await runProxy(
+      new NextRequest(`https://dashboard.example.com${SENTRY_TUNNEL_PATH}`, {
+        method: "POST",
+        headers: { ...SESSION_HEADERS, "content-length": "10" },
+      })
+    );
+
+    const forwarded = forwardedRequest(response);
+    expect(new URL(forwarded.url).origin).toBe("https://o1.ingest.sentry.io");
+    expect(Object.keys(forwarded.headers).sort()).toEqual(["content-length", "content-type"]);
+    expect(clerk.protect).not.toHaveBeenCalled();
+  });
+
+  it("refuses a page load on the Sentry tunnel", async () => {
+    const response = await runProxy(
+      new NextRequest(`https://dashboard.example.com${SENTRY_TUNNEL_PATH}?o=1&p=2`, {
+        headers: SESSION_HEADERS,
+      })
+    );
+
+    expect(response?.status).toBe(405);
+    expect(response?.headers.get("x-middleware-rewrite")).toBeNull();
   });
 });

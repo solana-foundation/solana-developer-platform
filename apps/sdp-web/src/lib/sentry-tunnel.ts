@@ -1,3 +1,7 @@
-// The browser posts Sentry events to this same-origin path without cookies, so
-// the proxy must treat it as public or every event is turned away as signed out.
+/**
+ * The same-origin path the browser posts Sentry envelopes to, so ad blockers
+ * that block sentry.io don't drop them. The proxy passes each one to the
+ * project's own ingest endpoint with the body and no inbound headers
+ * (`sentry-tunnel-route.ts`).
+ */
 export const SENTRY_TUNNEL_PATH = "/monitoring";
