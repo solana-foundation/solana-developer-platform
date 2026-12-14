@@ -36,7 +36,7 @@ describe("requests to other origins", () => {
   it("are rewritten only by rewriteOffOrigin", () => {
     const srcDir = path.resolve(__dirname);
     const helper = path.join(srcDir, "lib", "off-origin.ts");
-    const offenders = (readdirSync(srcDir, { recursive: true }) as string[])
+    const offenders = readdirSync(srcDir, { recursive: true, encoding: "utf8" })
       .filter((file) => /\.(ts|tsx)$/.test(file) && !/\.test\.tsx?$/.test(file))
       .map((file) => path.join(srcDir, file))
       .filter(

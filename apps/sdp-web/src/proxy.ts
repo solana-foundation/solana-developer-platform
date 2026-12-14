@@ -4,13 +4,13 @@ import type { NextFetchEvent, NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { SIGN_IN_PATH, SIGN_UP_PATH, signInHref } from "@/lib/clerk-config";
 import { parseDashboardPathname } from "@/lib/dashboard-project-path";
-import { docsProxyOrigin, routeDocsProxy } from "@/lib/docs-proxy";
+import { routeDocsProxy } from "@/lib/docs-proxy";
 import {
   PROJECT_COOKIE_NAME,
   PROJECT_COOKIE_OPTIONS,
   PROJECT_HEADER_NAME,
 } from "@/lib/project-cookie";
-import { configuredSentryDsn, routeSentryTunnel } from "@/lib/sentry-tunnel-route";
+import { routeSentryTunnel } from "@/lib/sentry-tunnel-route";
 import { WORKSPACE_LOADING_PATH } from "@/lib/workspace-loading";
 
 export const isPublicRoute = createRouteMatcher([
@@ -143,11 +143,7 @@ const clerkProxy = clerkMiddleware(
  * (`rewriteOffOrigin`). Everything else is the dashboard's own.
  */
 export function proxy(req: NextRequest, event: NextFetchEvent) {
-  return (
-    routeSentryTunnel(req, configuredSentryDsn()) ??
-    routeDocsProxy(req, docsProxyOrigin()) ??
-    clerkProxy(req, event)
-  );
+  return routeSentryTunnel(req) ?? routeDocsProxy(req) ?? clerkProxy(req, event);
 }
 
 export const config = {

@@ -20,7 +20,11 @@ export function forwardedRequest(response: unknown): {
   }
   const headers: Record<string, string> = {};
   for (const name of names.split(",").filter(Boolean)) {
-    headers[name] = response.headers.get(`x-middleware-request-${name}`) ?? "";
+    const value = response.headers.get(`x-middleware-request-${name}`);
+    if (value === null) {
+      throw new Error(`rewrite is missing the forwarded value for ${name}`);
+    }
+    headers[name] = value;
   }
   return { url, headers };
 }

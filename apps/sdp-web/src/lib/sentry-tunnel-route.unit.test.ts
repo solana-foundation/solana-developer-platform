@@ -1,11 +1,12 @@
 import { NextRequest } from "next/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forwardedRequest } from "@/test/rewrite";
 import { SENTRY_TUNNEL_PATH } from "./sentry-tunnel";
 import {
   routeSentryTunnel,
   SENTRY_TUNNEL_MAX_BYTES,
   sentryEnvelopeUrl,
+  sentryTunnelDestination,
 } from "./sentry-tunnel-route";
 
 const DSN = "https://publickey@o11.ingest.us.sentry.io/22";
@@ -46,10 +47,47 @@ describe("sentryEnvelopeUrl", () => {
   });
 });
 
+describe("sentryTunnelDestination", () => {
+  beforeEach(() => {
+    vi.stubEnv("NEXT_PUBLIC_DISABLE_SENTRY", "");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("is the configured project's envelope endpoint", () => {
+    vi.stubEnv("NEXT_PUBLIC_SENTRY_DSN", ` ${DSN} `);
+    expect(sentryTunnelDestination()?.toString()).toBe(sentryEnvelopeUrl(DSN)?.toString());
+  });
+
+  it("is null where Sentry is off", () => {
+    vi.stubEnv("NEXT_PUBLIC_SENTRY_DSN", "");
+    expect(sentryTunnelDestination()).toBeNull();
+    vi.stubEnv("NEXT_PUBLIC_SENTRY_DSN", DSN);
+    vi.stubEnv("NEXT_PUBLIC_DISABLE_SENTRY", "1");
+    expect(sentryTunnelDestination()).toBeNull();
+  });
+
+  it("throws for a DSN that is set but malformed", () => {
+    vi.stubEnv("NEXT_PUBLIC_SENTRY_DSN", "https://o1.ingest.sentry.io/2");
+    expect(() => sentryTunnelDestination()).toThrow("NEXT_PUBLIC_SENTRY_DSN is not a Sentry DSN");
+  });
+});
+
 describe("routeSentryTunnel", () => {
+  beforeEach(() => {
+    vi.stubEnv("NEXT_PUBLIC_DISABLE_SENTRY", "");
+    vi.stubEnv("NEXT_PUBLIC_SENTRY_DSN", DSN);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("leaves other paths alone", () => {
-    expect(routeSentryTunnel(tunnelRequest({}, "/monitoringx"), DSN)).toBeNull();
-    expect(routeSentryTunnel(tunnelRequest({}, "/dashboard"), DSN)).toBeNull();
+    expect(routeSentryTunnel(tunnelRequest({}, "/monitoringx"))).toBeNull();
+    expect(routeSentryTunnel(tunnelRequest({}, "/dashboard"))).toBeNull();
   });
 
   it("forwards the envelope to the configured project with no inbound header", () => {
@@ -65,8 +103,7 @@ describe("routeSentryTunnel", () => {
             "user-agent": "test-agent",
             "x-forwarded-for": "203.0.113.9",
           },
-        }),
-        DSN
+        })
       )
     );
 
@@ -83,8 +120,7 @@ describe("routeSentryTunnel", () => {
         new NextRequest(`https://dashboard.example.com${SENTRY_TUNNEL_PATH}?o=999&p=999&r=de`, {
           method: "POST",
           headers: { "content-length": "100" },
-        }),
-        DSN
+        })
       )
     );
 
@@ -93,36 +129,34 @@ describe("routeSentryTunnel", () => {
 
   it("refuses anything but a POST", () => {
     for (const method of ["GET", "HEAD", "PUT", "OPTIONS"]) {
-      const response = routeSentryTunnel(tunnelRequest({ method, headers: {} }), DSN);
+      const response = routeSentryTunnel(tunnelRequest({ method, headers: {} }));
       expect(response?.status).toBe(405);
       expect(response?.headers.get("x-middleware-rewrite")).toBeNull();
     }
   });
 
   it("refuses a body without a declared length, an empty one, or one over the limit", () => {
-    expect(routeSentryTunnel(tunnelRequest({ headers: {} }), DSN)?.status).toBe(411);
-    expect(
-      routeSentryTunnel(tunnelRequest({ headers: { "content-length": "abc" } }), DSN)?.status
-    ).toBe(411);
-    expect(
-      routeSentryTunnel(tunnelRequest({ headers: { "content-length": "0" } }), DSN)?.status
-    ).toBe(400);
+    expect(routeSentryTunnel(tunnelRequest({ headers: {} }))?.status).toBe(411);
+    expect(routeSentryTunnel(tunnelRequest({ headers: { "content-length": "abc" } }))?.status).toBe(
+      411
+    );
+    expect(routeSentryTunnel(tunnelRequest({ headers: { "content-length": "0" } }))?.status).toBe(
+      400
+    );
     expect(
       routeSentryTunnel(
-        tunnelRequest({ headers: { "content-length": String(SENTRY_TUNNEL_MAX_BYTES + 1) } }),
-        DSN
+        tunnelRequest({ headers: { "content-length": String(SENTRY_TUNNEL_MAX_BYTES + 1) } })
       )?.status
     ).toBe(413);
     expect(
       routeSentryTunnel(
-        tunnelRequest({ headers: { "content-length": String(SENTRY_TUNNEL_MAX_BYTES) } }),
-        DSN
+        tunnelRequest({ headers: { "content-length": String(SENTRY_TUNNEL_MAX_BYTES) } })
       )?.headers.get("x-middleware-rewrite")
     ).not.toBeNull();
   });
 
-  it("answers 404 where Sentry is off or misconfigured", () => {
-    expect(routeSentryTunnel(tunnelRequest(), undefined)?.status).toBe(404);
-    expect(routeSentryTunnel(tunnelRequest(), "https://o1.ingest.sentry.io/2")?.status).toBe(404);
+  it("answers 404 where Sentry is off", () => {
+    vi.stubEnv("NEXT_PUBLIC_SENTRY_DSN", "");
+    expect(routeSentryTunnel(tunnelRequest())?.status).toBe(404);
   });
 });

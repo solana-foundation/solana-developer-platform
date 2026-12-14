@@ -22,8 +22,8 @@ describe("next.config rewrites", () => {
   // visitor's cookies included, so this app only rewrites onto its own paths.
   it("stay on this app's own origin", async () => {
     const configUrl = pathToFileURL(path.resolve(import.meta.dirname, "..", "next.config.mjs"));
-    const { default: nextConfig } = (await import(configUrl.href)) as { default: NextConfig };
-    const offOrigin = (await rewritesOf(nextConfig)).filter(
+    const config: { default: NextConfig } = await import(configUrl.href);
+    const offOrigin = (await rewritesOf(config.default)).filter(
       ({ destination }) => !destination.startsWith("/") || destination.startsWith("//")
     );
     assert.deepEqual(offOrigin, []);

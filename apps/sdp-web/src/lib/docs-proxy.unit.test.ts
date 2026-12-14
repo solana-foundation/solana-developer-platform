@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forwardedRequest } from "@/test/rewrite";
 import { docsProxyPath, routeDocsProxy } from "./docs-proxy";
 
@@ -35,6 +35,14 @@ describe("docsProxyPath", () => {
 });
 
 describe("routeDocsProxy", () => {
+  beforeEach(() => {
+    vi.stubEnv("SDP_DOCS_PROXY_ORIGIN", ORIGIN);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("forwards a docs request with its query and without the session", () => {
     const forwarded = forwardedRequest(
       routeDocsProxy(
@@ -47,8 +55,7 @@ describe("routeDocsProxy", () => {
             authorization: "Bearer synthetic",
             "x-forwarded-for": "203.0.113.9",
           },
-        }),
-        ORIGIN
+        })
       )
     );
 
@@ -61,8 +68,6 @@ describe("routeDocsProxy", () => {
   });
 
   it("does not route a dashboard path", () => {
-    expect(
-      routeDocsProxy(new NextRequest("https://dashboard.example.com/dashboard"), ORIGIN)
-    ).toBeNull();
+    expect(routeDocsProxy(new NextRequest("https://dashboard.example.com/dashboard"))).toBeNull();
   });
 });
