@@ -133,6 +133,10 @@ export function receiptHoldingsFromPositions(
   return holdings;
 }
 
+function isDefined<Value>(value: Value | undefined): value is Value {
+  return value !== undefined;
+}
+
 /**
  * A project's Earn holdings by receipt-token mint, summed across its custody wallets, for
  * balances aggregated over those wallets. A mint keeps its name but drops its value when one
@@ -149,14 +153,16 @@ export function projectReceiptHoldingsFromPositions(
     "source" | "label" | "shareMint" | "tokenMint" | "shares" | "tokenValue"
   >[]
 ): ReadonlyMap<string, EarnReceiptHolding> {
-  const byMint = new Map<string, (typeof positions)[number][]>();
+  type Held = (typeof positions)[number];
+  const byMint = new Map<string, [Held, ...Held[]]>();
   for (const position of positions) {
-    byMint.set(position.shareMint, [...(byMint.get(position.shareMint) ?? []), position]);
+    const group = byMint.get(position.shareMint);
+    if (group) group.push(position);
+    else byMint.set(position.shareMint, [position]);
   }
   const holdings = new Map<string, EarnReceiptHolding>();
   for (const [mint, held] of byMint) {
     const [first] = held;
-    if (!first) continue;
     const holding: EarnReceiptHolding = { label: first.label, tokenMint: first.tokenMint };
     holdings.set(mint, holding);
     const wallets = new Set(
@@ -164,11 +170,11 @@ export function projectReceiptHoldingsFromPositions(
     );
     if (wallets.has("") || wallets.size !== held.length) continue;
     if (held.some((position) => position.tokenMint !== first.tokenMint)) continue;
-    const shares = held.map((position) => position.shares);
-    const values = held.map((position) => position.tokenValue);
-    if (shares.includes(undefined) || values.includes(undefined)) continue;
-    const totalShares = sumDecimalStrings(shares as string[]);
-    const totalValue = sumDecimalStrings(values as string[]);
+    const shares = held.map((position) => position.shares).filter(isDefined);
+    const values = held.map((position) => position.tokenValue).filter(isDefined);
+    if (shares.length !== held.length || values.length !== held.length) continue;
+    const totalShares = sumDecimalStrings(shares);
+    const totalValue = sumDecimalStrings(values);
     if (totalShares === undefined || totalValue === undefined) continue;
     holding.shares = totalShares;
     holding.tokenValue = totalValue;
@@ -341,7 +347,10 @@ export function useProjectEarnHoldings(
 }
 
 function useEarnHoldings(
-  key: readonly unknown[] | null,
+  key:
+    | ReturnType<typeof earnQueryKeys.walletHoldings>
+    | ReturnType<typeof earnQueryKeys.projectHoldings>
+    | null,
   read: () => Promise<EarnCorePosition[]>,
   toHoldings: (positions: EarnCorePosition[]) => ReadonlyMap<string, EarnReceiptHolding>,
   balances: readonly CustodyWalletTokenBalance[] | undefined
