@@ -34,11 +34,8 @@ import type { Env } from "@/types/env";
 /**
  * ADR 0004, layer 1: SDP-wide exposure per vault, checked at deposit admission.
  *
- * Bounds how much SDP's customers may COLLECTIVELY hold in one vault, so one
- * vault's exploit, depeg or liquidity crunch costs SDP customers at most a
- * known number, and SDP stays a small enough share of any vault that its
- * customers can always leave (EARN-015). The caps live in
- * `vault-exposure-caps.ts`.
+ * Limits concentration in one vault when enforcement is enabled (EARN-015).
+ * The caps and their units live in `vault-exposure-caps.ts`.
  *
  * The cap is decided TWICE per ledgered deposit, on purpose:
  *
@@ -59,14 +56,14 @@ import type { Env } from "@/types/env";
  *
  * Posture, in the ADR's words:
  * - **Deposits only.** Nothing here is ever consulted on a withdrawal (ADR
- *   0002: exits never trap funds). A vault over its cap is exit-only.
+ *   0002: exits never trap funds). Only enforcement blocks excess deposits.
  * - **Shadow first.** `EARN_VOLUME_CAPS_ENFORCED` off (the default) evaluates
  *   and emits `sdp_api_earn_volume_cap_evaluated` with `would_block`, and
  *   refuses nothing.
  * - **Fail closed on the inputs, in every mode.** An exposure read that
  *   throws refuses the deposit with a 503, shadow mode included. Same posture
  *   as a database outage today.
- * - **Figures stay internal.** The aggregate is EVERY tenant's holdings, read
+ * - **Figures stay internal.** The aggregate spans all tenants' deposits, read
  *   under the system identity. So the 409's `details` carry only
  *   `vaultAddress` and its message is a fixed sentence:
  *   `exposure`, `projected` and `limit` go to the evaluated event and nowhere
@@ -363,9 +360,9 @@ export async function assertVaultExposureWithinCap(
  *    connection while it holds the lock (a pool-exhaustion hazard under a
  *    burst to one vault).
  * 3. Evaluate against the catalogue row's cap and TVL, resolved by the identity
- *    the ledger row carries (provider + address + environment). A row delisted
- *    between admission and write evaluates with no TVL, which is the STRICTER
- *    reading (absolute ceiling alone, never a looser share bound).
+ *    the ledger row carries (provider + address + environment). Delisting
+ *    preserves the row. If the row or its TVL is missing, only the absolute
+ *    ceiling applies, which can be looser than the share limit.
  * 4. Emit with `stage: "ledger_write"`, and refuse or admit by the same rule as
  *    admission. A refusal throws out of the ledger transaction with nothing
  *    recorded and nothing broadcast: the custody path signed but did not send,

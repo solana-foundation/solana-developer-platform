@@ -78,6 +78,26 @@ For unresolved issuance intents reported in `unresolvedCriticalIntents`, first r
 
 Do not repair hashes in place. Recomputing them would destroy the evidence this control exists to preserve.
 
+### Earn withdrawal acceptance
+
+The withdrawal queue commits before its audit intent. **Never resubmit a
+withdrawal to repair an audit record.** Acceptance alone proves neither
+broadcast nor settlement.
+
+- On [`operation_acceptance_audit_failed`](https://github.com/solana-foundation/sdp-infra/blob/main/docs/runbooks/earn-vault-sweep.md#ledger-write-failed),
+  match `organizationId`, `operationId` and `actionId` to the stored attempt.
+  Check its project, environment, principal and `execution_requested_at`.
+  If `audit_intent_id` is null, the ledger verifier has no linked intent to
+  flag. Preserve the attempt ID and request evidence for manual reconciliation.
+- If an intent exists, check for the `earn_operation` submit outcome with
+  that `auditIntentId` before any repair. A failed lookup can also trigger
+  the first alert. A failed outcome write emits
+  [`audit_critical_outcome_persistence_failed`](https://github.com/solana-foundation/sdp-infra/blob/main/kora/alert-rules/sdp-audit-integrity-gap.json).
+  Verify the accepted action and actor before appending any correction.
+
+Both rules are configured to page in production. Escalate unresolved gaps
+to Security. An alert window expiring does not confirm repair.
+
 ### BYOK management attempts
 
 Rotation candidate submission and its subsequent validation/cutover are separate audited attempts. Installation completion, rotation completion, and rollback persist their intent after authorization and admission, before reading secrets or contacting the Provider. Failed intent persistence prevents that attempt's effects. Failed outcome persistence preserves a confirmed result and emits `audit_critical_outcome_persistence_failed`; a later step in a compound command still requires its own admission. Status reads and terminal replays require no new audit intent. A pending retry that actually checks credentials records a new attempt.

@@ -7,21 +7,13 @@ import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 /**
  * SDP-wide exposure ceiling for one vault (ADR 0004, layer 1; PRO-1934).
  *
- * Bounds how much SDP's customers may COLLECTIVELY hold in a vault, across
- * every organization on the environment that funds it. It is not an
- * allocation opinion about any one org (single-vault V1 programs are 100% in
- * one vault by construction); it is the "one vault's failure costs SDP
- * customers at most a known number" promise, and it also keeps SDP a small
- * enough share of any vault that its customers can always exit (EARN-015).
+ * The cap applies to gross deposits across organizations in one environment.
+ * The ledger counts in-flight deposits and does not subtract withdrawals.
  *
- * Amounts are in the vault's DEPOSIT-TOKEN units, not USD. Every V1 vault is
- * denominated in a dollar stablecoin (USDC, USDG, PYUSD, USDT), so token units
- * are dollars to within the peg and no price oracle is needed. The catalogue's
- * TVL (`risk_metadata.tvlUsd`, refreshed every five minutes) IS in USD, so the
- * share check compares token units against USD; for a stablecoin vault that
- * is the same approximation, stated here so nobody mistakes it for a
- * converted figure. A non-stablecoin vault would need a real conversion
- * before either bound means anything.
+ * The share check compares deposit-token units with the last stored USD TVL
+ * (`risk_metadata.tvlUsd`). This assumes a dollar peg. Other assets would
+ * need price conversion. Refresh cadence varies by provider and admission
+ * imposes no age limit.
  */
 export interface VaultExposureCap {
   /** SDP-wide holdings in this vault may not exceed this share of the vault's TVL. */

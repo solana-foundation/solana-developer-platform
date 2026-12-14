@@ -2115,6 +2115,13 @@ for devnet deposits and withdrawals in a Next.js app.
 - **SDP** builds each transaction, checks the signed one, broadcasts it and
   tracks it until it settles.
 
+Your API key covers the whole project. Authenticate each customer on your
+backend, verify they control the wallet and store that mapping. Use the
+[verified address](/docs/earn/concepts#one-integration-many-customers) for
+deposits and reads. Before you return data or act on a `positionId` or
+`operationId`, check that it belongs to one of that customer's wallets.
+An address or ID from the browser alone proves nothing about ownership.
+
 On production, SDP checks deposits against the jurisdiction your organization
 declared, not each customer's. Screening your own customers for a provider's
 eligibility rules stays your responsibility. A strategy your organization's
@@ -2147,9 +2154,7 @@ open route, instant when it can be. To offer a customer a queued withdrawal
 instead, [take another route](/docs/earn/withdrawals#take-another-route).
 Once submitted, show its [request state and dates](/docs/earn/withdrawals#track-a-queued-request)
 from the operation. Before you handle retries, refresh or cancellation, read
-[integration details](/docs/earn/integration-details). To scope reads to each
-customer, see
-[one integration, many customers](/docs/earn/concepts#one-integration-many-customers).
+[integration details](/docs/earn/integration-details).
 
 ## Server requests
 

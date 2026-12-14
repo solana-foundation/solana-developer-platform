@@ -248,6 +248,28 @@ Operations created through the new API retain their durable identity, exact
 reviewed actions and recovery guarantees. Removing prelaunch compatibility does
 not weaken the async lifecycle for new actions.
 
+## Customer access and deposit controls
+
+For Embedded Yield, SDP authenticates the project credential. The partner
+authenticates each customer and verifies which wallets they control. Its
+backend must check every requested position and operation against that
+mapping, including reads by ID. An `ownerAddress` filter only selects records.
+See [Embedded Yield](../../apps/sdp-docs/content/docs/guides/embedded-yield.mdx).
+
+SDP on-call can [pause deposits](../../packages/sdp-earn/src/providers/AGENTS.md#pause-and-resume-deposits)
+for a strategy or a provider's current strategies across projects without a
+deploy. [Project movement control](../ops/project-movement-control.md) stops
+`earn.deposit` for one project. Neither control blocks exits or revokes
+transactions already in a signer's hands.
+
+The [vault exposure cap](../decisions/0004-earn-volume-caps.md) compares gross
+deposits across projects in one environment with the lower of 10% of stored
+vault TVL and 5 million deposit tokens by default. These are provisional
+limits. Unless `EARN_VOLUME_CAPS_ENFORCED` is on, a breach only emits
+`would_block`. The separate [mainnet TVL floor](../../packages/sdp-earn/src/providers/AGENTS.md#minimum-mainnet-deposit-tvl)
+rejects missing, invalid or sub-$10M TVL even in shadow mode. Neither check
+sets a maximum age for a stored figure.
+
 ## Execution and recovery invariants
 
 - Authorization checks named resources before idempotency. Deposit admission
@@ -276,7 +298,10 @@ not weaken the async lifecycle for new actions.
   Internal cleanup never gives a caller post-submission cancellation authority.
   Observation-only attempts can never regain broadcast authority.
 - Deposit acceptance atomically commits signed bytes, execution acceptance and
-  its critical audit intent. Exit auditing retains its best-effort posture.
+  its critical audit intent. Withdrawals stay queued if auditing fails.
+  Separate alerts cover missing intents and outcomes. Operators
+  [reconcile acceptance](../ops/audit-ledger.md#earn-withdrawal-acceptance)
+  against the stored attempt without resubmitting the withdrawal.
 - An exposure-cap refusal restricts signed deposits to observation and reports
   `DEPOSIT_REFUSED`, final only after proven nonexecution. Already observed
   deposits reach the ledger even when current caps or exposure reads refuse
