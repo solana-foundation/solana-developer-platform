@@ -2,6 +2,7 @@ import {
   canRequestCustodyProposalCancellation,
   isTerminalCustodyProposalPhase,
 } from "@sdp/types/custody-proposals";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { getDb } from "@/db/client";
 import type { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
 import type { FireblocksSigningProposalRow } from "@/db/repositories/fireblocks-signing-proposal";
@@ -33,7 +34,7 @@ export async function readFireblocksSigningProposal(
   if (!status) {
     if (
       row.state.providerTransactionId === null &&
-      Date.now() - Date.parse(row.created_at) >= FIREBLOCKS_UNACCEPTED_PROPOSAL_MAX_AGE_MS
+      Date.now() - parseStoredTimestamp(row.created_at) >= FIREBLOCKS_UNACCEPTED_PROPOSAL_MAX_AGE_MS
     )
       await repo.failUnaccepted(row.id);
     return null;

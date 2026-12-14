@@ -239,10 +239,13 @@ export interface DvpTradeRepository {
    *
    * @param input.environment - The Environment whose trades the sweep reads.
    * @param input.limit - The page size, from 1 to 256.
+   * @param input.asOf - Reference instant for the late-deposit window. Defaults
+   * to the database transaction time.
    */
   listOpenForReconciliation(input: {
     environment: SdpEnvironment;
     limit: number;
+    asOf?: Date;
   }): Promise<DvpTradeRow[]>;
   /**
    * Writes an observation and the status derived from it.

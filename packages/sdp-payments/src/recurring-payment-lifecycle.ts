@@ -8,6 +8,7 @@ import {
   RECURRING_PAYMENT_LIFECYCLE_TRANSITIONS,
   RECURRING_PAYMENT_UPDATE_TRANSITION,
 } from "@sdp/types/payments";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
 
 export const RECURRING_PAYMENT_OPERATION_STALE_AFTER_MS = 15 * 60 * 1000;
@@ -42,9 +43,10 @@ export function isRecurringPaymentOperationStale(input: {
   updatedAt: string;
   nowIso: string;
 }): boolean {
-  const updatedAt = new Date(input.updatedAt).getTime();
-  const staleBefore = new Date(getRecurringPaymentOperationStaleBefore(input.nowIso)).getTime();
-  return Number.isFinite(updatedAt) && Number.isFinite(staleBefore) && updatedAt <= staleBefore;
+  const updatedAt = parseStoredTimestamp(input.updatedAt);
+  const staleBefore =
+    parseStoredTimestamp(input.nowIso) - RECURRING_PAYMENT_OPERATION_STALE_AFTER_MS;
+  return updatedAt <= staleBefore;
 }
 
 /**
@@ -99,7 +101,7 @@ export function decideRecurringPaymentUpdateTransition(input: {
 }
 
 export function nextRecurringPaymentCollectionDueAt(dueAt: string, periodHours: number): string {
-  return new Date(new Date(dueAt).getTime() + periodHours * 60 * 60 * 1000).toISOString();
+  return new Date(parseStoredTimestamp(dueAt) + periodHours * 60 * 60 * 1000).toISOString();
 }
 
 /**
@@ -116,7 +118,7 @@ export function firstRecurringPaymentDueAfter(
     throw new Error(`Recurring payment period must be positive, got ${periodHours} hours`);
   }
   const periodMs = periodHours * 60 * 60 * 1000;
-  const dueMs = new Date(dueAt).getTime();
+  const dueMs = parseStoredTimestamp(dueAt);
   const periods = Math.max(1, Math.floor((now.getTime() - dueMs) / periodMs) + 1);
   return new Date(dueMs + periods * periodMs).toISOString();
 }
@@ -125,9 +127,7 @@ export function hasRecurringPaymentAdvancedPastDueAt(
   nextDueAt: string | null,
   dueAt: string
 ): boolean {
-  const nextDueTime = nextDueAt ? new Date(nextDueAt).getTime() : Number.NaN;
-  const dueTime = new Date(dueAt).getTime();
-  return Number.isFinite(nextDueTime) && Number.isFinite(dueTime) && nextDueTime > dueTime;
+  return nextDueAt !== null && parseStoredTimestamp(nextDueAt) > parseStoredTimestamp(dueAt);
 }
 
 export function resolveRecurringPaymentCollectionSchedule(input: {
@@ -136,8 +136,10 @@ export function resolveRecurringPaymentCollectionSchedule(input: {
   periodHours: number;
 }): RecurringPaymentScheduleResolution {
   const minimumDueAt = nextRecurringPaymentCollectionDueAt(input.periodStartAt, input.periodHours);
-  const requested = input.request.kind === "requested" ? input.request.dueAt : minimumDueAt;
-  if (new Date(requested).getTime() < new Date(minimumDueAt).getTime()) {
+  const requestedMs = parseStoredTimestamp(
+    input.request.kind === "requested" ? input.request.dueAt : minimumDueAt
+  );
+  if (requestedMs < parseStoredTimestamp(minimumDueAt)) {
     if (input.request.kind === "requested" && input.request.clampToMinimum) {
       return {
         kind: "scheduled",
@@ -151,7 +153,7 @@ export function resolveRecurringPaymentCollectionSchedule(input: {
 
   return {
     kind: "scheduled",
-    nextCollectionDueAt: requested,
+    nextCollectionDueAt: new Date(requestedMs).toISOString(),
     minimumDueAt,
     clamped: false,
   };

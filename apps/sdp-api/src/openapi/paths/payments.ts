@@ -826,7 +826,8 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
     summary: "List subscriptions",
     operationId: "listPaymentSubscriptions",
-    description: "Lists recurring-payment subscriptions.",
+    description:
+      "Lists recurring-payment subscriptions. `dueBefore` includes subscriptions whose next collection is due at or before that instant.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: paymentListSubscriptionsQuerySchema,

@@ -3,7 +3,13 @@ import type { SolanaRpc } from "@sdp/rpc/solana";
 import { deriveAssociatedTokenAddress } from "@sdp/solana/address";
 import { PLUME_PROGRAMS, type PlumeVaultDeployment } from "@sdp/types/plume-programs";
 import { SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
-import { address, bytesEqual, getAddressEncoder } from "@solana/kit";
+import {
+  type AccountInfoBase,
+  type AccountInfoWithBase64EncodedData,
+  address,
+  bytesEqual,
+  getAddressEncoder,
+} from "@solana/kit";
 import { getMintDecoder, getTokenDecoder } from "@solana-program/token";
 import { oftStoreDecoder } from "./abi";
 import { SdpPlumeError } from "./errors";
@@ -12,28 +18,73 @@ import { assertPlumeOperationActive } from "./operation";
 const TOKEN = SPL_TOKEN_PROGRAMS["spl-token"];
 const verifiedMints = new WeakMap<SolanaRpc, Map<string, number>>();
 
-/** One live batch. Cold: 5 accounts; warm: 3 accounts. No account is fetched twice. */
-async function readPlumeVaultOnce(
+type PlumeAccount = AccountInfoBase & AccountInfoWithBase64EncodedData;
+
+interface VaultReadPlan {
+  vault: PlumeVaultDeployment;
+  shareAta: string;
+  needsMints: boolean;
+}
+
+interface PlumeVaultRead {
+  shareAta: string;
+  shares: bigint;
+  shareAccountExists: boolean;
+}
+
+async function readPlumeVaultsOnce(
   rpc: SolanaRpc,
-  vault: PlumeVaultDeployment,
+  vaults: readonly PlumeVaultDeployment[],
   owner: string,
   usdc: string
-) {
-  const shareAta = await deriveAssociatedTokenAddress(owner, vault.shareMint, TOKEN);
+): Promise<ReadonlyMap<string, PromiseSettledResult<PlumeVaultRead>>> {
   let cached = verifiedMints.get(rpc);
   if (!cached) {
     cached = new Map();
     verifiedMints.set(rpc, cached);
   }
-  const mintExpires = cached.get(vault.shareMint);
-  const needsMints = mintExpires === undefined || mintExpires < Date.now();
-  const keys = [vault.oftStore, vault.tokenEscrow, shareAta];
-  if (needsMints) keys.push(vault.shareMint, usdc);
+  const mintCache = cached;
+  const plans = await Promise.all(
+    vaults.map(async (vault): Promise<VaultReadPlan> => {
+      const shareAta = await deriveAssociatedTokenAddress(owner, vault.shareMint, TOKEN);
+      return { vault, shareAta, needsMints: (mintCache.get(vault.shareMint) ?? 0) <= Date.now() };
+    })
+  );
+  const keys = new Set<string>();
+  for (const { vault, shareAta, needsMints } of plans) {
+    keys.add(vault.oftStore).add(vault.tokenEscrow).add(shareAta);
+    if (needsMints) keys.add(vault.shareMint).add(usdc);
+  }
+  const addresses = [...keys];
   assertPlumeOperationActive();
   const result = await rpc
-    .getMultipleAccounts(keys.map(address), { encoding: "base64", commitment: "confirmed" })
+    .getMultipleAccounts(addresses.map(address), { encoding: "base64", commitment: "confirmed" })
     .send();
-  const [store, escrow, holding, shareMint, depositMint] = result.value;
+  const accounts = new Map(addresses.map((key, index) => [key, result.value[index]]));
+  const readings = new Map<string, PromiseSettledResult<PlumeVaultRead>>();
+  const expiresAtMs = Date.now() + 300_000;
+  for (const plan of plans) {
+    const { vault, needsMints } = plan;
+    try {
+      const value = decodeVaultRead(accounts, plan, owner, usdc);
+      readings.set(vault.shareMint, { status: "fulfilled", value });
+      if (needsMints) mintCache.set(vault.shareMint, expiresAtMs);
+    } catch (reason) {
+      readings.set(vault.shareMint, { status: "rejected", reason });
+    }
+  }
+  return readings;
+}
+
+function decodeVaultRead(
+  accounts: ReadonlyMap<string, PlumeAccount | null>,
+  { vault, shareAta, needsMints }: VaultReadPlan,
+  owner: string,
+  usdc: string
+): PlumeVaultRead {
+  const store = accounts.get(vault.oftStore);
+  const escrow = accounts.get(vault.tokenEscrow);
+  const holding = accounts.get(shareAta);
   if (!store || !escrow || store.owner !== PLUME_PROGRAMS.oft || escrow.owner !== TOKEN)
     throw new SdpPlumeError(
       "VAULT_UNREADABLE",
@@ -59,6 +110,8 @@ async function readPlumeVaultOnce(
       "Plume escrow identity differs from its approved deployment"
     );
   if (needsMints) {
+    const shareMint = accounts.get(vault.shareMint);
+    const depositMint = accounts.get(usdc);
     if (!shareMint || !depositMint || shareMint.owner !== TOKEN || depositMint.owner !== TOKEN)
       throw new SdpPlumeError("VAULT_UNREADABLE", "Plume mint identity is unavailable");
     const shares = getMintDecoder().decode(Buffer.from(shareMint.data[0], "base64"));
@@ -73,7 +126,6 @@ async function readPlumeVaultOnce(
         "VAULT_UNREADABLE",
         "Plume mint decimals differ from the approved deployment"
       );
-    cached.set(vault.shareMint, Date.now() + 300_000);
   }
   if (holding === null) return { shareAta, shares: 0n, shareAccountExists: false };
   if (holding === undefined || holding.owner !== TOKEN)
@@ -94,7 +146,7 @@ interface SharedPlumeRead {
   stamp: number;
   /** The sender's minimum-slot scope, if any: a scoped read never shares. */
   minimumSlot?: number;
-  response: Promise<Awaited<ReturnType<typeof readPlumeVaultOnce>>>;
+  response: ReturnType<typeof readPlumeVaultsOnce>;
 }
 
 /**
@@ -109,28 +161,45 @@ function canJoinPlumeRead(entry: SharedPlumeRead): boolean {
   return floor === undefined || entry.stamp > floor;
 }
 
-/** Share only unscoped concurrent identical reads; each subsequent operation reads live holdings. */
-export function readPlumeVault(
+/** Batch unique vault and wallet accounts, sharing only unscoped identical in-flight reads. */
+export function readPlumeVaults(
   rpc: SolanaRpc,
-  vault: PlumeVaultDeployment,
+  vaults: readonly PlumeVaultDeployment[],
   owner: string,
   usdc: string
-) {
+): ReturnType<typeof readPlumeVaultsOnce> {
+  if (vaults.length === 0) return Promise.resolve(new Map());
+  const byMint = new Map(vaults.map((vault) => [vault.shareMint, vault]));
   let reads = inFlightReads.get(rpc);
   if (!reads) {
     reads = new Map();
     inFlightReads.set(rpc, reads);
   }
-  const key = `${vault.shareMint}:${owner}:${usdc}`;
+  const key = `${[...byMint.keys()].sort().join(",")}:${owner}:${usdc}`;
   const existing = reads.get(key);
   if (existing && canJoinPlumeRead(existing)) return existing.response;
   const entry: SharedPlumeRead = {
     stamp: readStamp(),
     minimumSlot: currentMinimumRpcSlot(),
-    response: readPlumeVaultOnce(rpc, vault, owner, usdc).finally(() => {
+    response: readPlumeVaultsOnce(rpc, [...byMint.values()], owner, usdc).finally(() => {
       if (reads.get(key) === entry) reads.delete(key);
     }),
   };
   reads.set(key, entry);
   return entry.response;
+}
+
+/** Read the one vault a transaction builds against using the same account proof. */
+export async function readPlumeVault(
+  rpc: SolanaRpc,
+  vault: PlumeVaultDeployment,
+  owner: string,
+  usdc: string
+): Promise<PlumeVaultRead> {
+  const readings = await readPlumeVaults(rpc, [vault], owner, usdc);
+  const reading = readings.get(vault.shareMint);
+  if (reading === undefined)
+    throw new SdpPlumeError("VAULT_UNREADABLE", "Missing Plume vault read");
+  if (reading.status === "rejected") throw reading.reason;
+  return reading.value;
 }

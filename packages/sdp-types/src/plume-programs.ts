@@ -1,9 +1,6 @@
 import type { SolanaCluster } from "./well-known-tokens";
 
-/** Public mainnet deployments from Plume's nOPAL integration guide (2026-11-02).
- * These are protocol identities, not a promise that SDP has enabled a vault.
- * nBND must be added only after Plume supplies and SDP verifies its deployment.
- */
+/** Public mainnet program IDs from Plume's Solana integration guides. */
 export const PLUME_API_BASE_URL = "https://api.nest.credit/v1";
 export const PLUME_CHAIN_ID = 98866;
 export const PLUME_CCTP_DOMAIN = 22;
@@ -20,6 +17,13 @@ export const PLUME_PROGRAMS = {
   messageTransmitter: "CCTPV2Sm4AdWt5296sk4P66VBZ7bEhcARwFaaS9YPbeC",
 } as const;
 
+const PLUME_MAINNET_BRIDGE_ACCOUNTS = {
+  // biome-ignore lint/security/noSecrets: public pinned Plume deployment address.
+  relayer: "0x7de01896d36bea9cf072ac64e41685418941d8be",
+  // biome-ignore lint/security/noSecrets: public pinned Plume deployment address.
+  lookupTable: "2Hd1BW1xK5wPZB8zKm9Diu9zvadZJSpK47QyP6CbedM6",
+} as const;
+
 export interface PlumeVaultDeployment {
   cluster: SolanaCluster;
   slug: string;
@@ -33,8 +37,12 @@ export interface PlumeVaultDeployment {
   redemptionComposer: string;
   relayer: string;
   lookupTable: string;
+  standardRedemptionBuildPath:
+    | "/solana/nest/async-redeem/build-tx"
+    | "/solana/nest/async-redeem/request/build-tx";
 }
 
+/** Mainnet vault identities verified against Plume's deployment and Solana accounts. */
 export const PLUME_VAULTS: readonly PlumeVaultDeployment[] = [
   {
     cluster: "mainnet-beta",
@@ -52,10 +60,27 @@ export const PLUME_VAULTS: readonly PlumeVaultDeployment[] = [
     mintComposer: "0x8b5719c762519af58723efffbe1e47ff80ceb823",
     // biome-ignore lint/security/noSecrets: public pinned Plume deployment address.
     redemptionComposer: "0x9053e541c4bf3f44a8dbb7e25625639b6d0b62c9",
+    ...PLUME_MAINNET_BRIDGE_ACCOUNTS,
+    standardRedemptionBuildPath: "/solana/nest/async-redeem/build-tx",
+  },
+  {
+    cluster: "mainnet-beta",
+    slug: "nest-bnd-vault",
+    name: "Plume Total Bond ETF (nBND)",
     // biome-ignore lint/security/noSecrets: public pinned Plume deployment address.
-    relayer: "0x7de01896d36bea9cf072ac64e41685418941d8be",
+    shareMint: "uZT6MVt5iwrjYWnY1Ezsu3ftbxKGPkSYi6DshqcJ5iE",
+    shareDecimals: 6,
+    plumeShareDecimals: 6,
     // biome-ignore lint/security/noSecrets: public pinned Plume deployment address.
-    lookupTable: "2Hd1BW1xK5wPZB8zKm9Diu9zvadZJSpK47QyP6CbedM6",
+    oftStore: "DBamCKpo6uVLpCw3hYUEnd5gZp1iuH882nKAi6TXf1ji",
+    // biome-ignore lint/security/noSecrets: public pinned Plume deployment address.
+    tokenEscrow: "DFwVR7kbD2vCwRQAyxt1q45qcVbZCBkFFNMyGrSnZN4c",
+    // biome-ignore lint/security/noSecrets: public pinned Plume deployment address.
+    mintComposer: "0x095e5ca474290701bda96c0da7b5c7828825490c",
+    // biome-ignore lint/security/noSecrets: public pinned Plume deployment address.
+    redemptionComposer: "0xef4e33371bc39d62ff93fbc79cf146d540e882ac",
+    ...PLUME_MAINNET_BRIDGE_ACCOUNTS,
+    standardRedemptionBuildPath: "/solana/nest/async-redeem/request/build-tx",
   },
 ];
 

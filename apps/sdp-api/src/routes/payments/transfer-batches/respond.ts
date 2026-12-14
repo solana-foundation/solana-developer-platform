@@ -1,3 +1,4 @@
+import { normalizeStoredTimestamp } from "@sdp/types/timestamps";
 import type {
   PaymentTransferBatchRow,
   PaymentTransferRecipientRow,
@@ -30,8 +31,8 @@ export function mapBatchRow(row: PaymentTransferBatchRow) {
     totalAmount: row.total_amount,
     recipientCount: row.recipient_count,
     transactionCount: row.transaction_count,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
+    createdAt: normalizeStoredTimestamp(row.created_at),
+    updatedAt: normalizeStoredTimestamp(row.updated_at),
   };
 }
 
@@ -53,8 +54,8 @@ function mapRecipientRow(row: PaymentTransferRecipientRow) {
     amount: row.amount,
     status: row.status,
     error: row.error,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
+    createdAt: normalizeStoredTimestamp(row.created_at),
+    updatedAt: normalizeStoredTimestamp(row.updated_at),
   };
 }
 

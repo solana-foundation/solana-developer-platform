@@ -1151,16 +1151,27 @@ describe("Fireblocks CSR security", () => {
     await connect(PROJECT_ID);
     const unused = (await newRegistration(PROJECT_ID)).signingKeyId;
     const recent = (await newRegistration(PROJECT_ID)).signingKeyId;
+    const unreadable = (await newRegistration(PROJECT_ID)).signingKeyId;
     const unusedSecret = secretOf((await csrKey(unused)).provider_credential_id);
     safeProxy.seedVersion(unusedSecret);
     const db = getDb(env);
     await db.execute(
-      "UPDATE fireblocks_csr_requests SET status = 'active', expires_at = '2020-01-01T00:00:00.000Z' WHERE id IN (?, ?)",
-      [fields.signingKeyId, unused]
+      "UPDATE fireblocks_csr_requests SET status = 'active', expires_at = ? WHERE id = ?",
+      ["2020-01-01 01:00:00", fields.signingKeyId]
     );
+    await db.execute("UPDATE fireblocks_csr_requests SET expires_at = ? WHERE id = ?", [
+      "2020-01-01T01:30:00+01:00",
+      unused,
+    ]);
     await db.execute("UPDATE fireblocks_csr_requests SET expires_at = ? WHERE id = ?", [
       new Date(Date.now() - 30 * 60_000).toISOString(),
       recent,
+    ]);
+    await db.execute("UPDATE fireblocks_csr_requests SET expires_at = 'unreadable' WHERE id = ?", [
+      unreadable,
+    ]);
+    expect(await new FireblocksCsrRepository(db).listExpired(1)).toEqual([
+      expect.objectContaining({ id: unused }),
     ]);
 
     await eraseExpiredFireblocksCsrs(testEnv, { deadlineMs: performance.now() + 60_000 });
@@ -1169,10 +1180,11 @@ describe("Fireblocks CSR security", () => {
       `${unusedSecret}/versions/1`,
       `${unusedSecret}/versions/2`,
     ]);
-    expect(await csrStatuses([fields.signingKeyId, unused, recent])).toEqual({
+    expect(await csrStatuses([fields.signingKeyId, unused, recent, unreadable])).toEqual({
       [fields.signingKeyId]: "archived",
       [unused]: "archived",
       [recent]: "active",
+      [unreadable]: "active",
     });
   });
 

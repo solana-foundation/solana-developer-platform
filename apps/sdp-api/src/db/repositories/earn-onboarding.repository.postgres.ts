@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { DatabaseClient } from "@/db/client";
+import type { DatabaseExecutor } from "@/db/client";
 import {
   type EarnOnboardingRepository,
   type EarnOnboardingScope,
@@ -16,8 +16,42 @@ const scopeValues = (scope: EarnOnboardingScope) => [
   scope.counterpartyId,
 ];
 
+/** Prove the exact connected wallet and business are active in the same project. */
+export async function hasActiveConnectedOnboardingScope(
+  db: DatabaseExecutor,
+  scope: EarnOnboardingScope,
+  wallet: { custodyWalletId: string; owner: string },
+  lock: boolean
+): Promise<boolean> {
+  const row = await db
+    .prepare(
+      `SELECT w.id FROM projects p
+         JOIN organizations o ON o.id = p.organization_id AND o.status = 'active'
+         JOIN counterparties c ON c.organization_id = p.organization_id AND c.project_id = p.id
+         JOIN custody_wallets w ON w.organization_id = p.organization_id AND w.project_id = p.id
+         JOIN custody_connections cc ON cc.id = w.custody_connection_id
+           AND cc.organization_id = p.organization_id AND cc.project_id = p.id
+           AND cc.provider = w.provider AND cc.status = 'active'
+         WHERE p.organization_id = ? AND p.id = ? AND p.environment = ? AND p.status = 'active'
+           AND c.id = ? AND c.entity_type = 'business' AND c.status = 'active'
+           AND w.id = ? AND w.public_key = ? AND w.environment = p.environment
+           AND w.status = 'active'
+         ${lock ? "FOR SHARE OF o, p, w, cc FOR NO KEY UPDATE OF c" : ""}`
+    )
+    .bind(
+      scope.organizationId,
+      scope.projectId,
+      scope.environment,
+      scope.counterpartyId,
+      wallet.custodyWalletId,
+      wallet.owner
+    )
+    .first<{ id: string }>();
+  return row !== null;
+}
+
 export function createPostgresEarnOnboardingRepository(
-  db: DatabaseClient
+  db: DatabaseExecutor
 ): EarnOnboardingRepository {
   return {
     async get(scope) {

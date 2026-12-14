@@ -1,14 +1,12 @@
+import { utcTimestampSchema } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { decodeKeysetCursor, encodeKeysetCursor } from "@/lib/keyset-cursor";
 
-const vaultPositionCursorSchema = z.object({
-  createdAt: z.string().datetime({ precision: 3 }),
-  id: z
-    .string()
-    .min(1)
-    .max(128)
-    .refine((id) => id === id.toLowerCase()),
-});
+const durablePositionId = z
+  .string()
+  .min(1)
+  .max(128)
+  .refine((id) => id === id.toLowerCase());
 
 export interface VaultPositionCursor {
   createdAt: string;
@@ -19,9 +17,12 @@ export function encodeVaultPositionCursor(createdAt: string, id: string): string
   return encodeKeysetCursor(createdAt, id);
 }
 
-export function decodeVaultPositionCursor(cursor: string): VaultPositionCursor | null {
+export function decodeVaultPositionCursor(
+  cursor: string,
+  isDiscoveredId: (id: string) => boolean
+): VaultPositionCursor | null {
   const decoded = decodeKeysetCursor(cursor);
-  if (!decoded) return null;
-  const parsed = vaultPositionCursorSchema.safeParse({ createdAt: decoded.value, id: decoded.id });
-  return parsed.success ? parsed.data : null;
+  if (!decoded || !utcTimestampSchema.safeParse(decoded.value).success) return null;
+  if (!durablePositionId.safeParse(decoded.id).success && !isDiscoveredId(decoded.id)) return null;
+  return { createdAt: decoded.value, id: decoded.id };
 }

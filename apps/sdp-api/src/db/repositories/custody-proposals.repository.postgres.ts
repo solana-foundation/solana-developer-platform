@@ -3,6 +3,7 @@ import {
   CUSTODY_PROPOSAL_UNALERTED_AUTHORIZATION_STATES,
   createCustodyProposalState,
 } from "@sdp/types/custody-proposals";
+import { timestampInputSchema } from "@sdp/types/timestamps";
 import { z } from "zod";
 import type { DatabaseExecutor } from "@/db/client";
 import { currentDatabaseIdentity } from "@/db/identity";
@@ -23,7 +24,9 @@ import type {
 import { CUSTODY_PROPOSAL_DISCOVERY_GRACE_MS } from "./proposal-recovery.repository";
 
 const timestampSchema = z.string().datetime();
-const nullableTimestampSchema = timestampSchema.nullable();
+// Scheduling clocks are compared in SQL. A malformed clock cannot abort a
+// batch or invalidate the independently versioned proposal state.
+const storedNullableClockSchema = z.string().nullable();
 const proposalColumnsSchema = custodyProposalStateColumnsSchema.extend({
   id: z.string().min(1),
   organization_id: z.string().min(1),
@@ -33,10 +36,10 @@ const proposalColumnsSchema = custodyProposalStateColumnsSchema.extend({
   provider: z.enum(CUSTODY_PROVIDERS),
   binding: z.record(z.string(), z.unknown()),
   version: z.number().int().nonnegative(),
-  recheck_requested_at: nullableTimestampSchema,
-  next_check_at: timestampSchema,
-  last_checked_at: nullableTimestampSchema,
-  last_polled_at: nullableTimestampSchema,
+  recheck_requested_at: storedNullableClockSchema,
+  next_check_at: z.string(),
+  last_checked_at: storedNullableClockSchema,
+  last_polled_at: storedNullableClockSchema,
   created_at: timestampSchema,
   updated_at: timestampSchema,
 });
@@ -72,9 +75,11 @@ const UNALERTED_STATES_SQL = CUSTODY_PROPOSAL_UNALERTED_AUTHORIZATION_STATES.map
   (state) => `'${state}'`
 ).join(", ");
 const WORKER_INTERVAL_MS = 60_000;
+const ACTIVE_PROPOSAL_SQL = `cp.status = 'active' AND cp.provider_phase IN (${ACTIVE_PHASES_SQL})`;
 // A payment's proposal exists from creation, unsent until its creator claims submission.
 // Recovery leaves it alone for the grace so it never observes a submission still in flight.
-const SUBMISSION_GRACE_SQL = `(cp.provider_phase <> '${INITIAL_STATE.providerPhase}' OR pt.created_at <= ?)`;
+const SUBMISSION_GRACE_SQL = `(cp.provider_phase <> '${INITIAL_STATE.providerPhase}'
+  OR sdp_try_parse_timestamp(pt.created_at) <= ?::timestamptz)`;
 
 function recoveryScopeWhere(input: CustodyProposalRecoveryScope): {
   clauses: string[];
@@ -165,7 +170,7 @@ export function createPostgresCustodyProposalsRepository(
     },
     async claimForPoll(input) {
       assertScope(input);
-      const now = timestampSchema.parse(input.now);
+      const now = timestampInputSchema.parse(input.now);
       const submissionBefore = new Date(
         Date.parse(now) - CUSTODY_PROPOSAL_DISCOVERY_GRACE_MS
       ).toISOString();
@@ -177,7 +182,7 @@ export function createPostgresCustodyProposalsRepository(
             AND cp.payment_transfer_id = ? AND cp.organization_id = ? AND cp.project_id = ?
             AND cp.status = 'active' AND cp.provider_phase IN (${ACTIVE_PHASES_SQL})
             AND ${SUBMISSION_GRACE_SQL}
-            AND (cp.last_polled_at IS NULL OR cp.last_polled_at < ?)
+            AND (cp.last_polled_at IS NULL OR sdp_try_parse_timestamp(cp.last_polled_at) < ?::timestamptz)
           RETURNING cp.*`,
         [
           now,
@@ -185,14 +190,14 @@ export function createPostgresCustodyProposalsRepository(
           input.organizationId,
           input.projectId,
           submissionBefore,
-          input.polledBefore,
+          timestampInputSchema.parse(input.polledBefore),
         ]
       );
       return row ? mapProposal(row) : null;
     },
     async claimDue(input) {
       assertSystem("claimDue");
-      const now = timestampSchema.parse(input.now);
+      const now = timestampInputSchema.parse(input.now);
       const limit = z.number().int().positive().max(1000).parse(input.limit);
       const scope = recoveryScopeWhere(input);
       const submissionBefore = new Date(
@@ -200,48 +205,63 @@ export function createPostgresCustodyProposalsRepository(
       ).toISOString();
       const clauses = [
         "p.environment = ?",
-        `cp.provider_phase IN (${ACTIVE_PHASES_SQL})`,
-        "cp.status = 'active'",
+        ACTIVE_PROPOSAL_SQL,
         SUBMISSION_GRACE_SQL,
-        "(cp.recheck_requested_at IS NOT NULL OR cp.next_check_at <= ?)",
         ...scope.clauses,
       ];
       // Reserve at least one ordinary slot in batches of two or more. A steady
       // stream of revocations cannot starve unrelated payment reconciliation.
       const priorityLimit = limit === 1 ? 1 : Math.min(limit - 1, Math.ceil(limit * 0.75));
       const nextCheckAt = new Date(Date.parse(now) + WORKER_INTERVAL_MS).toISOString();
-      const query = `SELECT cp.id, cp.recheck_requested_at, cp.next_check_at
+      const query = `SELECT cp.id, cp.recheck_requested_at IS NOT NULL AS priority_requested,
+                              sdp_try_parse_timestamp(cp.recheck_requested_at) AS requested_at,
+                              sdp_try_parse_timestamp(cp.next_check_at) AS scheduled_at,
+                              sdp_try_parse_timestamp(cp.last_checked_at) AS checked_at
                        FROM custody_proposals cp
                        JOIN payment_transfers pt ON pt.id = cp.payment_transfer_id
                        JOIN projects p ON p.id = cp.project_id
                       WHERE ${clauses.join(" AND ")}`;
+      // The raw cutoff and legacy partial index only supply candidate IDs. The
+      // locking query still proves eligibility by instant before claiming.
       const rows = await db.queryMany(
         `WITH priority AS MATERIALIZED (
            ${query} AND cp.recheck_requested_at IS NOT NULL
-            ORDER BY cp.recheck_requested_at, cp.last_checked_at ASC NULLS FIRST, cp.id
+            ORDER BY requested_at, checked_at ASC NULLS FIRST, cp.id
             LIMIT ? FOR UPDATE OF cp SKIP LOCKED
          ), ordinary AS MATERIALIZED (
-           ${query} AND cp.id NOT IN (SELECT id FROM priority)
-            ORDER BY cp.recheck_requested_at IS NOT NULL, cp.next_check_at,
-                     cp.last_checked_at ASC NULLS FIRST, cp.id
+           ${query}
+            AND cp.id IN (
+              SELECT cp.id FROM custody_proposals cp
+               WHERE ${ACTIVE_PROPOSAL_SQL}
+                 AND (cp.recheck_requested_at IS NOT NULL OR cp.next_check_at <= ?)
+              UNION ALL
+              SELECT cp.id FROM custody_proposals cp
+               WHERE ${ACTIVE_PROPOSAL_SQL} AND cp.recheck_requested_at IS NULL
+                 AND cp.next_check_at > ?
+                 AND cp.next_check_at IS DISTINCT FROM
+                       sdp_format_timestamp(sdp_try_parse_timestamp(cp.next_check_at))
+            )
+            AND (cp.recheck_requested_at IS NOT NULL OR sdp_try_parse_timestamp(cp.next_check_at) <= ?::timestamptz)
+            AND cp.id NOT IN (SELECT id FROM priority)
+            ORDER BY priority_requested, scheduled_at, checked_at ASC NULLS FIRST, cp.id
             LIMIT (? - (SELECT COUNT(*) FROM priority)) FOR UPDATE OF cp SKIP LOCKED
          ), due AS (SELECT * FROM priority UNION ALL SELECT * FROM ordinary), claimed AS (
            UPDATE custody_proposals cp
               SET recheck_requested_at = NULL, last_checked_at = ?, next_check_at = ?
              FROM due WHERE cp.id = due.id RETURNING cp.*
          ) SELECT cp.* FROM claimed cp JOIN due ON cp.id = due.id
-            ORDER BY due.recheck_requested_at IS NULL,
-                     due.recheck_requested_at, due.next_check_at, cp.id`,
+            ORDER BY due.priority_requested DESC, due.requested_at, due.scheduled_at, cp.id`,
         [
           input.environment,
           submissionBefore,
-          now,
           ...scope.values,
           priorityLimit,
           input.environment,
           submissionBefore,
-          now,
           ...scope.values,
+          now,
+          now,
+          now,
           limit,
           now,
           nextCheckAt,
@@ -251,7 +271,7 @@ export function createPostgresCustodyProposalsRepository(
     },
     async requestRecheck(input) {
       assertSystem("requestRecheck");
-      const now = timestampSchema.parse(input.now);
+      const now = timestampInputSchema.parse(input.now);
       await db.execute(
         `UPDATE custody_proposals
             SET recheck_requested_at = COALESCE(recheck_requested_at, ?)

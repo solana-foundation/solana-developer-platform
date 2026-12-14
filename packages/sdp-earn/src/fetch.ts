@@ -6,6 +6,8 @@ export interface ProviderRequestInit<TBody> {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   headers?: HeadersInit;
   body?: TBody;
+  /** Refuse redirects when a request carries a provider-specific credential header. */
+  redirect?: "error";
   /**
    * Optional per-call normalizer that lifts fields out of an ERROR response
    * body into `SdpEarnError.details`.
@@ -125,6 +127,7 @@ export async function providerFetch<TBody = never>(
       method: init.method,
       headers: Object.fromEntries(headers),
       body: serializeProviderBody(init.body),
+      redirect: init.redirect,
       signal,
     });
     raw = await response.text();

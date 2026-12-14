@@ -5,6 +5,7 @@ import {
   PAYMENT_TRANSFER_STATUSES,
   type PaymentTransferSummary,
 } from "@sdp/types/payments";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import {
   TOKEN_TRANSACTION_STATUSES,
   type TokenTransaction,
@@ -166,7 +167,7 @@ export function computeTodaysVolume(
   windowSize: number
 ): TodaysVolume {
   const now = new Date();
-  const startOfDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const startOfDayMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   const amountByMint: Record<string, string> = {};
   let transferCount = 0;
   let complete = true;
@@ -179,11 +180,11 @@ export function computeTodaysVolume(
       continue;
     }
 
-    const createdAt = new Date(transfer.createdAt);
-    if (Number.isNaN(createdAt.getTime())) {
+    const createdAtMs = parseStoredTimestamp(transfer.createdAt);
+    if (!Number.isFinite(createdAtMs)) {
       continue;
     }
-    if (createdAt < startOfDay) {
+    if (createdAtMs < startOfDayMs) {
       coversDay = true;
       continue;
     }
@@ -296,10 +297,15 @@ export function buildHomeActivityRows(
     }));
 
   return [...paymentRows, ...issuanceRows]
-    .sort((left, right) => {
-      return new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime();
+    .map((row) => {
+      const createdAtMs = parseStoredTimestamp(row.createdAt);
+      return { row, sortTime: Number.isFinite(createdAtMs) ? createdAtMs : -Infinity };
     })
-    .slice(0, 10);
+    .sort((left, right) => {
+      return left.sortTime === right.sortTime ? 0 : right.sortTime - left.sortTime;
+    })
+    .slice(0, 10)
+    .map(({ row }) => row);
 }
 
 export async function fetchOrgIssuanceActivity(

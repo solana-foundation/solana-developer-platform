@@ -69,6 +69,29 @@ beforeEach(async () => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("canonical sign-only proposals", () => {
+  it("normalizes a legacy creation instant and requires a readable poll cooldown", async () => {
+    const id = await create();
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-12T10:00:00.000Z"));
+    await db().execute("UPDATE custody_proposals SET created_at = ? WHERE id = ?", [
+      "2026-11-12 08:00:00",
+      id,
+    ]);
+    expect(await repo().require(id)).toMatchObject({ created_at: "2026-11-12T08:00:00.000Z" });
+    for (const clock of ["2026-11-12 09:59:45", "0000-02-31 00:00:00"]) {
+      await db().execute("UPDATE custody_proposals SET last_polled_at = ? WHERE id = ?", [
+        clock,
+        id,
+      ]);
+      expect(await repo().claimPoll(id)).toBe(false);
+    }
+    await db().execute("UPDATE custody_proposals SET last_polled_at = ? WHERE id = ?", [
+      "2026-11-12T10:59:44.999+01:00",
+      id,
+    ]);
+    expect(await repo().claimPoll(id)).toBe(true);
+    expect(await repo().claimPoll(id)).toBe(false);
+  });
+
   it("persists the request deadline, movement and correlation before submission with no payment", async () => {
     const id = await create();
     expect(await repo().require(id)).toMatchObject({
