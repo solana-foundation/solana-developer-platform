@@ -406,7 +406,8 @@ function useEarnHoldings(
     revalidateOnFocus: failed,
     shouldRetryOnError: false,
   });
-  useEffect(() => setFailed(error !== undefined), [error]);
+  // Kept in step during render, so the next render passes SWR the focus option for this state.
+  if (failed !== (error !== undefined)) setFailed(error !== undefined);
   const positions = key === null ? undefined : data;
   const cachedHoldings = useMemo(
     () => (positions ? toHoldings(positions) : NO_HOLDINGS),
