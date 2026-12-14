@@ -687,7 +687,7 @@ export function HomeWorkspace({
 }: HomeWorkspaceProps) {
   // Earn receipt tokens count at their deposit-token value, as on each wallet's Overview. The
   // page totals what the API priced; this adds the positions once their read lands.
-  const receiptHoldings = useProjectEarnHoldings(readBalances);
+  const receiptHoldings = useProjectEarnHoldings(readBalances, wallets);
   const balances = withReceiptHoldingValues(readBalances, receiptHoldings);
   const totalBalance =
     receiptHoldings.size === 0 ? readTotalBalance : resolveTotalBalance(balances);

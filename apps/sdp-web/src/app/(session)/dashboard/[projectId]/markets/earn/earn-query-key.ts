@@ -42,8 +42,12 @@ export const earnQueryKeys = {
   /** One custody wallet's Earn holdings, for its receipt-token balance rows. */
   walletHoldings: (projectId: string, custodyWalletId: string) =>
     ["dashboard-earn-wallet-holdings", projectId, custodyWalletId] as const,
-  /** Every custody wallet's Earn holdings in a project, for the Overview's aggregate balances. */
-  projectHoldings: (projectId: string) => ["dashboard-earn-project-holdings", projectId] as const,
+  /**
+   * Every custody wallet's Earn holdings in a project, for the Overview's aggregate balances,
+   * read again whenever the set of unpriced tokens it would value changes.
+   */
+  projectHoldings: (projectId: string, unpricedMints: string) =>
+    ["dashboard-earn-project-holdings", projectId, unpricedMints] as const,
 };
 
 /**

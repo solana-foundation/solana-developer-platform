@@ -3,8 +3,9 @@
 import { decimalStringFromNumber, multiplyDecimalAmounts } from "@sdp/payments/decimal";
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import type { EarnCorePosition } from "@sdp/types/earn-core";
+import type { PaymentsDashboardWallet } from "@sdp/types/payments";
 import { useParams } from "next/navigation";
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import useSWR from "swr";
 import {
   fetchAllCursorPages,
@@ -15,6 +16,10 @@ import {
   sumDecimalStrings,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-decimal";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
+import {
+  isHeldBalance,
+  resolveUsdBalanceValue,
+} from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { EarnPositionsQuery } from "@/lib/earn-client";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
@@ -139,19 +144,25 @@ function isDefined<Value>(value: Value | undefined): value is Value {
 
 /**
  * A project's Earn holdings by receipt-token mint, summed across its custody wallets, for
- * balances aggregated over those wallets. A mint keeps its name but drops its value when one
- * wallet holds it in two positions (a reopened vault, as in `receiptHoldingsFromPositions`),
- * when its positions name different deposit tokens, or when any of their figures is unread:
- * a partial sum would understate the holding.
+ * balances aggregated over those wallets. Each position reads the shares its wallet's address
+ * holds on chain, so positions are told apart by address, not custody wallet id: two custody
+ * wallets on one address would each report the same shares. A mint keeps its name but drops
+ * its value when one address holds it in two positions (a reopened vault, as in
+ * `receiptHoldingsFromPositions`, or two custody wallets on one address), when a position's
+ * wallet is not among the project's, when its positions name different deposit tokens, or when
+ * any of their figures is unread: a partial sum would understate the holding, a repeated one
+ * overstate it.
  *
  * @param positions - The project's wallet positions, from `GET /v1/earn/positions?sourceType=wallet`.
+ * @param walletAddresses - Each of the project's custody wallets (`cwlt_…`) mapped to its address.
  * @returns Each share mint mapped to its holding across the project's wallets.
  */
 export function projectReceiptHoldingsFromPositions(
   positions: readonly Pick<
     EarnCorePosition,
     "source" | "label" | "shareMint" | "tokenMint" | "shares" | "tokenValue"
-  >[]
+  >[],
+  walletAddresses: ReadonlyMap<string, string>
 ): ReadonlyMap<string, EarnReceiptHolding> {
   type Held = (typeof positions)[number];
   const byMint = new Map<string, [Held, ...Held[]]>();
@@ -165,10 +176,11 @@ export function projectReceiptHoldingsFromPositions(
     const [first] = held;
     const holding: EarnReceiptHolding = { label: first.label, tokenMint: first.tokenMint };
     holdings.set(mint, holding);
-    const wallets = new Set(
-      held.map((position) => ("walletId" in position.source ? position.source.walletId : ""))
+    const addresses = held.map((position) =>
+      "walletId" in position.source ? walletAddresses.get(position.source.walletId) : undefined
     );
-    if (wallets.has("") || wallets.size !== held.length) continue;
+    const known = addresses.filter(isDefined);
+    if (known.length !== held.length || new Set(known).size !== held.length) continue;
     if (held.some((position) => position.tokenMint !== first.tokenMint)) continue;
     const shares = held.map((position) => position.shares).filter(isDefined);
     const values = held.map((position) => position.tokenValue).filter(isDefined);
@@ -327,21 +339,43 @@ export function useWalletEarnHoldings(
 
 /**
  * The project's Earn holdings by receipt-token mint, summed across its custody wallets, so the
- * Overview's aggregate balances can value each receipt token as the wallet pages do. Empty
- * while loading, without Earn, and when the read fails: the token then stays out of the total.
+ * Overview's aggregate balances can value each receipt token as the wallet pages do. It reads
+ * only while some held token has no price, and the read is keyed by those tokens, so a first
+ * deposit reads fresh positions instead of reusing a recent read that predates it. Empty while
+ * loading, without Earn, and when the read fails: the token then stays out of the total.
  * Re-reads on a share-count mismatch as {@link useWalletEarnHoldings} does.
  *
- * @param balances - The project's aggregate balances, to watch for share changes.
+ * @param balances - The project's aggregate balances.
+ * @param wallets - The project's custody wallets, whose addresses tell positions apart.
  * @returns Share mints mapped to the project's holding.
  */
 export function useProjectEarnHoldings(
-  balances?: readonly CustodyWalletTokenBalance[]
+  balances: readonly CustodyWalletTokenBalance[],
+  wallets: readonly Pick<PaymentsDashboardWallet, "id" | "publicKey">[]
 ): ReadonlyMap<string, EarnReceiptHolding> {
   const projectId = useEarnOpenProjectId();
+  const unpricedMints = [
+    ...new Set(
+      balances
+        .filter((balance) => isHeldBalance(balance) && resolveUsdBalanceValue(balance) === null)
+        .map((balance) => balance.mint)
+    ),
+  ]
+    .sort()
+    .join(",");
+  const walletAddresses = useMemo(
+    () => new Map(wallets.map((wallet) => [wallet.id, wallet.publicKey])),
+    [wallets]
+  );
+  const toHoldings = useCallback(
+    (positions: EarnCorePosition[]) =>
+      projectReceiptHoldingsFromPositions(positions, walletAddresses),
+    [walletAddresses]
+  );
   return useEarnHoldings(
-    projectId ? earnQueryKeys.projectHoldings(projectId) : null,
+    projectId && unpricedMints ? earnQueryKeys.projectHoldings(projectId, unpricedMints) : null,
     readProjectWalletPositions,
-    projectReceiptHoldingsFromPositions,
+    toHoldings,
     balances
   );
 }
@@ -355,10 +389,13 @@ function useEarnHoldings(
   toHoldings: (positions: EarnCorePosition[]) => ReadonlyMap<string, EarnReceiptHolding>,
   balances: readonly CustodyWalletTokenBalance[] | undefined
 ): ReadonlyMap<string, EarnReceiptHolding> {
-  const { data: positions, mutate } = useSWR(key, read, {
+  const { data, error, mutate } = useSWR(key, read, {
     revalidateOnFocus: false,
     shouldRetryOnError: false,
   });
+  // SWR keeps the last data through a failed refresh: a valuation it can no longer vouch for
+  // stays out of the total, as when Earn is off.
+  const positions = key === null || error ? undefined : data;
   const holdings = useMemo(
     () => (positions ? toHoldings(positions) : NO_HOLDINGS),
     [positions, toHoldings]
