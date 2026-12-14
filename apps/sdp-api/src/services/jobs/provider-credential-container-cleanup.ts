@@ -1,3 +1,4 @@
+import { isCredentialSecretVersionLive } from "@sdp/types/custody";
 import { getDb } from "@/db/client";
 import { getLogger } from "@/runtime/logger";
 import { CredentialSecretStoreError } from "@/services/credential-secret-store";
@@ -199,7 +200,7 @@ export async function scanGcpCredentialContainers(
     assertContainerOwnership(owner, credentials);
     for (const version of versions) {
       checkDeadline();
-      if (version.state === "destroyed" || handled.has(version.ref)) continue;
+      if (!isCredentialSecretVersionLive(version.state) || handled.has(version.ref)) continue;
       handled.add(version.ref);
       try {
         await cleanupListedVersion(owner, version.ref, credentials);

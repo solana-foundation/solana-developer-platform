@@ -2,6 +2,7 @@ import { readJsonBody } from "@sdp/custody/http-sender";
 import {
   CREDENTIAL_SECRET_VERSION_STATES,
   type CredentialSecretVersionState,
+  isCredentialSecretVersionLive,
 } from "@sdp/types/custody";
 import {
   SAFE_PROXY_CREDENTIAL_ID_PATTERN,
@@ -293,7 +294,7 @@ export async function destroyCredentialVersion(
   if (
     !isVersionOf(env, credentialId, destroyed.ref) ||
     versionRefOf(env, destroyed.ref).version !== version ||
-    destroyed.state !== "destroyed"
+    isCredentialSecretVersionLive(destroyed.state)
   ) {
     throw upstream("Safe Proxy did not confirm the version destroyed");
   }
