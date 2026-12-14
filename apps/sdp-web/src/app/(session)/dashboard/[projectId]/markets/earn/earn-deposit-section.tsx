@@ -22,6 +22,7 @@ import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useZodForm } from "@/lib/use-zod-form";
 import { EarnActionSection } from "./earn-action-section";
+import { earnAmountError, earnAmountSchema } from "./earn-amount";
 import { isPositiveDecimal } from "./earn-decimal";
 import { earnDepositFundingMints } from "./earn-deposit-availability";
 import {
@@ -67,8 +68,6 @@ import {
   EarnFormField,
   EarnSlippageControl,
   EarnSummaryLabel,
-  earnAmountError,
-  earnAmountSchema,
 } from "./earn-transaction-fields";
 import {
   EarnSectionActions,

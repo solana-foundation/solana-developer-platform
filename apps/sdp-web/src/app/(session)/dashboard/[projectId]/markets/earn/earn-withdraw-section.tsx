@@ -25,6 +25,7 @@ import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-co
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useZodForm } from "@/lib/use-zod-form";
 import { EarnActionSection } from "./earn-action-section";
+import { earnAmountError, earnAmountSchema } from "./earn-amount";
 import { compareUnsignedDecimals } from "./earn-decimal";
 import {
   earnProviderLabel,
@@ -48,8 +49,6 @@ import {
   EarnFormField,
   EarnSlippageControl,
   EarnSummaryLabel,
-  earnAmountError,
-  earnAmountSchema,
 } from "./earn-transaction-fields";
 import {
   EarnSectionActions,
@@ -386,6 +385,24 @@ const withdrawFormSchema = z.object({
 
 type WithdrawFormValues = z.input<typeof withdrawFormSchema>;
 
+/** A new price can update Max's estimate. A new quantity needs a fresh choice. */
+function withdrawAmountRefresh(
+  values: WithdrawFormValues,
+  unit: EarnWithdrawLimit["unit"],
+  offer: ReturnType<typeof earnWithdrawMax>
+): { kind: "clear" } | { kind: "revalue"; amount: string } | undefined {
+  if (values.unit !== unit) return { kind: "clear" };
+  if (values.max === undefined) return undefined;
+  if (
+    offer?.max?.kind !== values.max.kind ||
+    compareUnsignedDecimals(offer.max.shares, values.max.shares) !== 0
+  ) {
+    return { kind: "clear" };
+  }
+  if (values.amount !== offer.amount) return { kind: "revalue", amount: offer.amount };
+  return undefined;
+}
+
 /**
  * The withdrawal as entered (`withdrawFormSchema`) and what it implies, from the live position
  * read. Any change lets the quoted terms go, so the next Review prepares again; until one does,
@@ -424,21 +441,13 @@ function useEarnWithdrawForm({
     ? earnWithdrawLimitIn(live, values.unit, position.tokenMint)
     : live;
   const maxOffer = earnWithdrawMax(limit);
-  // Keep prepared terms intact for retries. Before Review a new valuation
-  // can update the estimate, but only the user can choose a new quantity.
+  // Keep prepared terms intact for retries.
   if (recover === undefined && !section.inputsHeld) {
-    const staleMax =
-      values.max !== undefined &&
-      (maxOffer?.max?.kind !== values.max.kind ||
-        compareUnsignedDecimals(maxOffer.max.shares, values.max.shares) !== 0);
-    if (values.unit !== limit.unit || staleMax) {
+    const refresh = withdrawAmountRefresh(values, limit.unit, maxOffer);
+    if (refresh?.kind === "clear") {
       edit({ amount: "", unit: limit.unit, max: undefined });
-    } else if (
-      values.max !== undefined &&
-      maxOffer !== undefined &&
-      values.amount !== maxOffer.amount
-    ) {
-      form.setField("amount", maxOffer.amount);
+    } else if (refresh?.kind === "revalue") {
+      form.setField("amount", refresh.amount);
     }
   }
   const defaultBps =
