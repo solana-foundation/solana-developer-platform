@@ -291,6 +291,24 @@ describe("shared-container orphan cleanup", () => {
     expect(safeProxy.destroyed).toEqual([ref(1)]);
   });
 
+  it("leaves a listed version already scheduled for destruction alone", async () => {
+    const safeProxy = stubSafeProxyCredentials();
+    await reserve("pcred_proto_scheduled", 1);
+    await new ProviderCredentialStore(getDb(env)).abandonCredentialCreation({
+      organizationId: ORG,
+      credentialId: "pcred_proto_scheduled",
+    });
+    seedVersions(safeProxy, 2);
+    safeProxy.spies.list.mockResolvedValueOnce([
+      { ref: ref(1), state: "destroy_scheduled" },
+      { ref: ref(2), state: "enabled" },
+    ]);
+
+    await scanGcpCredentialContainers(env);
+
+    expect(safeProxy.destroyed).toEqual([ref(2)]);
+  });
+
   it("finds a late version even after the attempt's absence marker was closed", async () => {
     const safeProxy = stubSafeProxyCredentials();
     await reserve("pcred_proto_late", 1);

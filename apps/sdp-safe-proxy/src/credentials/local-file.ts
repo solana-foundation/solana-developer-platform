@@ -223,7 +223,7 @@ export function createLocalFileStore(options: {
           case "unchanged":
             return { ref: ref(credentialId, version), version, state: stored.state };
           case "refused":
-            // Only a destroyed version refuses being disabled or destroyed.
+            // Only a destroyed version refuses being disabled.
             throw storeRefusal("version_destroyed");
           case "apply":
             secret.versions[version - 1] = withState(stored, to);
