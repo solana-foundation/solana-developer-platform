@@ -193,6 +193,17 @@ for (const [backend, open] of Object.entries(BACKENDS)) {
       assert.deepEqual(outcomes, Array(refs.length).fill("invalid_ref"));
     });
 
+    it("names the credential and version of a ref it issued, and nothing for a ref from another project", async (t) => {
+      const { store } = await open(t);
+      await store.create(CREDENTIAL_ID, "privy", FIRST, signal);
+      const issued = await store.addVersion(CREDENTIAL_ID, SECOND, signal);
+      const elsewhere = `projects/other-project/secrets/sdp-provider-credentials-${CREDENTIAL_ID}/versions/2`;
+      assert.deepEqual(
+        [store.versionOf(issued), store.versionOf(elsewhere)],
+        [{ credentialId: CREDENTIAL_ID, version: 2 }, null]
+      );
+    });
+
     it("answers unavailable while its backing store cannot be reached", async (t) => {
       const { store, goDown } = await open(t);
       await store.create(CREDENTIAL_ID, "privy", FIRST, signal);
