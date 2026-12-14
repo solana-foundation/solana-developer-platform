@@ -19,11 +19,18 @@ import {
   paymentRequestExpiryOutcomeSchema,
   runPaymentRequestExpiryBackfill,
 } from "@/services/payment-request-expiry-backfill";
+import {
+  runTimestampMaintenance,
+  timestampMaintenanceCommandSchema,
+  timestampMaintenanceOutcomeSchema,
+} from "@/services/timestamp-backfill";
 import type { Env } from "@/types/env";
 
-const USAGE =
-  "Usage: backoffice-ops mainnet-access <status|reset|set-country> --organization-id <id> [flags]\n" +
-  "       backoffice-ops payment-request-expiry <check|backfill>";
+const USAGE = [
+  "Usage: backoffice-ops mainnet-access <status|reset|set-country> --organization-id <id> [flags]",
+  "       backoffice-ops payment-request-expiry <check|backfill>",
+  "       backoffice-ops timestamp-mirrors <check|backfill> <table>",
+].join("\n");
 
 const mainnetAccessTool = z.literal("mainnet-access");
 const commandSchema = z
@@ -40,6 +47,7 @@ const commandSchema = z
       tool: z.literal("payment-request-expiry"),
       operation: paymentRequestExpiryOutcomeSchema.shape.operation,
     }),
+    timestampMaintenanceCommandSchema.extend({ tool: z.literal("timestamp-mirrors") }),
   ])
   .transform(({ tool: _tool, ...command }) => command);
 
@@ -57,6 +65,10 @@ function parseCommand(input: unknown): BackofficeCommand {
  * allowlisted, so the job never runs an unknown tool or action.
  */
 export function parseBackofficeCommand(argv: readonly string[]): BackofficeCommand {
+  if (argv[0] === "timestamp-mirrors") {
+    if (argv.length !== 3) throw new Error(USAGE);
+    return parseCommand({ tool: argv[0], operation: `timestamp-${argv[1]}`, table: argv[2] });
+  }
   if (argv[0] === "payment-request-expiry") {
     if (argv.length !== 2) throw new Error(USAGE);
     return parseCommand({ tool: argv[0], operation: argv[1] });
@@ -106,6 +118,7 @@ const backofficeOutcomeSchema = z.discriminatedUnion("operation", [
     operatorEmail: z.enum(["sent", "not_configured"]),
   }),
   paymentRequestExpiryOutcomeSchema,
+  timestampMaintenanceOutcomeSchema,
 ]);
 
 /** Validated result that a back-office job may print. */
@@ -116,6 +129,9 @@ export async function runBackofficeCommand(
   env: Env,
   command: BackofficeCommand
 ): Promise<BackofficeOutcome> {
+  if ("table" in command) {
+    return backofficeOutcomeSchema.parse(await runTimestampMaintenance(getDb(env), command));
+  }
   if (!("organizationId" in command)) {
     return backofficeOutcomeSchema.parse(
       await runPaymentRequestExpiryBackfill(getDb(env), command.operation)

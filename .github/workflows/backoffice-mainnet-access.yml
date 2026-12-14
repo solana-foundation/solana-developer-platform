@@ -13,10 +13,13 @@ on:
         options: [prod, stage]
         required: true
       action:
-        description: "Mainnet access status, reset or country correction, or payment expiry check or backfill"
+        description: "Mainnet access, Payment Request expiry or timestamp mirror maintenance"
         type: choice
-        options: [status, reset, set-country, payment-expiry-check, payment-expiry-backfill]
+        options: [status, reset, set-country, payment-expiry-check, payment-expiry-backfill, timestamp-check, timestamp-backfill]
         required: true
+      timestamp_table:
+        description: "Timestamp mirrors only: one allowlisted table from the deployed release"
+        type: string
       organization_id:
         description: "Mainnet access only: required organization id"
         type: string
@@ -30,7 +33,7 @@ on:
         description: "reset/set-country only: tracking issue, e.g. HOO-2427"
         type: string
       release_sha:
-        description: "Payment expiry only: required reviewed 40-character release SHA currently deployed to the target"
+        description: "Expiry and timestamp operations: reviewed 40-character release SHA serving the target"
         type: string
 
 permissions:
@@ -62,6 +65,7 @@ jobs:
         env:
           TARGET: ${{ inputs.target }}
           ACTION: ${{ inputs.action }}
+          TIMESTAMP_TABLE: ${{ inputs.timestamp_table }}
           ORGANIZATION_ID: ${{ inputs.organization_id }}
           COUNTRY: ${{ inputs.country }}
           REASON: ${{ inputs.reason }}
@@ -148,10 +152,10 @@ jobs:
     steps:
       # A failed job can have committed batches before exiting. Re-running it
       # can reuse the approval from the successful dependency in the last attempt.
-      - name: Require fresh payment expiry approval
+      - name: Require fresh timestamp maintenance approval
         if: needs.validate.outputs.release_sha != '' && github.run_attempt != 1
         run: |
-          echo 'Dispatch a fresh payment expiry run from main for production approval.' >&2
+          echo 'Dispatch a fresh timestamp maintenance run from main for production approval.' >&2
           exit 1
 
       - name: Checkout

@@ -31,6 +31,7 @@ function compose(t, changes) {
       REASON: "Customer asked to start over",
       TICKET: "HOO-2427",
       RELEASE_SHA: "",
+      TIMESTAMP_TABLE: "",
       GITHUB_OUTPUT: output,
       GITHUB_STEP_SUMMARY: join(dir, "summary"),
       ...changes,
@@ -50,6 +51,20 @@ const paymentExpiryInputs = {
 
 for (const target of ["prod", "stage"]) {
   for (const action of ["check", "backfill"]) {
+    test(`${target} timestamp ${action} targets one table on the reviewed release`, (t) => {
+      const result = compose(t, {
+        ...paymentExpiryInputs,
+        TARGET: target,
+        ACTION: `timestamp-${action}`,
+        TIMESTAMP_TABLE: "api_keys",
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(
+        result.output,
+        `args=timestamp-mirrors|${action}|api_keys\ngated=${target === "prod"}\nrelease_sha=${releaseSha}\n`
+      );
+    });
+
     test(`${target} payment expiry ${action} composes a fixed command for the reviewed release`, (t) => {
       const result = compose(t, {
         ...paymentExpiryInputs,
@@ -106,6 +121,7 @@ for (const [label, changes] of [
   ["a country on reset", { COUNTRY: "GB" }],
   ["a missing organization on status", { ACTION: "status", ORGANIZATION_ID: "" }],
   ["a release SHA on mainnet access", { RELEASE_SHA: releaseSha }],
+  ["a timestamp table on mainnet access", { TIMESTAMP_TABLE: "api_keys" }],
 ]) {
   test(`rejects ${label} before dispatch`, (t) => assert.equal(compose(t, changes).status, 1));
 }
@@ -115,11 +131,31 @@ for (const [label, changes] of [
   ["a short release SHA", { RELEASE_SHA: "abcd" }],
   ["a forged release SHA", { RELEASE_SHA: `${releaseSha}\ngated=false` }],
   ["a mainnet access field", { ORGANIZATION_ID: "org_drill" }],
+  ["a timestamp table", { TIMESTAMP_TABLE: "api_keys" }],
 ]) {
   test(`payment expiry rejects ${label} before dispatch`, (t) => {
     const result = compose(t, {
       ...paymentExpiryInputs,
       ACTION: "payment-expiry-check",
+      ...changes,
+    });
+    assert.equal(result.status, 1);
+  });
+}
+
+for (const [label, changes] of [
+  ["missing release SHA", { RELEASE_SHA: "" }],
+  ["missing table", { TIMESTAMP_TABLE: "" }],
+  ["argument delimiter", { TIMESTAMP_TABLE: "api_keys|--operator" }],
+  ["multiline table", { TIMESTAMP_TABLE: "api_keys\ngated=false" }],
+  ["qualified name", { TIMESTAMP_TABLE: "public.api_keys" }],
+  ["mainnet fields", { TICKET: "HOO-1" }],
+]) {
+  test(`timestamp maintenance rejects ${label} before dispatch`, (t) => {
+    const result = compose(t, {
+      ...paymentExpiryInputs,
+      ACTION: "timestamp-backfill",
+      TIMESTAMP_TABLE: "api_keys",
       ...changes,
     });
     assert.equal(result.status, 1);
@@ -227,7 +263,22 @@ for (const [label, changes] of [
   });
 }
 
-test("the retry check applies only to payment expiry operations", (t) => {
+for (const operation of ["check", "backfill"]) {
+  test(`timestamp ${operation} enforces the serving SHA and zero task retries`, (t) => {
+    const ARGS = `timestamp-mirrors|${operation}|api_keys`;
+    for (const changes of [{ MAX_RETRIES: "3" }, { SERVING_SHA: otherSha }]) {
+      const result = runPaymentExpiryJob(t, { ARGS, ...changes });
+      assert.equal(result.status, 1);
+      assert.doesNotMatch(result.calls, /run jobs execute/);
+    }
+    const success = runPaymentExpiryJob(t, { ARGS });
+    assert.equal(success.status, 0, success.stderr);
+    assert.ok(success.calls.includes(`--args ^|^${ARGS}`));
+    assert.ok(success.calls.includes(`--image ${pinnedImage}`));
+  });
+}
+
+test("the retry check does not apply to mainnet access", (t) => {
   const result = runPaymentExpiryJob(t, {
     ARGS: "mainnet-access|status|--organization-id|org_drill",
     MAX_RETRIES: "3",
@@ -276,12 +327,12 @@ test("changes use production approval and the back-office job, never the inciden
   assert.equal(stage.env.OPS_JOB, "sdp-stage-backoffice-ops");
 });
 
-test("a production payment expiry rerun fails before authenticating to GCP", () => {
+test("a production timestamp maintenance rerun fails before authenticating to GCP", () => {
   const [guard] = workflow.jobs["run-prod"].steps;
-  assert.equal(guard.name, "Require fresh payment expiry approval");
+  assert.equal(guard.name, "Require fresh timestamp maintenance approval");
   assert.equal(guard.if, "needs.validate.outputs.release_sha != '' && github.run_attempt != 1");
   assert.equal(guard["continue-on-error"], undefined);
   const result = spawnSync("bash", ["-c", guard.run], { encoding: "utf8" });
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /Dispatch a fresh payment expiry run/);
+  assert.match(result.stderr, /Dispatch a fresh timestamp maintenance run/);
 });
