@@ -14,9 +14,11 @@ for devnet deposits and withdrawals in a Next.js app.
 
 ## Who does what
 
-- **Your backend** holds the SDP API key with Earn Execute access and makes
-  every Earn call. One key covers the strategies your project can access.
-  Never send the key to the browser.
+- **Your backend** keeps the project's Earn Execute API key out of the browser
+  and makes every Earn call. Authenticate each customer and
+  [verify their wallet](/docs/earn/concepts#one-integration-many-customers).
+  Before you return data or act on a `positionId` or `operationId`, check that
+  it belongs to one of that customer's verified wallets.
 - **Your app** connects the customer's wallet (Privy, Wallet Standard or any
   other), shows the terms and asks the wallet to sign.
 - **SDP** builds each transaction, checks the signed one, broadcasts it and
@@ -54,9 +56,7 @@ open route, instant when it can be. To offer a customer a queued withdrawal
 instead, [take another route](/docs/earn/withdrawals#take-another-route).
 Once submitted, show its [request state and dates](/docs/earn/withdrawals#track-a-queued-request)
 from the operation. Before you handle retries, refresh or cancellation, read
-[integration details](/docs/earn/integration-details). To scope reads to each
-customer, see
-[one integration, many customers](/docs/earn/concepts#one-integration-many-customers).
+[integration details](/docs/earn/integration-details).
 
 ## Server requests
 

@@ -2,8 +2,8 @@
 
 Date: 2026-09-11
 Status: Accepted for the platform-wide vault exposure cap (PRO-1934).
-The partner project tripwire has no configured limits. Its launch decision is
-pending in [PRO-2393].
+The partner project tripwire has no configured limits. [PRO-2406] tracks
+the launch decisions for both limits.
 
 The vault cap checks deposit preparation and rechecks durable writes under a
 per-vault lock. `EARN_VOLUME_CAPS_ENFORCED` controls refusal versus shadow
@@ -102,19 +102,10 @@ stays a small enough fraction of any vault that its customers can always leave.
   keyed by cluster, provider and vault address, and inherits the CODEOWNERS gate from PRO-1869. A missing entry
   means the platform default applies; `null` means uncapped (explicit, so a
   reviewer sees it).
-- Launch note for the flag-flip runbook (PRO-1937): a vault whose catalogue
-  row reports an explicit `tvlUsd` of 0 drives the share bound to 0, so every
-  deposit into it `would_block` once `EARN_VOLUME_CAPS_ENFORCED` flips even
-  though the absolute ceiling is far away. That is the strict reading working
-  as designed, not a bug — expect `would_block` storms on explicitly zero-TVL
-  rows, and read the shadow-mode data with that in mind. A vault whose
-  metrics have not landed at all is a different case: `strategyTvlForExposure`
-  reads null, the evaluator falls back to the absolute ceiling with reason
-  `absolute_tvl_unavailable`, and no zero bound applies. Kamino rows carry a
-  TVL from catalogue admission, so a missing figure there is drift to
-  investigate, not a warm-up state.
-- Withdrawals are untouched. A vault over its cap is exit-only, same posture as
-  `paused`.
+- The [mainnet deposit floor](../../packages/sdp-earn/src/providers/AGENTS.md#minimum-mainnet-deposit-tvl)
+  applies even when the cap runs in shadow mode. Withdrawals skip both checks.
+  See the [cap alert runbook](https://github.com/solana-foundation/sdp-infra/blob/main/docs/runbooks/earn-volume-caps.md#where-the-event-comes-from)
+  for how to interpret zero or missing TVL.
 
 ### Layer 2: org velocity defaults
 
@@ -152,7 +143,7 @@ calls, and the vault exposure cap measures platform-wide exposure to one vault.
 
 Product and Security must sign off before any limit is configured. Record the
 approved thresholds, counting rules, refusal and telemetry behavior in
-[PRO-2393]. A deferral requires written risk acceptance there. The
+[PRO-2406]. A deferral requires written risk acceptance there. The
 [limit registry](../../apps/sdp-api/src/services/earn/partner-deposit-limits.ts)
 stays empty until sign-off. Each entry sets `mode`, `windowSeconds`, `hardLimit`
 and an optional `softLimit` for one project ID and funding mint.
@@ -247,4 +238,4 @@ preparation and rolls back a failed transactional read to a savepoint.
   blocking-issue text.
 
 [PRO-1936]: https://linear.app/solana-fndn/issue/PRO-1936/resolve-partner-key-deposit-volume-controls-for-core-earn
-[PRO-2393]: https://linear.app/solana-fndn/issue/PRO-2393/close-earn-launch-security-findings-and-record-sign-off
+[PRO-2406]: https://linear.app/solana-fndn/issue/PRO-2406/security-sign-off-earn-v1-promotion-stable-mainnet
