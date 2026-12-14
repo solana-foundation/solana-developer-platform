@@ -29,7 +29,7 @@ import {
 } from "@sdp/types/payments";
 import { z } from "zod";
 import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
-import { appendStoredTimestampRange } from "@/db/postgres-utils";
+import { appendStoredTimestampRange, storedTimestampCursorUpperDay } from "@/db/postgres-utils";
 import { conflict, internalError } from "@/lib/errors";
 import type {
   CreatePaymentSubscriptionCollectionAttemptInput,
@@ -926,6 +926,10 @@ export function createPostgresPaymentSubscriptionsRepository(
     },
 
     async listDueDirectSubscriptions({ environment, dueBefore, retryBefore, limit }) {
+      // Stored times are compared as instants. The text bound only lets the due index narrow the
+      // scan, widened past any stored offset; an unreadable due time is never due, and an
+      // unreadable failed attempt still holds its period.
+      const dueIndexBound = storedTimestampCursorUpperDay(dueBefore) ?? "9999-12-31";
       const result = await db
         .prepare(
           `SELECT ${qualified(SUBSCRIPTION_COLUMNS, "s")} FROM payment_subscriptions s
@@ -935,7 +939,8 @@ export function createPostgresPaymentSubscriptionsRepository(
               AND plan.project_id = s.project_id
             WHERE p.environment = ?
               AND s.status = ANY(?::text[])
-              AND s.next_collection_due_at IS NOT NULL AND s.next_collection_due_at <= ?
+              AND s.next_collection_due_at < ?
+              AND sdp_try_parse_timestamp(s.next_collection_due_at) <= ?::timestamptz
               AND plan.status = 'active' AND plan.puller_custody_wallet_id IS NOT NULL
               -- Only while the collector is usable, as CustodyRuntimeTargets reads it: an
               -- unusable one would hold its rows at the head of every batch.
@@ -968,14 +973,17 @@ export function createPostgresPaymentSubscriptionsRepository(
                        AND failed_attempt.subscription_id = s.id
                        AND failed_attempt.due_at = s.next_collection_due_at
                        AND failed_attempt.status = 'failed'
-                       AND failed_attempt.updated_at > ?)
+                       AND COALESCE(
+                             sdp_try_parse_timestamp(failed_attempt.updated_at) > ?::timestamptz,
+                             true))
               AND (s.collection_retry_at IS NULL OR s.collection_retry_at <= ?::timestamptz)
-            ORDER BY s.next_collection_due_at ASC, s.id ASC
+            ORDER BY sdp_try_parse_timestamp(s.next_collection_due_at) ASC, s.id ASC
             LIMIT ?`
         )
         .bind(
           environment,
           [...DIRECT_SUBSCRIPTION_COLLECTIBLE_STATUSES],
+          dueIndexBound,
           dueBefore,
           [...COLLECTION_ATTEMPT_STATUSES_BLOCKING_NEW_CYCLE],
           retryBefore,
@@ -1016,9 +1024,11 @@ export function createPostgresPaymentSubscriptionsRepository(
                      WHERE owner.subscription_id = s.id
                        AND owner.organization_id = s.organization_id
                        AND owner.project_id = s.project_id)
-              AND ((held.status = ANY(?::text[]) AND held.updated_at <= ?)
+              -- An unreadable updated_at is never stale; collection.ts reads it the same way.
+              AND ((held.status = ANY(?::text[])
+                    AND sdp_try_parse_timestamp(held.updated_at) <= ?::timestamptz)
                    OR held.status = 'confirmed')
-            ORDER BY held.updated_at ASC, s.id ASC
+            ORDER BY sdp_try_parse_timestamp(held.updated_at) ASC, s.id ASC
             LIMIT ?`
         )
         .bind(
@@ -1046,11 +1056,11 @@ export function createPostgresPaymentSubscriptionsRepository(
             WHERE p.environment = ?
               AND (held.metadata ->> 'direct') = 'true'
               AND held.status = ANY(?::text[])
-              AND held.updated_at <= ?
+              AND sdp_try_parse_timestamp(held.updated_at) <= ?::timestamptz
               AND NOT (s.status = ANY(?::text[])
                        AND plan.status = 'active'
                        AND s.next_collection_due_at IS NOT DISTINCT FROM held.due_at)
-            ORDER BY held.updated_at ASC, held.id ASC
+            ORDER BY sdp_try_parse_timestamp(held.updated_at) ASC, held.id ASC
             LIMIT ?`
         )
         .bind(

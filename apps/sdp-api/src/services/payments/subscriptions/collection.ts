@@ -6,6 +6,7 @@ import {
   type PaymentSubscriptionPauseReason,
   RECURRING_PAYMENT_COLLECTION_CONFIG,
 } from "@sdp/types/payments";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { type Address, assertIsSignature, createNoopSigner, type Signature } from "@solana/kit";
 import {
   fetchMaybeSubscriptionDelegation,
@@ -442,7 +443,10 @@ async function recoverHeldAttempt(input: {
 }): Promise<DirectCollectionResult> {
   const { repo, inTransaction, subscription, plan, attempt } = input;
   const attemptKey = { attemptId: attempt.id, ...tenantOf(subscription) };
-  const periodStart = BigInt(Math.floor(Date.parse(attempt.due_at) / 1000));
+  const dueMs = parseStoredTimestamp(attempt.due_at);
+  if (Number.isNaN(dueMs))
+    throw internalError("A held collection attempt has an unreadable due time");
+  const periodStart = BigInt(Math.floor(dueMs / 1000));
   const advance = {
     currentPeriodStartAt: attempt.due_at,
     nextCollectionDueAt: iso(periodStart + BigInt(plan.period_hours) * PERIOD_UNITS),
@@ -498,7 +502,8 @@ async function recoverHeldAttempt(input: {
       throw internalError(`Unknown collection attempt status: ${exhaustive}`);
     }
   }
-  if (Date.parse(attempt.updated_at) > Date.now() - STALE_ATTEMPT_AFTER_MS) {
+  // An unreadable updated_at is never stale, as the recovery scan reads it.
+  if (!(parseStoredTimestamp(attempt.updated_at) <= Date.now() - STALE_ATTEMPT_AFTER_MS)) {
     throw conflict("A collection for this period is already in flight");
   }
   if (attempt.status !== "sent") {
