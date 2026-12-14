@@ -115,7 +115,7 @@ for every flow it frames; both it and `Modal`'s entrance come from
 
 A flow that lands on a record says how it went on that record, not in a toast.
 A toast shown from a flow sits above its footer (`--app-toast-offset-bottom`);
-once the flow navigates away it drops to sonner's 24px corner, under the
+once the flow navigates away it drops to the toaster's 16px corner, under the
 pointer that pressed the primary action and over the record's own actions,
 and sonner holds a hovered toast open (HOO-2615). The new-request page leaves
 `noteCreatedRequestLink` for the request's page, whose Copy link reads Copied,
