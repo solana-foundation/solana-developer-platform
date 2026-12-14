@@ -228,6 +228,6 @@ describe("buildWisdomTreeDepositPlan", () => {
     });
     await expect(
       buildWisdomTreeDepositPlan(reader, runtime, depositInput({ amount: "1.0000001" }))
-    ).rejects.toThrowError(/finer than the mint's 6 decimals/);
+    ).rejects.toThrowError("Use up to 6 decimal places.");
   });
 });

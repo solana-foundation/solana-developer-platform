@@ -227,6 +227,37 @@ export const MAX_TOKEN_BASE_UNITS = (1n << 64n) - 1n;
 /** Why `acceptTokenAmount` refused a value. */
 export type TokenAmountRefusal = "invalid" | "too_precise" | "out_of_range" | "not_positive";
 
+const TOKEN_AMOUNT_LABELS = new Map([
+  ["amount", "Amount"],
+  ["shares", "Share amount"],
+  ["minSharesOut", "Minimum share amount"],
+  ["minAmountOut", "Minimum payout"],
+]);
+
+/** Explain a rejected token amount without echoing untrusted input. */
+export function tokenAmountRefusalMessage(
+  field: string,
+  reason: TokenAmountRefusal,
+  decimals: number
+): string {
+  const name = TOKEN_AMOUNT_LABELS.get(field) ?? field;
+  switch (reason) {
+    case "too_precise":
+      if (decimals === 0) return "Enter a whole number.";
+      return `Use up to ${decimals} decimal ${decimals === 1 ? "place" : "places"}.`;
+    case "out_of_range":
+      return `${name} exceeds the supported limit.`;
+    case "invalid":
+      return `${name} must be a number.`;
+    case "not_positive":
+      return `${name} must be greater than zero.`;
+    default: {
+      const exhaustive: never = reason;
+      throw new AmountError(`Unknown token amount refusal: ${String(exhaustive)}`);
+    }
+  }
+}
+
 /** A caller amount `acceptTokenAmount` refused, with a reason each provider maps to its own error. */
 export class TokenAmountError extends AmountError {
   constructor(

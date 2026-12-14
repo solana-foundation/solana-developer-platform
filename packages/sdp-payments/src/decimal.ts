@@ -126,17 +126,17 @@ export function divideDecimalAmounts(numerator: string, denominator: string): st
 
 /**
  * The part of an amount that `part` of `whole` carries (`amount × part ÷ whole`), exact, then
- * rounded down at the amount's own scale, so it never comes to more than that share: what some
- * of a holding's shares are worth at the holding's value. Returns undefined for an invalid
- * amount or a zero whole, like {@link sumSignedDecimalAmounts}.
+ * rounded down at the amount's scale. Pass the mint's decimals when the amount
+ * omits trailing zeros. Returns undefined for an invalid amount or a zero whole.
  */
 export function prorateDecimalAmount(
   amount: string,
   part: string,
-  whole: string
+  whole: string,
+  minimumDecimals?: number
 ): string | undefined {
   try {
-    const scale = decimalScale(amount);
+    const scale = Math.max(decimalScale(amount), minimumDecimals ?? 0);
     const ratioScale = Math.max(decimalScale(part), decimalScale(whole));
     const divisor = parseDecimalAmount(whole, ratioScale);
     if (divisor === 0n) return undefined;

@@ -534,6 +534,13 @@ const depositBody = (value: string) => ({
   amount: { mint: TOKEN, value },
 });
 
+const invalidTokenAmounts = [
+  ["1.0000001", "USDC supports up to 6 decimal places."],
+  [`0.${"0".repeat(99)}1`, "USDC supports up to 6 decimal places."],
+  ["18446744073709.551616", "This amount is too large for USDC."],
+  ["9".repeat(80), "This amount is too large for USDC."],
+] as const;
+
 async function prepare() {
   const response = await request("earn/deposit", "POST", depositBody("10"), "prepare-one");
   expect(response.status, await response.clone().text()).toBe(202);
@@ -1831,6 +1838,16 @@ describe("Earn core operation HTTP flow", () => {
     ).toEqual({ wallets: 0 });
   });
 
+  it.each(invalidTokenAmounts)(
+    "rejects an invalid direct deposit amount before exposure arithmetic: %s",
+    async (value, message) => {
+      const response = await request("earn/deposit", "POST", depositBody(value), "invalid-deposit");
+      expect(response.status, await response.clone().text()).toBe(400);
+      expect(await response.json()).toMatchObject({ error: { code: "BAD_REQUEST", message } });
+      expect(mocks.build).not.toHaveBeenCalled();
+    }
+  );
+
   it("refuses a Sandbox funding swap before building a transaction", async () => {
     const amount = { mint: WELL_KNOWN_TOKENS.USDG.mints.devnet.address, value: "10" };
     const response = await request(
@@ -1995,29 +2012,34 @@ describe("Earn core operation HTTP flow", () => {
     ).toEqual({ wallets: 0 });
   });
 
-  it.each(["9".repeat(80), `0.${"0".repeat(77)}1`])(
-    "rejects unsupported token withdrawal amounts before preparing an action: %s",
-    async (value) => {
-      mocks.withdrawalEnabled = true;
-      vi.spyOn(strategyMint, "strategyShareDecimals").mockResolvedValue(6);
-      mocks.readPositions.mockResolvedValue([
-        {
-          providerReference: VAULT,
-          owner,
-          tokenMint: TOKEN,
-          shareMint: SHARE,
-          cluster: "devnet",
-          shares: "10",
-          tokenValue: "30",
-        },
-      ]);
-      const positionId = generateEarnPositionId();
-      await getDb(env).execute(
-        `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
-         kind, owner_address, vault_address, share_mint, token_mint, label, activated_at)
-         VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Holding', sdp_iso_now())`,
-        [positionId, tenant.org.id, tenant.project.id, owner, VAULT, SHARE, TOKEN]
-      );
+  async function seedTokenPosition(tokenMint: string) {
+    mocks.withdrawalEnabled = true;
+    vi.spyOn(strategyMint, "strategyShareDecimals").mockResolvedValue(6);
+    mocks.readPositions.mockResolvedValue([
+      {
+        providerReference: VAULT,
+        owner,
+        tokenMint,
+        shareMint: SHARE,
+        cluster: "devnet",
+        shares: "10",
+        tokenValue: "30",
+      },
+    ]);
+    const positionId = generateEarnPositionId();
+    await getDb(env).execute(
+      `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
+       kind, owner_address, vault_address, share_mint, token_mint, label, activated_at)
+       VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Holding', sdp_iso_now())`,
+      [positionId, tenant.org.id, tenant.project.id, owner, VAULT, SHARE, tokenMint]
+    );
+    return positionId;
+  }
+
+  it.each(invalidTokenAmounts)(
+    "rejects unsupported token withdrawal amounts before reading the position on chain: %s",
+    async (value, message) => {
+      const positionId = await seedTokenPosition(TOKEN);
       const response = await request(
         "earn/withdraw",
         "POST",
@@ -2025,18 +2047,51 @@ describe("Earn core operation HTTP flow", () => {
         "unsupported-token-withdrawal"
       );
       expect(response.status, await response.clone().text()).toBe(400);
-      expect(await response.json()).toMatchObject({
-        error: {
-          code: "BAD_REQUEST",
-          message: "Withdrawal token amount is out of range or has unsupported precision",
-        },
-      });
+      expect(await response.json()).toMatchObject({ error: { code: "BAD_REQUEST", message } });
+      expect(mocks.readPositions).not.toHaveBeenCalled();
       expect(mocks.choiceReads).not.toHaveBeenCalled();
       expect(mocks.withdrawBuild).not.toHaveBeenCalled();
       expect(mocks.sign).not.toHaveBeenCalled();
       expect(mocks.broadcast).not.toHaveBeenCalled();
     }
   );
+
+  it.each([TOKEN, VAULT])("sizes a token exit from live shares for mint %s", async (mint) => {
+    const positionId = await seedTokenPosition(mint);
+    const response = await request(
+      "earn/withdraw",
+      "POST",
+      { positionId, amount: { kind: "token", mint, value: "1.0000000" } },
+      "valid-token-withdrawal"
+    );
+    expect(response.status, await response.clone().text()).toBe(202);
+    expect((await readOperation(response)).terms.inputAmount).toEqual({
+      mint: SHARE,
+      value: "0.333333",
+    });
+  });
+
+  it("reports an unreadable withdrawal balance as a retryable provider outage", async () => {
+    const positionId = await seedTokenPosition(TOKEN);
+    mocks.readPositions.mockRejectedValueOnce(
+      Object.assign(new Error("provider diagnostics"), { code: "VAULT_UNREADABLE" })
+    );
+    const response = await request(
+      "earn/withdraw",
+      "POST",
+      { positionId, amount: { kind: "all" } },
+      "unreadable-withdrawal"
+    );
+    expect(response.status, await response.clone().text()).toBe(503);
+    expect(await response.json()).toMatchObject({
+      error: {
+        code: "PROVIDER_UNAVAILABLE",
+        message: "Earn provider is temporarily unavailable. Try again.",
+      },
+    });
+    expect(mocks.choiceReads).not.toHaveBeenCalled();
+    expect(mocks.withdrawBuild).not.toHaveBeenCalled();
+  });
 
   it("prepares an existing legacy custody position withdrawal and queues it without any inline signer", async () => {
     mocks.withdrawalEnabled = true;
