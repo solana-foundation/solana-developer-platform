@@ -3,8 +3,8 @@
 //
 // A version written to Secret Manager outlives its request, so "clean up on
 // failure" cannot be a catch block alone: the process can die between the
-// write and the compensating destroy (worker loss), and the destroy itself can fail (timeout, outage). So the
-// destroy is a durable obligation in `secret_retirements` plus a sweeper
+// write and the compensating destroy (worker loss), and the destroy itself
+// can fail (timeout, outage). So the destroy is a durable obligation in `secret_retirements` plus a sweeper
 // (`services/jobs/retire-orphaned-secrets.ts`), shared by every consumer
 // (today, Privy provider credentials). `source_id` is a nullable
 // trace column with no foreign key.
