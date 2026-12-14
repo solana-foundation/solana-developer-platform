@@ -251,6 +251,10 @@ export function tokenAmountRefusalMessage(
       return `${name} must be a number.`;
     case "not_positive":
       return `${name} must be greater than zero.`;
+    default: {
+      const exhaustive: never = reason;
+      throw new AmountError(`Unknown token amount refusal: ${String(exhaustive)}`);
+    }
   }
 }
 

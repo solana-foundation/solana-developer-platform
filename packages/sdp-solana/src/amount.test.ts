@@ -16,6 +16,10 @@ import {
 } from "./amount";
 
 describe("tokenAmountRefusalMessage", () => {
+  it("names the field for invalid input", () => {
+    assert.equal(tokenAmountRefusalMessage("amount", "invalid", 6), "Amount must be a number.");
+  });
+
   it("uses the actual precision and a readable field name", () => {
     assert.equal(tokenAmountRefusalMessage("amount", "too_precise", 0), "Enter a whole number.");
     assert.equal(

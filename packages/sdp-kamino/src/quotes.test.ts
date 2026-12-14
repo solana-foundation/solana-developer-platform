@@ -198,6 +198,18 @@ describe("deriveKaminoWithdrawQuote", () => {
     ]);
   });
 
+  it("explains a zero payout on one part when the vault has no minimum", () => {
+    const quote = deriveKaminoWithdrawQuote(
+      observation({ instructionNets: [1_000_000n, 0n], minimumWithdrawalBaseUnits: 0n })
+    );
+    expect(quote.issues).toEqual([
+      {
+        code: "BELOW_MINIMUM_WITHDRAWAL",
+        message: "One part would pay nothing. Try a different amount.",
+      },
+    ]);
+  });
+
   it.each([0n, 999n, 1_000n])("checks each split payout, including %s atoms", (short) => {
     const quote = deriveKaminoWithdrawQuote(observation({ instructionNets: [999_000n, short] }));
     expect(quote.issues).toEqual([

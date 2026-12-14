@@ -161,6 +161,24 @@ export interface KaminoExitPlanObservation {
   assetSymbol: string | null;
 }
 
+/** A split can fail on just one part, even when the total is large. */
+function withdrawalMinimumMessage(scope: "single" | "split", minimum: string | undefined): string {
+  switch (scope) {
+    case "single":
+      return minimum === undefined
+        ? "Nothing remains after fees. Try a larger amount."
+        : `Withdraw more than ${minimum} after fees.`;
+    case "split":
+      return minimum === undefined
+        ? "One part would pay nothing. Try a different amount."
+        : `Each part must exceed ${minimum} after fees. Try a different amount.`;
+    default: {
+      const exhaustive: never = scope;
+      throw new Error(`Unknown withdrawal scope: ${String(exhaustive)}`);
+    }
+  }
+}
+
 /** Validate the payout of each instruction after its own fee and rounding. */
 export function deriveKaminoWithdrawQuote(
   observation: KaminoExitPlanObservation
@@ -185,16 +203,13 @@ export function deriveKaminoWithdrawQuote(
           : "Too little is available to withdraw. Try again later.",
     });
   } else if (net === 0n || instructionNets.some((payout) => payout <= minimum)) {
-    const split = instructionNets.length > 1;
-    const message =
-      minimum === 0n
-        ? split
-          ? "One part would pay nothing. Try a different amount."
-          : "Nothing remains after fees. Try a larger amount."
-        : split
-          ? `Each part must exceed ${amount(minimum)} after fees. Try a different amount.`
-          : `Withdraw more than ${amount(minimum)} after fees.`;
-    issues.push({ code: net === 0n ? "ZERO_ASSETS_OUT" : "BELOW_MINIMUM_WITHDRAWAL", message });
+    issues.push({
+      code: net === 0n ? "ZERO_ASSETS_OUT" : "BELOW_MINIMUM_WITHDRAWAL",
+      message: withdrawalMinimumMessage(
+        instructionNets.length > 1 ? "split" : "single",
+        minimum === 0n ? undefined : amount(minimum)
+      ),
+    });
   }
   return { assetsOut: formatDecimalAmount(net, assetDecimals), assetDecimals, issues };
 }

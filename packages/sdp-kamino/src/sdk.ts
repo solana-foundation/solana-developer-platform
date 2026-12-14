@@ -335,6 +335,8 @@ async function readAccountBatch(
   }
   const responses = await Promise.all(
     chunks.map((chunk) =>
+      // SAFETY: Vault addresses were validated on input. The others are
+      // SDK-decoded public keys or derived addresses, sorted as strings.
       rpc.getMultipleAccounts(chunk as Address[], { encoding: "base64" }).send()
     )
   );
@@ -658,7 +660,12 @@ async function withdrawalLookupTables(
 ): Promise<Address[]> {
   if (table === undefined) return [];
   try {
-    const [account] = await getLookupTableAccounts(batch as Kit2, [table as Kit2]);
+    // SAFETY: The Kit 2 decoder only calls getMultipleAccounts with base64
+    // encoding. BatchRpc serves those bytes and the original context slot.
+    const [account] = await getLookupTableAccounts(
+      batch as Parameters<typeof getLookupTableAccounts>[0],
+      [table]
+    );
     if (
       account?.programAddress !== "AddressLookupTab1e1111111111111111111111111" ||
       account.data.discriminator !== 1 ||

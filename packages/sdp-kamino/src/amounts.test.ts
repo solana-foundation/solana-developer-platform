@@ -80,8 +80,10 @@ describe("acceptAtMintScale", () => {
         expect.unreachable("should have rejected an amount above u64");
       } catch (error) {
         expect(error).toBeInstanceOf(SdpKaminoError);
-        expect((error as SdpKaminoError).code).toBe("INVALID_AMOUNT");
-        expect((error as Error).message).toMatch(/exceeds the supported limit/);
+        expect(error).toMatchObject({
+          code: "INVALID_AMOUNT",
+          message: expect.stringMatching(/exceeds the supported limit/),
+        });
       }
     }
 
