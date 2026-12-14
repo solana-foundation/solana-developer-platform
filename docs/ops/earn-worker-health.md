@@ -15,12 +15,14 @@ The minute movement job reads one independent database snapshot of execution,
 observation, provider polling/delivery, queued polling/delivery and valuation
 obligations. It neither claims rows nor changes financial state. Existing due
 indexes and the partial missing-valuation index keep finalized history out of
-the read. Snapshot failures never fabricate zero backlog. RPC count for this
-telemetry is **0 before, 0 after**.
+the read. A failed query withholds the whole snapshot. An unreadable timestamp
+withholds the affected queue's age and logs `sdp_api_earn_recovery_health_failed`
+with `queue` and `unreadable_timestamp_count`. The other queues still report.
+RPC count for this telemetry is **0 before, 0 after**.
 
 Recorded queue maturity/deadline controls the useful polling time. Unknown
-provider delivery deadlines get a one-day investigation budget; missing
-finalized valuation gets one hour. Neither changes fulfillment guarantees.
+provider delivery deadlines get a 24-hour investigation budget. Missing finalized
+valuation gets one hour. These are elapsed durations.
 The companion sdp-infra rules warn on sustained delays, retain recovery and
 integrity pages, and require manual resolution for one-shot integrity loss.
 

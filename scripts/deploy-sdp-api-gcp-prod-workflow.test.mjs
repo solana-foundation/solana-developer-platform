@@ -394,6 +394,74 @@ test("the approval workflow waits outside the deploy concurrency groups", () => 
   assert.ok(pending !== -1 && pending < approve && approve < deploy);
 });
 
+test("the held merge's deploy message links the approval run it dispatched", () => {
+  const orchestrator = fs.readFileSync(
+    path.resolve(here, "../.github/workflows/deploy.yml"),
+    "utf8"
+  );
+  const runUrl = "https://github.com/solana-foundation/solana-developer-platform/actions/runs/7";
+  const dispatch = (gh) =>
+    runStep("Dispatch the approval run", {
+      source: orchestrator,
+      env: {
+        GITHUB_SHA: deploySha,
+        GITHUB_REPOSITORY: "solana-foundation/solana-developer-platform",
+      },
+      stubs: { gh },
+    });
+
+  const linked = dispatch(`cat > /dev/null; echo '{"workflow_run_id":7,"html_url":"${runUrl}"}'`);
+  assert.equal(linked.code, 0, linked.out);
+  assert.equal(linked.output, `approval_url=${runUrl}\n`);
+  assert.deepEqual(linked.calls, [
+    "gh api --method POST repos/solana-foundation/solana-developer-platform/actions/workflows/apply-prod-migrations.yml/dispatches --input -",
+  ]);
+
+  // GitHub answered 204 without run details: the run was still dispatched.
+  const unlinked = dispatch("cat > /dev/null");
+  assert.equal(unlinked.code, 0, unlinked.out);
+  assert.equal(unlinked.output, "approval_url=\n");
+
+  const refused = dispatch(
+    "cat > /dev/null; echo 'HTTP 422: Workflow does not have workflow_dispatch trigger' >&2; exit 1"
+  );
+  assert.notEqual(refused.code, 0);
+  assert.equal(refused.output, "");
+
+  const slack = (approvalUrl) => {
+    const dir = mkdtempSync(join(tmpdir(), "prod-deploy-slack-"));
+    const payload = join(dir, "payload.json");
+    const sent = runStep("Notify Slack — deploy result", {
+      source: orchestrator,
+      cwd: path.resolve(here, ".."),
+      env: {
+        SERVICES: "api",
+        TARGETS: "stage (prod held: pending migrations, approval run dispatched)",
+        OUTCOME: "SUCCESS",
+        ACTOR: "someone",
+        RUN_URL: "https://github.com/run/1",
+        RUN_ID: "1",
+        APPROVAL_URL: approvalUrl,
+        PAYLOAD_FILE: payload,
+      },
+      stubs: {
+        doppler: "echo https://hooks.slack.example/deploys",
+        curl: 'while [ $# -gt 0 ]; do if [ "$1" = --data ]; then printf \'%s\' "$2" > "$PAYLOAD_FILE"; fi; shift; done',
+      },
+    });
+    assert.equal(sent.code, 0, sent.out);
+    return JSON.parse(readFileSync(payload, "utf8")).attachments[0].blocks;
+  };
+  const withLink = slack(runUrl);
+  assert.deepEqual(withLink.at(-1), {
+    type: "section",
+    text: { type: "mrkdwn", text: `*Approve prod:* <${runUrl}|Apply pending migrations to prod>` },
+  });
+  const withoutLink = slack("");
+  assert.equal(withoutLink.length, withLink.length - 1);
+  assert.doesNotMatch(JSON.stringify(withoutLink), /Approve prod/);
+});
+
 test("the orchestrator sends every continuous merge to prod", () => {
   const orchestrator = fs.readFileSync(
     path.resolve(here, "../.github/workflows/deploy.yml"),
@@ -419,7 +487,12 @@ test("the orchestrator sends every continuous merge to prod", () => {
   );
   assert.match(
     prodJob,
-    /gh workflow run apply-prod-migrations\.yml --repo "\$\{\{ github\.repository \}\}" --ref main -f image_sha="\$\{\{ github\.sha \}\}"/
+    /inputs: \{image_sha: \$sha\}, return_run_details: true\}[\s\S]*?gh api --method POST "repos\/\$\{GITHUB_REPOSITORY\}\/actions\/workflows\/apply-prod-migrations\.yml\/dispatches" --input -/
+  );
+  // The deploy message links the held commit's approval run, so no one has to find it by hand.
+  assert.match(
+    orchestrator,
+    /notify-end:[\s\S]*?APPROVAL_URL: \$\{\{ needs\.request-schema-approval\.outputs\.approval_url \}\}[\s\S]*?\*Approve prod:\* <"\+\$approval_url\+"\|Apply pending migrations to prod>/
   );
   assert.match(
     orchestrator,

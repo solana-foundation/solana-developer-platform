@@ -2,6 +2,7 @@ import { runInClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { Address } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
 import * as sponsorshipService from "@/services/sponsorship.service";
 import type { Env } from "@/types/env";
 import { createVaultDeadline } from "./vault-deadline";
@@ -19,6 +20,10 @@ const WALLET_SCOPE = {
   actor: { type: "wallet", id: "cwlt_1" },
 } as const;
 
+const MAINNET_KORA = {
+  KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
+};
+
 function scope(env: Partial<Env> = {}) {
   return {
     env: {
@@ -32,6 +37,7 @@ function scope(env: Partial<Env> = {}) {
       walletId: "cwlt_1",
       deadline: createVaultDeadline(),
       movement: "earn.deposit" as const,
+      provider: "kamino" as const,
     },
   };
 }
@@ -42,7 +48,7 @@ function resolveIn(
   env: Env,
   input: Parameters<typeof resolveVaultSponsorship>[1]
 ) {
-  return runInClusterScope({ projectId: "prj_1", environment }, () =>
+  return runInClusterScope({ projectId: input.projectId, environment }, () =>
     resolveVaultSponsorship(env, input)
   );
 }
@@ -63,9 +69,9 @@ beforeEach(() => {
 
 describe("resolveVaultSponsorship", () => {
   it("sponsors devnet when the flag is on, resolving the sponsor once", async () => {
-    const { env, input } = scope();
+    const { env, input } = scope(MAINNET_KORA);
 
-    const fee = await resolveIn("sandbox", env, input);
+    const fee = await resolveIn("sandbox", env, { ...input, provider: "veda" });
 
     expect(fee).toMatchObject({ kind: "sponsored", sponsor: SPONSOR });
     expect(vaultRentPayer(fee)).toBe(SPONSOR);
@@ -86,21 +92,8 @@ describe("resolveVaultSponsorship", () => {
     }
   );
 
-  /**
-   * The exit-safety guard, and the reason the predicate takes a cluster at all.
-   *
-   * One API process serves both clusters, and withdrawals are deliberately NOT
-   * environment-gated (ADR 0002 forbids money-out inheriting a money-in gate).
-   * A deployment-global flag would therefore sponsor mainnet withdrawals the
-   * instant devnet deposits were enabled, against a paymaster this deployment
-   * may not even have for that cluster: a 5xx on a customer's exit. Which
-   * clusters sponsor is configuration: a cluster with no Kora endpoint answers
-   * wallet-pays, flag or no flag.
-   */
   it("keeps mainnet at wallet-pays while no mainnet paymaster is configured, flag on", async () => {
-    const { env, input } = scope({
-      KORA_DEVNET_URL: "https://kora-devnet.mock.invalid",
-    });
+    const { env, input } = scope();
 
     const fee = await resolveIn("production", env, input);
 
@@ -108,21 +101,82 @@ describe("resolveVaultSponsorship", () => {
     expect(createSponsorshipFeePayment).not.toHaveBeenCalled();
   });
 
-  it("sponsors mainnet once its own paymaster is wired (PRO-1738)", async () => {
-    const { env, input } = scope({
-      KORA_DEVNET_URL: "https://kora-devnet.mock.invalid",
-      KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
+  it.each([undefined, "false"])(
+    "keeps a mainnet withdrawal wallet-paid when the flag reads %o",
+    async (flag) => {
+      const { env, input } = scope({
+        ...MAINNET_KORA,
+        EARN_VAULT_FEE_SPONSORSHIP_ENABLED: flag,
+      });
+
+      const fee = await resolveIn("production", env, { ...input, movement: "earn.withdraw" });
+
+      expect(fee).toEqual({ kind: "wallet-pays" });
+      expect(resolveProjectSponsorshipScope).not.toHaveBeenCalled();
+    }
+  );
+
+  it("keeps a delisted provider's exit wallet-paid during the mainnet window", async () => {
+    const { env, input } = scope(MAINNET_KORA);
+
+    const fee = await resolveIn("production", env, {
+      ...input,
+      provider: "ondo",
+      movement: "earn.withdraw",
     });
 
+    expect(fee).toEqual({ kind: "wallet-pays" });
+    expect(resolveProjectSponsorshipScope).not.toHaveBeenCalled();
+  });
+
+  it.each(["earn.deposit", "earn.withdraw"] as const)(
+    "sponsors %s when mainnet sponsorship is enabled",
+    async (movement) => {
+      const { env, input } = scope(MAINNET_KORA);
+      const productionScope = { ...WALLET_SCOPE, environment: "production" } as const;
+      resolveProjectSponsorshipScope.mockResolvedValue(productionScope);
+
+      const fee = await resolveIn("production", env, { ...input, movement });
+
+      expect(fee).toMatchObject({ kind: "sponsored", sponsor: SPONSOR });
+      expect(createSponsorshipFeePayment).toHaveBeenCalledWith(env, productionScope, movement, {
+        custodyWalletId: "cwlt_1",
+      });
+    }
+  );
+
+  it("uses each operation's project and wallet for sponsorship inside the worker's cluster scope", async () => {
+    const { env, input } = scope(MAINNET_KORA);
     const productionScope = { ...WALLET_SCOPE, environment: "production" } as const;
-    resolveProjectSponsorshipScope.mockResolvedValue(productionScope);
+    const otherScope = {
+      environment: "production",
+      organizationId: "org_2",
+      projectId: "prj_2",
+      actor: { type: "wallet", id: "cwlt_2" },
+    } as const;
 
-    const fee = await resolveIn("production", env, input);
+    await runInEnvironmentClusterScope("production", async () => {
+      for (const project of [productionScope, otherScope]) {
+        resolveProjectSponsorshipScope.mockResolvedValueOnce(project);
+        const fee = await resolveVaultSponsorship(env, {
+          ...input,
+          organizationId: project.organizationId,
+          projectId: project.projectId,
+          walletId: project.actor.id,
+        });
 
-    expect(fee).toMatchObject({ kind: "sponsored", sponsor: SPONSOR });
-    expect(createSponsorshipFeePayment).toHaveBeenCalledWith(env, productionScope, "earn.deposit", {
-      custodyWalletId: "cwlt_1",
+        expect(fee).toMatchObject({ kind: "sponsored", sponsor: SPONSOR });
+        expect(resolveProjectSponsorshipScope).toHaveBeenLastCalledWith(env, {
+          organizationId: project.organizationId,
+          projectId: project.projectId,
+          actor: project.actor,
+        });
+        expect(createSponsorshipFeePayment).toHaveBeenLastCalledWith(env, project, input.movement, {
+          custodyWalletId: project.actor.id,
+        });
+      }
     });
+    expect(createSponsorshipFeePayment).toHaveBeenCalledTimes(2);
   });
 
   it("goes through the shared sponsorship boundary, scoped to the custody wallet", async () => {

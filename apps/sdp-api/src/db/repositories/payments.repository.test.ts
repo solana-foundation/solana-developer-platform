@@ -1134,6 +1134,86 @@ describe("PaymentsRepository pending-transfer job reads (postgres)", () => {
       expect(rows.map((row) => row.id)).toEqual([TRANSFER_ID_BY_ENVIRONMENT[environment]]);
     }
   );
+
+  it("uses UTC for the confirmed window and finalization queue", async () => {
+    const db = getDb(env);
+    const repo = createPostgresPaymentsRepository(db);
+    const cutoff = "2026-07-01T12:00:00.000Z";
+    const olderPoll = required(
+      await repo.createTransfer({
+        ...transferInput({ suffix: "older_poll" }),
+        signature: "sig_older_poll",
+      })
+    );
+    const boundary = required(
+      await repo.createTransfer({
+        ...transferInput({ suffix: "at_boundary" }),
+        signature: "sig_at_boundary",
+      })
+    );
+    await db.batch([
+      db
+        .prepare(
+          "UPDATE payment_transfers SET status = 'confirmed', confirmed_at = ?, finalization_last_polled_at = ? WHERE id = ?"
+        )
+        .bind("2026-07-01 12:00:00.001", "2026-07-01T15:00:00+03:00", olderPoll.id),
+      db
+        .prepare(
+          "UPDATE payment_transfers SET status = 'confirmed', confirmed_at = ?, finalization_last_polled_at = ? WHERE id = ?"
+        )
+        .bind(
+          "2026-07-01T12:01:00.000Z",
+          "2026-07-01 12:01:00",
+          TRANSFER_ID_BY_ENVIRONMENT.sandbox
+        ),
+      db
+        .prepare("UPDATE payment_transfers SET status = 'confirmed', confirmed_at = ? WHERE id = ?")
+        .bind("2026-07-01T15:00:00+03:00", boundary.id),
+    ]);
+
+    await db.transaction(async (tx) => {
+      await tx.queryOne("SELECT set_config('TimeZone', ?, true)", [
+        Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ]);
+      const selected = await createPostgresPaymentsRepository(tx).listConfirmedTransfersToPoll({
+        environment: "sandbox",
+        confirmedAfter: cutoff,
+        limit: 50,
+      });
+      expect(selected.map((row) => row.id)).toEqual([
+        olderPoll.id,
+        TRANSFER_ID_BY_ENVIRONMENT.sandbox,
+      ]);
+    });
+  });
+
+  it("requires a readable older clock before returning an unsigned transfer for recovery", async () => {
+    const db = getDb(env);
+    const repo = createPostgresPaymentsRepository(db);
+    const cutoff = "2026-07-01T12:00:00.000Z";
+    const fixtures = [
+      { suffix: "first", clock: "2026-07-01T11:40:00.000Z" },
+      { suffix: "second", clock: "2026-07-01T13:50:00+02:00" },
+      { suffix: "equal", clock: "2026-07-01 12:00:00" },
+      { suffix: "malformed", clock: "2026-02-31T00:00:00.000Z" },
+    ];
+    for (const { suffix, clock } of fixtures) {
+      const row = required(await repo.createTransfer(transferInput({ suffix })));
+      await db
+        .prepare("UPDATE payment_transfers SET updated_at = ? WHERE id = ?")
+        .bind(clock, row.id)
+        .run();
+    }
+
+    const selected = await repo.listTransfersByStatus({
+      environment: "sandbox",
+      statuses: ["processing"],
+      unsigned: true,
+      updatedBefore: cutoff,
+      limit: 50,
+    });
+    expect(selected.map((row) => row.id)).toEqual(["xfr_first", "xfr_second"]);
+  });
 });
 
 describe("PaymentsRepository.listProcessingSignedSubmissions (postgres)", () => {

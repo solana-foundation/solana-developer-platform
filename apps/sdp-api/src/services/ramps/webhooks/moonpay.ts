@@ -14,6 +14,7 @@ import {
   RAMP_TRANSFER_TRANSITIONS,
   type RampWebhookProcessResult,
 } from "@sdp/types/payments";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { isPostgresUniqueViolation } from "@/db/postgres-utils";
 import type { PaymentsRepository, PaymentTransferRow } from "@/db/repositories/payments.repository";
@@ -119,24 +120,32 @@ async function moonpayObservationPreflight(
   if (ownerTransferId !== null && ownerTransferId !== transfer.id) {
     return { outcome: "refused", reason: "provider_reference_conflict" };
   }
+  const observedAt = parseStoredTimestamp(event.providerObservedAt);
+  if (!Number.isFinite(observedAt)) {
+    return { outcome: "refused", reason: "provider_observation_unreadable" };
+  }
   const retired = await repo.getFailedMoonpayTransaction(event.reference);
   if (retired) {
     if (retired.transferId !== event.transferId) {
       return { outcome: "refused", reason: "provider_reference_conflict" };
     }
-    return event.providerObservedAt <= retired.providerObservedAt
+    const retiredAt = parseStoredTimestamp(retired.providerObservedAt);
+    if (!Number.isFinite(retiredAt)) {
+      return { outcome: "refused", reason: "provider_observation_unreadable" };
+    }
+    return observedAt <= retiredAt
       ? { outcome: "ignored" }
       : { outcome: "refused", reason: "moonpay_attempt_revived" };
   }
   if (transfer.provider_reference !== null && transfer.provider_reference !== event.reference) {
     return { outcome: "refused", reason: "provider_reference_conflict" };
   }
-  if (
-    transfer.provider_reference === event.reference &&
-    transfer.provider_observed_at !== null &&
-    event.providerObservedAt <= transfer.provider_observed_at
-  ) {
-    return { outcome: "ignored" };
+  if (transfer.provider_observed_at !== null && transfer.provider_reference === event.reference) {
+    const lastObservedAt = parseStoredTimestamp(transfer.provider_observed_at);
+    if (!Number.isFinite(lastObservedAt)) {
+      return { outcome: "refused", reason: "provider_observation_unreadable" };
+    }
+    if (observedAt <= lastObservedAt) return { outcome: "ignored" };
   }
   return null;
 }

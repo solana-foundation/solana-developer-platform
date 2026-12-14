@@ -7,13 +7,18 @@ import { ACTIVE_PHASES_SQL } from "./custody-proposal-lifecycle";
 // Selection and metrics share this predicate: terminal rows and the other environment
 // must never inflate a queue the worker cannot drain. No pending-age cutoff.
 // Viewer claims only stamp the proposal, so failed provider reads must rotate by that
-// clock too.
+// clock too. A poll clock that cannot release a throttle sorts last.
 const PENDING = `WITH pending AS (
   SELECT CASE WHEN cp.kind = 'transfer' THEN 'transfer' ELSE 'signing' END AS kind,
     CASE WHEN cp.kind = 'transfer' THEN cp.payment_transfer_id ELSE cp.id END AS id,
     cp.organization_id, cp.project_id,
-    GREATEST(cp.updated_at, cp.last_polled_at, pt.updated_at) AS updated_at,
-    cp.created_at, cp.last_polled_at
+    CASE WHEN cp.last_polled_at IS NULL OR sdp_try_parse_timestamp(cp.last_polled_at) IS NOT NULL
+      THEN GREATEST(sdp_try_parse_timestamp(cp.updated_at),
+                    sdp_try_parse_timestamp(cp.last_polled_at),
+                    sdp_try_parse_timestamp(pt.updated_at))
+    END AS last_activity_at,
+    sdp_try_parse_timestamp(cp.created_at) AS created_at,
+    sdp_try_parse_timestamp(cp.last_polled_at) AS last_polled_at
   FROM custody_proposals cp JOIN projects p ON p.id = cp.project_id
   LEFT JOIN payment_transfers pt ON pt.id = cp.payment_transfer_id
     AND pt.organization_id = cp.organization_id AND pt.project_id = cp.project_id
@@ -46,7 +51,7 @@ export class FireblocksReconciliationRepository {
     return this.db.queryMany<FireblocksReconciliationCandidate>(
       `${PENDING}
       SELECT kind, id, organization_id, project_id FROM pending
-      ORDER BY updated_at ASC, id ASC, kind ASC LIMIT ?`,
+      ORDER BY last_activity_at ASC NULLS LAST, id ASC, kind ASC LIMIT ?`,
       [environment, limit]
     );
   }
@@ -57,12 +62,13 @@ export class FireblocksReconciliationRepository {
       pending: number;
       transfers: number;
       signing: number;
-      oldest_poll: string | null;
+      oldest_poll_ms: number | null;
     }>(
       `${PENDING}
       SELECT COUNT(*)::int AS pending, COUNT(*) FILTER (WHERE kind = 'transfer')::int AS transfers,
         COUNT(*) FILTER (WHERE kind = 'signing')::int AS signing,
-        MIN(COALESCE(last_polled_at, created_at)) AS oldest_poll FROM pending`,
+        (EXTRACT(EPOCH FROM MIN(COALESCE(last_polled_at, created_at))) * 1000)::float8 AS oldest_poll_ms
+      FROM pending`,
       [environment]
     );
     if (!row) throw new Error("Missing Fireblocks reconciliation aggregate");
@@ -70,8 +76,7 @@ export class FireblocksReconciliationRepository {
       pending: row.pending,
       transfers: row.transfers,
       signing: row.signing,
-      oldestUnpolledAgeMs:
-        row.oldest_poll === null ? 0 : Math.max(0, now - Date.parse(row.oldest_poll)),
+      oldestUnpolledAgeMs: row.oldest_poll_ms === null ? 0 : Math.max(0, now - row.oldest_poll_ms),
     };
   }
 }

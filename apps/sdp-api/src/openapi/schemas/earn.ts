@@ -131,7 +131,7 @@ const earnStrategySchema = z
     }),
     feeSponsored: z.boolean().openapi({
       description:
-        "Whether the configured paymaster can sponsor a wallet movement on this strategy. Preparation resolves the selected source's actual fee policy.",
+        "Whether SDP can sponsor a custody-wallet deposit in the strategy's deposit token for your project. Check the prepared operation's terms.fees for the actual payer.",
     }),
     createdAt: isoDateTimeSchema,
     updatedAt: isoDateTimeSchema,

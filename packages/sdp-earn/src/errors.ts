@@ -1,5 +1,6 @@
 import type { EarnProviderSettlementMismatchReason } from "@sdp/types/earn-provider-orders";
 import type { EarnProviderId } from "@sdp/types/provider-access";
+import type { EarnVaultPositionSnapshot } from "#/types";
 
 export type SdpEarnErrorCode =
   | "BAD_REQUEST"
@@ -42,6 +43,31 @@ export class SdpEarnError extends Error {
     super(message || DEFAULT_ERROR_MESSAGES[code], options);
     this.name = "SdpEarnError";
     this.statusCode = ERROR_STATUS_CODES[code];
+  }
+}
+
+/** An unavailable vault within an otherwise readable position batch. */
+export interface EarnVaultPositionReadFailure {
+  readonly providerReference: string;
+  readonly cause: unknown;
+}
+
+/** Preserves useful reads without making an incomplete batch look complete. */
+export class PartialEarnVaultPositionReadError extends SdpEarnError {
+  constructor(
+    readonly snapshots: readonly EarnVaultPositionSnapshot[],
+    readonly failures: readonly EarnVaultPositionReadFailure[]
+  ) {
+    super("PROVIDER_UNAVAILABLE", "Could not read all requested vault positions", undefined, {
+      cause: new AggregateError(
+        failures.map(
+          ({ providerReference, cause }) =>
+            new Error(`Vault ${providerReference} read failed`, { cause })
+        ),
+        "Vault position reads failed"
+      ),
+    });
+    this.name = "PartialEarnVaultPositionReadError";
   }
 }
 

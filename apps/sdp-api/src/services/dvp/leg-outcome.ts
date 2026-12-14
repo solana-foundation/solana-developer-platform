@@ -1,4 +1,5 @@
 import type { DvpLegOutcome, DvpTradeSide } from "@sdp/types/dvp";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import type { DvpLegTransfer } from "@/db/repositories/dvp-leg-transfer.repository";
 import type { DvpTradeRow } from "@/db/repositories/dvp-trade.repository";
 import { internalError } from "@/lib/errors";
@@ -19,7 +20,10 @@ export function observedAfterClose(trade: Pick<DvpTradeRow, "closedAt" | "observ
   if (trade.closedAt === null) {
     return true;
   }
-  return trade.observedAt !== null && Date.parse(trade.observedAt) >= Date.parse(trade.closedAt);
+  return (
+    trade.observedAt !== null &&
+    parseStoredTimestamp(trade.observedAt) >= parseStoredTimestamp(trade.closedAt)
+  );
 }
 
 /**

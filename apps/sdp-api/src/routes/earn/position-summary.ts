@@ -1,7 +1,10 @@
 import { sumDecimalAmounts } from "@sdp/payments/decimal";
-import type { EarnWalletPosition } from "@sdp/types/earn";
 import { isEarnVaultHoldingEmpty } from "@sdp/types/earn";
-import type { EarnCorePositionSummary, EarnCoreTokenTotal } from "@sdp/types/earn-core";
+import type {
+  EarnCorePositionSummary,
+  EarnCoreSummaryPosition,
+  EarnCoreTokenTotal,
+} from "@sdp/types/earn-core";
 import { internalError } from "@/lib/errors";
 import {
   combineSettledPrincipals,
@@ -69,7 +72,7 @@ export interface EarnPositionHolding {
 function toWalletPositionWire(
   holding: EarnPositionHolding,
   hydrated: HydratedVaultPositionValue | undefined
-): EarnWalletPosition {
+): EarnCoreSummaryPosition {
   return {
     id: holding.id,
     ownerAddress: holding.ownerAddress,
@@ -109,7 +112,7 @@ interface MutableStrategyTotal {
   providerReference: string;
   label: string;
   owners: Set<string>;
-  positions?: EarnWalletPosition[];
+  positions?: EarnCoreSummaryPosition[];
   positionCount: number;
   tokens: Map<string, MutableTokenTotal>;
 }

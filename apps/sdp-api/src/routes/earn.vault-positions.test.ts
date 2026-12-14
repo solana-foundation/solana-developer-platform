@@ -498,6 +498,8 @@ describe("GET /v1/earn/positions custody holdings", () => {
   });
 
   it.each([
+    ["unreadable timestamp", "zzzz", "seed-3"],
+    ["impossible date", "2026-02-29T00:00:00.000Z", "seed-3"],
     [
       "malformed timestamp",
       "not-a-timestamp",

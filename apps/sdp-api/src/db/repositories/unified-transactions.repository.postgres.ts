@@ -1,13 +1,24 @@
-import { normalizeStoredTimestamp } from "@sdp/types/timestamps";
+import { utcTimestampSchema } from "@sdp/types/timestamps";
 import {
   UNIFIED_TRANSACTION_MODULES,
   type UnifiedTransactionModule,
 } from "@sdp/types/unified-transactions";
 import { tokenFilterAliases } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
-import { appendStoredTimestampRange, buildInClause, escapeLikePattern } from "@/db/postgres-utils";
+import {
+  appendStoredTimestampRange,
+  buildInClause,
+  escapeLikePattern,
+  storedTimestampCursorUpperDay,
+  storedTimestampPageWindowSql,
+  storedTimestampWireRangeSql,
+} from "@/db/postgres-utils";
 import { badRequest } from "@/lib/errors";
-import { decodeKeysetCursor, encodeKeysetCursor } from "@/lib/keyset-cursor";
+import {
+  decodeTimestampKeysetCursor,
+  encodeTimestampKeysetCursor,
+  type TimestampCursorOrder,
+} from "@/lib/keyset-cursor";
 import { unifiedTransactionSchema } from "@/routes/transactions/schemas";
 import type {
   ListUnifiedTransactionsInput,
@@ -18,25 +29,49 @@ import type {
 const UNIFIED_TRANSACTION_COLUMNS = `id, module, kind, module_id AS "moduleId", module_status AS "moduleStatus",
   status AS "status", organization_id AS "organizationId", project_id AS "projectId",
   custody_wallet_id AS "custodyWalletId", custody_wallet_label AS "custodyWalletLabel", token, amount, counterparty_id AS "counterpartyId", signature,
-  created_at AS "createdAt"`;
+  created_at AS "rawCreatedAt", sdp_format_timestamp(sdp_try_parse_timestamp(created_at)) AS "createdAt"`;
+
+const CREATED_INSTANT = "sdp_try_parse_timestamp(created_at)";
 
 const cursorValueSchema = z.object({
   createdAt: z.string(),
   module: z.enum(UNIFIED_TRANSACTION_MODULES),
 });
 
-function parseCursor(cursor: string): {
+interface TransactionCursor {
   createdAt: string;
   module: UnifiedTransactionModule;
   id: string;
-} {
-  const envelope = decodeKeysetCursor(cursor);
+  order: TimestampCursorOrder;
+}
+
+function parseCursor(cursor: string): TransactionCursor {
+  const envelope = decodeTimestampKeysetCursor(cursor);
   const value =
     envelope === null ? null : cursorValueSchema.safeParse(readJsonOrNull(envelope.value));
   if (envelope === null || value === null || !value.success) {
     throw badRequest("Invalid transaction cursor");
   }
-  return { ...value.data, id: envelope.id };
+  if (envelope.order === "instant" && !utcTimestampSchema.safeParse(value.data.createdAt).success) {
+    throw badRequest("Invalid transaction cursor");
+  }
+  return { ...value.data, id: envelope.id, order: envelope.order };
+}
+
+function appendCursorClauses(cursor: TransactionCursor, clauses: string[], values: unknown[]) {
+  if (cursor.order === "legacy") {
+    clauses.push("(created_at, module, id) < (?, ?, ?)");
+  } else {
+    clauses.push(`(${CREATED_INSTANT}, module, id) < (sdp_parse_timestamp(?), ?, ?)`);
+  }
+  values.push(cursor.createdAt, cursor.module, cursor.id);
+  if (cursor.order === "instant") {
+    const rawUpperDay = storedTimestampCursorUpperDay(cursor.createdAt);
+    if (rawUpperDay !== undefined) {
+      clauses.push("created_at < ?");
+      values.push(rawUpperDay);
+    }
+  }
 }
 
 function readJsonOrNull(value: string): unknown {
@@ -81,7 +116,7 @@ export function createPostgresUnifiedTransactionsRepository(
       clauses.push(...permitted.clauses);
       values.push(...permitted.values);
       if (input.projectId !== null) {
-        clauses.push("project_id IS NOT DISTINCT FROM ?");
+        clauses.push("project_id = ?");
         values.push(input.projectId);
       }
       const equalFilters = [
@@ -122,34 +157,47 @@ export function createPostgresUnifiedTransactionsRepository(
         clauses,
         values
       );
-      if (input.cursor !== undefined) {
-        const cursor = parseCursor(input.cursor);
-        clauses.push("(created_at, module, id) < (?, ?, ?)");
-        values.push(cursor.createdAt, cursor.module, cursor.id);
+      const cursor = input.cursor === undefined ? null : parseCursor(input.cursor);
+      const order = cursor?.order ?? "instant";
+      const orderKey = order === "legacy" ? "created_at" : CREATED_INSTANT;
+      // Old cursors finish the walk in the original order because a different
+      // order can place previously returned rows after their cursor. Skip
+      // unreadable dates and instants outside the API year range in either order.
+      clauses.push(storedTimestampWireRangeSql("created_at"));
+      if (cursor !== null) {
+        appendCursorClauses(cursor, clauses, values);
       }
-      const result = await db.queryMany(
-        `SELECT ${UNIFIED_TRANSACTION_COLUMNS} FROM unified_transactions WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC, module DESC, id DESC LIMIT ?`,
-        [...values, input.limit + 1]
-      );
+      const where = clauses.join(" AND ");
+      const fetchLimit = input.limit + 1;
+      const window =
+        order === "instant"
+          ? storedTimestampPageWindowSql("unified_transactions", "created_at", where)
+          : "";
+      const statement = `SELECT ${UNIFIED_TRANSACTION_COLUMNS} FROM unified_transactions
+        WHERE ${where} ${window} ORDER BY ${orderKey} DESC, module DESC, id DESC LIMIT ?`;
+      const result =
+        order === "legacy"
+          ? await db.queryMany(statement, [...values, fetchLimit])
+          : await db.transaction(async (tx) => {
+              // The seed and final scan each expand the union view. For these
+              // short indexed pages the JIT compile cost dominates execution.
+              await tx.execute("SET LOCAL jit = off");
+              return tx.queryMany(statement, [...values, ...values, fetchLimit, fetchLimit]);
+            });
       const page = result.slice(0, input.limit);
-      const rows = page.map((row) => {
-        const createdAt = z.string().parse(row.createdAt);
-        return unifiedTransactionSchema.parse({
-          ...row,
-          createdAt: normalizeStoredTimestamp(createdAt),
-        });
-      });
+      const rows = page.map((row) => unifiedTransactionSchema.parse(row));
       if (result.length <= input.limit) {
         return { rows, nextCursor: null };
       }
       const last = rows[input.limit - 1];
-      // The cursor must use the exact value compared by the indexed text sort.
-      const orderedCreatedAt = z.string().parse(page[input.limit - 1].createdAt);
+      const orderedCreatedAt =
+        order === "legacy" ? z.string().parse(page[input.limit - 1].rawCreatedAt) : last.createdAt;
       return {
         rows,
-        nextCursor: encodeKeysetCursor(
+        nextCursor: encodeTimestampKeysetCursor(
           JSON.stringify({ createdAt: orderedCreatedAt, module: last.module }),
-          last.id
+          last.id,
+          order
         ),
       };
     },

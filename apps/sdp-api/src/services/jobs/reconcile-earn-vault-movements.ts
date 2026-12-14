@@ -60,9 +60,27 @@ export async function reconcileEarnVaultMovements(env: Env): Promise<void> {
   // Health must finish independently of slow provider and chain reads.
   const healthRun = readEarnRecoveryHealth(getDb(env), environment).then(
     (queues) => {
-      for (const queue of queues)
-        logEvent("info", { event: "sdp_api_earn_recovery_health", environment, ...queue });
-      return 0;
+      let healthErrors = 0;
+      for (const { queue, overdue_seconds, held_count, unreadable_timestamp_count } of queues) {
+        if (overdue_seconds === null) {
+          logEvent("error", {
+            event: "sdp_api_earn_recovery_health_failed",
+            environment,
+            queue,
+            unreadable_timestamp_count,
+          });
+          healthErrors = 1;
+          continue;
+        }
+        logEvent("info", {
+          event: "sdp_api_earn_recovery_health",
+          environment,
+          queue,
+          overdue_seconds,
+          held_count,
+        });
+      }
+      return healthErrors;
     },
     (cause: unknown) => {
       logEvent("error", {

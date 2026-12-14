@@ -1,7 +1,8 @@
 import { KORA_ENV_KEYS } from "@sdp/fee-payment";
 import type { FeePaymentEnv } from "@sdp/fee-payment/port";
 import { CUSTODY_MODES, type CustodyMode, type CustodyProvider } from "@sdp/types/custody";
-import type { RampProviderId } from "@sdp/types/provider-access";
+import type { MovementOf } from "@sdp/types/movements";
+import type { EarnProviderId, RampProviderId } from "@sdp/types/provider-access";
 import {
   isCustodyProviderInReleaseChannel,
   isModuleInReleaseChannel,
@@ -147,37 +148,45 @@ export function isEarnHastraDexExitConfigured(
   );
 }
 
+/** Deployment configuration used to select the fee payer for Earn. */
+export type EarnVaultSponsorshipEnv = Pick<Env, "EARN_VAULT_FEE_SPONSORSHIP_ENABLED"> &
+  FeePaymentEnv;
+
+type EarnSponsorshipPath = MovementOf<"earn"> | "swap_funded_deposit";
+
 /**
- * Whether Kora sponsors an Earn vault movement on `cluster`: both the network
- * fee and the share-ATA rent a first deposit needs.
- *
- * TAKES THE CLUSTER, and that is the whole point rather than an extra
- * parameter. One API process serves both clusters at once (a sandbox project is
- * devnet, a production project is mainnet-beta), deposits are environment-gated
- * but WITHDRAWALS DELIBERATELY ARE NOT (ADR 0002 forbids money-out inheriting a
- * money-in gate), and both directions share one fee decision. A single
- * deployment-global boolean would therefore flip mainnet withdrawals to
- * sponsored at the instant devnet deposits were enabled, against a paymaster
- * that may not exist for that cluster: a 5xx on a customer's exit path, which
- * is the one failure ADR 0002 rules out.
- *
- * Which clusters are sponsored is CONFIGURATION, not a list in code: the flag
- * must be on AND the deployment must have a Kora for the cluster (its
- * `KORA_<CLUSTER>_URL`). Opening
- * mainnet is therefore wiring the mainnet Kora into the deployment, after its
- * `fee_payer_policy` is opened and `sbp_mainnet_global` is enabled (PRO-1738);
- * closing it is removing that wiring, with no code change either way.
- *
- * Fail-closed on both axes: an unconfigured flag and an unconfigured cluster
- * each answer false, and callers fall back to the wallet paying its own way.
+ * Mainnet Earn paths admitted by the reviewed Kora policy. Before adding a
+ * path, verify the full transaction against Kora, including rent and any
+ * required user payment (PRO-2664).
+ */
+const MAINNET_EARN_SPONSORSHIP: readonly {
+  provider: EarnProviderId;
+  paths: readonly EarnSponsorshipPath[];
+}[] = [{ provider: "kamino", paths: ["earn.deposit", "earn.withdraw"] }];
+
+/**
+ * Select sponsorship in the movement's cluster. A swap-funded deposit has
+ * its own eligibility because its transaction includes an additional route.
+ * The signing boundary applies project authorization and spend limits.
  */
 export function isEarnVaultSponsorshipEnabled(
-  env: Pick<Env, "EARN_VAULT_FEE_SPONSORSHIP_ENABLED"> & FeePaymentEnv,
-  cluster: SolanaCluster
+  env: EarnVaultSponsorshipEnv,
+  scope: {
+    cluster: SolanaCluster;
+    provider: EarnProviderId | undefined;
+    movement: MovementOf<"earn">;
+    swapFundedDeposit?: boolean;
+  }
 ): boolean {
+  if (scope.provider === undefined) return false;
   if (!isTruthyFlag(env.EARN_VAULT_FEE_SPONSORSHIP_ENABLED)) return false;
-  // Keyed by cluster, not the scope: Earn's anonymous paths run without one (HOO-1881).
-  return Boolean(env[KORA_ENV_KEYS[cluster].serviceUrl]?.trim());
+  if (!env[KORA_ENV_KEYS[scope.cluster].serviceUrl]?.trim()) return false;
+  const path = scope.swapFundedDeposit ? "swap_funded_deposit" : scope.movement;
+  if (scope.cluster === "devnet") return path !== "swap_funded_deposit";
+
+  return MAINNET_EARN_SPONSORSHIP.some(
+    ({ provider, paths }) => provider === scope.provider && paths.includes(path)
+  );
 }
 
 /**

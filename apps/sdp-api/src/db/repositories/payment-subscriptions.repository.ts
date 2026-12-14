@@ -64,7 +64,7 @@ export interface PaymentSubscriptionRow {
   updated_at: string;
 }
 
-/** One row of `payment_subscription_prepared_transactions` (migration 0273). */
+/** One row of `payment_subscription_prepared_transactions` (migration 0280). */
 export interface PaymentSubscriptionPreparedTransactionRow {
   id: string;
   organization_id: string;
@@ -325,6 +325,8 @@ export interface GetPaymentSubscriptionCollectionAttemptByDueInput {
   subscriptionId: string;
   dueAt: string;
   statuses?: readonly PaymentSubscriptionCollectionAttemptStatus[];
+  /** Exclude attempts with a readable update time at or before this cutoff. */
+  updatedAfterOrUnreadable?: string;
 }
 
 export interface ListPaymentSubscriptionPlansResult {
@@ -457,7 +459,7 @@ export interface PaymentSubscriptionsRepository {
     checkedAt: string;
   }): Promise<void>;
   /**
-   * Transactions SDP built for a direct subscription's subscriber to sign (migration 0273). Each
+   * Transactions SDP built for a direct subscription's subscriber to sign (migration 0280). Each
    * write is a compare-and-swap on the row's status and returns null when it matched nothing.
    */
   /**

@@ -201,7 +201,7 @@ async function runSlot(
 }
 
 /**
- * Register every Cron Definition on node-cron, once per registration. A disabled definition's
+ * Register every Cron Definition on node-cron in UTC, once per registration. A disabled definition's
  * slots only log `disabled`; an enabled one's slot is skipped as `skipped_overlap` while the
  * same registration's previous run is in flight (for at most `CRON_SLOT_DEADLINE_MS`), otherwise
  * its work runs and the promise is handed to the background runner so shutdown drains it.
@@ -347,7 +347,7 @@ export function startCron(deps: CronDeps): CronHandle | null {
           })
         );
       };
-      tasks.push(schedule(definition.schedule, fire));
+      tasks.push(schedule(definition.schedule, fire, { timezone: "UTC" }));
       if (definition.runOnStart === true) {
         fire();
       }

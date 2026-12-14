@@ -1,9 +1,12 @@
 import type { DatabaseClient as AppDb } from "@/db/client";
+import { appendStoredTimestampRange } from "@/db/postgres-utils";
 import type {
   RecordSecretRetirementInput,
   SecretRetirementRow,
   SecretRetirementsRepository,
 } from "./secret-retirement.repository";
+
+const RETIREMENT_DUE = "sdp_try_parse_timestamp(next_attempt_at) <= ?::timestamptz";
 
 function mapRow(row: Record<string, unknown>): SecretRetirementRow {
   return {
@@ -101,14 +104,24 @@ export function createPostgresSecretRetirementsRepository(db: AppDb): SecretReti
     },
 
     async listDueRetirements(params) {
+      const clauses: string[] = [];
+      const values: unknown[] = [];
+      appendStoredTimestampRange(
+        "next_attempt_at",
+        { from: undefined, to: params.dueBefore },
+        clauses,
+        values
+      );
       const result = await db
         .prepare(
-          `SELECT * FROM secret_retirements
-             WHERE next_attempt_at <= ?
-             ORDER BY next_attempt_at ASC
+          `SELECT id, organization_id, source_id, storage_backend, secret_ref, secret_version_ref,
+                  attempt_count, last_error, next_attempt_at, created_at, updated_at
+             FROM secret_retirements
+             WHERE ${clauses.join(" AND ")}
+             ORDER BY sdp_try_parse_timestamp(next_attempt_at), id
              LIMIT ?`
         )
-        .bind(params.dueBefore, params.limit)
+        .bind(...values, params.limit)
         .all<Record<string, unknown>>();
       return result.results.map(mapRow);
     },
@@ -127,10 +140,10 @@ export function createPostgresSecretRetirementsRepository(db: AppDb): SecretReti
              SET attempt_count = attempt_count + 1,
                  next_attempt_at = ?,
                  updated_at = sdp_iso_now()
-           WHERE id = ? AND attempt_count = ?
+           WHERE id = ? AND attempt_count = ? AND ${RETIREMENT_DUE}
            RETURNING id`
         )
-        .bind(params.nextAttemptAt, params.id, params.expectedAttemptCount)
+        .bind(params.nextAttemptAt, params.id, params.expectedAttemptCount, params.dueBefore)
         .first<{ id: string }>();
       return Boolean(row);
     },

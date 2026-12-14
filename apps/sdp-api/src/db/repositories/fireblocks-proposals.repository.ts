@@ -291,18 +291,20 @@ export class FireblocksProposalsRepository {
 
   async claimPoll(id: string): Promise<boolean> {
     // Poll claiming changes scheduling only, never the authority worker's clock.
+    const now = Date.now();
     return (
       (await this.db.queryOne(
         `UPDATE custody_proposals SET last_polled_at = ?
         WHERE id = ? AND organization_id = ? AND project_id = ? AND kind = 'sign_only'
           AND status = 'active' AND provider_phase IN (${ACTIVE_PHASES_SQL})
-          AND (last_polled_at IS NULL OR last_polled_at < ?) RETURNING id`,
+          AND (last_polled_at IS NULL OR sdp_try_parse_timestamp(last_polled_at) < ?::timestamptz)
+          RETURNING id`,
         [
-          new Date().toISOString(),
+          new Date(now).toISOString(),
           id,
           this.scope.organizationId,
           this.scope.projectId,
-          new Date(Date.now() - 15_000).toISOString(),
+          new Date(now - 15_000).toISOString(),
         ]
       )) !== null
     );

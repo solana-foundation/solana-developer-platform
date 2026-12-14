@@ -25,6 +25,7 @@
 
 import { createHash } from "node:crypto";
 import { createClusterRpc } from "@sdp/rpc/factory";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import type { Signature } from "@solana/kit";
 import { getDb } from "@/db/client";
 import {
@@ -143,11 +144,12 @@ async function resolveExisting(
     return { kind: "replay", side: existing.side, attempt: existing.attempt };
   }
 
-  const staleBefore = new Date(Date.now() - ABANDONED_AFTER_MS).toISOString();
+  const staleBeforeMs = Date.now() - ABANDONED_AFTER_MS;
+  const staleBefore = new Date(staleBeforeMs).toISOString();
   if (existing.attempt === null) {
     // Nothing signed: either still on its way to a signature, or it died first.
     if (
-      Date.parse(existing.updatedAt) >= Date.parse(staleBefore) ||
+      !(parseStoredTimestamp(existing.updatedAt) < staleBeforeMs) ||
       !(await requests.retake(existing.id, null, staleBefore))
     ) {
       throw conflict(STILL_RUNNING);
