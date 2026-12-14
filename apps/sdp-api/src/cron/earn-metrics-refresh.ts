@@ -161,6 +161,10 @@ async function refreshProviderMetrics(
 
   let metrics: ProviderStrategyMetrics[] | undefined;
   const startedAt = Date.now();
+  // Stamped when the read STARTS: the repository applies these figures only if
+  // no write already holds figures read later, so a slow response can never
+  // replace newer ones (the catalogue sync stamps the same way).
+  const observedAt = new Date(startedAt).toISOString();
   try {
     metrics = await withDeadline(
       client.listStrategyMetrics(ctx),
@@ -203,7 +207,6 @@ async function refreshProviderMetrics(
     return;
   }
 
-  const observedAt = new Date().toISOString();
   // Figure anomaly check (PRO-1867) against the stored shelf BEFORE the
   // writes. Read-only and never fatal; entries for references the catalogue
   // does not hold are skipped exactly as the update below no-ops on them.
@@ -247,6 +250,7 @@ async function refreshProviderMetrics(
     currentApy: entry.currentApy ?? null,
     rateObservedAt: entry.currentApy === undefined ? null : observedAt,
     riskMetadata: entry.riskMetadata ?? {},
+    observedAt,
   }));
   try {
     updated = await repo.updateStrategyMetricsBatch(updates);

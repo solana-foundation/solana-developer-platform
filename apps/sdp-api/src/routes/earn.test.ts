@@ -96,6 +96,7 @@ beforeEach(async () => {
 
 async function strategy(overrides: Partial<UpsertEarnStrategyInput> = {}) {
   const row = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
+    observedAt: new Date().toISOString(),
     provider: "kamino",
     providerReference: crypto.randomUUID(),
     name: "Indexed USDC strategy",

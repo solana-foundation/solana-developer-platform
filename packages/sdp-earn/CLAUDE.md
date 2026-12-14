@@ -465,7 +465,7 @@ wrongly. So the volatile figures have a second pass —
 `cron/earn-metrics-refresh.ts`, every 5 minutes — driven by the optional
 `EarnLiveMetricsProvider` capability (`supportsLiveMetrics`).
 
-Two properties keep it from fighting the sync, and both are load-bearing:
+Three properties keep it from fighting the sync, and all are load-bearing:
 
 - **It can only UPDATE.** The normal path sends one atomic
   `updateStrategyMetricsBatch` per provider/environment; it matches on
@@ -477,7 +477,13 @@ Two properties keep it from fighting the sync, and both are load-bearing:
   only catalogued rows land.
 - **It cannot change what a strategy IS.** `UpdateEarnStrategyMetricsInput`
   carries rate observations and volatile risk metadata only. Metadata is
-  merged so `curator` (which the sync derives) survives.
+  merged so `curator` (which the sync derives) survives, and only the figure
+  keys (`EARN_STRATEGY_FIGURE_KEYS`) are written.
+- **Neither pass can move figures backwards.** Both stamp their writes with
+  when the provider read STARTED, and the repository applies a write only if
+  the row holds no figures read later (`metrics_observed_at`, migration 0278).
+  A slow catalogue read that finishes after a refresh keeps the refresh's
+  figures and still applies its catalogue-owned fields.
 
 `ProviderStrategySnapshot.rateObservedAt` records when SDP observed the
 provider-reported APY. The catalogue pass stamps a rate when its snapshot has

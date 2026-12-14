@@ -19,7 +19,7 @@ import type {
   UpdateEarnStrategyMetricsInput,
   UpsertEarnStrategyInput,
 } from "./earn.repository";
-import { generateEarnStrategyId } from "./earn.repository";
+import { EARN_STRATEGY_FIGURE_KEYS, generateEarnStrategyId } from "./earn.repository";
 import { earnTitleColumnsSql, earnTitleListReadSql } from "./earn-title-overrides";
 
 /**
@@ -53,6 +53,8 @@ function mapStrategyRow(row: Record<string, unknown>): EarnStrategyRow {
     apy_type: row.apy_type as EarnApyType,
     current_apy: row.current_apy as string | null,
     rate_observed_at: (row.rate_observed_at as string | null | undefined) ?? null,
+    metrics_observed_at: instantOrNull(row.metrics_observed_at),
+    catalogue_observed_at: instantOrNull(row.catalogue_observed_at),
     liquidity_term: row.liquidity_term as EarnLiquidityTerm,
     redemption_delay_days: row.redemption_delay_days as number | null,
     risk_metadata: row.risk_metadata as EarnStrategyRiskMetadata,
@@ -65,6 +67,45 @@ function mapStrategyRow(row: Record<string, unknown>): EarnStrategyRow {
     updated_at: row.updated_at as string,
   };
 }
+
+/** A `timestamptz` column as ISO 8601 UTC text; the driver returns a Date. */
+function instantOrNull(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  return value instanceof Date ? value.toISOString() : String(value);
+}
+
+/**
+ * The observation stamp a write carries: when its provider read STARTED. It is
+ * compared against stored stamps, so a value that does not parse as an instant
+ * is a caller bug, refused before it reaches SQL.
+ */
+function observationStamp(observedAt: string): string {
+  const ms = Date.parse(observedAt);
+  if (!Number.isFinite(ms)) {
+    throw new Error(`earn strategy write: observedAt is not an instant (${observedAt})`);
+  }
+  return new Date(ms).toISOString();
+}
+
+/** Only the figure keys of a metadata bag: what a metrics write may touch. */
+function figureKeysOf(metadata: EarnStrategyRiskMetadata): EarnStrategyRiskMetadata {
+  const figures: Record<string, unknown> = {};
+  for (const key of EARN_STRATEGY_FIGURE_KEYS) {
+    if (Object.hasOwn(metadata, key)) figures[key] = metadata[key];
+  }
+  return figures as EarnStrategyRiskMetadata;
+}
+
+// Static SQL generated from EARN_STRATEGY_FIGURE_KEYS (identifier-safe literals).
+const FIGURE_KEYS_ARRAY_SQL = `ARRAY[${EARN_STRATEGY_FIGURE_KEYS.map((key) => `'${key}'`).join(", ")}]::text[]`;
+const STORED_FIGURES_SQL = `jsonb_strip_nulls(jsonb_build_object(${EARN_STRATEGY_FIGURE_KEYS.map(
+  (key) => `'${key}', earn_strategies.risk_metadata->'${key}'`
+).join(", ")}))`;
+
+// Whether the incoming catalogue snapshot read its figures no earlier than the
+// stored ones. A NULL stored stamp predates stamping, so any stamp is newer.
+const CATALOGUE_FIGURES_FRESH_SQL = `(earn_strategies.metrics_observed_at IS NULL
+      OR EXCLUDED.metrics_observed_at >= earn_strategies.metrics_observed_at)`;
 
 // Titles are curated reference data, independent of catalogue syncs. `name`
 // stays the stored provider name so an unmapped or archived override uses it
@@ -109,6 +150,19 @@ async function selectStrategyPage(
   };
 }
 
+/**
+ * The catalogue upsert, guarded on observation stamps.
+ *
+ * - The whole update applies only if this snapshot was read no earlier than
+ *   the read that last wrote the row (`catalogue_observed_at`). An older pass
+ *   finishing late changes nothing, so it cannot reactivate a row a newer pass
+ *   delisted or restore an older name, mint or cluster.
+ * - The figures (rate and the figure keys of `risk_metadata`) apply only if
+ *   the snapshot is also no older than the stored figures
+ *   (`metrics_observed_at`), which the metrics refresh may have written after
+ *   this read started. Otherwise the stored figures stay and the rest of the
+ *   snapshot still applies.
+ */
 const STRATEGY_UPSERT_CONFLICT_SQL = `ON CONFLICT (provider, provider_reference, environment)
   DO UPDATE SET
     name = EXCLUDED.name,
@@ -117,8 +171,10 @@ const STRATEGY_UPSERT_CONFLICT_SQL = `ON CONFLICT (provider, provider_reference,
     deposit_mints = EXCLUDED.deposit_mints,
     share_mint = EXCLUDED.share_mint,
     apy_type = EXCLUDED.apy_type,
-    current_apy = EXCLUDED.current_apy,
+    current_apy = CASE WHEN ${CATALOGUE_FIGURES_FRESH_SQL}
+      THEN EXCLUDED.current_apy ELSE earn_strategies.current_apy END,
     rate_observed_at = CASE
+      WHEN NOT ${CATALOGUE_FIGURES_FRESH_SQL} THEN earn_strategies.rate_observed_at
       WHEN EXCLUDED.current_apy IS NULL THEN NULL
       WHEN EXCLUDED.rate_observed_at IS NOT NULL THEN EXCLUDED.rate_observed_at
       WHEN EXCLUDED.current_apy IS DISTINCT FROM earn_strategies.current_apy THEN NULL
@@ -126,7 +182,13 @@ const STRATEGY_UPSERT_CONFLICT_SQL = `ON CONFLICT (provider, provider_reference,
     END,
     liquidity_term = EXCLUDED.liquidity_term,
     redemption_delay_days = EXCLUDED.redemption_delay_days,
-    risk_metadata = EXCLUDED.risk_metadata,
+    risk_metadata = CASE WHEN ${CATALOGUE_FIGURES_FRESH_SQL}
+      THEN EXCLUDED.risk_metadata
+      ELSE (EXCLUDED.risk_metadata - ${FIGURE_KEYS_ARRAY_SQL}) || ${STORED_FIGURES_SQL}
+    END,
+    metrics_observed_at = CASE WHEN ${CATALOGUE_FIGURES_FRESH_SQL}
+      THEN EXCLUDED.metrics_observed_at ELSE earn_strategies.metrics_observed_at END,
+    catalogue_observed_at = EXCLUDED.catalogue_observed_at,
     host_cluster = EXCLUDED.host_cluster,
     -- Migration 0099 clears the tombstone marker when an operator updates
     -- status. A sync-owned delisting may be reactivated when the provider
@@ -141,7 +203,9 @@ const STRATEGY_UPSERT_CONFLICT_SQL = `ON CONFLICT (provider, provider_reference,
       ELSE EXCLUDED.status
     END,
     catalogue_delisted_at = NULL,
-    updated_at = sdp_iso_now()`;
+    updated_at = sdp_iso_now()
+  WHERE earn_strategies.catalogue_observed_at IS NULL
+     OR EXCLUDED.catalogue_observed_at >= earn_strategies.catalogue_observed_at`;
 
 function strategyBatchRecord(input: UpsertEarnStrategyInput) {
   return {
@@ -162,6 +226,7 @@ function strategyBatchRecord(input: UpsertEarnStrategyInput) {
     status: input.status,
     host_cluster: input.hostCluster,
     environment: input.environment,
+    observed_at: observationStamp(input.observedAt),
   };
 }
 
@@ -172,7 +237,8 @@ function metricsBatchRecord(input: UpdateEarnStrategyMetricsInput) {
     environment: input.environment,
     current_apy: input.currentApy,
     rate_observed_at: input.currentApy === null ? null : (input.rateObservedAt ?? null),
-    risk_metadata: input.riskMetadata ?? {},
+    risk_metadata: figureKeysOf(input.riskMetadata ?? {}),
+    observed_at: observationStamp(input.observedAt),
   };
 }
 
@@ -214,6 +280,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
   return {
     async upsertStrategy(input: UpsertEarnStrategyInput) {
       const id = generateEarnStrategyId();
+      const observedAt = observationStamp(input.observedAt);
 
       const row = await db
         .prepare(
@@ -221,8 +288,10 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
              id, provider, provider_reference, name,
              source_kind, underlying_source, deposit_mints, share_mint,
              apy_type, current_apy, rate_observed_at, liquidity_term, redemption_delay_days,
-             risk_metadata, status, host_cluster, environment
-           ) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?)
+             risk_metadata, status, host_cluster, environment,
+             metrics_observed_at, catalogue_observed_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?,
+             ?::timestamptz, ?::timestamptz)
            ${STRATEGY_UPSERT_CONFLICT_SQL}
            RETURNING ${STRATEGY_COLUMNS_SQL}`
         )
@@ -243,7 +312,9 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
           JSON.stringify(input.riskMetadata ?? {}),
           input.status,
           input.hostCluster,
-          input.environment
+          input.environment,
+          observedAt,
+          observedAt
         )
         .first<Record<string, unknown>>();
 
@@ -273,20 +344,23 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
                  risk_metadata JSONB,
                  status TEXT,
                  host_cluster TEXT,
-                 environment TEXT
+                 environment TEXT,
+                 observed_at TEXT
                )
            ), upserted AS (
              INSERT INTO earn_strategies (
                id, provider, provider_reference, name,
                source_kind, underlying_source, deposit_mints, share_mint,
                apy_type, current_apy, rate_observed_at, liquidity_term, redemption_delay_days,
-               risk_metadata, status, host_cluster, environment
+               risk_metadata, status, host_cluster, environment,
+               metrics_observed_at, catalogue_observed_at
              )
              SELECT
                id, provider, provider_reference, name,
                source_kind, underlying_source, deposit_mints, share_mint,
                apy_type, current_apy, rate_observed_at, liquidity_term, redemption_delay_days,
-               risk_metadata, status, host_cluster, environment
+               risk_metadata, status, host_cluster, environment,
+               observed_at::timestamptz, observed_at::timestamptz
              FROM incoming
              ${STRATEGY_UPSERT_CONFLICT_SQL}
              RETURNING id
@@ -302,12 +376,17 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
       // `||` merges the incoming keys over the stored object, so a refresh that
       // reports only tvlUsd and holders leaves curator (which the hourly sync
       // derives) exactly as it was. A plain assignment here would silently
-      // strip every field the refresh does not carry.
+      // strip every field the refresh does not carry. Only figure keys are
+      // merged (`figureKeysOf`).
       //
       // No status predicate: refreshing an operator-PAUSED row's rate is
       // correct — the pause stops deposits, it does not freeze the vault's
       // real-world numbers, and an operator deciding whether to unpause wants
       // the current figures, not the ones from the moment they stopped it.
+      //
+      // The stamp predicate is what keeps figures monotonic: a read that
+      // started before the stored figures were read matches nothing.
+      const observedAt = observationStamp(input.observedAt);
       const row = await db
         .prepare(
           `UPDATE earn_strategies
@@ -319,8 +398,10 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
                   END,
                   current_apy = ?,
                   risk_metadata = risk_metadata || ?::jsonb,
+                  metrics_observed_at = ?::timestamptz,
                   updated_at = sdp_iso_now()
             WHERE provider = ? AND provider_reference = ? AND environment = ?
+              AND (metrics_observed_at IS NULL OR metrics_observed_at <= ?::timestamptz)
             RETURNING id`
         )
         .bind(
@@ -329,10 +410,12 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
           input.rateObservedAt ?? null,
           input.currentApy,
           input.currentApy,
-          JSON.stringify(input.riskMetadata ?? {}),
+          JSON.stringify(figureKeysOf(input.riskMetadata ?? {})),
+          observedAt,
           input.provider,
           input.providerReference,
-          input.environment
+          input.environment,
+          observedAt
         )
         .first<Record<string, unknown>>();
       return row !== null && row !== undefined;
@@ -350,7 +433,8 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
                  environment TEXT,
                  current_apy TEXT,
                  rate_observed_at TEXT,
-                 risk_metadata JSONB
+                 risk_metadata JSONB,
+                 observed_at TEXT
                )
            ), updated AS (
              UPDATE earn_strategies strategy
@@ -362,11 +446,14 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
                     END,
                     current_apy = incoming.current_apy,
                     risk_metadata = strategy.risk_metadata || incoming.risk_metadata,
+                    metrics_observed_at = incoming.observed_at::timestamptz,
                     updated_at = sdp_iso_now()
                FROM incoming
               WHERE strategy.provider = incoming.provider
                 AND strategy.provider_reference = incoming.provider_reference
                 AND strategy.environment = incoming.environment
+                AND (strategy.metrics_observed_at IS NULL
+                     OR strategy.metrics_observed_at <= incoming.observed_at::timestamptz)
              RETURNING strategy.id
            )
            SELECT COUNT(*)::int AS count FROM updated`
@@ -433,6 +520,10 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
         throw new Error("deprecateUnlistedStrategies: allowEmptyKeepSet requires a cluster scope");
       }
 
+      // A row a later catalogue read already wrote (relisted, say) is not this
+      // pass's to delist. Stamping the delisting keeps an older pass that
+      // finishes after this one from reactivating the row.
+      const observedAt = observationStamp(input.observedAt);
       const conditions = ["provider = ?", "environment = ?", "status = 'active'"];
       const bindings: unknown[] = [input.provider, input.environment];
       if (input.hostCluster) {
@@ -452,11 +543,13 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
           `UPDATE earn_strategies
               SET status = 'deprecated',
                   catalogue_delisted_at = sdp_iso_now(),
+                  catalogue_observed_at = ?::timestamptz,
                   updated_at = sdp_iso_now()
-            WHERE ${conditions.join("\n              AND ")}
+            WHERE (catalogue_observed_at IS NULL OR catalogue_observed_at <= ?::timestamptz)
+              AND ${conditions.join("\n              AND ")}
             RETURNING provider_reference`
         )
-        .bind(...bindings)
+        .bind(observedAt, observedAt, ...bindings)
         .all<{ provider_reference: string }>();
 
       return (rows.results ?? []).map((row) => row.provider_reference);
@@ -536,14 +629,34 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
         // the decimal text the same way keeps this filter from excluding a row
         // admission admits. The JSON guard prevents malformed stored metadata
         // from turning a discovery read into a cast error.
-        conditions.push(`(COALESCE(earn_strategies.host_cluster, ?) = 'devnet' OR
+        //
+        // The figure must also be recent (`areEarnFiguresFresh`): the cutoff
+        // is the live-metrics one for a row the metrics refresh covers and the
+        // catalogue one otherwise, and a row with no stamp never matches.
+        const freshness = input.figureFreshness;
+        if (freshness === undefined) {
+          throw new Error("listStrategies: shelfEntries requires figureFreshness");
+        }
+        const environmentCluster = CLUSTER_BY_SDP_ENVIRONMENT[input.environment];
+        conditions.push(`(COALESCE(earn_strategies.host_cluster, ?) = 'devnet' OR (
           CASE WHEN jsonb_typeof(risk_metadata->'tvlUsd') = 'number'
             THEN (risk_metadata->>'tvlUsd')::double precision BETWEEN ? AND ?
-            ELSE FALSE END)`);
+            ELSE FALSE END
+          AND earn_strategies.metrics_observed_at >= CASE
+            WHEN COALESCE(earn_strategies.host_cluster, ?) = ?
+              AND earn_strategies.provider = ANY(?)
+              THEN ?::timestamptz
+            ELSE ?::timestamptz
+          END))`);
         bindings.push(
-          CLUSTER_BY_SDP_ENVIRONMENT[input.environment],
+          environmentCluster,
           EARN_MIN_DEPOSIT_TVL_USD,
-          Number.MAX_SAFE_INTEGER
+          Number.MAX_SAFE_INTEGER,
+          environmentCluster,
+          environmentCluster,
+          [...freshness.liveMetricsProviders],
+          freshness.liveMetricsObservedAfter,
+          freshness.catalogueObservedAfter
         );
       }
 

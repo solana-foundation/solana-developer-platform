@@ -114,6 +114,7 @@ describe("refreshEarnStrategyMetrics", () => {
           currentApy: "0.051",
           rateObservedAt: expect.any(String),
           riskMetadata: { tvlUsd: 1_000_000 },
+          observedAt: expect.any(String),
         },
         {
           provider: "kamino",
@@ -122,10 +123,32 @@ describe("refreshEarnStrategyMetrics", () => {
           currentApy: "0.062",
           rateObservedAt: expect.any(String),
           riskMetadata: { tvlUsd: 1_000_000 },
+          observedAt: expect.any(String),
         },
       ]);
     }
   );
+
+  it("stamps figures with when the provider read started, not when it returned", async () => {
+    const readStartedAt = Date.parse("2026-12-14T12:00:00.000Z");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(readStartedAt);
+      mocks.providerClients.kamino = liveMetricsProvider("kamino", async () => {
+        // The response comes back fifteen seconds later.
+        vi.setSystemTime(readStartedAt + 15_000);
+        return [metrics("vault-a", "0.051")];
+      });
+      await refreshIn("production");
+    } finally {
+      vi.useRealTimers();
+    }
+    const [update] = mocks.updateStrategyMetrics.mock.calls[0] ?? [];
+    expect(update).toMatchObject({
+      observedAt: new Date(readStartedAt).toISOString(),
+      rateObservedAt: new Date(readStartedAt).toISOString(),
+    });
+  });
 
   it("emits a figure anomaly on a 10x APY jump against the stored row, and still writes it (PRO-1867)", async () => {
     mocks.listStrategyFigures.mockResolvedValue([

@@ -259,6 +259,39 @@ describe("runEarnCatalogueSyncIfDue", () => {
     }
   });
 
+  it("stamps each lane with when its provider read started, not when it returned", async () => {
+    const readStartedAt = Date.parse("2026-12-14T12:00:00.000Z");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(readStartedAt);
+      const listStrategies = vi.fn(async (ctx: EarnRuntimeContext) => {
+        // Each read answers thirty seconds after it started.
+        const startedAt = Date.now();
+        vi.setSystemTime(startedAt + 30_000);
+        return ctx.environment === "production"
+          ? [makeSnapshot("kamino-mainnet", "mainnet-beta")]
+          : [makeSnapshot("kamino-devnet", "devnet")];
+      });
+      installProviders({ kamino: makeProvider("kamino", listStrategies) });
+      await runEarnCatalogueSyncIfDue(env);
+    } finally {
+      vi.useRealTimers();
+    }
+    const written = [
+      ...mocks.upsertStrategy.mock.calls.map(([input]) => input),
+      ...mocks.upsertStrategies.mock.calls.flatMap(([inputs]) => inputs),
+    ] as { providerReference: string; environment: string; observedAt: string }[];
+    const stamp = (reference: string, environment: string) =>
+      written.find((row) => row.providerReference === reference && row.environment === environment)
+        ?.observedAt;
+    const productionRead = new Date(readStartedAt).toISOString();
+    expect(stamp("kamino-mainnet", "production")).toBe(productionRead);
+    // The sandbox mirror carries production's snapshot, and so its stamp.
+    expect(stamp("kamino-mainnet", "sandbox")).toBe(productionRead);
+    // The sandbox's own read started after production's answered.
+    expect(stamp("kamino-devnet", "sandbox")).toBe(new Date(readStartedAt + 30_000).toISOString());
+  });
+
   it("skips a provider whose slot a live claim holds while the others sync", async () => {
     const syncEvents = recordLoggedEvents([SYNC_EVENT]);
     const claim = liveClaim();
@@ -616,6 +649,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
     expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledTimes(2);
     for (const provider of ["perena", "upshift"]) {
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+        observedAt: expect.any(String),
         provider,
         environment: "sandbox",
         hostCluster: "mainnet-beta",
@@ -656,6 +690,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
       })
     );
     expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+      observedAt: expect.any(String),
       provider: "kamino",
       environment: "sandbox",
       hostCluster: "mainnet-beta",
@@ -709,6 +744,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
     await runEarnCatalogueSyncIfDue({ ...env, SDP_ALLOW_PRODUCTION_PROJECTS: "false" });
 
     expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+      observedAt: expect.any(String),
       provider: "veda",
       environment: "sandbox",
       hostCluster: "mainnet-beta",
@@ -760,18 +796,21 @@ describe("runEarnCatalogueSyncIfDue", () => {
     // rows this pass: a reliable answer, so the empty keep set is authorized).
     expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledTimes(3);
     expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+      observedAt: expect.any(String),
       provider: "upshift",
       environment: "production",
       hostCluster: undefined,
       listedProviderReferences: ["kamino-allez-usdc", "kamino-steakhouse-usdc"],
     });
     expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+      observedAt: expect.any(String),
       provider: "upshift",
       environment: "sandbox",
       hostCluster: "devnet",
       listedProviderReferences: ["kamino-allez-usdc", "kamino-steakhouse-usdc"],
     });
     expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+      observedAt: expect.any(String),
       provider: "upshift",
       environment: "sandbox",
       hostCluster: "mainnet-beta",
@@ -790,6 +829,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
       hostCluster: "mainnet-beta",
       listedProviderReferences: [],
       allowEmptyKeepSet: true,
+      observedAt: expect.any(String),
     };
 
     installProviders({
@@ -883,18 +923,21 @@ describe("runEarnCatalogueSyncIfDue", () => {
       // cannot reach the mirrored mainnet rows and vice versa.
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledTimes(3);
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+        observedAt: expect.any(String),
         provider: "kamino",
         environment: "production",
         hostCluster: undefined,
         listedProviderReferences: ["mainnet-vault"],
       });
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+        observedAt: expect.any(String),
         provider: "kamino",
         environment: "sandbox",
         hostCluster: "devnet",
         listedProviderReferences: ["devnet-vault"],
       });
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+        observedAt: expect.any(String),
         provider: "kamino",
         environment: "sandbox",
         hostCluster: "mainnet-beta",
@@ -922,6 +965,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
         expect.objectContaining({ providerReference: "devnet-vault", environment: "sandbox" })
       );
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledExactlyOnceWith({
+        observedAt: expect.any(String),
         provider: "kamino",
         environment: "sandbox",
         hostCluster: "devnet",
@@ -950,6 +994,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
       );
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledTimes(2);
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+        observedAt: expect.any(String),
         provider: "upshift",
         environment: "sandbox",
         hostCluster: "mainnet-beta",
@@ -969,6 +1014,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
 
       await runEarnCatalogueSyncIfDue(env);
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+        observedAt: expect.any(String),
         provider: "kamino",
         environment: "sandbox",
         hostCluster: "mainnet-beta",
@@ -999,6 +1045,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
         })
       );
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+        observedAt: expect.any(String),
         provider: "veda",
         environment: "sandbox",
         hostCluster: "mainnet-beta",
@@ -1066,6 +1113,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
         })
       );
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+        observedAt: expect.any(String),
         provider: "upshift",
         environment: "sandbox",
         hostCluster: "mainnet-beta",
@@ -1101,6 +1149,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
       // delist ran with the collided reference protected in its keep set.
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledTimes(2);
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+        observedAt: expect.any(String),
         provider: "upshift",
         environment: "sandbox",
         hostCluster: "mainnet-beta",

@@ -1,6 +1,7 @@
 import { hasEarnDepositTvl } from "@sdp/types/earn-shelf";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
+import { earnFigureFreshnessCutoffs } from "@/services/earn/strategy-figure-freshness";
 
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { env } from "@/test/helpers/env";
@@ -84,6 +85,7 @@ describe("EarnRepository (postgres)", () => {
       status: "active",
       hostCluster: "devnet",
       environment: "sandbox",
+      observedAt: new Date().toISOString(),
       ...overrides,
     };
   }
@@ -399,6 +401,7 @@ describe("EarnRepository (postgres)", () => {
       environment: "sandbox" as const,
       currentApy: "0.0731",
       riskMetadata: { tvlUsd: 4_200_000 },
+      observedAt: new Date().toISOString(),
       ...overrides,
     });
 
@@ -503,6 +506,228 @@ describe("EarnRepository (postgres)", () => {
    * The "before" the anomaly check (PRO-1867) diffs against: the whole stored
    * shelf for one (provider, environment), every status and both clusters.
    */
+  /**
+   * Every write carries the moment its provider read started, and applies only
+   * if no stored data was read later. The catalogue sync and the metrics
+   * refresh both write the figures, so a slow read finishing last must not put
+   * older figures back.
+   */
+  describe("observation stamps", () => {
+    const at = (offsetMs: number) =>
+      new Date(Date.parse("2026-12-14T12:00:00.000Z") + offsetMs).toISOString();
+    const T0 = at(0);
+    const T1 = at(60_000);
+    const T2 = at(120_000);
+    const T3 = at(180_000);
+
+    async function stored() {
+      const row = await repo.getStrategyByReference({
+        provider: "veda",
+        providerReference: "vault-usdc-prime",
+        environment: "sandbox",
+      });
+      if (row === null) throw new Error("missing strategy");
+      return row;
+    }
+
+    it("keeps newer figures when a slower catalogue read lands after them", async () => {
+      await seedStrategy({
+        observedAt: T0,
+        riskMetadata: { curator: "gauntlet", tvlUsd: 20_000_000 },
+      });
+      // Metrics read at T2 reports TVL below the floor.
+      expect(
+        await repo.updateStrategyMetrics({
+          provider: "veda",
+          providerReference: "vault-usdc-prime",
+          environment: "sandbox",
+          currentApy: "0.04",
+          riskMetadata: { tvlUsd: 9_000_000, holders: 12 },
+          observedAt: T2,
+        })
+      ).toBe(true);
+      // A catalogue read that started at T1 finishes after that write.
+      await repo.upsertStrategy(
+        strategyInput({
+          observedAt: T1,
+          name: "USDC Prime Vault (renamed)",
+          currentApy: "0.09",
+          riskMetadata: { curator: "steakhouse", tvlUsd: 20_000_000, holders: 3 },
+        })
+      );
+      const row = await stored();
+      expect(row.risk_metadata).toEqual({ curator: "steakhouse", tvlUsd: 9_000_000, holders: 12 });
+      expect(row.current_apy).toBe("0.04");
+      expect(row.metrics_observed_at).toBe(T2);
+      // What only the catalogue owns still applies, and is stamped T1.
+      expect(row.name).toBe("USDC Prime Vault (renamed)");
+      expect(row.catalogue_observed_at).toBe(T1);
+    });
+
+    it("applies the same guard to the batched catalogue write", async () => {
+      await seedStrategy({ observedAt: T0, riskMetadata: { tvlUsd: 20_000_000 } });
+      await repo.updateStrategyMetricsBatch([
+        {
+          provider: "veda",
+          providerReference: "vault-usdc-prime",
+          environment: "sandbox",
+          currentApy: "0.04",
+          riskMetadata: { tvlUsd: 9_000_000 },
+          observedAt: T2,
+        },
+      ]);
+      await repo.upsertStrategies([
+        strategyInput({ observedAt: T1, riskMetadata: { tvlUsd: 20_000_000 } }),
+      ]);
+      expect((await stored()).risk_metadata.tvlUsd).toBe(9_000_000);
+    });
+
+    it("drops a metrics write read before the stored figures", async () => {
+      await seedStrategy({ observedAt: T2, riskMetadata: { tvlUsd: 9_000_000 } });
+      const input = {
+        provider: "veda" as const,
+        providerReference: "vault-usdc-prime",
+        environment: "sandbox" as const,
+        currentApy: "0.09",
+        riskMetadata: { tvlUsd: 20_000_000 },
+        observedAt: T1,
+      };
+      expect(await repo.updateStrategyMetrics(input)).toBe(false);
+      expect(await repo.updateStrategyMetricsBatch([input])).toBe(0);
+      expect((await stored()).risk_metadata.tvlUsd).toBe(9_000_000);
+    });
+
+    it("writes only figure keys from a metrics refresh", async () => {
+      await seedStrategy({
+        observedAt: T0,
+        riskMetadata: { curator: "gauntlet", tvlUsd: 20_000_000 },
+      });
+      await repo.updateStrategyMetrics({
+        provider: "veda",
+        providerReference: "vault-usdc-prime",
+        environment: "sandbox",
+        currentApy: "0.05",
+        riskMetadata: { tvlUsd: 21_000_000, curator: "someone-else", riskTier: "low" },
+        observedAt: T1,
+      });
+      expect((await stored()).risk_metadata).toEqual({ curator: "gauntlet", tvlUsd: 21_000_000 });
+    });
+
+    it("ignores an older catalogue pass entirely, including a relist of a delisted row", async () => {
+      await seedStrategy({ observedAt: T0 });
+      // The newer pass (read at T2) no longer lists the vault.
+      await repo.upsertStrategy(strategyInput({ providerReference: "other", observedAt: T2 }));
+      expect(
+        await repo.deprecateUnlistedStrategies({
+          provider: "veda",
+          environment: "sandbox",
+          listedProviderReferences: ["other"],
+          observedAt: T2,
+        })
+      ).toEqual(["vault-usdc-prime"]);
+      // An older pass (read at T1) still listed it, and finishes last.
+      await repo.upsertStrategy(strategyInput({ observedAt: T1, name: "Stale name" }));
+      const row = await stored();
+      expect(row.status).toBe("deprecated");
+      expect(row.name).toBe("USDC Prime Vault");
+      expect(row.catalogue_observed_at).toBe(T2);
+      // A later pass that lists it again reopens it.
+      await repo.upsertStrategy(strategyInput({ observedAt: T3 }));
+      expect((await stored()).status).toBe("active");
+    });
+
+    it("does not delist a row a newer catalogue read already wrote", async () => {
+      await seedStrategy({ observedAt: T2 });
+      expect(
+        await repo.deprecateUnlistedStrategies({
+          provider: "veda",
+          environment: "sandbox",
+          listedProviderReferences: ["something-else"],
+          observedAt: T1,
+        })
+      ).toEqual([]);
+      expect((await stored()).status).toBe("active");
+    });
+
+    it("treats a row written before stamps existed as older than any stamp", async () => {
+      await seedStrategy({ observedAt: T0, riskMetadata: { tvlUsd: 9_000_000 } });
+      await getDb(env).execute(
+        "UPDATE earn_strategies SET metrics_observed_at = NULL, catalogue_observed_at = NULL"
+      );
+      await repo.upsertStrategy(
+        strategyInput({ observedAt: T1, riskMetadata: { tvlUsd: 20_000_000 } })
+      );
+      const row = await stored();
+      expect(row.risk_metadata.tvlUsd).toBe(20_000_000);
+      expect(row.metrics_observed_at).toBe(T1);
+    });
+
+    it("refuses a stamp that is not an instant", async () => {
+      await expect(
+        repo.upsertStrategy(strategyInput({ observedAt: "not-a-time" }))
+      ).rejects.toThrow(/observedAt/);
+    });
+  });
+
+  describe("listStrategies figure freshness", () => {
+    it("lists exactly the mainnet rows admission would take, by figure age", async () => {
+      const now = Date.now();
+      const fresh = await seedStrategy({
+        provider: "kamino",
+        providerReference: "kv-fresh",
+        hostCluster: "mainnet-beta",
+        environment: "production",
+        riskMetadata: { tvlUsd: 20_000_000 },
+        observedAt: new Date(now - 60_000).toISOString(),
+      });
+      await seedStrategy({
+        provider: "kamino",
+        providerReference: "kv-stale",
+        hostCluster: "mainnet-beta",
+        environment: "production",
+        riskMetadata: { tvlUsd: 20_000_000 },
+        observedAt: new Date(now - 60 * 60_000).toISOString(),
+      });
+      const shelfEntries = [
+        { provider: "kamino", providerReference: "kv-fresh" },
+        { provider: "kamino", providerReference: "kv-stale" },
+      ];
+      const page = await repo.listStrategies({
+        environment: "production",
+        shelfEntries,
+        figureFreshness: earnFigureFreshnessCutoffs(now),
+        limit: 10,
+        offset: 0,
+      });
+      expect(page.rows.map((row) => row.id)).toEqual([fresh.id]);
+      expect(page.total).toBe(1);
+      // A sandbox mirror of a mainnet row is refreshed hourly, so the same
+      // hour-old figure is still within its bound there.
+      await seedStrategy({
+        provider: "kamino",
+        providerReference: "kv-stale",
+        hostCluster: "mainnet-beta",
+        environment: "sandbox",
+        riskMetadata: { tvlUsd: 20_000_000 },
+        observedAt: new Date(now - 60 * 60_000).toISOString(),
+      });
+      const mirror = await repo.listStrategies({
+        environment: "sandbox",
+        shelfEntries,
+        figureFreshness: earnFigureFreshnessCutoffs(now),
+        limit: 10,
+        offset: 0,
+      });
+      expect(mirror.total).toBe(1);
+    });
+
+    it("refuses to filter the shelf without freshness cutoffs", async () => {
+      await expect(
+        repo.listStrategies({ environment: "sandbox", shelfEntries: [], limit: 10, offset: 0 })
+      ).rejects.toThrow(/figureFreshness/);
+    });
+  });
+
   describe("listStrategyFigures", () => {
     it("returns every row for the provider and environment with TVL lifted out of the metadata", async () => {
       await seedStrategy({
@@ -735,6 +960,7 @@ describe("EarnRepository (postgres)", () => {
       });
 
       const delisted = await repo.deprecateUnlistedStrategies({
+        observedAt: new Date().toISOString(),
         provider: "upshift",
         environment: "sandbox",
         listedProviderReferences: ["kamino-allez-usdc"],
@@ -755,6 +981,7 @@ describe("EarnRepository (postgres)", () => {
     it("reactivates a sync-owned tombstone with the same stable id when the provider relists it", async () => {
       const stale = await seedStrategy({ providerReference: "relisted-vault" });
       await repo.deprecateUnlistedStrategies({
+        observedAt: new Date().toISOString(),
         provider: "upshift",
         environment: "sandbox",
         listedProviderReferences: ["another-vault"],
@@ -776,6 +1003,7 @@ describe("EarnRepository (postgres)", () => {
       async (status) => {
         const stale = await seedStrategy({ providerReference: `operator-${status}` });
         await repo.deprecateUnlistedStrategies({
+          observedAt: new Date().toISOString(),
           provider: "upshift",
           environment: "sandbox",
           listedProviderReferences: ["another-vault"],
@@ -812,6 +1040,7 @@ describe("EarnRepository (postgres)", () => {
       await seedStrategy({ provider: "upshift", providerReference: "aave-v3-usdc" });
 
       const first = await repo.deprecateUnlistedStrategies({
+        observedAt: new Date().toISOString(),
         provider: "upshift",
         environment: "sandbox",
         listedProviderReferences: ["kamino-allez-usdc"],
@@ -821,6 +1050,7 @@ describe("EarnRepository (postgres)", () => {
       expect((await repo.getStrategyById(paused.id))?.status).toBe("paused");
 
       const second = await repo.deprecateUnlistedStrategies({
+        observedAt: new Date().toISOString(),
         provider: "upshift",
         environment: "sandbox",
         listedProviderReferences: ["kamino-allez-usdc"],
@@ -837,6 +1067,7 @@ describe("EarnRepository (postgres)", () => {
       });
 
       const delisted = await repo.deprecateUnlistedStrategies({
+        observedAt: new Date().toISOString(),
         provider: "upshift",
         environment: "sandbox",
         listedProviderReferences: [],
@@ -868,6 +1099,7 @@ describe("EarnRepository (postgres)", () => {
       });
 
       const delisted = await repo.deprecateUnlistedStrategies({
+        observedAt: new Date().toISOString(),
         provider: "upshift",
         environment: "sandbox",
         hostCluster: "mainnet-beta",
@@ -888,6 +1120,7 @@ describe("EarnRepository (postgres)", () => {
       // An empty keep set may deprecate one sub-shelf, never an environment.
       await expect(
         repo.deprecateUnlistedStrategies({
+          observedAt: new Date().toISOString(),
           provider: "upshift",
           environment: "sandbox",
           listedProviderReferences: [],
@@ -920,6 +1153,7 @@ describe("EarnRepository (postgres)", () => {
         .run();
 
       const delisted = await repo.deprecateUnlistedStrategies({
+        observedAt: new Date().toISOString(),
         provider: "upshift",
         environment: "sandbox",
         hostCluster: "devnet",
@@ -938,6 +1172,7 @@ describe("EarnRepository (postgres)", () => {
 
       // And the mirror lane converges its own shelf without touching devnet.
       const mirrorDelisted = await repo.deprecateUnlistedStrategies({
+        observedAt: new Date().toISOString(),
         provider: "upshift",
         environment: "sandbox",
         hostCluster: "mainnet-beta",
@@ -1004,6 +1239,7 @@ describe("EarnRepository (postgres)", () => {
       expect(metadataUpdate?.id).toBe(first.id);
       expect(metadataUpdate?.rate_observed_at).toBe(observedAt);
       await repo.updateStrategyMetrics({
+        observedAt: new Date().toISOString(),
         provider: "veda",
         providerReference: "vault-usdc-prime",
         environment: "sandbox",
@@ -1012,6 +1248,7 @@ describe("EarnRepository (postgres)", () => {
       });
       expect((await repo.getStrategyById(first.id))?.rate_observed_at).toBe(observedAt);
       await repo.updateStrategyMetrics({
+        observedAt: new Date().toISOString(),
         provider: "veda",
         providerReference: "vault-usdc-prime",
         environment: "sandbox",
@@ -1020,6 +1257,7 @@ describe("EarnRepository (postgres)", () => {
       });
       expect((await repo.getStrategyById(first.id))?.rate_observed_at).toBeNull();
       await repo.updateStrategyMetrics({
+        observedAt: new Date().toISOString(),
         provider: "veda",
         providerReference: "vault-usdc-prime",
         environment: "sandbox",
@@ -1053,6 +1291,7 @@ describe("EarnRepository (postgres)", () => {
           currentApy: null,
           rateObservedAt: observedAt,
           riskMetadata: {},
+          observedAt: new Date().toISOString(),
         },
       ]);
       if (!first) throw new Error("missing strategy");
@@ -1349,6 +1588,7 @@ describe("EarnRepository (postgres)", () => {
         const page = await repo.listStrategies({
           environment: "sandbox",
           shelfEntries,
+          figureFreshness: earnFigureFreshnessCutoffs(Date.now()),
           limit: 1,
           offset,
         });
@@ -1376,6 +1616,7 @@ describe("EarnRepository (postgres)", () => {
       const { rows, total } = await repo.listStrategies({
         environment: "sandbox",
         shelfEntries: [{ provider: "kamino", providerReference: "kv-listed" }],
+        figureFreshness: earnFigureFreshnessCutoffs(Date.now()),
         limit: 10,
         offset: 0,
       });
@@ -1391,6 +1632,7 @@ describe("EarnRepository (postgres)", () => {
       const { rows } = await repo.listStrategies({
         environment: "sandbox",
         shelfEntries: [{ provider: "upshift", providerReference: "shared-ref" }],
+        figureFreshness: earnFigureFreshnessCutoffs(Date.now()),
         limit: 10,
         offset: 0,
       });
@@ -1404,6 +1646,7 @@ describe("EarnRepository (postgres)", () => {
       const { rows, total } = await repo.listStrategies({
         environment: "sandbox",
         shelfEntries: [],
+        figureFreshness: earnFigureFreshnessCutoffs(Date.now()),
         limit: 10,
         offset: 0,
       });

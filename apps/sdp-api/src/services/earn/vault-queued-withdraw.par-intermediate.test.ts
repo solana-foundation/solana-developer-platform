@@ -234,6 +234,7 @@ describe("a par request over held intermediate", () => {
       const positionId = custody ? CUSTODY_POSITION : OWNER_POSITION;
       await db.prepare("DELETE FROM earn_positions WHERE id = ?").bind(positionId).run();
       const strategy = await createPostgresEarnRepository(db).upsertStrategy({
+        observedAt: new Date().toISOString(),
         provider: "hastra",
         providerReference: PRIME_MINT,
         name: "Hastra PRIME",

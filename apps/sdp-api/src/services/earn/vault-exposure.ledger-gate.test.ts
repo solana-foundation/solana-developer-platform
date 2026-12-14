@@ -123,6 +123,7 @@ describe("vault exposure cap: the ledger write gate", () => {
       });
     }
     await createPostgresEarnRepository(db).upsertStrategy({
+      observedAt: new Date().toISOString(),
       provider: "kamino",
       providerReference: VAULT,
       name: "Gate Vault",

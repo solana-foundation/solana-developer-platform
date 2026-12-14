@@ -9,6 +9,13 @@ import type {
 import type { EarnProviderId } from "@sdp/types/provider-access";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 
+/**
+ * The volatile `risk_metadata` keys: figures a provider reports from its live
+ * state, written by both the catalogue sync and the metrics refresh and
+ * guarded by `metrics_observed_at`. Every other key is catalogue-owned.
+ */
+export const EARN_STRATEGY_FIGURE_KEYS = ["tvlUsd", "spotApy", "holders"] as const;
+
 export function generateEarnStrategyId(): string {
   return `earn_strategy_${crypto.randomUUID()}`;
 }
@@ -40,6 +47,14 @@ export interface EarnStrategyRow {
   current_apy: string | null;
   /** Provider rate observation, independent of metadata updates. */
   rate_observed_at?: string | null;
+  /**
+   * When the provider read behind the stored figures (rate, TVL, holders)
+   * started. Null until a stamped write lands. Mainnet deposit admission
+   * refuses figures older than its bound (`areEarnFiguresFresh`).
+   */
+  metrics_observed_at: string | null;
+  /** When the provider read behind identity, status and delisting started. */
+  catalogue_observed_at: string | null;
   liquidity_term: EarnLiquidityTerm;
   redemption_delay_days: number | null;
   risk_metadata: EarnStrategyRiskMetadata;
@@ -84,6 +99,12 @@ export interface UpsertEarnStrategyInput {
   /** Cluster the instrument lives on; the provider states it, never the sync. */
   hostCluster: SolanaCluster;
   environment: SdpEnvironment;
+  /**
+   * When the provider read this snapshot came from STARTED (ISO 8601), never
+   * when it returned. The write applies only if it is at least as new as the
+   * row's stored stamps, so a slow read cannot replace newer data.
+   */
+  observedAt: string;
 }
 
 /**
@@ -100,8 +121,17 @@ export interface UpdateEarnStrategyMetricsInput {
   currentApy: string | null;
   /** When this rate was fetched, not when its database write completes. */
   rateObservedAt?: string | null;
-  /** Merged over the stored metadata, so curator and friends survive. */
+  /**
+   * Merged over the stored metadata, so curator and friends survive. Only the
+   * figure keys (`EARN_STRATEGY_FIGURE_KEYS`) are written; anything else is
+   * dropped, so a refresh cannot change what a strategy is.
+   */
   riskMetadata: EarnStrategyRiskMetadata;
+  /**
+   * When the provider read behind these figures STARTED (ISO 8601). The write
+   * applies only if it is at least as new as the row's `metrics_observed_at`.
+   */
+  observedAt: string;
 }
 
 /**
@@ -141,6 +171,12 @@ export interface DeprecateUnlistedEarnStrategiesInput {
    * cluster sub-shelf, never a whole environment.
    */
   allowEmptyKeepSet?: true;
+  /**
+   * When the provider read behind the keep set STARTED (ISO 8601). A row whose
+   * `catalogue_observed_at` is newer was written by a later read, so this pass
+   * leaves it alone.
+   */
+  observedAt: string;
 }
 
 export interface ListEarnStrategiesInput {
@@ -173,6 +209,18 @@ export interface ListEarnStrategiesInput {
    * applies the mainnet deposit TVL floor; devnet test vaults are exempt.
    */
   shelfEntries?: readonly { readonly provider: string; readonly providerReference: string }[];
+  /**
+   * Required with `shelfEntries`: the oldest figures the mainnet TVL floor
+   * still trusts (`earnFigureFreshnessCutoffs`). Rows the metrics refresh
+   * covers (a live-metrics provider on the environment's own cluster) use the
+   * live cutoff; every other row the catalogue cutoff. A row with no stamp
+   * never matches.
+   */
+  figureFreshness?: {
+    liveMetricsProviders: readonly string[];
+    liveMetricsObservedAfter: string;
+    catalogueObservedAfter: string;
+  };
   /**
    * Server-owned provider allowlist for the catalogue-only listing: the shelf's
    * providers (`EARN_SHELF_PROVIDERS`), never a caller's filter. An EMPTY array

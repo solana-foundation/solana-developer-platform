@@ -131,6 +131,7 @@ async function seedStrategy(
   overrides: Partial<UpsertEarnStrategyInput> = {}
 ): Promise<EarnStrategyRow> {
   const strategy = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
+    observedAt: new Date().toISOString(),
     provider: "kamino",
     providerReference: `vault-${crypto.randomUUID()}`,
     name: "Test USDC Vault",

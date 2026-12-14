@@ -440,6 +440,7 @@ describe("POST /v1/earn/withdraw exit safety (ADR 0002)", () => {
     // strategy mid-incident cannot trap an existing position (EARN-012).
     await seedAuth();
     await createPostgresEarnRepository(getDb(env)).upsertStrategy({
+      observedAt: new Date().toISOString(),
       provider: "kamino",
       providerReference: VAULT,
       name: "Paused Exit Vault",
