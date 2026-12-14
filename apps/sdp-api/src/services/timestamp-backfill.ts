@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { DatabaseClient } from "@/db/client";
 import { currentDatabaseIdentity } from "@/db/identity";
+import { TIMESTAMP_WIRE_RANGE_SQL } from "@/db/postgres-utils";
 import { TIMESTAMP_MIRRORS } from "@/db/timestamp-mirrors";
 
 const BATCH_SIZE = 500;
@@ -35,13 +36,6 @@ function pendingSql({ columns }: Mirror) {
     .join(" OR ");
 }
 
-// Migration 0267 represents ISO year 0000 as 0001 BC. Applying an offset
-// can move a valid wall time outside the four-digit UTC year range.
-function inRangeSql(value: string) {
-  return `(${value} >= TIMESTAMPTZ '0001-01-01 00:00:00+00 BC'
-       AND ${value} < TIMESTAMPTZ '10000-01-01 00:00:00+00')`;
-}
-
 async function readStatus(db: DatabaseClient, target: Mirror) {
   // Parse each text value once. A missing mirror is pending only when its
   // source is readable and within the supported UTC range.
@@ -51,7 +45,7 @@ async function readStatus(db: DatabaseClient, target: Mirror) {
   const invalid = target.columns.map(
     (column) =>
       `(src.${column} IS NOT NULL
-       AND ${inRangeSql(`parsed.${column}`)} IS NOT TRUE)
+       AND (${TIMESTAMP_WIRE_RANGE_SQL} @> parsed.${column}) IS NOT TRUE)
      OR (src.${column}_ts IS NOT NULL AND src.${column}_ts IS DISTINCT FROM parsed.${column})`
   );
 
@@ -91,7 +85,7 @@ async function backfillBatch(db: DatabaseClient, target: Mirror, cursor: readonl
   const matches = target.columns.map(
     (column) =>
       `(src.${column}_ts IS NOT DISTINCT FROM sdp_parse_timestamp(src.${column})
-      AND (src.${column}_ts IS NULL OR ${inRangeSql(`src.${column}_ts`)}))`
+      AND (src.${column}_ts IS NULL OR ${TIMESTAMP_WIRE_RANGE_SQL} @> src.${column}_ts))`
   );
 
   return db.transaction(async (tx) => {

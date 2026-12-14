@@ -1,8 +1,12 @@
 import { readFileSync } from "node:fs";
 import { Client } from "pg";
 import { expect, it } from "vitest";
+import { closeDatabasePools, getDb } from "@/db/client";
+import { runWithSystemDatabaseIdentity } from "@/db/identity";
 import { TIMESTAMP_MIRRORS } from "@/db/timestamp-mirrors";
-import { adminDatabaseUrl } from "@/test/helpers/env";
+import { runTimestampMaintenance } from "@/services/timestamp-backfill";
+import { adminDatabaseUrl, env } from "@/test/helpers/env";
+import { openDatabaseBefore } from "@/test/helpers/migration-db";
 
 it("covers every mutable legacy clock exactly once", () => {
   const separate = new Set([
@@ -89,3 +93,38 @@ it("checks each deployed key, column and trigger against mixed legacy writes", a
     await client.end();
   }
 }, 30_000);
+
+it("checks all tables as the runtime role and fills pre-existing system rows", async () => {
+  const client = await openDatabaseBefore("0382");
+  try {
+    const { rows } = await client.query<{ name: string }>("SELECT current_database() AS name");
+    if (!rows[0] || !env.DATABASE_URL) throw new Error("Missing mirror test database");
+    const url = new URL(env.DATABASE_URL);
+    url.pathname = `/${rows[0].name}`;
+    const db = getDb({ ...env, DATABASE_URL: url.toString() });
+    await runWithSystemDatabaseIdentity("test:timestamp-mirrors", async () => {
+      for (const { table } of TIMESTAMP_MIRRORS) {
+        const outcome = await runTimestampMaintenance(db, { operation: "timestamp-check", table });
+        expect(outcome.mismatched, table).toBe(0);
+        if (table === "admin_alert_cursors") {
+          // 0203 seeds system-only cursors before their native column exists.
+          const source =
+            "SELECT source, position, updated_at FROM admin_alert_cursors ORDER BY source";
+          const before = await client.query(source);
+          expect(outcome.pending).toBeGreaterThan(0);
+          expect(outcome.pending).toBe(before.rows.length);
+          const command = { operation: "timestamp-backfill", table } as const;
+          expect(await runTimestampMaintenance(db, command)).toMatchObject({
+            pending: 0,
+            mismatched: 0,
+            updated: outcome.pending,
+          });
+          expect(await runTimestampMaintenance(db, command)).toMatchObject({ updated: 0 });
+          expect((await client.query(source)).rows).toEqual(before.rows);
+        }
+      }
+    });
+  } finally {
+    await Promise.all([client.end(), closeDatabasePools()]);
+  }
+}, 60_000);

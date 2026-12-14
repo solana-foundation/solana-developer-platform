@@ -4,6 +4,8 @@ const POSTGRES_UNIQUE_VIOLATION = "23505";
 const DAY_MS = 86_400_000;
 const FIRST_WIRE_INSTANT = "TIMESTAMPTZ '0001-01-01 00:00:00+00 BC'";
 const AFTER_LAST_WIRE_INSTANT = "TIMESTAMPTZ '10000-01-01 00:00:00+00'";
+// Offsets can move a valid wall time outside ISO years 0000 through 9999.
+export const TIMESTAMP_WIRE_RANGE_SQL = `tstzrange(${FIRST_WIRE_INSTANT}, ${AFTER_LAST_WIRE_INSTANT})`;
 
 type StoredTimestampCursorColumn = "created_at" | "occurred_at";
 
@@ -94,7 +96,7 @@ export function storedTimestampCursorUpperDay(instant: string): string | undefin
 
 /** Exclude unreadable instants and instants that cannot use a four-digit wire year. */
 export function storedTimestampWireRangeSql(column: StoredTimestampCursorColumn): string {
-  return `tstzrange(${FIRST_WIRE_INSTANT}, ${AFTER_LAST_WIRE_INSTANT}) @> sdp_try_parse_timestamp(${column})`;
+  return `${TIMESTAMP_WIRE_RANGE_SQL} @> sdp_try_parse_timestamp(${column})`;
 }
 
 /**
