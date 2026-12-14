@@ -3,6 +3,7 @@ import { generateCounterpartyId } from "@sdp/payments/counterparty";
 import { readRecord } from "@sdp/payments/json";
 import type { CounterpartyProviderData, CounterpartyStatus } from "@sdp/types/counterparties";
 import type { DatabaseClient as AppDb, DatabaseExecutor } from "@/db/client";
+import { rowColumns } from "@/db/row-columns";
 import { internalError } from "@/lib/errors";
 import type {
   ArchiveCounterpartyInput,
@@ -77,7 +78,7 @@ async function updateProviderData(
           SET provider_data = ?,
               updated_at = sdp_iso_now()
         WHERE id = ?
-      RETURNING *`
+      RETURNING ${rowColumns("counterparties")}`
     )
     .bind(providerData, current.id)
     .first<Record<string, unknown>>();
@@ -91,7 +92,7 @@ async function mutateProviderDataLocked(
   return db.transaction(async (tx) => {
     const row = await tx
       .prepare(
-        `SELECT * FROM counterparties
+        `SELECT ${rowColumns("counterparties")} FROM counterparties
           WHERE id = ?
             AND organization_id = ?
             AND project_id = ?
@@ -119,7 +120,7 @@ export function createPostgresCounterpartiesRepository(db: AppDb): Counterpartie
              id, organization_id, project_id, external_id, entity_type,
              display_name, provider_data, status, created_by
            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?)
-           RETURNING *`
+           RETURNING ${rowColumns("counterparties")}`
         )
         .bind(
           id,
@@ -140,7 +141,7 @@ export function createPostgresCounterpartiesRepository(db: AppDb): Counterpartie
       return db.transaction(async (tx) => {
         const row = await tx
           .prepare(
-            `SELECT * FROM counterparties
+            `SELECT ${rowColumns("counterparties")} FROM counterparties
               WHERE id = ?
                 AND organization_id = ?
                 AND project_id = ?
@@ -163,7 +164,7 @@ export function createPostgresCounterpartiesRepository(db: AppDb): Counterpartie
                     provider_data = ?,
                     updated_at = sdp_iso_now()
               WHERE id = ?
-            RETURNING *`
+            RETURNING ${rowColumns("counterparties")}`
           )
           .bind(
             input.externalId !== undefined,
@@ -192,7 +193,7 @@ export function createPostgresCounterpartiesRepository(db: AppDb): Counterpartie
                 AND organization_id = ?
                 AND project_id = ?
                 AND status = 'active'
-            RETURNING *
+            RETURNING ${rowColumns("counterparties")}
            ),
            archived_accounts AS (
              UPDATE counterparty_accounts ca
@@ -222,7 +223,7 @@ export function createPostgresCounterpartiesRepository(db: AppDb): Counterpartie
     async getCounterpartyById(params) {
       const row = await db
         .prepare(
-          `SELECT * FROM counterparties
+          `SELECT ${rowColumns("counterparties")} FROM counterparties
             WHERE id = ?
               AND organization_id = ?
               AND project_id = ?
@@ -236,7 +237,7 @@ export function createPostgresCounterpartiesRepository(db: AppDb): Counterpartie
     async getCounterpartyByExternalId(params) {
       const row = await db
         .prepare(
-          `SELECT * FROM counterparties
+          `SELECT ${rowColumns("counterparties")} FROM counterparties
             WHERE organization_id = ?
               AND project_id = ?
               AND external_id = ?
@@ -250,7 +251,7 @@ export function createPostgresCounterpartiesRepository(db: AppDb): Counterpartie
     async findActiveCounterpartyById(params) {
       const row = await db
         .prepare(
-          `SELECT c.*
+          `SELECT ${rowColumns("counterparties", "c")}
              FROM counterparties c
              JOIN projects prj ON prj.id = c.project_id
             WHERE c.id = ?
@@ -266,7 +267,7 @@ export function createPostgresCounterpartiesRepository(db: AppDb): Counterpartie
     async findActiveCounterpartyByProviderCustomerReference(params) {
       const rows = await db
         .prepare(
-          `SELECT c.*
+          `SELECT ${rowColumns("counterparties", "c")}
              FROM counterparties c
              JOIN counterparty_provider_accounts cpa
                ON cpa.counterparty_id = c.id
@@ -298,7 +299,7 @@ export function createPostgresCounterpartiesRepository(db: AppDb): Counterpartie
       const [rowsResult, countRow] = await Promise.all([
         db
           .prepare(
-            `SELECT *
+            `SELECT ${rowColumns("counterparties")}
                FROM counterparties
               WHERE organization_id = ?
                 AND project_id = ?

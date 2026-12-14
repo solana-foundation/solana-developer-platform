@@ -81,6 +81,15 @@ Start with Payment Request expiry. Its hot and lapsed queries can use an
 indexed native instant once the explicit projections have shipped. Add typed
 columns when their readers are ready to move over.
 
+### Prepare for additional native columns
+
+Deploy the explicit row projections to API, cron and back-office jobs in every
+target before adding more timestamp columns. Confirm both the serving revision
+and the rollback candidate use these projections. Drain older revisions and
+running jobs first. A prepared wildcard query can fail on its next execution
+after an additive migration changes its result type. Keep projections explicit
+when extending a repository.
+
 ### Backfill Payment Request expiry
 
 1. Deploy the explicit Payment Request projections from `0267`'s release to

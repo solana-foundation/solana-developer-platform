@@ -1,6 +1,7 @@
 import { COUNTERPARTY_PROVIDER_ACCOUNT_LISTED_KINDS } from "@sdp/types/counterparties";
 import type { DatabaseClient as AppDb } from "@/db/client";
 import { buildInClause } from "@/db/postgres-utils";
+import { rowColumns } from "@/db/row-columns";
 import { internalError } from "@/lib/errors";
 import type {
   CounterpartyProviderAccountRow,
@@ -32,7 +33,7 @@ export function createPostgresCounterpartyProviderAccountsRepository(
     async getProviderAccount(input: GetCounterpartyProviderAccountInput) {
       const row = await db
         .prepare(
-          `SELECT * FROM counterparty_provider_accounts
+          `SELECT ${rowColumns("counterparty_provider_accounts")} FROM counterparty_provider_accounts
            WHERE organization_id = ?
              AND project_id = ?
              AND counterparty_id = ?
@@ -74,7 +75,7 @@ export function createPostgresCounterpartyProviderAccountsRepository(
                END)
            WHERE counterparty_provider_accounts.organization_id = EXCLUDED.organization_id
              AND counterparty_provider_accounts.project_id = EXCLUDED.project_id
-           RETURNING *`
+           RETURNING ${rowColumns("counterparty_provider_accounts")}`
         )
         .bind(
           generateCounterpartyProviderAccountId(),
@@ -122,7 +123,7 @@ export function createPostgresCounterpartyProviderAccountsRepository(
 
       const result = await db
         .prepare(
-          `SELECT *
+          `SELECT ${rowColumns("counterparty_provider_accounts")}
            FROM counterparty_provider_accounts
            WHERE ${conditions.join(" AND ")}
            ORDER BY created_at ASC`

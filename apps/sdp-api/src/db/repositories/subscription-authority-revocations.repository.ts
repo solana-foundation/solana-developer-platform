@@ -13,6 +13,7 @@ import {
 } from "@sdp/types/payments";
 import { z } from "zod";
 import type { DatabaseExecutor } from "@/db/client";
+import { rowColumns } from "@/db/row-columns";
 
 /**
  * Revokes of a wallet's per-mint Subscriptions authority (HOO-2210, migration 0153). The
@@ -438,7 +439,7 @@ export function createPostgresSubscriptionAuthorityRevocationsRepository(
                         ${STATUS_COLUMNS}) authority_ref
           WHERE ${AUTHORITY_IDLE_PREDICATE}
          ON CONFLICT DO NOTHING
-         RETURNING *`,
+         RETURNING ${rowColumns("payment_subscription_authority_revocations")}`,
         [
           input.id,
           input.organizationId,
@@ -467,7 +468,7 @@ export function createPostgresSubscriptionAuthorityRevocationsRepository(
         `UPDATE payment_subscription_authority_revocations
             SET signature = ?, last_valid_block_height = ?::numeric, updated_at = ?
           WHERE id = ? AND lease_id = ? AND status = 'processing'
-          RETURNING *`,
+          RETURNING ${rowColumns("payment_subscription_authority_revocations")}`,
         [signature, lastValidBlockHeight, updatedAt, id, leaseId]
       );
       return row ? revocationRowSchema.parse(row) : null;
@@ -488,7 +489,7 @@ export function createPostgresSubscriptionAuthorityRevocationsRepository(
         `UPDATE payment_subscription_authority_revocations
             SET status = ?, error = ?, updated_at = ?
           WHERE id = ? AND lease_id = ? AND status = 'processing'
-          RETURNING *`,
+          RETURNING ${rowColumns("payment_subscription_authority_revocations")}`,
         [status, error, updatedAt, id, leaseId]
       );
       return row ? revocationRowSchema.parse(row) : null;
@@ -505,7 +506,7 @@ export function createPostgresSubscriptionAuthorityRevocationsRepository(
              ORDER BY sdp_try_parse_timestamp(updated_at), id
              LIMIT ?
              FOR UPDATE SKIP LOCKED)
-          RETURNING *`,
+          RETURNING ${rowColumns("payment_subscription_authority_revocations")}`,
         [now, environment, staleBefore, limit]
       );
       return rows.map((row) => revocationRowSchema.parse(row));
@@ -518,7 +519,7 @@ export function createPostgresSubscriptionAuthorityRevocationsRepository(
             token_mint, subscription_authority_address, status, lease_id, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'processing', ?, ?, ?)
          ON CONFLICT DO NOTHING
-         RETURNING *`,
+         RETURNING ${rowColumns("payment_subscription_authority_revocations")}`,
         [
           input.id,
           input.organizationId,

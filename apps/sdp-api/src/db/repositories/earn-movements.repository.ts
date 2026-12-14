@@ -30,6 +30,7 @@ import {
   storedTimestampPageWindowSql,
   storedTimestampWireRangeSql,
 } from "@/db/postgres-utils";
+import { rowColumns } from "@/db/row-columns";
 import { conflict } from "@/lib/errors";
 import type { TimestampCursorOrder } from "@/lib/keyset-cursor";
 import {
@@ -147,7 +148,7 @@ export interface EarnPositionRow {
 
 /**
  * A position READ result: the raw row plus the active override's display
- * label. Writes (position claims) return the plain row — `RETURNING *` has no
+ * label. Writes (position claims) return the plain row without a
  * display column — so every consumer that shows a label takes the readable
  * type and never falls back to the raw field.
  */
@@ -1042,7 +1043,7 @@ async function getFulfilledQueueMovement(
   if (!requestId) return null;
   const row = await db
     .prepare(
-      `SELECT * FROM earn_vault_withdrawal_requests
+      `SELECT ${rowColumns("earn_vault_withdrawal_requests")} FROM earn_vault_withdrawal_requests
         WHERE id = ? AND organization_id = ? AND status = 'fulfilled'
           AND closing_signature IS NOT NULL`
     )
@@ -1197,7 +1198,9 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
   return {
     async getMovementById(params) {
       const row = await db
-        .prepare(`SELECT * FROM earn_movements WHERE id = ? AND organization_id = ?`)
+        .prepare(
+          `SELECT ${rowColumns("earn_movements")} FROM earn_movements WHERE id = ? AND organization_id = ?`
+        )
         .bind(params.movementId, params.organizationId)
         .first<Record<string, unknown>>();
       if (row) return mapMovementRow(row);
@@ -1218,7 +1221,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       if (params.movementIds.length === 0) return [];
       const rows = await db
         .prepare(
-          `SELECT * FROM earn_movements
+          `SELECT ${rowColumns("earn_movements")} FROM earn_movements
          WHERE organization_id = ? AND project_id = ? AND environment = ?
            AND id = ANY(?::text[])`
         )
@@ -1391,7 +1394,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                 SET reconciliation_attempted_at = sdp_iso_now()
                FROM candidates
               WHERE movement.id = candidates.id
-             RETURNING movement.*
+             RETURNING ${rowColumns("earn_movements", "movement")}
            )
            SELECT * FROM touched ORDER BY settled_at ASC, id ASC`
         )
@@ -1432,7 +1435,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
               LIMIT ? FOR UPDATE SKIP LOCKED
            ), touched AS (
              UPDATE earn_movements movement SET reconciliation_attempted_at = sdp_iso_now()
-               FROM candidates WHERE movement.id = candidates.id RETURNING movement.*
+               FROM candidates WHERE movement.id = candidates.id RETURNING ${rowColumns("earn_movements", "movement")}
            ) SELECT * FROM touched`
         )
         .bind(params.environment, params.retryBefore, params.limit)
@@ -1700,7 +1703,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                 SET reconciliation_attempted_at = sdp_iso_now()
                FROM claimed
               WHERE movement.id = claimed.id
-              RETURNING movement.*
+              RETURNING ${rowColumns("earn_movements", "movement")}
            )
            SELECT * FROM touched
            ORDER BY (status = 'confirmed') ASC, created_at ASC, id ASC`
@@ -2062,7 +2065,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                 AND status IN (${guards})
                 ${providerGuard.sql}
                 ${input.depositReceipt ? "AND provider = 'kamino' AND direction = 'deposit' AND ?::numeric <= amount_requested::numeric" : ""}
-              RETURNING *`
+              RETURNING ${rowColumns("earn_movements")}`
           )
           .bind(
             ...values,
@@ -2161,7 +2164,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
         ORDER BY COALESCE(reconciliation_attempted_at,created_at),id
         LIMIT ? FOR UPDATE SKIP LOCKED
       ) UPDATE earn_movements m SET reconciliation_attempted_at=sdp_iso_now()
-        FROM candidates c WHERE m.id=c.id RETURNING m.*`)
+        FROM candidates c WHERE m.id=c.id RETURNING ${rowColumns("earn_movements", "m")}`)
         .bind(input.environment, [...input.providers], input.retryBefore, input.limit)
         .all<Record<string, unknown>>();
       return rows.results.map(mapMovementRow);
@@ -2178,7 +2181,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           AND status='confirmed' AND chain_finalized_at IS NOT NULL
           AND provider_data -> 'providerSettlementHold' IS NULL
           AND provider_data -> 'providerSettlement' IS NULL
-        RETURNING *`)
+        RETURNING ${rowColumns("earn_movements")}`)
         .bind(
           JSON.stringify(hold),
           input.movementId,
@@ -2201,7 +2204,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
               AND execution_model = 'vault_direct'
               AND status = 'confirmed'
               AND chain_finalized_at IS NULL
-            RETURNING *`
+            RETURNING ${rowColumns("earn_movements")}`
         )
         .bind(input.observedAt, input.movementId, input.organizationId)
         .first<Record<string, unknown>>();
@@ -2218,7 +2221,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
               AND organization_id = ?
               AND execution_model = 'vault_direct'
               AND status = 'submitted'
-            RETURNING *`
+            RETURNING ${rowColumns("earn_movements")}`
         )
         .bind(input.movementId, input.organizationId)
         .first<Record<string, unknown>>();
@@ -2325,7 +2328,7 @@ async function insertVaultWithdrawalMovement(
                  ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)
        ON CONFLICT (organization_id, request_id) WHERE execution_model = 'vault_direct'
        DO NOTHING
-       RETURNING *`
+       RETURNING ${rowColumns("earn_movements")}`
     )
     .bind(
       generateEarnMovementId(),
@@ -2363,7 +2366,7 @@ async function findVaultMovementByRequest(
 ): Promise<EarnMovementRow | null> {
   const row = await db
     .prepare(
-      `SELECT * FROM earn_movements
+      `SELECT ${rowColumns("earn_movements")} FROM earn_movements
         WHERE organization_id = ? AND request_id = ? AND execution_model = 'vault_direct'`
     )
     .bind(organizationId, requestId)
@@ -2606,7 +2609,7 @@ export async function claimDiscoveredStrategyPosition(
           AND strategy.share_mint = earn_positions.share_mint
           AND strategy.deposit_mints @> jsonb_build_array(earn_positions.token_mint)
       )
-    RETURNING *`)
+    RETURNING ${rowColumns("earn_positions")}`)
     .bind(input.strategyId, imported, imported, position.id, input.strategyId, input.strategyId)
     .first<EarnPositionRow>();
   if (!row) throw conflict("Position strategy identity does not match the signed withdrawal");
@@ -2639,7 +2642,7 @@ async function claimWalletVaultPosition(
          activated_at = COALESCE(earn_positions.activated_at, sdp_iso_now())
        WHERE earn_positions.token_mint = EXCLUDED.token_mint
          AND earn_positions.share_mint = EXCLUDED.share_mint
-       RETURNING *`
+       RETURNING ${rowColumns("earn_positions")}`
     )
     .bind(
       generateEarnPositionId(),
@@ -2680,7 +2683,7 @@ async function insertWalletDepositMovement(
                  ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (organization_id, request_id) WHERE execution_model = 'vault_direct'
        DO NOTHING
-       RETURNING *`
+       RETURNING ${rowColumns("earn_movements")}`
     )
     .bind(
       generateEarnMovementId(),
@@ -2736,7 +2739,7 @@ async function insertWalletWithdrawalMovement(
                  ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (organization_id, request_id) WHERE execution_model = 'vault_direct'
        DO NOTHING
-       RETURNING *`
+       RETURNING ${rowColumns("earn_movements")}`
     )
     .bind(
       generateEarnMovementId(),
@@ -2800,7 +2803,7 @@ async function claimVaultPosition(
          activated_at = COALESCE(earn_positions.activated_at, sdp_iso_now())
        WHERE earn_positions.token_mint = EXCLUDED.token_mint
          AND earn_positions.share_mint = EXCLUDED.share_mint
-       RETURNING *`
+       RETURNING ${rowColumns("earn_positions")}`
     )
     .bind(
       generateEarnPositionId(),
@@ -2841,7 +2844,7 @@ async function insertVaultMovement(
                  ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (organization_id, request_id) WHERE execution_model = 'vault_direct'
        DO NOTHING
-       RETURNING *`
+       RETURNING ${rowColumns("earn_movements")}`
     )
     .bind(
       generateEarnMovementId(),

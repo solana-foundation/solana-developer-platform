@@ -33,6 +33,7 @@ import {
   isQueuedBuildFencedByCurrentRedemptionReleaseWithin,
   isRequestFencedByCurrentRedemptionReleaseWithin,
 } from "@/db/repositories/earn-redemption-release.repository";
+import { rowColumns } from "@/db/row-columns";
 import { AppError, conflict } from "@/lib/errors";
 import {
   claimSelectedEarnObservations,
@@ -520,7 +521,7 @@ async function findRequestByClientRequestId(
 ): Promise<EarnVaultWithdrawalRequestRow | null> {
   const row = await db
     .prepare(
-      `SELECT * FROM earn_vault_withdrawal_requests
+      `SELECT ${rowColumns("earn_vault_withdrawal_requests")} FROM earn_vault_withdrawal_requests
         WHERE organization_id = ? AND client_request_id = ?`
     )
     .bind(organizationId, clientRequestId)
@@ -535,7 +536,7 @@ async function getActionByClientRequestId(
 ): Promise<EarnVaultWithdrawalRequestActionRow | null> {
   const row = await db
     .prepare(
-      `SELECT * FROM earn_vault_withdrawal_request_actions
+      `SELECT ${rowColumns("earn_vault_withdrawal_request_actions")} FROM earn_vault_withdrawal_request_actions
         WHERE organization_id = ? AND client_request_id = ?`
     )
     .bind(organizationId, clientRequestId)
@@ -577,7 +578,7 @@ async function guardSignedParRequestBuild(
 ): Promise<void> {
   if (input.mechanism !== "operator_redemption" || input.walletTransactionId === undefined) return;
   const stored = await tx.queryOne(
-    `SELECT * FROM earn_wallet_withdrawal_request_transactions
+    `SELECT ${rowColumns("earn_wallet_withdrawal_request_transactions")} FROM earn_wallet_withdrawal_request_transactions
      WHERE id = ? AND organization_id = ? FOR UPDATE`,
     [input.walletTransactionId, input.organizationId]
   );
@@ -662,7 +663,7 @@ async function isRequestFinancialWriteFenced(
   input: { organizationId: string; withdrawalRequestId: string }
 ): Promise<boolean> {
   const request = await tx.queryOne<EarnVaultWithdrawalRequestRow>(
-    `SELECT * FROM earn_vault_withdrawal_requests WHERE id = ? AND organization_id = ?`,
+    `SELECT ${rowColumns("earn_vault_withdrawal_requests")} FROM earn_vault_withdrawal_requests WHERE id = ? AND organization_id = ?`,
     [input.withdrawalRequestId, input.organizationId]
   );
   return request !== null && lockAndCheckCurrentRedemptionFence(tx, request);
@@ -917,7 +918,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
     ...createCurrentRedemptionReleaseRepository(db),
     async findCurrentRedemptionRequest(input) {
       const row = await db.queryOne(
-        `SELECT request.* FROM earn_vault_withdrawal_requests request
+        `SELECT ${rowColumns("earn_vault_withdrawal_requests", "request")} FROM earn_vault_withdrawal_requests request
          WHERE request.organization_id = ? AND request.project_id = ? AND request.environment = ?
            AND request.position_id = ? AND request.owner_address = ?
            AND request.custody_wallet_id IS NOT DISTINCT FROM ?
@@ -1042,7 +1043,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
     async getById(params) {
       const row = await db
         .prepare(
-          `SELECT * FROM earn_vault_withdrawal_requests
+          `SELECT ${rowColumns("earn_vault_withdrawal_requests")} FROM earn_vault_withdrawal_requests
             WHERE id = ? AND organization_id = ? AND environment = ?`
         )
         .bind(params.withdrawalRequestId, params.organizationId, params.environment)
@@ -1053,7 +1054,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
     async getByAddress(params) {
       const row = await db
         .prepare(
-          `SELECT * FROM earn_vault_withdrawal_requests
+          `SELECT ${rowColumns("earn_vault_withdrawal_requests")} FROM earn_vault_withdrawal_requests
             WHERE environment = ? AND provider = ? AND request_address = ?
               AND status NOT IN (${sqlLiteralList(EARN_TERMINAL_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
             ORDER BY created_at DESC, id DESC
@@ -1068,7 +1069,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
       if (params.withdrawalRequestIds.length === 0) return [];
       const rows = await db
         .prepare(
-          `SELECT * FROM earn_vault_withdrawal_requests
+          `SELECT ${rowColumns("earn_vault_withdrawal_requests")} FROM earn_vault_withdrawal_requests
          WHERE organization_id = ? AND project_id = ? AND environment = ?
            AND id = ANY(?::text[])`
         )
@@ -1098,7 +1099,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
         bindings.push(params.after.createdAt, params.after.id);
       }
       const row = await db.queryOne<Record<string, unknown>>(
-        `SELECT * FROM earn_vault_withdrawal_requests
+        `SELECT ${rowColumns("earn_vault_withdrawal_requests")} FROM earn_vault_withdrawal_requests
          WHERE organization_id = ? AND project_id = ? AND environment = ?
            AND position_id = ? AND owner_address = ?
            AND custody_wallet_id IS NOT DISTINCT FROM ?::text
@@ -1151,7 +1152,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
       bindings.push(params.limit + 1);
       const result = await db
         .prepare(
-          `SELECT * FROM earn_vault_withdrawal_requests request
+          `SELECT ${rowColumns("earn_vault_withdrawal_requests", "request")} FROM earn_vault_withdrawal_requests request
             WHERE ${conditions.join(" AND ")}
             ORDER BY created_at DESC, id DESC
             LIMIT ?`
@@ -1230,7 +1231,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'creating', FALSE, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                to_char(timezone('UTC', clock_timestamp()), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
              )
-             RETURNING *`
+             RETURNING ${rowColumns("earn_vault_withdrawal_requests")}`
           )
           .bind(
             input.requestId,
@@ -1271,7 +1272,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
                action, status, signature, signed_transaction, last_valid_block_height,
                client_request_id, idempotency_fingerprint, created_by, initiated_by_key_id
              ) VALUES (?, ?, ?, ?, ?, 'request', 'requested', ?, ?, ?, ?, ?, ?, ?)
-             RETURNING *`
+             RETURNING ${rowColumns("earn_vault_withdrawal_request_actions")}`
           )
           .bind(
             input.actionId,
@@ -1318,7 +1319,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
         const built = input.walletTransactionId
           ? await tx
               .prepare(
-                `SELECT *
+                `SELECT ${rowColumns("earn_wallet_withdrawal_request_transactions")}
                    FROM earn_wallet_withdrawal_request_transactions
                   WHERE id = ? AND organization_id = ? FOR UPDATE`
               )
@@ -1349,7 +1350,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
           );
           const request = await tx
             .prepare(
-              `SELECT * FROM earn_vault_withdrawal_requests
+              `SELECT ${rowColumns("earn_vault_withdrawal_requests")} FROM earn_vault_withdrawal_requests
                 WHERE id = ? AND organization_id = ?`
             )
             .bind(input.withdrawalRequestId, input.organizationId)
@@ -1366,7 +1367,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
           );
         const locked = await tx
           .prepare(
-            `SELECT * FROM earn_vault_withdrawal_requests
+            `SELECT ${rowColumns("earn_vault_withdrawal_requests")} FROM earn_vault_withdrawal_requests
               WHERE id = ? AND organization_id = ? AND environment = ?
               FOR UPDATE`
           )
@@ -1424,7 +1425,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
              ) VALUES (?, ?, ?, ?, ?, 'cancel', ?, ?, ?, ?, ?, ?, ?, ?,
                        CASE WHEN ? THEN sdp_iso_now() ELSE NULL END,
                        CASE WHEN ? THEN sdp_iso_now() ELSE NULL END)
-             RETURNING *`
+             RETURNING ${rowColumns("earn_vault_withdrawal_request_actions")}`
           )
           .bind(
             input.actionId,
@@ -1450,7 +1451,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
             .prepare(
               `UPDATE earn_vault_withdrawal_requests SET cancel_signature = ?, updated_at = sdp_iso_now()
                WHERE id = ? AND organization_id = ? AND status = 'cancelled'
-                 AND closing_signature = ? RETURNING *`
+                 AND closing_signature = ? RETURNING ${rowColumns("earn_vault_withdrawal_requests")}`
             )
             .bind(input.signature, request.id, input.organizationId, input.signature)
             .first<Record<string, unknown>>();
@@ -1470,7 +1471,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
                     failure_reason = NULL, next_check_at = NULL,
                     updated_at = sdp_iso_now()
               WHERE id = ? AND organization_id = ? AND status = ?
-              RETURNING *`
+              RETURNING ${rowColumns("earn_vault_withdrawal_requests")}`
           )
           .bind(input.signature, input.withdrawalRequestId, input.organizationId, cancelFromStatus)
           .first<Record<string, unknown>>();
@@ -1504,7 +1505,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
                   absent_creation_observed_at = NULL,
                   updated_at = sdp_iso_now()
             WHERE id = ? AND organization_id = ? AND status = ANY (?::text[])
-            RETURNING *`
+            RETURNING ${rowColumns("earn_vault_withdrawal_request_actions")}`
         )
         .bind(
           input.toStatus,
@@ -1525,7 +1526,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
       return db.transaction(async (executor) => {
         const tx = asTransactionalClient(executor);
         const identity = await tx.queryOne<EarnVaultWithdrawalRequestRow>(
-          `SELECT request.* FROM earn_vault_withdrawal_requests request
+          `SELECT ${rowColumns("earn_vault_withdrawal_requests", "request")} FROM earn_vault_withdrawal_requests request
            JOIN earn_vault_withdrawal_request_actions action ON action.withdrawal_request_id = request.id
              AND action.organization_id = request.organization_id
            WHERE action.id = ? AND action.organization_id = ?`,
@@ -1543,7 +1544,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
                     updated_at = sdp_iso_now()
               WHERE id = ? AND organization_id = ?
                 AND status = ANY (?::text[])
-              RETURNING *`
+              RETURNING ${rowColumns("earn_vault_withdrawal_request_actions")}`
           )
           .bind(input.failureReason, input.actionId, input.organizationId, [
             ...EARN_VAULT_WITHDRAWAL_ACTION_TRANSITIONS.failed,
@@ -1583,7 +1584,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
               WHERE id = ? AND organization_id = ?
                 AND status = ANY (?::text[])
                 AND (? <> 'failed' OR ${UNPROVEN_CREATE_SQL})
-              RETURNING *`
+              RETURNING ${rowColumns("earn_vault_withdrawal_requests")}`
           )
           .bind(
             requestStatus,
@@ -1607,7 +1608,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
           if (action.action === "cancel") {
             const terminalRow = await tx
               .prepare(
-                `SELECT * FROM earn_vault_withdrawal_requests
+                `SELECT ${rowColumns("earn_vault_withdrawal_requests")} FROM earn_vault_withdrawal_requests
                   WHERE id = ? AND organization_id = ?
                     AND status IN (${sqlLiteralList(EARN_TERMINAL_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
                   FOR UPDATE`
@@ -1712,7 +1713,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
                    AND action.action = 'cancel'
                    AND action.status IN (${sqlLiteralList(EARN_IN_FLIGHT_VAULT_WITHDRAWAL_ACTION_STATUSES)})
               ))
-            RETURNING *`
+            RETURNING ${rowColumns("earn_vault_withdrawal_requests")}`
           )
           .bind(
             input.toStatus,
@@ -1836,7 +1837,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
                SET last_checked_at = sdp_iso_now()
               FROM candidates
              WHERE action.id = candidates.id
-             RETURNING action.*`
+             RETURNING ${rowColumns("earn_vault_withdrawal_request_actions", "action")}`
         )
         .bind(environment, limit)
         .all<Record<string, unknown>>();
@@ -1871,7 +1872,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
                   next_check_at = ?
              FROM candidates
             WHERE request.id = candidates.id
-            RETURNING request.*`
+            RETURNING ${rowColumns("earn_vault_withdrawal_requests", "request")}`
         )
         .bind(environment, limit, new Date(Date.now() + 2 * 60_000).toISOString())
         .all<Record<string, unknown>>();
@@ -2047,7 +2048,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
              to_char(timezone('UTC', clock_timestamp()), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
            ON CONFLICT DO NOTHING
-           RETURNING *`
+           RETURNING ${rowColumns("earn_wallet_withdrawal_request_transactions")}`
           )
           .bind(
             input.id,
@@ -2092,7 +2093,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
     async getWalletTransaction(params) {
       const row = await db
         .prepare(
-          `SELECT * FROM earn_wallet_withdrawal_request_transactions
+          `SELECT ${rowColumns("earn_wallet_withdrawal_request_transactions")} FROM earn_wallet_withdrawal_request_transactions
             WHERE id = ? AND organization_id = ?`
         )
         .bind(params.transactionId, params.organizationId)

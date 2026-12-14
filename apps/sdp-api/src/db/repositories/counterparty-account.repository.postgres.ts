@@ -5,6 +5,7 @@ import type {
   CounterpartyAccountStatus,
 } from "@sdp/types/counterparties";
 import type { DatabaseClient as AppDb } from "@/db/client";
+import { rowColumns } from "@/db/row-columns";
 import type {
   ArchiveCounterpartyAccountInput,
   CounterpartyAccountRow,
@@ -72,7 +73,7 @@ export function createPostgresCounterpartyAccountsRepository(
              id, organization_id, project_id, counterparty_id, account_kind,
              label, details, provider_account_data, network, address
            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           RETURNING *`
+           RETURNING ${rowColumns("counterparty_accounts")}`
         )
         .bind(
           id,
@@ -95,7 +96,7 @@ export function createPostgresCounterpartyAccountsRepository(
       return db.transaction(async (tx) => {
         const row = await tx
           .prepare(
-            `SELECT * FROM counterparty_accounts
+            `SELECT ${rowColumns("counterparty_accounts")} FROM counterparty_accounts
               WHERE counterparty_id = ?
                 AND id = ?
                 AND organization_id = ?
@@ -129,7 +130,7 @@ export function createPostgresCounterpartyAccountsRepository(
                     address = ?,
                     updated_at = sdp_iso_now()
               WHERE id = ?
-            RETURNING *`
+            RETURNING ${rowColumns("counterparty_accounts")}`
           )
           .bind(label, details, providerAccountData, lookup.network, lookup.address, current.id)
           .first<Record<string, unknown>>();
@@ -149,7 +150,7 @@ export function createPostgresCounterpartyAccountsRepository(
               AND organization_id = ?
               AND project_id = ?
               AND status = 'active'
-          RETURNING *`
+          RETURNING ${rowColumns("counterparty_accounts")}`
         )
         .bind(
           input.counterpartyId,
@@ -164,7 +165,7 @@ export function createPostgresCounterpartyAccountsRepository(
     async getCounterpartyAccountById(params) {
       const row = await db
         .prepare(
-          `SELECT * FROM counterparty_accounts
+          `SELECT ${rowColumns("counterparty_accounts")} FROM counterparty_accounts
             WHERE counterparty_id = ?
               AND id = ?
               AND organization_id = ?
@@ -184,7 +185,7 @@ export function createPostgresCounterpartyAccountsRepository(
     async getCounterpartyAccountByIdInProject(params) {
       const row = await db
         .prepare(
-          `SELECT * FROM counterparty_accounts
+          `SELECT ${rowColumns("counterparty_accounts")} FROM counterparty_accounts
             WHERE id = ?
               AND organization_id = ?
               AND project_id = ?
@@ -202,7 +203,7 @@ export function createPostgresCounterpartyAccountsRepository(
       const placeholders = params.counterpartyAccountIds.map(() => "?").join(", ");
       const result = await db
         .prepare(
-          `SELECT * FROM counterparty_accounts
+          `SELECT ${rowColumns("counterparty_accounts")} FROM counterparty_accounts
             WHERE id IN (${placeholders})
               AND organization_id = ?
               AND project_id = ?
@@ -219,7 +220,7 @@ export function createPostgresCounterpartyAccountsRepository(
       const [rowsResult, countRow] = await Promise.all([
         db
           .prepare(
-            `SELECT *
+            `SELECT ${rowColumns("counterparty_accounts")}
                FROM counterparty_accounts
               WHERE counterparty_id = ?
                 AND organization_id = ?
@@ -290,7 +291,7 @@ export function createPostgresCounterpartyAccountsRepository(
       const [rowsResult, countRow] = await Promise.all([
         db
           .prepare(
-            `SELECT a.*, c.display_name AS counterparty_display_name
+            `SELECT ${rowColumns("counterparty_accounts", "a")}, c.display_name AS counterparty_display_name
                ${filter}
             ORDER BY c.display_name ASC, a.created_at DESC
               LIMIT ? OFFSET ?`

@@ -11,6 +11,7 @@ import {
 } from "@sdp/types/custody-proposals";
 import { z } from "zod";
 import type { DatabaseExecutor } from "@/db/client";
+import { rowColumns } from "@/db/row-columns";
 
 /** Active provider phases as inline SQL literals for repository predicates. */
 export const ACTIVE_PHASES_SQL = CUSTODY_PROPOSAL_ACTIVE_PHASES.map((phase) => `'${phase}'`).join(
@@ -113,7 +114,7 @@ export async function persistCustodyProposalTransition(
   if ("rejected" in result) return null;
   if (result.next === input.state && result.effects.length === 0) {
     const row = await db.queryOne(
-      `SELECT * FROM custody_proposals WHERE id = ? AND organization_id = ? AND project_id = ?
+      `SELECT ${rowColumns("custody_proposals")} FROM custody_proposals WHERE id = ? AND organization_id = ? AND project_id = ?
         AND kind = ? AND version = ? AND status = 'active'`,
       [input.id, input.organizationId, input.projectId, input.kind, input.expectedVersion]
     );
@@ -125,7 +126,7 @@ export async function persistCustodyProposalTransition(
             version = version + 1, updated_at = ?
       WHERE id = ? AND organization_id = ? AND project_id = ? AND kind = ?
         AND version = ? AND status = 'active'
-      RETURNING *`,
+      RETURNING ${rowColumns("custody_proposals")}`,
     [
       ...stateValues(result.next),
       input.event.at,

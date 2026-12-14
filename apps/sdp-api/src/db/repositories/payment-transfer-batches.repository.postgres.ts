@@ -2,6 +2,7 @@ import type { CounterpartyAccountStatus } from "@sdp/types/counterparties";
 import { z } from "zod";
 import type { DatabaseClient as AppDb, DatabaseExecutor } from "@/db/client";
 import { parsePostgresJson } from "@/db/postgres-utils";
+import { rowColumns } from "@/db/row-columns";
 import { AppError, internalError, notFound } from "@/lib/errors";
 import { parseNullableCustodyWalletId } from "./payment-execution-identity";
 import {
@@ -112,7 +113,9 @@ async function getTransferBatchByIdInternal(
   });
 
   const row = await db
-    .prepare(`SELECT * FROM payment_transfer_batches WHERE ${scope.where}`)
+    .prepare(
+      `SELECT ${rowColumns("payment_transfer_batches")} FROM payment_transfer_batches WHERE ${scope.where}`
+    )
     .bind(...scope.values)
     .first<Record<string, unknown>>();
 
@@ -131,7 +134,9 @@ async function getTransferRecipientByIdInternal(
   });
 
   const row = await db
-    .prepare(`SELECT * FROM payment_transfer_recipients WHERE ${scope.where}`)
+    .prepare(
+      `SELECT ${rowColumns("payment_transfer_recipients")} FROM payment_transfer_recipients WHERE ${scope.where}`
+    )
     .bind(...scope.values)
     .first<Record<string, unknown>>();
 
@@ -163,7 +168,7 @@ async function insertTransferBatch(
          idempotency_key,
          idempotency_fingerprint
        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       RETURNING *`
+       RETURNING ${rowColumns("payment_transfer_batches")}`
     )
     .bind(
       batchId,
@@ -237,7 +242,7 @@ async function insertTransferRecipients(
          attempt_last_valid_block_height,
          attempt_id
        ) VALUES ${inputs.map(() => rowPlaceholder).join(", ")}
-       RETURNING *`
+       RETURNING ${rowColumns("payment_transfer_recipients")}`
     )
     .bind(...values)
     .all<Record<string, unknown>>();
@@ -267,7 +272,7 @@ export function createPostgresPaymentTransferBatchesRepository(
     async findTransferBatchByIdempotency({ organizationId, projectId, idempotencyKey }) {
       const row = await db
         .prepare(
-          `SELECT * FROM payment_transfer_batches
+          `SELECT ${rowColumns("payment_transfer_batches")} FROM payment_transfer_batches
            WHERE organization_id = ?
              AND project_id = ?
              AND idempotency_key = ?`
@@ -313,7 +318,7 @@ export function createPostgresPaymentTransferBatchesRepository(
              updated_at = sdp_iso_now()
            WHERE payment_transfer_batches.organization_id = EXCLUDED.organization_id
              AND payment_transfer_batches.project_id = EXCLUDED.project_id
-           RETURNING *`
+           RETURNING ${rowColumns("payment_transfer_batches")}`
         )
         .bind(
           batchId,
@@ -362,7 +367,7 @@ export function createPostgresPaymentTransferBatchesRepository(
                  initiated_by_key_id = CASE WHEN ?::boolean THEN ? ELSE initiated_by_key_id END,
                  updated_at = sdp_iso_now()
            WHERE ${scope.where}
-           RETURNING *`
+           RETURNING ${rowColumns("payment_transfer_batches")}`
         )
         .bind(
           input.externalId !== undefined,
@@ -400,7 +405,7 @@ export function createPostgresPaymentTransferBatchesRepository(
               SET status = 'archived',
                   updated_at = sdp_iso_now()
             WHERE ${scope.where}
-            RETURNING *`
+            RETURNING ${rowColumns("payment_transfer_batches")}`
         )
         .bind(...scope.values)
         .first<Record<string, unknown>>();
@@ -459,7 +464,7 @@ export function createPostgresPaymentTransferBatchesRepository(
       const [rowsResult, countRow] = await Promise.all([
         db
           .prepare(
-            `SELECT *
+            `SELECT ${rowColumns("payment_transfer_batches")}
                FROM payment_transfer_batches
               WHERE ${scope.where}
               ORDER BY created_at DESC
@@ -501,7 +506,7 @@ export function createPostgresPaymentTransferBatchesRepository(
              status,
              error
            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           RETURNING *`
+           RETURNING ${rowColumns("payment_transfer_recipients")}`
         )
         .bind(
           recipientId,
@@ -556,7 +561,7 @@ export function createPostgresPaymentTransferBatchesRepository(
              updated_at = sdp_iso_now()
            WHERE payment_transfer_recipients.organization_id = EXCLUDED.organization_id
              AND payment_transfer_recipients.project_id = EXCLUDED.project_id
-           RETURNING *`
+           RETURNING ${rowColumns("payment_transfer_recipients")}`
         )
         .bind(
           recipientId,
@@ -602,7 +607,7 @@ export function createPostgresPaymentTransferBatchesRepository(
                  error = CASE WHEN ?::boolean THEN ? ELSE error END,
                  updated_at = sdp_iso_now()
            WHERE ${scope.where}
-           RETURNING *`
+           RETURNING ${rowColumns("payment_transfer_recipients")}`
         )
         .bind(
           input.batchId ?? null,
@@ -652,7 +657,7 @@ export function createPostgresPaymentTransferBatchesRepository(
                  error = ?,
                  updated_at = sdp_iso_now()
            WHERE ${scope.where}
-           RETURNING *`
+           RETURNING ${rowColumns("payment_transfer_recipients")}`
         )
         .bind(input.transferId, input.status, input.error, ...scope.values)
         .all<Record<string, unknown>>();
@@ -674,7 +679,7 @@ export function createPostgresPaymentTransferBatchesRepository(
               SET status = 'archived',
                   updated_at = sdp_iso_now()
             WHERE ${scope.where}
-            RETURNING *`
+            RETURNING ${rowColumns("payment_transfer_recipients")}`
         )
         .bind(...scope.values)
         .first<Record<string, unknown>>();
@@ -713,7 +718,7 @@ export function createPostgresPaymentTransferBatchesRepository(
       const [rowsResult, countRow] = await Promise.all([
         db
           .prepare(
-            `SELECT *
+            `SELECT ${rowColumns("payment_transfer_recipients")}
                FROM payment_transfer_recipients
               WHERE ${scope.where}
               ORDER BY created_at ASC, id ASC
@@ -790,7 +795,7 @@ export function createPostgresPaymentTransferBatchesRepository(
                 AND project_id = ?
                 AND transfer_id = ?
                 AND status = 'processing'
-              RETURNING *`
+              RETURNING ${rowColumns("payment_transfer_recipients")}`
           )
           .bind(
             recipientStatus,
@@ -884,7 +889,7 @@ export function createPostgresPaymentTransferBatchesRepository(
     }) {
       const row = await db
         .prepare(
-          `SELECT * FROM payment_transfer_batch_retries
+          `SELECT ${rowColumns("payment_transfer_batch_retries")} FROM payment_transfer_batch_retries
             WHERE organization_id = ? AND project_id = ? AND batch_id = ?
               AND idempotency_key = ? AND status = 'active'`
         )
@@ -962,7 +967,7 @@ export function createPostgresPaymentTransferBatchesRepository(
                   FOR UPDATE
                ) previous
               WHERE r.id = previous.id
-              RETURNING r.*, previous.transfer_id AS superseded_transfer_id`
+              RETURNING ${rowColumns("payment_transfer_recipients", "r")}, previous.transfer_id AS superseded_transfer_id`
             )
             .bind(
               input.attemptLastValidBlockHeight.toString(),
@@ -1002,7 +1007,7 @@ export function createPostgresPaymentTransferBatchesRepository(
                   idempotency_fingerprint, initiated_by_key_id, recipient_ids,
                   superseded_transfer_ids)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb)
-               RETURNING *`
+               RETURNING ${rowColumns("payment_transfer_batch_retries")}`
             )
             .bind(
               generatePaymentTransferBatchRetryId(),
@@ -1194,7 +1199,7 @@ async function recomputeBatchStatusInTransaction(
           AND organization_id = ?
           AND project_id = ?
           AND status <> 'archived'
-        RETURNING *`
+        RETURNING ${rowColumns("payment_transfer_batches")}`
     )
     .bind(batchStatus, batchError, input.batchId, input.organizationId, input.projectId)
     .first<Record<string, unknown>>();

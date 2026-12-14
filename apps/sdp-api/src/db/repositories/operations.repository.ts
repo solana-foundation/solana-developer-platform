@@ -41,6 +41,7 @@ import {
   acceptCurrentRedemptionReleaseWithin,
   releaseCurrentRedemptionReleaseWithin,
 } from "@/db/repositories/earn-redemption-release.repository";
+import { rowColumns } from "@/db/row-columns";
 import { conflict, internalError, notFound } from "@/lib/errors";
 import { type MoneyPrincipal, moneyPrincipalSchema } from "@/lib/money-principal";
 import { OPERATION_WORKER_LEASE_MS } from "@/services/earn/operation-worker-budget";
@@ -440,7 +441,7 @@ export function createOperationsRepository(db: DatabaseClient) {
   }
   async function currentAttempt(tx: DatabaseExecutor, scope: OperationScope, operation: Operation) {
     const row = await tx.queryOne(
-      `SELECT * FROM operation_attempts WHERE operation_id = ? AND action_id = ? AND action_version = ? AND ${scopeSql}`,
+      `SELECT ${rowColumns("operation_attempts")} FROM operation_attempts WHERE operation_id = ? AND action_id = ? AND action_version = ? AND ${scopeSql}`,
       [operation.id, operation.actionId, operation.version, ...scopeValues(scope)]
     );
     return row === null ? null : parseAttempt(row);
@@ -491,7 +492,7 @@ export function createOperationsRepository(db: DatabaseClient) {
     }
     const updated = await tx.queryOne(
       `UPDATE operation_attempts SET signed_transaction = ?, signature = ?, last_valid_block_height = ?
-       WHERE id = ? AND ${scopeSql} RETURNING *`,
+       WHERE id = ? AND ${scopeSql} RETURNING ${rowColumns("operation_attempts")}`,
       [
         signed.signedTransaction,
         signed.signature,
@@ -824,7 +825,7 @@ export function createOperationsRepository(db: DatabaseClient) {
             throw conflict("Operation has no executable action");
           const created = await tx.queryOne(
             `INSERT INTO operation_attempts (id, operation_id, organization_id, project_id, environment, action_id, action_version, build_ref, principal)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb) RETURNING *`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb) RETURNING ${rowColumns("operation_attempts")}`,
             [
               `opat_${randomUUID()}`,
               id,
@@ -960,7 +961,7 @@ export function createOperationsRepository(db: DatabaseClient) {
         if (attempt.dispatchStartedAt !== null)
           throw conflict("Cannot change a dispatched operation attempt");
         const updated = await tx.queryOne(
-          `UPDATE operation_attempts SET proposal_binding = ?::jsonb WHERE id = ? AND ${scopeSql} RETURNING *`,
+          `UPDATE operation_attempts SET proposal_binding = ?::jsonb WHERE id = ? AND ${scopeSql} RETURNING ${rowColumns("operation_attempts")}`,
           [JSON.stringify(binding), attempt.id, ...scopeValues(scope)]
         );
         return parseAttempt(updated);
@@ -1029,7 +1030,7 @@ export function createOperationsRepository(db: DatabaseClient) {
           throw conflict("Operation cancellation was requested");
         const updated = await tx.queryOne(
           `UPDATE operation_attempts SET execution_requested_at = COALESCE(execution_requested_at, sdp_iso_now())
-           WHERE id = ? AND ${scopeSql} RETURNING *`,
+           WHERE id = ? AND ${scopeSql} RETURNING ${rowColumns("operation_attempts")}`,
           [attempt.id, ...scopeValues(scope)]
         );
         await acceptCurrentRedemptionReleaseWithin(tx, scope, attempt);
@@ -1049,7 +1050,7 @@ export function createOperationsRepository(db: DatabaseClient) {
         const attempt = await currentAttempt(tx, scope, row.operation);
         if (attempt === null) throw internalError("Operation attempt is missing");
         const updated = await tx.queryOne(
-          `UPDATE operation_attempts SET observation_only = TRUE WHERE id = ? AND ${scopeSql} RETURNING *`,
+          `UPDATE operation_attempts SET observation_only = TRUE WHERE id = ? AND ${scopeSql} RETURNING ${rowColumns("operation_attempts")}`,
           [attempt.id, ...scopeValues(scope)]
         );
         if (refusal !== undefined) {

@@ -1,6 +1,7 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { EarnMovementDirection } from "@sdp/types/earn";
 import type { DatabaseClient as AppDb } from "@/db/client";
+import { rowColumns } from "@/db/row-columns";
 
 /**
  * Unsigned wallet transactions shared by owner signing and configured custody
@@ -163,7 +164,7 @@ export function createPostgresEarnWalletTransactionsRepository(
              unsigned_transaction, last_valid_block_height,
              created_by, initiated_by_key_id, strategy_id, custody_wallet_id, fee_mode, operation_only
            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           RETURNING *`
+           RETURNING ${rowColumns("earn_wallet_transactions")}`
         )
         .bind(
           input.id,
@@ -202,7 +203,9 @@ export function createPostgresEarnWalletTransactionsRepository(
 
     async getById(params) {
       const row = await db
-        .prepare(`SELECT * FROM earn_wallet_transactions WHERE id = ? AND organization_id = ?`)
+        .prepare(
+          `SELECT ${rowColumns("earn_wallet_transactions")} FROM earn_wallet_transactions WHERE id = ? AND organization_id = ?`
+        )
         .bind(params.transactionId, params.organizationId)
         .first<Record<string, unknown>>();
       return row ? mapRow(row) : null;

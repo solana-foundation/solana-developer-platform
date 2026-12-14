@@ -1,6 +1,7 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { PrivateChannelTransferContext } from "@sdp/types/private-channels";
 import type { DatabaseClient as AppDb } from "@/db/client";
+import { rowColumns } from "@/db/row-columns";
 import {
   type CreateWithdrawalInput,
   generatePrivateChannelWithdrawalId,
@@ -75,7 +76,7 @@ export function createPostgresPrivateChannelWithdrawalRepository(
              )
              SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?
                FROM admitting_instance
-          RETURNING *`
+          RETURNING ${rowColumns("private_channel_withdrawals")}`
         )
         .bind(
           input.instanceId,
@@ -99,7 +100,7 @@ export function createPostgresPrivateChannelWithdrawalRepository(
     async findWithdrawalByIdempotency(scope: WithdrawalProjectScope & { idempotencyKey: string }) {
       const row = await db
         .prepare(
-          `SELECT * FROM private_channel_withdrawals
+          `SELECT ${rowColumns("private_channel_withdrawals")} FROM private_channel_withdrawals
              WHERE organization_id = ? AND project_id = ? AND idempotency_key = ?`
         )
         .bind(scope.organizationId, scope.projectId, scope.idempotencyKey)
@@ -121,7 +122,7 @@ export function createPostgresPrivateChannelWithdrawalRepository(
             WHERE id = ?
               AND (?::text IS NULL OR status = ?)
               AND (?::boolean IS NOT TRUE OR signature IS NULL)
-          RETURNING *`
+          RETURNING ${rowColumns("private_channel_withdrawals")}`
         )
         .bind(
           input.status,
@@ -140,7 +141,7 @@ export function createPostgresPrivateChannelWithdrawalRepository(
     async getWithdrawalById(scope: WithdrawalProjectScope & { id: string }) {
       const row = await db
         .prepare(
-          `SELECT * FROM private_channel_withdrawals
+          `SELECT ${rowColumns("private_channel_withdrawals")} FROM private_channel_withdrawals
              WHERE organization_id = ? AND project_id = ? AND id = ?`
         )
         .bind(scope.organizationId, scope.projectId, scope.id)
@@ -151,7 +152,7 @@ export function createPostgresPrivateChannelWithdrawalRepository(
     async listWithdrawalsByProject(scope: WithdrawalProjectScope) {
       const result = await db
         .prepare(
-          `SELECT * FROM private_channel_withdrawals
+          `SELECT ${rowColumns("private_channel_withdrawals")} FROM private_channel_withdrawals
              WHERE organization_id = ? AND project_id = ?
              ORDER BY created_at DESC, id DESC`
         )
@@ -163,7 +164,7 @@ export function createPostgresPrivateChannelWithdrawalRepository(
     async listNonTerminalByProject(scope: WithdrawalProjectScope) {
       const result = await db
         .prepare(
-          `SELECT * FROM private_channel_withdrawals
+          `SELECT ${rowColumns("private_channel_withdrawals")} FROM private_channel_withdrawals
              WHERE organization_id = ? AND project_id = ?
                AND status IN ('pending', 'submitted', 'confirmed')
              ORDER BY updated_at ASC, id ASC`
@@ -176,7 +177,7 @@ export function createPostgresPrivateChannelWithdrawalRepository(
     async listNonTerminal({ environment, limit }: { environment: SdpEnvironment; limit: number }) {
       const result = await db
         .prepare(
-          `SELECT x.* FROM private_channel_withdrawals x
+          `SELECT ${rowColumns("private_channel_withdrawals", "x")} FROM private_channel_withdrawals x
              JOIN projects p ON p.id = x.project_id
              WHERE p.environment = ?
                AND x.status IN ('pending', 'submitted', 'confirmed')

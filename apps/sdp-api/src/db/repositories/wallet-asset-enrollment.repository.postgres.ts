@@ -1,5 +1,6 @@
 import type { ReviewMode, WalletEnrollmentStatus } from "@sdp/types/kyc";
 import type { DatabaseClient as AppDb } from "@/db/client";
+import { rowColumns } from "@/db/row-columns";
 import {
   type EnrolledWalletRow,
   generateWalletAssetEnrollmentId,
@@ -65,7 +66,7 @@ export function createPostgresWalletAssetEnrollmentsRepository(
     async getEnrollmentById(params) {
       const row = await db
         .prepare(
-          `SELECT * FROM wallet_asset_enrollments
+          `SELECT ${rowColumns("wallet_asset_enrollments")} FROM wallet_asset_enrollments
              WHERE id = ? AND organization_id = ? AND project_id = ?`
         )
         .bind(params.enrollmentId, params.organizationId, params.projectId)
@@ -76,7 +77,7 @@ export function createPostgresWalletAssetEnrollmentsRepository(
     async getActiveEnrollment(params) {
       const row = await db
         .prepare(
-          `SELECT * FROM wallet_asset_enrollments
+          `SELECT ${rowColumns("wallet_asset_enrollments")} FROM wallet_asset_enrollments
              WHERE kyc_wallet_id = ? AND token_id = ? AND status = 'active'`
         )
         .bind(params.kycWalletId, params.tokenId)
@@ -87,7 +88,7 @@ export function createPostgresWalletAssetEnrollmentsRepository(
     async listActiveEnrollmentsForWallet(params) {
       const result = await db
         .prepare(
-          `SELECT * FROM wallet_asset_enrollments
+          `SELECT ${rowColumns("wallet_asset_enrollments")} FROM wallet_asset_enrollments
              WHERE kyc_wallet_id = ? AND status = 'active'
              ORDER BY created_at ASC`
         )
@@ -99,7 +100,7 @@ export function createPostgresWalletAssetEnrollmentsRepository(
     async listEnrolledWalletsForToken(params) {
       const rowsResult = await db
         .prepare(
-          `SELECT e.*, w.wallet_address, w.kyc_status
+          `SELECT ${rowColumns("wallet_asset_enrollments", "e")}, w.wallet_address, w.kyc_status
              FROM wallet_asset_enrollments e
              JOIN kyc_wallets w ON w.id = e.kyc_wallet_id
             WHERE e.token_id = ? AND e.organization_id = ? AND e.project_id = ? AND e.status = 'active'

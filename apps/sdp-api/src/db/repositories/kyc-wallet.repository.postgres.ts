@@ -1,5 +1,6 @@
 import type { KycProvider, KycStatus } from "@sdp/types/kyc";
 import type { DatabaseClient as AppDb } from "@/db/client";
+import { rowColumns } from "@/db/row-columns";
 import {
   generateKycWalletId,
   type KycWalletRow,
@@ -67,7 +68,7 @@ export function createPostgresKycWalletsRepository(db: AppDb): KycWalletsReposit
     async getKycWalletById(params) {
       const row = await db
         .prepare(
-          `SELECT * FROM kyc_wallets WHERE id = ? AND organization_id = ? AND project_id = ?`
+          `SELECT ${rowColumns("kyc_wallets")} FROM kyc_wallets WHERE id = ? AND organization_id = ? AND project_id = ?`
         )
         .bind(params.kycWalletId, params.organizationId, params.projectId)
         .first<Record<string, unknown>>();
@@ -77,7 +78,7 @@ export function createPostgresKycWalletsRepository(db: AppDb): KycWalletsReposit
     async getKycWalletByAddress(params) {
       const row = await db
         .prepare(
-          `SELECT * FROM kyc_wallets
+          `SELECT ${rowColumns("kyc_wallets")} FROM kyc_wallets
              WHERE organization_id = ? AND project_id = ? AND wallet_address = ?`
         )
         .bind(params.organizationId, params.projectId, params.walletAddress)
@@ -88,7 +89,7 @@ export function createPostgresKycWalletsRepository(db: AppDb): KycWalletsReposit
     async listKycWalletsByCounterparty(params) {
       const result = await db
         .prepare(
-          `SELECT * FROM kyc_wallets
+          `SELECT ${rowColumns("kyc_wallets")} FROM kyc_wallets
              WHERE counterparty_id = ? AND organization_id = ? AND project_id = ?
              ORDER BY created_at ASC`
         )
