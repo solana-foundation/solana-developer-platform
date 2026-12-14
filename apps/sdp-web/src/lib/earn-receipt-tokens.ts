@@ -5,7 +5,7 @@ import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import type { EarnCorePosition } from "@sdp/types/earn-core";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import {
   fetchAllCursorPages,
@@ -287,6 +287,16 @@ async function readPositions(subject: string, filter: EarnPositionsQuery) {
   });
 }
 
+const UNREAD_SIGNATURE = "unread:";
+
+/** Every balance's mint and amount, as one string. */
+function balanceSignature(balances: readonly CustodyWalletTokenBalance[]): string {
+  return balances
+    .map((balance) => `${balance.mint}:${balance.uiAmount}`)
+    .sort()
+    .join(",");
+}
+
 /**
  * The receipt-token balances whose share count differs from the holding SDP read, as one
  * string, empty when every holding matches. A holding without a share count (a failed provider
@@ -389,10 +399,14 @@ function useEarnHoldings(
   toHoldings: (positions: EarnCorePosition[]) => ReadonlyMap<string, EarnReceiptHolding>,
   balances: readonly CustodyWalletTokenBalance[] | undefined
 ): ReadonlyMap<string, EarnReceiptHolding> {
+  const [failed, setFailed] = useState(false);
   const { data, error, mutate } = useSWR(key, read, {
-    revalidateOnFocus: false,
+    // Off while reads succeed: a share change reads again instead. After a failed read,
+    // coming back to the tab tries again, so a value lost to an outage returns.
+    revalidateOnFocus: failed,
     shouldRetryOnError: false,
   });
+  useEffect(() => setFailed(error !== undefined), [error]);
   const positions = key === null ? undefined : data;
   const cachedHoldings = useMemo(
     () => (positions ? toHoldings(positions) : NO_HOLDINGS),
@@ -402,12 +416,23 @@ function useEarnHoldings(
   // stays out of the total, as when Earn is off. The kept data still watches the balances, so
   // a later share change reads again and the value comes back.
   const holdings = error ? NO_HOLDINGS : cachedHoldings;
-  const stale = balances && positions ? staleHoldingsSignature(balances, cachedHoldings) : "";
+  // With kept positions, a share count that stops matching them reads again. After a failed
+  // first read there are none to compare, so any balance change reads again.
+  const stale = !balances
+    ? ""
+    : positions
+      ? staleHoldingsSignature(balances, cachedHoldings)
+      : error
+        ? `${UNREAD_SIGNATURE}${balanceSignature(balances)}`
+        : "";
   const revalidatedFor = useRef("");
   useEffect(() => {
-    if (stale === revalidatedFor.current) return;
+    const previous = revalidatedFor.current;
+    if (stale === previous) return;
     revalidatedFor.current = stale;
-    if (stale !== "") void mutate();
+    // A first failure records the balances it failed on; only a later change reads again.
+    if (stale === "" || (previous === "" && stale.startsWith(UNREAD_SIGNATURE))) return;
+    void mutate();
   }, [stale, mutate]);
   return holdings;
 }
