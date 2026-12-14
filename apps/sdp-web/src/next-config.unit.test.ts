@@ -33,6 +33,12 @@ describe("requests to other origins", () => {
     expect(offOrigin).toEqual([]);
   });
 
+  // The Sentry tunnel's size limit is Next's default proxy body buffer; a
+  // smaller buffer would cut envelopes off on the way to Sentry.
+  it("leave the proxy's body buffer at the size the Sentry tunnel expects", () => {
+    expect(nextConfig.experimental?.proxyClientMaxBodySize).toBeUndefined();
+  });
+
   it("are rewritten only by rewriteOffOrigin", () => {
     const srcDir = path.resolve(__dirname);
     const helper = path.join(srcDir, "lib", "off-origin.ts");

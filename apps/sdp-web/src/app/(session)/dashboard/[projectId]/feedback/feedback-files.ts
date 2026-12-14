@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SENTRY_ENVELOPE_OVERHEAD_BYTES, SENTRY_TUNNEL_MAX_BYTES } from "@/lib/sentry-tunnel";
 
 export const FEEDBACK_CATEGORIES = ["problem", "idea", "question"] as const;
 export type FeedbackCategory = (typeof FEEDBACK_CATEGORIES)[number];
@@ -14,8 +15,11 @@ export const FEEDBACK_FILE_TYPES = [
   "application/pdf",
 ] as const;
 const FEEDBACK_FILE_TYPE_SET: ReadonlySet<string> = new Set(FEEDBACK_FILE_TYPES);
-/** The most the attached files may hold together. */
-export const FEEDBACK_FILES_MAX_BYTES = 10 * 1024 * 1024;
+/**
+ * The most the attached files may hold together: what fits in one envelope
+ * through the Sentry tunnel beside the report itself (9 MiB).
+ */
+export const FEEDBACK_FILES_MAX_BYTES = SENTRY_TUNNEL_MAX_BYTES - SENTRY_ENVELOPE_OVERHEAD_BYTES;
 export const FEEDBACK_FILES_MAX = 5;
 
 export interface AttachedFile {
@@ -38,7 +42,7 @@ export type FileRefusal = z.infer<typeof FILE_REFUSAL_SCHEMA>;
 
 /**
  * Adds the picked files the screen takes, in order, and reports the last one it left out: not a
- * picture or a PDF, past 10 MB with the files before it, or past the fifth file.
+ * picture or a PDF, past 9 MB with the files before it, or past the fifth file.
  */
 export function addFeedbackFiles(
   attached: readonly AttachedFile[],

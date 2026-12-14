@@ -67,6 +67,18 @@ describe("routeDocsProxy", () => {
     });
   });
 
+  it("sends no inbound header when the request carries none of the forwarded ones", () => {
+    const forwarded = forwardedRequest(
+      routeDocsProxy(
+        new NextRequest("https://dashboard.example.com/docs", {
+          headers: { cookie: "__session=synthetic.session.jwt", authorization: "Bearer synthetic" },
+        })
+      )
+    );
+
+    expect(forwarded.headers).toEqual({ accept: "*/*" });
+  });
+
   it("does not route a dashboard path", () => {
     expect(routeDocsProxy(new NextRequest("https://dashboard.example.com/dashboard"))).toBeNull();
   });

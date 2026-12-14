@@ -1,7 +1,8 @@
 /**
  * What a proxy rewrite sends on: its destination and exactly the request
  * headers Next forwards with it. A rewrite whose request headers were not
- * replaced would forward every inbound header, so it is an error here.
+ * replaced would forward every inbound header, so it is an error here. Next
+ * skips an override that names no header, so an empty list is one too.
  */
 export function forwardedRequest(response: unknown): {
   url: string;
@@ -15,7 +16,7 @@ export function forwardedRequest(response: unknown): {
     throw new Error("proxy did not rewrite the request");
   }
   const names = response.headers.get("x-middleware-override-headers");
-  if (names === null) {
+  if (names === null || names === "") {
     throw new Error("rewrite forwards every inbound request header");
   }
   const headers: Record<string, string> = {};

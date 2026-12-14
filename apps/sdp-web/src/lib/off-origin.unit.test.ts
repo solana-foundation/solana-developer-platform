@@ -33,7 +33,18 @@ describe("rewriteOffOrigin", () => {
       rewriteOffOrigin(request(), new URL("https://other.example.com/x"), [])
     );
 
-    expect(forwarded.headers).toEqual({});
+    expect(forwarded.headers).toEqual({ accept: "*/*" });
+  });
+
+  it("still replaces the headers when the request has none of the named ones", () => {
+    const bare = new NextRequest("https://dashboard.example.com/somewhere", {
+      headers: { cookie: "__session=synthetic.session.jwt", authorization: "Bearer synthetic" },
+    });
+    const forwarded = forwardedRequest(
+      rewriteOffOrigin(bare, new URL("https://other.example.com/x"), ["accept", "range"])
+    );
+
+    expect(forwarded.headers).toEqual({ accept: "*/*" });
   });
 
   it("refuses to forward a credential", () => {

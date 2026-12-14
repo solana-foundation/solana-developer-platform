@@ -22,7 +22,7 @@ function isCredentialHeader(name: string): boolean {
  * A `rewrites()` entry in next.config forwards every request header to its
  * destination, the Clerk session cookie included. Every request the dashboard
  * passes to another origin goes through here instead, and carries only the
- * headers named in `forward` and `set`.
+ * headers named in `forward` and `set` (or an Accept for any type when neither yields one).
  *
  * @param req - The incoming request.
  * @param destination - Where the request goes; another origin than the dashboard's.
@@ -56,6 +56,12 @@ export function rewriteOffOrigin(
     }
     headers.set(name, value);
   }
-  // Next replaces the forwarded request's headers with exactly this set.
+  // Next replaces the forwarded request's headers with exactly this set, but
+  // only when it names at least one header: an empty set forwards every inbound
+  // header unchanged. No Accept header means any type, so sending one keeps the
+  // set non-empty without changing what the request asks for.
+  if ([...headers.keys()].length === 0) {
+    headers.set("accept", "*/*");
+  }
   return NextResponse.rewrite(destination, { request: { headers } });
 }

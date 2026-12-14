@@ -1,10 +1,9 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forwardedRequest } from "@/test/rewrite";
-import { SENTRY_TUNNEL_PATH } from "./sentry-tunnel";
+import { SENTRY_TUNNEL_MAX_BYTES, SENTRY_TUNNEL_PATH } from "./sentry-tunnel";
 import {
   routeSentryTunnel,
-  SENTRY_TUNNEL_MAX_BYTES,
   sentryEnvelopeUrl,
   sentryTunnelDestination,
 } from "./sentry-tunnel-route";
