@@ -210,6 +210,23 @@ describe("useHomeBalances", () => {
     expect(result.current.totalBalance).toBe(199.884508);
   });
 
+  it("reads once per 30 s after focus returns during an outage, however often", async () => {
+    vi.useFakeTimers();
+    const fetchMock = respond(503, { error: { message: "unavailable" } });
+    renderHook(() => useHomeBalances(SERVER, 1), { wrapper });
+    await vi.advanceTimersByTimeAsync(30_000);
+    for (let focus = 0; focus < 5; focus += 1) {
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(16_000);
+      });
+    }
+
+    const before = reads(fetchMock);
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(reads(fetchMock) - before).toBe(3);
+  });
+
   it("shows a newer server read over an earlier re-read", async () => {
     vi.useFakeTimers();
     respond(200, { data: { aggregate: FUNDED } });

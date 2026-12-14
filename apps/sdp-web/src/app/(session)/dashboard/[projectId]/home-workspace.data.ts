@@ -1,6 +1,7 @@
 "use client";
 
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
+import { useRef } from "react";
 import useSWR from "swr";
 import { z } from "zod";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
@@ -84,13 +85,16 @@ export interface HomeBalances {
   walletCount: number;
 }
 
+/** Every wallet's balances summed, as the aggregate route answers. */
+type HomeAggregate = { walletCount: number; balances: CustodyWalletTokenBalance[] };
+
 /**
  * Every wallet's balances summed, as the Overview's server read gets them. Parsed, not cast: a
  * malformed body is an error, never a $0.00 balance.
  */
 export async function fetchHomeBalances(
   options: { signal?: AbortSignal } = {}
-): Promise<{ walletCount: number; balances: CustodyWalletTokenBalance[] }> {
+): Promise<HomeAggregate> {
   const response = await dashboardRequest("/api/dashboard/wallets/aggregate", {
     method: "GET",
     cache: "no-store",
@@ -114,9 +118,20 @@ export async function fetchHomeBalances(
  * @param readAtMs - When the server read it; `null` (no custody, or no wallet) reads nothing.
  */
 export function useHomeBalances(server: HomeBalances, readAtMs: number | null): HomeBalances {
+  // The last read that landed for this server read. A failed read answers with it (or null), so
+  // SWR caches no error: an error would stop its interval reads, and every retry SWR or this
+  // hook scheduled would run on its own timer.
+  const lastGood = useRef<{ readAtMs: number; aggregate: HomeAggregate } | null>(null);
   const { data } = useSWR(
     readAtMs === null ? null : homeQueryKeys.balances({ readAtMs }),
-    () => fetchHomeBalances(),
+    ([, keyReadAtMs]) =>
+      fetchHomeBalances().then(
+        (aggregate) => {
+          lastGood.current = { readAtMs: keyReadAtMs, aggregate };
+          return aggregate;
+        },
+        () => (lastGood.current?.readAtMs === keyReadAtMs ? lastGood.current.aggregate : null)
+      ),
     {
       // The server just read it; the next read is the interval's or the tab's return.
       revalidateOnMount: false,
@@ -126,16 +141,9 @@ export function useHomeBalances(server: HomeBalances, readAtMs: number | null): 
       refreshWhenHidden: false,
       refreshInterval: BALANCE_REFRESH_INTERVAL_MS,
       dedupingInterval: 5_000,
-      // SWR skips interval reads while an error is cached, so a failed read schedules the next
-      // one itself, at the same cadence, for as long as the tab is visible.
-      onErrorRetry: (_error, _key, _config, revalidate) => {
-        setTimeout(() => {
-          if (document.visibilityState === "visible") void revalidate({ retryCount: 0 });
-        }, BALANCE_REFRESH_INTERVAL_MS);
-      },
     }
   );
-  // A new server read (router.refresh) changes the key, so its figures show until a re-read.
+  // No read has landed for this server read (a new one from router.refresh changes the key).
   if (!data) return server;
   return {
     totalBalance: resolveTotalBalance(data.balances),
