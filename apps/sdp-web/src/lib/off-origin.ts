@@ -13,7 +13,8 @@ const CREDENTIAL_HEADERS: ReadonlySet<string> = new Set([
 ]);
 
 function isCredentialHeader(name: string): boolean {
-  return CREDENTIAL_HEADERS.has(name) || name.startsWith("x-clerk-");
+  const lower = name.toLowerCase();
+  return CREDENTIAL_HEADERS.has(lower) || lower.startsWith("x-clerk-");
 }
 
 /**
@@ -51,7 +52,7 @@ export function rewriteOffOrigin(
     }
   }
   for (const [name, value] of Object.entries(set)) {
-    if (isCredentialHeader(name.toLowerCase())) {
+    if (isCredentialHeader(name)) {
       throw new Error(`rewriteOffOrigin never sends ${name}`);
     }
     headers.set(name, value);

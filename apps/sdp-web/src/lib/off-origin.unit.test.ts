@@ -48,7 +48,15 @@ describe("rewriteOffOrigin", () => {
   });
 
   it("refuses to forward a credential", () => {
-    for (const name of ["cookie", "authorization", "proxy-authorization", "x-api-key"]) {
+    for (const name of [
+      "cookie",
+      "authorization",
+      "proxy-authorization",
+      "x-api-key",
+      "Cookie",
+      "AUTHORIZATION",
+      "X-Clerk-Auth-Token",
+    ]) {
       expect(() =>
         rewriteOffOrigin(request(), new URL("https://other.example.com/x"), [name])
       ).toThrow(name);
