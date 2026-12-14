@@ -1,12 +1,6 @@
 import { DEFAULT_SDP_AI_LLMS_URL } from "@sdp/types/site";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SIGN_IN_PATH } from "@/lib/clerk-config";
-import {
-  DASHBOARD_PATH,
-  externalLinkProps,
-  resolveHomepageLinks,
-  waitlistHref,
-} from "./homepage-links";
+import { externalLinkProps, resolveHomepageLinks, waitlistHref } from "./homepage-links";
 
 const labels = {
   trySandboxLabel: "Try the sandbox",
@@ -24,7 +18,9 @@ describe("resolveHomepageLinks", () => {
     const links = resolveHomepageLinks({ openSignup: true, ...labels });
 
     expect(links.signup).toEqual({ href: "/sign-up", label: "Create account", external: false });
-    expect(links.signIn).toBe(SIGN_IN_PATH);
+    // The URL is the spec a visitor's browser opens: pinned literally, like "/sign-up" above,
+    // so a drift in the shared constant fails here and is re-pinned deliberately.
+    expect(links.signIn).toBe("/sign-in");
   });
 
   it("sends visitors to the off-site waitlist while open signup is off", () => {
@@ -42,8 +38,8 @@ describe("resolveHomepageLinks", () => {
     (openSignup) => {
       const links = resolveHomepageLinks({ signedIn: true, openSignup, ...labels });
 
-      expect(links.signup).toEqual({ href: DASHBOARD_PATH, label: "Dashboard", external: false });
-      expect(links.signIn).toBe(DASHBOARD_PATH);
+      expect(links.signup).toEqual({ href: "/dashboard", label: "Dashboard", external: false });
+      expect(links.signIn).toBe("/dashboard");
       expect(links.signedIn).toBe(true);
     }
   );

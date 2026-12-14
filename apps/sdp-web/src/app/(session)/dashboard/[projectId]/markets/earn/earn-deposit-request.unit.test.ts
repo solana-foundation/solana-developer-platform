@@ -1,4 +1,4 @@
-import { EARN_SWAP_DEFAULT_SLIPPAGE_BPS, type EarnStrategy } from "@sdp/types/earn";
+import type { EarnStrategy } from "@sdp/types/earn";
 import { describe, expect, it } from "vitest";
 import {
   defaultDepositSlippageBps,
@@ -22,8 +22,10 @@ const custom = (text: string): EarnSlippageChoice => ({ kind: "custom", text });
 
 describe("defaultDepositSlippageBps", () => {
   it("opens a swap on Jupiter's default, whatever the strategy's", () => {
-    expect(defaultDepositSlippageBps(AT_HALF, true)).toBe(EARN_SWAP_DEFAULT_SLIPPAGE_BPS);
-    expect(defaultDepositSlippageBps(NO_TOLERANCE, true)).toBe(EARN_SWAP_DEFAULT_SLIPPAGE_BPS);
+    // Pinned to the spec value (2 bps, see EARN_SWAP_DEFAULT_SLIPPAGE_BPS) rather than the
+    // constant itself, so a looser default fails here and is re-pinned deliberately.
+    expect(defaultDepositSlippageBps(AT_HALF, true)).toBe(2);
+    expect(defaultDepositSlippageBps(NO_TOLERANCE, true)).toBe(2);
   });
 
   it("opens a direct deposit on the strategy's default, else none", () => {
