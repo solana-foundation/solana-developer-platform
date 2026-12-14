@@ -36,7 +36,10 @@ import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtim
 import { custodySigningTimeoutMs } from "@/services/custody/signing/signing-timeout";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
-import { seedTestFireblocksConnection } from "@/test/helpers/custody-connections";
+import {
+  seedTestFireblocksConnection,
+  testSecretManagerCredential,
+} from "@/test/helpers/custody-connections";
 import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -49,7 +52,7 @@ const PROJECT_ID = "prj_fireblocks_signing";
 const USER_ID = "usr_fireblocks_signing";
 const BYOK_WALLET_ID = "cwlt_fireblocks_signing_byok";
 const MANAGED_WALLET_ID = "cwlt_fireblocks_signing_managed";
-const CREDENTIAL_REF = "projects/sdp-test/secrets/pcred_fireblocks_signing/versions/1";
+const CREDENTIAL_REF = testSecretManagerCredential("pcred_fireblocks_signing").secretVersionRef;
 const WALLET_KEYS = await generateKeyPair();
 const WALLET = await getAddressFromPublicKey(WALLET_KEYS.publicKey);
 const OTHER_KEYS = await generateKeyPair();

@@ -40,7 +40,7 @@ async function reserve(
     scope: "project",
     source: "stored",
     status: "creating",
-    stored: { storageBackend: "gcp_secret_manager", secretRef: PARENT },
+    stored: { secretRef: PARENT },
     credentialFingerprint: `sha256:${id}`,
     displayMetadata: {},
     version,

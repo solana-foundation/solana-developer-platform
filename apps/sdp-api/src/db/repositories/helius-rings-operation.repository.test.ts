@@ -72,7 +72,7 @@ async function insertRingsConnection(tag: string) {
     label: tag,
     scope: "project",
     source: "stored",
-    stored: { storageBackend: "encrypted_db", encryptedSecretPayload: `opaque-${tag}` },
+    stored: { secretRef: `projects/sdp-test/secrets/${credentialId}` },
     credentialFingerprint: null,
     displayMetadata: {},
     version: 1,
