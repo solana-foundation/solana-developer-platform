@@ -109,6 +109,7 @@ function renderOverview(
           balances={props.balances ?? BALANCES}
           walletCount={props.walletCount ?? 2}
           issuedTokens={ISSUED}
+          balancesReadAt={null}
         />
       </I18nProvider>
     </SWRConfig>

@@ -1,10 +1,13 @@
 "use client";
 
+import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import useSWR from "swr";
 import { z } from "zod";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
 import { homeActivityRowSchema, todaysVolumeSchema } from "./home-page.data";
 import { homeQueryKeys } from "./home-query-key";
+import { resolveTotalBalance } from "./payments/payments-overview.utils";
+import { BALANCE_REFRESH_INTERVAL_MS } from "./wallets/wallet-balances.data";
 
 const homeActivityResponseSchema = z.object({
   data: z.object({
@@ -52,4 +55,83 @@ export function useHomeActivitySnapshot(enabled: boolean) {
     revalidateOnFocus: true,
     refreshInterval: HOME_ACTIVITY_REFRESH_MS,
   });
+}
+
+const homeBalancesResponseSchema = z.object({
+  data: z.object({
+    aggregate: z.object({
+      walletCount: z.number(),
+      balances: z.array(
+        z.object({
+          token: z.string(),
+          mint: z.string(),
+          amount: z.string(),
+          uiAmount: z.string(),
+          decimals: z.number(),
+          usdPrice: z.number().optional(),
+          usdValue: z.number().optional(),
+        })
+      ),
+    }),
+  }),
+});
+
+/** The Overview's balance column: what the server read, or the latest re-read. */
+export interface HomeBalances {
+  totalBalance: number | null;
+  totalBalanceError: string | null;
+  balances: CustodyWalletTokenBalance[];
+  walletCount: number;
+}
+
+/**
+ * Every wallet's balances summed, as the Overview's server read gets them. Parsed, not cast: a
+ * malformed body is an error, never a $0.00 balance.
+ */
+export async function fetchHomeBalances(
+  options: { signal?: AbortSignal } = {}
+): Promise<{ walletCount: number; balances: CustodyWalletTokenBalance[] }> {
+  const response = await dashboardRequest("/api/dashboard/wallets/aggregate", {
+    method: "GET",
+    cache: "no-store",
+    signal: options.signal,
+  });
+  const body = homeBalancesResponseSchema.safeParse(await response.json().catch(() => null));
+
+  if (!response.ok || !body.success) {
+    throw new Error();
+  }
+
+  return body.data.data.aggregate;
+}
+
+/**
+ * The Overview's balance, kept current while the page stays open: re-read every 30 s while the
+ * tab is visible and on each return to it, the Wallets page's cadence. The page shows the
+ * server's read until the first re-read lands, and keeps the last good read when one fails.
+ *
+ * @param server - The page's server read.
+ * @param readAt - When the server read it; `null` (no custody, no wallet yet) reads nothing.
+ */
+export function useHomeBalances(server: HomeBalances, readAt: number | null): HomeBalances {
+  const { data } = useSWR(
+    readAt === null ? null : homeQueryKeys.balances({ readAt }),
+    () => fetchHomeBalances(),
+    {
+      // The server just read it; the next read is the interval's or the tab's return.
+      revalidateOnMount: false,
+      revalidateOnFocus: true,
+      refreshWhenHidden: false,
+      refreshInterval: BALANCE_REFRESH_INTERVAL_MS,
+      dedupingInterval: 5_000,
+      keepPreviousData: true,
+    }
+  );
+  if (!data) return server;
+  return {
+    totalBalance: resolveTotalBalance(data.balances),
+    totalBalanceError: null,
+    balances: data.balances,
+    walletCount: data.walletCount,
+  };
 }

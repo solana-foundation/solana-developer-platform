@@ -1,13 +1,18 @@
 // @vitest-environment jsdom
 
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
-import { cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SANDBOX_PROJECT } from "@/test/projects";
 import { restoreWindowLocation, setWindowPathname } from "@/test/window-location";
-import { fetchHomeActivity, useHomeActivitySnapshot } from "./home-workspace.data";
+import {
+  fetchHomeActivity,
+  type HomeBalances,
+  useHomeActivitySnapshot,
+  useHomeBalances,
+} from "./home-workspace.data";
 
 const ACTIVITY_PATH = "/api/dashboard/home/activity";
 const ADDRESS = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
@@ -113,5 +118,84 @@ describe("useHomeActivitySnapshot", () => {
 
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(reads(fetchMock)).toBe(0);
+  });
+});
+
+describe("useHomeBalances", () => {
+  const BALANCES_PATH = "/api/dashboard/wallets/aggregate";
+  const SERVER: HomeBalances = {
+    totalBalance: 0,
+    totalBalanceError: null,
+    balances: [{ token: "SOL", mint: "SOL", amount: "0", uiAmount: "0", decimals: 9 }],
+    walletCount: 2,
+  };
+  const FUNDED = {
+    walletCount: 2,
+    balances: [
+      {
+        token: "USDC",
+        mint: USDC_MINT,
+        amount: "199884508",
+        uiAmount: "199.884508",
+        decimals: 6,
+        usdPrice: 1,
+        usdValue: 199.884508,
+      },
+    ],
+  };
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(SWRConfig, { value: { provider: () => new Map() } }, children);
+  const reads = (fetchMock: ReturnType<typeof respond>) =>
+    fetchMock.mock.calls.filter(([path]) => path === BALANCES_PATH).length;
+
+  it("shows the server's read, then a re-read every 30 s while the page stays open", async () => {
+    vi.useFakeTimers();
+    const fetchMock = respond(200, { data: { aggregate: FUNDED } });
+    const { result } = renderHook(() => useHomeBalances(SERVER, 1), { wrapper });
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads(fetchMock)).toBe(0);
+    expect(result.current).toBe(SERVER);
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(reads(fetchMock)).toBe(1);
+    expect(result.current).toMatchObject({ totalBalance: 199.884508, totalBalanceError: null });
+    expect(result.current.balances).toEqual(FUNDED.balances);
+  });
+
+  it("re-reads when the window comes back into focus", async () => {
+    vi.useFakeTimers();
+    const fetchMock = respond(200, { data: { aggregate: FUNDED } });
+    const { result } = renderHook(() => useHomeBalances(SERVER, 1), { wrapper });
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(reads(fetchMock)).toBe(1);
+    expect(result.current.totalBalance).toBe(199.884508);
+  });
+
+  it("keeps the last good read when a re-read fails", async () => {
+    vi.useFakeTimers();
+    respond(200, { data: { aggregate: FUNDED } });
+    const { result } = renderHook(() => useHomeBalances(SERVER, 1), { wrapper });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(result.current.totalBalance).toBe(199.884508);
+
+    respond(503, { error: { message: "unavailable" } });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(result.current.totalBalance).toBe(199.884508);
+  });
+
+  it("reads nothing without a server read to keep current", async () => {
+    vi.useFakeTimers();
+    const fetchMock = respond(200, { data: { aggregate: FUNDED } });
+    const { result } = renderHook(() => useHomeBalances(SERVER, null), { wrapper });
+
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(reads(fetchMock)).toBe(0);
+    expect(result.current).toBe(SERVER);
   });
 });

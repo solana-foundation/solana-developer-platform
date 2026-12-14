@@ -48,7 +48,7 @@ import {
   type TodaysVolumeFigure,
 } from "./home-page.data";
 import { buildTokenSymbolsByMint } from "./home-token-symbols";
-import { useHomeActivitySnapshot } from "./home-workspace.data";
+import { useHomeActivitySnapshot, useHomeBalances } from "./home-workspace.data";
 import { OverviewNetwork } from "./overview-network";
 import { useOverviewNetwork } from "./overview-network.data";
 import { payLineKey } from "./payments/payments-command-center.utils";
@@ -77,6 +77,8 @@ interface HomeWorkspaceProps {
   balances: CustodyWalletTokenBalance[];
   walletCount: number;
   issuedTokens: PaymentsIssuedTokenSymbol[];
+  /** When the server read the balances; null when there is nothing to keep current. */
+  balancesReadAt: number | null;
 }
 
 const BALANCE_ROW_COUNT = 3;
@@ -672,13 +674,15 @@ function useHomeActivity(
  * list stays out, since there is nothing it could show.
  */
 export function HomeWorkspace({
-  totalBalance,
-  totalBalanceError,
   wallets,
-  balances,
-  walletCount,
   issuedTokens,
+  balancesReadAt,
+  ...serverBalances
 }: HomeWorkspaceProps) {
+  const { totalBalance, totalBalanceError, balances, walletCount } = useHomeBalances(
+    serverBalances,
+    serverBalances.walletCount > 0 ? balancesReadAt : null
+  );
   const { dashboardAccess, flags } = useDashboardWorkspace();
   const { capabilities } = dashboardAccess;
   const heroState = resolveHomeHeroState({
