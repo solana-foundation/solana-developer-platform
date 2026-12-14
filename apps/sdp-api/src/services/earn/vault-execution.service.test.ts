@@ -22,6 +22,7 @@ import { fetchFailedError, rpcHttpError } from "@/test/helpers/rpc-errors";
 import { createVaultDeadline } from "./vault-deadline";
 import * as execution from "./vault-execution.service";
 import { VaultTransactionTooLargeError } from "./vault-execution.service";
+import type { VaultFeeMode } from "./vault-sponsorship";
 
 /** Each stage in the cluster scope a Sandbox request opens, as every caller runs it. */
 function inSandbox<TArgs extends unknown[], TResult>(
@@ -85,6 +86,21 @@ function feePayment(overrides: Partial<FeePaymentPort> = {}): FeePaymentPort {
     getSponsorshipConfiguration: vi.fn(),
     ...overrides,
   } as FeePaymentPort;
+}
+
+function depositFee(kind: VaultFeeMode["kind"], payer: Address): VaultFeeMode {
+  switch (kind) {
+    case "wallet-pays":
+      return { kind };
+    case "caller-provided":
+      return { kind, feePayer: payer };
+    case "sponsored":
+      return { kind, feePayment: feePayment(), sponsor: payer };
+    default: {
+      const exhaustive: never = kind;
+      throw new Error(`Unknown vault fee mode: ${String(exhaustive)}`);
+    }
+  }
 }
 
 function planForOwner(owner: Address): EarnVaultTransactionPlan {
@@ -561,15 +577,8 @@ describe("vault lookup-table reads", () => {
             plan: bound,
             owner: ownerAddress,
           };
-          const simulation = await simulateVaultPlan({
-            ...input,
-            fee:
-              kind === "sponsored"
-                ? { kind, feePayment: feePayment(), sponsor: payer }
-                : kind === "caller-provided"
-                  ? { kind, feePayer: payer }
-                  : { kind },
-          });
+          const fee = depositFee(kind, payer);
+          const simulation = await simulateVaultPlan({ ...input, fee });
           if (!simulation.ok) throw new Error(simulation.error);
           const unsigned = compileUnsignedVaultTransaction({
             ...input,
