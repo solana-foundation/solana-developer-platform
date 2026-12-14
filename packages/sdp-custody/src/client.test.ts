@@ -493,6 +493,21 @@ describe("createCustodyClient", () => {
     }
   );
 
+  it("runs the async dispatch fence after preflight and refuses without a POST if it fails", async () => {
+    const { hooks } = recorder(ADMITTED);
+    const { sent, client } = scenarioClient("async_transaction.create", {
+      ...hooks,
+      beforeAsyncCreate: async () => {
+        expect(sent.map((request) => request.method)).toEqual(["GET"]);
+        throw new Error("Dispatch claim expired");
+      },
+    });
+    await expect(INVOKE["async_transaction.create"](client)).rejects.toBeInstanceOf(
+      AsyncCreateNotSentError
+    );
+    expect(sent.map((request) => request.method)).toEqual(["GET"]);
+  });
+
   it("rechecks async admission after the vault preflight and before its POST", async () => {
     const admit = vi
       .fn(ADMITTED)

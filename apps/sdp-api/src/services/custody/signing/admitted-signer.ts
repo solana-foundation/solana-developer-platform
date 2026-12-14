@@ -109,6 +109,8 @@ export interface CustodyClientSetup {
   custodyMode: CustodyMode;
   /** Runs before every call that starts something at the provider, and throws to refuse it. */
   admit: () => Promise<void>;
+  /** Async execution persists its dispatch fence only after all provider preflight reads. */
+  beforeAsyncCreate?: () => Promise<void>;
 }
 
 /** SDP's custody client for one credential: every provider call admitted, bounded and logged once. */
@@ -117,10 +119,12 @@ export async function custodyClient({
   access,
   custodyMode,
   admit,
+  beforeAsyncCreate,
 }: CustodyClientSetup): Promise<CustodyClient> {
   const details = providerCallDetails(custodyMode);
   return createCustodyClient(access.provider, await scopedSender(env, access), {
     admit,
+    beforeAsyncCreate,
     onCall: (record) => logProviderCall(record, details),
   });
 }

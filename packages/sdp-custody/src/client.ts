@@ -155,6 +155,8 @@ export interface CustodyClientHooks {
    * `transfer.create`) and throws to refuse it. Reads, cancellations and wallet creates never ask.
    */
   admit(): Promise<void>;
+  /** Persist dispatch evidence immediately before the first async-create POST, after read-only preflight. */
+  beforeAsyncCreate?(): Promise<void>;
   /** Synchronous and must not throw: it runs after the provider has answered. */
   onCall(record: ProviderCallRecord): void;
 }
@@ -485,7 +487,12 @@ export function createCustodyClient(
                 // definite refusal before the first mutation has left this client.
                 let mutationStarted = false;
                 const sendBeforeDeadline: Send = async (outgoing) => {
-                  if (!mutationStarted && outgoing.method === "POST") await hooks.admit();
+                  if (!mutationStarted && outgoing.method === "POST") {
+                    await hooks.admit();
+                    if (!(Date.now() < approvalDeadline.getTime()))
+                      throw new CustodyApprovalExpiredError();
+                    await hooks.beforeAsyncCreate?.();
+                  }
                   if (!mutationStarted && !(Date.now() < approvalDeadline.getTime()))
                     throw new CustodyApprovalExpiredError();
                   if (outgoing.method === "POST") mutationStarted = true;

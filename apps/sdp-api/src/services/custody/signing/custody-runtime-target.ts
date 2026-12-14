@@ -860,11 +860,15 @@ export class CustodyRuntimeTargets {
         throw conflict("Custody execution account changed");
       return { binding: current, wallet: boundWallet, access };
     };
-    const clientFor = (current: Awaited<ReturnType<typeof resolveAccess>>) =>
+    const clientFor = (
+      current: Awaited<ReturnType<typeof resolveAccess>>,
+      beforeAsyncCreate?: () => Promise<void>
+    ) =>
       asyncTransactionsFor({
         env: this.env,
         access: current.access,
         custodyMode: current.binding.account.mode,
+        beforeAsyncCreate,
         admit: async () => {
           try {
             // Re-resolve the immutable account and live authority immediately before the create.
@@ -890,14 +894,14 @@ export class CustodyRuntimeTargets {
       movement,
       address: initial.wallet.publicKey,
       prepare: async () => (await resolveAccess(null, true)).binding,
-      create: async (binding, externalId, transaction, approvalDeadline) => {
+      create: async (binding, externalId, transaction, approvalDeadline, beforeDispatch) => {
         let current: Awaited<ReturnType<typeof resolveAccess>>;
         try {
           current = await resolveAccess(binding, true);
         } catch (error) {
           throw new AsyncTransactionNotSentError(error);
         }
-        const calls = await clientFor(current).catch((cause: unknown) => {
+        const calls = await clientFor(current, beforeDispatch).catch((cause: unknown) => {
           throw new AsyncTransactionNotSentError(cause);
         });
         return calls.create({

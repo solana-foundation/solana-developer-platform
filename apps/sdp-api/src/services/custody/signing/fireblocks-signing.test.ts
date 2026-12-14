@@ -347,71 +347,89 @@ describe("Fireblocks executes asynchronously", () => {
     ).toBe(1);
   });
 
-  it("refuses a stale worker create when cancellation won the prepared operation lock", async () => {
-    const db = getDb(env);
-    const operations = createOperationsRepository(db);
-    const operationScope = { ...scope, environment: "sandbox" as const };
-    const { record } = await operations.createOrReplay({
-      ...operationScope,
-      source: { walletId: BYOK_WALLET },
-      intent: { kind: "earn.withdraw", positionId: "position", amount: { kind: "all" } },
-      principal: { kind: "member", userId: "usr_async" },
-      requestKey: "cancel-before-dispatch",
-      fingerprint: "action",
-      prepared: {
-        nextAction: { type: "submit" },
-        terms: { expiresAt: null, estimate: null, minimum: null, fees: null, options: [] },
-        buildRef: { kind: "earn.strategy_transaction", id: "build" },
-      },
-    });
-    const claim = await operations.claimAction(
-      operationScope,
-      record.operation.id,
-      record.operation
-    );
-    await operations.requestExecution(operationScope, claim);
-    const input = await setup(BYOK_WALLET);
-    const binding = await input.handle.prepare();
-    const unsignedTransaction = getBase64EncodedWireTransaction(input.transaction);
-    await input.repository.prepare({
-      externalId: claim.attempt.id,
-      custodyWalletId: BYOK_WALLET,
-      movement: "earn.withdraw",
-      binding,
-      unsignedTransaction,
-      fingerprint: asyncTransactionFingerprint(input.transaction),
-      principal: null,
-      resolvedLookupAccounts: {},
-      approvalDeadline: input.approvalDeadline,
-      reserve: async (tx) => {
-        await operations.markAsyncDispatchStarted(operationScope, claim, tx);
-      },
-    });
-    await operations.cancelPreparation(operationScope, record.operation.id);
-    expect(claim.operation.cancelRequestedAt).toBeNull();
-    await advanceAsyncOperation({
-      env,
-      scope: operationScope,
-      claim,
-      handle: input.handle,
-      unsignedTransaction,
-      approvalDeadline: () => input.approvalDeadline,
-      admit: async () => ({ allowed: true }),
-      reserve: async () => {
-        throw new Error("Already reserved");
-      },
-      settle: async () => {
-        throw new Error("No execution expected");
-      },
-      finish: (tx, row) => finishAsyncEarnExecution(tx, operationScope, claim, row),
-      refuse: () => null,
-    });
-    expect(await input.repository.get(claim.attempt.id)).toMatchObject({
-      status: "failed",
-      error: "not_sent",
-    });
-    expect(providerFetch).not.toHaveBeenCalled();
-  });
+  it.each(["cancellation", "lease expiry"] as const)(
+    "refuses an unsent create when %s wins before the operation lock",
+    async (stop) => {
+      const db = getDb(env);
+      const operations = createOperationsRepository(db);
+      const operationScope = { ...scope, environment: "sandbox" as const };
+      const { record } = await operations.createOrReplay({
+        ...operationScope,
+        source: { walletId: BYOK_WALLET },
+        intent: { kind: "earn.withdraw", positionId: "position", amount: { kind: "all" } },
+        principal: { kind: "member", userId: "usr_async" },
+        requestKey: "cancel-before-dispatch",
+        fingerprint: "action",
+        prepared: {
+          nextAction: { type: "submit" },
+          terms: { expiresAt: null, estimate: null, minimum: null, fees: null, options: [] },
+          buildRef: { kind: "earn.strategy_transaction", id: "build" },
+        },
+      });
+      const claim = await operations.claimAction(
+        operationScope,
+        record.operation.id,
+        record.operation
+      );
+      await operations.requestExecution(operationScope, claim);
+      const input = await setup(BYOK_WALLET);
+      const binding = await input.handle.prepare();
+      const unsignedTransaction = getBase64EncodedWireTransaction(input.transaction);
+      await input.repository.prepare({
+        externalId: claim.attempt.id,
+        custodyWalletId: BYOK_WALLET,
+        movement: "earn.withdraw",
+        binding,
+        unsignedTransaction,
+        fingerprint: asyncTransactionFingerprint(input.transaction),
+        principal: null,
+        resolvedLookupAccounts: {},
+        approvalDeadline: input.approvalDeadline,
+        reserve: async (tx) => {
+          await operations.markAsyncDispatchStarted(operationScope, claim, tx);
+        },
+      });
+      if (stop === "cancellation")
+        await operations.cancelPreparation(operationScope, record.operation.id);
+      expect(claim.operation.cancelRequestedAt).toBeNull();
+      const advancing = advanceAsyncOperation({
+        env,
+        scope: operationScope,
+        claim,
+        handle: input.handle,
+        unsignedTransaction,
+        approvalDeadline: () => input.approvalDeadline,
+        admit: async () => {
+          if (stop === "lease expiry")
+            await db.execute(
+              "UPDATE operations SET claim_until = now() - interval '1 second' WHERE id = ?",
+              [record.operation.id]
+            );
+          return { allowed: true };
+        },
+        reserve: async () => {
+          throw new Error("Already reserved");
+        },
+        settle: async () => {
+          throw new Error("No execution expected");
+        },
+        finish: (tx, row) => finishAsyncEarnExecution(tx, operationScope, claim, row),
+        refuse: () => null,
+      });
+      if (stop === "lease expiry")
+        await expect(advancing).rejects.toMatchObject({
+          code: "CONFLICT",
+          details: { reason: "stale_operation_claim" },
+        });
+      else await advancing;
+      expect(await input.repository.get(claim.attempt.id)).toMatchObject({
+        status: "failed",
+        error: "not_sent",
+        create_started: false,
+      });
+      expect(providerFetch).not.toHaveBeenCalled();
+    }
+  );
 
   it("negotiates deadlines and cancels an accepted operation without releasing its lease early", async () => {
     const db = getDb(env);
@@ -595,11 +613,19 @@ describe("Fireblocks executes asynchronously", () => {
     "ends a claim that crashed before entering create on %s, without guessing about a sent request",
     async (stop) => {
       const input = await setup(BYOK_WALLET);
-      const begin = vi
-        .spyOn(input.repository, "beginCreate")
-        .mockRejectedValueOnce(new Error("Process exited"));
-      await expect(advanceAsyncCustodyTransaction(input)).rejects.toThrow("Process exited");
-      begin.mockRestore();
+      const prepared = await input.repository.prepare({
+        externalId: input.externalId,
+        custodyWalletId: BYOK_WALLET,
+        movement: input.handle.movement,
+        binding: await input.handle.prepare(),
+        unsignedTransaction: getBase64EncodedWireTransaction(input.transaction),
+        fingerprint: asyncTransactionFingerprint(input.transaction),
+        principal: null,
+        approvalDeadline: input.approvalDeadline,
+        resolvedLookupAccounts: {},
+        reserve: null,
+      });
+      expect(await input.repository.claim(prepared)).toBe(true);
       const claimed = await input.repository.get(input.externalId);
       assert.isNotNull(claimed);
       expect(claimed).toMatchObject({ status: "submitting", create_started: false });
@@ -617,10 +643,30 @@ describe("Fireblocks executes asynchronously", () => {
         error: stop === "cancel" ? "not_sent" : "approval_expired",
       });
       // A suspended original dispatcher loses its CAS and cannot enter create after recovery ends it.
-      expect(await input.repository.beginCreate(claimed)).toBeNull();
+      expect(await input.repository.beginCreate(claimed)).toBe(false);
       expect(providerFetch).not.toHaveBeenCalled();
     }
   );
+
+  it("keeps a preflight unsent and fences a suspended caller after cancellation wins", async () => {
+    const input = await setup(BYOK_WALLET);
+    providerFetch.mockImplementationOnce(async () => {
+      const waiting = await input.repository.get(input.externalId);
+      expect(waiting).toMatchObject({ status: "submitting", create_started: false });
+      // Recover as if the original worker stopped during this read. Its old claim must
+      // still fail the dispatch CAS if that caller later resumes.
+      expect(
+        await advanceAsyncCustodyTransaction({ ...input, cancelRequested: true })
+      ).toMatchObject({ status: "failed", error: "not_sent" });
+      return fromProvider({ addresses: [{ address: WALLET.address }] });
+    });
+    expect(await advanceAsyncCustodyTransaction(input)).toMatchObject({
+      status: "failed",
+      error: "not_sent",
+      create_started: false,
+    });
+    expect(providerFetch.mock.calls.map((args) => new Request(...args).method)).toEqual(["GET"]);
+  });
 
   it("keeps an unknown create recoverable under its original identity and never repeats the POST", async () => {
     const input = await setup(BYOK_WALLET);
@@ -633,7 +679,10 @@ describe("Fireblocks executes asynchronously", () => {
         throw new Error("Response lost after provider acceptance");
       });
     await expect(advanceAsyncCustodyTransaction(input)).rejects.toThrow();
-    expect(await input.repository.get(input.externalId)).toMatchObject({ status: "submitting" });
+    expect(await input.repository.get(input.externalId)).toMatchObject({
+      status: "submitting",
+      create_started: true,
+    });
     expect((await advanceAsyncCustodyTransaction(await setup(BYOK_WALLET))).status).toBe("pending");
     expect(
       providerFetch.mock.calls.filter((call) => new Request(...call).method === "POST")
@@ -1305,12 +1354,17 @@ describe("finalized async custody evidence", () => {
       publicKey: WALLET.address,
       purpose: "transfer",
     });
-    const create = vi.fn(async () => ({
-      phase: "pending" as const,
-      providerId: "other-provider-id",
-      providerStatus: "AWAITING_QUORUM",
-      providerSubStatus: null,
-    }));
+    const create = vi.fn<
+      import("./async-transaction-execution").CustodyAsyncTransactionHandle["create"]
+    >(async (_binding, _externalId, _transaction, _deadline, beforeDispatch) => {
+      await beforeDispatch();
+      return {
+        phase: "pending",
+        providerId: "other-provider-id",
+        providerStatus: "AWAITING_QUORUM",
+        providerSubStatus: null,
+      };
+    });
     const handle: import("./async-transaction-execution").CustodyAsyncTransactionHandle = {
       provider: "privy",
       scope: { ...scope, custodyWalletId: "cwlt_future_async" },

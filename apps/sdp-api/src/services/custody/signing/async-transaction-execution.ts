@@ -48,7 +48,9 @@ export interface CustodyAsyncTransactionHandle {
     binding: CustodyAsyncTransactionBinding,
     externalId: string,
     transaction: Transaction,
-    approvalDeadline: Date
+    approvalDeadline: Date,
+    /** Called immediately before a provider mutation, never during preflight or operation-lock acquisition. */
+    beforeDispatch: () => Promise<void>
   ): Promise<AsyncTransaction>;
   read(
     binding: CustodyAsyncTransactionBinding,
@@ -131,8 +133,8 @@ export async function advanceAsyncCustodyTransaction(input: {
   switch (row.status) {
     case "submitting":
       if (row.create_started === false) {
-        // Only the new claim path writes false. Old workers leave null, and any create
-        // boundary writes true durably first. A CAS refusal fences the original worker.
+        // Only the new claim path writes false. Old workers leave null; the SDK commits
+        // true immediately before its POST. A CAS refusal fences a suspended preflight.
         if (input.cancelRequested || Date.now() >= row.approval_deadline.getTime())
           await repo.refused(row, input.cancelRequested ? "not_sent" : "approval_expired");
         return requireRow(repo, input.externalId);
@@ -158,29 +160,32 @@ async function submitClaimedTransaction(
   handle: CustodyAsyncTransactionHandle,
   row: CustodyAsyncTransactionRow
 ) {
-  const started = await repository.beginCreate(row);
-  if (started === null) return requireRow(repository, row.external_id);
   let observation: AsyncTransaction;
   try {
     observation = await handle.create(
-      started.binding,
-      started.id,
-      decode(started),
-      started.approval_deadline
+      row.binding,
+      row.id,
+      decode(row),
+      row.approval_deadline,
+      async () => {
+        if (!(await repository.beginCreate(row)))
+          throw new AsyncTransactionNotSentError(conflict("Custody dispatch claim changed"));
+      }
     );
   } catch (error) {
+    const current = await requireRow(repository, row.external_id);
     if (error instanceof CustodyApprovalExpiredError)
-      await repository.refused(started, "approval_expired");
-    // Both layers classify a create that provably sent nothing, so the attempt ends and a new
-    // operation may start; once the request may have left, only observation answers it.
-    else if (error instanceof AsyncCreateNotSentError)
-      await repository.refused(started, "not_sent");
+      await repository.refused(current, "approval_expired");
+    // The durable fence also proves failures before lock acquisition or preflight sent nothing.
+    // Once that fence commits, only an explicit SDK refusal can establish nonexecution.
+    else if (error instanceof AsyncCreateNotSentError || current.create_started === false)
+      await repository.refused(current, "not_sent");
     else if (error instanceof ProviderCallError && error.outcome === "refused")
-      await repository.refused(started, error.kind);
+      await repository.refused(current, error.kind);
     else throw error;
     return requireRow(repository, row.external_id);
   }
-  await repository.observe(started, observation);
+  await repository.observe(await requireRow(repository, row.external_id), observation);
   return requireRow(repository, row.external_id);
 }
 
