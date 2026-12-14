@@ -10,10 +10,10 @@ import {
 } from "@/test/helpers/migration-db";
 import { TEST_RUNTIME_ROLE } from "@/test/runtime-role";
 
-const parityFile = "0390_payment_request_expiry_parity.sql";
+const parityFile = "0303_payment_request_expiry_parity.sql";
 const paritySql = readFileSync(path.join(MIGRATIONS_DIR, parityFile), "utf8");
 const validateSql = readFileSync(
-  path.join(MIGRATIONS_DIR, "0391_validate_payment_request_expiry.sql"),
+  path.join(MIGRATIONS_DIR, "0304_validate_payment_request_expiry.sql"),
   "utf8"
 );
 const OFFSET = "2026-03-08T03:30:00.001-07:00";
@@ -23,7 +23,7 @@ let tenant: Awaited<ReturnType<typeof seedOrgProject>>;
 
 beforeAll(async () => {
   client = await openDatabaseBefore(parityFile);
-  tenant = await seedOrgProject(client, "0390");
+  tenant = await seedOrgProject(client, "0303");
 }, 60_000);
 
 afterAll(async () => {
@@ -47,7 +47,7 @@ function insert(id: string, text: string | null, instant: string | null) {
     `INSERT INTO payment_requests (
        id, organization_id, project_id, wallet_id, destination_address, token,
        amount, reference, public_token, expires_at, expires_at_ts
-     ) VALUES ($1, $2, $3, 'wallet_0390', 'destination_0390', 'USDC',
+     ) VALUES ($1, $2, $3, 'wallet_0303', 'destination_0303', 'USDC',
                '10', $1, $1, $4, $5::timestamptz)`,
     [id, tenant.organizationId, tenant.projectId, text, instant]
   );

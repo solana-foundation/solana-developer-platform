@@ -156,7 +156,7 @@ with an expiry cannot be stored without one.
    check` command, with the same controls as stage. If needed, use its
    `backfill` action first. Stop if any target lacks proof, has unreadable
    values or has no approved way to run the check.
-2. Finish all maintenance runs before merging. Deploy `0390` and `0391` with
+2. Finish all maintenance runs before merging. Deploy `0303` and `0304` with
    the native readers. The first migration checks every expiry before adding
    the parity constraint. The second verifies both write paths and validates
    existing rows before enabling the native read functions. If either fails,
@@ -179,9 +179,9 @@ stage with the native-only image, including a previous revision restart.
 Follow the [breaking migration gate](../ops/release-operations.md#schema-compatibility)
 for each deployment. Production must serve the commit preceding the cleanup.
 
-Migrations `0392` and `0393` require exact millisecond equality and reject
+Migrations `0305` and `0306` require exact millisecond equality and reject
 nonzero sub-millisecond digits. Stop for reconciliation if any check fails.
-`0394` verifies dependencies and drops the mirror, three legacy indexes and
+`0307` verifies dependencies and drops the mirror, three legacy indexes and
 text column. Original spelling, including offsets, disappears. Recheck
 expiry, sponsorship and late settlement. **Quick rollback cannot cross the
 drop.** Use a forward fix and keep incompatible images out of rotation.
