@@ -681,7 +681,10 @@ export function HomeWorkspace({
 }: HomeWorkspaceProps) {
   const { totalBalance, totalBalanceError, balances, walletCount } = useHomeBalances(
     serverBalances,
-    serverBalances.walletCount > 0 ? balancesReadAtMs : null
+    // A failed server read leaves the count unknown; keep reading until one lands.
+    serverBalances.walletCount > 0 || serverBalances.totalBalanceError !== null
+      ? balancesReadAtMs
+      : null
   );
   const { dashboardAccess, flags } = useDashboardWorkspace();
   const { capabilities } = dashboardAccess;

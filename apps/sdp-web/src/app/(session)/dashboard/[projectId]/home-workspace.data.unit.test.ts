@@ -5,6 +5,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
 import { SANDBOX_PROJECT } from "@/test/projects";
 import { restoreWindowLocation, setWindowPathname } from "@/test/window-location";
 import {
@@ -143,8 +144,13 @@ describe("useHomeBalances", () => {
       },
     ],
   };
+  // The dashboard's own defaults (keepPreviousData, errorRetryCount), as the page runs.
   const wrapper = ({ children }: { children: ReactNode }) =>
-    createElement(SWRConfig, { value: { provider: () => new Map() } }, children);
+    createElement(
+      SWRConfig,
+      { value: { ...DASHBOARD_SWR_CONFIG, provider: () => new Map() } },
+      children
+    );
   const reads = (fetchMock: ReturnType<typeof respond>) =>
     fetchMock.mock.calls.filter(([path]) => path === BALANCES_PATH).length;
 
@@ -168,7 +174,8 @@ describe("useHomeBalances", () => {
     const fetchMock = respond(200, { data: { aggregate: FUNDED } });
     const { result } = renderHook(() => useHomeBalances(SERVER, 1), { wrapper });
 
-    await vi.advanceTimersByTimeAsync(10_000);
+    // Past the dashboard's 15 s focus throttle, before the first 30 s read.
+    await vi.advanceTimersByTimeAsync(20_000);
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
       await vi.advanceTimersByTimeAsync(0);
@@ -186,6 +193,20 @@ describe("useHomeBalances", () => {
 
     respond(503, { error: { message: "unavailable" } });
     await vi.advanceTimersByTimeAsync(30_000);
+    expect(result.current.totalBalance).toBe(199.884508);
+  });
+
+  it("keeps reading every 30 s through an outage and recovers", async () => {
+    vi.useFakeTimers();
+    let fetchMock = respond(503, { error: { message: "unavailable" } });
+    const { result } = renderHook(() => useHomeBalances(SERVER, 1), { wrapper });
+    await vi.advanceTimersByTimeAsync(5 * 30_000);
+    expect(reads(fetchMock)).toBeGreaterThanOrEqual(4);
+    expect(result.current).toBe(SERVER);
+
+    fetchMock = respond(200, { data: { aggregate: FUNDED } });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(reads(fetchMock)).toBe(1);
     expect(result.current.totalBalance).toBe(199.884508);
   });
 

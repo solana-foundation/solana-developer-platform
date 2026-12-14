@@ -111,7 +111,7 @@ export async function fetchHomeBalances(
  * server's read until the first re-read lands, and keeps the last good read when one fails.
  *
  * @param server - The page's server read.
- * @param readAtMs - When the server read it; `null` (no custody, no wallet yet) reads nothing.
+ * @param readAtMs - When the server read it; `null` (no custody, or no wallet) reads nothing.
  */
 export function useHomeBalances(server: HomeBalances, readAtMs: number | null): HomeBalances {
   const { data } = useSWR(
@@ -120,10 +120,19 @@ export function useHomeBalances(server: HomeBalances, readAtMs: number | null): 
     {
       // The server just read it; the next read is the interval's or the tab's return.
       revalidateOnMount: false,
+      // The dashboard keeps previous data across keys; a new server read must replace it.
+      keepPreviousData: false,
       revalidateOnFocus: true,
       refreshWhenHidden: false,
       refreshInterval: BALANCE_REFRESH_INTERVAL_MS,
       dedupingInterval: 5_000,
+      // SWR skips interval reads while an error is cached, so a failed read schedules the next
+      // one itself, at the same cadence, for as long as the tab is visible.
+      onErrorRetry: (_error, _key, _config, revalidate) => {
+        setTimeout(() => {
+          if (document.visibilityState === "visible") void revalidate({ retryCount: 0 });
+        }, BALANCE_REFRESH_INTERVAL_MS);
+      },
     }
   );
   // A new server read (router.refresh) changes the key, so its figures show until a re-read.
