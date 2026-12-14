@@ -10,6 +10,7 @@ import { importSPKI, jwtVerify } from "jose";
 import { localCaller } from "@/middleware";
 import type { ProviderCredentials } from "@/provider-auth";
 import { SERVED_CLUSTER, servedHost } from "@/test/helpers/clusters";
+import { FIREBLOCKS_TRANSFER_BODY } from "@/test/helpers/fireblocks-transfer";
 import {
   createForwardApp,
   FIREBLOCKS_PUBLIC_KEY_PEM,
@@ -184,7 +185,7 @@ it("signs the Fireblocks target and body exactly as sent", async (t) => {
   await forwardApp.send(`${FIREBLOCKS_BASE}/v1/vault/accounts_paged?namePrefix=vault-e74&limit=5`);
   await forwardApp.send(`${FIREBLOCKS_BASE}/v1/transactions`, {
     method: "POST",
-    body: '{"operation":"TRANSFER"}',
+    body: FIREBLOCKS_TRANSFER_BODY,
   });
 
   const publicKey = await importSPKI(FIREBLOCKS_PUBLIC_KEY_PEM, "RS256");
@@ -214,12 +215,12 @@ it("signs the Fireblocks target and body exactly as sent", async (t) => {
       },
       {
         url: `https://${servedHost("fireblocks")}/v1/transactions`,
-        body: '{"operation":"TRANSFER"}',
+        body: FIREBLOCKS_TRANSFER_BODY,
         headers: { "content-type": "application/json", "x-api-key": "fireblocks-key-k4w" },
         claims: {
           ...claims,
           uri: "/v1/transactions",
-          bodyHash: "38ad69eb823eff0c4d8f416ceda77b9a1f5bcf32fce1892d8d6cc2a7386c4706",
+          bodyHash: "fb7b84279c0809e8b2069cc52d7a52afa08470054ef016211de3ddfa8701cefa",
         },
       },
     ]
@@ -230,7 +231,7 @@ it("sends Fireblocks the idempotency key of a sign-only program call and of a tr
   const forwardApp = createForwardApp(t);
   for (const body of [
     '{"operation":"PROGRAM_CALL","extraParameters":{"signOnly":true}}',
-    '{"operation":"TRANSFER"}',
+    FIREBLOCKS_TRANSFER_BODY,
   ]) {
     const headers = { "idempotency-key": "idem-3c8" };
     await forwardApp.send(`${FIREBLOCKS_BASE}/v1/transactions`, { method: "POST", body, headers });

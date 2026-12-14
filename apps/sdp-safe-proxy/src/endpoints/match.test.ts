@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
 import { SERVED_CLUSTER } from "@/test/helpers/clusters";
+import { FIREBLOCKS_TRANSFER, FIREBLOCKS_TRANSFER_BODY } from "@/test/helpers/fireblocks-transfer";
 import { matchEndpoint } from "./match";
 import { PRIVY } from "./privy";
 
@@ -15,6 +16,29 @@ const REFUSED_PROGRAM_CALLS = [
   [
     "a second nested key that differs from signOnly only in case",
     '{"operation":"PROGRAM_CALL","extraParameters":{"signOnly":true,"SignOnly":false}}',
+  ],
+] as const;
+
+const { source, destination } = FIREBLOCKS_TRANSFER;
+const REFUSED_TRANSFERS = [
+  ["a source other than a vault account", { source: { ...source, type: "EXCHANGE_ACCOUNT" } }],
+  [
+    "a destination other than a one-time address",
+    { destination: { ...destination, type: "VAULT_ACCOUNT" } },
+  ],
+  ["an undeclared top-level key", { feeLevel: "HIGH" }],
+  ["an undeclared key in source", { source: { ...source, name: "vault-e74" } }],
+  ["an undeclared key in destination", { destination: { ...destination, tag: "7" } }],
+  ["a gross amount", { treatAsGrossAmount: true }],
+  ["an amount that is not a decimal", { amount: "1e3" }],
+  [
+    "a destination that is not a Solana address",
+    {
+      destination: {
+        ...destination,
+        oneTimeAddress: { address: "0x52908400098527886E0F7030069857D2E4169EE7" },
+      },
+    },
   ],
 ] as const;
 
@@ -47,13 +71,13 @@ const cases = [
   [
     "refuses a second key that differs from the ruled field only in case",
     ...TRANSACTIONS,
-    '{"operation":"TRANSFER","Operation":"PROGRAM_CALL"}',
+    '{"operation":"PROGRAM_CALL","extraParameters":{"signOnly":true},"Operation":"TRANSFER"}',
     "body_not_allowed",
   ],
   [
     "refuses a ruled body not in the exact form JSON.stringify writes",
     ...TRANSACTIONS,
-    '{"operation":"BURN","operation":"TRANSFER"}',
+    '{"operation":"BURN","operation":"PROGRAM_CALL","extraParameters":{"signOnly":true}}',
     "body_not_allowed",
   ],
   [
@@ -74,10 +98,19 @@ const cases = [
     '{"operation":"PROGRAM_CALL","extraParameters":{"signOnly":true}}',
     "/v1/transactions for api cron",
   ],
+  ...REFUSED_TRANSFERS.map(
+    ([what, change]) =>
+      [
+        `refuses TRANSFER with ${what}`,
+        ...TRANSACTIONS,
+        JSON.stringify({ ...FIREBLOCKS_TRANSFER, ...change }),
+        "body_not_allowed",
+      ] as const
+  ),
   [
-    "matches TRANSFER to its own endpoint",
+    "matches TRANSFER in the shape SDP sends to its own endpoint",
     ...TRANSACTIONS,
-    '{"operation":"TRANSFER"}',
+    FIREBLOCKS_TRANSFER_BODY,
     "/v1/transactions for api",
   ],
 ] as const;
