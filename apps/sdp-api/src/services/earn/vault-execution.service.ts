@@ -19,6 +19,7 @@ import {
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
   getTransactionEncoder,
+  getTransactionMessageSize,
   type Instruction,
   blockhash as parseBlockhash,
   pipe,
@@ -287,6 +288,28 @@ function vaultTransactionMessage(
     (m) => appendTransactionMessageInstructions(instructions, m),
     (m) => applyLookupTables(m, lookupTables)
   );
+}
+
+/**
+ * A sponsor adds a second signature. Try the compact binding locally before
+ * paying for a table read or rebuilding the same deposit. Simulation and
+ * signing still enforce the packet limit on the compressed transaction.
+ */
+export function bindSponsoredDeposit(
+  plan: EarnVaultTransactionPlan,
+  requestId: string,
+  sponsor: Address
+): EarnVaultTransactionPlan {
+  const full = appendVaultRequestMemo(plan, "strategy-deposit", requestId);
+  const table = plan.lookupTableIfOversized;
+  if (table === undefined || plan.lookupTables.length > 0) return full;
+
+  const fits = (bound: EarnVaultTransactionPlan) =>
+    getTransactionMessageSize(vaultTransactionMessage(bound, sponsor, SIZING_LIFETIME, {})) <=
+    SOLANA_TRANSACTION_SIZE_LIMIT_BYTES;
+  if (fits(full)) return full;
+  const compact = appendVaultRequestMemo(plan, "strategy-deposit", requestId, { compact: true });
+  return fits(compact) ? compact : { ...compact, lookupTables: [table] };
 }
 
 export interface CompileUnsignedVaultTransactionInput extends VaultPlanExecutionScope {

@@ -48,6 +48,9 @@ export function toEarnVaultTransactionPlan(plan: KaminoInstructionPlan): EarnVau
       })
     ),
     lookupTables: plan.lookupTables.map(String),
+    ...(plan.lookupTableIfOversized === undefined
+      ? {}
+      : { lookupTableIfOversized: plan.lookupTableIfOversized }),
     assetIdentity: {
       depositTokenMint: String(plan.assetIdentity.depositTokenMint),
       shareMint: String(plan.assetIdentity.shareMint),

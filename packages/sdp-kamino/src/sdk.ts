@@ -620,10 +620,15 @@ export async function buildKaminoDepositPlan(
     ...(bundle.stakeInFlcFarmIfNeededIxs ?? []),
   ]);
 
+  // A separate payer adds 96 bytes. Only the API sees the final memo and
+  // signer set, so let it decide whether the vault's table needs a read.
+  const lookupTable =
+    input.rentPayer === undefined ? undefined : configuredLookupTable(state.vaultLookupTable);
   return assertPlanTargetsCluster({
     cluster: config.cluster,
     instructions,
     lookupTables: [],
+    ...(lookupTable === undefined ? {} : { lookupTableIfOversized: lookupTable }),
     assetIdentity,
     accepted: {
       amount: acceptedAmount,

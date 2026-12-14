@@ -11,6 +11,7 @@ import {
   type Blockhash,
   createNoopSigner,
   generateKeyPairSigner,
+  getAddressDecoder,
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
   type Signature,
@@ -464,6 +465,82 @@ describe("vault lookup-table reads", () => {
     });
   }
 
+  function tableResponse(addresses: readonly string[]) {
+    return {
+      context: { slot: 1n },
+      value: [
+        {
+          owner: "AddressLookupTab1e1111111111111111111111111",
+          executable: false,
+          lamports: 1n,
+          data: {
+            program: "address-lookup-table",
+            parsed: {
+              type: "lookupTable",
+              info: { addresses },
+            },
+            space: BigInt(56 + 32 * addresses.length),
+          },
+        },
+      ],
+    };
+  }
+
+  it.each([
+    { dataBytes: 0, compact: false, reads: 0 },
+    { dataBytes: 535, compact: true, reads: 0 },
+    { dataBytes: 760, compact: true, reads: 1 },
+  ])(
+    "uses the smallest necessary change to fit a sponsored deposit ($dataBytes data bytes)",
+    async ({ dataBytes, compact, reads }) => {
+      const accounts = Array.from({ length: 10 }, (_, index) =>
+        getAddressDecoder().decode(new Uint8Array(32).fill(index + 1))
+      );
+      const deposit: EarnVaultTransactionPlan = {
+        ...plan,
+        lookupTableIfOversized: lookupTable,
+        instructions: [
+          {
+            programAddress: "11111111111111111111111111111111",
+            accounts: [
+              { address: ownerAddress, role: AccountRole.READONLY_SIGNER },
+              ...accounts.map((key) => ({ address: key, role: AccountRole.READONLY })),
+            ],
+            data: Buffer.alloc(dataBytes).toString("base64"),
+          },
+        ],
+      };
+      const id = "earn_wallet_transaction_00000000-0000-4000-8000-000000000001";
+      const bound = execution.bindSponsoredDeposit(deposit, id, feePayerAddress);
+      expect(bound.instructions).toEqual(
+        execution.appendVaultRequestMemo(deposit, "strategy-deposit", id, { compact }).instructions
+      );
+      lookupTableSend.mockResolvedValue(tableResponse(accounts));
+      const input = {
+        deadline: createVaultDeadline(),
+        expectedAssetIdentity: deposit.assetIdentity,
+        plan: bound,
+        owner: ownerAddress,
+      };
+      const simulation = await simulateVaultPlan({
+        ...input,
+        fee: { kind: "sponsored", feePayment: feePayment(), sponsor: feePayerAddress },
+      });
+      if (!simulation.ok) throw new Error(simulation.error);
+      const unsigned = compileUnsignedVaultTransaction({
+        ...input,
+        feePayer: feePayerAddress,
+        prepared: simulation.prepared,
+      });
+      expect(lookupTableSend).toHaveBeenCalledTimes(reads);
+      expect(simulatedWire).toEqual([Buffer.from(unsigned.bytes).toString("base64")]);
+      expect(Object.keys(getTransactionDecoder().decode(unsigned.bytes).signatures)).toEqual([
+        feePayerAddress,
+        ownerAddress,
+      ]);
+    }
+  );
+
   it("rethrows an exhausted transport failure without simulating an unprepared plan", async () => {
     vi.useFakeTimers();
     const failure = rpcHttpError(503);
@@ -490,24 +567,9 @@ describe("vault lookup-table reads", () => {
 
   it("recovers a transient read and uses the fetched table in the simulated transaction", async () => {
     vi.useFakeTimers();
-    lookupTableSend.mockRejectedValueOnce(fetchFailedError()).mockResolvedValue({
-      context: { slot: 1n },
-      value: [
-        {
-          owner: "AddressLookupTab1e1111111111111111111111111",
-          executable: false,
-          lamports: 1n,
-          data: {
-            program: "address-lookup-table",
-            parsed: {
-              type: "lookupTable",
-              info: { addresses: [plan.assetIdentity.depositTokenMint] },
-            },
-            space: 88n,
-          },
-        },
-      ],
-    });
+    lookupTableSend
+      .mockRejectedValueOnce(fetchFailedError())
+      .mockResolvedValue(tableResponse([plan.assetIdentity.depositTokenMint]));
 
     const result = expect(simulate()).resolves.toMatchObject({
       ok: true,

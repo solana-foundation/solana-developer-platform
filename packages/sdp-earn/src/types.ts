@@ -364,6 +364,8 @@ export interface EarnVaultTransactionPlan {
   instructions: EarnVaultInstruction[];
   /** Address lookup tables the caller should apply when compiling. */
   lookupTables: string[];
+  /** Use only when a plan without required tables exceeds the packet limit. */
+  lookupTableIfOversized?: string;
   /**
    * Asset addresses observed from the live vault state used to build this plan.
    *

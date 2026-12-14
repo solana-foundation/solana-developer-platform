@@ -5,6 +5,7 @@ import { SdpVedaError } from "@sdp/veda/errors";
 import type { Blockhash } from "@solana/kit";
 import {
   AccountRole,
+  address,
   generateKeyPair,
   getAddressFromPublicKey,
   getBase64Encoder,
@@ -978,6 +979,37 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     expect(simulateVaultPlan).toHaveBeenCalledTimes(2);
     expect(await countRows("earn_wallet_transactions")).toBe(0);
     expect(await countRows("earn_movements")).toBe(0);
+  });
+
+  it("refuses a sponsored deposit that still overflows with the vault table without rebuilding", async () => {
+    buildVaultDeposit.mockResolvedValue(
+      depositPlan({
+        lookupTableIfOversized: VAULT,
+        instructions: [{ ...providerInstruction(), data: Buffer.alloc(1300).toString("base64") }],
+      })
+    );
+    simulateVaultPlan.mockRejectedValueOnce(new VaultTransactionTooLargeError(1500, "sponsored"));
+    const feePayment = {
+      providerId: "test",
+      getFeePayer: vi.fn(),
+      signAsFeePayer: vi.fn(),
+      getSponsorshipConfiguration: vi.fn(),
+    };
+
+    await expect(
+      buildWalletDepositTransaction(
+        env,
+        depositInput({
+          custodyWalletId: "wallet_strategy_operation",
+          fee: { kind: "sponsored", sponsor: address(SHARE_MINT), feePayment },
+        })
+      )
+    ).rejects.toMatchObject({ code: "BAD_REQUEST", details: { reason: "transaction_too_large" } });
+
+    expect(simulateVaultPlan.mock.calls[0]?.[0].plan.lookupTables).toEqual([VAULT]);
+    expect(buildVaultDeposit).toHaveBeenCalledTimes(1);
+    expect(feePayment.signAsFeePayer).not.toHaveBeenCalled();
+    expect(await countRows("earn_wallet_transactions")).toBe(0);
   });
 
   it("returns an actionable refusal when a direct plan cannot fit even with a compact memo", async () => {
