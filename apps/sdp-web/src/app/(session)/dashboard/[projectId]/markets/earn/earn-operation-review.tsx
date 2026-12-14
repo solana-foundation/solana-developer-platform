@@ -742,9 +742,12 @@ function CustodyApprovalPrompt({
   const zone = useTimeZone();
   const now = useClientNow(1_000);
   const { expiresAt } = action;
-  // Null until the browser reads the clock, so the server render and the first client render agree.
-  if (expiresAt !== undefined && now !== null && now >= Date.parse(expiresAt))
-    return <Callout variant="warning">{t("DashboardCustody.approvalWindowClosed")}</Callout>;
+  // Wait for the browser clock before exposing a time-limited approval link.
+  if (expiresAt !== undefined) {
+    if (now === null) return null;
+    if (isStoredDeadlineReached(expiresAt, now))
+      return <Callout variant="warning">{t("DashboardCustody.approvalWindowClosed")}</Callout>;
+  }
   const deadline = formatDateTimeWithZone(locale, zone, expiresAt);
   return (
     <Callout variant="info">

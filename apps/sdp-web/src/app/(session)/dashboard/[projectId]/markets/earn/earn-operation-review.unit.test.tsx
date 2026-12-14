@@ -513,37 +513,62 @@ describe("Earn operation review", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
-  it("withdraws the provider approval link at its deadline even without a new poll", async () => {
-    vi.useFakeTimers();
-    try {
-      const expiresAt = new Date(Date.now() + 1_000).toISOString();
-      render(
-        <EarnOperationReview
-          operation={operation({
-            status: "awaiting_signature",
-            nextAction: {
-              type: "sign_in_provider",
-              provider: "fireblocks",
-              providerTransactionId: "original",
-              instructions: "Approve at Fireblocks",
-              expiresAt,
-              handoffUrl: "https://example.com/original",
-            },
-          })}
-          canAct
-        />
-      );
-      expect(screen.getByText("approveBy")).toBeDefined();
-      expect(screen.getByRole("link", { name: "openProvider" })).toBeDefined();
-      await act(async () => vi.advanceTimersByTimeAsync(1_000));
-      expect(screen.queryByRole("link", { name: "openProvider" })).toBeNull();
-      expect(screen.queryByText("Approve at Fireblocks")).toBeNull();
-      expect(screen.getByText("approvalWindowClosed")).toBeDefined();
-      expect(mocks.submit).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
+  it("hides the provider handoff when the approval deadline is unreadable", () => {
+    render(
+      <EarnOperationReview
+        operation={operation({
+          status: "awaiting_signature",
+          nextAction: {
+            type: "sign_in_provider",
+            provider: "fireblocks",
+            providerTransactionId: "original",
+            instructions: "Approve at Fireblocks",
+            expiresAt: "unreadable",
+            handoffUrl: "https://example.com/original",
+          },
+        })}
+        canAct
+      />
+    );
+    expect(screen.getByText("approvalWindowClosed")).toBeDefined();
+    expect(screen.queryByRole("link", { name: "openProvider" })).toBeNull();
+    expect(screen.queryByText("Approve at Fireblocks")).toBeNull();
   });
+
+  it.each(["2026-12-14T12:00:01.000Z", "2026-12-14 12:00:01"])(
+    "withdraws the provider approval link at %s without a new poll",
+    async (expiresAt) => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date("2026-12-14T12:00:00.000Z"));
+        render(
+          <EarnOperationReview
+            operation={operation({
+              status: "awaiting_signature",
+              nextAction: {
+                type: "sign_in_provider",
+                provider: "fireblocks",
+                providerTransactionId: "original",
+                instructions: "Approve at Fireblocks",
+                expiresAt,
+                handoffUrl: "https://example.com/original",
+              },
+            })}
+            canAct
+          />
+        );
+        expect(screen.getByText("approveBy")).toBeDefined();
+        expect(screen.getByRole("link", { name: "openProvider" })).toBeDefined();
+        await act(async () => vi.advanceTimersByTimeAsync(1_000));
+        expect(screen.queryByRole("link", { name: "openProvider" })).toBeNull();
+        expect(screen.queryByText("Approve at Fireblocks")).toBeNull();
+        expect(screen.getByText("approvalWindowClosed")).toBeDefined();
+        expect(mocks.submit).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
 
   it("refreshes an explicitly replaceable action without submitting it", async () => {
     mocks.refresh.mockResolvedValue(operation({ actionId: "replacement", version: 2 }));
