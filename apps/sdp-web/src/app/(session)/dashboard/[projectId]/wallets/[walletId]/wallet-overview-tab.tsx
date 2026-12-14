@@ -23,6 +23,7 @@ import { UnpricedHoldingsHint } from "@/app/(session)/dashboard/[projectId]/paym
 import { GetTestFundsDialog } from "@/app/(session)/dashboard/[projectId]/wallets/get-test-funds-dialog";
 import { useWalletActions } from "@/app/(session)/dashboard/[projectId]/wallets/use-wallet-actions";
 import { WalletMetadataCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
+import { WalletAddressQrButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-qr-button";
 import {
   truncateMiddle,
   walletSignersKey,
@@ -205,6 +206,11 @@ function BalanceBlock({
             <WalletMetadataCopyButton
               value={wallet.publicKey}
               label={t("DashboardCustody.walletAddress")}
+            />
+            <WalletAddressQrButton
+              address={wallet.publicKey}
+              walletName={wallet.name}
+              size="icon-xs"
             />
           </RecordFact>
           <RecordFact
