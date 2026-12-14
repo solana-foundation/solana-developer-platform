@@ -2,6 +2,7 @@ import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import {
+  projectReceiptHoldingsFromPositions,
   receiptHoldingsFromPositions,
   receiptHoldingValue,
   receiptTokensFromStrategies,
@@ -69,6 +70,46 @@ describe("receiptHoldingsFromPositions", () => {
     const holdings = receiptHoldingsFromPositions([
       holding("MintA", "10", "10.01"),
       holding("MintA", "5", "5.01"),
+    ]);
+    expect(holdings.get("MintA")).toEqual({ label: "Steakhouse USDC", tokenMint: "UsdcMint" });
+  });
+});
+
+describe("projectReceiptHoldingsFromPositions", () => {
+  const inWallet = (walletId: string, shares?: string, tokenValue?: string) => ({
+    ...holding("MintA", shares, tokenValue),
+    source: { walletId },
+  });
+
+  it("sums one mint's shares and value across wallets", () => {
+    const holdings = projectReceiptHoldingsFromPositions([
+      inWallet("cwlt_a", "3", "3.03"),
+      inWallet("cwlt_b", "1.771955", "1.79"),
+    ]);
+    expect(holdings.get("MintA")).toEqual({
+      label: "Steakhouse USDC",
+      tokenMint: "UsdcMint",
+      shares: "4.771955",
+      tokenValue: "4.82",
+    });
+  });
+
+  it("keeps the name but no figures when a wallet holds the mint twice or a read failed", () => {
+    const reopened = projectReceiptHoldingsFromPositions([
+      inWallet("cwlt_a", "3", "3.03"),
+      inWallet("cwlt_a", "3", "3.03"),
+    ]);
+    expect(reopened.get("MintA")).toEqual({ label: "Steakhouse USDC", tokenMint: "UsdcMint" });
+    const unread = projectReceiptHoldingsFromPositions([
+      inWallet("cwlt_a", "3", "3.03"),
+      inWallet("cwlt_b", "1"),
+    ]);
+    expect(unread.get("MintA")).toEqual({ label: "Steakhouse USDC", tokenMint: "UsdcMint" });
+  });
+
+  it("states no figures for a holding outside SDP's custody wallets", () => {
+    const holdings = projectReceiptHoldingsFromPositions([
+      { ...holding("MintA", "3", "3.03"), source: { ownerAddress: "Owner111" } },
     ]);
     expect(holdings.get("MintA")).toEqual({ label: "Steakhouse USDC", tokenMint: "UsdcMint" });
   });
