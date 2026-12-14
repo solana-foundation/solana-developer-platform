@@ -363,7 +363,7 @@
     "apiKeyWalletsAll": "All wallets in this project",
     "apiKeyWalletsRestrict": "Selected wallets",
     "apiKeyWalletsPlaceholder": "Choose wallet access",
-    "apiKeyWalletsPickOne": "Pick at least one wallet.",
+    "apiKeyWalletsNonePicked": "No wallet picked. This key signs with no wallet.",
     "apiKeyWalletsLimit": "Up to {max} wallets per key.",
     "apiKeyWalletsSelectVisible": "Select all",
     "apiKeyWalletsClearVisible": "Clear",

@@ -255,7 +255,7 @@ export function ApiKeyWalletPicker({
       )}
       <p className="border-t border-border-subtle px-4 py-3 text-sm text-secondary">
         {selectedWalletIds.length === 0
-          ? t("DashboardCustody.apiKeyWalletsPickOne")
+          ? t("DashboardCustody.apiKeyWalletsNonePicked")
           : t("DashboardCustody.apiKeyWalletsLimit", { max: API_KEY_MAX_SIGNING_WALLETS })}
       </p>
     </div>

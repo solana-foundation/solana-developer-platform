@@ -275,9 +275,7 @@ export function resolveWalletAccess(access: ApiKeyWalletAccess): ApiKeyWalletAcc
     case "all":
       return { kind: "ready", walletScope: "all", selectedWalletIds: [] };
     case "selected":
-      return access.walletIds.length === 0
-        ? { kind: "incomplete" }
-        : { kind: "ready", walletScope: "selected", selectedWalletIds: access.walletIds };
+      return { kind: "ready", walletScope: "selected", selectedWalletIds: access.walletIds };
     default: {
       const unknownAccess: never = access;
       throw new Error(`Unknown wallet access: ${JSON.stringify(unknownAccess)}`);
