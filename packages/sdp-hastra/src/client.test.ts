@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
-import { assertFireblocksProposal } from "@sdp/custody/testing/fireblocks-proposal";
+import {
+  assertFireblocksPacketRefusal,
+  assertFireblocksProposal,
+} from "@sdp/custody/testing/fireblocks-proposal";
 import type {
   EarnRuntimeContext,
   EarnSwapLeg,
@@ -774,7 +777,9 @@ describe("Hastra par redemption", () => {
     ]);
     expect(instructionAmount(plan.instructions[5] as EarnVaultInstruction)).toBe(1_600_000_000n);
     expect(instructionAmount(plan.instructions[8] as EarnVaultInstruction)).toBe(2_000_000_000n);
-    await assertFireblocksProposal(plan, OWNER);
+    // This uncompressed composed request fits an ordinary transaction, but not the
+    // provider's durable-nonce allowance. Never claim it can reach Fireblocks unchanged.
+    await assertFireblocksPacketRefusal(plan, OWNER);
     expect(plan.instructions[5]?.accounts[6]?.address).not.toBe(ata(OWNER, DEPLOYMENT.wYldsMint));
     expect(plan.instructions[6]?.accounts[1]?.address).toBe(ata(OWNER, DEPLOYMENT.wYldsMint));
   });
@@ -1002,6 +1007,7 @@ describe("Hastra par redemption", () => {
       );
       expect(instructionAmount(requestIx)).toBe(2_000_000_000n);
       expect(requestIx.accounts[1]?.address).toBe(ata(OWNER, DEPLOYMENT.wYldsMint));
+      await assertFireblocksProposal(plan, OWNER);
     });
 
     it("pre-funds the owner's request rent from a sponsor like the PRIME source", async () => {

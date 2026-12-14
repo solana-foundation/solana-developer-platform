@@ -14,6 +14,8 @@ import {
   getBase58Decoder,
   getBase64Encoder,
   getTransactionDecoder,
+  getTransactionSize,
+  getTransactionSizeLimit,
   type Instruction,
   pipe,
   setTransactionMessageFeePayer,
@@ -21,7 +23,7 @@ import {
   type TransactionPartialSigner,
 } from "@solana/kit";
 import { z } from "zod";
-import { createCustodyClient } from "#/client";
+import { asyncTransactionAdditionalBytes, createCustodyClient } from "#/client";
 import { AsyncCreateNotSentError, ProviderCallError, UnattributedCallError } from "#/outcome";
 import { inClusterScope } from "#/test/cluster-scope";
 import { TEST_PROVIDER_ORIGIN, wireSender } from "#/test/wire-sender";
@@ -71,6 +73,56 @@ export async function assertFireblocksProposal(
   owner: string,
   lookupTables: AddressesByLookupTableAddress = {}
 ): Promise<void> {
+  const { wallet, transaction } = await compileFireblocksFixture(plan, owner, lookupTables);
+  assertIsTransactionWithinSizeLimit(transaction);
+  await assertFireblocksTransaction(transaction, wallet, plan.cluster);
+}
+
+/** A plan may fit its original packet while leaving insufficient room for provider nonce additions. */
+export async function assertFireblocksPacketRefusal(
+  plan: ProposalPlan,
+  owner: string
+): Promise<void> {
+  const { wallet, transaction } = await compileFireblocksFixture(plan, owner, {});
+  assertIsTransactionWithinSizeLimit(transaction);
+  assert(
+    getTransactionSize(transaction) + asyncTransactionAdditionalBytes("fireblocks") >
+      getTransactionSizeLimit(transaction),
+    "Expected the provider's nonce allowance to exceed the final packet limit"
+  );
+  let requests = 0;
+  const { asyncTransaction } = createCustodyClient(
+    "fireblocks",
+    async () => {
+      requests++;
+      throw new Error("An oversized request must not reach the provider");
+    },
+    { admit: async () => {}, onCall: () => {} }
+  );
+  assert(asyncTransaction);
+  await inClusterScope(plan.cluster, () =>
+    assert.rejects(
+      () =>
+        asyncTransaction.create({
+          wallet: { walletId: `fb_${VAULT_ACCOUNT_ID}`, address: wallet.address },
+          transaction,
+          externalId: EXTERNAL_ID,
+          approvalDeadline: new Date(Date.now() + 60_000),
+        }),
+      (error) =>
+        error instanceof AsyncCreateNotSentError &&
+        error.cause instanceof UnattributedCallError &&
+        error.cause.kind === "rejected"
+    )
+  );
+  assert.equal(requests, 0, "Oversized requests must fail before provider preflight or POST");
+}
+
+async function compileFireblocksFixture(
+  plan: ProposalPlan,
+  owner: string,
+  lookupTables: AddressesByLookupTableAddress
+) {
   const wallet = await generateKeyPairSigner();
   const publicKey = wallet.address;
   assert(plan.instructions.length > 0, "Expected a provider-built transaction");
@@ -101,8 +153,7 @@ export async function assertFireblocksProposal(
       (message) => compressTransactionMessageUsingAddressLookupTables(message, lookupTables)
     )
   );
-  assertIsTransactionWithinSizeLimit(transaction);
-  await assertFireblocksTransaction(transaction, wallet, plan.cluster);
+  return { wallet, transaction };
 }
 
 /** Exercises provider-owned execution, including refusal of transactions requiring another signer. */
