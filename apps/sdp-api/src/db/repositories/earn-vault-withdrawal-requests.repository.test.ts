@@ -187,6 +187,7 @@ describe("Earn queued withdrawal repository", () => {
       const db = getDb(env);
       const strategy = await createPostgresEarnRepository(db).upsertStrategy({
         observedAt: new Date().toISOString(),
+        metricsRefreshOwnsFigures: false,
         provider: "veda",
         providerReference: VAULT,
         name: "Custody discovery",

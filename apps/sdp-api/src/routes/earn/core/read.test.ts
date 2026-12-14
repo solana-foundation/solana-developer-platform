@@ -221,6 +221,7 @@ async function seedWallet(scope = { organizationId: tenant.org.id, projectId: te
 async function seedStrategy(reference: string, overrides: Partial<UpsertEarnStrategyInput> = {}) {
   const row = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
     observedAt: new Date().toISOString(),
+    metricsRefreshOwnsFigures: false,
     provider: "veda",
     providerReference: reference,
     name: "Indexed strategy",
@@ -300,6 +301,7 @@ describe("Earn core read contracts", () => {
   it("returns stable strategy IDs, narrowed filters and actual rate provenance", async () => {
     const row = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
       observedAt: new Date().toISOString(),
+      metricsRefreshOwnsFigures: false,
       provider: "veda",
       providerReference: "core-strategy",
       name: "Core strategy",
@@ -348,6 +350,7 @@ describe("Earn core read contracts", () => {
     for (const reference of ["shelf-kamino-vault", "off-shelf-kamino-vault"]) {
       const row = await repo.upsertStrategy({
         observedAt: new Date().toISOString(),
+        metricsRefreshOwnsFigures: false,
         provider: "kamino",
         providerReference: reference,
         name: reference,
@@ -424,6 +427,7 @@ describe("Earn core read contracts", () => {
     const seed = async (reference: string, hostCluster: "devnet" | "mainnet-beta") => {
       const row = await repo.upsertStrategy({
         observedAt: new Date().toISOString(),
+        metricsRefreshOwnsFigures: false,
         provider: "kamino",
         providerReference: reference,
         name: reference,
@@ -468,6 +472,7 @@ describe("Earn core read contracts", () => {
     const seed = async (reference: string, tvlUsd: number) => {
       const row = await repo.upsertStrategy({
         observedAt: new Date().toISOString(),
+        metricsRefreshOwnsFigures: false,
         provider: "kamino",
         providerReference: reference,
         name: reference,

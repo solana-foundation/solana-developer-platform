@@ -116,11 +116,18 @@ const STORED_HOST_CLUSTER_SQL = `COALESCE(earn_strategies.host_cluster, CASE ear
 // its stamp, as before stamping existed.
 const OTHER_LANE_SQL = `EXCLUDED.host_cluster IS DISTINCT FROM ${STORED_HOST_CLUSTER_SQL}`;
 
-// Whether the incoming catalogue snapshot read its figures no earlier than the
-// stored ones. A NULL stored stamp predates stamping, so any stamp is newer.
+// Whether the incoming catalogue snapshot read its figures after the stored
+// ones (its figures were read with `catalogue_observed_at`). A NULL stored stamp
+// predates stamping or awaits the metrics refresh, so any stamp is newer. Equal
+// stamps keep the stored figures: the metrics refresh also takes an equal
+// stamp (`<=`), so metrics wins a tie in either completion order.
 const CATALOGUE_FIGURES_FRESH_SQL = `(earn_strategies.metrics_observed_at IS NULL
-      OR EXCLUDED.metrics_observed_at >= earn_strategies.metrics_observed_at
+      OR EXCLUDED.catalogue_observed_at > earn_strategies.metrics_observed_at
       OR ${OTHER_LANE_SQL})`;
+
+// A row the metrics refresh covers is inserted with no figure stamp
+// (`metricsRefreshOwnsFigures`), so it takes no deposits until the refresh
+// confirms its figures. Every other row is stamped with its catalogue read.
 
 // Titles are curated reference data, independent of catalogue syncs. `name`
 // stays the stored provider name so an unmapped or archived override uses it
@@ -202,7 +209,7 @@ const STRATEGY_UPSERT_CONFLICT_SQL = `ON CONFLICT (provider, provider_reference,
       ELSE (EXCLUDED.risk_metadata - ${FIGURE_KEYS_ARRAY_SQL}) || ${STORED_FIGURES_SQL}
     END,
     metrics_observed_at = CASE WHEN ${CATALOGUE_FIGURES_FRESH_SQL}
-      THEN EXCLUDED.metrics_observed_at ELSE earn_strategies.metrics_observed_at END,
+      THEN EXCLUDED.catalogue_observed_at ELSE earn_strategies.metrics_observed_at END,
     catalogue_observed_at = EXCLUDED.catalogue_observed_at,
     host_cluster = EXCLUDED.host_cluster,
     -- Migration 0099 clears the tombstone marker when an operator updates
@@ -243,6 +250,7 @@ function strategyBatchRecord(input: UpsertEarnStrategyInput) {
     host_cluster: input.hostCluster,
     environment: input.environment,
     observed_at: observationStamp(input.observedAt),
+    metrics_refresh_owns_figures: input.metricsRefreshOwnsFigures,
   };
 }
 
@@ -307,7 +315,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
              risk_metadata, status, host_cluster, environment,
              metrics_observed_at, catalogue_observed_at
            ) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?,
-             ?::timestamptz, ?::timestamptz)
+             CASE WHEN ?::boolean THEN NULL ELSE ?::timestamptz END, ?::timestamptz)
            ${STRATEGY_UPSERT_CONFLICT_SQL}
            RETURNING ${STRATEGY_COLUMNS_SQL}`
         )
@@ -329,6 +337,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
           input.status,
           input.hostCluster,
           input.environment,
+          input.metricsRefreshOwnsFigures,
           observedAt,
           observedAt
         )
@@ -361,7 +370,8 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
                  status TEXT,
                  host_cluster TEXT,
                  environment TEXT,
-                 observed_at TEXT
+                 observed_at TEXT,
+                 metrics_refresh_owns_figures BOOLEAN
                )
            ), upserted AS (
              INSERT INTO earn_strategies (
@@ -376,7 +386,8 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
                source_kind, underlying_source, deposit_mints, share_mint,
                apy_type, current_apy, rate_observed_at, liquidity_term, redemption_delay_days,
                risk_metadata, status, host_cluster, environment,
-               observed_at::timestamptz, observed_at::timestamptz
+               CASE WHEN metrics_refresh_owns_figures THEN NULL ELSE observed_at::timestamptz END,
+               observed_at::timestamptz
              FROM incoming
              ${STRATEGY_UPSERT_CONFLICT_SQL}
              RETURNING id

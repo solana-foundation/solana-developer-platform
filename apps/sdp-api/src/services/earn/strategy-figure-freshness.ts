@@ -29,7 +29,8 @@ export const EARN_LIVE_METRICS_PROVIDERS: readonly string[] = Object.values(EARN
   .filter((client) => supportsLiveMetrics(client))
   .map((client) => client.provider);
 
-function coveredByMetricsRefresh(
+/** Whether the metrics refresh rewrites this row's figures every five minutes. */
+export function isCoveredByMetricsRefresh(
   provider: string,
   hostCluster: SolanaCluster,
   environment: SdpEnvironment
@@ -56,7 +57,7 @@ export function areEarnFiguresFresh(
   if (row.metrics_observed_at === null) return false;
   const observedMs = parseStoredTimestamp(row.metrics_observed_at);
   if (!Number.isFinite(observedMs)) return false;
-  const maxAgeMs = coveredByMetricsRefresh(row.provider, row.host_cluster, row.environment)
+  const maxAgeMs = isCoveredByMetricsRefresh(row.provider, row.host_cluster, row.environment)
     ? EARN_LIVE_METRICS_MAX_AGE_MS
     : EARN_CATALOGUE_FIGURES_MAX_AGE_MS;
   return nowMs - observedMs <= maxAgeMs;

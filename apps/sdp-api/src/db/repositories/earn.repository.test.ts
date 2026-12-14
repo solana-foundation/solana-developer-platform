@@ -86,6 +86,7 @@ describe("EarnRepository (postgres)", () => {
       hostCluster: "devnet",
       environment: "sandbox",
       observedAt: new Date().toISOString(),
+      metricsRefreshOwnsFigures: false,
       ...overrides,
     };
   }
@@ -726,6 +727,61 @@ describe("EarnRepository (postgres)", () => {
         strategyInput({ observedAt: T0, hostCluster: "mainnet-beta", name: "Stale name" })
       );
       expect((await stored()).name).toBe("USDC Prime Vault");
+    });
+
+    it("keeps a new metrics-covered row out of admission until the refresh confirms it", async () => {
+      const metrics = {
+        provider: "veda" as const,
+        providerReference: "vault-usdc-prime",
+        environment: "sandbox" as const,
+        currentApy: "0.04",
+        riskMetadata: { tvlUsd: 9_000_000 },
+        observedAt: T2,
+      };
+      // The newer metrics read finishes before the row exists.
+      expect(await repo.updateStrategyMetricsBatch([metrics])).toBe(0);
+      // The first catalogue pass (read at T1) inserts it.
+      await repo.upsertStrategies([
+        strategyInput({
+          observedAt: T1,
+          metricsRefreshOwnsFigures: true,
+          riskMetadata: { tvlUsd: 20_000_000 },
+        }),
+      ]);
+      let row = await stored();
+      expect(row.metrics_observed_at).toBeNull();
+      expect(row.catalogue_observed_at).toBe(T1);
+      // No figure stamp: mainnet admission refuses it as stale_tvl.
+      // The next refresh confirms the figures.
+      expect(await repo.updateStrategyMetricsBatch([metrics])).toBe(1);
+      row = await stored();
+      expect(row.risk_metadata.tvlUsd).toBe(9_000_000);
+      expect(row.metrics_observed_at).toBe(T2);
+    });
+
+    it("lets metrics win equal stamps in either completion order", async () => {
+      const metrics = {
+        provider: "veda" as const,
+        providerReference: "vault-usdc-prime",
+        environment: "sandbox" as const,
+        currentApy: "0.04",
+        riskMetadata: { tvlUsd: 9_000_000 },
+        observedAt: T1,
+      };
+      const catalogue = strategyInput({ observedAt: T1, riskMetadata: { tvlUsd: 20_000_000 } });
+
+      // Metrics lands first, then the catalogue with the same stamp.
+      await seedStrategy({ observedAt: T0, riskMetadata: { tvlUsd: 20_000_000 } });
+      expect(await repo.updateStrategyMetrics(metrics)).toBe(true);
+      await repo.upsertStrategy(catalogue);
+      expect((await stored()).risk_metadata.tvlUsd).toBe(9_000_000);
+
+      // The catalogue lands first, then metrics with the same stamp.
+      await getDb(env).execute("DELETE FROM earn_strategies");
+      await seedStrategy({ observedAt: T0, riskMetadata: { tvlUsd: 20_000_000 } });
+      await repo.upsertStrategies([catalogue]);
+      expect(await repo.updateStrategyMetricsBatch([metrics])).toBe(1);
+      expect((await stored()).risk_metadata.tvlUsd).toBe(9_000_000);
     });
 
     it("leaves an operator deprecation unstamped by a delist pass", async () => {

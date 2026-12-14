@@ -61,6 +61,7 @@ import {
   type StoredStrategyFigures,
 } from "@/services/earn/catalogue-anomaly";
 import { earnProviderEndpointUrls } from "@/services/earn/cluster-rpc";
+import { isCoveredByMetricsRefresh } from "@/services/earn/strategy-figure-freshness";
 import { EARN_CREDENTIAL_ENV_KEYS } from "@/services/provider-availability.service";
 import type { Env } from "@/types/env";
 import { defineCron } from "./define-cron";
@@ -541,6 +542,11 @@ async function writeCatalogueLane(
       status: "active" as const,
       environment: dedupedLane.environment,
       observedAt: dedupedLane.observedAt,
+      metricsRefreshOwnsFigures: isCoveredByMetricsRefresh(
+        client.provider,
+        snapshot.hostCluster,
+        dedupedLane.environment
+      ),
     };
   });
 

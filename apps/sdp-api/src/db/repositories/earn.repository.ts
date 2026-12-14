@@ -105,6 +105,14 @@ export interface UpsertEarnStrategyInput {
    * row's stored stamps, so a slow read cannot replace newer data.
    */
   observedAt: string;
+  /**
+   * Whether the metrics refresh keeps this row's figures current
+   * (`isCoveredByMetricsRefresh`). A row it covers is inserted with no figure
+   * stamp, so it takes no deposits until the refresh confirms its figures: a
+   * newer metrics read that finished before the row existed had nothing to
+   * update, and the catalogue's older figures must not stand in for it.
+   */
+  metricsRefreshOwnsFigures: boolean;
 }
 
 /**

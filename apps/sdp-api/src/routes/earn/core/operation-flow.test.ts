@@ -381,6 +381,7 @@ async function seedOperationScope(environment: SdpEnvironment) {
   });
   const strategy = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
     observedAt: new Date().toISOString(),
+    metricsRefreshOwnsFigures: false,
     provider: "kamino",
     providerReference: VAULT,
     name: "Test strategy",
@@ -632,6 +633,7 @@ async function lateCatalogueWrite(observedAt: string, tvlUsd: number) {
       hostCluster: strategy.host_cluster,
       environment: "production",
       observedAt,
+      metricsRefreshOwnsFigures: false,
     },
   ]);
 }
@@ -981,6 +983,7 @@ describe("Earn core operation HTTP flow", () => {
     if (usdy === undefined) throw new Error("Expected the mainnet USDY deployment");
     const strategy = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
       observedAt: new Date().toISOString(),
+      metricsRefreshOwnsFigures: false,
       provider: "ondo",
       providerReference: usdy,
       name: "Ondo USDY",
