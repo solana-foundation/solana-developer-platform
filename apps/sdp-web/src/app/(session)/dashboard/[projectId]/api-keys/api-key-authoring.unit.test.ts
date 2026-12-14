@@ -45,7 +45,11 @@ describe("API-key authoring: wallet access", () => {
 
   it.each<[string, ApiKeyWalletAccess, ApiKeyWalletAccessResolution]>([
     ["not chosen yet", { kind: "unchosen" }, { kind: "incomplete" }],
-    ["selected with no wallet picked", { kind: "selected", walletIds: [] }, { kind: "incomplete" }],
+    [
+      "selected with no wallet picked",
+      { kind: "selected", walletIds: [] },
+      { kind: "ready", walletScope: "selected", selectedWalletIds: [] },
+    ],
     ["all wallets", { kind: "all" }, { kind: "ready", walletScope: "all", selectedWalletIds: [] }],
     [
       "selected with a wallet picked",
@@ -251,6 +255,17 @@ describe("API-key authoring: create readiness", () => {
         expiresAt: "",
         allowedIps: "203.0.113.10",
       },
+    });
+  });
+
+  it("drafts Selected wallets with none picked", () => {
+    const form: ApiKeyCreateForm = {
+      ...READY_FORM,
+      walletAccess: { kind: "selected", walletIds: [] },
+    };
+    expect(apiKeyCreateDraft(form, NOW_MS)).toMatchObject({
+      kind: "ready",
+      draft: { walletScope: "selected", selectedWalletIds: [] },
     });
   });
 

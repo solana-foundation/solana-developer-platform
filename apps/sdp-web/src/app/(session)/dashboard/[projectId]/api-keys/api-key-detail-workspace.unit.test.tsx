@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as dashboardWorkspace from "@/contexts/dashboard-workspace-context";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
-import { testApiKey } from "@/test/api-keys";
+import { testApiKey, testApiKeyWallet } from "@/test/api-keys";
 import {
   dashboardDataResponse,
   dashboardErrorResponse,
@@ -28,6 +28,7 @@ import type { ApiKeyDetail } from "./api-keys.data";
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 const KEY = testApiKey({});
+const TREASURY = testApiKeyWallet("wallet_treasury", "Treasury", 1);
 const OFFERED: Action[] = ["transfers.read", "transfers.execute"];
 
 /**
@@ -47,7 +48,7 @@ function serveKey(
       return answer;
     }
     return path === "/api/dashboard/wallets"
-      ? dashboardDataResponse(200, { wallets: [] })
+      ? Response.json({ data: { wallets: [TREASURY] } })
       : dashboardDataResponse(200, current);
   });
 }
@@ -56,7 +57,11 @@ const noWrite = () => dashboardErrorResponse(400, "No write expected");
 
 function renderKey(apiKey: ApiKeyDetail) {
   render(
-    <ApiKeyDetailWorkspace initialKey={apiKey} initialWallets={[]} offeredActions={OFFERED} />,
+    <ApiKeyDetailWorkspace
+      initialKey={apiKey}
+      initialWallets={[TREASURY]}
+      offeredActions={OFFERED}
+    />,
     {
       wrapper: ({ children }: { children: ReactNode }) => (
         <EnglishI18n>
@@ -275,16 +280,28 @@ describe("ApiKeyDetailWorkspace in-place editing", () => {
     }
   });
 
-  it("holds a Wallets save while Selected wallets has none ticked", async () => {
-    serveKey(KEY, noWrite, KEY);
-    const user = renderKey(KEY);
+  it("saves Selected wallets with none picked once the last wallet is unticked", async () => {
+    const restricted = testApiKey({ walletScope: "selected", walletIds: [TREASURY.id] });
+    const fetchMock = serveKey(
+      restricted,
+      () => dashboardDataResponse(200, { success: true }),
+      testApiKey({ walletScope: "selected", walletIds: [] })
+    );
+    const user = renderKey(restricted);
     switchTab("?tab=configuration");
 
     await user.click(within(walletsSection()).getByRole("button", { name: "Edit" }));
-    expect(button("Save")).toHaveProperty("disabled", false);
-    await user.click(within(walletsSection()).getByRole("radio", { name: /^Selected wallets/ }));
+    await user.click(within(walletsSection()).getByRole("checkbox", { name: "Select Treasury" }));
+    expect(
+      within(walletsSection()).getByText("No wallet picked. This key signs with no wallet.")
+    ).toBeTruthy();
+    await user.click(button("Save"));
 
-    expect(button("Save")).toHaveProperty("disabled", true);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).toBeNull());
+    expect(within(walletsSection()).getByText("This key signs with no wallet.")).toBeTruthy();
+    expect(sentDashboardWrites(fetchMock).map(({ body }) => body)).toEqual([
+      { walletScope: "selected", walletIds: [] },
+    ]);
   });
 });
 

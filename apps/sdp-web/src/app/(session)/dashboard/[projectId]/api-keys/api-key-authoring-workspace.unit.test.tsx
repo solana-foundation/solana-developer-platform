@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 
 import type { Action } from "@sdp/types/actions";
-import type { PaymentsDashboardWallet } from "@sdp/types/payments";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
+import { testApiKeyWallet } from "@/test/api-keys";
 import {
   dashboardDataResponse,
   dashboardErrorResponse,
@@ -18,7 +18,6 @@ import { EnglishI18n } from "@/test/i18n";
 import { required } from "@/test/required";
 import { stubResizeObserver } from "@/test/resize-observer";
 import { FreshSWRCache } from "@/test/swr";
-import { syntheticWalletAddress } from "@/test/wallets";
 import { restoreWindowLocation } from "@/test/window-location";
 import { ApiKeyAuthoringWorkspace } from "./api-key-authoring-workspace";
 
@@ -32,20 +31,8 @@ vi.mock("@/contexts/dashboard-workspace-context", () => ({
   }),
 }));
 
-const WALLET_A: PaymentsDashboardWallet = {
-  id: "wallet_a",
-  walletId: "wallet_a",
-  publicKey: syntheticWalletAddress(1),
-  label: "Treasury",
-  isRuntimeExecutionAllowed: true,
-};
-const WALLET_B: PaymentsDashboardWallet = {
-  id: "wallet_b",
-  walletId: "wallet_b",
-  publicKey: syntheticWalletAddress(2),
-  label: "Ops",
-  isRuntimeExecutionAllowed: false,
-};
+const WALLET_A = testApiKeyWallet("wallet_a", "Treasury", 1);
+const WALLET_B = { ...testApiKeyWallet("wallet_b", "Ops", 2), isRuntimeExecutionAllowed: false };
 
 const OFFERED: Action[] = [
   "transfers.read",

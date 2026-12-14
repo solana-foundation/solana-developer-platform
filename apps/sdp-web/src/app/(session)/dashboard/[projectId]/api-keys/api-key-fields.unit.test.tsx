@@ -6,27 +6,20 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { FormEvent } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { testApiKeyWallet } from "@/test/api-keys";
 import { EnglishI18n } from "@/test/i18n";
-import { syntheticWalletAddress } from "@/test/wallets";
 import { ApiKeyWalletPicker } from "./api-key-fields";
 
-function wallet(id: string, label: string, index: number): PaymentsDashboardWallet {
-  return {
-    id,
-    walletId: id,
-    publicKey: syntheticWalletAddress(index),
-    label,
-    isRuntimeExecutionAllowed: true,
-  };
-}
-
-const OPS_WALLETS = [wallet("wallet_east", "ops-east", 2), wallet("wallet_west", "ops-west", 3)];
-const WALLETS = [wallet("wallet_treasury", "Treasury", 1), ...OPS_WALLETS];
+const OPS_WALLETS = [
+  testApiKeyWallet("wallet_east", "ops-east", 2),
+  testApiKeyWallet("wallet_west", "ops-west", 3),
+];
+const WALLETS = [testApiKeyWallet("wallet_treasury", "Treasury", 1), ...OPS_WALLETS];
 
 /** `count` wallets the "ops-" search hides, then the two it shows. */
 function vaultsAndOps(count: number): PaymentsDashboardWallet[] {
   const vaults = Array.from({ length: count }, (_, index) =>
-    wallet(`wallet_vault_${index}`, `Vault ${index}`, index + 10)
+    testApiKeyWallet(`wallet_vault_${index}`, `Vault ${index}`, index + 10)
   );
   return [...vaults, ...OPS_WALLETS];
 }
