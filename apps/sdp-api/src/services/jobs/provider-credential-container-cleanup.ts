@@ -45,10 +45,7 @@ export async function scanGcpCredentialContainers(
   ): void {
     if (
       rows.some(
-        (row) =>
-          row.organization_id !== owner.organization_id ||
-          row.provider !== owner.provider ||
-          row.storage_backend !== "gcp_secret_manager"
+        (row) => row.organization_id !== owner.organization_id || row.provider !== owner.provider
       )
     ) {
       throw new Error("Managed container has inconsistent Credential ownership");
@@ -67,7 +64,6 @@ export async function scanGcpCredentialContainers(
         secretRef: owner.secret_ref,
         secretVersionRef: versionRef,
         provider: owner.provider,
-        storageBackend: "gcp_secret_manager",
         reason: "secret_cleanup_failed",
         errorName: error instanceof Error ? error.name : "UnknownError",
       },
@@ -238,7 +234,6 @@ export async function scanGcpCredentialContainers(
             organizationId: owner.organization_id,
             containerOwnerCredentialId: owner.id,
             provider: owner.provider,
-            storageBackend: "gcp_secret_manager",
             reason: "cleanup_deadline_reached",
             outcome: "scan_incomplete",
           },

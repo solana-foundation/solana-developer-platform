@@ -34,7 +34,6 @@ import {
   activateTestCustodyConnection,
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
-  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import { privyWalletCreated, stubCustodyProvider } from "@/test/helpers/custody-provider";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
@@ -265,7 +264,6 @@ describe("createDvpTrade", () => {
       projectId: TEST_PROJECT_ID,
       provider: "privy",
       label: "DvP authority",
-      stored: testSecretManagerCredential("pcred_dvp"),
       credentialFingerprint: "sha256:dvp",
       displayMetadata: {},
       status: "active",

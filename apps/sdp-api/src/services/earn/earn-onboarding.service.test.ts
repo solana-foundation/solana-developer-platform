@@ -128,7 +128,7 @@ async function seedConnectionWallet(
   const connectionId = `conn_${crypto.randomUUID()}`;
   await db
     .prepare(
-      "INSERT INTO provider_credentials (id, organization_id, project_id, provider, label, scope, source, storage_backend, secret_ref, secret_version_ref, credential_fingerprint, status) VALUES (?, ?, ?, 'fireblocks', 'Connection', 'project', 'stored', 'gcp_secret_manager', ?, ?, ?, 'active')"
+      "INSERT INTO provider_credentials (id, organization_id, project_id, provider, label, scope, source, secret_ref, secret_version_ref, credential_fingerprint, status) VALUES (?, ?, ?, 'fireblocks', 'Connection', 'project', 'stored', ?, ?, ?, 'active')"
     )
     .bind(
       credentialId,

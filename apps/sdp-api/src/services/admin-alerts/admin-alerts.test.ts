@@ -939,10 +939,10 @@ describe("admin alert emails (HOO-2299)", () => {
         const db = getDb(env);
         await db.execute(
           `INSERT INTO provider_credentials (id, organization_id, project_id, provider, label,
-             scope, source, storage_backend, secret_ref, secret_version_ref,
+             scope, source, secret_ref, secret_version_ref,
              credential_fingerprint, status, credential_version, created_by)
            VALUES ('pcred_policy', ?, ?, 'fireblocks', 'Fireblocks', 'project', 'stored',
-             'gcp_secret_manager', 'projects/sdp-test/secrets/pcred_policy',
+             'projects/sdp-test/secrets/pcred_policy',
              'projects/sdp-test/secrets/pcred_policy/versions/1', 'sha256:pcred_policy',
              'active', 1, ?)`,
           [ORGANIZATION_ID, PRODUCTION_PROJECT, TEST_USER.id]

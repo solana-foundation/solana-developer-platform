@@ -25,6 +25,7 @@ import {
 import { getLogger } from "@/runtime/logger";
 import { logEvent } from "@/runtime/money-path-events";
 import { type AuditIntent, AuditService } from "@/services/audit.service";
+import type { StoredCredentialSecret } from "@/services/credential-secret-store";
 import {
   type ByokAccountFields,
   byokCredentialRef,
@@ -686,10 +687,7 @@ interface InstallationCredential {
 }
 
 function installationCredential(row: InstallationConnectionState): InstallationCredential {
-  const credential = byokCredentialRef({
-    storageBackend: row.credential_storage_backend,
-    secretVersionRef: row.credential_secret_version_ref,
-  });
+  const credential = byokCredentialRef({ secretVersionRef: row.credential_secret_version_ref });
   switch (row.provider) {
     case "fireblocks":
       if (row.fireblocks_vault_account_id === null) throw internalError();
@@ -1092,10 +1090,10 @@ async function destroyGcpVersionBestEffort(
 }
 
 /** The stored version this connection points at, in retirement-store shape. */
-function storedSecretRef(credential: InstallationConnectionState) {
+function storedSecretRef(credential: InstallationConnectionState): StoredCredentialSecret | null {
+  if (credential.credential_secret_ref === null) return null;
   return {
-    storageBackend: credential.credential_storage_backend,
-    secretRef: credential.credential_secret_ref ?? undefined,
+    secretRef: credential.credential_secret_ref,
     secretVersionRef: credential.credential_secret_version_ref ?? undefined,
   };
 }

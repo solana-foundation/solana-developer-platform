@@ -7,12 +7,17 @@ import {
   type ProviderCredentialStatus,
 } from "@sdp/types/custody";
 import { type DatabaseExecutor, getDb } from "@/db/client";
-import type { StoredCredentialSecret } from "@/services/credential-secret-store";
+import {
+  createCredentialSecretStore,
+  prepareGcpCredentialSecret,
+  type StoredCredentialSecret,
+} from "@/services/credential-secret-store";
 import {
   type SeededTestCustodyWallet,
   seedByokCustodyWallet,
   type TestCustodyWalletFields,
 } from "@/test/helpers/custody";
+import { env } from "@/test/helpers/env";
 import type { Env } from "@/types/env";
 
 export interface TestStoredProviderCredential {
@@ -21,7 +26,7 @@ export interface TestStoredProviderCredential {
   projectId: string;
   provider: CustodyProvider;
   label: string;
-  stored: StoredCredentialSecret;
+  stored?: StoredCredentialSecret;
   /** What the credential authenticates as; a live Privy or Fireblocks row holds one. */
   credentialFingerprint: string | null;
   displayMetadata: Record<string, string>;
@@ -68,47 +73,6 @@ export interface TestCustodyConnection {
   createdAt: string;
 }
 
-interface StoredSecretColumns {
-  secretRef: string | null;
-  secretVersionRef: string | null;
-  encryptedSecretPayload: string | null;
-}
-
-/**
- * Map a written secret onto the `provider_credentials` secret-location columns,
- * failing loudly when the backend's required column is missing.
- * @param stored - Secret location returned by a credential secret store.
- * @returns The secret-location column values.
- */
-function storedSecretColumns(stored: StoredCredentialSecret): StoredSecretColumns {
-  switch (stored.storageBackend) {
-    case "encrypted_db": {
-      if (stored.encryptedSecretPayload === undefined) {
-        throw new Error("encrypted_db test credential needs an encryptedSecretPayload");
-      }
-      return {
-        secretRef: null,
-        secretVersionRef: null,
-        encryptedSecretPayload: stored.encryptedSecretPayload,
-      };
-    }
-    case "gcp_secret_manager": {
-      if (stored.secretRef === undefined) {
-        throw new Error("gcp_secret_manager test credential needs a secretRef");
-      }
-      return {
-        secretRef: stored.secretRef,
-        secretVersionRef: stored.secretVersionRef === undefined ? null : stored.secretVersionRef,
-        encryptedSecretPayload: null,
-      };
-    }
-    default: {
-      const exhaustive: never = stored.storageBackend;
-      throw new Error(`Unknown storage backend: ${String(exhaustive)}`);
-    }
-  }
-}
-
 /**
  * Insert a `source = 'stored'` provider credential scoped to `projectId`.
  * @param db - Executor the insert runs on.
@@ -119,24 +83,22 @@ export async function insertTestStoredProviderCredential(
   db: DatabaseExecutor,
   credential: TestStoredProviderCredential
 ): Promise<void> {
-  const secret = storedSecretColumns(credential.stored);
+  const stored = credential.stored ?? testSecretManagerCredential(credential.id);
   await db.execute(
     `INSERT INTO provider_credentials (
        id, organization_id, project_id, provider, label, scope, source,
-       storage_backend, secret_ref, secret_version_ref, encrypted_secret_payload,
+       secret_ref, secret_version_ref,
        credential_fingerprint, display_metadata, status, credential_version,
        rotated_from_provider_credential_id, last_validated_at, deactivated_at, created_by
-     ) VALUES (?, ?, ?, ?, ?, 'project', 'stored', ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?)`,
+     ) VALUES (?, ?, ?, ?, ?, 'project', 'stored', ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?)`,
     [
       credential.id,
       credential.organizationId,
       credential.projectId,
       credential.provider,
       credential.label,
-      credential.stored.storageBackend,
-      secret.secretRef,
-      secret.secretVersionRef,
-      secret.encryptedSecretPayload,
+      stored.secretRef,
+      stored.secretVersionRef ?? null,
       credential.credentialFingerprint,
       JSON.stringify(credential.displayMetadata),
       credential.status,
@@ -224,7 +186,6 @@ interface TestByokConnectionSeedBase {
   connectionId: string;
   credentialId: string;
   createdBy: string;
-  stored: StoredCredentialSecret;
   providerAccountFingerprint: string;
   wallets: readonly TestCustodyWalletFields[];
 }
@@ -248,18 +209,22 @@ export type TestByokAccount =
   | { provider: "privy" }
   | { provider: "fireblocks"; vaultAccountId: string; credentialFingerprint: string };
 
+const SECRET_MANAGER_ENV: Env = { ...env, GCP_SECRET_MANAGER_PROJECT_ID: "sdp-test" };
+
 /**
  * Where a seeded BYOK credential's secret is held: one Secret Manager version, the store Safe
  * Proxy reads. Nothing in the API reads it; its requests name the version.
  * @param credentialId - Provider credential id the secret belongs to.
  * @returns The stored secret location for the credential row.
  */
-export function testSecretManagerCredential(credentialId: string): StoredCredentialSecret {
-  const secretRef = `projects/sdp-test/secrets/${credentialId}`;
+export function testSecretManagerCredential(
+  credentialId: string
+): Required<StoredCredentialSecret> {
   return {
-    storageBackend: "gcp_secret_manager",
-    secretRef,
-    secretVersionRef: `${secretRef}/versions/1`,
+    secretRef: prepareGcpCredentialSecret(SECRET_MANAGER_ENV, credentialId).secretRef,
+    secretVersionRef: createCredentialSecretStore(SECRET_MANAGER_ENV).predictFirstVersionRef({
+      providerCredentialId: credentialId,
+    }),
   };
 }
 
@@ -299,7 +264,6 @@ export async function seedTestFireblocksConnection(
         connectionId: seed.connectionId,
         credentialId: seed.credentialId,
         createdBy: seed.createdBy,
-        stored: testSecretManagerCredential(seed.credentialId),
         providerAccountFingerprint: `sha256:${seed.credentialId}`,
         wallets: [
           {
@@ -358,7 +322,6 @@ async function seedTestByokConnection(
     projectId: seed.projectId,
     provider,
     label: BYOK_CREDENTIAL_LABELS[provider],
-    stored: seed.stored,
     credentialFingerprint:
       account.provider === "privy"
         ? seed.providerAccountFingerprint
@@ -443,14 +406,12 @@ export async function seedUnreadByokWallet(
   account: TestByokAccount,
   wallet: UnreadByokWalletSeed
 ): Promise<void> {
-  const credentialId = `pcred_${wallet.custodyWalletId}`;
   await seedTestByokConnection(db, account, {
     organizationId: wallet.organizationId,
     projectId: wallet.projectId,
     connectionId: `cconn_${wallet.custodyWalletId}`,
-    credentialId,
+    credentialId: `pcred_${wallet.custodyWalletId}`,
     createdBy: wallet.createdBy,
-    stored: testSecretManagerCredential(credentialId),
     providerAccountFingerprint: `sha256:${wallet.custodyWalletId}`,
     wallets: [
       {

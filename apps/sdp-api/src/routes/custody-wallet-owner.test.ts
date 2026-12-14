@@ -14,10 +14,7 @@ import {
   type TestCustodyOwner,
   type TestCustodyWalletFields,
 } from "@/test/helpers/custody";
-import {
-  seedTestPrivyConnection,
-  testSecretManagerCredential,
-} from "@/test/helpers/custody-connections";
+import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
 import {
   privyWalletCreated,
   providerStatus,
@@ -85,7 +82,6 @@ async function seedFixture(): Promise<void> {
       connectionId: CONNECTION_ID,
       credentialId: CREDENTIAL_ID,
       createdBy: USER_ID,
-      stored: testSecretManagerCredential(CREDENTIAL_ID),
       providerAccountFingerprint: `sha256:${CREDENTIAL_ID}`,
       lastCheckStatus: "success",
       wallets: [

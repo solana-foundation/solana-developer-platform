@@ -182,7 +182,6 @@ describe("Safe Proxy credential client", () => {
       [
         {
           providerCredentialId: CREDENTIAL_ID,
-          storageBackend: "gcp_secret_manager",
           reason: "secret_write_answer_unrecognized",
         },
         "provider_credential_orphan_risk",

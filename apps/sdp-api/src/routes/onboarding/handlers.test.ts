@@ -94,7 +94,6 @@ async function seedPrivyConnection(params: {
     connectionId: params.connectionId,
     credentialId: `pcred_${params.connectionId}`,
     createdBy: USER_ID,
-    stored: { storageBackend: "encrypted_db" as const, encryptedSecretPayload: "test-ciphertext" },
     providerAccountFingerprint: `sha256:${params.connectionId}`,
     wallets: [
       {

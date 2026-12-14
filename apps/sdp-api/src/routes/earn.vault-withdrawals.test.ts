@@ -16,10 +16,7 @@ import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import { recordCallScopes } from "@/test/helpers/cluster-scope";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
-import {
-  seedTestPrivyConnection,
-  testSecretManagerCredential,
-} from "@/test/helpers/custody-connections";
+import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -544,7 +541,6 @@ describe("POST /v1/earn/withdraw exit safety (ADR 0002)", () => {
         connectionId: "cconn_earn_vw_prod",
         credentialId: "pcred_earn_vw_prod",
         createdBy: TEST_USER.id,
-        stored: testSecretManagerCredential("pcred_earn_vw_prod"),
         providerAccountFingerprint: "sha256:earn-vw-prod",
         wallets: [
           {

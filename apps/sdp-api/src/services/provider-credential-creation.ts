@@ -57,11 +57,7 @@ export async function recoverCredentialCreation(
             throw new Error("Credential creation could not be cancelled under its lock");
           }
         }
-        if (
-          written?.storageBackend === "gcp_secret_manager" &&
-          written.secretRef &&
-          written.secretVersionRef
-        ) {
+        if (written?.secretRef && written.secretVersionRef) {
           await new ProviderCredentialSecretCleanupStore(tx).recordAcknowledgedGcpVersion({
             id: credentialId,
             secretRef: written.secretRef,

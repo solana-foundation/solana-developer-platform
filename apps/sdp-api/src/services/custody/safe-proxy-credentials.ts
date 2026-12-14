@@ -186,7 +186,6 @@ function writtenVersion(env: Env, credentialId: string, answeredRef: string): st
   getLogger().error(
     {
       providerCredentialId: credentialId,
-      storageBackend: "gcp_secret_manager",
       reason: "secret_write_answer_unrecognized",
     },
     "provider_credential_orphan_risk"

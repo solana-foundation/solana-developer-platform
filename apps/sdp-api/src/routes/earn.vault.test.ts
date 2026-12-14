@@ -22,10 +22,7 @@ import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { testApiKey } from "@/test/helpers/api-keys";
 import { recordCallScopes } from "@/test/helpers/cluster-scope";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
-import {
-  seedTestPrivyConnection,
-  testSecretManagerCredential,
-} from "@/test/helpers/custody-connections";
+import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { admitToTestEarnShelf, resetTestEarnShelf } from "@/test/helpers/earn-shelf";
 import { env } from "@/test/helpers/env";
@@ -97,7 +94,6 @@ async function seedProductionConnectionWallet(params: {
     connectionId: params.connectionId,
     credentialId: params.credentialId,
     createdBy: TEST_USER.id,
-    stored: testSecretManagerCredential(params.credentialId),
     providerAccountFingerprint: `sha256:${params.connectionId}`,
     lastCheckStatus: "success",
     wallets: [
@@ -121,7 +117,6 @@ async function seedConnectionWallet(): Promise<void> {
     connectionId: "cconn_earn_vault",
     credentialId: "pcred_earn_vault",
     createdBy: TEST_USER.id,
-    stored: testSecretManagerCredential("pcred_earn_vault"),
     providerAccountFingerprint: "sha256:test",
     lastCheckStatus: "success",
     wallets: [

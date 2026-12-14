@@ -26,7 +26,6 @@ import {
   insertTestStoredProviderCredential,
   seedUnreadPrivyWallet,
   type TestCustodyConnection,
-  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { extraShelfProvider } from "@/test/helpers/earn-shelf";
@@ -241,7 +240,6 @@ async function seedSandboxPrivyConnection(
     organizationId: ORGANIZATION_ID,
     provider: "privy",
     label: "Privy",
-    stored: testSecretManagerCredential(credential.id),
     credentialFingerprint: "sha256:integrations_sandbox",
     displayMetadata: {},
     status: "active",

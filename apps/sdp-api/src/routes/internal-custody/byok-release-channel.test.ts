@@ -59,8 +59,7 @@ const VALID_BODY = {
 let clerkToken: string;
 
 async function storedCredential(
-  status: TestStoredProviderCredential["status"],
-  stored: TestStoredProviderCredential["stored"]
+  status: TestStoredProviderCredential["status"]
 ): Promise<TestStoredProviderCredential> {
   return {
     id: CREDENTIAL_ID,
@@ -68,7 +67,6 @@ async function storedCredential(
     projectId: PROJECT_ID,
     provider: "privy",
     label: "Treasury Privy",
-    stored,
     credentialFingerprint: await appFingerprint(),
     displayMetadata: { appIdSuffix: "1234" },
     status,
@@ -82,7 +80,7 @@ async function storedCredential(
 
 async function seedPendingInstallation(providerAccountFingerprint: string | null): Promise<void> {
   const db = getDb(env);
-  const credential = await storedCredential("pending", testSecretManagerCredential(CREDENTIAL_ID));
+  const credential = await storedCredential("pending");
   await insertTestStoredProviderCredential(db, credential);
   await insertTestCustodyConnection(db, {
     id: CONNECTION_ID,
@@ -113,7 +111,6 @@ async function seedActiveConnection(): Promise<void> {
       connectionId: CONNECTION_ID,
       credentialId: CREDENTIAL_ID,
       createdBy: USER_ID,
-      stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "byok-channel-ciphertext" },
       providerAccountFingerprint,
       lastCheckStatus: "success",
       wallets: [
@@ -133,10 +130,7 @@ async function seedActiveConnection(): Promise<void> {
 
 async function seedTornDownConnection(): Promise<void> {
   const db = getDb(env);
-  const credential = await storedCredential("active", {
-    storageBackend: "encrypted_db",
-    encryptedSecretPayload: "byok-channel-ciphertext",
-  });
+  const credential = await storedCredential("active");
   await insertTestStoredProviderCredential(db, credential);
   await insertTestCustodyConnection(db, {
     id: CONNECTION_ID,
@@ -167,7 +161,6 @@ async function seedSuccessor(
     projectId: PROJECT_ID,
     provider: "privy",
     label: "Privy",
-    stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "byok-channel-successor" },
     credentialFingerprint: await appFingerprint(),
     displayMetadata: {},
     status: lifecycle.status,
@@ -459,7 +452,7 @@ describe("BYOK Privy outside the release channel", () => {
       {
         ...required(before),
         status: "deactivated",
-        encrypted_secret_payload: null,
+        secret_retention_expires_at: expect.any(String),
         deactivated_at: expect.any(String),
         updated_at: expect.any(String),
       },
