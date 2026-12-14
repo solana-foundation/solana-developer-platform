@@ -360,16 +360,25 @@ export function subscriptionPlanDestinationView(
 export const SUBSCRIPTION_PLAN_DESTINATION_KINDS = ["wallet", "counterparty_account"] as const;
 export type SubscriptionPlanDestinationKind = (typeof SUBSCRIPTION_PLAN_DESTINATION_KINDS)[number];
 
-export interface CreateSubscriptionPlanBody {
-  ownerWalletId: string;
-  token: string;
-  amount: string;
-  periodHours: number;
-  destination:
-    | { type: "wallet"; walletId: string }
-    | { type: "counterparty_account"; counterpartyId: string; counterpartyAccountId: string };
-  pullerWalletId: string;
-}
+const subscriptionPlanDestinationBodySchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("wallet"), walletId: z.string() }),
+  z.object({
+    type: z.literal("counterparty_account"),
+    counterpartyId: z.string(),
+    counterpartyAccountId: z.string(),
+  }),
+]);
+
+const createSubscriptionPlanBodySchema = z.object({
+  ownerWalletId: z.string(),
+  token: z.string(),
+  amount: z.string(),
+  periodHours: z.number(),
+  destination: subscriptionPlanDestinationBodySchema,
+  pullerWalletId: z.string(),
+});
+
+export type CreateSubscriptionPlanBody = z.infer<typeof createSubscriptionPlanBodySchema>;
 
 /** What the create form can be missing, named as its message is; each field reports its own. */
 export const SUBSCRIPTION_PLAN_DRAFT_ERRORS = [

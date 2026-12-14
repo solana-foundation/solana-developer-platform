@@ -40,7 +40,7 @@ async function main(): Promise<void> {
       `SELECT plan.id, plan.organization_id, plan.project_id
          FROM payment_subscription_plans plan
         WHERE ${LEGACY_PLANS}
-        ORDER BY plan.created_at`
+        ORDER BY sdp_try_parse_timestamp(plan.created_at), plan.id`
     );
     const subscriptions = await db.queryMany<{
       id: string;
@@ -54,7 +54,7 @@ async function main(): Promise<void> {
           AND s.status <> ALL(?::text[])
           AND NOT EXISTS (SELECT 1 FROM payment_recurring_payments owner
                            WHERE owner.subscription_id = s.id)
-        ORDER BY s.created_at`,
+        ORDER BY sdp_try_parse_timestamp(s.created_at), s.id`,
       [[...PAYMENT_SUBSCRIPTION_TERMINAL_STATUSES]]
     );
     console.log(
