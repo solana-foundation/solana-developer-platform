@@ -1,8 +1,9 @@
+import { isAddress } from "@solana/addresses";
 import { z } from "zod";
 import { type AllowedEndpoint, digits, type ProviderDeclaration, token } from "./endpoint";
 
 const ASSET = z.enum(["SOL", "SOL_TEST"]);
-const SOLANA_ADDRESS = z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/);
+const SOLANA_ADDRESS = z.string().refine(isAddress);
 const DECIMAL_AMOUNT = z.string().regex(/^[0-9]{1,100}(\.[0-9]{1,100})?$/);
 
 const readVaultAddresses: AllowedEndpoint = {
