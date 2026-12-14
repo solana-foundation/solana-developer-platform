@@ -10,6 +10,7 @@ import { importSPKI, jwtVerify } from "jose";
 import { localCaller } from "@/middleware";
 import type { ProviderCredentials } from "@/provider-auth";
 import { SERVED_CLUSTER, servedHost } from "@/test/helpers/clusters";
+import { SIGN_ONLY_BODY, TRANSFER_BODY } from "@/test/helpers/fireblocks-bodies";
 import {
   createForwardApp,
   FIREBLOCKS_PUBLIC_KEY_PEM,
@@ -184,7 +185,7 @@ it("signs the Fireblocks target and body exactly as sent", async (t) => {
   await forwardApp.send(`${FIREBLOCKS_BASE}/v1/vault/accounts_paged?namePrefix=vault-e74&limit=5`);
   await forwardApp.send(`${FIREBLOCKS_BASE}/v1/transactions`, {
     method: "POST",
-    body: '{"operation":"TRANSFER"}',
+    body: TRANSFER_BODY,
   });
 
   const publicKey = await importSPKI(FIREBLOCKS_PUBLIC_KEY_PEM, "RS256");
@@ -214,12 +215,12 @@ it("signs the Fireblocks target and body exactly as sent", async (t) => {
       },
       {
         url: `https://${servedHost("fireblocks")}/v1/transactions`,
-        body: '{"operation":"TRANSFER"}',
+        body: TRANSFER_BODY,
         headers: { "content-type": "application/json", "x-api-key": "fireblocks-key-k4w" },
         claims: {
           ...claims,
           uri: "/v1/transactions",
-          bodyHash: "38ad69eb823eff0c4d8f416ceda77b9a1f5bcf32fce1892d8d6cc2a7386c4706",
+          bodyHash: "15a5d74dfb2b0d779b252d5052f9eab821cda5eb8bd4c7ecf3229ce79e84dc81",
         },
       },
     ]
@@ -228,10 +229,7 @@ it("signs the Fireblocks target and body exactly as sent", async (t) => {
 
 it("sends Fireblocks the idempotency key of a sign-only program call and of a transfer", async (t) => {
   const forwardApp = createForwardApp(t);
-  for (const body of [
-    '{"operation":"PROGRAM_CALL","extraParameters":{"signOnly":true}}',
-    '{"operation":"TRANSFER"}',
-  ]) {
+  for (const body of [SIGN_ONLY_BODY, TRANSFER_BODY]) {
     const headers = { "idempotency-key": "idem-3c8" };
     await forwardApp.send(`${FIREBLOCKS_BASE}/v1/transactions`, { method: "POST", body, headers });
   }
@@ -296,8 +294,9 @@ const written = (level: LoggedLine["level"], severity: string, line: Written): L
   const event = "sdp_safe_proxy_request";
   return { level, severity, event, message: event, ...line };
 };
+const NO_CREDENTIAL = { credential_id: null, credential_version: null } as const;
 
-it("logs the request id, the cluster, the endpoint's pattern and the outcome at its severity, never a path, body, secret or token", async (t) => {
+it("logs the request id, the cluster, the endpoint's pattern, the resource it names and the outcome at its severity, never a path, body, secret or token", async (t) => {
   const forwardApp = createForwardApp(t, {
     answer: () => new Response('{"signed":"resp-body-c63"}'),
     credentials: FAILING_CREDENTIALS,
@@ -321,6 +320,8 @@ it("logs the request id, the cluster, the endpoint's pattern and the outcome at 
       provider: "privy",
       cluster: SERVED_CLUSTER,
       endpoint: "POST /v1/wallets/{wallet}/rpc",
+      resource: { wallet: "wallet-d41" },
+      ...NO_CREDENTIAL,
       error: null,
       store_cause: null,
       status: 200,
@@ -331,6 +332,8 @@ it("logs the request id, the cluster, the endpoint's pattern and the outcome at 
       provider: "privy",
       cluster: SERVED_CLUSTER,
       endpoint: "GET /v1/wallets",
+      resource: {},
+      ...NO_CREDENTIAL,
       error: "sdp_safe_proxy_caller_not_allowed",
       store_cause: null,
       status: 403,
@@ -341,6 +344,8 @@ it("logs the request id, the cluster, the endpoint's pattern and the outcome at 
       provider: null,
       cluster: null,
       endpoint: null,
+      resource: null,
+      ...NO_CREDENTIAL,
       error: "sdp_safe_proxy_not_found",
       store_cause: null,
       status: 404,
@@ -351,6 +356,8 @@ it("logs the request id, the cluster, the endpoint's pattern and the outcome at 
       provider: "fireblocks",
       cluster: SERVED_CLUSTER,
       endpoint: "GET /v1/vault/accounts_paged",
+      resource: {},
+      ...NO_CREDENTIAL,
       error: "Error",
       store_cause: null,
       status: 500,

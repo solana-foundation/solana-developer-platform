@@ -147,6 +147,7 @@ export function credentialRoutes(options: {
     c.get("requestLogEntry").endpoint = "POST /credentials/{credentialId}";
     const call = storeCall(c);
     const { credentialId } = params(c, credentialParams);
+    c.get("requestLogEntry").credential_id = credentialId;
     const { write, payload } = credentialWrite(c, await jsonBody(c));
     const ref = await call((signal) => store.create(credentialId, write.provider, payload, signal));
     return c.json({ ref }, 201);
@@ -158,6 +159,7 @@ export function credentialRoutes(options: {
     c.get("requestLogEntry").endpoint = "POST /credentials/{credentialId}/generate";
     const call = storeCall(c);
     const { credentialId } = params(c, credentialParams);
+    c.get("requestLogEntry").credential_id = credentialId;
     const body = generateSchema.safeParse(await jsonBody(c));
     if (!body.success) throw badRequest("invalid_request");
     const { provider } = body.data;
@@ -199,6 +201,7 @@ export function credentialRoutes(options: {
     c.get("requestLogEntry").endpoint = "POST /credentials/{credentialId}/versions";
     const call = storeCall(c);
     const { credentialId } = params(c, credentialParams);
+    c.get("requestLogEntry").credential_id = credentialId;
     const body = await jsonBody(c);
     const generated = generatedKeyWriteSchema.safeParse(body);
     const payload = generated.success
@@ -212,6 +215,7 @@ export function credentialRoutes(options: {
     c.get("requestLogEntry").endpoint = "GET /credentials/{credentialId}/versions";
     const call = storeCall(c);
     const { credentialId } = params(c, credentialParams);
+    c.get("requestLogEntry").credential_id = credentialId;
     const query = versionsQuery.safeParse(c.req.query());
     if (!query.success) throw badRequest("invalid_request");
     const listing = query.data.live === undefined ? "all" : "live";
@@ -224,6 +228,8 @@ export function credentialRoutes(options: {
       c.get("requestLogEntry").endpoint = `POST /credentials/{credentialId}/versions/{n}/${action}`;
       const call = storeCall(c);
       const { credentialId, version } = params(c, versionParams);
+      c.get("requestLogEntry").credential_id = credentialId;
+      c.get("requestLogEntry").credential_version = version;
       const changed = await call((signal) =>
         store.changeVersionState(credentialId, version, change.state, signal)
       );

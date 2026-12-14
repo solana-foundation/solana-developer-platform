@@ -1,5 +1,6 @@
 import type { CredentialSecretVersionState } from "@sdp/types/custody";
 import type { SafeProxyProvider } from "@sdp/types/safe-proxy";
+import type { CredentialVersionId } from "./ref";
 
 export interface CredentialVersion {
   ref: string;
@@ -44,6 +45,7 @@ export interface CredentialStore {
   ): Promise<CredentialVersion[]>;
   /** The payload of an enabled exact version; a disabled or destroyed one is `not_found`. */
   read(ref: string, signal: AbortSignal): Promise<string>;
+  versionOf(ref: string): CredentialVersionId | null;
   readFirst(credentialId: string, signal: AbortSignal): Promise<FirstVersion>;
   /** Follows `CREDENTIAL_SECRET_VERSION_TRANSITIONS`; a repeated change answers the current state. */
   changeVersionState(

@@ -405,27 +405,36 @@ it("stores only credentials of providers whose customer credentials are in the r
   );
 });
 
-it("logs a credential call by its endpoint pattern and outcome, never its payload or credential id", async (t) => {
+it("logs a credential call by its endpoint pattern, credential id, version and outcome, never its payload", async (t) => {
   const { store, post, logged } = await credentialsApp(t);
   const otherKey = await store.create(OTHER_CREDENTIAL_ID, "fireblocks", KEY_ONLY, NO_DEADLINE);
+  const other = `/credentials/${OTHER_CREDENTIAL_ID}`;
   await post(CREDENTIAL, PRIVY_WRITE);
-  await post(`/credentials/${OTHER_CREDENTIAL_ID}`, FIREBLOCKS_WRITE);
-  await post(`/credentials/${OTHER_CREDENTIAL_ID}/versions`, joinWrite(otherKey));
+  await post(other, FIREBLOCKS_WRITE);
+  await post(`${other}/versions`, joinWrite(otherKey));
+  await post(`${other}/versions/2/disable`, {});
 
   // The mock parses every line strictly, so these are all the fields that could carry a value.
-  const fields = logged.map(({ level, caller, provider, endpoint, error, store_cause, status }) => [
-    level,
-    caller,
-    provider,
-    endpoint,
-    error,
-    store_cause,
-    status,
+  const fields = logged.map((line) => [
+    line.level,
+    line.caller,
+    line.provider,
+    line.endpoint,
+    line.resource,
+    line.credential_id,
+    line.credential_version,
+    line.error,
+    line.store_cause,
+    line.status,
   ]);
   const create = "POST /credentials/{credentialId}";
+  const [versions, disable] = [`${create}/versions`, `${create}/versions/{n}/disable`];
+  const [id, otherId] = [CREDENTIAL_ID, OTHER_CREDENTIAL_ID];
+  const exists = "sdp_safe_proxy_credential_exists";
   assert.deepEqual(fields, [
-    ["info", "api", "privy", create, null, null, 201],
-    ["warn", "api", "fireblocks", create, "sdp_safe_proxy_credential_exists", null, 409],
-    ["info", "api", "fireblocks", `${create}/versions`, null, null, 201],
+    ["info", "api", "privy", create, null, id, null, null, null, 201],
+    ["warn", "api", "fireblocks", create, null, otherId, null, exists, null, 409],
+    ["info", "api", "fireblocks", versions, null, otherId, null, null, null, 201],
+    ["info", "api", null, disable, null, otherId, 2, null, null, 200],
   ]);
 });

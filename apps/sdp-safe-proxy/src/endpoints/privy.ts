@@ -35,7 +35,7 @@ const signTransaction: AllowedEndpoint = {
   query: [],
   callers: ["api", "cron"],
   requestHeaders: [],
-  body: z.looseObject({ method: z.literal("signTransaction") }),
+  body: z.looseObject({ method: z.literal("signTransaction") }).transform(() => ({})),
 };
 
 const signMessage: AllowedEndpoint = {
@@ -45,7 +45,7 @@ const signMessage: AllowedEndpoint = {
   query: [],
   callers: ["api", "cron"],
   requestHeaders: [],
-  body: z.looseObject({ method: z.literal("signMessage") }),
+  body: z.looseObject({ method: z.literal("signMessage") }).transform(() => ({})),
 };
 
 const endpoints: readonly AllowedEndpoint[] = [

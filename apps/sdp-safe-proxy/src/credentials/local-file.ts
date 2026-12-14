@@ -190,6 +190,10 @@ export function createLocalFileStore(options: {
       });
     },
 
+    versionOf(versionRef) {
+      return parseVersionRef(versionRef, location, [location.projectId]);
+    },
+
     readFirst(credentialId, signal) {
       return exclusive(signal, async (): Promise<FirstVersion> => {
         const version = (await load()).secrets[secretId(location, credentialId)]?.versions[0];
