@@ -1,8 +1,7 @@
 "use client";
 
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
-import { useRef } from "react";
-import useSWR from "swr";
+import useSWR, { unstable_serialize, useSWRConfig } from "swr";
 import { z } from "zod";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
 import { homeActivityRowSchema, todaysVolumeSchema } from "./home-page.data";
@@ -58,23 +57,23 @@ export function useHomeActivitySnapshot(enabled: boolean) {
   });
 }
 
+const homeAggregateSchema = z.object({
+  walletCount: z.number(),
+  balances: z.array(
+    z.object({
+      token: z.string(),
+      mint: z.string(),
+      amount: z.string(),
+      uiAmount: z.string(),
+      decimals: z.number(),
+      usdPrice: z.number().optional(),
+      usdValue: z.number().optional(),
+    })
+  ),
+});
+
 const homeBalancesResponseSchema = z.object({
-  data: z.object({
-    aggregate: z.object({
-      walletCount: z.number(),
-      balances: z.array(
-        z.object({
-          token: z.string(),
-          mint: z.string(),
-          amount: z.string(),
-          uiAmount: z.string(),
-          decimals: z.number(),
-          usdPrice: z.number().optional(),
-          usdValue: z.number().optional(),
-        })
-      ),
-    }),
-  }),
+  data: z.object({ aggregate: homeAggregateSchema }),
 });
 
 /** The Overview's balance column: what the server read, or the latest re-read. */
@@ -86,7 +85,7 @@ export interface HomeBalances {
 }
 
 /** Every wallet's balances summed, as the aggregate route answers. */
-type HomeAggregate = { walletCount: number; balances: CustodyWalletTokenBalance[] };
+type HomeAggregate = z.infer<typeof homeAggregateSchema>;
 
 /**
  * Every wallet's balances summed, as the Overview's server read gets them. Parsed, not cast: a
@@ -118,20 +117,18 @@ export async function fetchHomeBalances(
  * @param readAtMs - When the server read it; `null` (no custody, or no wallet) reads nothing.
  */
 export function useHomeBalances(server: HomeBalances, readAtMs: number | null): HomeBalances {
-  // The last read that landed for this server read. A failed read answers with it (or null), so
-  // SWR caches no error: an error would stop its interval reads, and every retry SWR or this
-  // hook scheduled would run on its own timer.
-  const lastGood = useRef<{ readAtMs: number; aggregate: HomeAggregate } | null>(null);
+  // A failed read answers with the last read that landed for this key (or null), straight from
+  // SWR's cache, so SWR caches no error: an error would stop its interval reads, and retries would
+  // each run on their own timer.
+  const { cache } = useSWRConfig();
+  const key = readAtMs === null ? null : homeQueryKeys.balances({ readAtMs });
   const { data } = useSWR(
-    readAtMs === null ? null : homeQueryKeys.balances({ readAtMs }),
-    ([, keyReadAtMs]) =>
-      fetchHomeBalances().then(
-        (aggregate) => {
-          lastGood.current = { readAtMs: keyReadAtMs, aggregate };
-          return aggregate;
-        },
-        () => (lastGood.current?.readAtMs === keyReadAtMs ? lastGood.current.aggregate : null)
-      ),
+    key,
+    (current: NonNullable<typeof key>) =>
+      fetchHomeBalances().catch(() => {
+        const cached = homeAggregateSchema.safeParse(cache.get(unstable_serialize(current))?.data);
+        return cached.success ? cached.data : null;
+      }),
     {
       // The server just read it; the next read is the interval's or the tab's return.
       revalidateOnMount: false,

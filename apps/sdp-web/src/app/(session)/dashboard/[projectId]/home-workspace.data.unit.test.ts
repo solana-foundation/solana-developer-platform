@@ -227,6 +227,27 @@ describe("useHomeBalances", () => {
     expect(reads(fetchMock) - before).toBe(3);
   });
 
+  it("keeps a re-read across a remount on the same cache when the next one fails", async () => {
+    vi.useFakeTimers();
+    const cache = new Map();
+    const sharedWrapper = ({ children }: { children: ReactNode }) =>
+      createElement(
+        SWRConfig,
+        { value: { ...DASHBOARD_SWR_CONFIG, provider: () => cache } },
+        children
+      );
+    respond(200, { data: { aggregate: FUNDED } });
+    const first = renderHook(() => useHomeBalances(SERVER, 1), { wrapper: sharedWrapper });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(first.result.current.totalBalance).toBe(199.884508);
+    first.unmount();
+
+    respond(503, { error: { message: "unavailable" } });
+    const second = renderHook(() => useHomeBalances(SERVER, 1), { wrapper: sharedWrapper });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(second.result.current.totalBalance).toBe(199.884508);
+  });
+
   it("shows a newer server read over an earlier re-read", async () => {
     vi.useFakeTimers();
     respond(200, { data: { aggregate: FUNDED } });
