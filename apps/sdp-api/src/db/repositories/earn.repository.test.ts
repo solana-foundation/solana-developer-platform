@@ -759,6 +759,36 @@ describe("EarnRepository (postgres)", () => {
       expect(row.metrics_observed_at).toBe(T2);
     });
 
+    it("keeps a pending row unconfirmed when the catalogue retries it", async () => {
+      const input = strategyInput({
+        observedAt: T1,
+        metricsRefreshOwnsFigures: true,
+        riskMetadata: { tvlUsd: 20_000_000 },
+      });
+      await repo.upsertStrategies([input]);
+      // The batch committed but its acknowledgement was lost; the lane retries.
+      await repo.upsertStrategy(input);
+      // So does the next pass.
+      await repo.upsertStrategy({ ...input, observedAt: T2 });
+      let row = await stored();
+      expect(row.metrics_observed_at).toBeNull();
+      expect(row.catalogue_observed_at).toBe(T2);
+      // Only the refresh confirms it.
+      expect(
+        await repo.updateStrategyMetrics({
+          provider: "veda",
+          providerReference: "vault-usdc-prime",
+          environment: "sandbox",
+          currentApy: "0.04",
+          riskMetadata: { tvlUsd: 9_000_000 },
+          observedAt: T3,
+        })
+      ).toBe(true);
+      row = await stored();
+      expect(row.metrics_observed_at).toBe(T3);
+      expect(row.risk_metadata.tvlUsd).toBe(9_000_000);
+    });
+
     it("refuses a metrics read older than the catalogue read that inserted a pending row", async () => {
       await repo.upsertStrategy(
         strategyInput({

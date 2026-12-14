@@ -208,7 +208,14 @@ const STRATEGY_UPSERT_CONFLICT_SQL = `ON CONFLICT (provider, provider_reference,
       THEN EXCLUDED.risk_metadata
       ELSE (EXCLUDED.risk_metadata - ${FIGURE_KEYS_ARRAY_SQL}) || ${STORED_FIGURES_SQL}
     END,
-    metrics_observed_at = CASE WHEN ${CATALOGUE_FIGURES_FRESH_SQL}
+    -- A row awaiting its first metrics refresh stays unconfirmed when the
+    -- catalogue writes it again (a retry, or the next pass): only the refresh
+    -- confirms the figures of a row it covers.
+    metrics_observed_at = CASE
+      WHEN earn_strategies.metrics_observed_at IS NULL
+       AND EXCLUDED.metrics_observed_at IS NULL
+       AND earn_strategies.catalogue_observed_at IS NOT NULL THEN NULL
+      WHEN ${CATALOGUE_FIGURES_FRESH_SQL}
       THEN EXCLUDED.catalogue_observed_at ELSE earn_strategies.metrics_observed_at END,
     catalogue_observed_at = EXCLUDED.catalogue_observed_at,
     host_cluster = EXCLUDED.host_cluster,
