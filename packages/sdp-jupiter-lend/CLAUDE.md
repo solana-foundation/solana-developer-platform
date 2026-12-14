@@ -71,13 +71,37 @@ unreadable, never zero. Concurrent reads share one in-flight withdrawal
 liquidity request to lite-api, under the same read-floor and 2 s join-window
 rules.
 
+## Amount limits and rounding
+
+The [Jupiter programs][programs] check at least 10 underlying atoms on deposits
+and redemption payouts. For USDC and USDT this is 0.00001 tokens. A share
+count alone cannot establish that a redemption meets the minimum.
+
+The SDK rounds the exchange price and its reciprocal to the market's token
+precision. Use the highest 12-decimal price consistent with both rates and
+floor the payout as Jupiter does. Reject a payout below the minimum only if
+even that payout falls short. The liquidity check and Max both require room
+for that payout. This can leave a small amount of liquidity unused. Rates and
+liquidity can still change before execution. The on-chain instruction checks
+the caller's exact minimum against the actual payout.
+
+For deposits, `withDepositAccounts` batches the lending, liquidity reserve,
+supply position and rewards accounts for one quote. Both admitted markets
+use interest-bearing supply. Jupiter floors the deposit to raw supply units
+and floors those back to credited assets before minting shares. The reserve
+cap of `2^60 - 1` underlying atoms applies to total scaled supply before
+rounding. Prices continue accruing through execution, so quotes are estimates.
+The exact-amount builders reject Jupiter's `u64::MAX` full-balance sentinel.
+
+[programs]: https://github.com/Instadapp/fluid-solana-programs/tree/626b177f235224bc5d074d39439cd2558f542886/programs
+
 ## Request budget (pinned in `sdk-coupling.test.ts`)
 
 | Operation                       | Before          | Now            |
 | ------------------------------- | --------------- | -------------- |
 | Holder read                     | 13 RPC + 1 REST | 7 RPC + 1 REST |
 | Three holders read together     | 39 + 3          | 9 + 1          |
-| Deposit quote, withdrawal quote | 10, 10 + 1      | 6, 6 + 1       |
+| Deposit quote, withdrawal quote | 6, 6 + 1        | 2, 6 + 1       |
 | Deposit build, withdrawal build | 3 each          | 1 each         |
 
 Adding USDC preserves the per-market counts and sequential RPC rounds above;

@@ -69,6 +69,13 @@ describe("depositSlippageOf", () => {
       expected: { choice: undefined, bps: undefined, invalid: false },
     },
     {
+      name: "a previous direct choice stops applying when its policy is removed",
+      strategy: NO_TOLERANCE,
+      chosen: { choice: preset(100), swap: false },
+      swap: false,
+      expected: { choice: undefined, bps: undefined, invalid: false },
+    },
+    {
       name: "a choice holds while the deposit funds as it was chosen for",
       strategy: AT_HALF,
       chosen: { choice: preset(100), swap: false },

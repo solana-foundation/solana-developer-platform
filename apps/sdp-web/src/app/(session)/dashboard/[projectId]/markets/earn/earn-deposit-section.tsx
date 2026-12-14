@@ -22,6 +22,7 @@ import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useZodForm } from "@/lib/use-zod-form";
 import { EarnActionSection } from "./earn-action-section";
+import { earnAmountError, earnAmountSchema } from "./earn-amount";
 import { isPositiveDecimal } from "./earn-decimal";
 import { earnDepositFundingMints } from "./earn-deposit-availability";
 import {
@@ -56,7 +57,11 @@ import {
   useEarnDepositConsentLine,
 } from "./earn-operation-review";
 import { EarnProviderOnboardingLink } from "./earn-provider-onboarding-link";
-import { EARN_SLIPPAGE_PRESETS_BPS, EARN_SLIPPAGE_RANGE_BPS } from "./earn-slippage";
+import {
+  EARN_SLIPPAGE_PRESETS_BPS,
+  EARN_SLIPPAGE_RANGE_BPS,
+  earnSlippageOf,
+} from "./earn-slippage";
 import {
   EarnAmountField,
   EarnFormField,
@@ -186,29 +191,21 @@ function depositNote(section: EarnSectionOperation, t: ReturnType<typeof useTran
   return undefined;
 }
 
-const POSITIVE_AMOUNT = "DashboardEarn.core.positiveAmount" satisfies MessageKey;
-
 /**
  * The deposit's details step as entered. The amount must be a positive decimal; the tolerance
  * is its control's, checked as it changes.
  */
-const depositFormSchema = z
-  .object({
-    /** The funding wallet; null until chosen, meaning the first eligible one. */
-    walletId: z.string().nullable(),
-    /** The token it pays with; null, or one the wallet cannot pay in, means the deposit mint. */
-    mint: z.string().nullable(),
-    amount: z.string(),
-    /** The token the amount was entered in; null until one is. */
-    amountMint: z.string().nullable(),
-    /** The tolerance as chosen; null takes the default for how the deposit funds. */
-    slippage: earnDepositSlippageChoiceSchema.nullable(),
-  })
-  .superRefine((values, ctx) => {
-    if (!isPositiveDecimal(values.amount)) {
-      ctx.addIssue({ code: "custom", path: ["amount"], message: POSITIVE_AMOUNT });
-    }
-  });
+const depositFormSchema = z.object({
+  /** The funding wallet; null until chosen, meaning the first eligible one. */
+  walletId: z.string().nullable(),
+  /** The token it pays with; null, or one the wallet cannot pay in, means the deposit mint. */
+  mint: z.string().nullable(),
+  amount: earnAmountSchema,
+  /** The token the amount was entered in; null until one is. */
+  amountMint: z.string().nullable(),
+  /** The tolerance as chosen; null takes the default for how the deposit funds. */
+  slippage: earnDepositSlippageChoiceSchema.nullable(),
+});
 
 type DepositFormValues = z.input<typeof depositFormSchema>;
 
@@ -254,11 +251,13 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
   const workspace = useOptionalDashboardWorkspace();
   const { wallets } = useEarnFundingWallets();
   const amountId = useId();
-  const form = useZodForm(
-    depositFormSchema,
-    { walletId: null, mint: null, amount: "", amountMint: null, slippage: null },
-    (message) => (message === POSITIVE_AMOUNT ? t(POSITIVE_AMOUNT) : message)
-  );
+  const form = useZodForm(depositFormSchema, {
+    walletId: null,
+    mint: null,
+    amount: "",
+    amountMint: null,
+    slippage: null,
+  });
   const { values } = form;
   const [slippageOpen, setSlippageOpen] = useState(false);
   const { eligibleWallets, selectedWallet, selectedWalletRow } = useDepositWallet(
@@ -286,16 +285,25 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
   // terms go: they say what Submit sends, and a submission whose answer was lost has spent the
   // token yet retries under them.
   if (values.amountMint !== null && values.amountMint !== tokenMint) {
-    form.setFields({ amount: "", amountMint: null });
+    edit({ amount: "", amountMint: null });
   }
   const swapOutputMint =
     tokenMint !== undefined && tokenMint !== depositMint ? depositMint : undefined;
   const swap = swapOutputMint !== undefined;
-  const tolerance = depositSlippageOf(strategy, values.slippage, swap);
+  const tolerance =
+    section.operation?.intent.kind === "earn.deposit"
+      ? earnSlippageOf(section.operation.intent.slippageBps, undefined)
+      : depositSlippageOf(strategy, values.slippage, swap);
   // What the chosen wallet holds of the chosen token, from the read the hint shows.
   const spendable =
     tokenMint === undefined ? undefined : walletSpendable(selectedWalletRow, tokenMint);
   const overBalance = exceedsSpendable(values.amount, spendable);
+  const amountError = earnAmountError(
+    values.amount,
+    form.errors.amount,
+    tokenMint === undefined ? undefined : fundingMintDecimals(selectedWalletRow, tokenMint),
+    t
+  );
 
   function edit(patch: Partial<DepositFormValues>) {
     // Nobody edits a locked field: a change then is a select settling after a read took its
@@ -310,7 +318,7 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
     // Enter in a field prepares only while nothing is: the quoted terms never re-prepare on it.
     if (section.step !== "details" || section.pending) return;
     const parsed = form.validate();
-    if (!parsed.ok) {
+    if (!parsed.ok || amountError !== undefined) {
       document.getElementById(amountId)?.focus();
       return;
     }
@@ -330,7 +338,7 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
   return {
     amountId,
     amount: values.amount,
-    amountError: form.errors.amount,
+    amountError,
     eligibleWallets,
     eligibility,
     // Read, and the project has none: nothing to choose, so the section says where to make one.
@@ -349,6 +357,7 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
       selectedWallet === undefined ||
       tokenMint === undefined ||
       !eligibility.reviewAllowed ||
+      amountError !== undefined ||
       overBalance ||
       tolerance.invalid,
     chooseWallet: (id: string) => edit({ walletId: id }),
@@ -533,6 +542,8 @@ function EarnDepositAmountField({ form }: { form: EarnDepositForm }) {
   let hint: string | undefined;
   if (amountError !== undefined) {
     hint = amountError;
+  } else if (overBalance && spendable !== undefined && !isPositiveDecimal(spendable)) {
+    hint = t("DashboardEarn.core.noDepositBalance", { symbol });
   } else if (available !== undefined) {
     hint = t(
       overBalance ? "DashboardEarn.core.amountOverBalance" : "DashboardEarn.core.amountAvailable",
@@ -548,9 +559,6 @@ function EarnDepositAmountField({ form }: { form: EarnDepositForm }) {
       id={form.amountId}
       invalid={amountError !== undefined || overBalance}
       label={t("DashboardEarn.core.amount")}
-      maxDecimals={
-        tokenMint === undefined ? undefined : fundingMintDecimals(selectedWalletRow, tokenMint)
-      }
       onChange={form.changeAmount}
       onMax={
         spendable !== undefined && isPositiveDecimal(spendable)
@@ -656,12 +664,17 @@ function EarnDepositSlippageRow({
   }
   const { choice } = form.tolerance;
   if (choice === undefined) return null;
-  const help = t(
-    form.swapOutputMint === undefined
-      ? "DashboardEarn.core.slippageHelp"
-      : "DashboardEarn.core.slippageSwapHelp",
-    { provider: earnProviderLabel(strategy.provider) }
-  );
+  const depositProtected =
+    section.operation === undefined
+      ? strategy.depositSlippage !== null
+      : section.operation.terms.minimum !== null;
+  const swap = form.swapOutputMint !== undefined;
+  if (!depositProtected && !swap) return null;
+  const help = depositProtected
+    ? t(swap ? "DashboardEarn.core.slippageSwapHelp" : "DashboardEarn.core.slippageHelp", {
+        provider: earnProviderLabel(strategy.provider),
+      })
+    : t("DashboardEarn.core.slippageSwapOnlyHelp");
   return (
     <DetailRow
       fit="wrap"

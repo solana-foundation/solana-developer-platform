@@ -98,9 +98,9 @@ export function useEarnSectionOperation(
      * the terms go.
      */
     inputsHeld: operation !== undefined || pending,
-    /** An input changed: the quoted terms no longer describe it, so the next Review prepares. */
+    /** Quoted terms and refusals both describe the previous inputs. */
     edited: () => {
-      if (step === "review") preparation.drop();
+      if (step === "review" || preparation.failure !== undefined) preparation.drop();
     },
   };
 }

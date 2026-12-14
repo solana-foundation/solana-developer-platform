@@ -72,7 +72,7 @@ export interface KaminoVaultAssetIdentity {
  * Exists because the requested amount and the encoded amount are not
  * necessarily the same number: klend-sdk converts every `Decimal` to mint atoms
  * and FLOORS. This package refuses anything that would lose value to that floor
- * (`amountTooPrecise`), so these values are always exactly equal to the request
+ * (`acceptAtMintScale`), so these values are always exactly equal to the request
  * in magnitude — but they are re-serialised from the mint's decimals, so
  * `"1.500"` comes back as `"1.5"`. The ledger should persist THESE, not the raw
  * request string: a movement row is a claim about what moved on chain, and only

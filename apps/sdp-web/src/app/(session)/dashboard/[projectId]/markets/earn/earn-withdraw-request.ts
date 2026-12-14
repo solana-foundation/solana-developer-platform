@@ -1,7 +1,9 @@
 import { prorateDecimalAmount } from "@sdp/payments/decimal";
-import type { EarnVaultPosition } from "@sdp/types/earn";
+import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
 import type { EarnWithdrawalExitRouteId } from "@sdp/types/earn-withdrawal-routes";
 import type { Operation, OperationIntent } from "@sdp/types/operations";
+import { earnWithdrawSlippageFloor } from "@sdp/types/provider-access";
+import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import { compareUnsignedDecimals, isPositiveDecimal, sumDecimalStrings } from "./earn-decimal";
 import { isEarnMovementInFlight, movementTokenAmount } from "./earn-movement-status";
@@ -13,8 +15,13 @@ import { isWithdrawalPosition } from "./earn-withdrawal-recovery";
  * directive: nothing here renders.
  */
 
-/** The tolerance a withdrawal opens on, in basis points: 0.5%. */
-export const DEFAULT_WITHDRAWAL_SLIPPAGE_BPS = 50;
+/** Only off-shelf positions lack discovery's answer. An explicit null means no floor. */
+export function defaultWithdrawalSlippageBps(
+  provider: string,
+  policy: EarnStrategy["withdrawalSlippage"] | undefined
+): number | undefined {
+  return (policy === undefined ? earnWithdrawSlippageFloor(provider) : policy)?.defaultToleranceBps;
+}
 
 /** Where a withdrawal takes from: the position's shares, or the par intermediate it holds. */
 export type EarnWithdrawSource = "shares" | "intermediate";
@@ -51,14 +58,16 @@ export interface EarnWithdrawLimit {
  * free, else exactly the free shares. A token amount would come back to shares at SDP's own price
  * and land under or over what is free, never on it.
  */
-export const earnWithdrawMaxSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("all") }),
-  z.object({ kind: z.literal("shares"), shares: z.string() }),
-]);
+export const earnWithdrawMaxSchema = z.object({
+  kind: z.enum(["all", "shares"]),
+  /** Remember the selected quantity even when the intent sends only "all". */
+  shares: z.string(),
+});
 
 export type EarnWithdrawMax = z.infer<typeof earnWithdrawMaxSchema>;
 
-const MAX_ALL = { kind: "all" } as const satisfies EarnWithdrawMax;
+// Recovery asks for the whole position even when no shares are currently free.
+const MAX_ALL = { kind: "all" } as const;
 
 /**
  * Max for a limit: the amount the field shows, and what is sent for it.
@@ -70,14 +79,13 @@ export function earnWithdrawMax(
   limit: EarnWithdrawLimit
 ): { amount: string; max: EarnWithdrawMax | undefined } | undefined {
   if (limit.free === undefined || !isPositiveDecimal(limit.free)) return undefined;
-  // A Redeem's amount is the intermediate itself, and a shares amount is the free shares, so the
-  // amount shown is what is sent; only the whole position asks for more than that.
-  if (limit.unit !== "token")
-    return { amount: limit.free, max: limit.freeIsAll ? MAX_ALL : undefined };
-  if (limit.freeIsAll) return { amount: limit.free, max: MAX_ALL };
-  return limit.freeShares === undefined
-    ? undefined
-    : { amount: limit.free, max: { kind: "shares", shares: limit.freeShares } };
+  // A Redeem asks for the displayed intermediate amount directly.
+  if (limit.unit === "intermediate") return { amount: limit.free, max: undefined };
+  if (limit.freeShares === undefined) return undefined;
+  return {
+    amount: limit.free,
+    max: { kind: limit.freeIsAll ? "all" : "shares", shares: limit.freeShares },
+  };
 }
 
 /**
@@ -122,8 +130,13 @@ export function earnWithdrawLimit(
   let free: string | undefined;
   if (allFree) free = tokenValue;
   else if (shares !== undefined && withdrawableShares !== undefined) {
-    // The free shares' part of the value, rounded down at its scale: never more than is free.
-    free = prorateDecimalAmount(tokenValue, withdrawableShares, shares);
+    // A whole-token value can still leave a fraction of a token unlocked.
+    free = prorateDecimalAmount(
+      tokenValue,
+      withdrawableShares,
+      shares,
+      WELL_KNOWN_TOKEN_BY_MINT.get(position.tokenMint)?.decimals
+    );
   }
   return {
     unit: "token",
@@ -206,9 +219,9 @@ export interface EarnWithdrawRequestInput {
   /** The amount typed, in the limit's unit (`EarnWithdrawLimit.unit`). */
   readonly amount: string;
   /** What Max asked for (`earnWithdrawMax`); any edit to the amount clears it. */
-  readonly max: EarnWithdrawMax | undefined;
+  readonly max: EarnWithdrawMax | typeof MAX_ALL | undefined;
   readonly unit: EarnWithdrawUnit;
-  readonly slippageBps: number;
+  readonly slippageBps: number | undefined;
   /** The exit taken after the one SDP tried was refused; SDP picks the route otherwise. */
   readonly route: EarnWithdrawalExitRouteId | undefined;
 }
@@ -250,8 +263,8 @@ export function earnWithdrawalRequest(
     kind: "earn.withdraw",
     positionId: position.id,
     amount: withdrawalAmount(position, input),
-    slippageBps: input.slippageBps,
   };
+  if (input.slippageBps !== undefined) intent.slippageBps = input.slippageBps;
   if (input.route !== undefined) intent.route = input.route;
   const intermediate = input.source === "intermediate";
   const all = input.max?.kind === "all";
@@ -270,7 +283,7 @@ export function earnWithdrawalRequest(
     shares !== undefined || input.unit === "shares" ? "shares" : "token",
     // The tolerance sent, never how it was entered: the 0.5% preset and a custom "0.5" are one
     // request and claim one key.
-    String(input.slippageBps),
+    input.slippageBps === undefined ? null : String(input.slippageBps),
     input.route ?? null,
   ]);
   return { intent, fingerprint };
@@ -284,19 +297,24 @@ export function earnWithdrawalRequest(
  * @param projectId - The project the request runs in.
  * @param position - The position the shares return to.
  * @param route - An exit taken after SDP refused the one it tried.
+ * @param policy - The same default as Max for any instant exit offered beside recovery.
  * @returns The intent and its fingerprint.
  */
 export function earnWithdrawalRecoveryRequest(
   projectId: string | undefined,
-  position: Pick<EarnVaultPosition, "custodyWalletId" | "id" | "parIntermediate" | "tokenMint">,
-  route?: EarnWithdrawalExitRouteId
+  position: Pick<
+    EarnVaultPosition,
+    "custodyWalletId" | "id" | "parIntermediate" | "provider" | "tokenMint"
+  >,
+  route?: EarnWithdrawalExitRouteId,
+  policy?: EarnStrategy["withdrawalSlippage"]
 ) {
   return earnWithdrawalRequest(projectId, position, {
     source: "shares",
     amount: "",
     max: MAX_ALL,
     unit: "token",
-    slippageBps: DEFAULT_WITHDRAWAL_SLIPPAGE_BPS,
+    slippageBps: defaultWithdrawalSlippageBps(position.provider, policy),
     route,
   });
 }

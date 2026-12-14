@@ -25,11 +25,11 @@ import { contextAwareRpcFetch } from "@sdp/rpc/read-context";
 import { markRpcAttemptDeadline } from "@sdp/rpc/telemetry";
 import { deriveAssociatedTokenAddress } from "@sdp/solana/address";
 import {
-  AmountError,
   acceptTokenAmount,
   formatDecimalAmount,
   parseDecimalAmount,
   TokenAmountError,
+  tokenAmountRefusalMessage,
 } from "@sdp/solana/amount";
 import { type OndoDeployment, ondoDeployment, ondoDepositMints } from "@sdp/types/ondo-programs";
 import { CLUSTER_BY_SDP_ENVIRONMENT, type SolanaCluster } from "@sdp/types/well-known-tokens";
@@ -144,19 +144,11 @@ function canonicalAmount(value: string, label: string): { text: string; atoms: b
     const { baseUnits, canonical } = acceptTokenAmount(value, TOKEN_DECIMALS, { positive: true });
     return { text: canonical, atoms: baseUnits };
   } catch (error) {
-    if (
-      error instanceof TokenAmountError &&
-      (error.reason === "out_of_range" || error.reason === "not_positive")
-    ) {
-      throw new SdpOndoError("INVALID_AMOUNT", `${label} must fit a positive SPL token amount`);
-    }
-    if (error instanceof AmountError) {
-      throw new SdpOndoError(
-        "INVALID_AMOUNT",
-        `${label} is not usable at the token's ${TOKEN_DECIMALS}-decimal scale: ${error.message}`
-      );
-    }
-    throw error;
+    if (!(error instanceof TokenAmountError)) throw error;
+    throw new SdpOndoError(
+      "INVALID_AMOUNT",
+      tokenAmountRefusalMessage(label, error.reason, TOKEN_DECIMALS)
+    );
   }
 }
 

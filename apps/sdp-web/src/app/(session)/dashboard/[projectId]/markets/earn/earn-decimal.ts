@@ -1,5 +1,6 @@
 import { sumSignedDecimalAmounts } from "@sdp/payments/decimal";
-import { compareDecimalAmounts, isDecimalString } from "@sdp/solana/amount";
+import { AmountError, compareDecimalAmounts, isDecimalString } from "@sdp/solana/amount";
+import { normalizeDecimalString } from "@sdp/types/idempotency";
 
 /**
  * `compareDecimalAmounts` with the fail-soft contract the money surfaces need.
@@ -13,9 +14,20 @@ import { compareDecimalAmounts, isDecimalString } from "@sdp/solana/amount";
  */
 export function compareUnsignedDecimals(left: string, right: string): -1 | 0 | 1 | undefined {
   if (!isDecimalString(left.trim()) || !isDecimalString(right.trim())) return undefined;
-  const ordering = compareDecimalAmounts(left, right);
-  if (ordering === 0) return 0;
-  return ordering < 0 ? -1 : 1;
+  try {
+    // Compare the amounts the form sends. Trailing zeros alone can overflow
+    // a fixed point and make a real balance look unavailable.
+    const ordering = compareDecimalAmounts(
+      normalizeDecimalString(left.trim()),
+      normalizeDecimalString(right.trim())
+    );
+    if (ordering === 0) return 0;
+    return ordering < 0 ? -1 : 1;
+  } catch (error) {
+    // A pasted decimal can exceed the fixed-point range before form validation.
+    if (error instanceof AmountError) return undefined;
+    throw error;
+  }
 }
 
 /**

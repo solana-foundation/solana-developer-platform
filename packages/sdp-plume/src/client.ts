@@ -31,10 +31,10 @@ import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import {
   type AcceptedTokenAmount,
-  AmountError,
   acceptTokenAmount,
   formatDecimalAmount,
   TokenAmountError,
+  tokenAmountRefusalMessage,
 } from "@sdp/solana/amount";
 import type { EarnProviderRedemptionMode } from "@sdp/types/earn-provider-orders";
 import { PLUME_PROGRAMS, PLUME_VAULTS, plumeVault } from "@sdp/types/plume-programs";
@@ -55,17 +55,15 @@ function amount(value: string, decimals: number, numeric: boolean) {
   let accepted: AcceptedTokenAmount;
   try {
     accepted = acceptTokenAmount(value, decimals, { positive: true });
-  } catch (cause) {
-    if (!(cause instanceof AmountError)) throw cause;
-    if (
-      cause instanceof TokenAmountError &&
-      (cause.reason === "out_of_range" || cause.reason === "not_positive")
-    )
-      throw new SdpPlumeError("INVALID_AMOUNT", "Amount exceeds Plume's exact integer range");
-    throw new SdpPlumeError("INVALID_AMOUNT", `Amount must use at most ${decimals} decimals`);
+  } catch (error) {
+    if (!(error instanceof TokenAmountError)) throw error;
+    throw new SdpPlumeError(
+      "INVALID_AMOUNT",
+      tokenAmountRefusalMessage("amount", error.reason, decimals)
+    );
   }
   if (numeric && accepted.baseUnits > BigInt(Number.MAX_SAFE_INTEGER))
-    throw new SdpPlumeError("INVALID_AMOUNT", "Amount exceeds Plume's exact integer range");
+    throw new SdpPlumeError("INVALID_AMOUNT", "Enter a smaller amount.");
   return { atoms: accepted.baseUnits, text: accepted.canonical };
 }
 
@@ -199,7 +197,10 @@ export class PlumeVaultDirectClient
     const value = amount(input.shares, vault.shareDecimals, mode === "instant");
     const rate = 10n ** BigInt(Math.max(0, vault.shareDecimals - vault.plumeShareDecimals));
     if (value.atoms % rate !== 0n)
-      throw new SdpPlumeError("INVALID_AMOUNT", "Share amount contains unrepresentable OFT dust");
+      throw new SdpPlumeError(
+        "INVALID_AMOUNT",
+        tokenAmountRefusalMessage("shares", "too_precise", vault.plumeShareDecimals)
+      );
     const rpc = createClusterRpc();
     const state = await readPlumeVault(rpc, vault, input.owner, depositMint);
     if (state.shares < value.atoms)
