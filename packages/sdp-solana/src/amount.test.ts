@@ -10,9 +10,32 @@ import {
   parseTokenAmount,
   scaleDecimalAmountByBps,
   TokenAmountError,
+  tokenAmountRefusalMessage,
   toMosaicAmount,
   toNumberAmount,
 } from "./amount";
+
+describe("tokenAmountRefusalMessage", () => {
+  it("uses the actual precision and a readable field name", () => {
+    assert.equal(tokenAmountRefusalMessage("amount", "too_precise", 0), "Enter a whole number.");
+    assert.equal(
+      tokenAmountRefusalMessage("amount", "too_precise", 1),
+      "Use up to 1 decimal place."
+    );
+    assert.equal(
+      tokenAmountRefusalMessage("shares", "too_precise", 9),
+      "Use up to 9 decimal places."
+    );
+    assert.equal(
+      tokenAmountRefusalMessage("minAmountOut", "not_positive", 6),
+      "Minimum payout must be greater than zero."
+    );
+    assert.equal(
+      tokenAmountRefusalMessage("shares", "out_of_range", 6),
+      "Share amount exceeds the supported limit."
+    );
+  });
+});
 
 describe("toNumberAmount", () => {
   it("converts exactly representable amounts", () => {

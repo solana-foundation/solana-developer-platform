@@ -337,7 +337,10 @@ function anchorErrorFromLogs(
  * an operator can still search for them; the sentence in front is for the
  * customer.
  */
-function describeCustomProgramError(code: number | bigint, logs: readonly string[]): string {
+function describeCustomProgramError(
+  code: number | bigint,
+  own: ReturnType<typeof anchorErrorFromLogs>
+): string {
   const numeric = Number(code);
   const framework = ANCHOR_FRAMEWORK_ERRORS.get(numeric);
   if (framework) {
@@ -362,32 +365,51 @@ function describeCustomProgramError(code: number | bigint, logs: readonly string
     }
     return `the program failed inside its framework: ${framework.message} (${tag})`;
   }
-  const own = anchorErrorFromLogs(logs, code);
   if (own) return `the program refused it: ${own.message} (${own.name}, code ${code})`;
   return `the program rejected it with error code ${code}`;
 }
 
-function describeInstructionErrorDetail(detail: unknown, logs: readonly string[]): string {
+function describeInstructionFailure(
+  index: unknown,
+  detail: unknown,
+  logs: readonly string[]
+): string {
+  const rejected = (reason: string) =>
+    `instruction at index ${String(index)} was rejected: ${reason}`;
   if (typeof detail === "string") {
-    return INSTRUCTION_ERROR_DETAILS.get(detail) ?? `it failed with ${humanizeVariantName(detail)}`;
+    return rejected(
+      INSTRUCTION_ERROR_DETAILS.get(detail) ?? `it failed with ${humanizeVariantName(detail)}`
+    );
   }
   if (detail !== null && typeof detail === "object") {
-    // The RPC delivers the code as a number, a bigint, or — through kit's
-    // big-integer-safe JSON — a decimal STRING (`{"Custom":"101"}` is what the
-    // dashboard actually showed). All three are the same code.
     const custom = (detail as Record<string, unknown>).Custom;
-    if (typeof custom === "number" || typeof custom === "bigint") {
-      return describeCustomProgramError(custom, logs);
-    }
-    if (typeof custom === "string" && /^\d+$/.test(custom)) {
-      return describeCustomProgramError(BigInt(custom), logs);
+    // Kit can return a decimal string for a JSON integer.
+    const code = typeof custom === "string" && /^\d+$/.test(custom) ? BigInt(custom) : custom;
+    if (typeof code === "number" || typeof code === "bigint") {
+      // State can change between quote and simulation. Match the failed
+      // instruction's code before using a name, and never repeat a stale limit.
+      const own = anchorErrorFromLogs(logs, code);
+      switch (own?.name) {
+        case "DepositAmountBelowMinimum":
+          return "This deposit is below the vault minimum.";
+        // biome-ignore lint/security/noSecrets: public Kamino Anchor error name.
+        case "WithdrawAmountBelowMinimum":
+          return "This withdrawal doesn’t meet the vault minimum. Try a different amount.";
+        // biome-ignore lint/security/noSecrets: public Kamino Anchor error name.
+        case "WithdrawAmountLessThanWithdrawalPenalty":
+          return "Nothing remains after fees. Try a larger amount.";
+        case "CannotWithdrawZeroLamports":
+          return "This withdrawal rounds to zero. Try a larger amount.";
+        default:
+          return rejected(describeCustomProgramError(code, own));
+      }
     }
     const borsh = (detail as Record<string, unknown>).BorshIoError;
     if (typeof borsh === "string") {
-      return `the program could not decode its input (${borsh})`;
+      return rejected(`the program could not decode its input (${borsh})`);
     }
   }
-  return `it failed with ${stringifyRaw(detail)}`;
+  return rejected(`it failed with ${stringifyRaw(detail)}`);
 }
 
 /**
@@ -512,7 +534,7 @@ function describeVerdictBody(
       if (refined) return refined;
       const [index, detail] = instruction;
       return {
-        message: `instruction at index ${String(index)} was rejected: ${describeInstructionErrorDetail(detail, logs)}`,
+        message: describeInstructionFailure(index, detail, logs),
         fault: "caller",
       };
     }

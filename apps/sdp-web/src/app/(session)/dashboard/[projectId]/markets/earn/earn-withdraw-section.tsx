@@ -22,11 +22,10 @@ import {
 } from "react";
 import { z } from "zod";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
-import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useZodForm } from "@/lib/use-zod-form";
 import { EarnActionSection } from "./earn-action-section";
-import { isPositiveDecimal } from "./earn-decimal";
+import { compareUnsignedDecimals } from "./earn-decimal";
 import {
   earnProviderLabel,
   formatBasisPoints,
@@ -41,15 +40,16 @@ import {
   EARN_SLIPPAGE_PRESETS_BPS,
   EARN_SLIPPAGE_RANGE_BPS,
   type EarnSlippageChoice,
-  earnSlippageBps,
-  earnSlippageChoice,
   earnSlippageChoiceSchema,
+  earnSlippageOf,
 } from "./earn-slippage";
 import {
   EarnAmountField,
   EarnFormField,
   EarnSlippageControl,
   EarnSummaryLabel,
+  earnAmountError,
+  earnAmountSchema,
 } from "./earn-transaction-fields";
 import {
   EarnSectionActions,
@@ -59,7 +59,7 @@ import {
   useEarnSectionOperation,
 } from "./earn-transaction-section";
 import {
-  DEFAULT_WITHDRAWAL_SLIPPAGE_BPS,
+  defaultWithdrawalSlippageBps,
   type EarnWithdrawLimit,
   type EarnWithdrawMax,
   type EarnWithdrawSource,
@@ -147,7 +147,14 @@ export function EarnWithdrawSection({
     initialPosition,
     section.inputsHeld
   );
-  const form = useEarnWithdrawForm({ position, source, recover, section, operations });
+  const form = useEarnWithdrawForm({
+    position,
+    source,
+    recover,
+    section,
+    operations,
+    withdrawalSlippage: strategy.withdrawalSlippage,
+  });
   useRecoveryChoice(section, recover !== undefined);
   const { operation, step } = section;
   const recovering = recover !== undefined;
@@ -356,32 +363,26 @@ function useWithdrawPosition(
   // The newest read of the chosen position, kept from render to render.
   if (fresh !== undefined && fresh !== kept) setKept(fresh);
   return {
-    position: fresh ?? kept,
+    // Keep the wallet identity for retries, but a missing position no
+    // longer tells us how many shares are available for a new Max.
+    position: fresh ?? { ...kept, withdrawableShares: undefined },
     listed: fresh === undefined && held ? [...positions, kept] : positions,
     choosePosition: setPositionId,
   };
 }
-
-const POSITIVE_AMOUNT = "DashboardEarn.core.positiveAmount" satisfies MessageKey;
 
 /**
  * The withdrawal's details step as entered: the amount, the unit the position counted in when
  * it was entered, what Max asked for, the tolerance and, after SDP refused the route it tried,
  * the exit taken instead. A typed amount must be a positive decimal; Max fills in one.
  */
-const withdrawFormSchema = z
-  .object({
-    amount: z.string(),
-    unit: earnWithdrawUnitSchema,
-    max: earnWithdrawMaxSchema.optional(),
-    slippage: earnSlippageChoiceSchema,
-    route: z.enum(EARN_WITHDRAWAL_EXIT_ROUTE_IDS).optional(),
-  })
-  .superRefine((values, ctx) => {
-    if (!isPositiveDecimal(values.amount)) {
-      ctx.addIssue({ code: "custom", path: ["amount"], message: POSITIVE_AMOUNT });
-    }
-  });
+const withdrawFormSchema = z.object({
+  amount: earnAmountSchema,
+  unit: earnWithdrawUnitSchema,
+  max: earnWithdrawMaxSchema.optional(),
+  slippage: earnSlippageChoiceSchema.optional(),
+  route: z.enum(EARN_WITHDRAWAL_EXIT_ROUTE_IDS).optional(),
+});
 
 type WithdrawFormValues = z.input<typeof withdrawFormSchema>;
 
@@ -396,59 +397,96 @@ function useEarnWithdrawForm({
   recover,
   section,
   operations,
+  withdrawalSlippage,
 }: {
   position: EarnVaultPosition;
   source: EarnWithdrawSource;
   recover: EarnWithdrawRecovery | undefined;
   section: EarnSectionOperation;
   operations: readonly Operation[] | undefined;
+  withdrawalSlippage: EarnWithdrawStrategy["withdrawalSlippage"];
 }) {
   const t = useTranslations();
   const workspace = useOptionalDashboardWorkspace();
   const projectId = workspace?.selectedProjectId;
   const amountId = useId();
   const live = earnWithdrawLimit(position, source);
-  const form = useZodForm(
-    withdrawFormSchema,
-    {
-      amount: "",
-      unit: live.unit,
-      max: undefined,
-      slippage: earnSlippageChoice(DEFAULT_WITHDRAWAL_SLIPPAGE_BPS, EARN_SLIPPAGE_PRESETS_BPS),
-      route: undefined,
-    },
-    (message) => (message === POSITIVE_AMOUNT ? t(POSITIVE_AMOUNT) : message)
-  );
+  const form = useZodForm(withdrawFormSchema, {
+    amount: "",
+    unit: live.unit,
+    max: undefined,
+    slippage: undefined,
+    route: undefined,
+  });
   const [slippageOpen, setSlippageOpen] = useState(false);
   const { values } = form;
   const limit = section.inputsHeld
     ? earnWithdrawLimitIn(live, values.unit, position.tokenMint)
     : live;
-  // The amount counts in the unit the position read in when it was entered. A read that counts
-  // in another (the value stopped or started reading) would send its digits as the other unit,
-  // so the amount and Max go before Review can send them. While the section holds a request,
-  // the amount keeps its unit (`earnWithdrawLimitIn`), so this waits for an edit to let the terms
-  // go: they say what Submit sends, and a submission whose answer was lost retries under them. A
-  // recovery asks for every share whatever the unit.
-  if (recover === undefined && values.unit !== limit.unit) {
-    form.setFields({ amount: "", unit: limit.unit, max: undefined, route: undefined });
+  const maxOffer = earnWithdrawMax(limit);
+  // Keep prepared terms intact for retries. Before Review a new valuation
+  // can update the estimate, but only the user can choose a new quantity.
+  if (recover === undefined && !section.inputsHeld) {
+    const staleMax =
+      values.max !== undefined &&
+      (maxOffer?.max?.kind !== values.max.kind ||
+        compareUnsignedDecimals(maxOffer.max.shares, values.max.shares) !== 0);
+    if (values.unit !== limit.unit || staleMax) {
+      edit({ amount: "", unit: limit.unit, max: undefined });
+    } else if (
+      values.max !== undefined &&
+      maxOffer !== undefined &&
+      values.amount !== maxOffer.amount
+    ) {
+      form.setField("amount", maxOffer.amount);
+    }
   }
-  const slippageBps = earnSlippageBps(values.slippage, EARN_SLIPPAGE_RANGE_BPS);
+  const defaultBps =
+    source === "shares"
+      ? defaultWithdrawalSlippageBps(position.provider, withdrawalSlippage)
+      : undefined;
+  const tolerance = earnSlippageOf(
+    section.operation?.intent.kind === "earn.withdraw"
+      ? section.operation.intent.slippageBps
+      : defaultBps,
+    values.slippage
+  );
   // Max can never ask for more than is free; a typed amount can.
   const overFree = values.max === undefined && exceedsFree(values.amount, limit.free);
+  // Max sends shares or All, so its token estimate isn't a typed token amount.
+  const amountError = earnAmountError(
+    values.amount,
+    form.errors.amount,
+    values.max === undefined && limit.mint !== undefined
+      ? WELL_KNOWN_TOKEN_BY_MINT.get(limit.mint)?.decimals
+      : undefined,
+    t
+  );
 
   function send(nextRoute: EarnWithdrawalExitRouteId | undefined) {
-    const { fingerprint, intent } =
-      recover === undefined
-        ? earnWithdrawalRequest(projectId, position, {
-            source,
-            amount: values.amount,
-            max: values.max,
-            unit: values.unit,
-            slippageBps: slippageBps ?? DEFAULT_WITHDRAWAL_SLIPPAGE_BPS,
-            route: nextRoute,
-          })
-        : earnWithdrawalRecoveryRequest(projectId, position, nextRoute);
+    if (recover !== undefined) {
+      const { fingerprint, intent } = earnWithdrawalRecoveryRequest(
+        projectId,
+        position,
+        nextRoute,
+        withdrawalSlippage
+      );
+      return section.run(fingerprint, intent);
+    }
+    const parsed = form.validate();
+    if (!parsed.ok || amountError !== undefined || overFree) {
+      document.getElementById(amountId)?.focus();
+      return;
+    }
+    if (tolerance.invalid) return;
+    const { fingerprint, intent } = earnWithdrawalRequest(projectId, position, {
+      source,
+      amount: parsed.data.amount,
+      max: parsed.data.max,
+      unit: parsed.data.unit,
+      slippageBps: tolerance.bps,
+      route: nextRoute,
+    });
     return section.run(fingerprint, intent);
   }
 
@@ -471,29 +509,23 @@ function useEarnWithdrawForm({
     event.preventDefault();
     // Enter in a field prepares only while nothing is: the quoted terms never re-prepare on it.
     if (section.step !== "details" || section.pending) return;
-    if (recover === undefined) {
-      if (!form.validate().ok || overFree) {
-        document.getElementById(amountId)?.focus();
-        return;
-      }
-      if (slippageBps === undefined) return;
-    }
     void send(values.route);
   }
 
   return {
     amountId,
     amount: values.amount,
-    amountError: form.errors.amount,
+    amountError,
     limit,
     /** What Max fills in and asks for; undefined while what is free didn't read. */
-    maxOffer: earnWithdrawMax(limit),
+    maxOffer,
     outgoing: earnPositionOutgoing(operations, position.id, limit.mint),
     overFree,
-    slippage: values.slippage,
+    slippage: tolerance.choice,
     slippageOpen,
     locked: section.inputsLocked,
-    reviewBlocked: recover === undefined && (overFree || slippageBps === undefined),
+    reviewBlocked:
+      recover === undefined && (amountError !== undefined || overFree || tolerance.invalid),
     prepare,
     /** Prepares again on an exit the refusal named as still open. */
     takeRoute: (next: EarnWithdrawalExitRouteId) => {
@@ -602,6 +634,8 @@ function withdrawAmountHint(form: EarnWithdrawForm, locale: string, t: Translate
   if (amountError !== undefined) return amountError;
   if (limit.free === undefined) return t("DashboardEarn.core.withdrawFreeUnread");
   const free = formatLimitAmount(limit.free, limit, locale, t);
+  if (overFree && compareUnsignedDecimals(limit.free, "0") === 0)
+    return t("DashboardEarn.core.noWithdrawBalance");
   if (overFree) return t("DashboardEarn.core.withdrawOverFree", { amount: free });
   if (outgoing !== undefined) {
     return t("DashboardEarn.core.withdrawFreeOutgoing", {
@@ -609,7 +643,9 @@ function withdrawAmountHint(form: EarnWithdrawForm, locale: string, t: Translate
       outgoing: formatLimitAmount(outgoing, limit, locale, t),
     });
   }
-  return t("DashboardEarn.core.withdrawFree", { amount: free });
+  return limit.unit === "token"
+    ? t("DashboardEarn.core.withdrawBeforeFees", { amount: free })
+    : t("DashboardEarn.core.withdrawFree", { amount: free });
 }
 
 /**
@@ -621,7 +657,6 @@ function EarnWithdrawAmountField({ form }: { form: EarnWithdrawForm }) {
   const t = useTranslations();
   const locale = useLocale();
   const offer = form.maxOffer;
-  const { mint } = form.limit;
   return (
     <EarnAmountField
       disabled={form.locked}
@@ -629,7 +664,6 @@ function EarnWithdrawAmountField({ form }: { form: EarnWithdrawForm }) {
       id={form.amountId}
       invalid={form.amountError !== undefined || form.overFree}
       label={t("DashboardEarn.core.amount")}
-      maxDecimals={mint === undefined ? undefined : WELL_KNOWN_TOKEN_BY_MINT.get(mint)?.decimals}
       onChange={form.changeAmount}
       onMax={offer === undefined ? undefined : () => form.takeMax(offer)}
       unit={limitUnit(form.limit, t)}
@@ -666,6 +700,7 @@ function EarnWithdrawSlippageRow({
       </DetailRow>
     );
   }
+  if (form.slippage === undefined) return null;
   const help = t("DashboardEarn.core.slippageWithdrawHelp", {
     provider:
       strategy.provider === undefined

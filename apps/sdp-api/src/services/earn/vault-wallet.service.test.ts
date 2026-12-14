@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
@@ -7,6 +8,7 @@ import {
   AccountRole,
   address,
   generateKeyPair,
+  getAddressDecoder,
   getAddressFromPublicKey,
   getBase64Encoder,
   getCompiledTransactionMessageDecoder,
@@ -567,7 +569,7 @@ describe("buildWalletDepositTransaction", () => {
       await expect(buildWalletDepositTransaction(env, depositInput())).rejects.toMatchObject({
         code: "BAD_REQUEST",
         details: { reason: "slippage_exceeded" },
-        message: expect.stringContaining("slippage"),
+        message: "You’d receive less than your minimum. Refresh the quote.",
       });
     }
   );
@@ -983,6 +985,58 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
 });
 
 describe("buildWalletDepositTransaction (direct deposits)", () => {
+  it.each([
+    { feeMode: "wallet", feePayer: undefined },
+    { feeMode: "partner", feePayer: SHARE_MINT },
+  ])("fits a large direct deposit when the $feeMode pays", async ({ feeMode, feePayer }) => {
+    // The owner-only transaction is 1,426 bytes even before its memo. A
+    // compact memo alone cannot make this many reserve accounts fit.
+    const accounts = Array.from({ length: 17 }, (_, index) =>
+      getAddressDecoder().decode(new Uint8Array(32).fill(index + 1))
+    );
+    buildVaultDeposit.mockResolvedValue(
+      depositPlan({
+        lookupTableIfOversized: VAULT,
+        instructions: [
+          {
+            programAddress: "11111111111111111111111111111111",
+            accounts: [
+              { address: ownerAddress, role: AccountRole.READONLY_SIGNER },
+              ...accounts.map((key) => ({ address: key, role: AccountRole.READONLY })),
+            ],
+            data: Buffer.alloc(692).toString("base64"),
+          },
+        ],
+      })
+    );
+    simulateVaultPlan.mockImplementationOnce(async ({ plan }) => {
+      expect(plan.lookupTables).toEqual([VAULT]);
+      const simulation = simulatedPlan(plan);
+      return {
+        ...simulation,
+        prepared: { ...simulation.prepared, lookupTables: { [VAULT]: accounts } },
+      };
+    });
+
+    const built = await buildDepositRow(depositInput({ feePayer }));
+    const bytes = Buffer.from(built.unsigned_transaction, "base64");
+    const transaction = getTransactionDecoder().decode(bytes);
+    const message = getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
+    if (message.version !== 0) throw new Error("expected a v0 deposit");
+    const digest = createHash("sha256").update(built.id).digest("base64url").slice(0, 22);
+    expect(Buffer.from(message.instructions.at(-1)?.data ?? []).toString("utf8")).toBe(
+      `sdp:e:sd:${digest}`
+    );
+    expect(Object.keys(transaction.signatures)).toEqual(
+      feePayer === undefined ? [ownerAddress] : [feePayer, ownerAddress]
+    );
+    expect(bytes.length).toBe(feePayer === undefined ? 999 : 1095);
+    expect(built.fee_mode).toBe(feeMode);
+    expect(buildVaultDeposit).toHaveBeenCalledOnce();
+    expect(simulateVaultPlan).toHaveBeenCalledOnce();
+    expect(fetchJupiterSwapLeg).not.toHaveBeenCalled();
+  });
+
   function sponsoredDeposit() {
     const feePayment = {
       providerId: "test",

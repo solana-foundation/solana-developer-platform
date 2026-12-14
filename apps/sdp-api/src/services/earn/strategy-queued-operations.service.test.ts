@@ -262,7 +262,7 @@ describe("shared strategy withdrawal routes", () => {
       event: "sdp_api_earn_withdrawal_route_closed",
       provider: "veda",
       route: "direct",
-      reason: "The vault isn't taking instant withdrawals right now",
+      reason: "Instant withdrawals are unavailable.",
     });
     // Still closed, the instant exit a caller names answers its reason; SDP never swaps it.
     queued.getWithdrawalOptions.mockImplementationOnce(async () => ({
@@ -271,8 +271,39 @@ describe("shared strategy withdrawal routes", () => {
     }));
     await expect(route({ position, shares: "2" }, { id: "direct" })).rejects.toMatchObject({
       statusCode: 400,
-      message: "The vault isn't taking instant withdrawals right now",
+      message: "Instant withdrawals are unavailable.",
     });
+  });
+
+  it("returns a single withdrawal limit directly on both automatic and named routes", async () => {
+    const message = "Withdraw more than 0.001 USDC after fees.";
+    resolve.mockReturnValue({
+      ...direct,
+      quoteVaultWithdrawal: async () => ({
+        assetsOut: "0.001",
+        assetDecimals: 6,
+        blockingIssues: [{ code: "BELOW_MINIMUM_WITHDRAWAL", message }],
+      }),
+    });
+    const planned = await plan({ position: { ...position, provider: "kamino" }, shares: "0.0019" });
+    for (const wanted of [undefined, { id: "direct" }]) {
+      expect(() => selectStrategyWithdrawal(planned, wanted)).toThrow(
+        expect.objectContaining({ statusCode: 400, message })
+      );
+    }
+    expect(direct.buildVaultWithdrawal).not.toHaveBeenCalled();
+  });
+
+  it("reports the minimum for the requested redemption unit", async () => {
+    resolve.mockReturnValue(par);
+    const routeId = { id: "operator_redemption" };
+    await expect(route({ position, shares: "0.9" }, routeId)).rejects.toThrow(
+      "Redeem at least 1 share."
+    );
+    await expect(route({ position, intermediateAmount: "999" }, routeId)).rejects.toThrow(
+      "Redeem at least 1000 intermediate tokens."
+    );
+    expect(par.quoteParRedemption).not.toHaveBeenCalled();
   });
 
   it("answers every route's reason when none is open", async () => {
@@ -284,7 +315,7 @@ describe("shared strategy withdrawal routes", () => {
       queued: false,
     }));
     await expect(route({ position, shares: "2" })).rejects.toThrow(
-      "No supported withdrawal route is currently available: The vault isn't taking instant withdrawals right now; The vault's withdrawal queue is closed right now"
+      "Instant withdrawals are unavailable. The withdrawal queue is closed."
     );
     expect(direct.quoteVaultWithdrawal).not.toHaveBeenCalled();
     expect(queued.quoteQueuedWithdrawal).not.toHaveBeenCalled();
@@ -293,7 +324,7 @@ describe("shared strategy withdrawal routes", () => {
 
   it("answers a closed route a caller names with its own reason", async () => {
     await expect(route({ position, shares: "0.5" }, { id: "solver_queue" })).rejects.toThrow(
-      "The withdrawal queue takes at least 1 shares"
+      "Queued withdrawals require at least 1 share."
     );
     await expect(route({ position, shares: "2" }, { id: "operator_redemption" })).rejects.toThrow(
       "This strategy has no redemption at par route"
@@ -328,6 +359,33 @@ describe("shared strategy withdrawal routes", () => {
     const selection = prepared(await route({ position, shares: "0.5" }));
     expect(optionIds(selection)).toEqual(["direct"]);
     expect(queued.quoteQueuedWithdrawal).not.toHaveBeenCalled();
+  });
+
+  it("can compare a small share request at any supported input length", async () => {
+    const planned = await plan({ position, shares: `0.${"0".repeat(100)}1` });
+    expect(() => selectStrategyWithdrawal(planned, { id: "solver_queue" })).toThrow(
+      expect.objectContaining({
+        statusCode: 400,
+        message: "Queued withdrawals require at least 1 share.",
+      })
+    );
+    expect(queued.quoteQueuedWithdrawal).not.toHaveBeenCalled();
+  });
+
+  it("keeps the queue open if the direct minimum rounds to zero", async () => {
+    direct.quoteVaultWithdrawal.mockResolvedValueOnce({
+      assetsOut: "0.000001",
+      assetDecimals: 6,
+      blockingIssues: [],
+    });
+    const planned = await plan({ position, shares: "2" });
+    expect(optionIds(selectStrategyWithdrawal(planned))).toEqual(["solver_queue"]);
+    expect(() => selectStrategyWithdrawal(planned, { id: "direct" })).toThrow(
+      expect.objectContaining({
+        statusCode: 400,
+        message: "Use a larger amount for slippage protection.",
+      })
+    );
   });
 
   it("answers 503 rather than default to par while the instant swap is unreadable", async () => {
@@ -549,7 +607,7 @@ describe("current Hastra redemption release choices", () => {
             ? { organizationId: "another_organization" }
             : {}
       )
-    ).rejects.toThrow("No supported withdrawal route");
+    ).rejects.toThrow("Withdrawals are unavailable right now.");
     expect(par.buildParRedemptionCancel).not.toHaveBeenCalled();
     expect(par.readParRedemptionRequest).not.toHaveBeenCalled();
     expect(par.quoteParRedemption).not.toHaveBeenCalled();
@@ -594,7 +652,7 @@ describe("current Hastra redemption release choices", () => {
     par.buildParRedemptionCancel.mockRejectedValueOnce(
       Object.assign(new Error("No current pending redemption"), { code: "REDEMPTION_REFUSED" })
     );
-    await expect(prepare()).rejects.toThrow("No supported withdrawal route");
+    await expect(prepare()).rejects.toThrow("Withdrawals are unavailable right now.");
     expect(par.buildParRedemptionCancel).toHaveBeenCalledTimes(1);
   });
 

@@ -89,3 +89,14 @@ export function earnSlippageBps(
   if (bps === undefined || bps < range.min || bps > range.max) return undefined;
   return bps;
 }
+
+/** A missing policy takes no tolerance, even if an earlier quote allowed one. */
+export function earnSlippageOf(
+  defaultBps: number | undefined,
+  chosen: EarnSlippageChoice | undefined
+) {
+  if (defaultBps === undefined) return { choice: undefined, bps: undefined, invalid: false };
+  const choice = chosen ?? earnSlippageChoice(defaultBps, EARN_SLIPPAGE_PRESETS_BPS);
+  const bps = earnSlippageBps(choice, EARN_SLIPPAGE_RANGE_BPS);
+  return { choice, bps, invalid: bps === undefined };
+}

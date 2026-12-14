@@ -44,7 +44,7 @@ import { strategyOutputFloor } from "./strategy-terms";
 import { createVaultDeadline } from "./vault-deadline";
 import {
   appendVaultRequestMemo,
-  bindSponsoredDeposit,
+  bindDirectDeposit,
   compileUnsignedVaultTransaction,
   simulateVaultPlan,
   type UnsignedVaultTransaction,
@@ -78,9 +78,8 @@ async function quotePreparedStrategyDeposit(
   } catch (cause) {
     rethrowVaultProviderFailure(cause);
   }
-  if (quote.blockingIssues.length > 0) {
-    throw badRequest(quote.blockingIssues.map((issue) => issue.message).join("; "));
-  }
+  const issue = quote.blockingIssues[0];
+  if (issue) throw badRequest(issue.message);
   return {
     quote,
     minSharesOut:
@@ -256,12 +255,12 @@ function throwSimulationRefusal(
 ): never {
   const slippage =
     simulation.fault === "caller" && isSlippageSimulationFailure(simulation.error, simulation.logs);
-  let message = `${prefix}: ${simulation.error}`;
+  let message =
+    simulation.fault === "sponsor" ? `${prefix}: ${simulation.error}` : simulation.error;
   if (slippage) {
-    const explanation = swapFunded
+    message = swapFunded
       ? "The swap or deposit would return less than your minimum. Request a fresh quote and try again."
-      : "The vault would return less than the request's slippage floor allows. Raise the slippage tolerance (or lower the floor) and try again.";
-    message = `${prefix}. ${explanation}`;
+      : "You’d receive less than your minimum. Refresh the quote.";
   }
   if (swapFunded) {
     const punctuation = message.endsWith(".") ? "" : ".";
@@ -470,8 +469,12 @@ export async function buildWalletDepositTransaction(
         // for caller-signed movements stays PRO-1744, a separate decision.
         ...(rentPayer === undefined ? {} : { rentPayer }),
       });
-      if (fee.kind === "sponsored" && swapLeg === undefined && !compact) {
-        const binding = bindSponsoredDeposit(built, transactionId, fee.sponsor);
+      if (swapLeg === undefined && !compact) {
+        const binding = bindDirectDeposit(
+          built,
+          transactionId,
+          preparedFeePayer(fee) ?? address(input.ownerAddress)
+        );
         plan = binding.plan;
         compactedLocally = binding.compact;
       } else {

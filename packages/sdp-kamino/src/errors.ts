@@ -1,4 +1,5 @@
 import type { VaultProviderErrorCodeOf } from "@sdp/earn/types";
+import { tokenAmountRefusalMessage } from "@sdp/solana/amount";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import type { Address } from "@solana/kit";
 
@@ -28,44 +29,8 @@ export class SdpKaminoError extends Error {
   }
 }
 
-/**
- * A caller-supplied amount that is not a decimal string, is negative, or is
- * zero. Raised BEFORE any RPC call — an unparseable amount is a programming
- * error on the caller's side and must never reach the chain.
- */
-export function invalidAmount(field: string, value: string): SdpKaminoError {
-  return new SdpKaminoError(
-    "INVALID_AMOUNT",
-    `Kamino ${field} must be a positive decimal string; received ${JSON.stringify(value)}`
-  );
-}
-
-/**
- * A caller-supplied amount that is finer than the mint can represent.
- *
- * Distinct from `invalidAmount` because the value IS a well-formed decimal — it
- * simply carries more places than the mint has atoms, and klend-sdk FLOORS
- * rather than rejects. Two different failures hide behind that floor: a deposit
- * records more than it encodes (`1.0000009` on a 6-decimal mint moves
- * `1.000000`), and a positive `minSharesOut` below one atom becomes `0`, which
- * silently removes the very protection it was passed to provide. Refusing is
- * the only answer that keeps the recorded number and the encoded number equal.
- */
-export function amountTooPrecise(field: string, value: string, decimals: number): SdpKaminoError {
-  return new SdpKaminoError(
-    "INVALID_AMOUNT",
-    `Kamino ${field} ${JSON.stringify(value)} has more precision than its mint supports ` +
-      `(${decimals} decimals). The SDK would floor it, so the amount encoded on chain would not ` +
-      "match the amount requested."
-  );
-}
-
-/** A decimal whose mint-scaled integer cannot fit Kamino's on-chain u64 field. */
-export function amountOutOfRange(field: string, value: string): SdpKaminoError {
-  return new SdpKaminoError(
-    "INVALID_AMOUNT",
-    `Kamino ${field} ${JSON.stringify(value)} exceeds the maximum unsigned 64-bit base-unit amount`
-  );
+export function invalidAmount(field: string): SdpKaminoError {
+  return new SdpKaminoError("INVALID_AMOUNT", tokenAmountRefusalMessage(field, "not_positive", 0));
 }
 
 /**
@@ -92,7 +57,7 @@ export function vaultUnreadable(
  * in @sdp/types): the chain would answer Anchor 101 "InstructionFallbackNotFound"
  * after the caller has already been shown a floor. Refusing here, before any
  * RPC, keeps the recorded floor and the enforced floor equal — the same rule as
- * `amountTooPrecise`. `DEPOSIT_REFUSED` so the API returns it as the caller's 400
+ * `acceptAtMintScale`. `DEPOSIT_REFUSED` so the API returns it as the caller's 400
  * with this sentence, matching the catalogue's `depositSlippage: null` for the row.
  */
 export function depositFloorUnsupported(cluster: SolanaCluster): SdpKaminoError {

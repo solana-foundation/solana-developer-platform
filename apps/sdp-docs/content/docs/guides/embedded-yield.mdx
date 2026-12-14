@@ -37,6 +37,10 @@ using the latest stored provider-reported USD TVL. Missing or invalid TVL
 refuses new deposits. Devnet test vaults are exempt, and withdrawals do not
 check this deposit floor.
 
+Check [deposit limits](/docs/earn/deposits#prepare) and
+[withdrawal limits](/docs/earn/withdrawals#withdrawal-limits) when preparing
+each transaction. Show the customer the reason if the amount is refused.
+
 ## The flow
 
 1. List strategies with `GET /v1/earn/discovery` and show the ones that accept

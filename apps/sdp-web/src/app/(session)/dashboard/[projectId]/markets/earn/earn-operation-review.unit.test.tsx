@@ -891,7 +891,7 @@ describe("Earn withdrawal recovery dialog", () => {
         kind: "earn.withdraw",
         positionId: "position",
         amount: { kind: "all" },
-        slippageBps: 50,
+        slippageBps: 10,
       },
       nextAction: { type: "select_option" },
       terms: {
@@ -928,7 +928,7 @@ describe("Earn withdrawal recovery dialog", () => {
     await act(async () => {});
     expect(screen.getByText("preparing")).toBeDefined();
     expect(mocks.withdraw).toHaveBeenCalledExactlyOnceWith(
-      { positionId: "position", amount: { kind: "all" }, slippageBps: 50 },
+      { positionId: "position", amount: { kind: "all" }, slippageBps: 10 },
       expect.any(String)
     );
     // A re-render, as a feed poll causes, sends nothing more.
@@ -999,7 +999,7 @@ describe("Earn withdrawal recovery dialog", () => {
     expect(mocks.withdraw.mock.calls[1]?.[0]).toEqual({
       positionId: "position",
       amount: { kind: "all" },
-      slippageBps: 50,
+      slippageBps: 10,
       route: "solver_queue",
     });
     // A named route is a different request, so it never reuses the refused one's key.

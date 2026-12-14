@@ -486,63 +486,80 @@ describe("vault lookup-table reads", () => {
     };
   }
 
-  it.each([
-    { dataBytes: 0, compact: false, reads: 0 },
-    { dataBytes: 535, compact: true, reads: 0 },
-    { dataBytes: 760, compact: true, reads: 1 },
-  ])(
-    "uses the smallest necessary change to fit a sponsored deposit ($dataBytes data bytes)",
-    async ({ dataBytes, compact, reads }) => {
-      const accounts = Array.from({ length: 10 }, (_, index) =>
-        getAddressDecoder().decode(new Uint8Array(32).fill(index + 1))
-      );
-      const deposit: EarnVaultTransactionPlan = {
-        ...plan,
-        lookupTableIfOversized: lookupTable,
-        instructions: [
-          {
-            programAddress: "11111111111111111111111111111111",
-            accounts: [
-              { address: ownerAddress, role: AccountRole.READONLY_SIGNER },
-              ...accounts.map((key) => ({ address: key, role: AccountRole.READONLY })),
+  describe.each(["wallet-pays", "caller-provided", "sponsored"] as const)(
+    "%s direct deposits",
+    (kind) => {
+      // With the fixture's accounts and memo, these payloads reach 1,232
+      // bytes exactly. A second fee payer costs 32 key and 64 signature bytes.
+      const extra = kind === "wallet-pays" ? 0 : 96;
+      const payer = kind === "wallet-pays" ? ownerAddress : feePayerAddress;
+      it.each([
+        { dataBytes: 608 - extra, compact: false, reads: 0 },
+        { dataBytes: 609 - extra, compact: true, reads: 0 },
+        { dataBytes: 663 - extra, compact: true, reads: 0 },
+        { dataBytes: 664 - extra, compact: true, reads: 1 },
+      ])(
+        "uses only the compression needed for $dataBytes data bytes",
+        async ({ dataBytes, compact, reads }) => {
+          const accounts = Array.from({ length: 10 }, (_, index) =>
+            getAddressDecoder().decode(new Uint8Array(32).fill(index + 1))
+          );
+          const deposit: EarnVaultTransactionPlan = {
+            ...plan,
+            lookupTableIfOversized: lookupTable,
+            instructions: [
+              {
+                programAddress: "11111111111111111111111111111111",
+                accounts: [
+                  { address: ownerAddress, role: AccountRole.READONLY_SIGNER },
+                  ...accounts.map((key) => ({ address: key, role: AccountRole.READONLY })),
+                ],
+                data: Buffer.alloc(dataBytes).toString("base64"),
+              },
             ],
-            data: Buffer.alloc(dataBytes).toString("base64"),
-          },
-        ],
-      };
-      const id = "earn_wallet_transaction_00000000-0000-4000-8000-000000000001";
-      const { plan: bound, compact: usedCompactMemo } = execution.bindSponsoredDeposit(
-        deposit,
-        id,
-        feePayerAddress
+          };
+          const id = "earn_wallet_transaction_00000000-0000-4000-8000-000000000001";
+          const { plan: bound, compact: usedCompactMemo } = execution.bindDirectDeposit(
+            deposit,
+            id,
+            payer
+          );
+          expect(usedCompactMemo).toBe(compact);
+          expect(bound.instructions).toEqual(
+            execution.appendVaultRequestMemo(deposit, "strategy-deposit", id, { compact })
+              .instructions
+          );
+          lookupTableSend.mockResolvedValue(tableResponse(accounts));
+          const input = {
+            deadline: createVaultDeadline(),
+            expectedAssetIdentity: deposit.assetIdentity,
+            plan: bound,
+            owner: ownerAddress,
+          };
+          const simulation = await simulateVaultPlan({
+            ...input,
+            fee:
+              kind === "sponsored"
+                ? { kind, feePayment: feePayment(), sponsor: payer }
+                : kind === "caller-provided"
+                  ? { kind, feePayer: payer }
+                  : { kind },
+          });
+          if (!simulation.ok) throw new Error(simulation.error);
+          const unsigned = compileUnsignedVaultTransaction({
+            ...input,
+            feePayer: kind === "wallet-pays" ? undefined : payer,
+            prepared: simulation.prepared,
+          });
+          expect(lookupTableSend).toHaveBeenCalledTimes(reads);
+          expect(simulatedWire).toEqual([Buffer.from(unsigned.bytes).toString("base64")]);
+          if (dataBytes + extra === 608 || dataBytes + extra === 663)
+            expect(unsigned.bytes.length).toBe(1232);
+          expect(Object.keys(getTransactionDecoder().decode(unsigned.bytes).signatures)).toEqual(
+            kind === "wallet-pays" ? [ownerAddress] : [payer, ownerAddress]
+          );
+        }
       );
-      expect(usedCompactMemo).toBe(compact);
-      expect(bound.instructions).toEqual(
-        execution.appendVaultRequestMemo(deposit, "strategy-deposit", id, { compact }).instructions
-      );
-      lookupTableSend.mockResolvedValue(tableResponse(accounts));
-      const input = {
-        deadline: createVaultDeadline(),
-        expectedAssetIdentity: deposit.assetIdentity,
-        plan: bound,
-        owner: ownerAddress,
-      };
-      const simulation = await simulateVaultPlan({
-        ...input,
-        fee: { kind: "sponsored", feePayment: feePayment(), sponsor: feePayerAddress },
-      });
-      if (!simulation.ok) throw new Error(simulation.error);
-      const unsigned = compileUnsignedVaultTransaction({
-        ...input,
-        feePayer: feePayerAddress,
-        prepared: simulation.prepared,
-      });
-      expect(lookupTableSend).toHaveBeenCalledTimes(reads);
-      expect(simulatedWire).toEqual([Buffer.from(unsigned.bytes).toString("base64")]);
-      expect(Object.keys(getTransactionDecoder().decode(unsigned.bytes).signatures)).toEqual([
-        feePayerAddress,
-        ownerAddress,
-      ]);
     }
   );
 

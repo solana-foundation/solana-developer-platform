@@ -1,3 +1,4 @@
+import { lendingPda } from "@jup-ag/lend";
 import { readStamp, withReadFloor } from "@sdp/rpc/read-context";
 import {
   JUPITER_LEND_EARN_PROGRAM_IDS,
@@ -20,6 +21,9 @@ const sdk = vi.hoisted(() => ({
   getLendingTokenDetails: vi.fn(),
   getOrCreateATAInstruction: vi.fn(),
   getLendingProgram: vi.fn(),
+  getLiquidityProgramId: vi.fn(),
+  fetchReserve: vi.fn(),
+  fetchSupply: vi.fn(),
   depositWithMinAmountOut: vi.fn(),
   redeemWithMinAmountOut: vi.fn(),
 }));
@@ -139,7 +143,22 @@ describe("JupiterLendVaultDirectClient", () => {
           ),
       })),
     }));
+    sdk.fetchReserve.mockResolvedValue({
+      mint: assetMint,
+      supplyExchangePrice: new BN("1000000000000"),
+      totalSupplyWithInterest: new BN(1),
+      totalSupplyInterestFree: new BN(0),
+    });
+    sdk.fetchSupply.mockResolvedValue({
+      mint: assetMint,
+      protocol: lendingPda.getLending(assetMint, "main"),
+      withInterest: 1,
+    });
     sdk.getLendingProgram.mockReturnValue({
+      account: {
+        tokenReserve: { fetch: sdk.fetchReserve },
+        userSupplyPosition: { fetch: sdk.fetchSupply },
+      },
       methods: {
         depositWithMinAmountOut: sdk.depositWithMinAmountOut,
         redeemWithMinAmountOut: sdk.redeemWithMinAmountOut,
@@ -153,6 +172,204 @@ describe("JupiterLendVaultDirectClient", () => {
   });
 
   describe("vault operations", () => {
+    it("refuses a deposit quote when the reserve or supply position no longer matches", async () => {
+      const request = { providerReference: market.assetMint, amount: "1" };
+      sdk.fetchReserve.mockResolvedValueOnce({ mint: owner, supplyExchangePrice: new BN(1) });
+      await expect(client().quoteVaultDeposit(runtime, request)).rejects.toMatchObject({
+        code: "PROGRAM_MISMATCH",
+      });
+      sdk.fetchSupply.mockResolvedValueOnce({
+        mint: assetMint,
+        protocol: lendingPda.getLending(assetMint, "main"),
+        withInterest: 0,
+      });
+      await expect(client().quoteVaultDeposit(runtime, request)).rejects.toMatchObject({
+        code: "PROGRAM_MISMATCH",
+      });
+    });
+
+    it.each([
+      "0.000009",
+      "1152921504606.846976",
+      "9223372036854.775807",
+      "9223372036854.775808",
+      "18446744073709.551615",
+    ])("refuses an out-of-range deposit of %s before quoting or building", async (amount) => {
+      const request = { providerReference: market.assetMint, amount };
+      const message =
+        amount === "0.000009"
+          ? "Deposit at least 0.00001 USDT."
+          : "This exceeds Jupiter Lend's deposit limit.";
+      await expect(client().quoteVaultDeposit(runtime, request)).rejects.toMatchObject({
+        code: "INVALID_AMOUNT",
+        message,
+      });
+      await expect(
+        client().buildVaultDeposit(runtime, {
+          ...request,
+          owner: owner.toBase58(),
+          minSharesOut: "0.000001",
+        })
+      ).rejects.toMatchObject({ code: "INVALID_AMOUNT", message });
+      expect(sdk.getLendingTokenDetails).not.toHaveBeenCalled();
+      expect(sdk.getDepositContext).not.toHaveBeenCalled();
+    });
+
+    it.each(["0.00001", "1152921504606.846974"])(
+      "accepts the exact deposit boundary of %s with one atom already supplied",
+      async (amount) => {
+        const request = { providerReference: market.assetMint, amount };
+        await expect(client().quoteVaultDeposit(runtime, request)).resolves.toMatchObject({
+          blockingIssues: [],
+        });
+        await expect(
+          client().buildVaultDeposit(runtime, {
+            ...request,
+            owner: owner.toBase58(),
+            minSharesOut: "0.000001",
+          })
+        ).resolves.toMatchObject({ accepted: { amount } });
+      }
+    );
+
+    it("checks total scaled supply before rounding the credited assets", async () => {
+      // Price 1.1 and existing raw supply 1. A deposit of 10 adds 9 raw
+      // units worth 11 atoms including the existing supply. Raising the price
+      // by one trillionth exceeds the cap by a fraction of an atom.
+      const request = { providerReference: market.assetMint, amount: "0.00001" };
+      const reserve = {
+        mint: assetMint,
+        supplyExchangePrice: new BN("1100000000000"),
+        totalSupplyWithInterest: new BN(1),
+        totalSupplyInterestFree: new BN("1152921504606846964"),
+      };
+      sdk.fetchReserve.mockResolvedValueOnce(reserve);
+      await expect(client().quoteVaultDeposit(runtime, request)).resolves.toMatchObject({
+        blockingIssues: [],
+      });
+      sdk.fetchReserve.mockResolvedValueOnce({
+        ...reserve,
+        supplyExchangePrice: reserve.supplyExchangePrice.addn(1),
+      });
+      await expect(client().quoteVaultDeposit(runtime, request)).rejects.toMatchObject({
+        code: "INVALID_AMOUNT",
+        message: "This deposit would exceed Jupiter Lend's USDT supply limit.",
+      });
+    });
+
+    it("never encodes an exact share input as Jupiter's redeem-all sentinel", async () => {
+      const request = { providerReference: market.assetMint, shares: "18446744073709.551615" };
+      await expect(client().quoteVaultWithdrawal(runtime, request)).rejects.toMatchObject({
+        code: "INVALID_AMOUNT",
+      });
+      await expect(
+        client().buildVaultWithdrawal(runtime, {
+          ...request,
+          owner: owner.toBase58(),
+          minAmountOut: "1",
+        })
+      ).rejects.toMatchObject({ code: "INVALID_AMOUNT" });
+      expect(sdk.getLendingTokenDetails).not.toHaveBeenCalled();
+      expect(sdk.getWithdrawContext).not.toHaveBeenCalled();
+    });
+
+    it("applies the liquidity program's bounds to payouts in the underlying token", async () => {
+      const quote = (shares: string) =>
+        client().quoteVaultWithdrawal(runtime, {
+          providerReference: market.assetMint,
+          shares,
+        });
+      await expect(quote("0.000009")).rejects.toMatchObject({
+        code: "INVALID_AMOUNT",
+        message: "The minimum payout is 0.00001 USDT.",
+      });
+      await expect(quote("0.00001")).resolves.toMatchObject({
+        assetsOut: "0.00001",
+        blockingIssues: [],
+      });
+      await expect(quote("9000000000000")).rejects.toMatchObject({
+        code: "INVALID_AMOUNT",
+        message: "This exceeds Jupiter Lend's withdrawal limit.",
+      });
+    });
+
+    it("allows fewer than ten share atoms when the live payment could reach ten", async () => {
+      // The SDK rounds both 1.1111112 and 1.1111114 to 1.111111. Nine shares
+      // in base units can pay ten even though the displayed rate predicts nine.
+      sdk.getLendingTokenDetails.mockResolvedValue({
+        address: shareMint,
+        asset: assetMint,
+        decimals: market.decimals,
+        convertToShares: new BN(900_000),
+        convertToAssets: new BN(1_111_111),
+      });
+      await expect(
+        client().quoteVaultWithdrawal(runtime, {
+          providerReference: market.assetMint,
+          shares: "0.000009",
+        })
+      ).resolves.toMatchObject({ blockingIssues: [] });
+    });
+
+    it("fits a floored payout at the liquidity limit and rejects one atom more", async () => {
+      mockJupiterLiquidity("10");
+      const quote = (shares: string) =>
+        client().quoteVaultWithdrawal(runtime, {
+          providerReference: market.assetMint,
+          shares,
+        });
+      await expect(quote("0.00001")).resolves.toMatchObject({
+        assetsOut: "0.00001",
+        blockingIssues: [],
+      });
+      await expect(quote("0.000011")).resolves.toMatchObject({
+        blockingIssues: [{ code: "INSUFFICIENT_WITHDRAWAL_LIQUIDITY" }],
+      });
+      await expect(
+        client().readVaultPositions(runtime, {
+          owner: owner.toBase58(),
+          providerReferences: [market.assetMint],
+        })
+      ).resolves.toMatchObject([{ withdrawableShares: "0.00001" }]);
+    });
+
+    it("shows nothing withdrawable when market liquidity cannot cover the minimum", async () => {
+      mockJupiterLiquidity("9");
+      await expect(
+        client().readVaultPositions(runtime, {
+          owner: owner.toBase58(),
+          providerReferences: [market.assetMint],
+        })
+      ).resolves.toMatchObject([{ withdrawableShares: "0" }]);
+      await expect(
+        client().quoteVaultWithdrawal(runtime, {
+          providerReference: market.assetMint,
+          shares: "1",
+        })
+      ).resolves.toMatchObject({
+        blockingIssues: [
+          { message: "Jupiter Lend can't pay out USDT right now. Try again later." },
+        ],
+      });
+    });
+
+    it("hides Max if the liquidity cap leaves only a sub-minimum payout", async () => {
+      mockJupiterLiquidity("10");
+      sdk.getLendingTokenDetails.mockResolvedValue({
+        address: shareMint,
+        asset: assetMint,
+        decimals: market.decimals,
+        convertToShares: new BN(909_091),
+        convertToAssets: new BN(1_100_000),
+      });
+      await expect(
+        client().readVaultPositions(runtime, {
+          owner: owner.toBase58(),
+          providerReferences: [market.assetMint],
+        })
+      ).resolves.toMatchObject([{ shares: "4.5", tokenValue: "4.95", withdrawableShares: "0" }]);
+    });
+
     it("builds a canonical deposit plan and rewrites ATA rent to the supplied payer", async () => {
       const plan = await client().buildVaultDeposit(runtime, {
         providerReference: market.assetMint,
@@ -281,7 +498,7 @@ describe("JupiterLendVaultDirectClient", () => {
         expect.objectContaining({
           owner: owner.toBase58(),
           shares: "2000",
-          withdrawableShares: "95.000052",
+          withdrawableShares: "95.000053",
           tokenValue: "2105.262",
         }),
       ]);
@@ -450,7 +667,7 @@ describe("JupiterLendVaultDirectClient", () => {
         blockingIssues: [
           {
             code: "INSUFFICIENT_WITHDRAWAL_LIQUIDITY",
-            message: `The requested shares exceed Jupiter Lend's current immediately withdrawable ${market.symbol} liquidity.`,
+            message: "Jupiter Lend can pay out up to 1 USDT right now.",
           },
         ],
       });

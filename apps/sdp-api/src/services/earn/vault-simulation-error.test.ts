@@ -142,6 +142,22 @@ describe("describeVaultSimulationError", () => {
       expect(message).toContain("Anchor AccountNotInitialized, code 3012");
     });
 
+    it.each([
+      ["DepositAmountBelowMinimum", 7026, "This deposit is below the vault minimum."],
+      [
+        "WithdrawAmountBelowMinimum",
+        7004,
+        "This withdrawal doesn’t meet the vault minimum. Try a different amount.",
+      ],
+    ] as const)("keeps %s actionable when the quote goes stale", (name, code, message) => {
+      const error = { InstructionError: [1, { Custom: code }] };
+      expect(
+        describeVaultSimulationError(error, walletPays, [
+          `Program log: AnchorError thrown in programs/kvault/src/operations/vault_operations.rs:325. Error Code: ${name}. Error Number: ${code}. Error Message: Amount below minimum.`,
+        ])
+      ).toEqual({ message, raw: JSON.stringify(error), fault: "caller" });
+    });
+
     it("reads a provider-defined code from the program's own AnchorError log line", () => {
       const { message } = describeVaultSimulationError(
         { InstructionError: [1, { Custom: 6000 }] },

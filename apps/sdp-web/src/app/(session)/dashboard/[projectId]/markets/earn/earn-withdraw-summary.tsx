@@ -1,6 +1,6 @@
 "use client";
 
-import type { EarnVaultPosition } from "@sdp/types/earn";
+import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
 import { earnWithdrawalRouteOf } from "@sdp/types/earn-withdrawal-routes";
 import { type Operation, preparedWithdrawalOption } from "@sdp/types/operations";
 import { DetailRow } from "@sdp/ui/detail-list";
@@ -31,6 +31,8 @@ export interface EarnWithdrawStrategy {
   readonly name: string;
   readonly provider: string | undefined;
   readonly shareMint: string | undefined;
+  /** Absent only for positions no longer listed in discovery. */
+  readonly withdrawalSlippage?: EarnStrategy["withdrawalSlippage"];
 }
 
 interface SummaryProps {
@@ -141,7 +143,7 @@ function ExpectedProceedsRows({ operation, slippage, strategy }: SummaryProps) {
           {formatReviewAmount(estimate, strategy.shareMint, locale, t)}
         </DetailRow>
       ) : null}
-      {slippage}
+      {minimum ? slippage : null}
       {minimum ? (
         <DetailRow
           fit="figure"

@@ -1,5 +1,6 @@
 import { supportsVaultDirect } from "@sdp/earn/capabilities";
 import { notImplemented } from "@sdp/earn/errors";
+import type { EarnVaultPositionSnapshot } from "@sdp/earn/types";
 import { compareDecimalAmounts } from "@sdp/payments/decimal";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
@@ -81,8 +82,12 @@ import {
   selectStrategyWithdrawal,
   type WithdrawalRouteRequest,
 } from "@/services/earn/strategy-queued-operations.service";
-import { strategySharesForTokenAmount } from "@/services/earn/strategy-terms";
+import {
+  assertStrategyTokenAmount,
+  strategySharesForTokenAmount,
+} from "@/services/earn/strategy-terms";
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
+import { rethrowVaultProviderFailure } from "@/services/earn/vault-refusals";
 import { resolveVaultSponsorship, type VaultFeeMode } from "@/services/earn/vault-sponsorship";
 import {
   buildWalletDepositTransaction,
@@ -366,6 +371,7 @@ async function prepareDepositAction(
     { sourceTokenMint: intent.amount.mint, swapSlippageBps: intent.slippageBps },
     tokenMint
   );
+  if (swap === null) assertStrategyTokenAmount(intent.amount, "deposit");
   const policy = earnDepositSlippagePolicy(provider, actor.environment, strategy.host_cluster);
   const result = await buildWalletDepositTransaction(c.env, {
     ...context,
@@ -438,10 +444,15 @@ async function readWithdrawalHolding(
   const client = resolveEarnExecutionClient(c.env, position.provider, deadline);
   if (client === null || !supportsVaultDirect(client))
     throw notImplemented(position.provider, "strategy positions");
-  const holdings = await client.readVaultPositions(earnRuntime(c.env), {
-    owner: source.ownerAddress,
-    providerReferences: [position.strategy_reference],
-  });
+  let holdings: EarnVaultPositionSnapshot[];
+  try {
+    holdings = await client.readVaultPositions(earnRuntime(c.env), {
+      owner: source.ownerAddress,
+      providerReferences: [position.strategy_reference],
+    });
+  } catch (cause) {
+    rethrowVaultProviderFailure(cause);
+  }
   const holding = holdings.find(
     (row) =>
       row.providerReference === position.strategy_reference && row.owner === source.ownerAddress
@@ -479,8 +490,6 @@ async function sharesForTokenWithdrawal(
   position: WithdrawalPosition,
   amount: { mint: string; value: string }
 ): Promise<string> {
-  if (amount.mint !== position.token_mint)
-    throw badRequest("Withdrawal amount must use the strategy's deposit token");
   if (holding.tokenValue === undefined || compareDecimalAmounts(holding.tokenValue, "0") <= 0)
     throw badRequest("Strategy token value is unavailable");
   return strategySharesForTokenAmount({
@@ -498,6 +507,11 @@ async function withdrawalAmounts(
 ): Promise<WithdrawalAmounts> {
   const { intent, source } = resolved;
   const { amount } = intent;
+  if (amount.kind === "token") {
+    if (amount.mint !== position.token_mint)
+      throw badRequest("Withdrawal amount must use the strategy's deposit token");
+    assertStrategyTokenAmount(amount, "withdraw");
+  }
   const discovered = parseDiscoveredEarnPositionLocator(position.id) !== null;
   const amounts: WithdrawalAmounts = { discovered };
   if (amount.kind === "shares" && !discovered) {

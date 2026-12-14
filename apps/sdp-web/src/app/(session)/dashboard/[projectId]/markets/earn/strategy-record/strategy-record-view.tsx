@@ -893,7 +893,12 @@ function RecordActionSection({
     onPendingChange,
     onUpdated,
     operations,
-    strategy: { name: strategy.name, provider: strategy.provider, shareMint: strategy.shareMint },
+    strategy: {
+      name: strategy.name,
+      provider: strategy.provider,
+      shareMint: strategy.shareMint,
+      withdrawalSlippage: strategy.withdrawalSlippage,
+    },
     walletName,
   };
   if (section.kind === "recover") {

@@ -1,5 +1,6 @@
 import {
   getKvaultGlobalConfigPda,
+  getLookupTableAccounts,
   KaminoReserve,
   KaminoVault,
   KaminoVaultClient,
@@ -11,6 +12,7 @@ import {
   getUserSharesInTokensStakedInFarm,
 } from "@kamino-finance/klend-sdk/dist/classes/farm_utils.js";
 import { formatDecimalAmount, isDecimalString, parseDecimalAmount } from "@sdp/solana/amount";
+import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { type Address, address, getBase64Encoder, type Instruction } from "@solana/kit";
 import {
   AccountState,
@@ -25,7 +27,7 @@ import { vaultAssetIdentityFromState } from "./asset-identity";
 import { KAMINO_POSITION_READ_CONCURRENCY, mapSettledWithConcurrency } from "./concurrency";
 import { depositFloorUnsupported, invalidAmount, SdpKaminoError, vaultUnreadable } from "./errors";
 import { assertPlanTargetsCluster } from "./guards";
-import { configuredLookupTable, loadVaultLookupTableAddresses } from "./lookup-table";
+import { configuredLookupTable } from "./lookup-table";
 import { kaminoClusterConfig } from "./programs";
 import {
   deriveKaminoDepositQuote,
@@ -42,6 +44,7 @@ import type {
   KaminoInstructionPlan,
   KaminoPosition,
   KaminoRuntime,
+  KaminoVaultAssetIdentity,
   KaminoWithdrawInput,
 } from "./types";
 import {
@@ -241,7 +244,7 @@ const MAX_ACCOUNTS_PER_REQUEST = 100;
 interface AccountsReader {
   getMultipleAccounts(
     addresses: readonly Address[],
-    config: { encoding: "base64" | "jsonParsed" }
+    config: { encoding: "base64" }
   ): { send(): Promise<unknown> };
 }
 
@@ -249,13 +252,10 @@ interface BatchRequest<T> {
   send(): Promise<{ context: { slot: bigint }; value: T }>;
 }
 
-/** The account reads klend-sdk's fetchers and kit's table loader send. */
+/** The account reads klend-sdk's fetchers send. */
 interface BatchRpc {
-  getAccountInfo(key: unknown, config?: { encoding?: unknown }): BatchRequest<object | null>;
-  getMultipleAccounts(
-    keys: readonly unknown[],
-    config?: { encoding?: unknown }
-  ): BatchRequest<Array<object | null>>;
+  getAccountInfo(key: unknown): BatchRequest<object | null>;
+  getMultipleAccounts(keys: readonly unknown[]): BatchRequest<Array<object | null>>;
 }
 
 /**
@@ -278,9 +278,9 @@ function accountBatch(read: ReadonlyMap<string, object | null> | Error, slot = 0
       throw new Error(`Kamino read ${String(key)} outside its account batch`);
     return value;
   };
-  const served = (key: unknown, config: { encoding?: unknown } | undefined): object | null => {
+  const served = (key: unknown): object | null => {
     const value = account(key);
-    if (value !== null && config?.encoding !== "jsonParsed" && base64Data(value) === undefined) {
+    if (value !== null && base64Data(value) === undefined) {
       throw new Error(`Kamino batched account ${String(key)} was not returned as base64`);
     }
     return value;
@@ -288,11 +288,11 @@ function accountBatch(read: ReadonlyMap<string, object | null> | Error, slot = 0
   return {
     account,
     rpc: {
-      getAccountInfo: (key, config) => ({
-        send: async () => ({ context: { slot }, value: served(key, config) }),
+      getAccountInfo: (key) => ({
+        send: async () => ({ context: { slot }, value: served(key) }),
       }),
-      getMultipleAccounts: (keys, config) => ({
-        send: async () => ({ context: { slot }, value: keys.map((key) => served(key, config)) }),
+      getMultipleAccounts: (keys) => ({
+        send: async () => ({ context: { slot }, value: keys.map(served) }),
       }),
     },
   };
@@ -326,8 +326,7 @@ function contextSlot(response: unknown): bigint {
 /** Sorted and de-duplicated, so identical reads from concurrent owners are one request. */
 async function readAccountBatch(
   rpc: AccountsReader,
-  addresses: readonly string[],
-  encoding: "base64" | "jsonParsed" = "base64"
+  addresses: readonly string[]
 ): Promise<AccountBatch> {
   const unique = [...new Set(addresses)].sort();
   const chunks: string[][] = [];
@@ -335,7 +334,9 @@ async function readAccountBatch(
     chunks.push(unique.slice(start, start + MAX_ACCOUNTS_PER_REQUEST));
   }
   const responses = await Promise.all(
-    chunks.map((chunk) => rpc.getMultipleAccounts(chunk as Address[], { encoding }).send())
+    chunks.map((chunk) =>
+      rpc.getMultipleAccounts(chunk as Address[], { encoding: "base64" }).send()
+    )
   );
   const read = new Map<string, object | null>();
   let slot: bigint | undefined;
@@ -403,9 +404,9 @@ function listsAsShareAccount(value: object | null, owner: Address, mint: Address
 
 /** Decimal strings are the boundary currency; `Decimal` never escapes this file. */
 function toDecimal(value: string, label: string): Decimal {
-  if (!isDecimalString(value)) throw invalidAmount(label, value);
+  if (!isDecimalString(value)) throw invalidAmount(label);
   const parsed = new Decimal(value);
-  if (!parsed.isFinite() || parsed.isNegative()) throw invalidAmount(label, value);
+  if (!parsed.isFinite() || parsed.isNegative()) throw invalidAmount(label);
   return parsed;
 }
 
@@ -451,6 +452,16 @@ function bigintField(label: string, value: unknown): bigint {
 /** Integer lamports the SDK reports as a `Decimal`, as exact base units. */
 function lamportsToBaseUnits(label: string, value: unknown): bigint {
   return BigInt(requireNonNegativeFiniteDecimal(label, value).floor().toFixed(0));
+}
+
+/** Only name the token when the live mint, cluster and scale all match. */
+function vaultTokenSymbol(
+  identity: KaminoVaultAssetIdentity,
+  cluster: KaminoRuntime["cluster"],
+  decimals: number
+): string | null {
+  const token = WELL_KNOWN_TOKEN_BY_MINT.get(identity.depositTokenMint);
+  return token?.clusters.includes(cluster) && token.decimals === decimals ? token.symbol : null;
 }
 
 /**
@@ -552,7 +563,7 @@ export async function buildKaminoDepositPlan(
     input.amount,
     mintDecimals(state.tokenMintDecimals, "tokenMintDecimals")
   );
-  if (isZeroAmount(acceptedAmount)) throw invalidAmount("amount", input.amount);
+  if (isZeroAmount(acceptedAmount)) throw invalidAmount("amount");
   const amount = toDecimal(acceptedAmount, "amount");
 
   assertActive();
@@ -598,7 +609,7 @@ export async function buildKaminoDepositPlan(
     // protection in the request and the ledger while imposing none on chain.
     // The scale check above already refuses sub-atom values, so reaching zero
     // here means the caller literally passed "0".
-    if (isZeroAmount(acceptedMinSharesOut)) throw invalidAmount("minSharesOut", input.minSharesOut);
+    if (isZeroAmount(acceptedMinSharesOut)) throw invalidAmount("minSharesOut");
     minSharesOut = toDecimal(acceptedMinSharesOut, "minSharesOut");
   }
 
@@ -624,10 +635,9 @@ export async function buildKaminoDepositPlan(
     cluster: config.cluster,
     instructions,
     lookupTables: [],
-    // A separate payer adds 96 bytes. Only the API sees the final memo and
-    // signer set, so let it decide whether the vault's table needs a read.
-    lookupTableIfOversized:
-      input.rentPayer === undefined ? undefined : configuredLookupTable(state.vaultLookupTable),
+    // Large reserve lists can overflow even with the owner paying. Only the
+    // API sees the final memo and signer set and knows if a table is needed.
+    lookupTableIfOversized: configuredLookupTable(state.vaultLookupTable),
     assetIdentity,
     accepted: {
       amount: acceptedAmount,
@@ -635,6 +645,30 @@ export async function buildKaminoDepositPlan(
     },
     createsShareAccount,
   });
+}
+
+/**
+ * A missing or unreadable table only costs compression. Read its bytes from
+ * the same batch as the reserves. Some RPCs parse Kamino accounts when asked
+ * for jsonParsed, which would leave the SDK without the reserve bytes.
+ */
+async function withdrawalLookupTables(
+  batch: BatchRpc,
+  table: Address | undefined
+): Promise<Address[]> {
+  if (table === undefined) return [];
+  try {
+    const [account] = await getLookupTableAccounts(batch as Kit2, [table as Kit2]);
+    if (
+      account?.programAddress !== "AddressLookupTab1e1111111111111111111111111" ||
+      account.data.discriminator !== 1 ||
+      account.data.addresses.length === 0
+    )
+      return [];
+    return [table];
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -669,15 +703,13 @@ export async function buildKaminoWithdrawPlan(
   );
   const shareDecimals = mintDecimals(state.sharesMintDecimals, "sharesMintDecimals");
   const acceptedShares = acceptAtMintScale("shares", input.shares, shareDecimals);
-  if (isZeroAmount(acceptedShares)) throw invalidAmount("shares", input.shares);
+  if (isZeroAmount(acceptedShares)) throw invalidAmount("shares");
   const requestedBaseUnits = parseDecimalAmount(acceptedShares, shareDecimals);
   const shares = toDecimal(acceptedShares, "shares");
 
   assertActive();
   // Two concurrent reads: the owner's share accounts, and one batch with the
-  // reserves, the global config and the lookup table. The batch is jsonParsed
-  // so the table comes back parsed for kit's loader, while accounts without an
-  // RPC parser come back as base64.
+  // reserves, the global config and the lookup table.
   const globalConfigAddress = await kvaultGlobalConfigAddress(config);
   const lookupTable = configuredLookupTable(
     state.vaultLookupTable === undefined ? undefined : String(state.vaultLookupTable)
@@ -690,15 +722,11 @@ export async function buildKaminoWithdrawPlan(
         { encoding: "jsonParsed" }
       )
       .send(),
-    readAccountBatch(
-      rpc,
-      [
-        ...vaultReserves(client, state),
-        globalConfigAddress,
-        ...(lookupTable === undefined ? [] : [lookupTable]),
-      ],
-      "jsonParsed"
-    ).catch(failedBatch),
+    readAccountBatch(rpc, [
+      ...vaultReserves(client, state),
+      globalConfigAddress,
+      ...(lookupTable === undefined ? [] : [lookupTable]),
+    ]).catch(failedBatch),
   ]);
   const [reserves, globalConfig, lookupTables] = await Promise.all([
     loadStateOnlyReserves(
@@ -712,12 +740,7 @@ export async function buildKaminoWithdrawPlan(
       accounts.rpc
     ),
     loadKvaultGlobalConfig(runtime, input.vault, config, accounts.rpc, globalConfigAddress),
-    // kit's own loader decodes the table from the batch: a structural relabel,
-    // since the batch answers the one read it sends.
-    loadVaultLookupTableAddresses(
-      accounts.rpc as unknown as Parameters<typeof loadVaultLookupTableAddresses>[0],
-      lookupTable
-    ),
+    withdrawalLookupTables(accounts.rpc, lookupTable),
   ]);
   assertActive();
   const shareAccounts = parseShareTokenAccountBalances(shareAccountsResponse?.value);
@@ -882,7 +905,7 @@ export async function buildKaminoWithdrawPlan(
   return assertPlanTargetsCluster({
     cluster: config.cluster,
     instructions: tagged.map((entry) => entry.instruction),
-    lookupTables: Object.keys(lookupTables) as Address[],
+    lookupTables,
     assetIdentity,
     accepted: { shares: acceptedShares },
     createsShareAccount,
@@ -1204,11 +1227,9 @@ async function holdingFromReads(
 }
 
 /**
- * The pricing inputs `estimateSharesFromTokens` uses, replicated so the cap
- * clamp it applies silently can be detected (`detectDepositCapClamp`). Mirrors
- * the SDK's own arithmetic: crank funds are charged per allocation with a live
- * reserve, positive weight and positive cap; the net AUM is the holdings less
- * pending fees plus rewards vested up to now, rounded up to base units.
+ * Mirror the SDK's deposit pricing using the same vault and reserve reads.
+ * Keep fractional AUM for the program's reverse conversion from minted
+ * shares to the tokens it checks against the deposit minimum.
  */
 function observeDepositPricing(
   client: Kit2,
@@ -1216,7 +1237,8 @@ function observeDepositPricing(
   slot: Kit2,
   reserves: Kit2,
   tokenDecimals: number,
-  amountBaseUnits: bigint
+  amountBaseUnits: bigint,
+  pricedAtSeconds: number
 ) {
   const allocations = (state.vaultAllocationStrategy ?? []) as Kit2[];
   const chargedReserves = allocations.filter(
@@ -1229,7 +1251,10 @@ function observeDepositPricing(
     bigintField("crank fund fee", state.crankFundFeePerReserve) * BigInt(chargedReserves);
   const sharesIssued = bigintField("shares issued", state.sharesIssued);
 
-  let netAum = 0n;
+  let netAum: { numerator: bigint; denominator: bigint } | null = {
+    numerator: 0n,
+    denominator: 1n,
+  };
   if (sharesIssued > 0n) {
     const holdings = client.computeVaultHoldings(state, slot, reserves, slot);
     const netAumTokens = requireNonNegativeFiniteDecimal(
@@ -1240,15 +1265,28 @@ function observeDepositPricing(
     const rewardsAvailable = bigintField("rewards available", state.rewardInfo.rewardsAvailable);
     const issuedAt = bigintField("reward issuance timestamp", state.rewardInfo.lastIssuanceTs);
     let vested = 0n;
-    if (perSecond > 0n && rewardsAvailable > 0n && issuedAt !== 0n) {
-      const nowSeconds = BigInt(Math.floor(Date.now() / 1000));
-      const elapsed = nowSeconds > issuedAt ? nowSeconds - issuedAt : 0n;
+    const vesting = perSecond > 0n && rewardsAvailable > 0n && issuedAt !== 0n;
+    if (vesting) {
+      const now = BigInt(pricedAtSeconds);
+      const elapsed = now > issuedAt ? now - issuedAt : 0n;
       const accrued = elapsed * perSecond;
       // biome-ignore lint/complexity/useMathMinMax: Math.min rejects bigint operands.
       vested = accrued < rewardsAvailable ? accrued : rewardsAvailable;
     }
-    netAum =
-      BigInt(netAumTokens.mul(new Decimal(10).pow(tokenDecimals)).ceil().toFixed(0)) + vested;
+    // The SDK samples its own wall clock. Across a vesting tick we cannot
+    // know which AUM it used, even if both estimates round to the same shares.
+    if (vesting && Math.floor(Date.now() / 1000) !== pricedAtSeconds) {
+      netAum = null;
+    } else {
+      const [numerator, denominator] = netAumTokens
+        .mul(new Decimal(10).pow(tokenDecimals))
+        .add(vested.toString())
+        .toFraction();
+      netAum = {
+        numerator: BigInt(numerator.toFixed(0)),
+        denominator: BigInt(denominator.toFixed(0)),
+      };
+    }
   }
 
   return {
@@ -1275,11 +1313,15 @@ export async function quoteKaminoDeposit(
   input: KaminoDepositQuoteInput,
   assertActive: AssertActive = alwaysActive
 ): Promise<KaminoDepositQuote> {
-  const { client, state, config, rpc } = await bindVault(runtime, input.vault, assertActive);
+  const { client, state, config, rpc, assetIdentity } = await bindVault(
+    runtime,
+    input.vault,
+    assertActive
+  );
   const tokenDecimals = mintDecimals(state.tokenMintDecimals, "tokenMintDecimals");
   const shareDecimals = mintDecimals(state.sharesMintDecimals, "sharesMintDecimals");
   const acceptedAmount = acceptAtMintScale("amount", input.amount, tokenDecimals);
-  if (isZeroAmount(acceptedAmount)) throw invalidAmount("amount", input.amount);
+  if (isZeroAmount(acceptedAmount)) throw invalidAmount("amount");
   const amount = toDecimal(acceptedAmount, "amount");
 
   assertActive();
@@ -1299,6 +1341,7 @@ export async function quoteKaminoDeposit(
   let sharesOutBaseUnits: bigint;
   let pricing: ReturnType<typeof observeDepositPricing>;
   try {
+    const pricedAtSeconds = Math.floor(Date.now() / 1000);
     const estimate = requireNonNegativeFiniteDecimal(
       "estimated shares",
       client.estimateSharesFromTokens(state, amount, input.slot as Kit2, reserves)
@@ -1315,7 +1358,8 @@ export async function quoteKaminoDeposit(
       input.slot as Kit2,
       reserves,
       tokenDecimals,
-      parseDecimalAmount(acceptedAmount, tokenDecimals)
+      parseDecimalAmount(acceptedAmount, tokenDecimals),
+      pricedAtSeconds
     );
   } catch (cause) {
     if (cause instanceof SdpKaminoError) throw cause;
@@ -1325,26 +1369,79 @@ export async function quoteKaminoDeposit(
   return deriveKaminoDepositQuote({
     sharesOutBaseUnits,
     shareDecimals,
+    assetSymbol: vaultTokenSymbol(assetIdentity, runtime.cluster, tokenDecimals),
     minimumDepositBaseUnits: bigintField("minimum deposit", state.minDepositAmount),
     ...pricing,
   });
 }
 
+type ShareExitPlan = Awaited<ReturnType<KaminoVaultClient["getShareExitLiquidityPlan"]>>;
+
 /**
- * Quote an exit: the tokens `shares` would return right now, net of the
- * effective withdrawal penalties and lowered for a split exit (see
- * `conservativeExitNetBaseUnits`). A READ, same posture as the deposit quote.
+ * Match klend-sdk's buildReserveExitIxs. Idle tokens fund the first
+ * instruction. Reserve amounts allocate shares, not payouts: the builder
+ * floors cumulative shares and skips zero-share instructions. Kamino then
+ * prices and charges each redemption separately.
  */
+function withdrawalInstructionNets(
+  plan: ShareExitPlan,
+  tokensPerShare: Decimal,
+  sharesIssued: bigint,
+  penalties: ReturnType<typeof effectiveWithdrawalPenalties>
+): bigint[] {
+  const net = plan.netTokenLamportsToWithdraw;
+  const reserves = plan.reserveTokenLamportsToWithdraw;
+  // No split to price for a single instruction or an unfillable plan.
+  if (reserves.size <= 1 || plan.remainingNetTokenLamportsToWithdraw.gt(0)) {
+    return [lamportsToBaseUnits("net exit amount", net)];
+  }
+
+  const payouts: bigint[] = [];
+  // kvault burns shares and retains the fee before pricing the next
+  // instruction. Reusing the original rate can reject a valid final payout.
+  let supply = new Decimal(sharesIssued.toString());
+  let aum = supply.mul(tokensPerShare);
+  let cumulative = plan.availableTokenLamportsToWithdraw;
+  let allocated = new Decimal(0);
+  for (const reserve of reserves.values()) {
+    cumulative = cumulative.add(reserve);
+    const throughReserve = Decimal.min(
+      plan.shareLamportsToWithdraw,
+      cumulative.mul(plan.shareLamportsToWithdraw).div(net).floor()
+    );
+    const shares = throughReserve.sub(allocated);
+    allocated = throughReserve;
+    if (shares.isZero()) continue;
+
+    const gross = shares.mul(aum).div(supply).floor();
+    const fee = Decimal.max(
+      penalties.withdrawalPenaltyLamports,
+      gross.mul(penalties.withdrawalPenaltyBps).div(10_000).ceil()
+    );
+    const payout = Decimal.max(0, gross.sub(fee));
+    payouts.push(lamportsToBaseUnits("net reserve payout", payout));
+    const burned = Decimal.min(shares, gross.mul(supply).div(aum).ceil());
+    supply = supply.sub(burned);
+    aum = aum.sub(payout);
+  }
+  return payouts;
+}
+
+/** Quote the withdrawal against live vault, reserve and global fee state. */
 export async function quoteKaminoWithdraw(
   runtime: KaminoRuntime,
   input: KaminoWithdrawQuoteInput,
   assertActive: AssertActive = alwaysActive
 ): Promise<KaminoWithdrawQuote> {
-  const { client, state, config, rpc } = await bindVault(runtime, input.vault, assertActive);
+  const { client, state, config, rpc, assetIdentity } = await bindVault(
+    runtime,
+    input.vault,
+    assertActive
+  );
   const shareDecimals = mintDecimals(state.sharesMintDecimals, "sharesMintDecimals");
   const assetDecimals = mintDecimals(state.tokenMintDecimals, "tokenMintDecimals");
   const acceptedShares = acceptAtMintScale("shares", input.shares, shareDecimals);
-  if (isZeroAmount(acceptedShares)) throw invalidAmount("shares", input.shares);
+  if (isZeroAmount(acceptedShares)) throw invalidAmount("shares");
   const shares = toDecimal(acceptedShares, "shares");
 
   assertActive();
@@ -1369,9 +1466,10 @@ export async function quoteKaminoWithdraw(
   assertActive();
   const withdrawalPenalties = effectiveWithdrawalPenalties(state, globalConfig);
 
-  let plan: Kit2;
+  let plan: ShareExitPlan;
+  let tokensPerShare: Decimal;
   try {
-    const tokensPerShare = await client.getTokensPerShareSingleVault(
+    tokensPerShare = await client.getTokensPerShareSingleVault(
       state,
       input.slot as Kit2,
       reserves,
@@ -1395,30 +1493,19 @@ export async function quoteKaminoWithdraw(
   }
   assertActive();
 
-  // One entry per withdraw instruction the exit will emit, in plan order: the
-  // idle-liquidity leg when the plan draws on it, then each reserve leg.
-  const availableLeg = lamportsToBaseUnits(
-    "idle-liquidity exit leg",
-    plan.availableTokenLamportsToWithdraw
-  );
-  const legNetBaseUnits = [
-    ...(availableLeg > 0n ? [availableLeg] : []),
-    ...[...(plan.reserveTokenLamportsToWithdraw as Map<unknown, Kit2>).values()].map((leg) =>
-      lamportsToBaseUnits("reserve exit leg", leg)
-    ),
-  ];
   return deriveKaminoWithdrawQuote({
-    netBaseUnits: lamportsToBaseUnits("net exit amount", plan.netTokenLamportsToWithdraw),
-    flatPenaltyBaseUnits: lamportsToBaseUnits(
-      "flat withdrawal penalty",
-      withdrawalPenalties.withdrawalPenaltyLamports
+    instructionNets: withdrawalInstructionNets(
+      plan,
+      tokensPerShare,
+      bigintField("shares issued", state.sharesIssued),
+      withdrawalPenalties
     ),
-    legNetBaseUnits,
     remainingBaseUnits: lamportsToBaseUnits(
       "unfilled exit amount",
       plan.remainingNetTokenLamportsToWithdraw
     ),
     minimumWithdrawalBaseUnits: bigintField("minimum withdrawal", state.minWithdrawAmount),
     assetDecimals,
+    assetSymbol: vaultTokenSymbol(assetIdentity, runtime.cluster, assetDecimals),
   });
 }

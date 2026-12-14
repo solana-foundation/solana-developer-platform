@@ -291,21 +291,26 @@ function vaultTransactionMessage(
 }
 
 /**
- * A sponsor adds a second signature. Try the compact binding locally before
- * paying for a table read or rebuilding the same deposit. Simulation and
- * signing still enforce the packet limit on the compressed transaction.
+ * Size the actual payer and signer set. Try the compact binding locally
+ * before reading a fallback table or rebuilding the same deposit. Simulation
+ * and signing still enforce the packet limit on the compressed transaction.
  */
-export function bindSponsoredDeposit(
+export function bindDirectDeposit(
   plan: EarnVaultTransactionPlan,
   requestId: string,
-  sponsor: Address
+  feePayer: Address
 ): { plan: EarnVaultTransactionPlan; compact: boolean } {
   const full = appendVaultRequestMemo(plan, "strategy-deposit", requestId);
   const table = plan.lookupTableIfOversized;
   const fits = (bound: EarnVaultTransactionPlan) =>
-    getTransactionMessageSize(vaultTransactionMessage(bound, sponsor, SIZING_LIFETIME, {})) <=
+    getTransactionMessageSize(vaultTransactionMessage(bound, feePayer, SIZING_LIFETIME, {})) <=
     SOLANA_TRANSACTION_SIZE_LIMIT_BYTES;
-  if (table === undefined || plan.lookupTables.length > 0 || fits(full)) {
+  if (
+    table === undefined ||
+    plan.providerTransaction !== undefined ||
+    plan.lookupTables.length > 0 ||
+    fits(full)
+  ) {
     return { plan: full, compact: false };
   }
   const compact = appendVaultRequestMemo(plan, "strategy-deposit", requestId, { compact: true });

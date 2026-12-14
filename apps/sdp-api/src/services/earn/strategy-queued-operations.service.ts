@@ -12,8 +12,8 @@ import type {
   EarnVaultQueuedWithdrawalRequestLookup,
   EarnVaultTransactionPlan,
 } from "@sdp/earn/types";
+import { compareDecimalAmounts } from "@sdp/payments/decimal";
 import { currentClusterScope } from "@sdp/rpc/scope";
-import { compareDecimalAmounts } from "@sdp/solana/amount";
 import {
   EARN_WITHDRAWAL_ROUTE_BY_ID,
   type EarnWithdrawalRoute,
@@ -33,7 +33,7 @@ import { logEvent } from "@/runtime/money-path-events";
 import type { Env } from "@/types/env";
 import { isEarnDirectWithdrawalConfigured, resolveEarnExecutionClient } from "./execution-registry";
 import { earnRuntime } from "./runtime";
-import { strategyOutputFloor } from "./strategy-terms";
+import { StrategyOutputTooSmallError, strategyOutputFloor } from "./strategy-terms";
 import {
   readExpiredStrategyWithdrawalRecoveries,
   StrategyWithdrawalRecoveryDeferredError,
@@ -162,7 +162,9 @@ const closed = (reason: string | null): PlannedWithdrawalExitOutcome => ({
 
 /** A provider refusal closes the exit; any other failure leaves it unreadable. */
 function failedExit(cause: unknown): PlannedWithdrawalExitOutcome {
-  return isVaultProviderRefusal(cause) ? closed(cause.message) : { status: "unreadable", cause };
+  if (cause instanceof StrategyOutputTooSmallError || isVaultProviderRefusal(cause))
+    return closed(cause.message);
+  return { status: "unreadable", cause };
 }
 
 /** A route its provider reports closed, with the provider's own first reason. */
@@ -357,7 +359,7 @@ export async function planStrategyWithdrawal(
       if (queueClient !== null && !providerOrder) {
         if (queueRead.status === "rejected") return failedExit(queueRead.reason);
         if (queueRead.value?.instant !== true)
-          return closed("The vault isn't taking instant withdrawals right now");
+          return closed("Instant withdrawals are unavailable.");
       }
       const quote = supportsVaultWithdrawQuote(client)
         ? await client.quoteVaultWithdrawal(runtime, { ...reference, shares })
@@ -398,9 +400,11 @@ export async function planStrategyWithdrawal(
       if (queueRead.status === "rejected") return failedExit(queueRead.reason);
       const queueAsset = queueRead.value?.queueAsset;
       if (!queueRead.value?.queued || !queueAsset?.allowWithdrawals)
-        return closed("The vault's withdrawal queue is closed right now");
+        return closed("The withdrawal queue is closed.");
       if (compareDecimalAmounts(shares, queueAsset.minimumShares) < 0)
-        return closed(`The withdrawal queue takes at least ${queueAsset.minimumShares} shares`);
+        return closed(
+          `Queued withdrawals require at least ${shareQuantity(queueAsset.minimumShares)}.`
+        );
       const terms: AsyncWithdrawalTermsInput = {
         mechanism: "solver_queue",
         shares,
@@ -442,12 +446,12 @@ export async function planStrategyWithdrawal(
       if (par === null || par.assetMint !== tokenMint)
         return closed("Redemption at par pays another token");
       const terms = parRedemptionTerms(input, par);
-      if (terms === null)
-        return closed(
-          intermediateAmount === undefined && par.minimumShares === null
-            ? "Redemption at par doesn't take shares directly"
-            : "This amount is below the redemption minimum"
-        );
+      if (terms === null) {
+        if (intermediateAmount !== undefined)
+          return closed(`Redeem at least ${par.minimumIntermediateAmount} intermediate tokens.`);
+        if (par.minimumShares === null) return closed("The redemption rate is unavailable.");
+        return closed(`Redeem at least ${shareQuantity(par.minimumShares)}.`);
+      }
       const quote = await parClient.quoteParRedemption(
         runtime,
         terms.intermediateAmount === undefined
@@ -525,7 +529,11 @@ function prepareNamedRoute(
   }
 }
 
-const NO_OPEN_ROUTE = "No supported withdrawal route is currently available";
+const NO_OPEN_ROUTE = "Withdrawals are unavailable right now.";
+
+function shareQuantity(value: string): string {
+  return `${value} ${compareDecimalAmounts(value, "1") === 0 ? "share" : "shares"}`;
+}
 
 /**
  * SDP's one withdrawal routing rule, for every provider and every caller.
@@ -558,7 +566,7 @@ export function selectStrategyWithdrawal(
       options: [...openChoices(plan), ...plan.recoveries].map((choice) => choice.option),
     };
   }
-  const reasons: string[] = [];
+  const reasons = new Set<string>();
   for (const { route, outcome } of plan.exits) {
     switch (outcome.status) {
       case "open":
@@ -566,7 +574,7 @@ export function selectStrategyWithdrawal(
       case "unreadable":
         return rethrowVaultProviderFailure(outcome.cause);
       case "closed":
-        if (outcome.reason !== null) reasons.push(outcome.reason);
+        if (outcome.reason !== null) reasons.add(outcome.reason);
         logEvent("info", {
           event: EARN_WITHDRAWAL_ROUTE_CLOSED_EVENT,
           provider: plan.provider,
@@ -581,9 +589,10 @@ export function selectStrategyWithdrawal(
     }
   }
   if (plan.deferred !== null) throw plan.deferred;
-  // Every route's own reason, so the caller sees why each one is closed, not just the first.
+  // Keep each distinct reason. A lone refusal already tells the caller what to fix.
+  if (reasons.size <= 1) throw badRequest([...reasons][0] ?? NO_OPEN_ROUTE);
   throw badRequest(
-    reasons.length === 0 ? NO_OPEN_ROUTE : `${NO_OPEN_ROUTE}: ${reasons.join("; ")}`
+    [...reasons].map((reason) => (/[.!?]$/.test(reason) ? reason : `${reason}.`)).join(" ")
   );
 }
 

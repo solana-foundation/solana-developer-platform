@@ -1,5 +1,7 @@
 "use client";
 
+import { decimalScale, isDecimalString } from "@sdp/solana/amount";
+import { operationAmountSchema } from "@sdp/types/operations";
 import { cn } from "@sdp/ui/cn";
 import { InfoHint } from "@sdp/ui/info-hint";
 import { Input } from "@sdp/ui/input";
@@ -7,7 +9,10 @@ import { Label } from "@sdp/ui/label";
 import { SegmentedControl } from "@sdp/ui/segmented-control";
 import { ChevronDownIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import { z } from "zod";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { canonicalDecimalAmount } from "@/lib/idempotency";
+import { isPositiveDecimal } from "./earn-decimal";
 import { formatBasisPoints } from "./earn-format";
 import {
   bpsToPercentText,
@@ -74,12 +79,36 @@ export function EarnFormField({
   );
 }
 
+/** Normalize the amount before both the request and its retry key are built. */
+export const earnAmountSchema = z
+  .string()
+  .trim()
+  .transform(canonicalDecimalAmount)
+  .pipe(operationAmountSchema.shape.value)
+  .refine(isPositiveDecimal);
+
+/** Keep excess digits visible for correction, including on paste. */
+export function earnAmountError(
+  amount: string,
+  error: string | undefined,
+  decimals: number | undefined,
+  t: ReturnType<typeof useTranslations>
+): string | undefined {
+  const value = canonicalDecimalAmount(amount.trim());
+  if (decimals !== undefined && isDecimalString(value) && decimalScale(value) > decimals)
+    return t("DashboardEarn.deposit.vaultAmountPrecision", { decimals });
+  if (error === undefined) return undefined;
+  if (value === "") return t("DashboardEarn.core.positiveAmount");
+  return isDecimalString(value) && value !== "0"
+    ? t("DashboardEarn.core.amountOutOfRange")
+    : t("DashboardEarn.core.invalidAmount");
+}
+
 /**
  * An amount with its unit inside the field and, where the balance is known, Max beside it. The
  * line under it always keeps its height: what is available arrives with the wallet's balances.
  *
  * @param props.unit - What the amount is counted in, such as the token's symbol.
- * @param props.maxDecimals - The most decimals the unit takes; longer input is not accepted.
  * @param props.onMax - Fills in the whole balance; Max is left out without it.
  * @param props.hint - What is available, or why the amount cannot go through.
  * @param props.invalid - The hint is the amount's error.
@@ -89,7 +118,6 @@ export function EarnAmountField({
   label,
   value,
   unit,
-  maxDecimals,
   onChange,
   onMax,
   hint,
@@ -100,7 +128,6 @@ export function EarnAmountField({
   label: string;
   value: string;
   unit: string;
-  maxDecimals?: number;
   onChange: (value: string) => void;
   onMax?: () => void;
   hint?: ReactNode;
@@ -118,7 +145,6 @@ export function EarnAmountField({
         placeholder="0.00"
         inputClassName="tabular-nums"
         value={value}
-        maxDecimals={maxDecimals}
         disabled={disabled}
         aria-invalid={invalid ? true : undefined}
         aria-describedby={hintId}
