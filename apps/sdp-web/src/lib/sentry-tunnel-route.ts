@@ -1,17 +1,14 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
-import {
-  FEEDBACK_FILE_MAX_BYTES,
-  FEEDBACK_FILES_MAX,
-} from "@/app/(session)/dashboard/[projectId]/feedback/feedback-files";
+import { FEEDBACK_FILES_MAX_BYTES } from "@/app/(session)/dashboard/[projectId]/feedback/feedback-files";
 import { rewriteOffOrigin } from "@/lib/off-origin";
 import { SENTRY_TUNNEL_PATH } from "@/lib/sentry-tunnel";
 
 /**
- * The largest envelope the tunnel accepts: a feedback report with every file at
- * its limit, plus room for the event and its replay.
+ * The largest envelope the tunnel accepts: a feedback report with its files at
+ * their limit, plus room for the event and its replay.
  */
-export const SENTRY_TUNNEL_MAX_BYTES = FEEDBACK_FILES_MAX * FEEDBACK_FILE_MAX_BYTES + 1024 * 1024;
+export const SENTRY_TUNNEL_MAX_BYTES = FEEDBACK_FILES_MAX_BYTES + 1024 * 1024;
 
 /** Content-Length is forwarded so the envelope is not re-chunked on the way. */
 const FORWARDED_HEADERS = ["content-length"] as const;

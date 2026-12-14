@@ -14,7 +14,8 @@ export const FEEDBACK_FILE_TYPES = [
   "application/pdf",
 ] as const;
 const FEEDBACK_FILE_TYPE_SET: ReadonlySet<string> = new Set(FEEDBACK_FILE_TYPES);
-export const FEEDBACK_FILE_MAX_BYTES = 10 * 1024 * 1024;
+/** The most the attached files may hold together. */
+export const FEEDBACK_FILES_MAX_BYTES = 10 * 1024 * 1024;
 export const FEEDBACK_FILES_MAX = 5;
 
 export interface AttachedFile {
@@ -37,25 +38,30 @@ export type FileRefusal = z.infer<typeof FILE_REFUSAL_SCHEMA>;
 
 /**
  * Adds the picked files the screen takes, in order, and reports the last one it left out: not a
- * picture or a PDF, over 10 MB, or past the fifth file.
+ * picture or a PDF, past 10 MB with the files before it, or past the fifth file.
  */
 export function addFeedbackFiles(
   attached: readonly AttachedFile[],
   picked: readonly File[]
 ): { files: AttachedFile[]; refusal: FileRefusal | null } {
   const files = [...attached];
+  let total = files.reduce((sum, entry) => sum + entry.file.size, 0);
   let refusal: FileRefusal | null = null;
   for (const file of picked) {
     if (!FEEDBACK_FILE_TYPE_SET.has(file.type)) {
       refusal = { reason: "type", name: file.name };
-    } else if (file.size > FEEDBACK_FILE_MAX_BYTES) {
-      refusal = { reason: "size", name: file.name };
-    } else if (files.length >= FEEDBACK_FILES_MAX) {
-      refusal = { reason: "count" };
     } else {
       // The same file picked twice is kept once: its key names it, and a list keys by it.
       const key = `${file.name}-${file.size}-${file.lastModified}`;
-      if (!files.some((entry) => entry.key === key)) files.push({ key, file });
+      if (files.some((entry) => entry.key === key)) continue;
+      if (total + file.size > FEEDBACK_FILES_MAX_BYTES) {
+        refusal = { reason: "size", name: file.name };
+      } else if (files.length >= FEEDBACK_FILES_MAX) {
+        refusal = { reason: "count" };
+      } else {
+        files.push({ key, file });
+        total += file.size;
+      }
     }
   }
   return { files, refusal };
