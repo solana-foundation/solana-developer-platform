@@ -399,6 +399,10 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
       }
     },
 
+    versionOf(ref) {
+      return parseVersionRef(ref, location, projectSpellings);
+    },
+
     readFirst(credentialId, signal) {
       return access({ credentialId, version: 1 }, signal);
     },

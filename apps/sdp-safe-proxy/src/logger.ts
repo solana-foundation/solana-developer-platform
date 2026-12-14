@@ -2,6 +2,7 @@ import { scrubTelemetry } from "@sdp/redaction/scrub";
 import type { SafeProxyCaller, SafeProxyProvider } from "@sdp/types/safe-proxy";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import pino from "pino";
+import type { EndpointResource } from "./endpoints/endpoint";
 
 export interface RequestLogEntry {
   request_id: string;
@@ -9,6 +10,9 @@ export interface RequestLogEntry {
   provider: SafeProxyProvider | null;
   cluster: SolanaCluster | null;
   endpoint: string | null;
+  resource: EndpointResource | null;
+  credential_id: string | null;
+  credential_version: number | null;
   error: string | null;
   // Why the credential store could not answer; never a body or a payload.
   store_cause: string | null;
