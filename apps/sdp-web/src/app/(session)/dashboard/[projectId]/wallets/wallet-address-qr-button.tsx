@@ -64,11 +64,12 @@ function AddressQrContent({ address, walletName }: { address: string; walletName
     fallbackValue: address,
   });
   return (
-    <div ref={focusRef} className="flex flex-col items-center gap-5">
+    <div ref={focusRef} className="flex flex-col items-center gap-5 p-6">
+      {/* Clear of the modal's Close button (40px at 16px from the corner); long names wrap. */}
       <h2
         data-address-qr-heading
         tabIndex={-1}
-        className="self-start font-medium text-lg text-primary"
+        className="self-stretch pr-10 break-words font-medium text-lg text-primary"
       >
         {t("DashboardCustody.addressQrTitle", { wallet: walletName })}
       </h2>
