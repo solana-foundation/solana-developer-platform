@@ -8,6 +8,7 @@ import {
   type EarnMovementRow,
 } from "@/db/repositories/earn-movements.repository";
 import { app } from "@/index";
+import { encodeTimestampKeysetCursor } from "@/lib/keyset-cursor";
 import { getLogger } from "@/runtime/logger";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
@@ -147,10 +148,6 @@ function getPositions(query = "") {
 
 function requestAsProduction(path: string) {
   return app.request(path, { headers: { Authorization: `Bearer ${PRODUCTION_API_KEY.raw}` } }, env);
-}
-
-function encodeCursorPayload(createdAt: string, id: string): string {
-  return btoa(`${createdAt}|${id}`).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 // The confirmation context hands its status read a real pool client, so each cluster needs one.
@@ -517,8 +514,8 @@ describe("GET /v1/earn/positions custody holdings", () => {
     // as text, so uppercase would sort wrongly against generated lowercase ids.
     ["empty position id", "2026-08-17T16:29:31.000Z", ""],
     ["over-long position id", "2026-08-17T16:29:31.000Z", `earn_position_${"a".repeat(200)}`],
-  ])("rejects a decodable cursor with a %s", async (_case, createdAt, id) => {
-    const cursor = encodeCursorPayload(createdAt, id);
+  ])("rejects an instant cursor with a %s", async (_case, createdAt, id) => {
+    const cursor = encodeTimestampKeysetCursor(createdAt, id, "instant");
     const response = await getPositions(`?before=${encodeURIComponent(cursor)}`);
 
     expect(response.status).toBe(400);
@@ -539,7 +536,11 @@ describe("GET /v1/earn/positions custody holdings", () => {
     // are separate conditions, so an unrecognised one can only bound the page.
     await createPosition({ providerReference: "vault_unknown_cursor_id" });
 
-    const cursor = encodeCursorPayload("2999-01-01T00:00:00.000Z", "earn_position_unrecognised");
+    const cursor = encodeTimestampKeysetCursor(
+      "2999-01-01T00:00:00.000Z",
+      "earn_position_unrecognised",
+      "legacy"
+    );
     const response = await getPositions(`?before=${encodeURIComponent(cursor)}`);
 
     expect(response.status).toBe(200);

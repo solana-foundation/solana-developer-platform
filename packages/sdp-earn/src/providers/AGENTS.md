@@ -433,10 +433,11 @@ that code was merged. These are healthy-path ingestion intervals, not an SLA.
 
 `earn-catalogue-sync.ts` checks every five minutes and attempts on worker start,
 but `EARN_CATALOGUE_SYNC_SLOT_TTL_SECONDS = 3540` limits ingestion to roughly
-hourly. Startup respects an existing shared Redis slot. Earn's module gate,
-provider credentials, RPC access and reliable complete reads are still required;
-outages can defer ingestion beyond the normal interval. A failed/partial pass
-retains prior rows instead of falsely delisting them.
+hourly per provider. Startup respects each provider's existing Redis slot.
+Earn's module gate, provider credentials, RPC access and reliable complete reads
+are still required; a provider whose catalogue could not be read gives its slot
+back and is retried on the next five-minute check. A failed/partial pass retains
+prior rows instead of falsely delisting them.
 
 If changing cadence, review the cron `schedule`, slot TTL and bounded sync
 deadline together in `apps/sdp-api/src/cron/earn-catalogue-sync.ts`. The slot

@@ -631,6 +631,11 @@ describe("Earn core read contracts", () => {
       }
       before = page.nextCursor;
     }
+
+    const fromUnreadable = await readPage(
+      encodeKeysetCursor("unreadable-wallet-clock", unreadableWallet.id)
+    );
+    expect(fromUnreadable.positions).toMatchObject([{ id: unreadableAddress.id, createdAt: null }]);
   });
 
   it.each([
