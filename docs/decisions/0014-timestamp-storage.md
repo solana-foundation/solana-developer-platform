@@ -4,6 +4,9 @@
 - **Date** 2026-12-09
 - **Related** [DES-16](https://linear.app/solana-fndn/issue/DES-16/standardize-timestamp-handling-across-the-sdp-platform)
 
+For deployment order, commands and stop conditions, use the
+[timestamp rollout checklist](../ops/timestamp-rollout.md).
+
 ## Decision
 
 New PostgreSQL instants use `timestamptz`. The API emits RFC 3339 UTC with
@@ -194,80 +197,3 @@ cutover sequence.
 Use the [legacy column inventory](../../apps/sdp-api/src/db/migrations/legacy-timestamp-columns.txt)
 to track remaining work. Remove an entry when its legacy column is retired.
 The catalog test rejects new text timestamp columns and stale inventory entries.
-
-## Roll out the remaining mutable timestamp mirrors
-
-**Keep these releases separate.** A merge can start a deploy while the
-previous release still serves. Record the serving and rollback SHAs, smoke
-result and verification counts for each database in the release record.
-Check dev, stage, beta and production independently. Beta has its own data.
-
-1. Deploy the explicit projections. Confirm API, cron and any running jobs
-   use them in each environment. Keep a rollback image with those projections.
-   Stop here if a previous wildcard reader can still run.
-2. Deploy `0286` through `0381`. Each table gets its own short transaction.
-   Nullable columns have no default. Triggers mirror writes, leaving old
-   strings authoritative. No table is backfilled by the schema migration.
-   Watch lock waits, write latency, error rates and replication lag. Stop
-   on a regression. If a migration fails, leave committed mirrors in place,
-   fix the failure and resume with the normal migration runner.
-3. Smoke test a new write, an update and a retry. Verify payment expiry,
-   credential deadlines, Earn reservations, audit verification and the
-   recurring payment version check. Use the previous explicit-projection
-   image for an application rollback. Do not remove columns on rollback.
-4. Run maintenance after the target serves the reviewed release. Start on
-   stage with `admin_alert_cursors` and check its positions did not move.
-   Use [the registry](../../apps/sdp-api/src/db/timestamp-mirrors.ts) from
-   that release for the remaining tables. Run one table at a time. Repeat
-   on production only after stage passes and the production canary is green.
-
-### Verify and backfill one table
-
-Use **Back office operations** on `main` for stage and production. Set
-`release_sha` to the full commit on the target's `/health/ready`. Require zero
-Cloud Run retries. The workflow checks the image digest, serving commit and
-release evidence. Every production run needs fresh `release-production`
-approval, including a retry after partial progress.
-
-```bash
-gh workflow run backoffice-mainnet-access.yml --ref main \
-  -f target=stage -f action=timestamp-check \
-  -f timestamp_table=admin_alert_cursors -f release_sha="$release_sha"
-```
-
-- Counts are rows. Read the execution logs if the summary omits them. Missing
-  results, timeouts or a nonzero `mismatched` count block cutover. Reconcile
-  unreadable, out-of-range or conflicting timestamps with their source.
-  Never replace an unknown deadline with the current time or an open end.
-- With zero mismatches and positive `pending`, dispatch the same command with
-  `action=timestamp-backfill`. It checks the table before and after writes.
-  It skips locks and commits up to 50 batches of 500 rows, starting no new
-  batch after 60 seconds. A batch that changes any other field rolls back.
-- Both actions report failure if rows remain. If only `pending` remains,
-  wait for locks to clear and dispatch another backfill. If progress stalls,
-  stop and inspect the failing constraint, trigger or query plan. Never
-  disable guards to force progress. Require a final check with both counts
-  zero before moving readers.
-- The workflow cannot target dev or beta. Have the environment owner run
-  the reviewed image's `node backoffice-ops.js timestamp-mirrors check TABLE`
-  and, if needed, `backfill TABLE` under the approved runtime identity for
-  that database. Require the same controls and counts. If there is no
-  approved execution path, hold the dependent cutover.
-
-### What remains after a clean check
-
-These mirrors cover 279 columns on 95 tables. Payment Request expiry keeps
-its separate check. Preserve the sealed audit ledger, append-only sponsorship
-policy history and runner-owned migration metadata. Do not rewrite any of
-those three histories through the table job.
-
-A clean check only proves equality at that point. For each group, build native
-indexes concurrently, move constraints and dependent views, then test both
-old and new writers. Review API keys, invitations, retention and custody
-deadlines first. Move Earn, payment and worker claims with their indexes.
-Move feed ordering and cursor predicates together. Keep the existing recurring
-payment version token byte-exact until a separate version is deployed.
-Preserve signed bytes and reconcile precision beyond milliseconds before
-dropping a source. Verify plans as the runtime role. Only retire columns in a
-later migration-only release once serving and rollback images no longer use
-them. Remove the corresponding registry and inventory entries at retirement.
