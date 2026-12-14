@@ -97,6 +97,8 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
   });
   for (const direction of ["deposit", "withdraw"] as const) {
     const response = operationResponseExample(EARN_OPERATION_EXAMPLES[direction]);
+    const errors = earnErrorResponses([401, 403, 404, 409, 422, 429, 500, 501, 503]);
+    if (direction === "deposit") errors[409] = earnDepositConflictResponse;
     registry.registerPath({
       ...common,
       method: "post",
@@ -155,8 +157,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
               : "Error",
           content: jsonContent(errorResponseSchema),
         },
-        ...earnErrorResponses([401, 403, 404, 409, 422, 429, 500, 501, 503]),
-        ...(direction === "deposit" ? { 409: earnDepositConflictResponse } : {}),
+        ...errors,
       },
     });
   }

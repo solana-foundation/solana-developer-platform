@@ -74,6 +74,8 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
   };
   for (const action of ["submit", "refresh", "cancel"] as const) {
     const response = operationResponseExample(EARN_OPERATION_EXAMPLES[action]);
+    const errors = earnErrorResponses([400, 401, 403, 404, 409, 422, 429, 500, 501, 503]);
+    if (action === "refresh") errors[409] = earnDepositConflictResponse;
     const descriptions = {
       submit:
         "Submits the reviewed transaction for broadcast and returns 202. Pass the current actionId and version. For an ownerAddress source, also pass signedTransaction, the prepared transaction signed in the owner's wallet and base64-encoded. SDP checks it against the stored message and the required signatures, then records your authorization. A worker broadcasts and tracks the transaction, so poll GET /v1/operations/{operationId}. Stale actions return 409. Requires earn.execute and the current action principal. Before each new signing or broadcast step, the worker rechecks the credential, execute permission, project membership and wallet binding. Losing authority stops new steps, but it never proves a transaction didn't run. Before broadcasting a deposit, the worker also rechecks provider-supported eligibility for the recorded wallet and fund, including after delayed custody signing. An eligibility refusal reports DEPOSIT_REFUSED while exposed signed bytes remain under observation; provider outages remain retryable. Withdrawals and settlement observation do not acquire a deposit eligibility gate. On a production project, submitting a deposit rechecks the organization's declared jurisdiction and returns 403 FORBIDDEN with details.reason region_unavailable and details.jurisdictionReason when it no longer admits the strategy, as preparation does. If the worker never sends the signed transaction, the operation ends failed with TRANSACTION_EXPIRED only once its blockhash has expired and every configured RPC endpoint misses it in a finalized read, with at least two different endpoints answering. With a single endpoint, an uncertain outcome stays pending. A vault exposure-cap refusal stops further broadcasts and reports DEPOSIT_REFUSED while SDP keeps watching for the signed transaction. The refusal becomes final only once SDP proves the transaction never ran. SDP still records a deposit it sees on chain, even when current caps or exposure reads refuse new deposits. For an SDP custody wallet, omit signedTransaction. The worker requests the custody provider's signature, which can return sign_in_provider instructions but never needs a second submit. If a wallet policy at the provider refuses to sign, the operation ends failed with CUSTODY_POLICY_REFUSED. If the fee sponsor rejects the transaction during signing, the operation ends failed with SIGNING_REJECTED and no nextAction; retrying the same transaction will not help. Fee-payer lookup failures, sponsor authentication failures and unknown sponsor outcomes stay in recovery.",
@@ -118,8 +120,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
                 content: jsonContent(response),
               },
             }),
-        ...earnErrorResponses([400, 401, 403, 404, 409, 422, 429, 500, 501, 503]),
-        ...(action === "refresh" ? { 409: earnDepositConflictResponse } : {}),
+        ...errors,
       },
     });
   }
