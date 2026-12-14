@@ -107,6 +107,14 @@ See [ADR 0002](../../docs/decisions/0002-earn-provider-pluggability.md#sponsorsh
 - The budget reserves `networkFee + max_allowed_lamports` and reconciles actual
   lamports after execution.
 
+For a separate rent payer, the deposit builder passes the vault's configured
+table address as `lookupTableIfOversized`. The build still takes two reads in
+two rounds. For direct sponsored deposits, `bindSponsoredDeposit` sizes both
+signatures with the full memo, then tries the compact memo if needed. Only
+when both exceed 1,232 bytes does the API fetch the table alongside the
+blockhash. Simulation and compilation share those addresses. This adds one
+read and no sequential round trips.
+
 Rent stays in the share ATA after an exit. A pre-build read and a
 recorded creation claim cannot prove who paid for its current instance:
 idempotent creates can race, and the owner can close and recreate an account

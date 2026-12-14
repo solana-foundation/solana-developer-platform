@@ -624,6 +624,10 @@ export async function buildKaminoDepositPlan(
     cluster: config.cluster,
     instructions,
     lookupTables: [],
+    // A separate payer adds 96 bytes. Only the API sees the final memo and
+    // signer set, so let it decide whether the vault's table needs a read.
+    lookupTableIfOversized:
+      input.rentPayer === undefined ? undefined : configuredLookupTable(state.vaultLookupTable),
     assetIdentity,
     accepted: {
       amount: acceptedAmount,
@@ -1240,6 +1244,7 @@ function observeDepositPricing(
       const nowSeconds = BigInt(Math.floor(Date.now() / 1000));
       const elapsed = nowSeconds > issuedAt ? nowSeconds - issuedAt : 0n;
       const accrued = elapsed * perSecond;
+      // biome-ignore lint/complexity/useMathMinMax: Math.min rejects bigint operands.
       vested = accrued < rewardsAvailable ? accrued : rewardsAvailable;
     }
     netAum =
