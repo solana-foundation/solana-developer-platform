@@ -2,6 +2,8 @@ import { z } from "zod";
 import { type AllowedEndpoint, digits, type ProviderDeclaration, token } from "./endpoint";
 
 const ASSET = z.enum(["SOL", "SOL_TEST"]);
+const SOLANA_ADDRESS = z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/);
+const DECIMAL_AMOUNT = z.string().regex(/^[0-9]{1,100}(\.[0-9]{1,100})?$/);
 
 const readVaultAddresses: AllowedEndpoint = {
   method: "GET",
@@ -122,7 +124,19 @@ const createTransfer: AllowedEndpoint = {
   query: [],
   callers: ["api"],
   requestHeaders: ["idempotency-key"],
-  body: z.looseObject({ operation: z.literal("TRANSFER") }),
+  body: z.strictObject({
+    operation: z.literal("TRANSFER"),
+    externalTxId: token,
+    assetId: z.string().min(1).max(256),
+    source: z.strictObject({ type: z.literal("VAULT_ACCOUNT"), id: digits }),
+    destination: z.strictObject({
+      type: z.literal("ONE_TIME_ADDRESS"),
+      oneTimeAddress: z.strictObject({ address: SOLANA_ADDRESS }),
+    }),
+    amount: DECIMAL_AMOUNT,
+    treatAsGrossAmount: z.literal(false),
+    note: z.string(),
+  }),
 };
 
 const readActivePolicy: AllowedEndpoint = {
