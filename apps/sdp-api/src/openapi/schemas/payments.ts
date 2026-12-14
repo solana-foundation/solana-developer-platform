@@ -795,7 +795,7 @@ export const createPaymentRequestRequestSchema = createPaymentRequestSchemaBase
     }),
     expiresAt: withOpenApi(createPaymentRequestSchemaBase.shape.expiresAt, {
       description:
-        "When the request stops accepting payment. Send a timestamp with Z or an explicit UTC offset. SDP returns it in UTC with milliseconds. Null or omitted means the request never expires.",
+        "When the link stops returning sponsored transactions, even if signing began earlier. A transaction already issued can still land after expiry. Send a timestamp with Z or an explicit UTC offset. SDP returns it in UTC with milliseconds. Null or omitted means the request never expires.",
       example: "2026-12-01T00:00:00.000Z",
     }),
   })
@@ -902,7 +902,8 @@ export const createRecurringPaymentRequestSchema = createRecurringPaymentSchemaB
       example: 720,
     }),
     firstCollectionAt: withOpenApi(createRecurringPaymentSchemaBase.shape.firstCollectionAt, {
-      description: "Optional first collection timestamp. Defaults to activation time when omitted.",
+      description:
+        "Optional first collection timestamp. Defaults to one billing period after activation.",
       example: "2099-01-01T00:00:00.000Z",
     }),
     metadataUri: withOpenApi(createRecurringPaymentSchemaBase.shape.metadataUri, {
@@ -965,7 +966,7 @@ export const updateRecurringPaymentRequestSchema = updateRecurringPaymentSchemaB
     }),
     nextCollectionDueAt: withOpenApi(updateRecurringPaymentSchemaBase.shape.nextCollectionDueAt, {
       description:
-        "Active-only next due timestamp. Use null to reset to the earliest eligible collection time.",
+        "Active-only next due timestamp. Use null to reset to the earliest eligible collection time. An in-place edit that keeps the same due time preserves the failure count and retry delay, even if the UTC offset changes.",
       example: "2099-02-01T00:00:00.000Z",
     }),
     metadataUri: withOpenApi(updateRecurringPaymentSchemaBase.shape.metadataUri, {

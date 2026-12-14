@@ -20071,7 +20071,7 @@ Creates an outbound recurring payment intent. Activation and collection are adde
 
 - **`firstCollectionAt`** · `string` · format `date-time` · example `2099-01-01T00:00:00.000Z`
 
-  Optional first collection timestamp. Defaults to activation time when omitted.
+  Optional first collection timestamp. Defaults to one billing period after activation.
 
 - **`metadataUri`** · `string` · format `uri` · max length 128 · example `https://example.com/subscriptions/monthly-usdc.json`
 
@@ -20789,7 +20789,7 @@ Updates a recurring payment. Pending payments are edited directly. Active metada
 
 - **`nextCollectionDueAt`** · `string | null` · format `date-time` · example `2099-02-01T00:00:00.000Z`
 
-  Active-only next due timestamp. Use null to reset to the earliest eligible collection time.
+  Active-only next due timestamp. Use null to reset to the earliest eligible collection time. An in-place edit that keeps the same due time preserves the failure count and retry delay, even if the UTC offset changes.
 
 - **`metadataUri`** · `string | null` · format `uri` · max length 128 · example `https://example.com/subscriptions/monthly-usdc.json`
 
@@ -23610,7 +23610,7 @@ Create payment request payload.
 
 - **`expiresAt`** · `string | null` · format `date-time` · default `null` · example `2026-12-01T00:00:00.000Z`
 
-  When the request stops accepting payment. Send a timestamp with Z or an explicit UTC offset. SDP returns it in UTC with milliseconds. Null or omitted means the request never expires.
+  When the link stops returning sponsored transactions, even if signing began earlier. A transaction already issued can still land after expiry. Send a timestamp with Z or an explicit UTC offset. SDP returns it in UTC with milliseconds. Null or omitted means the request never expires.
 
 ## Responses
 
@@ -41008,6 +41008,13 @@ such as `2026-12-31T22:00:00.000Z`.
 
 An outbound transfer starts at `processing`, and a successful `POST` usually answers `finalized`. See [Verifying a payment](/docs/payments/accept-verification#status-lifecycle) for every status and what it means.
 
+## Recurring payments
+
+Unless you set `firstCollectionAt`, the first collection is due one billing
+period after activation. When you edit an active schedule in place, sending
+back the same `nextCollectionDueAt` keeps the failure count and retry delay,
+even if you use a different UTC offset.
+
 ## What SDP does and does not give you
 
 You get what you need to **send**, **track** and **reconcile** payments transfer by transfer: status reads, filtered lists, wallet balances, `Idempotency-Key` replay, and a unique `signature` per transfer (see [Basic payment](/docs/payments/send-basic-payment#deduplication)). The public API has no checkout session or invoice object. [Accept payments](/docs/payments/accept-overview) covers the dashboard's payment links and how to build checkout on transfers.
@@ -41635,6 +41642,10 @@ When creating a link through the API, give `expiresAt` an explicit time zone,
 such as `2026-12-31T17:00:00-05:00`. SDP returns the same instant in UTC as
 `2026-12-31T22:00:00.000Z`. Omit `expiresAt` or send `null` for a link that
 never expires.
+
+If the link expires while SDP is signing, the payer gets no transaction.
+A transaction the payer already received can still land after expiry. SDP
+records it as paid with `paidLate` set to `true`.
 
 If SDP cannot read a request's stored expiry, the request list shows the expiry
 as `null`. A request that was awaiting payment appears as expired in the list.
