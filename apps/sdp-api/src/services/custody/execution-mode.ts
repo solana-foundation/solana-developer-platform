@@ -1,6 +1,7 @@
 import { asyncTransactionAdditionalBytes } from "@sdp/custody/client";
 import { CUSTODY_PROVIDER_CAPABILITIES, type CustodyProvider } from "@sdp/types/custody";
 import type { MovementId } from "@sdp/types/movements";
+import { z } from "zod";
 import { getDb } from "@/db/client";
 import { badRequest, walletNotFound } from "@/lib/errors";
 import type { Env } from "@/types/env";
@@ -35,9 +36,14 @@ export function custodyExecutionMode(
     : "sync";
 }
 
-export type CustodyExecutionProfile =
-  | { mode: "sync" }
-  | { mode: "async"; additionalTransactionBytes: number };
+export const custodyExecutionProfileSchema = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("sync") }),
+  z.object({
+    mode: z.literal("async"),
+    additionalTransactionBytes: z.number().int().nonnegative(),
+  }),
+]);
+export type CustodyExecutionProfile = z.infer<typeof custodyExecutionProfileSchema>;
 
 export async function custodyWalletExecutionProfile(
   env: Env,
