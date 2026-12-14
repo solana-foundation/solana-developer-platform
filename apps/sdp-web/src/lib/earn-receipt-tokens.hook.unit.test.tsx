@@ -152,7 +152,7 @@ describe("useProjectEarnHoldings", () => {
     expect(positions).toHaveBeenCalledWith({ sourceType: "wallet", limit: 100 });
   });
 
-  it("drops the valuation when a refresh fails", async () => {
+  it("drops the valuation when a refresh fails, and recovers on the next share change", async () => {
     const positions = servePositions("15");
     positions.mockRejectedValueOnce(new Error("Earn is down"));
     const { result, rerender } = renderHook(
@@ -164,5 +164,16 @@ describe("useProjectEarnHoldings", () => {
     rerender({ balances: [usdc, shares("20")] });
     await waitFor(() => expect(result.current.size).toBe(0));
     expect(positions).toHaveBeenCalledTimes(2);
+
+    // A later share change reads again, and a good read brings the value back.
+    positions.mockResolvedValueOnce({
+      positions: [position("ShareMint", "25")],
+      hasMore: false,
+      nextCursor: null,
+      coverage: "sdp_tracked_positions",
+    });
+    rerender({ balances: [usdc, shares("25")] });
+    await waitFor(() => expect(result.current.get("ShareMint")?.tokenValue).toBe("25"));
+    expect(positions).toHaveBeenCalledTimes(3);
   });
 });

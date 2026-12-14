@@ -393,14 +393,16 @@ function useEarnHoldings(
     revalidateOnFocus: false,
     shouldRetryOnError: false,
   });
-  // SWR keeps the last data through a failed refresh: a valuation it can no longer vouch for
-  // stays out of the total, as when Earn is off.
-  const positions = key === null || error ? undefined : data;
-  const holdings = useMemo(
+  const positions = key === null ? undefined : data;
+  const cachedHoldings = useMemo(
     () => (positions ? toHoldings(positions) : NO_HOLDINGS),
     [positions, toHoldings]
   );
-  const stale = balances && positions ? staleHoldingsSignature(balances, holdings) : "";
+  // SWR keeps the last data through a failed refresh: a valuation it can no longer vouch for
+  // stays out of the total, as when Earn is off. The kept data still watches the balances, so
+  // a later share change reads again and the value comes back.
+  const holdings = error ? NO_HOLDINGS : cachedHoldings;
+  const stale = balances && positions ? staleHoldingsSignature(balances, cachedHoldings) : "";
   const revalidatedFor = useRef("");
   useEffect(() => {
     if (stale === revalidatedFor.current) return;
