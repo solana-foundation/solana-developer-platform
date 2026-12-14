@@ -277,6 +277,8 @@ describe("runEarnCatalogueSyncIfDue", () => {
     } finally {
       vi.useRealTimers();
     }
+    // SAFETY: both mocks stand in for the repository writers, whose inputs are
+    // UpsertEarnStrategyInput; only these three fields are read below.
     const written = [
       ...mocks.upsertStrategy.mock.calls.map(([input]) => input),
       ...mocks.upsertStrategies.mock.calls.flatMap(([inputs]) => inputs),

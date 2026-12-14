@@ -1,7 +1,9 @@
 import { EARN_PROVIDER_CLIENTS } from "@sdp/earn";
 import { supportsLiveMetrics } from "@sdp/earn/capabilities";
+import { isClusterFundableInEnvironment } from "@sdp/earn/support";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
-import { CLUSTER_BY_SDP_ENVIRONMENT, type SolanaCluster } from "@sdp/types/well-known-tokens";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
+import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 
 /**
  * How old a strategy's stored figures may be before mainnet deposit admission
@@ -34,7 +36,7 @@ function coveredByMetricsRefresh(
 ): boolean {
   return (
     EARN_LIVE_METRICS_PROVIDERS.includes(provider) &&
-    hostCluster === CLUSTER_BY_SDP_ENVIRONMENT[environment]
+    isClusterFundableInEnvironment(hostCluster, environment)
   );
 }
 
@@ -52,7 +54,7 @@ export function areEarnFiguresFresh(
   nowMs: number
 ): boolean {
   if (row.metrics_observed_at === null) return false;
-  const observedMs = Date.parse(row.metrics_observed_at);
+  const observedMs = parseStoredTimestamp(row.metrics_observed_at);
   if (!Number.isFinite(observedMs)) return false;
   const maxAgeMs = coveredByMetricsRefresh(row.provider, row.host_cluster, row.environment)
     ? EARN_LIVE_METRICS_MAX_AGE_MS

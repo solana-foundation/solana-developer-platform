@@ -89,11 +89,11 @@ function observationStamp(observedAt: string): string {
 
 /** Only the figure keys of a metadata bag: what a metrics write may touch. */
 function figureKeysOf(metadata: EarnStrategyRiskMetadata): EarnStrategyRiskMetadata {
-  const figures: Record<string, unknown> = {};
+  const figures: EarnStrategyRiskMetadata = {};
   for (const key of EARN_STRATEGY_FIGURE_KEYS) {
     if (Object.hasOwn(metadata, key)) figures[key] = metadata[key];
   }
-  return figures as EarnStrategyRiskMetadata;
+  return figures;
 }
 
 // Static SQL generated from EARN_STRATEGY_FIGURE_KEYS (identifier-safe literals).
@@ -386,6 +386,9 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
       //
       // The stamp predicate is what keeps figures monotonic: a read that
       // started before the stored figures were read matches nothing.
+      //
+      // `metrics_observed_at` dates the stored TVL, so a read that reports no
+      // tvlUsd clears it rather than restamping the previous figure as new.
       const observedAt = observationStamp(input.observedAt);
       const row = await db
         .prepare(
@@ -397,7 +400,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
                     ELSE rate_observed_at
                   END,
                   current_apy = ?,
-                  risk_metadata = risk_metadata || ?::jsonb,
+                  risk_metadata = (risk_metadata - 'tvlUsd') || ?::jsonb,
                   metrics_observed_at = ?::timestamptz,
                   updated_at = sdp_iso_now()
             WHERE provider = ? AND provider_reference = ? AND environment = ?
@@ -445,7 +448,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
                       ELSE strategy.rate_observed_at
                     END,
                     current_apy = incoming.current_apy,
-                    risk_metadata = strategy.risk_metadata || incoming.risk_metadata,
+                    risk_metadata = (strategy.risk_metadata - 'tvlUsd') || incoming.risk_metadata,
                     metrics_observed_at = incoming.observed_at::timestamptz,
                     updated_at = sdp_iso_now()
                FROM incoming
@@ -522,9 +525,12 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
 
       // A row a later catalogue read already wrote (relisted, say) is not this
       // pass's to delist. Stamping the delisting keeps an older pass that
-      // finishes after this one from reactivating the row.
+      // finishes after this one from reactivating the row. A row an earlier
+      // pass already delisted is restamped too, so an older read that still
+      // listed it cannot reactivate it after this newer absence. Operator
+      // deprecations (no `catalogue_delisted_at`) are left alone.
       const observedAt = observationStamp(input.observedAt);
-      const conditions = ["provider = ?", "environment = ?", "status = 'active'"];
+      const conditions = ["provider = ?", "environment = ?"];
       const bindings: unknown[] = [input.provider, input.environment];
       if (input.hostCluster) {
         // COALESCE mirrors mapStrategyRow's NULL rule: a row an older writer left
@@ -538,18 +544,34 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
         bindings.push([...input.listedProviderReferences]);
       }
 
+      // Two updates in one statement. Restamping a tombstone must not name
+      // `status`: migration 0099 clears the marker on any status update that
+      // leaves it unchanged, which would turn the tombstone operator-owned.
+      const scope = conditions.join("\n                AND ");
       const rows = await db
         .prepare(
-          `UPDATE earn_strategies
-              SET status = 'deprecated',
-                  catalogue_delisted_at = sdp_iso_now(),
-                  catalogue_observed_at = ?::timestamptz,
-                  updated_at = sdp_iso_now()
-            WHERE (catalogue_observed_at IS NULL OR catalogue_observed_at <= ?::timestamptz)
-              AND ${conditions.join("\n              AND ")}
-            RETURNING provider_reference`
+          `WITH delisted AS (
+             UPDATE earn_strategies
+                SET status = 'deprecated',
+                    catalogue_delisted_at = sdp_iso_now(),
+                    catalogue_observed_at = ?::timestamptz,
+                    updated_at = sdp_iso_now()
+              WHERE (catalogue_observed_at IS NULL OR catalogue_observed_at <= ?::timestamptz)
+                AND status = 'active'
+                AND ${scope}
+              RETURNING provider_reference
+           ), restamped AS (
+             UPDATE earn_strategies
+                SET catalogue_observed_at = ?::timestamptz
+              WHERE (catalogue_observed_at IS NULL OR catalogue_observed_at <= ?::timestamptz)
+                AND status = 'deprecated'
+                AND catalogue_delisted_at IS NOT NULL
+                AND ${scope}
+              RETURNING id
+           )
+           SELECT provider_reference FROM delisted`
         )
-        .bind(observedAt, observedAt, ...bindings)
+        .bind(observedAt, observedAt, ...bindings, observedAt, observedAt, ...bindings)
         .all<{ provider_reference: string }>();
 
       return (rows.results ?? []).map((row) => row.provider_reference);
@@ -634,9 +656,6 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
         // is the live-metrics one for a row the metrics refresh covers and the
         // catalogue one otherwise, and a row with no stamp never matches.
         const freshness = input.figureFreshness;
-        if (freshness === undefined) {
-          throw new Error("listStrategies: shelfEntries requires figureFreshness");
-        }
         const environmentCluster = CLUSTER_BY_SDP_ENVIRONMENT[input.environment];
         conditions.push(`(COALESCE(earn_strategies.host_cluster, ?) = 'devnet' OR (
           CASE WHEN jsonb_typeof(risk_metadata->'tvlUsd') = 'number'

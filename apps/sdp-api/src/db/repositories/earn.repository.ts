@@ -179,7 +179,7 @@ export interface DeprecateUnlistedEarnStrategiesInput {
   observedAt: string;
 }
 
-export interface ListEarnStrategiesInput {
+interface ListEarnStrategiesBase {
   environment: SdpEnvironment;
   id?: string;
   /** Caller filter, intersected with the server-owned provider allowlist. */
@@ -201,27 +201,6 @@ export interface ListEarnStrategiesInput {
   liquidityTerm?: EarnLiquidityTerm;
   includeInactive?: boolean;
   /**
-   * Server-owned: the Earn shelf's exact `(provider, providerReference)` pairs
-   * for the listed cluster (`earnShelfEntries`), never a caller's filter. Only
-   * those rows are returned, and an EMPTY list returns nothing, so a provider
-   * without entries can never fall through as "unrestricted". Filtering in the
-   * query keeps pagination and totals to the rows the caller can see. Also
-   * applies the mainnet deposit TVL floor; devnet test vaults are exempt.
-   */
-  shelfEntries?: readonly { readonly provider: string; readonly providerReference: string }[];
-  /**
-   * Required with `shelfEntries`: the oldest figures the mainnet TVL floor
-   * still trusts (`earnFigureFreshnessCutoffs`). Rows the metrics refresh
-   * covers (a live-metrics provider on the environment's own cluster) use the
-   * live cutoff; every other row the catalogue cutoff. A row with no stamp
-   * never matches.
-   */
-  figureFreshness?: {
-    liveMetricsProviders: readonly string[];
-    liveMetricsObservedAfter: string;
-    catalogueObservedAfter: string;
-  };
-  /**
    * Server-owned provider allowlist for the catalogue-only listing: the shelf's
    * providers (`EARN_SHELF_PROVIDERS`), never a caller's filter. An EMPTY array
    * returns nothing rather than inverting into "no filter, show everything".
@@ -230,6 +209,38 @@ export interface ListEarnStrategiesInput {
   limit: number;
   offset: number;
 }
+
+/**
+ * A listing either applies the shelf (its entries and the figure freshness
+ * cutoffs together) or neither.
+ */
+export type ListEarnStrategiesInput = ListEarnStrategiesBase &
+  (
+    | { shelfEntries?: undefined; figureFreshness?: undefined }
+    | {
+        /**
+         * Server-owned: the Earn shelf's exact `(provider, providerReference)` pairs
+         * for the listed cluster (`earnShelfEntries`), never a caller's filter. Only
+         * those rows are returned, and an EMPTY list returns nothing, so a provider
+         * without entries can never fall through as "unrestricted". Filtering in the
+         * query keeps pagination and totals to the rows the caller can see. Also
+         * applies the mainnet deposit TVL floor; devnet test vaults are exempt.
+         */
+        shelfEntries: readonly { readonly provider: string; readonly providerReference: string }[];
+        /**
+         * The oldest figures the mainnet TVL floor
+         * still trusts (`earnFigureFreshnessCutoffs`). Rows the metrics refresh
+         * covers (a live-metrics provider on the environment's own cluster) use the
+         * live cutoff; every other row the catalogue cutoff. A row with no stamp
+         * never matches.
+         */
+        figureFreshness: {
+          liveMetricsProviders: readonly string[];
+          liveMetricsObservedAfter: string;
+          catalogueObservedAfter: string;
+        };
+      }
+  );
 
 /**
  * The volatile figures of one stored strategy, as the anomaly check reads them

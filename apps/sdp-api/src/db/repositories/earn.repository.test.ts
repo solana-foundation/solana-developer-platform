@@ -649,6 +649,72 @@ describe("EarnRepository (postgres)", () => {
       expect((await stored()).status).toBe("active");
     });
 
+    it("clears the stored TVL when a newer metrics read reports none", async () => {
+      await seedStrategy({ observedAt: T0, riskMetadata: { tvlUsd: 20_000_000, holders: 4 } });
+      const input = {
+        provider: "veda" as const,
+        providerReference: "vault-usdc-prime",
+        environment: "sandbox" as const,
+        currentApy: "0.05",
+        riskMetadata: { holders: 5 },
+      };
+      expect(await repo.updateStrategyMetrics({ ...input, observedAt: T1 })).toBe(true);
+      let row = await stored();
+      expect(row.risk_metadata).toEqual({ holders: 5 });
+      expect(row.metrics_observed_at).toBe(T1);
+
+      await repo.updateStrategyMetrics({
+        ...input,
+        riskMetadata: { tvlUsd: 20_000_000 },
+        observedAt: T2,
+      });
+      expect(await repo.updateStrategyMetricsBatch([{ ...input, observedAt: T3 }])).toBe(1);
+      row = await stored();
+      expect(row.risk_metadata).toEqual({ holders: 5 });
+      expect(row.metrics_observed_at).toBe(T3);
+    });
+
+    it("keeps a delisted row delisted when an older read relisting it lands after a newer absence", async () => {
+      await seedStrategy({ observedAt: T0 });
+      const delist = (observedAt: string) =>
+        repo.deprecateUnlistedStrategies({
+          provider: "veda",
+          environment: "sandbox",
+          listedProviderReferences: ["other"],
+          observedAt,
+        });
+      expect(await delist(T0)).toEqual(["vault-usdc-prime"]);
+      const delistedAt = (await stored()).catalogue_delisted_at;
+      // A newer pass (read at T2) still finds it absent: restamped, not reported again.
+      expect(await delist(T2)).toEqual([]);
+      let row = await stored();
+      expect(row.catalogue_observed_at).toBe(T2);
+      expect(row.catalogue_delisted_at).toBe(delistedAt);
+      // An older pass (read at T1) saw it listed, and finishes last.
+      await repo.upsertStrategy(strategyInput({ observedAt: T1 }));
+      row = await stored();
+      expect(row.status).toBe("deprecated");
+      expect(row.catalogue_observed_at).toBe(T2);
+    });
+
+    it("leaves an operator deprecation unstamped by a delist pass", async () => {
+      await seedStrategy({ observedAt: T0 });
+      await getDb(env).execute(
+        "UPDATE earn_strategies SET status = 'deprecated', catalogue_delisted_at = NULL"
+      );
+      expect(
+        await repo.deprecateUnlistedStrategies({
+          provider: "veda",
+          environment: "sandbox",
+          listedProviderReferences: ["other"],
+          observedAt: T2,
+        })
+      ).toEqual([]);
+      const row = await stored();
+      expect(row.catalogue_observed_at).toBe(T0);
+      expect(row.catalogue_delisted_at).toBeNull();
+    });
+
     it("treats a row written before stamps existed as older than any stamp", async () => {
       await seedStrategy({ observedAt: T0, riskMetadata: { tvlUsd: 9_000_000 } });
       await getDb(env).execute(
@@ -719,12 +785,6 @@ describe("EarnRepository (postgres)", () => {
         offset: 0,
       });
       expect(mirror.total).toBe(1);
-    });
-
-    it("refuses to filter the shelf without freshness cutoffs", async () => {
-      await expect(
-        repo.listStrategies({ environment: "sandbox", shelfEntries: [], limit: 10, offset: 0 })
-      ).rejects.toThrow(/figureFreshness/);
     });
   });
 
