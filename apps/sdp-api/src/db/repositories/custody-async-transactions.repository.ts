@@ -5,9 +5,10 @@ import {
   CUSTODY_ASYNC_CANCELLATION_RETRYABLE_STATUSES,
   CUSTODY_ASYNC_CANCELLATION_STATUSES,
   type CUSTODY_ASYNC_CANCELLATION_TRANSITIONS,
+  CUSTODY_ASYNC_CREATE_REFUSABLE_STATUSES,
+  CUSTODY_ASYNC_DISPATCH_TARGET,
   CUSTODY_ASYNC_TRANSACTION_STATUSES,
   CUSTODY_ASYNC_TRANSACTION_TRANSITIONS,
-  CUSTODY_ASYNC_UNSENT_STATUSES,
   type CustodyAsyncTransactionBinding,
   type CustodyAsyncTransactionStatus,
   type CustodyFinalizedContext,
@@ -58,8 +59,6 @@ const rowSchema = z
     version: z.number(),
     approval_deadline: z.coerce.date(),
     finalized_context: custodyFinalizedContextSchema.nullable(),
-    /** Null is historical uncertainty; false proves this claim has not reached the provider POST. */
-    create_started: z.boolean().nullable(),
     cancel_state: z.enum(CUSTODY_ASYNC_CANCELLATION_STATUSES),
     cancel_attempt: z.number().int().nonnegative(),
     cancel_requested_at: z.coerce.date().nullable(),
@@ -161,26 +160,27 @@ export class CustodyAsyncTransactionsRepository {
     return row;
   }
 
-  async claim(row: CustodyAsyncTransactionRow): Promise<boolean> {
-    return (
-      (await this.db.execute(
-        `UPDATE custody_async_transactions SET status = 'submitting', create_started = false, version = version + 1,
-       updated_at = now() WHERE organization_id = ? AND project_id = ?
-       AND environment = ? AND external_id = ? AND version = ? AND status = 'prepared'`,
-        [...this.values(), row.external_id, row.version]
-      )) === 1
-    );
+  /** Only the winner receives the version it can use to enter provider dispatch. */
+  async claim(row: CustodyAsyncTransactionRow): Promise<CustodyAsyncTransactionRow | null> {
+    return this.advanceDispatch(row, "prepared");
   }
 
-  /** Commit immediately before the provider POST; a lost claim can never send. */
-  async beginCreate(row: CustodyAsyncTransactionRow): Promise<boolean> {
-    const changed = await this.db.execute(
-      `UPDATE custody_async_transactions SET create_started = true, version = version + 1,
-       updated_at = now() WHERE organization_id = ? AND project_id = ? AND environment = ?
-       AND external_id = ? AND version = ? AND status = 'submitting' AND create_started = false`,
-      [...this.values(), row.external_id, row.version]
+  /** Commit immediately before the provider POST. A lost claim can never send. */
+  async beginCreate(row: CustodyAsyncTransactionRow): Promise<CustodyAsyncTransactionRow | null> {
+    return this.advanceDispatch(row, "claimed");
+  }
+
+  private async advanceDispatch(
+    row: CustodyAsyncTransactionRow,
+    from: keyof typeof CUSTODY_ASYNC_DISPATCH_TARGET
+  ): Promise<CustodyAsyncTransactionRow | null> {
+    const changed = await this.db.queryOne<Record<string, unknown>>(
+      `UPDATE custody_async_transactions SET status = ?, version = version + 1, updated_at = now()
+       WHERE organization_id = ? AND project_id = ? AND environment = ?
+       AND external_id = ? AND version = ? AND status = ? RETURNING *`,
+      [CUSTODY_ASYNC_DISPATCH_TARGET[from], ...this.values(), row.external_id, row.version, from]
     );
-    return changed === 1;
+    return changed === null ? null : rowSchema.parse(changed);
   }
 
   async observe(row: CustodyAsyncTransactionRow, observation: AsyncTransaction): Promise<void> {
@@ -189,6 +189,8 @@ export class CustodyAsyncTransactionsRepository {
       row.provider_transaction_id !== observation.providerId
     )
       throw conflict("Provider execution identity changed");
+    // Before dispatch, only the local owner can establish a refusal.
+    if (Object.hasOwn(CUSTODY_ASYNC_DISPATCH_TARGET, row.status)) return;
     const targets: readonly CustodyAsyncTransactionStatus[] =
       CUSTODY_ASYNC_TRANSACTION_TRANSITIONS[row.status];
     if (!targets.includes(observation.phase)) return;
@@ -306,11 +308,12 @@ export class CustodyAsyncTransactionsRepository {
   }
 
   async refused(row: CustodyAsyncTransactionRow, error: string): Promise<void> {
+    if (!CUSTODY_ASYNC_CREATE_REFUSABLE_STATUSES.some((status) => status === row.status)) return;
     await this.db.execute(
       `UPDATE custody_async_transactions SET status = 'failed', error = ?, version = version + 1,
        updated_at = now() WHERE organization_id = ? AND project_id = ? AND environment = ?
-       AND external_id = ? AND version = ? AND status = ANY(?::text[])`,
-      [error, ...this.values(), row.external_id, row.version, CUSTODY_ASYNC_UNSENT_STATUSES]
+       AND external_id = ? AND version = ? AND status = ?`,
+      [error, ...this.values(), row.external_id, row.version, row.status]
     );
   }
 }

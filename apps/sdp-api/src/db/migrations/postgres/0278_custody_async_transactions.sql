@@ -12,7 +12,7 @@ CREATE TABLE custody_async_transactions (
   unsigned_transaction TEXT NOT NULL,
   fingerprint TEXT NOT NULL,
   principal JSONB NOT NULL CHECK (jsonb_typeof(principal) IN ('object', 'null')),
-  status TEXT NOT NULL CHECK (status IN ('prepared','submitting','pending','executing','completed','failed','cancelled')),
+  status TEXT NOT NULL CHECK (status IN ('prepared','claimed','dispatching','submitting','pending','executing','completed','failed','cancelled')),
   provider_transaction_id TEXT,
   provider_status TEXT,
   signature TEXT,

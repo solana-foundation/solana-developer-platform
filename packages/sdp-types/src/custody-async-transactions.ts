@@ -4,6 +4,9 @@ import { CUSTODY_PROVIDERS } from "./custody";
 /** Provider-owned execution never uses the input transaction blockhash as an approval deadline. */
 export const CUSTODY_ASYNC_TRANSACTION_STATUSES = [
   "prepared",
+  "claimed",
+  "dispatching",
+  // Older dispatchers wrote "submitting" without proving whether the POST began.
   "submitting",
   "pending",
   "executing",
@@ -13,10 +16,20 @@ export const CUSTODY_ASYNC_TRANSACTION_STATUSES = [
 ] as const;
 export type CustodyAsyncTransactionStatus = (typeof CUSTODY_ASYNC_TRANSACTION_STATUSES)[number];
 
+/** Only the worker that wins both versioned transitions may send a create. */
+export const CUSTODY_ASYNC_DISPATCH_TARGET = {
+  prepared: "claimed",
+  claimed: "dispatching",
+} as const satisfies Partial<Record<CustodyAsyncTransactionStatus, CustodyAsyncTransactionStatus>>;
+
+const PROVIDER_OUTCOMES = ["pending", "executing", "completed", "failed", "cancelled"] as const;
+
 export const CUSTODY_ASYNC_TRANSACTION_TRANSITIONS = {
-  prepared: ["submitting", "failed"],
-  submitting: ["pending", "executing", "completed", "failed", "cancelled"],
-  pending: ["pending", "executing", "completed", "failed", "cancelled"],
+  prepared: [CUSTODY_ASYNC_DISPATCH_TARGET.prepared, "failed"],
+  claimed: [CUSTODY_ASYNC_DISPATCH_TARGET.claimed, "failed"],
+  dispatching: PROVIDER_OUTCOMES,
+  submitting: PROVIDER_OUTCOMES,
+  pending: PROVIDER_OUTCOMES,
   executing: ["executing", "completed", "failed", "cancelled"],
   completed: [],
   failed: [],
@@ -26,10 +39,11 @@ export const CUSTODY_ASYNC_TRANSACTION_TRANSITIONS = {
   readonly CustodyAsyncTransactionStatus[]
 >;
 
-/** A pre-create refusal is definitive only in these ledger states. */
-export const CUSTODY_ASYNC_UNSENT_STATUSES = [
+/** Only the creator can report a definitive refusal after the dispatch fence. */
+export const CUSTODY_ASYNC_CREATE_REFUSABLE_STATUSES = [
   "prepared",
-  "submitting",
+  "claimed",
+  "dispatching",
 ] as const satisfies readonly CustodyAsyncTransactionStatus[];
 
 /**
@@ -38,6 +52,8 @@ export const CUSTODY_ASYNC_UNSENT_STATUSES = [
  */
 export const CUSTODY_ASYNC_OPEN_STATUSES = [
   "prepared",
+  "claimed",
+  "dispatching",
   "submitting",
   "pending",
   "executing",

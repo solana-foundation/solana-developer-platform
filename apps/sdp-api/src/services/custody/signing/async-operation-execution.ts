@@ -165,6 +165,8 @@ export async function advanceAsyncOperation(input: {
   const waitingError = refusal ?? (approvalClosed ? APPROVAL_EXPIRED : null);
   switch (row.status) {
     case "prepared":
+    case "claimed":
+    case "dispatching":
     case "submitting":
     case "pending":
     case "executing":

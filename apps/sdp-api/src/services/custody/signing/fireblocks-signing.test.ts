@@ -190,6 +190,21 @@ async function setup(walletId: string) {
   };
 }
 
+async function prepareExecution(input: Awaited<ReturnType<typeof setup>>) {
+  return input.repository.prepare({
+    externalId: input.externalId,
+    custodyWalletId: input.custodyWalletId,
+    movement: input.handle.movement,
+    binding: await input.handle.prepare(),
+    unsignedTransaction: getBase64EncodedWireTransaction(input.transaction),
+    fingerprint: asyncTransactionFingerprint(input.transaction),
+    principal: null,
+    approvalDeadline: input.approvalDeadline,
+    resolvedLookupAccounts: {},
+    reserve: null,
+  });
+}
+
 describe("Fireblocks executes asynchronously", () => {
   it.each([true, false])(
     "claims cancellation once and respects its retry interval (accepted=%s)",
@@ -309,10 +324,13 @@ describe("Fireblocks executes asynchronously", () => {
         changedSince: "2000-01-01T00:00:00.000Z",
       });
     expect((await totals()).get(positionId)?.unsettledMovementCount).toBe(1);
-    await input.repository.claim(row);
-    const claimed = await input.repository.get(claim.attempt.id);
+    const claimed = await input.repository.claim(row);
     assert.isNotNull(claimed);
-    await input.repository.observe(claimed, {
+    expect((await totals()).get(positionId)?.unsettledMovementCount).toBe(1);
+    const dispatching = await input.repository.beginCreate(claimed);
+    assert.isNotNull(dispatching);
+    expect((await totals()).get(positionId)?.unsettledMovementCount).toBe(1);
+    await input.repository.observe(dispatching, {
       phase: "completed",
       providerId: "provider-1",
       providerStatus: "COMPLETED",
@@ -425,7 +443,6 @@ describe("Fireblocks executes asynchronously", () => {
       expect(await input.repository.get(claim.attempt.id)).toMatchObject({
         status: "failed",
         error: "not_sent",
-        create_started: false,
       });
       expect(providerFetch).not.toHaveBeenCalled();
     }
@@ -613,23 +630,12 @@ describe("Fireblocks executes asynchronously", () => {
     "ends a claim that crashed before entering create on %s, without guessing about a sent request",
     async (stop) => {
       const input = await setup(BYOK_WALLET);
-      const prepared = await input.repository.prepare({
-        externalId: input.externalId,
-        custodyWalletId: BYOK_WALLET,
-        movement: input.handle.movement,
-        binding: await input.handle.prepare(),
-        unsignedTransaction: getBase64EncodedWireTransaction(input.transaction),
-        fingerprint: asyncTransactionFingerprint(input.transaction),
-        principal: null,
-        approvalDeadline: input.approvalDeadline,
-        resolvedLookupAccounts: {},
-        reserve: null,
-      });
-      expect(await input.repository.claim(prepared)).toBe(true);
-      const claimed = await input.repository.get(input.externalId);
+      const prepared = await prepareExecution(input);
+      const claimed = await input.repository.claim(prepared);
       assert.isNotNull(claimed);
-      expect(claimed).toMatchObject({ status: "submitting", create_started: false });
-      expect(await advanceAsyncCustodyTransaction(input)).toMatchObject({ status: "submitting" });
+      expect(claimed.status).toBe("claimed");
+      expect(await input.repository.claim(prepared)).toBeNull();
+      expect(await advanceAsyncCustodyTransaction(input)).toMatchObject({ status: "claimed" });
       expect(providerFetch).not.toHaveBeenCalled();
       if (stop === "expiry")
         vi.spyOn(Date, "now").mockReturnValue(input.approvalDeadline.getTime());
@@ -643,16 +649,93 @@ describe("Fireblocks executes asynchronously", () => {
         error: stop === "cancel" ? "not_sent" : "approval_expired",
       });
       // A suspended original dispatcher loses its CAS and cannot enter create after recovery ends it.
-      expect(await input.repository.beginCreate(claimed)).toBe(false);
+      expect(await input.repository.beginCreate(claimed)).toBeNull();
       expect(providerFetch).not.toHaveBeenCalled();
     }
   );
+
+  it("fences a stale refusal once dispatch wins and retains the connection during both stages", async () => {
+    const input = await setup(BYOK_WALLET);
+    const claimed = await input.repository.claim(await prepareExecution(input));
+    assert.isNotNull(claimed);
+    const retire = () =>
+      getDb(env).execute(
+        "UPDATE custody_connections SET status = 'deactivated', deactivated_at = sdp_iso_now() WHERE id = 'cconn_async'"
+      );
+    await expect(retire()).rejects.toThrow(
+      "Open async custody execution still needs this Connection"
+    );
+    const dispatching = await input.repository.beginCreate(claimed);
+    assert.isNotNull(dispatching);
+    expect(dispatching.status).toBe("dispatching");
+    expect(await input.repository.beginCreate(claimed)).toBeNull();
+    await input.repository.refused(claimed, "not_sent");
+    await expect(retire()).rejects.toThrow(
+      "Open async custody execution still needs this Connection"
+    );
+
+    // A crash between the durable transition and the POST leaves no proof of nonexecution.
+    expect(await advanceAsyncCustodyTransaction({ ...input, cancelRequested: true })).toMatchObject(
+      {
+        status: "dispatching",
+        error: null,
+      }
+    );
+    expect(providerFetch.mock.calls.map((args) => new Request(...args).method)).toEqual(["GET"]);
+  });
+
+  it("observes a historical submitting row through missing reads and expiry without a new create", async () => {
+    const input = await setup(BYOK_WALLET);
+    const prepared = await prepareExecution(input);
+    await getDb(env).execute(
+      `UPDATE custody_async_transactions SET status = 'submitting', version = version + 1
+       WHERE id = ? AND status = 'prepared'`,
+      [prepared.id]
+    );
+    const historical = await input.repository.get(input.externalId);
+    assert.isNotNull(historical);
+    expect(await input.repository.beginCreate(historical)).toBeNull();
+    await input.repository.refused(historical, "not_sent");
+    vi.spyOn(Date, "now").mockReturnValue(input.approvalDeadline.getTime());
+    expect(await advanceAsyncCustodyTransaction({ ...input, cancelRequested: true })).toMatchObject(
+      {
+        status: "submitting",
+        error: null,
+      }
+    );
+    providerId = prepared.id;
+    providerFetch.mockImplementationOnce(async () => answer("COMPLETED"));
+    expect(await advanceAsyncCustodyTransaction(input)).toMatchObject({
+      id: prepared.id,
+      status: "completed",
+      signature: chainSignature,
+    });
+    expect(providerFetch.mock.calls.map((args) => new Request(...args).method)).toEqual([
+      "GET",
+      "GET",
+    ]);
+  });
+
+  it("accepts explicit proof that the deadline passed after the fence but before the POST", async () => {
+    const input = await setup(BYOK_WALLET);
+    const begin = input.repository.beginCreate.bind(input.repository);
+    vi.spyOn(input.repository, "beginCreate").mockImplementationOnce(async (row) => {
+      const dispatching = await begin(row);
+      vi.spyOn(Date, "now").mockReturnValue(input.approvalDeadline.getTime());
+      return dispatching;
+    });
+    expect(await advanceAsyncCustodyTransaction(input)).toMatchObject({
+      status: "failed",
+      error: "approval_expired",
+    });
+    expect(providerFetch.mock.calls.map((args) => new Request(...args).method)).toEqual(["GET"]);
+  });
 
   it("keeps a preflight unsent and fences a suspended caller after cancellation wins", async () => {
     const input = await setup(BYOK_WALLET);
     providerFetch.mockImplementationOnce(async () => {
       const waiting = await input.repository.get(input.externalId);
-      expect(waiting).toMatchObject({ status: "submitting", create_started: false });
+      expect(waiting).toMatchObject({ status: "claimed" });
       // Recover as if the original worker stopped during this read. Its old claim must
       // still fail the dispatch CAS if that caller later resumes.
       expect(
@@ -663,7 +746,6 @@ describe("Fireblocks executes asynchronously", () => {
     expect(await advanceAsyncCustodyTransaction(input)).toMatchObject({
       status: "failed",
       error: "not_sent",
-      create_started: false,
     });
     expect(providerFetch.mock.calls.map((args) => new Request(...args).method)).toEqual(["GET"]);
   });
@@ -680,8 +762,7 @@ describe("Fireblocks executes asynchronously", () => {
       });
     await expect(advanceAsyncCustodyTransaction(input)).rejects.toThrow();
     expect(await input.repository.get(input.externalId)).toMatchObject({
-      status: "submitting",
-      create_started: true,
+      status: "dispatching",
     });
     expect((await advanceAsyncCustodyTransaction(await setup(BYOK_WALLET))).status).toBe("pending");
     expect(
@@ -790,7 +871,7 @@ describe("Fireblocks executes asynchronously", () => {
     await expect(advanceAsyncCustodyTransaction(input)).rejects.toThrow();
     vi.spyOn(Date, "now").mockReturnValue(input.approvalDeadline.getTime());
     expect(await advanceAsyncCustodyTransaction(input)).toMatchObject({
-      status: "submitting",
+      status: "dispatching",
       error: null,
     });
     expect(

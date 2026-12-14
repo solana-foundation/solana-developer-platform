@@ -124,22 +124,20 @@ export async function advanceAsyncCustodyTransaction(input: {
       await repo.refused(row, "Execution was stopped before provider submission");
       return requireRow(repo, input.externalId);
     }
-    if (await repo.claim(row)) {
-      row = await requireRow(repo, input.externalId);
-      return submitClaimedTransaction(repo, input.handle, row);
-    }
+    const claimed = await repo.claim(row);
+    if (claimed !== null) return submitClaimedTransaction(repo, input.handle, claimed);
     row = await requireRow(repo, input.externalId);
   }
   switch (row.status) {
-    case "submitting":
-      if (row.create_started === false) {
-        // Only the new claim path writes false. Old workers leave null; the SDK commits
-        // true immediately before its POST. A CAS refusal fences a suspended preflight.
-        if (input.cancelRequested || Date.now() >= row.approval_deadline.getTime())
-          await repo.refused(row, input.cancelRequested ? "not_sent" : "approval_expired");
+    case "claimed":
+      // A stopped preflight loses its dispatch CAS if recovery closes the claim first.
+      if (input.cancelRequested || Date.now() >= row.approval_deadline.getTime()) {
+        await repo.refused(row, input.cancelRequested ? "not_sent" : "approval_expired");
         return requireRow(repo, input.externalId);
       }
-      return observeAsyncTransaction(repo, input.handle, row, input.cancelRequested);
+      return row;
+    case "dispatching":
+    case "submitting": // Historical claims lack dispatch proof. Observe only.
     case "pending":
     case "executing":
       return observeAsyncTransaction(repo, input.handle, row, input.cancelRequested);
@@ -160,6 +158,9 @@ async function submitClaimedTransaction(
   handle: CustodyAsyncTransactionHandle,
   row: CustodyAsyncTransactionRow
 ) {
+  // Only act on the exact version this dispatcher won. An observation or cancellation
+  // that wins concurrently must survive even a definitive refusal from this caller.
+  let owned = row;
   let observation: AsyncTransaction;
   try {
     observation = await handle.create(
@@ -168,24 +169,25 @@ async function submitClaimedTransaction(
       decode(row),
       row.approval_deadline,
       async () => {
-        if (!(await repository.beginCreate(row)))
+        const dispatching = await repository.beginCreate(row);
+        if (dispatching === null)
           throw new AsyncTransactionNotSentError(conflict("Custody dispatch claim changed"));
+        owned = dispatching;
       }
     );
   } catch (error) {
-    const current = await requireRow(repository, row.external_id);
     if (error instanceof CustodyApprovalExpiredError)
-      await repository.refused(current, "approval_expired");
+      await repository.refused(owned, "approval_expired");
     // The durable fence also proves failures before lock acquisition or preflight sent nothing.
     // Once that fence commits, only an explicit SDK refusal can establish nonexecution.
-    else if (error instanceof AsyncCreateNotSentError || current.create_started === false)
-      await repository.refused(current, "not_sent");
+    else if (error instanceof AsyncCreateNotSentError || owned.status === "claimed")
+      await repository.refused(owned, "not_sent");
     else if (error instanceof ProviderCallError && error.outcome === "refused")
-      await repository.refused(current, error.kind);
+      await repository.refused(owned, error.kind);
     else throw error;
     return requireRow(repository, row.external_id);
   }
-  await repository.observe(await requireRow(repository, row.external_id), observation);
+  await repository.observe(owned, observation);
   return requireRow(repository, row.external_id);
 }
 

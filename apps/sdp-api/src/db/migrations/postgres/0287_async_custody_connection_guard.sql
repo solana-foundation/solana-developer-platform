@@ -9,7 +9,7 @@ BEGIN
     WHERE execution.organization_id = OLD.organization_id
       AND execution.project_id = OLD.project_id
       AND execution.binding #>> '{account,connectionId}' = OLD.id
-      AND execution.status IN ('prepared','submitting','pending','executing')
+      AND execution.status IN ('prepared','claimed','dispatching','submitting','pending','executing')
   ) THEN
     RAISE check_violation USING CONSTRAINT = 'custody_connections_async_execution_retained',
       MESSAGE = 'Open async custody execution still needs this Connection';
