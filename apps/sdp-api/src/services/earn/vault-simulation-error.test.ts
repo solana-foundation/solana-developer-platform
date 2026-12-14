@@ -149,13 +149,19 @@ describe("describeVaultSimulationError", () => {
         7004,
         "This withdrawal doesn’t meet the vault minimum. Try a different amount.",
       ],
+      [
+        "WithdrawAmountLessThanWithdrawalPenalty",
+        7049,
+        "Nothing remains after fees. Try a larger amount.",
+      ],
+      ["CannotWithdrawZeroLamports", 7050, "This withdrawal rounds to zero. Try a larger amount."],
     ] as const)("keeps %s actionable when the quote goes stale", (name, code, message) => {
       const error = { InstructionError: [1, { Custom: code }] };
       expect(
         describeVaultSimulationError(error, walletPays, [
           `Program log: AnchorError thrown in programs/kvault/src/operations/vault_operations.rs:325. Error Code: ${name}. Error Number: ${code}. Error Message: Amount below minimum.`,
         ])
-      ).toEqual({ message, raw: JSON.stringify(error), fault: "caller" });
+      ).toEqual({ message, standalone: true, raw: JSON.stringify(error), fault: "caller" });
     });
 
     it("reads a provider-defined code from the program's own AnchorError log line", () => {

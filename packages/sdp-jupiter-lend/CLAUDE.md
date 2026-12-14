@@ -75,9 +75,14 @@ rules.
 
 The [Jupiter programs][programs] check at least 10 underlying atoms on deposits
 and redemption payouts. For USDC and USDT this is 0.00001 tokens. A share
-count alone cannot establish that a redemption meets the minimum. The SDK
-rounds its price per share, so a quote can rule out a payout only when the
-entire rounding interval misses the limit. The on-chain instruction checks
+count alone cannot establish that a redemption meets the minimum.
+
+The SDK rounds the exchange price and its reciprocal to the market's token
+precision. Use the highest 12-decimal price consistent with both rates and
+floor the payout as Jupiter does. Reject a payout below the minimum only if
+even that payout falls short. The liquidity check and Max both require room
+for that payout. This can leave a small amount of liquidity unused. Rates and
+liquidity can still change before execution. The on-chain instruction checks
 the caller's exact minimum against the actual payout.
 
 For deposits, `withDepositAccounts` batches the lending, liquidity reserve,

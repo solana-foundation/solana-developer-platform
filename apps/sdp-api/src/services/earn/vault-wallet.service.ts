@@ -48,6 +48,7 @@ import {
   compileUnsignedVaultTransaction,
   simulateVaultPlan,
   type UnsignedVaultTransaction,
+  type VaultSimulationFailure,
   VaultTransactionTooLargeError,
 } from "./vault-execution.service";
 import { assertVaultExposureWithinCap } from "./vault-exposure";
@@ -238,8 +239,6 @@ function rethrowProviderBuildFailure(error: unknown, operation: string): never {
   rethrowVaultProviderFailure(error);
 }
 
-type VaultSimulationFailure = Extract<Awaited<ReturnType<typeof simulateVaultPlan>>, { ok: false }>;
-
 /**
  * Map a failed simulation verdict to HTTP, shared by every build simulation
  * on this surface: a caller fault (broke owner or fee payer, program refusal)
@@ -255,8 +254,7 @@ function throwSimulationRefusal(
 ): never {
   const slippage =
     simulation.fault === "caller" && isSlippageSimulationFailure(simulation.error, simulation.logs);
-  let message =
-    simulation.fault === "sponsor" ? `${prefix}: ${simulation.error}` : simulation.error;
+  let message = simulation.standalone ? simulation.error : `${prefix}: ${simulation.error}`;
   if (slippage) {
     message = swapFunded
       ? "The swap or deposit would return less than your minimum. Request a fresh quote and try again."

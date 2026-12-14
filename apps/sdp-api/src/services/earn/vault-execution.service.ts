@@ -28,7 +28,10 @@ import {
 } from "@solana/kit";
 import { partiallySignTransactionMessageWithSigners } from "@solana/signers";
 import type { VaultDeadline } from "./vault-deadline";
-import { describeVaultSimulationError } from "./vault-simulation-error";
+import {
+  describeVaultSimulationError,
+  type VaultSimulationVerdict,
+} from "./vault-simulation-error";
 import type { VaultFeeMode } from "./vault-sponsorship";
 
 /**
@@ -441,6 +444,21 @@ function planInstructions(plan: EarnVaultTransactionPlan) {
   return plan.instructions;
 }
 
+export type VaultSimulationFailure = Omit<VaultSimulationVerdict, "message" | "raw"> & {
+  ok: false;
+  error: string;
+  /** Absent when the plan was refused before simulation. */
+  raw?: string;
+  logs: readonly string[];
+};
+
+function failedSimulation(
+  { message, ...verdict }: VaultSimulationVerdict,
+  logs: readonly string[]
+): VaultSimulationFailure {
+  return { ok: false, error: message, ...verdict, logs };
+}
+
 /**
  * Simulate before signing.
  *
@@ -470,20 +488,7 @@ export async function simulateVaultPlan(
       /** Compute units the simulation consumed, when the RPC reports them. */
       unitsConsumed?: bigint;
     }
-  | {
-      ok: false;
-      /** The customer-facing sentence (`VaultSimulationVerdict.message`). */
-      error: string;
-      fault: "caller" | "sponsor";
-      /** See `VaultSimulationVerdict.sponsorCause`; present on sponsor faults. */
-      sponsorCause?: "balance" | "prefund";
-      /**
-       * The chain's own `TransactionError` variant, for operators and logs.
-       * Absent when the plan was refused before the chain was asked.
-       */
-      raw?: string;
-      logs: readonly string[];
-    }
+  | VaultSimulationFailure
 > {
   assertExpectedPlan(input.plan, input.expectedAssetIdentity);
   if (input.plan.providerTransaction !== undefined) {
@@ -505,18 +510,11 @@ export async function simulateVaultPlan(
         .send()
     );
     if (result.value.err) {
-      const verdict = describeVaultSimulationError(
-        result.value.err,
-        input.fee,
-        result.value.logs === null ? [] : result.value.logs
+      const logs = result.value.logs ?? [];
+      return failedSimulation(
+        describeVaultSimulationError(result.value.err, input.fee, logs),
+        logs
       );
-      return {
-        ok: false,
-        error: verdict.message,
-        fault: verdict.fault,
-        raw: verdict.raw,
-        logs: result.value.logs === null ? [] : result.value.logs,
-      };
     }
     const compiled = getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
     return {
@@ -616,19 +614,8 @@ export async function simulateVaultPlan(
   if (result.value.err) {
     // Logs sharpen the verdict: `Custom: 1` alone is unreadable, while the
     // failing program's own log line says "insufficient lamports" outright.
-    const verdict = describeVaultSimulationError(
-      result.value.err,
-      input.fee,
-      result.value.logs ?? []
-    );
-    return {
-      ok: false,
-      error: verdict.message,
-      fault: verdict.fault,
-      ...(verdict.sponsorCause === undefined ? {} : { sponsorCause: verdict.sponsorCause }),
-      raw: verdict.raw,
-      logs: result.value.logs ?? [],
-    };
+    const logs = result.value.logs ?? [];
+    return failedSimulation(describeVaultSimulationError(result.value.err, input.fee, logs), logs);
   }
   const unitsConsumed = result.value.unitsConsumed;
   return {

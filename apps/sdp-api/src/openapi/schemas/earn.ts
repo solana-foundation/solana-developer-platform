@@ -187,7 +187,7 @@ export const earnWalletPositionSchema = z
     }),
     withdrawableShares: earnLiveDecimalAmountSchema.optional().openapi({
       description:
-        "Shares you can withdraw right now. Absent when the live read is " + "unavailable.",
+        "Estimated shares available to withdraw now, subject to the route's limits. Absent when the live read is unavailable.",
     }),
     unlockTimestamp: z
       .string()

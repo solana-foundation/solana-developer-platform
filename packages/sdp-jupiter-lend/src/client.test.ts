@@ -87,6 +87,16 @@ describe("JupiterLendVaultDirectClient", () => {
     );
   }
 
+  function mockRates(assetsPerShare: number, sharesPerAsset: number) {
+    sdk.getLendingTokenDetails.mockResolvedValue({
+      address: shareMint,
+      asset: assetMint,
+      decimals: market.decimals,
+      convertToAssets: new BN(assetsPerShare),
+      convertToShares: new BN(sharesPerAsset),
+    });
+  }
+
   function instruction(programId: PublicKey, payer = owner) {
     return new TransactionInstruction({
       programId,
@@ -117,13 +127,7 @@ describe("JupiterLendVaultDirectClient", () => {
     };
     sdk.getDepositContext.mockResolvedValue(depositContext);
     sdk.getWithdrawContext.mockResolvedValue(withdrawContext);
-    sdk.getLendingTokenDetails.mockResolvedValue({
-      address: shareMint,
-      asset: new PublicKey(market.assetMint),
-      decimals: market.decimals,
-      convertToShares: new BN(950_000),
-      convertToAssets: new BN(1_052_631),
-    });
+    mockRates(1_052_631, 950_000);
     sdk.getOrCreateATAInstruction.mockResolvedValue([instruction(ATA_PROGRAM)]);
     sdk.depositWithMinAmountOut.mockImplementation(() => ({
       accounts: vi.fn(() => ({
@@ -296,13 +300,7 @@ describe("JupiterLendVaultDirectClient", () => {
     it("allows fewer than ten share atoms when the live payment could reach ten", async () => {
       // The SDK rounds both 1.1111112 and 1.1111114 to 1.111111. Nine shares
       // in base units can pay ten even though the displayed rate predicts nine.
-      sdk.getLendingTokenDetails.mockResolvedValue({
-        address: shareMint,
-        asset: assetMint,
-        decimals: market.decimals,
-        convertToShares: new BN(900_000),
-        convertToAssets: new BN(1_111_111),
-      });
+      mockRates(1_111_111, 900_000);
       await expect(
         client().quoteVaultWithdrawal(runtime, {
           providerReference: market.assetMint,
@@ -333,6 +331,68 @@ describe("JupiterLendVaultDirectClient", () => {
       ).resolves.toMatchObject([{ withdrawableShares: "0.00001" }]);
     });
 
+    it("requires liquidity for the highest possible payout and quotes Max consistently", async () => {
+      // 1.0526314 and its reciprocal round to the fixture's SDK rates.
+      // For 4.5 shares, the program pays 4.736841 despite a 4.736839 quote.
+      const quote = (shares: string) =>
+        client().quoteVaultWithdrawal(runtime, { providerReference: market.assetMint, shares });
+      mockJupiterLiquidity("4736840");
+      await expect(quote("4.5")).resolves.toMatchObject({
+        assetsOut: "4.736839",
+        blockingIssues: [
+          {
+            code: "INSUFFICIENT_WITHDRAWAL_LIQUIDITY",
+            message:
+              "Rounding could push the payout above the available 4.73684 USDT. Try a smaller amount.",
+          },
+        ],
+      });
+      await expect(
+        client().readVaultPositions(runtime, {
+          owner: owner.toBase58(),
+          providerReferences: [market.assetMint],
+        })
+      ).resolves.toMatchObject([{ withdrawableShares: "4.499999" }]);
+      await expect(quote("4.499999")).resolves.toMatchObject({ blockingIssues: [] });
+      mockJupiterLiquidity("4736841");
+      await expect(quote("4.5")).resolves.toMatchObject({ blockingIssues: [] });
+    });
+
+    it("uses the SDK's reciprocal to avoid reserving an impossible extra atom", async () => {
+      mockRates(1_073_102, 931_878);
+      // The forward rate alone allows 21.462049 for 20 shares. The reciprocal
+      // narrows the highest compatible exchange price to 1.073102419577.
+      mockJupiterLiquidity("21462048");
+      const request = { providerReference: market.assetMint, shares: "20" };
+      await expect(client().quoteVaultWithdrawal(runtime, request)).resolves.toMatchObject({
+        blockingIssues: [],
+      });
+      mockJupiterLiquidity("21462047");
+      await expect(client().quoteVaultWithdrawal(runtime, request)).resolves.toMatchObject({
+        blockingIssues: [{ code: "INSUFFICIENT_WITHDRAWAL_LIQUIDITY" }],
+      });
+    });
+
+    it("never displays a payout above what both rounded rates permit", async () => {
+      // An exchange price of 1.00010051 rounds up to 1.000101, but its
+      // inverse rules out paying the 20.00202 that rate alone predicts.
+      mockRates(1_000_101, 999_900);
+      mockJupiterLiquidity("20002010");
+      await expect(
+        client().quoteVaultWithdrawal(runtime, {
+          providerReference: market.assetMint,
+          shares: "20",
+        })
+      ).resolves.toMatchObject({ assetsOut: "20.00201", blockingIssues: [] });
+    });
+
+    it("rejects rates that cannot come from the same Jupiter price", async () => {
+      mockRates(1_100_000, 950_000);
+      await expect(
+        client().quoteVaultWithdrawal(runtime, { providerReference: market.assetMint, shares: "1" })
+      ).rejects.toMatchObject({ code: "PROGRAM_MISMATCH" });
+    });
+
     it("shows nothing withdrawable when market liquidity cannot cover the minimum", async () => {
       mockJupiterLiquidity("9");
       await expect(
@@ -355,13 +415,7 @@ describe("JupiterLendVaultDirectClient", () => {
 
     it("hides Max if the liquidity cap leaves only a sub-minimum payout", async () => {
       mockJupiterLiquidity("10");
-      sdk.getLendingTokenDetails.mockResolvedValue({
-        address: shareMint,
-        asset: assetMint,
-        decimals: market.decimals,
-        convertToShares: new BN(909_091),
-        convertToAssets: new BN(1_100_000),
-      });
+      mockRates(1_100_000, 909_091);
       await expect(
         client().readVaultPositions(runtime, {
           owner: owner.toBase58(),
@@ -498,7 +552,7 @@ describe("JupiterLendVaultDirectClient", () => {
         expect.objectContaining({
           owner: owner.toBase58(),
           shares: "2000",
-          withdrawableShares: "95.000053",
+          withdrawableShares: "95.000008",
           tokenValue: "2105.262",
         }),
       ]);

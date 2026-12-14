@@ -56,8 +56,10 @@ export type VaultFeeAttribution =
   | { kind: "caller-provided"; feePayer: string };
 
 export interface VaultSimulationVerdict {
-  /** The sentence a customer reads. Never carries the raw variant. */
+  /** The reason for the failure, without the operation prefix. */
   message: string;
+  /** The message already explains the operation and can stand on its own. */
+  standalone?: true;
   /**
    * The chain's own `TransactionError`, quoted-JSON, capped at 2000 chars: the
    * value an operator greps saved logs for. Callers place it in API `details`
@@ -373,9 +375,16 @@ function describeInstructionFailure(
   index: unknown,
   detail: unknown,
   logs: readonly string[]
-): string {
-  const rejected = (reason: string) =>
-    `instruction at index ${String(index)} was rejected: ${reason}`;
+): VaultSimulationVerdictBody {
+  const rejected = (reason: string): VaultSimulationVerdictBody => ({
+    fault: "caller",
+    message: `instruction at index ${String(index)} was rejected: ${reason}`,
+  });
+  const amountRefusal = (message: string): VaultSimulationVerdictBody => ({
+    fault: "caller",
+    standalone: true,
+    message,
+  });
   if (typeof detail === "string") {
     return rejected(
       INSTRUCTION_ERROR_DETAILS.get(detail) ?? `it failed with ${humanizeVariantName(detail)}`
@@ -391,15 +400,17 @@ function describeInstructionFailure(
       const own = anchorErrorFromLogs(logs, code);
       switch (own?.name) {
         case "DepositAmountBelowMinimum":
-          return "This deposit is below the vault minimum.";
+          return amountRefusal("This deposit is below the vault minimum.");
         // biome-ignore lint/security/noSecrets: public Kamino Anchor error name.
         case "WithdrawAmountBelowMinimum":
-          return "This withdrawal doesn’t meet the vault minimum. Try a different amount.";
+          return amountRefusal(
+            "This withdrawal doesn’t meet the vault minimum. Try a different amount."
+          );
         // biome-ignore lint/security/noSecrets: public Kamino Anchor error name.
         case "WithdrawAmountLessThanWithdrawalPenalty":
-          return "Nothing remains after fees. Try a larger amount.";
+          return amountRefusal("Nothing remains after fees. Try a larger amount.");
         case "CannotWithdrawZeroLamports":
-          return "This withdrawal rounds to zero. Try a larger amount.";
+          return amountRefusal("This withdrawal rounds to zero. Try a larger amount.");
         default:
           return rejected(describeCustomProgramError(code, own));
       }
@@ -533,10 +544,7 @@ function describeVerdictBody(
       const refined = describeInstructionFailureFromLogs(logs, fee);
       if (refined) return refined;
       const [index, detail] = instruction;
-      return {
-        message: describeInstructionFailure(index, detail, logs),
-        fault: "caller",
-      };
+      return describeInstructionFailure(index, detail, logs);
     }
 
     const rent = record.InsufficientFundsForRent;

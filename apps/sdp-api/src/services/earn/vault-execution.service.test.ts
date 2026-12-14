@@ -403,6 +403,31 @@ describe("vault execution validation", () => {
     expect(result.fault).toBe("caller");
   });
 
+  it("preserves a standalone amount refusal and its raw program error", async () => {
+    const err = { InstructionError: [1, { Custom: 7026 }] };
+    const logs = [
+      "Program log: AnchorError occurred. Error Code: DepositAmountBelowMinimum. Error Number: 7026. Error Message: Amount below minimum.",
+    ];
+    simulateSend.mockResolvedValueOnce({ value: { err, logs } });
+
+    await expect(
+      simulateVaultPlan({
+        deadline: createVaultDeadline(),
+        expectedAssetIdentity: plan.assetIdentity,
+        plan,
+        owner: ownerAddress,
+        fee: { kind: "wallet-pays" },
+      })
+    ).resolves.toEqual({
+      ok: false,
+      fault: "caller",
+      standalone: true,
+      error: "This deposit is below the vault minimum.",
+      raw: JSON.stringify(err),
+      logs,
+    });
+  });
+
   it("translates a fee-payer simulation failure into a readable verdict", async () => {
     simulateSend.mockResolvedValueOnce({ value: { err: "AccountNotFound", logs: [] } });
 
