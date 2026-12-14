@@ -1,8 +1,8 @@
 import {
-  AmountError,
   acceptTokenAmount,
   formatDecimalAmount,
   TokenAmountError,
+  tokenAmountRefusalMessage,
 } from "@sdp/solana/amount";
 import { HASTRA_PAR_MINIMUM_ASSET_ATOMS, TOKEN_DECIMALS, U64_MAX } from "./constants";
 import { SdpHastraError } from "./errors";
@@ -12,20 +12,12 @@ export function canonicalAmount(value: string, label: string): { text: string; a
   try {
     const { baseUnits, canonical } = acceptTokenAmount(value, TOKEN_DECIMALS, { positive: true });
     return { text: canonical, atoms: baseUnits };
-  } catch (cause) {
-    if (
-      cause instanceof TokenAmountError &&
-      (cause.reason === "out_of_range" || cause.reason === "not_positive")
-    ) {
-      throw new SdpHastraError("INVALID_AMOUNT", `${label} must be between one atom and u64::MAX.`);
-    }
-    if (cause instanceof AmountError) {
-      throw new SdpHastraError(
-        "INVALID_AMOUNT",
-        `${label} is not usable at the ${TOKEN_DECIMALS}-decimal token scale: ${cause.message}`
-      );
-    }
-    throw cause;
+  } catch (error) {
+    if (!(error instanceof TokenAmountError)) throw error;
+    throw new SdpHastraError(
+      "INVALID_AMOUNT",
+      tokenAmountRefusalMessage(label, error.reason, TOKEN_DECIMALS)
+    );
   }
 }
 

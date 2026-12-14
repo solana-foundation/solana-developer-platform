@@ -118,7 +118,7 @@ const earnStrategySchema = z
     }),
     withdrawalSlippage: earnStrategySlippagePolicySchema.nullable().openapi({
       description:
-        "Quote protection supported for withdrawals. Preparation derives the minimum output from the live quote and chosen tolerance.",
+        "Slippage policy for instant withdrawals. A null policy means the strategy cannot enforce a minimum payout. Check the selected option’s minimum before signing.",
     }),
     hostCluster: z.enum(["devnet", "mainnet-beta"]).openapi({
       description: "The cluster the strategy runs on.",
@@ -187,7 +187,7 @@ export const earnWalletPositionSchema = z
     }),
     withdrawableShares: earnLiveDecimalAmountSchema.optional().openapi({
       description:
-        "Shares you can withdraw right now. Absent when the live read is " + "unavailable.",
+        "Estimated shares available to withdraw now, subject to the route's limits. Absent when the live read is unavailable.",
     }),
     unlockTimestamp: z
       .string()

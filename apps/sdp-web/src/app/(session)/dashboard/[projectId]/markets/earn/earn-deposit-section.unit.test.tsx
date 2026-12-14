@@ -281,7 +281,7 @@ describe("Earn deposit section", () => {
     await user.click(screen.getByRole("button", { name: "Max" }));
     expect(amount.value).toBe("1234.5");
     await choose(user, "Pay with", "PYUSD");
-    expect(amountHint()).toBe("More than the 250 PYUSD in this wallet.");
+    expect(amountHint()).toBe("Enter 250 PYUSD or less.");
     expect(review().hasAttribute("disabled")).toBe(true);
     await user.click(screen.getByRole("button", { name: "Max" }));
     expect(amount.value).toBe("250");
@@ -294,7 +294,7 @@ describe("Earn deposit section", () => {
     renderDeposit();
     const amount = screen.getByLabelText("Amount");
     await user.type(amount, "1234.51");
-    expect(amountHint()).toBe("More than the 1,234.5 USDC in this wallet.");
+    expect(amountHint()).toBe("Enter 1,234.5 USDC or less.");
     expect(amount.getAttribute("aria-invalid")).toBe("true");
     expect(review().hasAttribute("disabled")).toBe(true);
     await user.keyboard("{Backspace}");
@@ -302,19 +302,85 @@ describe("Earn deposit section", () => {
     expect(review().hasAttribute("disabled")).toBe(false);
   });
 
+  it("does not recommend a zero amount for an empty balance", () => {
+    stubFundingWallets(testFundingWallet("wallet", "Treasury", []));
+    renderDeposit();
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "1" } });
+    expect(amountHint()).toBe("No USDC available in this wallet.");
+    expect(review().hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Max" })).toBeNull();
+  });
+
+  it("checks the wallet balance even with a long string of trailing zeros", async () => {
+    renderDeposit();
+    const amount = screen.getByLabelText("Amount");
+    fireEvent.change(amount, { target: { value: `1234.51${"0".repeat(80)}` } });
+    expect(review().hasAttribute("disabled")).toBe(true);
+    await act(async () => fireEvent.submit(depositForm()));
+    expect(mocks.deposit).not.toHaveBeenCalled();
+
+    fireEvent.change(amount, { target: { value: `1234.5${"0".repeat(80)}` } });
+    expect(review().hasAttribute("disabled")).toBe(false);
+  });
+
   it("gates nothing on a balance that didn't load", async () => {
     const user = userEvent.setup();
     stubFundingWallets(testFundingWallet("wallet", "Treasury", undefined));
     renderDeposit();
-    expect(amountHint()).toBe(
-      "This wallet's balance didn't load. SDP checks it when it prepares the deposit."
-    );
+    expect(amountHint()).toBe("Balance unavailable. We’ll check it at review.");
     expect(screen.queryByRole("button", { name: "Max" })).toBeNull();
     await user.type(screen.getByLabelText("Amount"), "5000");
     expect(review().hasAttribute("disabled")).toBe(false);
     await user.click(screen.getByRole("combobox", { name: "Pay with" }));
     const options = await screen.findAllByRole("option");
     expect(options.map((option) => option.textContent)).toEqual(["USDC", "USDG", "PYUSD", "USDT"]);
+  });
+
+  it("explains excess digits on paste and accepts extra trailing zeros", async () => {
+    const user = userEvent.setup();
+    mocks.deposit.mockRejectedValue(new Error("Try again."));
+    renderDeposit();
+    const input = screen.getByLabelText<HTMLInputElement>("Amount");
+    await user.type(input, "10");
+    input.select();
+    await user.paste("0.1234567");
+    expect(input.value).toBe("0.1234567");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(amountHint()).toBe("Use up to 6 decimal places.");
+    expect(review().hasAttribute("disabled")).toBe(true);
+    await act(async () => fireEvent.submit(depositForm()));
+    expect(mocks.deposit).not.toHaveBeenCalled();
+    await user.keyboard("{Backspace}0");
+    expect(input.value).toBe("0.1234560");
+    expect(review().hasAttribute("disabled")).toBe(false);
+    await user.click(review());
+    expect(mocks.deposit.mock.calls[0]?.[0]).toMatchObject({ amount: { value: "0.123456" } });
+  });
+
+  it("uses the same amount and retry key for equivalent decimal inputs", async () => {
+    const user = userEvent.setup();
+    mocks.deposit.mockRejectedValue(new Error("Try again."));
+    renderDeposit();
+    const amount = screen.getByLabelText("Amount");
+    await user.type(amount, " 2. ");
+    await user.click(review());
+    expect(mocks.deposit.mock.calls[0]?.[0]).toMatchObject({ amount: { value: "2" } });
+    await user.clear(amount);
+    await user.type(amount, "2.00");
+    await user.click(review());
+    expect(mocks.deposit.mock.calls[1]).toEqual(mocks.deposit.mock.calls[0]);
+  });
+
+  it.each([
+    ["0", "Enter a number greater than zero."],
+    ["1e2", "Enter a number greater than zero."],
+    ["9".repeat(90), "Enter a smaller amount or use fewer decimal places."],
+  ])("rejects %s at the field before storing a request", async (amount, message) => {
+    renderDeposit();
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: amount } });
+    await act(async () => fireEvent.submit(depositForm()));
+    expect(amountHint()).toBe(message);
+    expect(mocks.deposit).not.toHaveBeenCalled();
   });
 
   it("names an amount left empty instead of preparing it", async () => {
@@ -507,6 +573,24 @@ describe("Earn deposit section", () => {
       expect.objectContaining({ slippageBps: 100 }),
       expect.any(String)
     );
+  });
+
+  it("keeps swap protection separate when the vault can't enforce a share minimum", async () => {
+    const user = userEvent.setup();
+    const swap = swapDeposit();
+    mocks.deposit.mockResolvedValue({ ...swap, terms: { ...swap.terms, minimum: null } });
+    renderDeposit({ ...steakhouse, depositSlippage: null });
+    expect(screen.queryByText("Slippage tolerance")).toBeNull();
+    await choose(user, "Pay with", "PYUSD");
+    expect(tolerance().textContent).toBe("0.02%");
+    const help = { name: /This only protects the Jupiter swap/ };
+    expect(screen.getByRole("button", help)).toBeDefined();
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    expect(mocks.deposit.mock.calls[0]?.[0]).toMatchObject({ slippageBps: 2 });
+    expect(await screen.findByRole("button", { name: "Deposit 10 PYUSD" })).toBeDefined();
+    expect(screen.queryByText("Minimum shares received")).toBeNull();
+    expect(screen.getByRole("button", help)).toBeDefined();
   });
 
   it("prepares a Mainnet deposit in the chosen stablecoin and reviews the swap before signing", async () => {

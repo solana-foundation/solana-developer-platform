@@ -2,7 +2,7 @@ import {
   type AcceptedTokenAmount,
   acceptTokenAmount,
   TokenAmountError,
-  type TokenAmountRefusal,
+  tokenAmountRefusalMessage,
 } from "@sdp/solana/amount";
 import { SdpWisdomTreeError } from "./errors";
 
@@ -26,27 +26,10 @@ export function acceptAtMintScale(amount: string, decimals: number, what: string
     return acceptTokenAmount(amount, decimals, { positive: true });
   } catch (error) {
     if (!(error instanceof TokenAmountError)) throw error;
-    throw new SdpWisdomTreeError("INVALID_AMOUNT", refusal(error.reason, amount, decimals, what));
-  }
-}
-
-function refusal(reason: TokenAmountRefusal, amount: string, decimals: number, what: string) {
-  switch (reason) {
-    case "invalid":
-      return `${what} must be a plain positive decimal string; received "${amount}".`;
-    case "too_precise":
-      return (
-        `${what} of ${amount} is finer than the mint's ${decimals} decimals; ` +
-        "refusing rather than silently moving a different amount."
-      );
-    case "not_positive":
-      return `${what} must be greater than zero.`;
-    case "out_of_range":
-      return `${what} of ${amount} does not fit an SPL token amount.`;
-    default: {
-      const unhandled: never = reason;
-      throw new Error(`Unhandled token amount refusal: ${String(unhandled)}`);
-    }
+    throw new SdpWisdomTreeError(
+      "INVALID_AMOUNT",
+      tokenAmountRefusalMessage(what, error.reason, decimals)
+    );
   }
 }
 

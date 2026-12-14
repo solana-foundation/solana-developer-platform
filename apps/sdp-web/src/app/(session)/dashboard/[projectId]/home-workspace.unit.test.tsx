@@ -259,6 +259,43 @@ describe("Overview (HomeWorkspace)", () => {
     expect(balance.queryByText("kUSDC")).toBeNull();
   });
 
+  it("counts an Earn deposit in the total at its deposit-token value", () => {
+    const receiptMint = "Rcpt1TokenMint11111111111111111111111111111";
+    vi.spyOn(earnReceiptTokens, "useProjectEarnHoldings").mockReturnValue(
+      new Map([
+        [
+          receiptMint,
+          {
+            label: "RockawayX RWA USDC",
+            tokenMint: USDC_MINT,
+            shares: "4.771955",
+            tokenValue: "5.02",
+          },
+        ],
+      ])
+    );
+    renderOverview({
+      totalBalance: 194.86,
+      balances: [
+        {
+          token: "USDC",
+          mint: USDC_MINT,
+          amount: "194884508",
+          uiAmount: "194.884508",
+          decimals: 6,
+          usdPrice: 0.99988,
+          usdValue: 194.86,
+        },
+        { token: "ROC", mint: receiptMint, amount: "4771955", uiAmount: "4.771955", decimals: 6 },
+      ],
+    });
+    const balance = within(requireSection("balance"));
+    // 194.86 + 5.02 × 0.99988, the USDC quote from the same read.
+    expect(balance.getByText("$199.88")).toBeTruthy();
+    expect(balance.getByText("$5.02")).toBeTruthy();
+    expect(balance.queryByRole("button", { name: /no price feed/ })).toBeNull();
+  });
+
   it("counts today's payments when one moved a token with no price, never adding SOL to dollars", () => {
     mocks.swr["dashboard-home-activity"] = {
       data: {

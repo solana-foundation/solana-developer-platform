@@ -589,7 +589,7 @@ describe("expired strategy escrow recovery", () => {
           recovery: { actor },
         })
       )
-    ).rejects.toThrow("No supported withdrawal route");
+    ).rejects.toThrow("Withdrawals are unavailable right now.");
     expect(mocks.read).toHaveBeenCalledTimes(2);
   });
 

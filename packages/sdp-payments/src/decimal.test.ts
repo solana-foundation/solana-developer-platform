@@ -131,6 +131,12 @@ describe("divideDecimalAmounts", () => {
 });
 
 describe("prorateDecimalAmount", () => {
+  it("uses the mint's precision even when the value omits trailing zeroes", () => {
+    assert.equal(prorateDecimalAmount("1", "1", "2", 6), "0.5");
+    assert.equal(prorateDecimalAmount("1", "1", "3", 6), "0.333333");
+    assert.equal(prorateDecimalAmount("1.234567", "1", "2", 2), "0.617283");
+  });
+
   it("keeps an exact share at the amount's scale", () => {
     assert.equal(prorateDecimalAmount("10.00", "1", "2"), "5");
     assert.equal(prorateDecimalAmount("10.00", "3", "3"), "10");

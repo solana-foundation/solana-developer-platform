@@ -1,11 +1,46 @@
 import {
   AmountError,
+  acceptTokenAmount,
   decimalScale,
   formatDecimalAmount,
   parseDecimalAmount,
+  TokenAmountError,
 } from "@sdp/solana/amount";
 import { EARN_SWAP_MAX_SLIPPAGE_BPS } from "@sdp/types/earn";
-import { badRequest } from "@/lib/errors";
+import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
+import { AppError, badRequest } from "@/lib/errors";
+
+/** Check the requested token amount before exposure arithmetic or conversion to shares. */
+export function assertStrategyTokenAmount(
+  amount: { mint: string; value: string },
+  direction: "deposit" | "withdraw"
+): void {
+  const token = WELL_KNOWN_TOKEN_BY_MINT.get(amount.mint);
+  if (token === undefined) {
+    // Catalogue sync admits only known deposit tokens. Older positions can
+    // still exit using their live value and the share mint's actual scale.
+    if (direction === "withdraw") return;
+    throw badRequest("This strategy's deposit token is unsupported.");
+  }
+  try {
+    acceptTokenAmount(amount.value, token.decimals, { positive: true });
+  } catch (error) {
+    if (!(error instanceof TokenAmountError)) throw error;
+    if (error.reason === "too_precise")
+      throw badRequest(`${token.symbol} supports up to ${token.decimals} decimal places.`);
+    if (error.reason === "out_of_range")
+      throw badRequest(`This amount is too large for ${token.symbol}.`);
+    throw badRequest(error.message);
+  }
+}
+
+/** A readable quote whose protected minimum would round down to zero. */
+export class StrategyOutputTooSmallError extends AppError {
+  constructor() {
+    super("BAD_REQUEST", "Use a larger amount for slippage protection.");
+    this.name = "StrategyOutputTooSmallError";
+  }
+}
 
 /** Quantize a displayed quote at its actual mint scale, rounding protection down. */
 export function strategyOutputFloor(value: string, decimals: number, slippageBps: number): string {
@@ -18,8 +53,7 @@ export function strategyOutputFloor(value: string, decimals: number, slippageBps
   }
   const units = parseDecimalAmount(value, decimals);
   const floor = (units * BigInt(10_000 - slippageBps)) / 10_000n;
-  if (floor <= 0n)
-    throw badRequest("The quoted output is too small for a protected strategy action");
+  if (floor <= 0n) throw new StrategyOutputTooSmallError();
   return formatDecimalAmount(floor, decimals);
 }
 
