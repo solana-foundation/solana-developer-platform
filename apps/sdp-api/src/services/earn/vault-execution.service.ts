@@ -299,17 +299,20 @@ export function bindSponsoredDeposit(
   plan: EarnVaultTransactionPlan,
   requestId: string,
   sponsor: Address
-): EarnVaultTransactionPlan {
+): { plan: EarnVaultTransactionPlan; compact: boolean } {
   const full = appendVaultRequestMemo(plan, "strategy-deposit", requestId);
   const table = plan.lookupTableIfOversized;
-  if (table === undefined || plan.lookupTables.length > 0) return full;
-
   const fits = (bound: EarnVaultTransactionPlan) =>
     getTransactionMessageSize(vaultTransactionMessage(bound, sponsor, SIZING_LIFETIME, {})) <=
     SOLANA_TRANSACTION_SIZE_LIMIT_BYTES;
-  if (fits(full)) return full;
+  if (table === undefined || plan.lookupTables.length > 0 || fits(full)) {
+    return { plan: full, compact: false };
+  }
   const compact = appendVaultRequestMemo(plan, "strategy-deposit", requestId, { compact: true });
-  return fits(compact) ? compact : { ...compact, lookupTables: [table] };
+  return {
+    plan: fits(compact) ? compact : { ...compact, lookupTables: [table] },
+    compact: true,
+  };
 }
 
 export interface CompileUnsignedVaultTransactionInput extends VaultPlanExecutionScope {

@@ -1244,6 +1244,7 @@ function observeDepositPricing(
       const nowSeconds = BigInt(Math.floor(Date.now() / 1000));
       const elapsed = nowSeconds > issuedAt ? nowSeconds - issuedAt : 0n;
       const accrued = elapsed * perSecond;
+      // biome-ignore lint/complexity/useMathMinMax: Math.min rejects bigint operands.
       vested = accrued < rewardsAvailable ? accrued : rewardsAvailable;
     }
     netAum =

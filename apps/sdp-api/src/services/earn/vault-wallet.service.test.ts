@@ -980,8 +980,66 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     expect(await countRows("earn_wallet_transactions")).toBe(0);
     expect(await countRows("earn_movements")).toBe(0);
   });
+});
+
+describe("buildWalletDepositTransaction (direct deposits)", () => {
+  function sponsoredDeposit() {
+    const feePayment = {
+      providerId: "test",
+      getFeePayer: vi.fn(),
+      signAsFeePayer: vi.fn(),
+      getSponsorshipConfiguration: vi.fn(),
+    };
+    const input = depositInput({
+      custodyWalletId: "wallet_strategy_operation",
+      fee: { kind: "sponsored", sponsor: address(SHARE_MINT), feePayment },
+    });
+    return { input, feePayment };
+  }
+
+  it("retries with a compact memo when the provider already requires the fallback table", async () => {
+    const { input, feePayment } = sponsoredDeposit();
+    await seedManagedCustodyWallet(getDb(env), {
+      organizationId: ORG,
+      projectId: PROJECT,
+      provider: "privy",
+      id: "wallet_strategy_operation",
+      publicKey: ownerAddress,
+    });
+    buildVaultDeposit.mockResolvedValue(
+      depositPlan({
+        lookupTables: [VAULT],
+        lookupTableIfOversized: VAULT,
+        instructions: [
+          {
+            ...providerInstruction(),
+            accounts: [{ address: ownerAddress, role: AccountRole.READONLY_SIGNER }],
+          },
+        ],
+      })
+    );
+    simulateVaultPlan.mockRejectedValueOnce(new VaultTransactionTooLargeError(1250, "sponsored"));
+
+    const built = await buildDepositRow(input);
+
+    expect(simulateVaultPlan.mock.calls.map(([{ plan }]) => plan.lookupTables)).toEqual([
+      [VAULT],
+      [VAULT],
+    ]);
+    const memos = simulateVaultPlan.mock.calls.map(([{ plan }]) =>
+      Buffer.from(plan.instructions.at(-1).data, "base64").toString("utf8")
+    );
+    expect(memos).toEqual([
+      `sdp:earn:strategy-deposit:${built.id}`,
+      expect.stringMatching(/^sdp:e:sd:[A-Za-z0-9_-]{22}$/),
+    ]);
+    expect(built.fee_mode).toBe("sponsored");
+    expect(feePayment.signAsFeePayer).not.toHaveBeenCalled();
+    expect(await countRows("earn_wallet_transactions")).toBe(1);
+  });
 
   it("refuses a sponsored deposit that still overflows with the vault table without rebuilding", async () => {
+    const { input, feePayment } = sponsoredDeposit();
     buildVaultDeposit.mockResolvedValue(
       depositPlan({
         lookupTableIfOversized: VAULT,
@@ -989,22 +1047,11 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
       })
     );
     simulateVaultPlan.mockRejectedValueOnce(new VaultTransactionTooLargeError(1500, "sponsored"));
-    const feePayment = {
-      providerId: "test",
-      getFeePayer: vi.fn(),
-      signAsFeePayer: vi.fn(),
-      getSponsorshipConfiguration: vi.fn(),
-    };
 
-    await expect(
-      buildWalletDepositTransaction(
-        env,
-        depositInput({
-          custodyWalletId: "wallet_strategy_operation",
-          fee: { kind: "sponsored", sponsor: address(SHARE_MINT), feePayment },
-        })
-      )
-    ).rejects.toMatchObject({ code: "BAD_REQUEST", details: { reason: "transaction_too_large" } });
+    await expect(buildWalletDepositTransaction(env, input)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      details: { reason: "transaction_too_large" },
+    });
 
     expect(simulateVaultPlan.mock.calls[0]?.[0].plan.lookupTables).toEqual([VAULT]);
     expect(buildVaultDeposit).toHaveBeenCalledTimes(1);

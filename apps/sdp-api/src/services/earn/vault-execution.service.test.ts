@@ -511,7 +511,12 @@ describe("vault lookup-table reads", () => {
         ],
       };
       const id = "earn_wallet_transaction_00000000-0000-4000-8000-000000000001";
-      const bound = execution.bindSponsoredDeposit(deposit, id, feePayerAddress);
+      const { plan: bound, compact: usedCompactMemo } = execution.bindSponsoredDeposit(
+        deposit,
+        id,
+        feePayerAddress
+      );
+      expect(usedCompactMemo).toBe(compact);
       expect(bound.instructions).toEqual(
         execution.appendVaultRequestMemo(deposit, "strategy-deposit", id, { compact }).instructions
       );

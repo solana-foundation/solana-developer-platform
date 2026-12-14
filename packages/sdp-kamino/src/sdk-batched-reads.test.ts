@@ -647,9 +647,12 @@ describe("KaminoVaultDirectClient quote and build request counts", () => {
     await assertFireblocksProposal(plan.value, HOLDER_A);
   });
 
-  it.each([true, false])(
-    "offers the vault table to a separate deposit payer without another read (unset: %s)",
-    async (withoutLookupTable) => {
+  it.each([
+    { withoutLookupTable: false, expected: LOOKUP_TABLE },
+    { withoutLookupTable: true, expected: undefined },
+  ])(
+    "returns the deposit table without another read (withoutLookupTable: $withoutLookupTable)",
+    async ({ withoutLookupTable, expected }) => {
       const sent = chain({ withoutLookupTable });
       const plan = await client(runtime().rpcUrl).buildVaultDeposit(ctx, {
         providerReference: VAULT,
@@ -659,7 +662,7 @@ describe("KaminoVaultDirectClient quote and build request counts", () => {
       });
 
       expect(plan.lookupTables).toEqual([]);
-      expect(plan.lookupTableIfOversized).toBe(withoutLookupTable ? undefined : LOOKUP_TABLE);
+      expect(plan.lookupTableIfOversized).toBe(expected);
       expect(budget(sent)).toMatchObject({
         requests: { getAccountInfo: 1, getMultipleAccounts: 1 },
         rounds: 2,

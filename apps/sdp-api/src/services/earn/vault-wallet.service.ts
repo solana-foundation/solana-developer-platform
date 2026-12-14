@@ -457,6 +457,7 @@ export async function buildWalletDepositTransaction(
       depositAmount
     );
     let plan: EarnVaultTransactionPlan;
+    let compactedLocally = false;
     try {
       const built = await client.buildVaultDeposit(runtime, {
         providerReference: input.providerReference,
@@ -469,15 +470,18 @@ export async function buildWalletDepositTransaction(
         // for caller-signed movements stays PRO-1744, a separate decision.
         ...(rentPayer === undefined ? {} : { rentPayer }),
       });
-      plan =
-        fee.kind === "sponsored" && swapLeg === undefined && !compact
-          ? bindSponsoredDeposit(built, transactionId, fee.sponsor)
-          : appendVaultRequestMemo(
-              swapLeg ? prependSwapLegToVaultPlan(built, swapLeg) : built,
-              "strategy-deposit",
-              transactionId,
-              { compact }
-            );
+      if (fee.kind === "sponsored" && swapLeg === undefined && !compact) {
+        const binding = bindSponsoredDeposit(built, transactionId, fee.sponsor);
+        plan = binding.plan;
+        compactedLocally = binding.compact;
+      } else {
+        plan = appendVaultRequestMemo(
+          swapLeg ? prependSwapLegToVaultPlan(built, swapLeg) : built,
+          "strategy-deposit",
+          transactionId,
+          { compact }
+        );
+      }
     } catch (error) {
       rethrowProviderBuildFailure(error, "wallet deposit");
     }
@@ -519,13 +523,9 @@ export async function buildWalletDepositTransaction(
       owner: address(input.ownerAddress),
       fee,
     }).catch((error: unknown) => {
-      // The fallback table is only selected after trying the compact memo.
-      // Requoting the same direct deposit cannot make it any smaller.
-      if (
-        error instanceof VaultTransactionTooLargeError &&
-        plan.lookupTableIfOversized !== undefined &&
-        plan.lookupTables.includes(plan.lookupTableIfOversized)
-      ) {
+      // A provider can require the same table even with a full memo. Only
+      // skip the rebuild if local sizing already tried the compact binding.
+      if (compactedLocally && error instanceof VaultTransactionTooLargeError) {
         throw directDepositTooLarge(fee);
       }
       throw error;
