@@ -10,6 +10,7 @@ import { SdpWisdomTreeError } from "./errors";
 import { fakeReader, tokenAccountData, wtgxxMintAccountData } from "./fixtures.test-helper";
 import { parseFundMint } from "./mint";
 import { buildWisdomTreeDepositPlan, buildWisdomTreeRedemptionPlan, verifyFundMint } from "./plan";
+import { encodeWisdomTreeFundTokenAccount } from "./token-account";
 import type { WisdomTreeRuntime } from "./types";
 
 const WTGXX = WISDOMTREE_FUNDS[0];
@@ -192,7 +193,10 @@ describe("buildWisdomTreeDepositPlan", () => {
     const reader = fakeReader({
       [WTGXX.mint]: { owner: TOKEN_2022, data: wtgxxMintAccountData() },
       // Owner already holds the fund ATA; the on-receipt USDC ATA does not exist.
-      [ownerFundAta]: { owner: TOKEN_2022, data: tokenAccountData(1n) },
+      [ownerFundAta]: {
+        owner: TOKEN_2022,
+        data: encodeWisdomTreeFundTokenAccount(address(WTGXX.mint), address(OWNER), 1n),
+      },
     });
 
     const plan = await buildWisdomTreeDepositPlan(reader, runtime, depositInput());

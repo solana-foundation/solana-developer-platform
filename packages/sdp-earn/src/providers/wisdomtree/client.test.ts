@@ -381,6 +381,17 @@ describe("listStrategies", () => {
 
 describe("checkDepositEligibility", () => {
   const owner = "OwnerWa11etAddre55555555555555555555555555555";
+  const approvedWallet = {
+    public_key: owner,
+    status: "approved",
+    is_frozen: false,
+    frozen_tokens: [],
+  };
+  const frozenFund = {
+    ticker: WTGXX.exchangeCode,
+    contract_address: WTGXX.mint,
+    chain_id: null,
+  };
   const nonEnumeratingReason =
     "This WisdomTree deposit is unavailable for the selected wallet and fund.";
 
@@ -402,7 +413,7 @@ describe("checkDepositEligibility", () => {
     const fetchMock = stubConnectFetch(
       { body: tokenReply },
       { body: { guid: "org-guid" } },
-      walletsReply([{ public_key: owner, status: "approved" }]),
+      walletsReply([approvedWallet]),
       productsReply([{ exchange_code: WTGXX.exchangeCode, can_trade: true }])
     );
     const verdict = await client.checkDepositEligibility(productionCtx, {
@@ -425,13 +436,102 @@ describe("checkDepositEligibility", () => {
     }
   });
 
+  it("checks all frozen tokens for the selected wallet, fund and network", async () => {
+    const unrelated = [
+      { ticker: "USDC", contract_address: MAINNET_USDC, chain_id: null },
+      {
+        ...frozenFund,
+        contract_address: "0x1111111111111111111111111111111111111111",
+        chain_id: 1,
+      },
+    ];
+    const otherWallet = {
+      ...approvedWallet,
+      public_key: "SomeOtherWallet",
+      is_frozen: true,
+      frozen_tokens: [frozenFund],
+    };
+    const fetchMock = stubConnectFetch(
+      { body: tokenReply },
+      { body: { guid: "org-guid" } },
+      walletsReply([
+        otherWallet,
+        { public_key: "PendingWallet", status: "Pending", frozen_tokens: null },
+        { ...approvedWallet, is_frozen: true, frozen_tokens: unrelated },
+      ]),
+      { body: tradableProducts },
+      walletsReply([
+        { ...approvedWallet, is_frozen: true, frozen_tokens: [...unrelated, frozenFund] },
+      ]),
+      { body: tradableProducts }
+    );
+    const input = { providerReference: WTGXX.mint, owner };
+    assert.deepEqual(await client.checkDepositEligibility(productionCtx, input), {
+      eligible: true,
+    });
+    assertGenericIneligible(await client.checkDepositEligibility(productionCtx, input));
+    assert.equal(fetchMock.mock.callCount(), 6);
+  });
+
+  it("never picks a clean record over another freeze for the same Solana wallet", async () => {
+    stubConnectFetch(
+      { body: tokenReply },
+      { body: { guid: "org-guid" } },
+      walletsReply([
+        approvedWallet,
+        { ...approvedWallet, is_frozen: true, frozen_tokens: [frozenFund] },
+      ]),
+      { body: tradableProducts }
+    );
+    await assert.rejects(
+      client.checkDepositEligibility(productionCtx, { providerReference: WTGXX.mint, owner }),
+      earnError("PROVIDER_UNAVAILABLE")
+    );
+  });
+
+  for (const [label, fields] of [
+    ["absent freeze data", {}],
+    ["missing freeze flag", { frozen_tokens: [] }],
+    ["missing token list", { is_frozen: false }],
+    ["non-boolean flag", { is_frozen: "false", frozen_tokens: [] }],
+    ["invalid token list", { is_frozen: true, frozen_tokens: {} }],
+    ["unidentified freeze", { is_frozen: true, frozen_tokens: [] }],
+    ["contradictory flag", { is_frozen: false, frozen_tokens: [frozenFund] }],
+    ["incomplete token", { is_frozen: true, frozen_tokens: [{ ticker: WTGXX.exchangeCode }] }],
+    ["empty mint", { is_frozen: true, frozen_tokens: [{ ...frozenFund, contract_address: " " }] }],
+    [
+      "malformed fund mint",
+      { is_frozen: true, frozen_tokens: [{ ...frozenFund, contract_address: "garbage" }] },
+    ],
+    [
+      "conflicting fund mint",
+      { is_frozen: true, frozen_tokens: [{ ...frozenFund, contract_address: MAINNET_USDC }] },
+    ],
+    ["conflicting ticker", { is_frozen: true, frozen_tokens: [{ ...frozenFund, ticker: "USDC" }] }],
+    ["conflicting network", { is_frozen: true, frozen_tokens: [{ ...frozenFund, chain_id: 1 }] }],
+    ["invalid network", { is_frozen: true, frozen_tokens: [{ ...frozenFund, chain_id: "1" }] }],
+  ] as const) {
+    it(`reports ${label} on an approved wallet as unavailable`, async () => {
+      stubConnectFetch(
+        { body: tokenReply },
+        { body: { guid: "org-guid" } },
+        walletsReply([{ public_key: owner, status: "Approved", ...fields }]),
+        { body: tradableProducts }
+      );
+      await assert.rejects(
+        client.checkDepositEligibility(productionCtx, { providerReference: WTGXX.mint, owner }),
+        earnError("PROVIDER_UNAVAILABLE", /^Earn provider is temporarily unavailable$/)
+      );
+    });
+  }
+
   it("reads the organization once per bearer token", async () => {
     const fetchMock = stubConnectFetch(
       { body: tokenReply },
       { body: { guid: "org-guid" } },
-      walletsReply([{ public_key: owner, status: "approved" }]),
+      walletsReply([approvedWallet]),
       productsReply([{ exchange_code: WTGXX.exchangeCode, can_trade: true }]),
-      walletsReply([{ public_key: owner, status: "approved" }]),
+      walletsReply([approvedWallet]),
       productsReply([{ exchange_code: WTGXX.exchangeCode, can_trade: true }])
     );
     const input = { providerReference: WTGXX.mint, owner };
@@ -452,11 +552,11 @@ describe("checkDepositEligibility", () => {
     const fetchMock = stubConnectFetch(
       { body: tokenReply },
       { body: { guid: "org-guid" } },
-      walletsReply([{ public_key: owner, status: "approved" }]),
+      walletsReply([approvedWallet]),
       productsReply([{ exchange_code: WTGXX.exchangeCode, can_trade: true }]),
       { body: tokenReply },
       { body: { guid: "org-guid-2" } },
-      walletsReply([{ public_key: owner, status: "approved" }]),
+      walletsReply([approvedWallet]),
       productsReply([{ exchange_code: WTGXX.exchangeCode, can_trade: true }])
     );
     const input = { providerReference: WTGXX.mint, owner };
@@ -475,7 +575,7 @@ describe("checkDepositEligibility", () => {
     stubConnectFetch(
       { body: tokenReply },
       { body: { guid: "org-guid" } },
-      walletsReply([{ public_key: "SomeOtherWallet", status: "approved" }]),
+      walletsReply([{ ...approvedWallet, public_key: "SomeOtherWallet" }]),
       productsReply([{ exchange_code: WTGXX.exchangeCode, can_trade: true }])
     );
     const verdict = await client.checkDepositEligibility(productionCtx, {
@@ -503,7 +603,7 @@ describe("checkDepositEligibility", () => {
     stubConnectFetch(
       { body: tokenReply },
       { body: { guid: "org-guid" } },
-      walletsReply([{ public_key: owner, status: "approved" }]),
+      walletsReply([approvedWallet]),
       productsReply([{ exchange_code: WTGXX.exchangeCode, can_trade: false }])
     );
     const verdict = await client.checkDepositEligibility(productionCtx, {
@@ -517,7 +617,7 @@ describe("checkDepositEligibility", () => {
     stubConnectFetch(
       { body: tokenReply },
       { body: { guid: "org-guid" } },
-      walletsReply([{ public_key: owner, status: "approved" }]),
+      walletsReply([approvedWallet]),
       productsReply([{ exchange_code: "SOME_OTHER_FUND", can_trade: true }])
     );
     const verdict = await client.checkDepositEligibility(productionCtx, {
@@ -555,7 +655,7 @@ describe("checkDepositEligibility", () => {
     stubConnectFetch(
       { body: tokenReply },
       { body: { organisation_guid: "org-guid" } },
-      walletsReply([{ public_key: owner, status: "approved" }]),
+      walletsReply([approvedWallet]),
       productsReply([{ exchange_code: WTGXX.exchangeCode, can_trade: true }])
     );
     const verdict = await client.checkDepositEligibility(productionCtx, {
@@ -597,7 +697,7 @@ describe("checkDepositEligibility", () => {
     stubConnectFetch(
       { body: tokenReply },
       { body: { guid: "org-guid" } },
-      walletsReply([{ public_key: 42, status: "approved" }])
+      walletsReply([{ ...approvedWallet, public_key: 42 }])
     );
     await assert.rejects(
       client.checkDepositEligibility(productionCtx, { providerReference: WTGXX.mint, owner }),
@@ -609,7 +709,7 @@ describe("checkDepositEligibility", () => {
     stubConnectFetch(
       { body: tokenReply },
       { body: { guid: "org-guid" } },
-      walletsReply([{ public_key: owner, status: "approved" }]),
+      walletsReply([approvedWallet]),
       { body: { products: "not-an-array" } }
     );
     await assert.rejects(

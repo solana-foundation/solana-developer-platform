@@ -302,16 +302,19 @@ conditional. These fields do not approve a customer, enforce geography or
 record agreement acceptance. The terms link is a starting point; additional
 product agreements can apply.
 
-Where a provider supports an eligibility check, Earn runs it before building the
-deposit and checks again before broadcasting, including after delayed custody
-signing. A refusal stops new broadcasts while Earn keeps observing any exposed
-signed transaction. Provider outages leave the operation retryable.
+Where a provider supports an eligibility check, Earn runs it during deposit
+preparation and again before the first broadcast, including after delayed
+custody signing. Preparation returns a generic `400 BAD_REQUEST` for an
+ineligible wallet. A later refusal stops the broadcast while Earn keeps
+observing any exposed signed transaction. Provider outages leave the
+operation retryable.
 
-Where the issuer requires an on-chain wallet credential, off-chain approval
-alone is insufficient: the sender must also hold its active credential for the
-selected fund. Missing, burned or frozen credentials block
-new deposits. Unreadable credential state blocks sending until verification
-succeeds. Eligibility can still change before issuer delivery.
+If the issuer requires an on-chain credential, the sender must hold an active
+one. Missing, burned or frozen credentials block new deposits. Even with an
+active credential, Earn refuses a deposit if the issuer reports a freeze on
+the selected fund for that wallet or the wallet's fund token account is
+frozen on-chain. Unreadable state blocks sending until verification succeeds.
+Eligibility can still change before the issuer delivers the shares.
 
 Where a provider has no eligibility check, screen customers yourself and confirm
 the issuer's terms before you offer a strategy. Earn adds no eligibility check

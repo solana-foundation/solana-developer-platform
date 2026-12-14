@@ -127,7 +127,8 @@ export class WisdomTreeVaultDirectClient
         const eligible = await hasWisdomTreeDepositCredential(
           this.createReader(runtime.rpcUrl),
           fund,
-          input.owner
+          input.owner,
+          input.phase
         );
         assertActive();
         return eligible

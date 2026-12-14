@@ -1,5 +1,9 @@
 import { supportsDepositEligibility } from "@sdp/earn/capabilities";
-import type { EarnRuntimeContext, EarnVaultProvider } from "@sdp/earn/types";
+import type {
+  EarnDepositEligibilityInput,
+  EarnRuntimeContext,
+  EarnVaultProvider,
+} from "@sdp/earn/types";
 import { RpcUnavailableError } from "@sdp/rpc/errors";
 import { isRpcUpstreamUnavailable } from "@sdp/rpc/transient";
 import type { EarnDepositEligibility } from "@sdp/types/earn-deposit-eligibility";
@@ -7,6 +11,20 @@ import { type DatabaseBindings, getDb } from "@/db/client";
 import { createPostgresEarnOnboardingRepository } from "@/db/repositories/earn-onboarding.repository.postgres";
 import { badRequest } from "@/lib/errors";
 import { rethrowVaultProviderFailure } from "@/services/earn/vault-refusals";
+
+type WalletEligibilityInput = Omit<EarnDepositEligibilityInput, "customer">;
+
+/** Keep build-time and preflight refusals indistinguishable to the caller. */
+export function depositIneligible(
+  provider: EarnVaultProvider["provider"],
+  owner: string,
+  reason?: string
+) {
+  return badRequest(
+    reason ?? `${provider} reports this wallet as ineligible to receive the instrument.`,
+    { provider, owner, reason }
+  );
+}
 
 /**
  * The provider-side eligibility gate for vault MONEY-IN, capability-dispatched
@@ -26,16 +44,12 @@ import { rethrowVaultProviderFailure } from "@/services/earn/vault-refusals";
 export async function assertVaultDepositEligible(
   client: EarnVaultProvider,
   runtime: EarnRuntimeContext,
-  input: { providerReference: string; owner: string },
+  input: WalletEligibilityInput,
   customerScope?: { organizationId: string; projectId: string; database: DatabaseBindings }
 ): Promise<void> {
   const verdict = await readVaultDepositEligibility(client, runtime, input, customerScope);
   if (!verdict.eligible) {
-    throw badRequest(
-      verdict.reason ??
-        `${client.provider} reports this wallet as ineligible to receive the instrument.`,
-      { provider: client.provider, owner: input.owner, reason: verdict.reason }
-    );
+    throw depositIneligible(client.provider, input.owner, verdict.reason);
   }
 }
 
@@ -43,7 +57,7 @@ export async function assertVaultDepositEligible(
 export async function readVaultDepositEligibility(
   client: EarnVaultProvider,
   runtime: EarnRuntimeContext,
-  input: { providerReference: string; owner: string },
+  input: WalletEligibilityInput,
   customerScope?: { organizationId: string; projectId: string; database: DatabaseBindings }
 ): Promise<EarnDepositEligibility> {
   if (!supportsDepositEligibility(client)) {

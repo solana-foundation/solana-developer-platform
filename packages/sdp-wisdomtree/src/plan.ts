@@ -1,3 +1,4 @@
+import { WISDOMTREE_DEPOSIT_INELIGIBLE_REASON } from "@sdp/earn/providers/wisdomtree/connect";
 import { SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
 import type { WisdomTreeFund } from "@sdp/types/wisdomtree-programs";
 import { WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS } from "@sdp/types/wisdomtree-programs";
@@ -10,6 +11,7 @@ import {
 } from "@solana-program/token-2022";
 import { acceptAtMintScale } from "./amounts";
 import type { WisdomTreeChainAccount, WisdomTreeChainReader } from "./chain";
+import { canReceiveFundTokens } from "./deposit-eligibility";
 import { SdpWisdomTreeError } from "./errors";
 import { assertPlanTargetsCluster } from "./guards";
 import { parseFundMint } from "./mint";
@@ -151,9 +153,15 @@ export async function buildWisdomTreeDepositPlan(
 
   // Measured, not assumed — the contract's `createsShareAccount` is a claim
   // about who paid rent, and only a chain read can make it.
-  const [mintAccount = null, ownerFundAccount = null, onReceiptUsdcAccount = null] =
+  const [mintAccount = null, ownerFundAccount, onReceiptUsdcAccount = null] =
     await reader.getAccounts([fundMint, ownerFundAta, onReceiptUsdcAta]);
   verifyFundMintAccount(mintAccount, runtime, input.fund, "deposit");
+  if (!canReceiveFundTokens(ownerFundAccount, fundMint, input.owner.address)) {
+    throw new SdpWisdomTreeError(
+      "COMPLIANCE_APPROVAL_REQUIRED",
+      WISDOMTREE_DEPOSIT_INELIGIBLE_REASON
+    );
+  }
   const accepted = acceptAtMintScale(input.amount, input.depositDecimals, "Deposit amount");
   const createsShareAccount = ownerFundAccount === null;
 

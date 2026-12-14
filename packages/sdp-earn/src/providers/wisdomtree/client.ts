@@ -64,8 +64,8 @@ export class WisdomTreeEarnClient
     required: true,
     ineligibleReason: WISDOMTREE_DEPOSIT_INELIGIBLE_REASON,
   } as const;
-  // The issuer's own onboarding portal: the dashboard links it verbatim for a
-  // wallet the deposit gate rejects, so the destination moves with the provider.
+  // The dashboard links to Connect's homepage. Confirm the direct KYB URL
+  // and how WisdomTree assigns the business before offering the fund.
   readonly depositEligibilityOnboarding = {
     label: "WisdomTree Connect",
     url: "https://www.wisdomtreeconnect.com",
@@ -146,10 +146,8 @@ export class WisdomTreeEarnClient
   }
 
   /**
-   * The shelf. Production only: WisdomTree deploys on Solana mainnet
-   * exclusively (their sandbox is Ethereum Sepolia), so every other
-   * environment honestly answers an empty shelf and its browse rows arrive
-   * via the sync's PRO-1742 production mirror instead.
+   * SDP registers only mainnet funds. Sandbox browse rows come from the
+   * production mirror, independent of Connect sandbox permissions.
    */
   override async listStrategies(ctx: EarnRuntimeContext): Promise<ProviderStrategySnapshot[]> {
     if (ctx.environment !== "production") {
@@ -207,10 +205,8 @@ export class WisdomTreeEarnClient
           // A government MMF's 7-day yield floats with rates; "fixed" would
           // overstate the promise.
           apyType: "variable",
-          // Primary-market redemption settles after NAV strike and
-          // transfer-agent processing — T+1 in the ordinary '40 Act cycle.
-          // WisdomTree's 2026 dealer-model instant settlement is a secondary
-          // rail SDP does not front, so the conservative term is the honest one.
+          // Keep the one-day estimate until the redemption cutoff and
+          // trading calendar are verified.
           liquidityTerm: "delayed",
           redemptionDelayDays: 1,
           // The issuer curates its own fund; "wisdomtree" is establishable from
@@ -224,11 +220,10 @@ export class WisdomTreeEarnClient
   /**
    * WisdomTree's admission gate, asked API-side before money moves — see
    * `EarnDepositEligibilityProvider` for why. The catalogue reference is first
-   * resolved through SDP's curated registry, then Connect must report both an
-   * approved wallet and a tradable matching exchange code in the mapped
-   * customer child's context (or direct context for standalone tooling). Every valid negative result uses
-   * the same reason so the build route cannot enumerate KYC or
-   * product-entitlement state.
+   * resolved through SDP's curated registry. Connect must approve the wallet,
+   * allow trading the fund and report no freeze for that mint in the mapped
+   * child's context (or direct context for standalone tooling). All negative
+   * verdicts share one reason to avoid revealing the customer's status.
    */
   async checkDepositEligibility(
     ctx: EarnRuntimeContext,
@@ -243,7 +238,7 @@ export class WisdomTreeEarnClient
     }
     return checkWisdomTreeDepositEligibility(ctx, {
       address: input.owner,
-      exchangeCode: fund.exchangeCode,
+      fund,
       customer: input.customer,
     });
   }

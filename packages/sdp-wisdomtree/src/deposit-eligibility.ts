@@ -1,3 +1,4 @@
+import type { EarnDepositEligibilityInput } from "@sdp/earn/types";
 import { SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
 import type { WisdomTreeFund } from "@sdp/types/wisdomtree-programs";
 import { WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS } from "@sdp/types/wisdomtree-programs";
@@ -14,7 +15,7 @@ import {
   getTokenDecoder,
   getTokenSize,
 } from "@solana-program/token-2022";
-import type { WisdomTreeChainReader } from "./chain";
+import type { WisdomTreeChainAccount, WisdomTreeChainReader } from "./chain";
 import { SdpWisdomTreeError } from "./errors";
 
 // The measured issuer-owned Anchor config is 138 bytes, including its trailing policy fields.
@@ -35,6 +36,36 @@ function eligibilityUnavailable(cause?: unknown): SdpWisdomTreeError {
 /** First 8 bytes of sha256("account:ComplianceConfigPDA") — pinned by the real mainnet config fixture. */
 const CONFIG_DISCRIMINATOR = Uint8Array.from([110, 88, 226, 115, 225, 234, 164, 138]);
 
+function isActiveTokenAccount(
+  account: WisdomTreeChainAccount,
+  mint: string,
+  owner: string,
+  amount?: bigint
+): boolean {
+  if (account.owner !== SPL_TOKEN_PROGRAMS["token-2022"]) return false;
+  try {
+    const token = getTokenDecoder().decode(account.data.subarray(0, getTokenSize()));
+    return (
+      token.mint === mint &&
+      token.owner === owner &&
+      token.state === AccountState.Initialized &&
+      (amount === undefined || token.amount === amount)
+    );
+  } catch (cause) {
+    throw eligibilityUnavailable(cause);
+  }
+}
+
+/** A first purchase creates the ATA. An existing account must accept shares. */
+export function canReceiveFundTokens(
+  account: WisdomTreeChainAccount | null | undefined,
+  mint: string,
+  owner: string
+): boolean {
+  if (account === undefined) throw eligibilityUnavailable();
+  return account === null || isActiveTokenAccount(account, mint, owner);
+}
+
 /**
  * Live money-in proof. Never cache a wallet verdict or use a fund-token balance as approval.
  * Layout verified against WTGXX's mainnet config on 2026-12-08: Anchor discriminator,
@@ -45,7 +76,8 @@ const CONFIG_DISCRIMINATOR = Uint8Array.from([110, 88, 226, 115, 225, 234, 164, 
 export async function hasWisdomTreeDepositCredential(
   reader: WisdomTreeChainReader,
   fund: WisdomTreeFund,
-  owner: string
+  owner: string,
+  phase?: EarnDepositEligibilityInput["phase"]
 ): Promise<boolean> {
   const hook = WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS[fund.cluster];
   if (hook === undefined)
@@ -70,15 +102,25 @@ export async function hasWisdomTreeDepositCredential(
     throw eligibilityUnavailable();
   }
   const credentialMint = getAddressDecoder().decode(config.data.subarray(40, 72));
-  const tokenProgram = SPL_TOKEN_PROGRAMS["token-2022"];
+  const tokenProgram = address(SPL_TOKEN_PROGRAMS["token-2022"]);
+  const wallet = address(owner);
   const [credentialAddress] = await findAssociatedTokenPda({
-    owner: address(owner),
+    owner: wallet,
     mint: credentialMint,
-    tokenProgram: address(tokenProgram),
+    tokenProgram,
   });
-  // These depend only on the config, so read both in one round trip. Nothing is cached:
-  // mint changes, a burn, closure or freeze must stop the next new send.
-  const [mint, credential] = await reader.getAccounts([credentialMint, credentialAddress]);
+  // Preparation reads the destination once in the builder's rent check.
+  // All other verdicts, including after signing, must read it here.
+  const accounts = [credentialMint, credentialAddress];
+  if (phase !== "before_build") {
+    const [destination] = await findAssociatedTokenPda({
+      owner: wallet,
+      mint: fundMint,
+      tokenProgram,
+    });
+    accounts.push(destination);
+  }
+  const [mint, credential, destination] = await reader.getAccounts(accounts);
   if (mint === null || mint === undefined || mint.owner !== tokenProgram) {
     throw eligibilityUnavailable();
   }
@@ -88,17 +130,8 @@ export async function hasWisdomTreeDepositCredential(
   } catch (cause) {
     throw eligibilityUnavailable(cause);
   }
-  if (credential === null || credential === undefined) return false;
-  if (credential.owner !== tokenProgram) return false;
-  try {
-    const token = getTokenDecoder().decode(credential.data.subarray(0, getTokenSize()));
-    return (
-      token.mint === credentialMint &&
-      token.owner === owner &&
-      token.amount === 1n &&
-      token.state === AccountState.Initialized
-    );
-  } catch (cause) {
-    throw eligibilityUnavailable(cause);
-  }
+  if (credential === undefined) throw eligibilityUnavailable();
+  if (credential === null || !isActiveTokenAccount(credential, credentialMint, owner, 1n))
+    return false;
+  return phase === "before_build" || canReceiveFundTokens(destination, fundMint, owner);
 }

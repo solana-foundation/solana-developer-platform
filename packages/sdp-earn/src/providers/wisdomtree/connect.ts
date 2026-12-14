@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { EarnProviderId } from "@sdp/types/provider-access";
-import type { z } from "zod";
+import type { WisdomTreeFund } from "@sdp/types/wisdomtree-programs";
+import { z } from "zod";
 import {
   providerNotConfigured,
   providerUnavailable,
@@ -24,14 +25,8 @@ import { type WisdomTreeOrderLookup, wisdomTreeOrderDetailsSchema } from "./orde
  * hourly catalogue cron, so the @sdp/earn dependency rule (nothing heavier
  * than @sdp/types) binds it.
  *
- * ── Wire shapes are documented, not yet measured ────────────────────────────
- * Endpoint paths, parameter names and response fields below come from
- * WisdomTree's published OpenAPI spec and integration guides
- * (docs.wisdomtreeconnect.com, read 2026-08-28). SDP holds no Connect
- * credentials yet, so unlike Ground's client none of this is verified against
- * a live tenant — anything marked UNVERIFIED is the first thing to re-check
- * when credentials arrive, and each is a constant or a single reader so the
- * fix is one edit.
+ * See docs/architecture/wisdomtree-onboarding.md for the Connect contract
+ * and the checks that require a live tenant.
  */
 
 const WISDOMTREE_PROVIDER: EarnProviderId = "wisdomtree";
@@ -51,9 +46,8 @@ const WISDOMTREE_REQUEST_TIMEOUT_MS = 10_000;
 export const WISDOMTREE_SOLANA_BLOCKCHAIN_KEY = "Solana";
 
 /**
- * Wallet `status` values SDP accepts as deposit-eligible. Fail-closed on
- * purpose: the docs type the field as an open string and never enumerate it,
- * so anything not in this set reads as "not approved" until measured.
+ * Connect approval covers wallet registration. A token in an approved
+ * wallet can still be frozen.
  */
 const WISDOMTREE_APPROVED_WALLET_STATUSES: ReadonlySet<string> = new Set(["approved"]);
 
@@ -398,25 +392,46 @@ export async function getWisdomTreeOrganizationGuid(ctx: EarnRuntimeContext): Pr
   throw providerUnavailable("WisdomTree returned an organization response with no guid");
 }
 
-export interface WisdomTreeWalletRecord {
-  wallet_guid?: string;
-  public_key?: string;
-  status?: string;
-}
+const walletListSchema = z.object({ data: z.record(z.string(), z.unknown()) });
+const walletSchema = z.object({
+  wallet_guid: z.string().nullish(),
+  public_key: z.string().nullish(),
+  status: z.string().nullish(),
+  // Only the selected, approved wallet needs to prove its freeze state.
+  is_frozen: z.unknown().optional(),
+  frozen_tokens: z.unknown().optional(),
+});
+const solanaWalletsSchema = z.array(walletSchema);
+const freezeStateSchema = z
+  .object({
+    is_frozen: z.boolean(),
+    frozen_tokens: z.array(
+      z.object({
+        ticker: z.string().trim().min(1),
+        contract_address: z.string().trim().min(1),
+        // This is an EVM network ID. Solana and Stellar both report null.
+        chain_id: z.number().int().positive().nullable(),
+      })
+    ),
+  })
+  .refine(({ is_frozen, frozen_tokens }) => is_frozen === Boolean(frozen_tokens.length));
 
-function readWisdomTreeWalletRecord(value: unknown): WisdomTreeWalletRecord {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw providerUnavailable("WisdomTree returned a malformed wallet entry");
-  }
-  const record = value as Record<string, unknown>;
-  for (const field of ["wallet_guid", "public_key", "status"] as const) {
-    // Same rule as the product reader: null is absence, not a wrong type.
-    const fieldValue = record[field];
-    if (fieldValue !== undefined && fieldValue !== null && typeof fieldValue !== "string") {
-      throw providerUnavailable(`WisdomTree returned a wallet with an invalid ${field}`);
-    }
-  }
-  return record as WisdomTreeWalletRecord;
+/** Connect's registration and per-token freeze state for one wallet. */
+export type WisdomTreeWalletRecord = z.infer<typeof walletSchema>;
+
+function isFundFrozen(wallet: WisdomTreeWalletRecord, fund: WisdomTreeFund): boolean {
+  // Connect can report a freeze before it lands on chain. Its list schema
+  // omits fields the Moderator guide documents, so require a coherent pair
+  // before admitting a purchase. Approval alone never proves a thaw.
+  const state = freezeStateSchema.safeParse(wallet);
+  if (!state.success) throw providerUnavailable();
+  return state.data.frozen_tokens.some((token) => {
+    const matchesMint = token.contract_address === fund.mint;
+    const matchesFund = token.chain_id === null && token.ticker.toUpperCase() === fund.exchangeCode;
+    // Conflicting identifiers cannot rule out a freeze on this mint.
+    if (matchesMint !== matchesFund) throw providerUnavailable();
+    return matchesMint;
+  });
 }
 
 /**
@@ -437,22 +452,24 @@ async function listWisdomTreeSolanaWalletsForOrganization(
   ctx: EarnRuntimeContext,
   guid: string
 ): Promise<WisdomTreeWalletRecord[]> {
-  const response = await connectGetJson<{ data?: unknown }>(
-    ctx,
-    `/api/organizations/${guid}/wallets`
-  );
-  const data = response.data;
-  if (!data || typeof data !== "object" || Array.isArray(data)) {
+  const response = await connectGetJson<unknown>(ctx, `/api/organizations/${guid}/wallets`);
+  const parsed = walletListSchema.safeParse(response);
+  if (!parsed.success) {
     throw providerUnavailable("WisdomTree returned a wallets response with no data map");
   }
-  const lanes = Object.entries(data as Record<string, unknown>)
+  const lanes = Object.entries(parsed.data.data)
     .filter(([blockchain]) => blockchain.toLowerCase().includes("solana"))
     .map(([, wallets]) => wallets);
   return lanes.flatMap((lane) => {
-    if (!Array.isArray(lane)) {
+    const wallets = solanaWalletsSchema.safeParse(lane);
+    if (!wallets.success) {
+      const field = wallets.error.issues[0]?.path[1];
+      if (typeof field === "string") {
+        throw providerUnavailable(`WisdomTree returned a wallet with an invalid ${field}`);
+      }
       throw providerUnavailable("WisdomTree returned a malformed Solana wallets lane");
     }
-    return lane.map(readWisdomTreeWalletRecord);
+    return wallets.data;
   });
 }
 
@@ -475,8 +492,8 @@ const wisdomTreeDepositIneligible = (): WisdomTreeDepositEligibility => ({
 });
 
 /**
- * Is `address` registered and approved, AND is `exchangeCode` tradable for the
- * organization authenticated by this credential?
+ * Can this approved wallet receive the selected fund under the customer's
+ * current trading permissions and Connect's token freeze list?
  *
  * The hosted API supplies its durable customer mapping for Moderator mode.
  * `/me` must still name that moderator and assign that child on EVERY check;
@@ -484,9 +501,8 @@ const wisdomTreeDepositIneligible = (): WisdomTreeDepositEligibility => ({
  * GUID reaches this boundary. Standalone direct-org tooling may omit customer,
  * in which case it checks the authenticated organization's own wallet registry.
  *
- * This is the API-side half of WisdomTree's admission model — the on-chain
- * half is the transfer hook, which would fail the settlement leg anyway.
- * Checking both dimensions here refuses the transfer before money moves.
+ * The execution client checks the on-chain credential separately. The
+ * fund's transfer hook never runs on the initial USDC payment.
  * Structurally malformed provider responses throw PROVIDER_UNAVAILABLE;
  * well-formed negative results all return the same non-enumerating reason.
  */
@@ -494,7 +510,7 @@ export async function checkWisdomTreeDepositEligibility(
   ctx: EarnRuntimeContext,
   input: {
     address: string;
-    exchangeCode: string;
+    fund: WisdomTreeFund;
     customer?: { moderatorReference: string; customerReference: string };
   }
 ): Promise<WisdomTreeDepositEligibility> {
@@ -527,14 +543,21 @@ export async function checkWisdomTreeDepositEligibility(
   ]);
 
   const address = input.address.trim();
-  const match = wallets.find((wallet) => wallet.public_key?.trim() === address);
+  const matches = wallets.filter((wallet) => wallet.public_key?.trim() === address);
+  const [match] = matches;
+  if (matches.length > 1) throw providerUnavailable();
   const status = match?.status?.trim().toLowerCase() ?? "";
-  const walletApproved = WISDOMTREE_APPROVED_WALLET_STATUSES.has(status);
   const productTradable = products.some(
-    (product) => product.exchange_code?.trim() === input.exchangeCode && product.can_trade === true
+    (product) =>
+      product.exchange_code?.trim() === input.fund.exchangeCode && product.can_trade === true
   );
 
-  if (!walletApproved || !productTradable) {
+  if (
+    !match ||
+    !WISDOMTREE_APPROVED_WALLET_STATUSES.has(status) ||
+    !productTradable ||
+    isFundFrozen(match, input.fund)
+  ) {
     return wisdomTreeDepositIneligible();
   }
   return { eligible: true };
