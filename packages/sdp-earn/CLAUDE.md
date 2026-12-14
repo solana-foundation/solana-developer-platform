@@ -87,9 +87,9 @@ DATABASE_URL=postgresql://sdp:sdp@127.0.0.1:5433/sdp pnpm db:seed:local
   `allow_create_account = true`, so the harness needs no edit (deployed devnet
   Kora carries the same allowlist and token set since sdp-infra#64 and
   PRO-1962, asserted by the `Kora / Live Smoke` shard on secret-bearing CI
-  runs). The harness image (e9bc391) has no `transfer_hook_policy`; the
-  deployed f0377c0 configs set it to `allow_all` so sign-only PYUSD/USDG
-  movements pass, see the comment in the toml before bumping the image. Its
+  runs). The harness runs the deployed image (f0377c0) and, like the deployed
+  configs, sets `transfer_hook_policy = "allow_all"` so sign-only PYUSD/USDG
+  movements pass. Its
   `SIGNER_PRIVATE_KEY` does need devnet SOL, because it pays the fee AND the
   share-ATA rent for real. The flag fails CLOSED, so a value
   the wrapper drops looks like "sponsorship silently did nothing" rather than an

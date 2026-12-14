@@ -80,7 +80,7 @@ allowed_programs = [
 ]
 
 # Mints Kora names in `getSupportedTokens` and accepts in `transferTransaction`.
-# On the pinned Kora tags (e9bc391 here, f0377c0 deployed) sign-side validation
+# On the pinned Kora tag (f0377c0, here and deployed) sign-side validation
 # does not read this list, so it is the operator's DECLARED set, and SDP pins it
 # to Earn's deposit set so the two cannot drift: every devnet mint in
 # `EARN_DEPOSIT_TOKEN_SYMBOLS` (packages/sdp-types/src/earn.ts) must appear here
@@ -152,14 +152,11 @@ allow_thaw_account = false
 type = "free"
 
 [validation.token2022]
-# No `transfer_hook_policy` here ON PURPOSE. The harness image (e9bc391) predates
-# the key and rejects unknown fields, and it has no mint-level transfer-hook scan
-# either, so PYUSD and USDG (mutable hook authority, Paxos) sign fine without it.
-# The DEPLOYED configs in sdp-infra run f0377c0, whose default is `deny_all` and
-# whose sign-only flow rejects any Token-2022 transfer of a mutable-hook mint,
-# so they set `transfer_hook_policy = "allow_all"` explicitly. Bumping this
-# image past e9bc391 must add the same line here or sponsored PYUSD/USDG
-# deposits start failing in the harness (PRO-1962).
+# The harness runs the deployed tag (f0377c0), whose default is `deny_all` and
+# whose sign-only flow rejects any Token-2022 transfer of a mutable-hook mint.
+# PYUSD and USDG (mutable hook authority, Paxos) need `allow_all`, matching the
+# deployed configs in sdp-infra (PRO-1962).
+transfer_hook_policy = "allow_all"
 allow_confidential_transfers = true
 blocked_mint_extensions = []
 blocked_account_extensions = []

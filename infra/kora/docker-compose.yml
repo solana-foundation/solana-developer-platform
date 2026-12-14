@@ -10,7 +10,7 @@ services:
     command: redis-server /usr/local/etc/redis/redis.conf
 
   kora:
-    image: ${KORA_IMAGE:-ghcr.io/solana-foundation/kora:e9bc391}
+    image: ${KORA_IMAGE:-ghcr.io/solana-foundation/kora:f0377c0}
     platform: ${KORA_PLATFORM:-linux/amd64}
     ports:
       - "127.0.0.1:${KORA_PORT:-18080}:8080"
