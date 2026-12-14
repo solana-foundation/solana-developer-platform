@@ -53,7 +53,7 @@ import {
   type TodaysVolumeFigure,
 } from "./home-page.data";
 import { buildTokenSymbolsByMint } from "./home-token-symbols";
-import { useHomeActivitySnapshot, useHomeBalances } from "./home-workspace.data";
+import { type HomeBalances, useHomeActivitySnapshot, useHomeBalances } from "./home-workspace.data";
 import { OverviewNetwork } from "./overview-network";
 import { useOverviewNetwork } from "./overview-network.data";
 import { payLineKey } from "./payments/payments-command-center.utils";
@@ -674,6 +674,25 @@ function useHomeActivity(
 }
 
 /**
+ * The Overview's balance column, kept current (`useHomeBalances`), with Earn receipt tokens
+ * counted at their deposit-token value, as on each wallet's Overview: the API totals what it
+ * priced, and the positions are added once their read lands.
+ */
+function useOverviewBalances(
+  server: HomeBalances,
+  readAtMs: number | null,
+  wallets: PaymentsDashboardWallet[]
+): HomeBalances {
+  // A failed server read leaves the count unknown; keep reading until one lands.
+  const keepCurrent = server.walletCount > 0 || server.totalBalanceError !== null;
+  const read = useHomeBalances(server, keepCurrent ? readAtMs : null);
+  const receiptHoldings = useProjectEarnHoldings(read.balances, wallets);
+  if (receiptHoldings.size === 0) return read;
+  const balances = withReceiptHoldingValues(read.balances, receiptHoldings);
+  return { ...read, balances, totalBalance: resolveTotalBalance(balances) };
+}
+
+/**
  * The Overview: setup while it is unfinished, the organization's balance beside the flows it can
  * start, approvals waiting on the viewer, Solana network context, and the latest activity.
  * Before the first wallet the balance column becomes the prompt to create one and the activity
@@ -685,24 +704,11 @@ export function HomeWorkspace({
   balancesReadAtMs,
   ...serverBalances
 }: HomeWorkspaceProps) {
-  const {
-    totalBalance: readTotalBalance,
-    totalBalanceError,
-    balances: readBalances,
-    walletCount,
-  } = useHomeBalances(
+  const { totalBalance, totalBalanceError, balances, walletCount } = useOverviewBalances(
     serverBalances,
-    // A failed server read leaves the count unknown; keep reading until one lands.
-    serverBalances.walletCount > 0 || serverBalances.totalBalanceError !== null
-      ? balancesReadAtMs
-      : null
+    balancesReadAtMs,
+    wallets
   );
-  // Earn receipt tokens count at their deposit-token value, as on each wallet's Overview. The
-  // page totals what the API priced; this adds the positions once their read lands.
-  const receiptHoldings = useProjectEarnHoldings(readBalances, wallets);
-  const balances = withReceiptHoldingValues(readBalances, receiptHoldings);
-  const totalBalance =
-    receiptHoldings.size === 0 ? readTotalBalance : resolveTotalBalance(balances);
   const { dashboardAccess, flags } = useDashboardWorkspace();
   const { capabilities } = dashboardAccess;
   const heroState = resolveHomeHeroState({

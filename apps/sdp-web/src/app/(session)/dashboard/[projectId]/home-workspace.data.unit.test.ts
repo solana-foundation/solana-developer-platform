@@ -250,7 +250,7 @@ describe("useHomeBalances", () => {
 
   it("shows a newer server read over an earlier re-read", async () => {
     vi.useFakeTimers();
-    respond(200, { data: { aggregate: FUNDED } });
+    const fetchMock = respond(200, { data: { aggregate: FUNDED } });
     const { result, rerender } = renderHook(
       ({ server, readAtMs }: { server: HomeBalances; readAtMs: number }) =>
         useHomeBalances(server, readAtMs),
@@ -262,6 +262,12 @@ describe("useHomeBalances", () => {
     const refreshed: HomeBalances = { ...SERVER, totalBalance: 250 };
     rerender({ server: refreshed, readAtMs: 2 });
     expect(result.current).toBe(refreshed);
+    // The new server read is fresh: the next read waits for the interval.
+    const readsAfterRefresh = reads(fetchMock);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(reads(fetchMock)).toBe(readsAfterRefresh);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(reads(fetchMock)).toBe(readsAfterRefresh + 1);
   });
 
   it("reads nothing without a server read to keep current", async () => {

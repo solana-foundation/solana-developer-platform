@@ -130,8 +130,11 @@ export function useHomeBalances(server: HomeBalances, readAtMs: number | null): 
         return cached.success ? cached.data : null;
       }),
     {
-      // The server just read it; the next read is the interval's or the tab's return.
+      // The server just read it; the next read is the interval's or the tab's return. A new
+      // server read (router.refresh) changes the key, which must not read at once either.
       revalidateOnMount: false,
+      revalidateIfStale: false,
+      fallbackData: null,
       // The dashboard keeps previous data across keys; a new server read must replace it.
       keepPreviousData: false,
       revalidateOnFocus: true,
