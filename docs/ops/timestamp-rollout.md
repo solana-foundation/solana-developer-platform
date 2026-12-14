@@ -4,26 +4,33 @@ Merge **one release at a time**. The parent must be deployed before the next
 PR merges. Retarget the next PR to `main` and recheck CI after its parent
 lands. A stack of green PRs does not prove that the databases are ready.
 
-| Release | Before merging | Evidence needed to proceed |
-| --- | --- | --- |
-| #3200, native expiry writes | #3199 deployed | API and cron serve the native writer. Both expiry columns agree on new requests. |
-| #3207, explicit projections | #3200 deployed | Serving and rollback images use explicit columns. Drain older jobs. |
-| #3208, timestamp mirrors | #3207 verified everywhere | All 17 migrations applied. Stage smoke and production canary passed. Check Payment Request expiry separately below. |
-| #3209, native expiry reads | All four databases have zero pending and mismatched expiries. No expiry jobs are queued or running. | Verify create, expiry, sponsorship and late settlement. Keep the mirror through the rollback window. |
-| Expiry text removal | Every serving and rollback image is native-only. All precision checks pass. | Verify native index, UTC precision, sponsorship and late settlement after the drop. |
+1. **#3200.** Deploy `0285` and the native expiry writer after #3199.
+   Check that a new request stores matching deadlines in both columns.
+2. **#3207.** Deploy the explicit projections. Confirm API, cron and all jobs
+   use them in each environment. Drain older revisions. Keep an image with
+   explicit projections available for rollback.
+3. **#3208.** Apply `0286` through `0302` and verify all 17 migrations.
+   Follow the [expansion checks](#deploy-and-backfill-the-279-other-timestamps).
+   Stop if the previous image cannot run against the expanded schema.
+4. **#3209.** Only merge after the [expiry checks](#required-before-merging-3209)
+   pass everywhere. Finish or cancel queued expiry maintenance runs first.
+   Apply `0303` and `0304`. Smoke test creation, late settlement and the
+   sponsorship cutoff on stage before approving production.
+5. **Remove expiry text last.** Keep the mirror through the rollback window.
+   Follow the [removal gate](#before-dropping-expiry-text).
 
 Use the [normal release workflow](release-operations.md#schema-compatibility).
 Require green stage smoke and an independent reviewer for **Apply pending
 migrations to prod**. Check beta's separate deploy even when production is
-green. Keep an evidence row for every target. An empty cell blocks the
-dependent release.
+green. Copy this table into the release record. Fill in the applicable
+evidence for every database before advancing.
 
-| Database | Serving and rollback SHAs | Migration and smoke runs | Expiry check run, pending, mismatched |
-| --- | --- | --- | --- |
-| Dev | | | |
-| Stage | | | |
-| Beta | | | |
-| Production | | | |
+| Database   | Serving and rollback SHAs | Migration and smoke runs | Expiry check run, pending, mismatched |
+| ---------- | ------------------------- | ------------------------ | ------------------------------------- |
+| Dev        |                           |                          |                                       |
+| Stage      |                           |                          |                                       |
+| Beta       |                           |                          |                                       |
+| Production |                           |                          |                                       |
 
 ## Required before merging #3209
 
@@ -47,16 +54,34 @@ expiry.** The other 279 columns can be backfilled independently.
    `payment-request-expiry backfill` if needed and check again. Hold #3209
    if either environment lacks an approved path or a verified result.
 
+## Before dropping expiry text
+
+- Record that every serving and rollback image uses only `expires_at_ts`,
+  including cron and back-office jobs. Confirm the restore point and follow
+  the [breaking migration gate](release-operations.md#schema-compatibility).
+- Run this read-only check with an approved identity that sees all tenants.
+  Require zero in every environment. Reconcile any nonzero sub-millisecond
+  digits before merging. The drop discards the original spelling.
+
+```sql
+SELECT count(*) AS would_lose_precision
+FROM payment_requests
+WHERE expires_at COLLATE "C" ~ '[.][0-9]{3}0*[1-9]';
+```
+
+- Rehearse `0305` through `0307` on stage. Confirm the native expiry index
+  is valid, an unbounded request stays open, an expired request cannot be
+  sponsored, and late settlement still runs. Require the previous native
+  image to pass these checks against the new schema.
+- Production must serve the commit preceding the cleanup. Verify its
+  canary and repeat the checks after approval. **Quick rollback cannot
+  cross the drop.** Keep incompatible images out of rotation and use a
+  forward fix if verification fails.
+
 ## Deploy and backfill the 279 other timestamps
 
-**Keep these releases separate.** A merge can start a deploy while the
-previous release still serves. Record the serving and rollback SHAs, smoke
-result and verification counts for each database in the release record.
-Check dev, stage, beta and production independently. Beta has its own data.
-
-1. Deploy the explicit projections. Confirm API, cron and any running jobs
-   use them in each environment. Keep a rollback image with those projections.
-   Stop here if a previous wildcard reader can still run.
+1. Verify the serving and rollback images as above. Stop if a previous
+   wildcard reader can still run.
 2. Deploy shared helper `0286` and module migrations `0287` through `0302`.
    Each module creates its functions, then requests all its table locks
    with `NOWAIT`. A busy table rolls back the module. The runner retries
@@ -72,7 +97,7 @@ Check dev, stage, beta and production independently. Beta has its own data.
    recurring payment version check. Use the previous explicit-projection
    image for an application rollback. Do not remove columns on rollback.
 4. Run maintenance after the target serves the reviewed release. Start on
-   stage with `admin_alert_cursors` and check its positions did not move.
+   stage with `admin_alert_cursors`. Verify cursor progress is uninterrupted.
    Use [the registry](../../apps/sdp-api/src/db/timestamp-mirrors.ts) from
    that release for the remaining tables. Run one table at a time. Repeat
    on production only after stage passes and the production canary is green.
