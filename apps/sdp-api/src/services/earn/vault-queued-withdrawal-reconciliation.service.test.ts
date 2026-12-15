@@ -359,7 +359,7 @@ describe("queued withdrawal reconciliation", () => {
         recordSignedWalletQueuedRequest(env, { createSignedRequest: write }, input, evidence)
       )
     ).resolves.toMatchObject({ alreadyFinalized: true });
-    expect(write).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledExactlyOnceWith({ ...input, chainFinalized: true });
     expect(clusterRpc.calls.filter((call) => call.method === "getTransaction")).toHaveLength(0);
     expect(clusterRpc.calls.filter((call) => call.method === "getBlockHeight")).toHaveLength(0);
     expect(
@@ -421,7 +421,11 @@ describe("queued withdrawal reconciliation", () => {
     } else {
       await expect(pending).resolves.toMatchObject({ alreadyFinalized: true });
       expect(write).toHaveBeenCalledTimes(2);
-      expect(write).toHaveBeenLastCalledWith({ ...input, recoverFinalizedWalletBuild: true });
+      expect(write).toHaveBeenLastCalledWith({
+        ...input,
+        chainFinalized: false,
+        recoverFinalizedWalletBuild: true,
+      });
     }
     expect(clusterRpc.requests.filter((call) => call.method === "getTransaction")).toHaveLength(1);
   });

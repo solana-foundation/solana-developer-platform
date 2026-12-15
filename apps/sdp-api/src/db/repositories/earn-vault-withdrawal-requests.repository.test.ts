@@ -598,6 +598,24 @@ describe("Earn queued withdrawal repository", () => {
     return repository.createSignedRequest(input);
   }
 
+  it("hands a verified creation directly to payout tracking without a signature lookup", async () => {
+    const input = await reserveInput(requestInput({ chainFinalized: true }));
+    const { request, action } = await repository.createSignedRequest(input);
+    expect(action).toMatchObject({
+      status: "finalized",
+      confirmed_at: expect.any(String),
+      settled_at: expect.any(String),
+    });
+    expect(request.status).toBe("creating");
+    const scope = { environment: "sandbox" as const, limit: 10 };
+    expect(await repository.claimUnsettledActions(scope)).toHaveLength(0);
+    expect((await repository.claimOpenRequests(scope)).map((row) => row.id)).toContain(request.id);
+    expect(await repository.createSignedRequest(input)).toMatchObject({
+      replayed: true,
+      action: { id: action.id, status: "finalized" },
+    });
+  });
+
   /** Ledger totals for the positions, counting changes since `changedSince` (default: any). */
   function positionLedgers(positionIds: string[], changedSince = new Date(0).toISOString()) {
     return createPostgresEarnMovementsRepository(getDb(env)).aggregatePositionLedgers({

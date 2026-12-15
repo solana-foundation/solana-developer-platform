@@ -221,6 +221,8 @@ export interface CreateSignedQueuedWithdrawalRequestInput {
   walletTransactionId?: string;
   /** Only after the exact externally signed transaction succeeded at finality. */
   recoverFinalizedWalletBuild?: boolean;
+  /** Chain execution already verified before this write. Provider payout remains separate. */
+  chainFinalized?: boolean;
   createdBy?: string | null;
   initiatedByKeyId?: string | null;
 }
@@ -239,6 +241,8 @@ interface CreateSignedQueuedWithdrawalCancelInput {
   walletTransactionId?: string;
   /** Exact verified wallet bytes already match the authenticated terminal closing transaction. */
   recoverFinalizedWalletBuild?: boolean;
+  /** Chain execution already verified before this write. Provider payout remains separate. */
+  chainFinalized?: boolean;
   createdBy?: string | null;
   initiatedByKeyId?: string | null;
 }
@@ -1277,8 +1281,11 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
             `INSERT INTO earn_vault_withdrawal_request_actions (
                id, organization_id, project_id, environment, withdrawal_request_id,
                action, status, signature, signed_transaction, last_valid_block_height,
-               client_request_id, idempotency_fingerprint, created_by, initiated_by_key_id
-             ) VALUES (?, ?, ?, ?, ?, 'request', 'requested', ?, ?, ?, ?, ?, ?, ?)
+               client_request_id, idempotency_fingerprint, created_by, initiated_by_key_id,
+               confirmed_at, settled_at
+             ) VALUES (?, ?, ?, ?, ?, 'request', ?, ?, ?, ?, ?, ?, ?, ?,
+                       CASE WHEN ? THEN sdp_iso_now() ELSE NULL END,
+                       CASE WHEN ? THEN sdp_iso_now() ELSE NULL END)
              RETURNING *`
           )
           .bind(
@@ -1287,13 +1294,16 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
             input.projectId,
             input.environment,
             input.requestId,
+            input.chainFinalized ? "finalized" : "requested",
             input.signature,
             input.signedTransaction,
             input.lastValidBlockHeight,
             input.clientRequestId,
             input.idempotencyFingerprint,
             input.createdBy ?? null,
-            input.initiatedByKeyId ?? null
+            input.initiatedByKeyId ?? null,
+            input.chainFinalized === true,
+            input.chainFinalized === true
           )
           .first<Record<string, unknown>>();
         if (!actionRow) throw new Error("Failed to record queued withdrawal request action");
@@ -1415,6 +1425,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
           )
             throw conflict("Finalized escrow recovery does not match its canonical build");
         }
+        const chainFinalized = finalizedRecovery || input.chainFinalized === true;
         const cancelFromStatus =
           request.mechanism === "operator_redemption" ? "pending" : "expired_cancelable";
         if (!finalizedRecovery && request.status !== cancelFromStatus) {
@@ -1445,7 +1456,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
             input.projectId,
             input.environment,
             input.withdrawalRequestId,
-            finalizedRecovery ? "finalized" : "requested",
+            chainFinalized ? "finalized" : "requested",
             input.signature,
             input.signedTransaction,
             input.lastValidBlockHeight,
@@ -1453,8 +1464,8 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
             input.idempotencyFingerprint,
             input.createdBy ?? null,
             input.initiatedByKeyId ?? null,
-            finalizedRecovery,
-            finalizedRecovery
+            chainFinalized,
+            chainFinalized
           )
           .first<Record<string, unknown>>();
         if (!actionRow) throw new Error("Failed to record queued withdrawal cancellation");
