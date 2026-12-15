@@ -31,12 +31,13 @@ import {
   unixTimestamp,
 } from "@solana/kit";
 import { ValidateTransferError } from "@solana/pay";
-import { getTransferSolInstruction } from "@solana-program/system";
+import { getTransferSolInstruction, SYSTEM_PROGRAM_ADDRESS } from "@solana-program/system";
 import {
   findAssociatedTokenPda,
   getTransferCheckedInstruction,
   TOKEN_PROGRAM_ADDRESS,
 } from "@solana-program/token";
+import { TOKEN_2022_PROGRAM_ADDRESS } from "@solana-program/token-2022";
 import {
   afterEach,
   beforeAll,
@@ -979,6 +980,66 @@ async function exactTransferResponse(params: {
   };
 }
 
+/**
+ * A successful transaction that names `reference` and ends in Token-2022 `Reallocate` (29), which
+ * the legacy token client's `identifyTokenInstruction` does not recognize.
+ */
+function unrecognizedToken2022Response(
+  reference: Address
+): Awaited<ReturnType<typeof paymentRequestTransfer.validatePaymentRequestTransfer>> {
+  const owner = createNoopSigner(syntheticAddress(336));
+  const message = pipe(
+    createTransactionMessage({ version: 0 }),
+    (message) => setTransactionMessageFeePayer(owner.address, message),
+    (message) =>
+      setTransactionMessageLifetimeUsingBlockhash(
+        {
+          blockhash: blockhash(getBase58Decoder().decode(new Uint8Array(32).fill(7))),
+          lastValidBlockHeight: 1n,
+        },
+        message
+      ),
+    (message) =>
+      appendTransactionMessageInstructions(
+        [
+          {
+            programAddress: TOKEN_2022_PROGRAM_ADDRESS,
+            accounts: [
+              { address: syntheticAddress(337), role: AccountRole.WRITABLE },
+              { address: owner.address, role: AccountRole.WRITABLE_SIGNER },
+              { address: SYSTEM_PROGRAM_ADDRESS, role: AccountRole.READONLY },
+              { address: reference, role: AccountRole.READONLY },
+            ],
+            // Reallocate with one MemoTransfer (8) extension, little-endian u16.
+            data: new Uint8Array([29, 8, 0]),
+          },
+        ],
+        message
+      )
+  );
+  const transaction = compileTransaction(message);
+  const accountCount = getCompiledTransactionMessageDecoder().decode(transaction.messageBytes)
+    .staticAccounts.length;
+  return {
+    slot: 1n,
+    blockTime: null,
+    version: 0,
+    meta: {
+      err: null,
+      fee: lamports(5_000n),
+      logMessages: [],
+      preBalances: Array.from({ length: accountCount }, () => lamports(0n)),
+      postBalances: Array.from({ length: accountCount }, () => lamports(0n)),
+      preTokenBalances: [],
+      postTokenBalances: [],
+      rewards: [],
+      status: { Ok: null },
+      loadedAddresses: { readonly: [], writable: [] },
+    },
+    transaction: [getBase64EncodedWireTransaction(transaction), "base64"],
+  };
+}
+
 // JSON-RPC token amounts are strings; all numeric fixture metadata is small.
 function asRpcJson<T>(response: T) {
   return JSON.parse(
@@ -1204,6 +1265,58 @@ describe("exact transfer validation", () => {
       "awaiting_payment"
     );
     expect(await listInboundTransfers()).toHaveLength(0);
+  });
+
+  describe("when the last instruction is a Token-2022 instruction the token client cannot name", () => {
+    const USDG = WELL_KNOWN_TOKENS.USDG.mints.devnet.address;
+
+    it("rejects the candidate instead of failing the check", async () => {
+      const request = await createRequest({ token: USDG, expiresAt: null });
+      mockExactCandidate();
+      rpc.answer(
+        "getTransaction",
+        asRpcJson(unrecognizedToken2022Response(address(request.reference)))
+      );
+
+      const settled = await onSandbox(() => checkAwaitingPaymentRequest(env, request));
+
+      expect(settled.status).toBe("awaiting_payment");
+      expect((await readStored(request.id)).signature_scan_cursor).toBe(SIGNATURE);
+    });
+
+    it("leaves the request open to its payment link", async () => {
+      const request = await createRequest({ token: USDG, expiresAt: null });
+      mockExactCandidate();
+      rpc.answer(
+        "getTransaction",
+        asRpcJson(unrecognizedToken2022Response(address(request.reference)))
+      );
+
+      await expect(reconcileOnSandbox(request)).resolves.toMatchObject({
+        status: "awaiting_payment",
+      });
+    });
+
+    it("still settles a payment that lands after it", async () => {
+      const request = await createRequest({ token: USDG, expiresAt: null });
+      mockSignatures(
+        signatureInfo(LATER_SIGNATURE, { blockTime: null, err: null }),
+        signatureInfo(SIGNATURE, { blockTime: null, err: null })
+      );
+      mockStatus(FINALIZED);
+      validateTransferSpy.mockImplementation(async (sig, fields) =>
+        sig === SIGNATURE ? validateExactTransfer(sig, fields) : validatedTransfer(null)
+      );
+      rpc.answer(
+        "getTransaction",
+        asRpcJson(unrecognizedToken2022Response(address(request.reference)))
+      );
+
+      const settled = await onSandbox(() => checkAwaitingPaymentRequest(env, request));
+
+      expect(settled.status).toBe("paid");
+      expect(await listInboundTransfers()).toMatchObject([{ signature: LATER_SIGNATURE }]);
+    });
   });
 
   it("skips a request whose mint is no longer admitted, reporting the block", async () => {
