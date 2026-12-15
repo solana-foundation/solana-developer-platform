@@ -3570,6 +3570,131 @@ describe("Payments routes — recurring", () => {
     }
   );
 
+  it("pauses manual and automated collections after the account's address is edited", async () => {
+    const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
+    await setRecurringCollectionDue({
+      recurringPaymentId: activated.id,
+      subscriptionId: activated.subscriptionId,
+      dueAt: new Date(Date.now() - 60_000).toISOString(),
+    });
+    const edited = await app.request(
+      `/v1/counterparties/${activated.counterpartyId}/accounts/${activated.counterpartyAccountId}`,
+      {
+        method: "PATCH",
+        headers: RECURRING_HEADERS,
+        body: JSON.stringify({
+          details: { network: "solana", address: TEST_SOLANA_ADDRESSES.wallet3 },
+        }),
+      },
+      env
+    );
+    expect(edited.status).toBe(200);
+    const calls = recurringExecutionCallCounts();
+    const manual = await app.request(
+      `/v1/payments/recurring-payments/${activated.id}/collect`,
+      { method: "POST", headers: RECURRING_HEADERS, body: "{}" },
+      env
+    );
+    expect(manual.status).toBe(409);
+    const readPaused = async () => {
+      const response = await app.request(
+        `/v1/payments/recurring-payments/${activated.id}`,
+        { headers: RECURRING_HEADERS },
+        env
+      );
+      return (await parseRecurringResponse(response)).data.recurringPayment;
+    };
+    expect(await readPaused()).toMatchObject({
+      status: "paused",
+      pausedReason: "destination_unavailable",
+      destinationAddress: TEST_SOLANA_ADDRESSES.wallet2,
+    });
+    // Rewind only the pause so the cron exercises the same admission itself.
+    await getDb(env).execute(
+      "UPDATE payment_recurring_payments SET status = 'active', paused_reason = NULL WHERE id = ?",
+      [activated.id]
+    );
+    const automated = await collectDueRecurringPaymentsIn("sandbox", new Date());
+    expect(automated).toMatchObject({ collected: 0, skipped: 1, failed: 0 });
+    expect(await readPaused()).toMatchObject({
+      status: "paused",
+      pausedReason: "destination_unavailable",
+    });
+    expect(await collectionAttempts(activated.subscriptionId)).toEqual([]);
+    expect(await failedCollectionAttempts(activated.id)).toBe(0);
+    expect(recurringExecutionCallCounts()).toEqual(calls);
+  });
+
+  it.each(["manual", "automated"] as const)(
+    "pauses %s collection when an address edit wins before its claim",
+    async (source) => {
+      const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
+      await setRecurringCollectionDue({
+        recurringPaymentId: activated.id,
+        subscriptionId: activated.subscriptionId,
+        dueAt: new Date(Date.now() - 60_000).toISOString(),
+      });
+      const locked = deferred<void>();
+      const releaseEdit = deferred<void>();
+      const edit = getDb(env).transaction(async (tx) => {
+        await tx.execute("SELECT id FROM counterparty_accounts WHERE id = ? FOR UPDATE", [
+          activated.counterpartyAccountId,
+        ]);
+        locked.resolve();
+        await releaseEdit.promise;
+        await tx.execute(
+          `UPDATE counterparty_accounts
+              SET details = jsonb_set(details, '{address}', to_jsonb(?::text)), address = ?
+            WHERE id = ?`,
+          [
+            TEST_SOLANA_ADDRESSES.wallet3,
+            TEST_SOLANA_ADDRESSES.wallet3,
+            activated.counterpartyAccountId,
+          ]
+        );
+      });
+      await locked.promise;
+      const calls = recurringExecutionCallCounts();
+      const collect =
+        source === "manual"
+          ? Promise.resolve(
+              app.request(
+                `/v1/payments/recurring-payments/${activated.id}/collect`,
+                { method: "POST", headers: RECURRING_HEADERS, body: "{}" },
+                env
+              )
+            )
+          : collectDueRecurringPaymentsIn("sandbox", new Date());
+      try {
+        // The recipient resolver read the committed address. Its claim now
+        // waits behind the edit's exclusive lock and must see the new address.
+        await untilWaitingOnRowLock("counterparty_accounts");
+        releaseEdit.resolve();
+        await edit;
+        const result = await collect;
+        if (result instanceof Response) {
+          expect(result.status).toBe(409);
+        } else {
+          expect(result).toMatchObject({ collected: 0, skipped: 1, failed: 0 });
+        }
+      } finally {
+        releaseEdit.resolve();
+        await Promise.allSettled([edit, collect]);
+      }
+      const read = await app.request(
+        `/v1/payments/recurring-payments/${activated.id}`,
+        { headers: RECURRING_HEADERS },
+        env
+      );
+      expect((await parseRecurringResponse(read)).data.recurringPayment).toMatchObject({
+        status: "paused",
+        pausedReason: "destination_unavailable",
+      });
+      expect(await collectionAttempts(activated.subscriptionId)).toEqual([]);
+      expect(recurringExecutionCallCounts()).toEqual(calls);
+    }
+  );
+
   it.each([
     { target: "counterparty", source: "manual" },
     { target: "account", source: "manual" },
