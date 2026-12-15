@@ -12,7 +12,8 @@ inventory.
 - **Send feedback** in the sidebar user menu opens the feedback screen
   (`/dashboard/{projectId}/feedback`). It asks what the feedback is about
   (something's broken, an idea, a question), what the user would change (up to
-  5,000 characters), and up to five screenshots or PDFs, 10 MB each. The link
+  5,000 characters), and up to five screenshots or PDFs, 9 MiB in total (what
+  fits beside the report in one envelope through the `/monitoring` tunnel). The link
   carries the page the user was on (`?from=`, dashboard paths only), which the
   email names under **Page**; opened any other way, the email names no page.
   A retry of unchanged feedback reuses the first try's Sentry event.

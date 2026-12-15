@@ -219,7 +219,6 @@ export function getE2EEnv(): E2EEnv {
       NEXT_PUBLIC_SDP_API_BASE_URL: publicApiBaseUrl,
       NEXT_PUBLIC_DISABLE_SENTRY: "1",
       NEXT_PUBLIC_SENTRY_DSN: "",
-      PLAYWRIGHT_DISABLE_SENTRY: "1",
       NODE_ENV: process.env.NODE_ENV ?? "development",
     },
   };

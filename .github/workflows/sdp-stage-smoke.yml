@@ -30,7 +30,6 @@ jobs:
       PLAYWRIGHT_USE_EXTERNAL_API: "1"
       NEXT_PUBLIC_DISABLE_SENTRY: "1"
       NEXT_PUBLIC_SENTRY_DSN: ""
-      PLAYWRIGHT_DISABLE_SENTRY: "1"
       SENTRY_AUTH_TOKEN: ""
     steps:
       - name: Checkout
