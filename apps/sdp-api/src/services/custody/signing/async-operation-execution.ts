@@ -34,6 +34,7 @@ export const asyncAdmissionSchema = z.discriminatedUnion("allowed", [
 ]);
 
 export type AsyncAdmission = z.infer<typeof asyncAdmissionSchema>;
+export type AsyncAdmissionCheck = (phase: "create" | "observe") => Promise<AsyncAdmission>;
 
 const APPROVAL_EXPIRED = {
   code: "CUSTODY_APPROVAL_EXPIRED",
@@ -79,7 +80,8 @@ export async function advanceAsyncOperation(input: {
   handle: CustodyAsyncTransactionHandle;
   unsignedTransaction: string;
   approvalDeadline: () => Date;
-  admit: () => Promise<AsyncAdmission>;
+  admit: AsyncAdmissionCheck;
+  recordedRefusal: Operation["error"];
   reserve: (transaction: DatabaseExecutor, executionId: string) => Promise<void>;
   finish: (transaction: DatabaseExecutor, row: CustodyAsyncTransactionRow) => Promise<void>;
   settle: (row: CustodyAsyncTransactionRow, refusal: Operation["error"]) => Promise<Operation>;
@@ -101,8 +103,8 @@ export async function advanceAsyncOperation(input: {
   const expired = () => isStoredDeadlineReached(approvalDeadline, Date.now());
   const admission = await operationAdmission(
     existing,
-    expired(),
-    claim.operation.error,
+    expired() || claim.operation.cancelRequestedAt !== null,
+    input.recordedRefusal,
     input.admit
   );
   const refusal = admission.allowed ? null : admission.error;
@@ -208,15 +210,17 @@ export async function advanceAsyncOperation(input: {
 
 async function operationAdmission(
   row: CustodyAsyncTransactionRow | null,
-  expired: boolean,
-  error: Operation["error"],
-  admit: () => Promise<AsyncAdmission>
+  stopped: boolean,
+  recordedRefusal: Operation["error"],
+  admit: AsyncAdmissionCheck
 ): Promise<AsyncAdmission> {
-  if (expired || row?.status === "completed")
-    return { allowed: false, error: error?.code === "CUSTODY_APPROVAL_EXPIRED" ? null : error };
-  if (row === null || row.status === "prepared") return admit();
+  // Only the module knows which persisted errors actually refuse a new effect.
+  if (stopped || recordedRefusal !== null) return { allowed: false, error: recordedRefusal };
+  if (row === null || row.status === "prepared") return admit("create");
+  if (row.status !== "pending" && row.status !== "dispatching")
+    return { allowed: false, error: null };
   try {
-    return await admit();
+    return await admit("observe");
   } catch (cause) {
     getLogger().warn({
       event: "sdp_api_custody_async_admission_unavailable",

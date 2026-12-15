@@ -417,6 +417,7 @@ describe("Fireblocks executes asynchronously", () => {
         handle: input.handle,
         unsignedTransaction,
         approvalDeadline: () => input.approvalDeadline,
+        recordedRefusal: null,
         admit: async () => {
           if (stop === "lease expiry")
             await db.execute(

@@ -9,7 +9,7 @@ import type { OperationClaim, OperationScope } from "@/db/repositories/operation
 import { AppError, conflict, internalError } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import {
-  type AsyncAdmission,
+  type AsyncAdmissionCheck,
   advanceAsyncOperation,
 } from "@/services/custody/signing/async-operation-execution";
 import type { CustodyAsyncTransactionHandle } from "@/services/custody/signing/async-transaction-execution";
@@ -51,7 +51,7 @@ export async function advanceAsyncEarnOperation(input: {
   built: PreparedStrategySigningTarget;
   currentRelease: boolean;
   handle: CustodyAsyncTransactionHandle;
-  admit: () => Promise<AsyncAdmission>;
+  admit: AsyncAdmissionCheck;
   submitObserved: (
     transaction: string,
     externalId: string
@@ -67,6 +67,11 @@ export async function advanceAsyncEarnOperation(input: {
     unsignedTransaction: built.unsigned_transaction,
     approvalDeadline: () => earnApprovalDeadline(claim),
     admit: input.admit,
+    recordedRefusal:
+      claim.operation.error?.code === "DEPOSIT_REFUSED" ||
+      claim.operation.error?.code === "SIGNING_REJECTED"
+        ? claim.operation.error
+        : null,
     reserve: async (transaction, executionId) => {
       switch (built.movement) {
         case "earn.deposit":
@@ -196,7 +201,7 @@ export async function routeAsyncEarnOperation(input: {
   custodyWalletId: string | null;
   signedTransaction: string | null;
   observeOnly: boolean;
-  admit: () => Promise<AsyncAdmission>;
+  admit: AsyncAdmissionCheck;
   submitObserved: (
     transaction: string,
     externalId: string

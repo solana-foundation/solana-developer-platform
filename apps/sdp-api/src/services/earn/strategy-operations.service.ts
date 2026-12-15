@@ -413,9 +413,14 @@ async function admitRecordedCustodyBroadcast(
   built: Awaited<ReturnType<typeof resolveEarnOperationBuild>>["target"],
   custodyWalletId: string
 ): Promise<EffectRefusal | null> {
-  const refusal = await admitOperationEffect(env, scope, claim, built, custodyWalletId, {
-    beforeBroadcast: true,
-  });
+  const refusal = await admitOperationEffect(
+    env,
+    scope,
+    claim,
+    built,
+    custodyWalletId,
+    "beforeBroadcast"
+  );
   if (refusal !== null) return refusal;
   try {
     if (claim.attempt.signedTransaction !== null && claim.attempt.proposalBinding !== null) {
@@ -485,7 +490,7 @@ async function admitOperationEffect(
   claim: OperationClaim,
   built: PreparedStrategySigningTarget,
   custodyWalletId: string | null,
-  options?: { beforeBroadcast: true }
+  check?: "beforeBroadcast" | "permissionOnly"
 ): Promise<EffectRefusal | null> {
   let stage: "permission" | "deposit" = "permission";
   try {
@@ -500,9 +505,10 @@ async function admitOperationEffect(
       },
       { custodyWalletId }
     );
+    if (check === "permissionOnly") return null;
     stage = "deposit";
     await admitDeposit(env, scope, claim.operation);
-    if (options?.beforeBroadcast && built.movement === "earn.deposit") {
+    if (check === "beforeBroadcast" && built.movement === "earn.deposit") {
       // Approval can outlive issuer eligibility. Recheck the exact stored recipient
       // immediately before sending, after signed bytes are durable for recovery.
       const client = resolveEarnExecutionClient(env, built.provider, createVaultDeadline());
@@ -707,7 +713,7 @@ async function advanceActiveEarnOperation(
   const stopping = claim.operation.cancelRequestedAt !== null;
   let observeOnly = stopping || (attempt.observationOnly && attempt.executionLane !== "async");
   let refusal: EffectRefusal | null = null;
-  async function admitNewEffect(options?: { beforeBroadcast: true }): Promise<boolean> {
+  async function admitNewEffect(check?: "beforeBroadcast" | "permissionOnly"): Promise<boolean> {
     if (observeOnly) return false;
     refusal = await admitOperationEffect(
       env,
@@ -715,7 +721,7 @@ async function advanceActiveEarnOperation(
       claim,
       built,
       transactionScope.custodyWalletId,
-      options
+      check
     );
     observeOnly = refusal !== null;
     return refusal === null;
@@ -736,15 +742,10 @@ async function advanceActiveEarnOperation(
     custodyWalletId: transactionScope.custodyWalletId,
     signedTransaction,
     observeOnly,
-    admit: async () => {
-      if (
-        stopping ||
-        recordedDepositRefusal(claim.operation) !== null ||
-        claim.operation.error?.code === "SIGNING_REJECTED"
-      )
-        return { allowed: false, error: claim.operation.error };
-      if (await admitNewEffect({ beforeBroadcast: true })) return { allowed: true };
-      return { allowed: false, error: refusal ?? claim.operation.error ?? PERMISSION_WITHDRAWN };
+    admit: async (phase) => {
+      if (await admitNewEffect(phase === "create" ? "beforeBroadcast" : "permissionOnly"))
+        return { allowed: true };
+      return { allowed: false, error: refusal ?? PERMISSION_WITHDRAWN };
     },
     submitObserved: (transaction, externalId) => submit(transaction, false, externalId),
     update,
@@ -1052,7 +1053,7 @@ async function advanceActiveEarnOperation(
     observeOnly = refusal !== null;
   }
   if (!observeOnly && transactionScope.custodyWalletId === null)
-    await admitNewEffect({ beforeBroadcast: true });
+    await admitNewEffect("beforeBroadcast");
   // A late owner signature after cancellation is retained for observation,
   // never used as permission to initiate a fresh broadcast.
   const broadcast = !observeOnly;
