@@ -629,7 +629,7 @@ describe("payment transfer batches", () => {
         TEST_CUSTODY_WALLET_ID,
       ]);
       const error = await readError(
-        await postBatchRequest(path, [{ ...recipient, amount: "0.1" }]),
+        await postBatchRequest(path, [{ ...recipient, amount: "0.1" }], {}),
         400
       );
       expect(error.message).toContain("async transaction execution");
