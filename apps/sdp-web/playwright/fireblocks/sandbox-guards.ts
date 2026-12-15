@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { open } from "node:fs/promises";
 import path from "node:path";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import { GENESIS_HASH_BY_CLUSTER, SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
@@ -46,6 +47,12 @@ export const settings = z
   })
   .refine((s) => s.payment?.destination !== s.source, "Choose a separate recipient you control");
 export type Settings = z.infer<typeof settings>;
+
+export function approvalDeadlineMs(value: string) {
+  const instant = parseStoredTimestamp(value);
+  assert(Number.isFinite(instant), "Invalid custody approval deadline");
+  return instant;
+}
 
 export function requireSandbox(
   config: Settings,

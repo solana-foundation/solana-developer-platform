@@ -11,6 +11,7 @@ import { parseDashboardPathname, projectHref } from "@/lib/dashboard-project-pat
 import { rehearsals, rehearse } from "./rehearsal";
 import {
   amounts,
+  approvalDeadlineMs,
   claim,
   depositPosition,
   identifier,
@@ -609,7 +610,7 @@ for (const scenario of ["review", "deposit", "withdraw", ...rehearsals] as const
       const current = async () =>
         operationResponseSchema.parse(await get(`operations/${id}`)).operation;
       let providerId: string | undefined;
-      let deadline: string | undefined;
+      let deadlineMs: number | undefined;
       // Submit usually just queues work. GET negotiates the approval deadline.
       // A fast auto-approval can legitimately skip this state.
       await expect
@@ -620,14 +621,15 @@ for (const scenario of ["review", "deposit", "withdraw", ...rehearsals] as const
           assert.notEqual(handoff?.type, "sign_transaction");
           if (handoff?.type === "sign_in_provider") {
             assert.equal(handoff.provider, "fireblocks");
-            assert(handoff.expiresAt && Number.isFinite(Date.parse(handoff.expiresAt)));
+            assert(handoff.expiresAt);
+            const currentDeadlineMs = approvalDeadlineMs(handoff.expiresAt);
             if (!providerId) {
               providerId = handoff.providerTransactionId;
-              deadline = handoff.expiresAt;
-              await save({ providerTransactionId: providerId, deadline });
+              deadlineMs = currentDeadlineMs;
+              await save({ providerTransactionId: providerId, deadline: handoff.expiresAt });
             }
             assert.equal(handoff.providerTransactionId, providerId);
-            assert.equal(handoff.expiresAt, deadline);
+            assert.equal(currentDeadlineMs, deadlineMs);
             if (await page.getByText(handoff.instructions, { exact: true }).first().isVisible()) {
               await expect(page.getByText(/^Approve by /).first()).toBeVisible();
               await expect(confirm).toHaveCount(0);
@@ -648,7 +650,8 @@ for (const scenario of ["review", "deposit", "withdraw", ...rehearsals] as const
       const proof = custodyProof(sandbox, wallet, final);
       assert.equal(proof.signature, final.result.signature);
       if (providerId) assert.equal(proof.provider_transaction_id, providerId);
-      if (deadline) assert.equal(Date.parse(proof.approval_deadline), Date.parse(deadline));
+      const recordedDeadlineMs = approvalDeadlineMs(proof.approval_deadline);
+      if (deadlineMs !== undefined) assert.equal(recordedDeadlineMs, deadlineMs);
       await save({ positionId: final.result.positionId, custody: proof });
       const outcome = page.locator("[data-earn-section-outcome]");
       await expect(outcome).toHaveAttribute("data-earn-section-outcome", "landed", visible);

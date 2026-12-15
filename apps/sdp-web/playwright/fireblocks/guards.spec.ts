@@ -5,6 +5,7 @@ import { expect, test } from "@playwright/test";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import { GENESIS_HASH_BY_CLUSTER, SOL_MINT } from "@sdp/types/well-known-tokens";
 import {
+  approvalDeadlineMs,
   claim,
   depositPosition,
   origin,
@@ -48,6 +49,14 @@ test("accepts JSON-RPC results without an error property and rejects mixed or un
   expect(() => rpcSuccess.parse({ ...ok, id: 2 })).toThrow();
   expect(() => rpcSuccess.parse({ ...ok, error: { code: -32000 } })).toThrow();
   expect(() => rpcSuccess.parse({ ...request, error: { code: -32000 } })).toThrow();
+});
+
+test("compares stored deadlines as UTC instants and rejects unreadable values", () => {
+  const expected = approvalDeadlineMs("2026-12-15T15:00:00.123Z");
+  expect(approvalDeadlineMs("2026-12-15 15:00:00.123")).toBe(expected);
+  expect(approvalDeadlineMs("2026-12-15T08:00:00.123-07:00")).toBe(expected);
+  expect(() => approvalDeadlineMs("2026-12-15")).toThrow();
+  expect(() => approvalDeadlineMs("invalid")).toThrow();
 });
 
 test("requires a local, project-bound devnet sandbox and explicit single-case opt-in", () => {
