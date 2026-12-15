@@ -16,6 +16,7 @@
     "@sdp/metadata-server": "workspace:*",
     "@sdp/redaction": "workspace:*",
     "@sdp/types": "workspace:*",
+    "@solana/addresses": "catalog:",
     "hono": "4.13.16",
     "jose": "6.2.13",
     "pino": "10.4.0",

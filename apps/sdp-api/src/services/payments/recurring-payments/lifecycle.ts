@@ -1064,18 +1064,22 @@ export async function resumeRecurringPayment(input: {
 
   // An archived recipient never comes back on this schedule: say what to do
   // rather than 404 on the counterparty the caller never named (HOO-2634).
+  // Neither does an account whose address changed: the schedule pays only the
+  // address it recorded, so resuming would only pause again at collection.
+  let resolvedAddress: string;
   try {
-    await resolveSolanaCounterpartyAccount({
+    ({ destinationAddress: resolvedAddress } = await resolveSolanaCounterpartyAccount({
       env: input.env,
       organizationId: input.organizationId,
       projectId: input.projectId,
       counterpartyId: recurringPayment.counterparty_id,
       counterpartyAccountId: recurringPayment.counterparty_account_id,
-    });
+    }));
   } catch (error) {
     if (error instanceof AppError && error.code === "NOT_FOUND") throw recipientUnavailable();
     throw error;
   }
+  if (resolvedAddress !== recurringPayment.destination_address) throw recipientUnavailable();
   await assertRecurringPaymentTerms({
     token: recurringPayment.token,
     amount: recurringPayment.amount,
