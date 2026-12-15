@@ -432,13 +432,17 @@ describe("Fireblocks executes asynchronously", () => {
         const path = safeProxyRequest(request)?.path;
         if (stop === "failed preflight" && path?.includes("addresses_paginated"))
           return fromProvider({}, { status: 503 });
-        if (
-          (stop === "cancel during preflight" && path?.includes("addresses_paginated")) ||
-          (stop === "cancel during POST" &&
-            path === "/v1/transactions" &&
-            request.method === "POST")
-        )
+        if (stop === "cancel during preflight" && path?.includes("addresses_paginated"))
           await operations.cancelPreparation(operationScope, record.operation.id);
+        if (
+          stop === "cancel during POST" &&
+          path === "/v1/transactions" &&
+          request.method === "POST"
+        ) {
+          await expect(
+            operations.cancelPreparation(operationScope, record.operation.id)
+          ).rejects.toMatchObject({ details: { reason: "operation_already_submitted" } });
+        }
         return previous(...args);
       });
       const advancing = advanceAsyncOperation({
@@ -474,6 +478,13 @@ describe("Fireblocks executes asynchronously", () => {
       else if (stop === "cancel during POST") {
         await expect(advancing).resolves.toMatchObject({
           status: "awaiting_signature",
+          cancelRequestedAt: null,
+          canCancel: true,
+          nextAction: { type: "sign_in_provider" },
+        });
+        await expect(
+          operations.cancelPreparation(operationScope, record.operation.id)
+        ).resolves.toMatchObject({
           cancelRequestedAt: expect.any(String),
           nextAction: { type: "wait" },
         });
@@ -1046,7 +1057,7 @@ describe("Fireblocks executes asynchronously", () => {
     }
   );
 
-  it("records a last-moment admission refusal without sending a provider request", async () => {
+  it("records a last-moment admission refusal after the vault GET without sending a POST", async () => {
     const input = await setup(BYOK_WALLET);
     const handle = await new CustodyRuntimeTargets(getDb(env), env).asyncTransactionHandle<"earn">(
       { ...scope, custodyWalletId: BYOK_WALLET },
@@ -1066,7 +1077,7 @@ describe("Fireblocks executes asynchronously", () => {
       })
     );
     expect(stopped).toMatchObject({ status: "failed", error: "not_sent" });
-    expect(providerFetch).not.toHaveBeenCalled();
+    expect(providerFetch.mock.calls.map((args) => new Request(...args).method)).toEqual(["GET"]);
   });
 
   it("refuses an unadmitted new execution before reserving or contacting the provider", async () => {
