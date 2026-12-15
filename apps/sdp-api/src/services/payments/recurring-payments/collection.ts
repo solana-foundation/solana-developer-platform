@@ -1,7 +1,6 @@
 import {
   firstRecurringPaymentDueAfter,
   hasRecurringPaymentAdvancedPastDueAt,
-  nextRecurringPaymentCollectionDueAt,
   RECURRING_PAYMENT_OPERATION_STALE_AFTER_MS,
 } from "@sdp/payments/recurring-payment-lifecycle";
 import { createClusterRpc } from "@sdp/rpc/factory";
@@ -21,7 +20,7 @@ import {
   RECURRING_PAYMENT_COLLECTION_CONFIG,
   type RecurringPaymentPauseReason,
 } from "@sdp/types/payments";
-import { normalizeStoredTimestamp, parseStoredTimestamp } from "@sdp/types/timestamps";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import {
   AccountRole,
   type Address,
@@ -124,6 +123,8 @@ interface VerifiedRecurringPaymentCollection {
   destinationTokenAccount: Address;
   signature: Signature;
   transferId: string;
+  /** When the cluster stamped the collection's block, or null when the RPC did not report it. */
+  collectedAt: Date | null;
 }
 
 interface RecurringPaymentCollectionResult {
@@ -561,6 +562,10 @@ async function verifyRecurringPaymentCollection(input: {
     destinationTokenAccount: input.destinationTokenAccount,
     signature: input.signature,
     transferId: input.transfer.id,
+    collectedAt:
+      confirmedTransaction.blockTime === null || confirmedTransaction.blockTime === undefined
+        ? null
+        : new Date(Number(confirmedTransaction.blockTime) * 1000),
   };
 }
 
@@ -1387,7 +1392,20 @@ async function finalizeRecurringPaymentCollection(input: {
 }> {
   const finalizedAt = new Date().toISOString();
   const dueAt = input.proof.dueAt;
-  const nextDueAt = nextRecurringPaymentCollectionDueAt(dueAt, input.recurringPayment.period_hours);
+  // A late collection spends the allowance of the period it landed in, which
+  // can be several periods after `dueAt`. The next collection is due at the
+  // first boundary after it landed, so the schedule never asks again inside a
+  // period the subscriptions program already counted. An on-time collection
+  // lands before `dueAt` plus one period and advances exactly one period.
+  const landedAt = input.proof.collectedAt ?? new Date(finalizedAt);
+  const nextDueAt = firstRecurringPaymentDueAfter(
+    dueAt,
+    input.recurringPayment.period_hours,
+    landedAt
+  );
+  const currentPeriodStartAt = new Date(
+    parseStoredTimestamp(nextDueAt) - input.recurringPayment.period_hours * 60 * 60 * 1000
+  ).toISOString();
 
   return getDb(input.env).transaction(async (tx) => {
     const recurringRepo = createPostgresPaymentRecurringPaymentsRepository(tx);
@@ -1442,7 +1460,7 @@ async function finalizeRecurringPaymentCollection(input: {
         subscriptionId: input.subscription.id,
         organizationId: input.organizationId,
         projectId: input.projectId,
-        currentPeriodStartAt: normalizeStoredTimestamp(dueAt),
+        currentPeriodStartAt,
         nextCollectionDueAt: nextDueAt,
         expectedNextCollectionDueAt: dueAt,
         expectedStatus: "active",
