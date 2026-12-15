@@ -653,6 +653,21 @@ export function createOperationsRepository(db: DatabaseClient) {
       }
     },
 
+    /** A transient error can keep an existing prompt only while the same approval remains open. */
+    async approvalStillPending(
+      scope: OperationScope,
+      attemptId: string,
+      providerId: string
+    ): Promise<boolean> {
+      const row = await db.queryOne(
+        `SELECT 1 FROM custody_async_transactions
+          WHERE ${scopeSql} AND external_id = ? AND provider_transaction_id = ?
+            AND status = 'pending' AND approval_deadline > now() AND cancel_state = 'not_requested'`,
+        [...scopeValues(scope), attemptId, providerId]
+      );
+      return row !== null;
+    },
+
     /** The exact current action's attempt, without claiming or starting execution. */
     async getCurrentAttempt(scope: OperationScope, id: string): Promise<OperationAttempt | null> {
       const row = await requireRecord(db, scope, id, false);
