@@ -141,6 +141,9 @@ describe.skipIf(!SOLANA_CONFIGURED || !RUN_INTEGRATION_TESTS)("Mosaic Template D
     "deploys tokenized-security template",
     { timeout: 180000 },
     async () => {
+      // Same reason as the arcade skip above: the template's on-chain allowlist
+      // cannot deploy against the shim Kora, and its ABL behavior is covered by
+      // the dedicated Mosaic ABL tests.
       // Create token with tokenized-security template
       const createRes = await request("/v1/issuance/tokens", {
         method: "POST",

@@ -1,3 +1,19 @@
+/**
+ * Mainnet-fork proof that a Jupiter Lend strategy deposits and withdraws
+ * through core Earn operations: one full round trip per market on the shelf,
+ * prepared → signed → submitted → settled, with the slippage floor and the
+ * asset balances asserted on chain.
+ *
+ * Opt-in, and never runs in CI. `JUPITER_LEND_SURFPOOL_E2E` is set only by
+ * `pnpm jupiter-lend:surfpool:e2e`, which requires
+ * `JUPITER_LEND_MAINNET_RPC_URL` — Surfpool clones Jupiter's mainnet accounts
+ * from it, and CI's surfpool harness forks devnet only. An env-gated test in
+ * a file no run list references can only ever report a green skip (see the
+ * header of kora-earn-sponsorship.test.ts), so treat this file's SKIP in an
+ * integration-suite run as the absence of coverage it is, and run the script:
+ *
+ *   JUPITER_LEND_MAINNET_RPC_URL=… pnpm jupiter-lend:surfpool:e2e
+ */
 import { apiTestSupport } from "@sdp/api/test-support";
 import type { EarnCorePosition, EarnPositionsResponse } from "@sdp/types/earn-core";
 import { JUPITER_LEND_MARKETS } from "@sdp/types/jupiter-lend-programs";
