@@ -75,8 +75,10 @@ describe("mapToEarnStrategy sponsorship metadata", () => {
         KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
       };
       expect(
-        mapToEarnStrategy(row, "production", { ...env, EARN_SWAP_SPONSORSHIP_ENABLED: "true" })
-          .feeSponsored
+        mapToEarnStrategy(row, "production", {
+          ...env,
+          EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED: "true",
+        }).feeSponsored
       ).toBe(false);
       expect(
         mapToEarnStrategy(row, "production", {

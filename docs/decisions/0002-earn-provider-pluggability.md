@@ -840,18 +840,24 @@ So the exit now closes the account and returns the rent to whoever paid it:
 
 `isEarnVaultSponsorshipEnabled` requires `EARN_VAULT_FEE_SPONSORSHIP_ENABLED`
 and a Kora endpoint for the movement's cluster. On mainnet this covers direct
-Kamino custody deposits and withdrawals. Two additional flags default to off.
+Kamino custody deposits and withdrawals. Three additional flags default to off.
 
 - `EARN_JUPITER_LEND_SPONSORSHIP_ENABLED` includes direct custody deposits and
   withdrawals for every admitted Jupiter Lend market.
-- `EARN_SWAP_SPONSORSHIP_ENABLED` includes atomic swap-funded custody deposits
-  for Kamino and, with the Jupiter Lend flag enabled, Jupiter Lend.
+- `EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED` also covers funding swaps into
+  Jupiter Lend when the Jupiter Lend flag is on.
+- `EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED` covers funding swaps into Kamino.
+  Leave it off to keep Kamino swaps wallet-paid while rolling out Jupiter Lend.
 
 The sponsor pays the network fee and eligible account rent. Trading fees stay
 in the swap. SDP requests only approved Jupiter venues and checks the programs
 invoked in simulation. If no approved route fits, preparation refuses the
 deposit without switching the payer. Owner-address transactions keep the owner
 or caller-provided payer.
+
+Before enabling Kamino swaps, check custody volume by funding token and test
+those routes with the extra signature. Some wallet-paid routes exceed the
+1,232-byte limit with a sponsor or use a venue outside the approved set.
 
 The worker compares the recorded funding mint with the prepared deposit mint
 and rechecks the same policy and payer before signing. Each sponsored signature

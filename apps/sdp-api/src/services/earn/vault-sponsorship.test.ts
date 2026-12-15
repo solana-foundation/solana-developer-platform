@@ -142,7 +142,8 @@ describe("resolveVaultSponsorship", () => {
       const { env, input } = scope({
         ...MAINNET_KORA,
         EARN_JUPITER_LEND_SPONSORSHIP_ENABLED: "true",
-        EARN_SWAP_SPONSORSHIP_ENABLED: "true",
+        EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED: "true",
+        EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED: "true",
       });
       const productionScope = { ...WALLET_SCOPE, environment: "production" } as const;
       resolveProjectSponsorshipScope.mockResolvedValue(productionScope);

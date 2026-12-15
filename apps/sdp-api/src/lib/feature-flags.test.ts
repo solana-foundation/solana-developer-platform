@@ -173,17 +173,22 @@ describe("isEarnVaultSponsorshipEnabled", () => {
   });
 
   it.each([
-    [false, false, false, false],
-    [false, true, true, false],
-    [true, false, false, false],
-    [true, true, true, true],
+    [false, false, false],
+    [false, false, true],
+    [false, true, false],
+    [false, true, true],
+    [true, false, false],
+    [true, false, true],
+    [true, true, false],
+    [true, true, true],
   ])(
-    "gates Jupiter Lend (%s) and swap funding (%s) independently",
-    (lend, swaps, kaminoSwap, lendSwap) => {
+    "checks Jupiter Lend (%s), Jupiter Lend swaps (%s) and Kamino swaps (%s) independently",
+    (lend, lendSwap, kaminoSwap) => {
       const flags = {
         ...env,
         EARN_JUPITER_LEND_SPONSORSHIP_ENABLED: String(lend),
-        EARN_SWAP_SPONSORSHIP_ENABLED: String(swaps),
+        EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED: String(lendSwap),
+        EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED: String(kaminoSwap),
       };
       const jupiter = { ...mainnet, provider: "jupiter_lend" } as const;
       expect(isEarnVaultSponsorshipEnabled(flags, jupiter)).toBe(lend);
@@ -194,16 +199,17 @@ describe("isEarnVaultSponsorshipEnabled", () => {
         kaminoSwap
       );
       expect(isEarnVaultSponsorshipEnabled(flags, { ...jupiter, swapFundedDeposit: true })).toBe(
-        lendSwap
+        lend && lendSwap
       );
     }
   );
 
-  it("keeps the existing cluster, provider, movement and master limits with both opt-ins", () => {
+  it("keeps the cluster, provider, movement and master limits with all opt-ins", () => {
     const flags = {
       ...env,
       EARN_JUPITER_LEND_SPONSORSHIP_ENABLED: "true",
-      EARN_SWAP_SPONSORSHIP_ENABLED: "true",
+      EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED: "true",
+      EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED: "true",
     };
     const swap = { ...mainnet, provider: "jupiter_lend", swapFundedDeposit: true } as const;
     expect(

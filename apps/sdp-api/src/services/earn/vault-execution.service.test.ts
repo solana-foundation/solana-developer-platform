@@ -3,7 +3,10 @@ import type { FeePaymentPort } from "@sdp/fee-payment/port";
 import * as factory from "@sdp/rpc/factory";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import * as solanaRpc from "@sdp/rpc/solana";
-import { JUPITER_LEND_SPONSORED_PROGRAMS } from "@sdp/types/jupiter-lend-programs";
+import {
+  JUPITER_LEND_EARN_PROGRAM_IDS,
+  JUPITER_LEND_LIQUIDITY_PROGRAM_IDS,
+} from "@sdp/types/jupiter-lend-programs";
 import { JUPITER_AGGREGATOR_PROGRAM_ID } from "@sdp/types/jupiter-swap-programs";
 import { GENESIS_HASH_BY_CLUSTER } from "@sdp/types/well-known-tokens";
 import {
@@ -531,8 +534,9 @@ describe("vault lookup-table reads", () => {
   }
 
   describe("sponsored swap simulation", () => {
-    const programs = JUPITER_LEND_SPONSORED_PROGRAMS["mainnet-beta"];
-    const [earn, liquidity] = programs;
+    const earn = JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-beta"];
+    const liquidity = JUPITER_LEND_LIQUIDITY_PROGRAM_IDS["mainnet-beta"];
+    const programs = [earn, liquidity];
     const venue = "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc";
     const swapped = {
       ...planWithLookupTable,
@@ -554,10 +558,7 @@ describe("vault lookup-table reads", () => {
       ],
     };
 
-    function simulateSwap(
-      innerInstructions: unknown,
-      swapProbe?: execution.PreparedVaultPlanExecution
-    ) {
+    function simulateSwap(innerInstructions: unknown, swapProbe?: execution.VaultSimulationReads) {
       // Five static keys, then the writable mint, then the read-only venue.
       lookupTableSend.mockResolvedValue(
         tableResponse([venue, plan.assetIdentity.depositTokenMint])
@@ -566,7 +567,7 @@ describe("vault lookup-table reads", () => {
       return simulateVaultPlan({
         deadline: createVaultDeadline(),
         expectedAssetIdentity: plan.assetIdentity,
-        plan: swapped,
+        plan: { ...swapped, lookupTables: [...swapped.lookupTables] },
         owner: ownerAddress,
         fee: depositFee("sponsored", feePayerAddress),
         swapProbe,
@@ -587,14 +588,16 @@ describe("vault lookup-table reads", () => {
       });
       if (!probe.ok) throw new Error(probe.error);
       expect(rpc.simulateTransaction.mock.calls[0]?.[1].innerInstructions).toBeUndefined();
+      const { lookupTables, blockhash, lastValidBlockHeight } = probe.prepared;
+      const reads = { lookupTables, blockhash, lastValidBlockHeight };
       const result = await simulateSwap(
         [
           { index: 0n, instructions: [{ programIdIndex: 6n }] },
           { index: 1, instructions: [{ programId: liquidity }] },
         ],
-        probe.prepared
+        reads
       );
-      expect(result.ok).toBe(true);
+      expect(result).toMatchObject({ ok: true, prepared: reads });
       expect(rpc.simulateTransaction).toHaveBeenCalledWith(
         expect.any(String),
         expect.objectContaining({ innerInstructions: true })
@@ -602,9 +605,6 @@ describe("vault lookup-table reads", () => {
       expect(lookupTableSend).toHaveBeenCalledOnce();
       expect(solanaRpc.getRecentBlockhash).toHaveBeenCalledOnce();
       expect(simulateSend).toHaveBeenCalledTimes(2);
-      await expect(simulateSwap([], { ...probe.prepared, plan })).rejects.toThrow(
-        "lookup tables changed"
-      );
     });
 
     it.each([{ programId: liquidity }, { programIdIndex: 5 }])(
@@ -762,6 +762,27 @@ describe("vault lookup-table reads", () => {
 });
 
 describe("strategy execution preparation", () => {
+  it("reuses the swap probe's blockhash even when no lookup tables were needed", async () => {
+    const input = {
+      deadline: createVaultDeadline(),
+      expectedAssetIdentity: plan.assetIdentity,
+      plan: planForOwner(ownerAddress),
+      owner: ownerAddress,
+      fee: depositFee("caller-provided", feePayerAddress),
+    };
+    const probe = await simulateVaultPlan(input);
+    if (!probe.ok) throw new Error(probe.error);
+    const { lookupTables, blockhash, lastValidBlockHeight } = probe.prepared;
+    const final = await simulateVaultPlan({
+      ...input,
+      swapProbe: { lookupTables, blockhash, lastValidBlockHeight },
+    });
+    expect(final).toMatchObject({ ok: true, prepared: { blockhash, lastValidBlockHeight } });
+    expect(lookupTableSend).not.toHaveBeenCalled();
+    expect(solanaRpc.getRecentBlockhash).toHaveBeenCalledOnce();
+    expect(simulateSend).toHaveBeenCalledTimes(2);
+  });
+
   it("reuses simulation preparation for the exact unsigned message without another RPC read", async () => {
     const simulation = await simulateVaultPlan({
       deadline: createVaultDeadline(),

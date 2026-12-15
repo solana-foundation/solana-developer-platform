@@ -52,10 +52,10 @@ import {
   appendVaultRequestMemo,
   bindDirectDeposit,
   compileUnsignedVaultTransaction,
-  type PreparedVaultPlanExecution,
   simulateVaultPlan,
   type UnsignedVaultTransaction,
   type VaultSimulationFailure,
+  type VaultSimulationReads,
   VaultTransactionTooLargeError,
 } from "./vault-execution.service";
 import { assertVaultExposureWithinCap } from "./vault-exposure";
@@ -495,7 +495,7 @@ export async function buildWalletDepositTransaction(
         plan = appendVaultRequestMemo(
           swapLeg
             ? prependSwapLegToVaultPlan(built, swapLeg, {
-                includeFallbackTable: compact && sponsored,
+                includeFallbackTable: compact && fee.kind !== "wallet-pays",
               })
             : built,
           "strategy-deposit",
@@ -529,7 +529,7 @@ export async function buildWalletDepositTransaction(
     // then pin the buffered, capped consumption as the plan's first
     // instruction. Without it, a high-CU route under the 1.4M ceiling would
     // die on Solana's per-instruction default budget despite being valid.
-    let swapProbe: PreparedVaultPlanExecution | undefined;
+    let swapProbe: VaultSimulationReads | undefined;
     if (swapLeg) {
       const probe = await probeSwapComputeUnits({
         deadline,
@@ -538,7 +538,8 @@ export async function buildWalletDepositTransaction(
         ownerAddress: input.ownerAddress,
         fee,
       });
-      swapProbe = probe.prepared;
+      const { lookupTables, blockhash, lastValidBlockHeight } = probe.prepared;
+      swapProbe = { lookupTables, blockhash, lastValidBlockHeight };
       plan = withComputeUnitLimit(plan, bufferedComputeUnitLimit(probe.unitsConsumed));
     }
 

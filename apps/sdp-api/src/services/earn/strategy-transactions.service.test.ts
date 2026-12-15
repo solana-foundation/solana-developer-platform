@@ -86,6 +86,9 @@ describe("prepared strategy custody signing", () => {
       ...env,
       EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
       EARN_JUPITER_LEND_SPONSORSHIP_ENABLED: String(path.swapFundedDeposit),
+      // Leaving the other provider enabled must not authorize this signature.
+      EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED: String(path.provider === "kamino"),
+      EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED: String(path.provider === "jupiter_lend"),
       KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
     };
 

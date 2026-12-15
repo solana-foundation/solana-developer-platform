@@ -148,16 +148,18 @@ export function isEarnHastraDexExitConfigured(
   );
 }
 
+type EarnSwapSponsorshipFlag =
+  | "EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED"
+  | "EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED";
+
 /** Deployment configuration used to select the fee payer for Earn. */
 export type EarnVaultSponsorshipEnv = Pick<
   Env,
   | "EARN_VAULT_FEE_SPONSORSHIP_ENABLED"
   | "EARN_JUPITER_LEND_SPONSORSHIP_ENABLED"
-  | "EARN_SWAP_SPONSORSHIP_ENABLED"
+  | EarnSwapSponsorshipFlag
 > &
   FeePaymentEnv;
-
-type EarnSponsorshipPath = MovementOf<"earn"> | "swap_funded_deposit";
 
 /**
  * Mainnet rollout scope. Keep new paths off until Kora covers their full
@@ -165,14 +167,20 @@ type EarnSponsorshipPath = MovementOf<"earn"> | "swap_funded_deposit";
  */
 const MAINNET_EARN_SPONSORSHIP: readonly {
   provider: EarnProviderId;
-  paths: readonly EarnSponsorshipPath[];
+  movements: readonly MovementOf<"earn">[];
   requires?: "EARN_JUPITER_LEND_SPONSORSHIP_ENABLED";
+  swapRequires?: EarnSwapSponsorshipFlag;
 }[] = [
-  { provider: "kamino", paths: ["earn.deposit", "earn.withdraw", "swap_funded_deposit"] },
+  {
+    provider: "kamino",
+    movements: ["earn.deposit", "earn.withdraw"],
+    swapRequires: "EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED",
+  },
   {
     provider: "jupiter_lend",
-    paths: ["earn.deposit", "earn.withdraw", "swap_funded_deposit"],
+    movements: ["earn.deposit", "earn.withdraw"],
     requires: "EARN_JUPITER_LEND_SPONSORSHIP_ENABLED",
+    swapRequires: "EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED",
   },
 ];
 
@@ -194,15 +202,14 @@ export function isEarnVaultSponsorshipEnabled(
   if (!isTruthyFlag(env.EARN_VAULT_FEE_SPONSORSHIP_ENABLED)) return false;
   if (!env[KORA_ENV_KEYS[scope.cluster].serviceUrl]?.trim()) return false;
   if (scope.swapFundedDeposit && scope.movement !== "earn.deposit") return false;
-  const path = scope.swapFundedDeposit ? "swap_funded_deposit" : scope.movement;
-  if (scope.cluster === "devnet") return path !== "swap_funded_deposit";
-  if (scope.swapFundedDeposit && !isTruthyFlag(env.EARN_SWAP_SPONSORSHIP_ENABLED)) return false;
+  if (scope.cluster === "devnet") return !scope.swapFundedDeposit;
 
   return MAINNET_EARN_SPONSORSHIP.some(
-    ({ provider, paths, requires }) =>
+    ({ provider, movements, requires, swapRequires }) =>
       provider === scope.provider &&
-      paths.includes(path) &&
-      (!requires || isTruthyFlag(env[requires]))
+      movements.includes(scope.movement) &&
+      (!requires || isTruthyFlag(env[requires])) &&
+      (!scope.swapFundedDeposit || (swapRequires !== undefined && isTruthyFlag(env[swapRequires])))
   );
 }
 

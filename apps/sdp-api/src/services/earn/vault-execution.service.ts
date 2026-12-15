@@ -5,6 +5,7 @@ import { currentClusterScope } from "@sdp/rpc/scope";
 import { getRecentBlockhash, sendTransaction } from "@sdp/rpc/solana";
 import { withTransientRpcRetry } from "@sdp/rpc/transient";
 import {
+  type BlockhashLifetime,
   buildTransactionMessage,
   SDP_TRANSACTION_SIZE_LIMIT_BYTES,
 } from "@sdp/solana/transaction-message";
@@ -13,7 +14,6 @@ import {
   type Address,
   type AddressesByLookupTableAddress,
   address,
-  type Blockhash,
   compileTransaction,
   compressTransactionMessageUsingAddressLookupTables,
   fetchAddressesForLookupTables,
@@ -115,11 +115,13 @@ export interface VaultPlanExecutionScope extends VaultExecutionScope {
   expectedAssetIdentity: EarnVaultAssetIdentity;
 }
 
-export interface PreparedVaultPlanExecution {
-  plan: EarnVaultTransactionPlan;
+/** RPC reads shared by the compute probe and final simulation of one route. */
+export interface VaultSimulationReads extends BlockhashLifetime {
   lookupTables: AddressesByLookupTableAddress;
-  blockhash: Blockhash;
-  lastValidBlockHeight: bigint;
+}
+
+export interface PreparedVaultPlanExecution extends VaultSimulationReads {
+  plan: EarnVaultTransactionPlan;
 }
 
 function assertExpectedPlan(
@@ -276,7 +278,7 @@ const SIZING_LIFETIME = {
 function vaultTransactionMessage(
   plan: EarnVaultTransactionPlan,
   feePayer: Address,
-  lifetime: { blockhash: Blockhash; lastValidBlockHeight: bigint },
+  lifetime: BlockhashLifetime,
   lookupTables: AddressesByLookupTableAddress
 ) {
   const instructions = planInstructions(plan).map(toKitInstruction);
@@ -465,7 +467,7 @@ export async function simulateVaultPlan(
     plan: EarnVaultTransactionPlan;
     owner: Address;
     /** Same route, with only the compute-unit limit changed since the probe. */
-    swapProbe?: PreparedVaultPlanExecution;
+    swapProbe?: VaultSimulationReads;
     /** Provider CPI targets for the final sponsored funding swap. */
     sponsoredSwapPrograms?: readonly string[];
     /**
@@ -576,18 +578,13 @@ export async function simulateVaultPlan(
   // Lookup-table transport failures are infrastructure failures, not a
   // program simulation verdict. Let them reject so callers preserve their
   // idempotency key and return a retryable 5xx instead of a caller-fault 400.
-  const probe = input.swapProbe;
-  if (probe && probe.plan.lookupTables !== input.plan.lookupTables) {
-    throw new Error("Vault lookup tables changed after the swap probe");
-  }
-  const [lookupTables, { blockhash, lastValidBlockHeight }] = probe
-    ? ([probe.lookupTables, probe] as const)
-    : await Promise.all([
-        resolveLookupTables(input),
-        input.deadline.run("Fetching the vault simulation blockhash", () =>
-          getRecentBlockhash(rpc, "confirmed")
-        ),
-      ]);
+  const [lookupTables, { blockhash, lastValidBlockHeight }] = await Promise.all([
+    input.swapProbe?.lookupTables ?? resolveLookupTables(input),
+    input.swapProbe ??
+      input.deadline.run("Fetching the vault simulation blockhash", () =>
+        getRecentBlockhash(rpc, "confirmed")
+      ),
+  ]);
   const message = vaultTransactionMessage(
     input.plan,
     feePayer,

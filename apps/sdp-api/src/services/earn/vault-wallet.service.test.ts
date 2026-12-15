@@ -946,11 +946,16 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     expect(datas[2]).toMatch(/^sdp:earn:strategy-deposit:/);
   });
 
-  it("makes the caller-provided fee payer Jupiter's ATA-rent payer too", async () => {
+  const swapTable = getAddressDecoder().decode(new Uint8Array(32).fill(13));
+  it("keeps the caller's fee and rent payer and adds the fallback table on compact retry", async () => {
     fetchJupiterSwapLeg.mockResolvedValue(swapLeg());
+    simulateVaultPlan.mockRejectedValueOnce(
+      new VaultTransactionTooLargeError(1300, "caller-provided")
+    );
     buildVaultDeposit.mockResolvedValue(
       depositPlan({
         accepted: { amount: "24.8" },
+        lookupTableIfOversized: swapTable,
         instructions: [
           {
             ...providerInstruction(),
@@ -965,11 +970,16 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
       feePayer: VAULT,
     });
 
-    expect(fetchJupiterSwapLeg).toHaveBeenCalledWith(
-      env,
-      expect.anything(),
-      expect.objectContaining({ owner: ownerAddress, payer: VAULT, sponsored: false })
-    );
+    const routing = { owner: ownerAddress, payer: VAULT, sponsored: false };
+    expect(fetchJupiterSwapLeg.mock.calls.map(([, , request]) => request)).toMatchObject([
+      routing,
+      { ...routing, ...compactSwapLimits },
+    ]);
+    expect(simulateVaultPlan.mock.calls.map(([request]) => request.plan.lookupTables)).toEqual([
+      [],
+      [swapTable],
+      [swapTable],
+    ]);
     expect(simulateVaultPlan.mock.calls.at(-1)?.[0].sponsoredSwapPrograms).toBeUndefined();
     const decoded = getTransactionDecoder().decode(
       Uint8Array.from(Buffer.from(result.built.unsigned_transaction, "base64"))
@@ -1002,7 +1012,6 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     expect(await countRows("earn_wallet_transactions")).toBe(0);
   });
 
-  const swapTable = getAddressDecoder().decode(new Uint8Array(32).fill(13));
   it.each([
     {
       source: "vault",
@@ -1054,9 +1063,11 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
         { amount: "24.6", rentPayer: sponsor },
       ]);
       expect(sponsoredPrograms).toHaveBeenCalledWith("devnet");
-      expect(simulateVaultPlan.mock.calls[2]?.[0].swapProbe.plan).toBe(
-        simulateVaultPlan.mock.calls[1]?.[0].plan
-      );
+      expect(simulateVaultPlan.mock.calls[2]?.[0].swapProbe).toEqual({
+        lookupTables: {},
+        blockhash: BLOCKHASH,
+        lastValidBlockHeight: 361n,
+      });
       const compactPlan = { lookupTables: [swapTable, VAULT] };
       expect(simulateVaultPlan.mock.calls.map(([request]) => request)).toMatchObject([
         { fee: input.fee, plan: { lookupTables: [] } },
@@ -1086,7 +1097,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
       .mockResolvedValueOnce(swapLeg())
       .mockResolvedValueOnce(swapLeg({ quotedAmount: "24.7", minOutAmount: "24.6" }));
     buildVaultDeposit.mockImplementation(async (_runtime, input) =>
-      depositPlan({ accepted: { amount: input.amount } })
+      depositPlan({ accepted: { amount: input.amount }, lookupTableIfOversized: VAULT })
     );
     simulateVaultPlan.mockImplementationOnce(async () => {
       throw new VaultTransactionTooLargeError(1_300, false);
@@ -1100,6 +1111,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     expect(result.built.amount_requested).toBe("24.6");
     expect(result.swap?.minOutAmount).toBe("24.6");
     const prepared = simulateVaultPlan.mock.calls.at(-1)?.[0]?.plan;
+    expect(prepared.lookupTables).toEqual([]);
     const instructionData = prepared.instructions.map((instruction: { data: string }) =>
       Buffer.from(instruction.data, "base64").toString("utf8")
     );

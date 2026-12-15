@@ -2073,7 +2073,9 @@ describe("Earn core operation HTTP flow", () => {
       requestEnv = {
         ...env,
         EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
-        EARN_SWAP_SPONSORSHIP_ENABLED: String(sourceType === "ownerAddress"),
+        EARN_JUPITER_LEND_SPONSORSHIP_ENABLED: "true",
+        EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED: "true",
+        EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED: String(sourceType === "ownerAddress"),
         KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
       };
       const source =
@@ -2131,7 +2133,7 @@ describe("Earn core operation HTTP flow", () => {
     requestEnv = {
       ...env,
       EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
-      EARN_SWAP_SPONSORSHIP_ENABLED: "true",
+      EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED: "true",
       KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
     };
     const walletId = await seedOperationCustodyWallet("swap", "production");

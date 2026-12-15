@@ -31,7 +31,7 @@ import type {
 } from "@sdp/earn/types";
 import { readStamp } from "@sdp/rpc/read-context";
 import {
-  JUPITER_LEND_SPONSORED_PROGRAMS,
+  JUPITER_LEND_LIQUIDITY_PROGRAM_IDS,
   type JupiterLendMarket,
 } from "@sdp/types/jupiter-lend-programs";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
@@ -46,7 +46,7 @@ import {
 import BN from "bn.js";
 import { fromAtoms, toAtoms } from "./amounts";
 import { SdpJupiterLendError } from "./errors";
-import { ATA_PROGRAM, assertJupiterLendPlanPrograms } from "./guards";
+import { ATA_PROGRAM, assertJupiterLendPlanPrograms, permittedJupiterLendPrograms } from "./guards";
 import { type AdmittedMarket, LENDING_MARKETS } from "./markets";
 import { canJoinJupiterLendRead, jupiterLendConnection } from "./rpc";
 
@@ -254,7 +254,8 @@ export class JupiterLendVaultDirectClient
   }
 
   sponsoredPrograms(cluster: SolanaCluster): readonly string[] {
-    return [ATA_PROGRAM, ...JUPITER_LEND_SPONSORED_PROGRAMS[cluster]];
+    const liquidity = JUPITER_LEND_LIQUIDITY_PROGRAM_IDS[cluster];
+    return [...permittedJupiterLendPrograms(cluster), ...(liquidity ? [liquidity] : [])];
   }
 
   private async withConnection<T>(
