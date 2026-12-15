@@ -352,6 +352,33 @@ describe("valued balances", () => {
     });
   });
 
+  it("holds a wallet's total while a top-up's new share count is valued", async () => {
+    let release: () => void = () => undefined;
+    const second = new Promise<Awaited<ReturnType<typeof earnDashboardClient.positions>>>(
+      (resolve) => {
+        release = () =>
+          resolve({
+            positions: [position("ShareMint", "20")],
+            hasMore: false,
+            nextCursor: null,
+            coverage: "sdp_tracked_positions",
+          });
+      }
+    );
+    servePositions("15").mockReturnValueOnce(second);
+    const { result, rerender } = renderHook(
+      ({ balances }) => useWalletValuedBalances("cwlt_one", balances),
+      { wrapper: DashboardSWR, initialProps: { balances: [usdc, shares("15")] } }
+    );
+    await waitFor(() => expect(result.current.valuing).toBe(false));
+
+    rerender({ balances: [usdc, shares("20")] });
+    await waitFor(() => expect(result.current.valuing).toBe(true));
+    await act(async () => release());
+    await waitFor(() => expect(result.current.valuing).toBe(false));
+    expect(result.current.balances[1]?.usdValue).toBe(20);
+  });
+
   it("reads the wallet's positions again when a new unpriced token appears", async () => {
     const positions = servePositions("15", "15");
     const { result, rerender } = renderHook(

@@ -47,6 +47,7 @@ import {
   hasUnpricedHoldings,
   receiptHoldingValue,
   useEarnReceiptTokens,
+  useEarnValuationOpen,
   useWalletEarnHoldings,
   useWalletValuedBalances,
 } from "@/lib/earn-receipt-tokens";
@@ -120,8 +121,10 @@ function BalanceFigure({
   // Earn receipt tokens count at their deposit-token value, as their rows below show it; the
   // figure holds until they are valued, so it never shows a short total first.
   // Priced at the same cross-wallet quotes as the wallet's card, so the two agree when another
-  // wallet holds the deposit token; that read is made only when something here is unpriced.
-  const crossWallet = useCrossWalletQuotes(hasUnpricedHoldings(read));
+  // wallet holds the deposit token; that read is made only where Earn runs and something here
+  // is unpriced, since the quotes value nothing else.
+  const earnOpen = useEarnValuationOpen();
+  const crossWallet = useCrossWalletQuotes(earnOpen && hasUnpricedHoldings(read));
   const valued = useWalletValuedBalances(wallet.custodyWalletId, read, crossWallet.quotes);
   const balances = valued.balances;
   const valuing = valued.valuing || crossWallet.pending;

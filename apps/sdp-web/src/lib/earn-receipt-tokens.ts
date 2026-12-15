@@ -30,6 +30,14 @@ const NO_QUOTES: ReadonlyMap<string, number> = new Map();
 /** The API's page ceiling: one custody wallet's holdings almost always fit in one page. */
 const WALLET_HOLDINGS_PAGE_SIZE = 100;
 
+/**
+ * Whether Earn runs here, so receipt tokens can be valued: a surface reads anything only to
+ * value them (another wallet's quotes) behind this.
+ */
+export function useEarnValuationOpen(): boolean {
+  return useEarnOpenProjectId() !== null;
+}
+
 /** Whether this deployment and organization run Earn, so its reads may be made. */
 function useEarnOpenProjectId(): string | null {
   const workspace = useOptionalDashboardWorkspace();
@@ -520,7 +528,10 @@ export function marketQuotes(
   return quotes;
 }
 
-/** Whether a held token with no price has no holding to value it by. */
+/**
+ * Whether a held token with no price has no holding that values it at its current shares: a
+ * new receipt token, or a top-up whose share count the holdings have not read yet.
+ */
 function valuesShortOf(
   balances: readonly CustodyWalletTokenBalance[] | undefined,
   holdings: ReadonlyMap<string, EarnReceiptHolding>
@@ -529,7 +540,7 @@ function valuesShortOf(
     (balance) =>
       isHeldBalance(balance) &&
       resolveUsdBalanceValue(balance) === null &&
-      !holdings.has(balance.mint)
+      receiptHoldingValue(holdings.get(balance.mint), balance.uiAmount) === undefined
   );
 }
 
