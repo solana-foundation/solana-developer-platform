@@ -17,14 +17,16 @@ import {
   findAssociatedTokenPda,
   getCreateAssociatedTokenIdempotentInstruction,
   getTransferCheckedInstruction,
+  getTransferCheckedWithFeeInstruction,
   type Token,
 } from "@solana-program/token-2022";
-import { badRequest } from "@/lib/errors";
+import { badRequest, internalError } from "@/lib/errors";
 import {
   loadPaymentMint,
   type PaymentAmountConverter,
   type PaymentMint,
 } from "@/services/payments/token-amount";
+import type { TransferFeeQuote } from "@/services/payments/transfer-fee";
 
 const SPL_TOKEN_PROGRAM_ID = address(SPL_TOKEN_PROGRAMS["spl-token"]);
 const SPL_TOKEN_2022_PROGRAM_ID = address(SPL_TOKEN_PROGRAMS["token-2022"]);
@@ -337,6 +339,12 @@ export async function buildSplTransferInstructions(input: {
   ataRentPayer: Address;
   /** The source this request already read, so the build reads nothing again. */
   source?: SplTransferSource;
+  /**
+   * The mint's transfer fee for `amount`, from `quoteTransferFee`: with a fee, the payer sends the
+   * gross through `TransferCheckedWithFee`, which fails on chain if the fee is no longer that
+   * value, so the recipient still receives exactly `amount`.
+   */
+  transferFee?: TransferFeeQuote;
 }) {
   let source = input.source;
   if (source === undefined) {
@@ -365,7 +373,29 @@ export async function buildSplTransferInstructions(input: {
       mint: input.mint,
       tokenProgram,
     }),
-    transferInstruction: getTransferCheckedInstruction(
+    transferInstruction: transferInstruction(),
+  };
+
+  function transferInstruction() {
+    const fee = input.transferFee;
+    if (fee !== undefined && fee.net !== transferAmount) {
+      throw internalError("Transfer fee quote does not match the transfer amount");
+    }
+    if (fee !== undefined && fee.fee > 0n) {
+      if (tokenProgram !== SPL_TOKEN_2022_PROGRAM_ID) {
+        throw internalError("Only a Token-2022 mint charges a transfer fee");
+      }
+      return getTransferCheckedWithFeeInstruction({
+        source: sourceTokenAccount.tokenAccount,
+        mint: input.mint,
+        destination: destinationTokenAccount,
+        authority: input.authority,
+        amount: fee.gross,
+        decimals: sourceTokenAccount.decimals,
+        fee: fee.fee,
+      });
+    }
+    return getTransferCheckedInstruction(
       {
         source: sourceTokenAccount.tokenAccount,
         mint: input.mint,
@@ -375,6 +405,6 @@ export async function buildSplTransferInstructions(input: {
         decimals: sourceTokenAccount.decimals,
       },
       { programAddress: tokenProgram }
-    ),
-  };
+    );
+  }
 }

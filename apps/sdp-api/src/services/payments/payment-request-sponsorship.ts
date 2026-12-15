@@ -42,6 +42,7 @@ import { AuditService } from "@/services/audit.service";
 import { isPaymentRequestExpired } from "@/services/payments/payment-requests";
 import { assertNoSolRentShortfall } from "@/services/payments/sol-rent-minimum";
 import { loadPaymentMint } from "@/services/payments/token-amount";
+import { quotePaymentRequestTransfer } from "@/services/payments/transfer-fee";
 import {
   createSponsorshipFeePayment,
   resolveProjectSponsorshipScope,
@@ -453,6 +454,7 @@ async function buildPaymentTransaction(params: {
     });
     instructions = [withReference(transferInstruction)];
   } else {
+    const { transferFee } = await quotePaymentRequestTransfer(request);
     const { createDestinationAtaInstruction, transferInstruction } =
       await buildSplTransferInstructions({
         authority: payerSigner,
@@ -460,6 +462,7 @@ async function buildPaymentTransaction(params: {
         mint: assertValidAddress(request.token, "token"),
         amount: request.amount,
         ataRentPayer: feePayer,
+        transferFee,
       });
     instructions = [createDestinationAtaInstruction, withReference(transferInstruction)];
   }

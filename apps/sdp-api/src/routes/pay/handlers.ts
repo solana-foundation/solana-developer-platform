@@ -18,6 +18,7 @@ import {
   isPaymentRequestExpired,
   reconcilePaymentRequest,
 } from "@/services/payments/payment-requests";
+import { quotePaymentRequestTransfer } from "@/services/payments/transfer-fee";
 import type { Env } from "@/types/env";
 import { findPaymentRequest } from "./context";
 import type { transactionRequestBodySchema } from "./schemas";
@@ -73,6 +74,11 @@ export async function getPaymentRequest(c: Context<{ Bindings: Env }, "/:token">
       projectId: request.project_id,
     }));
 
+  // Only an open request reads its mint's fee: a closed one shows what it asked for.
+  const transfer = payable
+    ? await quotePaymentRequestTransfer(request)
+    : { fee: null, gross: null };
+
   let solanaPayUrl: string | null = null;
   if (payable) {
     const link = new URL(`/pay/${c.req.param("token")}/tx`, c.req.url);
@@ -82,6 +88,10 @@ export async function getPaymentRequest(c: Context<{ Bindings: Env }, "/:token">
 
   return c.json({
     amount: request.amount,
+    // The token's own transfer fee the payer sends on top of `amount`, and their total; null when
+    // the token charges none.
+    transferFee: transfer.fee,
+    payerAmount: transfer.gross ?? request.amount,
     token: request.token,
     tokenSymbol: resolveTokenLabel(request.token),
     recipient: request.destination_address,
@@ -151,8 +161,13 @@ export async function createSponsoredTransaction(
     c.header("Retry-After", String(sponsored.retryAfterSeconds));
     throw rateLimited("Another payer holds this payment request's sponsored transaction");
   }
+  const symbol = resolveTokenLabel(request.token);
+  const { fee, gross } = await quotePaymentRequestTransfer(request);
   return c.json({
     transaction: sponsored.transaction,
-    message: `Pay ${request.amount} ${resolveTokenLabel(request.token)} to ${REQUEST_LABEL}`,
+    message:
+      fee === null
+        ? `Pay ${request.amount} ${symbol} to ${REQUEST_LABEL}`
+        : `Pay ${gross} ${symbol} (${request.amount} plus a ${fee} ${symbol} token transfer fee) to ${REQUEST_LABEL}`,
   });
 }

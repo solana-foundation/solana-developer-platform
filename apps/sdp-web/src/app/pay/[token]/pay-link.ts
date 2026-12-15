@@ -8,6 +8,10 @@ import { z } from "zod";
  */
 export const payLinkSchema = z.object({
   amount: z.string(),
+  /** The token's own transfer fee, sent on top of `amount`; absent from an older API. */
+  transferFee: z.string().nullable().default(null),
+  /** What the payer's transfer totals, `amount` plus `transferFee`. */
+  payerAmount: z.string().optional(),
   tokenSymbol: z.string(),
   recipient: z.string(),
   status: z.enum(PAYMENT_REQUEST_STATUSES),

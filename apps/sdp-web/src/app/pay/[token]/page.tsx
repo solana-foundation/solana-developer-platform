@@ -184,6 +184,22 @@ export default async function PayPage({ params }: { params: Promise<{ token: str
             <DetailRow label={t("Shared.pay.token")}>
               <span className={DETAIL_VALUE}>{request.tokenSymbol}</span>
             </DetailRow>
+            {request.transferFee !== null ? (
+              <>
+                <DetailRow label={t("Shared.pay.transferFee")}>
+                  <span className={DETAIL_VALUE}>
+                    {formatDisplayAmount(request.transferFee, undefined, locale)}{" "}
+                    {request.tokenSymbol}
+                  </span>
+                </DetailRow>
+                <DetailRow label={t("Shared.pay.youPay")}>
+                  <span className={DETAIL_VALUE}>
+                    {formatDisplayAmount(request.payerAmount ?? request.amount, undefined, locale)}{" "}
+                    {request.tokenSymbol}
+                  </span>
+                </DetailRow>
+              </>
+            ) : null}
             <DetailRow label={t("Shared.pay.expires")}>
               {request.expiresAt ? (
                 <PayExpiry expiresAt={request.expiresAt} className={DETAIL_VALUE} />

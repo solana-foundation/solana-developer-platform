@@ -532,6 +532,8 @@
     "token": "Token",
     "expires": "Expires",
     "noExpiry": "No expiry",
+    "transferFee": "Token transfer fee",
+    "youPay": "You pay",
     "securedBySolanaPay": "Secured by Solana Pay",
     "qrCode": "Solana Pay QR code"
   },

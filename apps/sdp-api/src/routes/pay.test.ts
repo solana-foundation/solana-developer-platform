@@ -11,6 +11,10 @@ import {
   createTransactionMessage,
   getBase58Decoder,
   getBase64EncodedWireTransaction,
+  getBase64Encoder,
+  getCompiledTransactionMessageDecoder,
+  getInstructionsFromCompiledTransactionMessage,
+  getTransactionDecoder,
   partiallySignTransaction,
   pipe,
   setTransactionMessageFeePayer,
@@ -18,7 +22,10 @@ import {
   signature,
 } from "@solana/kit";
 import { getTransferSolInstruction, SYSTEM_PROGRAM_ADDRESS } from "@solana-program/system";
-
+import {
+  getTransferCheckedWithFeeInstructionDataDecoder,
+  TOKEN_2022_PROGRAM_ADDRESS,
+} from "@solana-program/token-2022";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import { getDb } from "@/db/client";
@@ -27,8 +34,10 @@ import * as repositoryFactory from "@/db/repositories/repository-factory";
 import { createSystemPaymentRequestsRepository } from "@/db/repositories/repository-factory";
 import * as walletWatchNotifications from "@/db/wallet-watch-notifications";
 import { app } from "@/index";
+import { resolveTokenLabel } from "@/routes/payments/token-accounts";
 import { AuditService } from "@/services/audit.service";
 import { PAY_SPONSOR_SIGNATURES_PER_HOUR } from "@/services/payments/payment-request-sponsorship";
+import { resetTransferFeeScheduleCache } from "@/services/payments/transfer-fee";
 import * as sponsorshipService from "@/services/sponsorship.service";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import {
@@ -62,7 +71,12 @@ import {
   TEST_MOCK_FEE_PAYER,
   TEST_MOCK_FEE_PAYER_KEY_PAIR,
 } from "@/test/helpers/sponsor-signing";
-import { respondMintAccounts, scaledUiAmountConfig } from "@/test/helpers/token-mints";
+import {
+  associatedTokenAddress,
+  respondMintAccounts,
+  scaledUiAmountConfig,
+  transferFeeConfig,
+} from "@/test/helpers/token-mints";
 
 interface RequestWallet {
   projectId: string;
@@ -223,6 +237,8 @@ describe("Public payment request routes", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       amount: "1.5",
+      transferFee: null,
+      payerAmount: "1.5",
       token: SOL_MINT,
       tokenSymbol: WELL_KNOWN_TOKENS.SOL.symbol,
       recipient: TEST_SOLANA_ADDRESSES.wallet1,
@@ -1294,6 +1310,58 @@ describe("Public payment request routes", () => {
       expect(sponsorship).not.toHaveBeenCalled();
 
       expect((await postTransaction(request.public_token)).status).toBe(200);
+    });
+
+    it("charges a transfer-fee mint's payer the fee on top, so the recipient receives the amount", async () => {
+      stubSponsorship();
+      resetTransferFeeScheduleCache();
+      const mint = syntheticAddress(356);
+      const payerAta = await associatedTokenAddress(address(TEST_SOLANA_ADDRESSES.wallet2), mint);
+      respondMintAccounts(rpc, {
+        mints: new Map([
+          [
+            mint,
+            {
+              decimals: 6,
+              extensions: [
+                transferFeeConfig({ transferFeeBasisPoints: 100, maximumFee: 1_000_000n }),
+              ],
+            },
+          ],
+        ]),
+        tokenAccounts: new Map([
+          [payerAta, { mint, owner: address(TEST_SOLANA_ADDRESSES.wallet2), amount: 2_000_000n }],
+        ]),
+        clockUnixTimestamp: 1_750_000_000n,
+      });
+      const request = await createAwaitingTokenPaymentRequest(SANDBOX_REQUEST_WALLET, mint);
+
+      const view = await app.request(`/pay/${request.public_token}`, {}, env);
+      expect(await view.json()).toMatchObject({
+        amount: "1.5",
+        transferFee: "0.015152",
+        payerAmount: "1.515152",
+      });
+
+      const response = await postTransaction(request.public_token);
+      expect(response.status).toBe(200);
+      const body = z
+        .object({ transaction: z.string(), message: z.string() })
+        .parse(await response.json());
+      expect(body.message).toBe(
+        "Pay 1.515152 TEST (1.5 plus a 0.015152 TEST token transfer fee) to Solana Developer Platform".replaceAll(
+          "TEST",
+          resolveTokenLabel(mint)
+        )
+      );
+      const message = getCompiledTransactionMessageDecoder().decode(
+        getTransactionDecoder().decode(getBase64Encoder().encode(body.transaction)).messageBytes
+      );
+      const transfer = getInstructionsFromCompiledTransactionMessage(message).at(-1);
+      expect(transfer?.programAddress).toBe(TOKEN_2022_PROGRAM_ADDRESS);
+      expect(
+        getTransferCheckedWithFeeInstructionDataDecoder().decode(transfer?.data ?? new Uint8Array())
+      ).toMatchObject({ amount: 1_515_152n, decimals: 6, fee: 15_152n });
     });
 
     it("refuses a request in a mint whose extension rescales amounts before claiming or signing", async () => {
