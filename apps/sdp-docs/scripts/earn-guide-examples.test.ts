@@ -74,22 +74,62 @@ describe("Earn core guide examples", () => {
 });
 
 describe("Earn quickstart submission", () => {
+  async function quickstartSteps() {
+    const guide = await readFile(
+      new URL("../content/docs/earn/quickstart.mdx", import.meta.url),
+      "utf8"
+    );
+    const [prepare, submit, poll] = [...guide.matchAll(/```ts\n([\s\S]*?)```/g)].map(
+      ([, code]) => code
+    );
+    assert.ok(
+      prepare?.includes("/earn/deposit") &&
+        submit?.includes("/submit") &&
+        poll?.includes("/operations/")
+    );
+    return { prepare, submit, poll };
+  }
+
+  it("polls a direct wallet broadcast through discovery and settlement without submitting", async () => {
+    const { prepare, poll } = await quickstartSteps();
+    const prepared = { id: "op_1", status: "prepared", nextAction: { type: "sign_transaction" } };
+    const completed = { id: prepared.id, status: "completed", nextAction: null };
+    const states = [
+      prepared,
+      { ...prepared, status: "queued", nextAction: { type: "wait" } },
+      completed,
+    ];
+    const result: unknown = await runInNewContext(
+      `(async () => { ${prepare}\n${poll}\nreturn operation; })()`,
+      {
+        apiKey: "test",
+        prepareKey: "prepare-key",
+        deposit: {},
+        setTimeout: (resolve: () => void) => resolve(),
+        fetch: async (url: string, init: { method?: string }) => {
+          const path = new URL(url).pathname;
+          if (init.method === "POST") {
+            assert.equal(path, "/v1/earn/deposit");
+            return Response.json({ data: { operation: prepared } }, { status: 202 });
+          }
+          assert.equal(path, "/v1/operations/op_1");
+          const operation = states.shift();
+          assert.ok(operation, "Polling must stop after completion");
+          return Response.json({ data: { operation } });
+        },
+      }
+    );
+    assert.deepEqual(result, completed);
+  });
+
   for (const action of ["sign_transaction", "submit"] as const) {
     it(`submits a ${action} action with the matching body`, async () => {
-      const guide = await readFile(
-        new URL("../content/docs/earn/quickstart.mdx", import.meta.url),
-        "utf8"
-      );
-      const snippet = [...guide.matchAll(/```ts\n([\s\S]*?)```/g)]
-        .map(([, code]) => code)
-        .find((code) => code.includes("/submit"));
-      assert.ok(snippet, "Expected the TypeScript submit example");
-
+      const { submit } = await quickstartSteps();
       const operation = { id: "op_1", actionId: "opa_1", version: 1, nextAction: { type: action } };
       const signature = action === "sign_transaction" ? { signedTransaction: "AQ==" } : {};
       const queued = { ...operation, nextAction: { type: "wait" } };
       const current: unknown = await runInNewContext(
-        `(async () => { ${snippet}\nreturn current; })()`,
+        `(async () => { ${submit}\nreturn operation; })()`,
         {
           api: "https://api.example.test",
           headers: {},

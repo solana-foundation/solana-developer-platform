@@ -1053,9 +1053,9 @@ On a replayed preparation, read `GET /v1/operations/{operationId}` for the
 current state. When `nextAction.type` is `sign_transaction`, have the
 customer's wallet [sign](https://solana.com/docs/core/transactions) the exact
 v0 transaction in `nextAction.transaction` before the network passes
-`lastValidBlockHeight`. SDP broadcasts it after you submit. If the
-[wallet already broadcast it](/docs/earn/integration-details#wallet-broadcasts),
-skip to step 3.
+`lastValidBlockHeight`. Keep the original blockhash and instructions unchanged.
+Save the signed bytes. If the wallet broadcasts the transaction, skip to
+step 3. Otherwise, submit it for SDP to broadcast.
 
 Send the signed transaction, base64-encoded, to
 `POST /v1/operations/{operationId}/submit` with the operation's `actionId` and
@@ -1072,7 +1072,6 @@ Send the signed transaction, base64-encoded, to
 **TypeScript**
 
 ```ts
-let current = operation;
 const action = operation.nextAction?.type;
 if (action === "sign_transaction" || action === "submit") {
   const submitted = await fetch(`${api}/v1/operations/${operation.id}/submit`, {
@@ -1085,7 +1084,7 @@ if (action === "sign_transaction" || action === "submit") {
     }),
   });
   if (!submitted.ok) throw new Error(await submitted.text());
-  current = (await submitted.json()).data.operation;
+  operation = (await submitted.json()).data.operation;
 }
 ```
 
@@ -1099,20 +1098,24 @@ curl -sS "https://sdp-api-devnet.solana.com/v1/operations/$OPERATION_ID/submit" 
   --data-binary @submission.json
 ```
 
-A `202` means SDP accepted the operation for processing. If the wallet
-signed, save the signed bytes so you can resend the exact body with the same
-key if the response is lost.
+A `202` means SDP accepted the operation for processing. If the response is
+lost, resend the exact body with the same key.
 
 ## 3. Poll
+
+After a direct wallet broadcast, `sign_transaction` can stay visible until SDP
+finds the transaction. Keep polling the same operation without signing again.
 
 **TypeScript**
 
 ```ts
-while (current.nextAction?.type === "wait") {
+for (let poll = 0; poll < 60; poll += 1) {
+  const next = operation.nextAction?.type;
+  if (next !== "wait" && next !== "sign_transaction") break;
   await new Promise((resolve) => setTimeout(resolve, 3000));
   const response = await fetch(`${api}/v1/operations/${operation.id}`, { headers });
   if (!response.ok) throw new Error(await response.text());
-  current = (await response.json()).data.operation;
+  operation = (await response.json()).data.operation;
 }
 ```
 
@@ -1126,7 +1129,13 @@ curl -sS "https://sdp-api-devnet.solana.com/v1/operations/$OPERATION_ID" \
 `completed` means SDP verified the deposit. Read the new position's ID from
 `result.positionId`. `failed` means the deposit didn't go through. Read
 `error`, then prepare a new deposit with a new key. `cancelled` means nothing
-was deposited. Keep polling while `nextAction.type` is `wait`. See
+was deposited.
+
+This example stops after 60 polls. If the operation still says `wait`, resume
+polling later. If it still says `sign_transaction` after a wallet broadcast,
+you can submit the original signed bytes as described in
+[wallet broadcasts](/docs/earn/integration-details#wallet-broadcasts).
+Never prepare a replacement based on a timeout. See
 [next actions](/docs/earn/integration-details#next-actions) for other responses.
 
 ## Next steps
@@ -2358,7 +2367,7 @@ Every operation says what to do next in `nextAction`:
 
 | `nextAction.type` | What to do |
 | --- | --- |
-| `sign_transaction` | Have the owner, and any `feePayer`, sign `transaction` unchanged. Call `/submit` with `signedTransaction` and the current `actionId` and `version`. |
+| `sign_transaction` | If the [wallet already broadcast the transaction](#wallet-broadcasts), keep polling. Otherwise, have the owner and any `feePayer` sign `transaction` unchanged. Call `/submit` with `signedTransaction` and the current `actionId` and `version`. |
 | `select_option` | A recovery is on record, and it pays nothing, so you choose. Call `/refresh` with an `id` from `terms.options` as `optionId`, plus the current `actionId` and `version`. Review the new transaction. |
 | `wait` | Keep polling. `reason` says what SDP is waiting for. |
 | `submit` | SDP custody wallets only. Call `/submit` with the current `actionId` and `version` and no `signedTransaction`. SDP starts the custody provider's supported execution mode. |
@@ -2370,12 +2379,12 @@ Treat any other `type` as unsupported. Don't submit, refresh or prepare again
 because of it, and stop polling the operation automatically until someone
 reviews it.
 
-These calls live under `/v1/operations/{operationId}`. Execution starts
-only after you call `/submit`. An async custodian can then require approval in its
-own workspace. `actionId`
-and `version` identify the exact transaction you were shown. Each refresh
-issues a new pair, and submitting an old pair returns `409`. Submit and refresh
-with the API key that prepared the operation: another key gets `409`.
+These calls live under `/v1/operations/{operationId}`. SDP starts execution
+when you call `/submit`. An async custodian can then require approval in its
+own workspace. `actionId` and `version` identify the exact transaction you
+were shown. Each refresh issues a new pair. Submitting an old pair returns
+`409`. Use the API key that prepared the operation for submit and refresh.
+Another key gets `409`.
 
 ## Wallet broadcasts
 

@@ -6,8 +6,10 @@ import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
   type Address,
   address,
+  getBase64Encoder,
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
+  getUtf8Decoder,
   type Signature,
   signature,
 } from "@solana/kit";
@@ -61,9 +63,7 @@ const receiptSchema = z.object({
 /** Both memo forms come from the actual message. A provider-signed plan
  * instead has a unique event signer and cannot accept an appended memo. */
 function historyKey(unsigned: string, owner: string) {
-  const transaction = getTransactionDecoder().decode(
-    Uint8Array.from(Buffer.from(unsigned, "base64"))
-  );
+  const transaction = getTransactionDecoder().decode(getBase64Encoder().encode(unsigned));
   const message = getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
   const eventSigner = Object.entries(transaction.signatures).find(([, bytes]) => bytes !== null);
   if (eventSigner !== undefined) return { account: address(eventSigner[0]), memo: null };
@@ -75,7 +75,7 @@ function historyKey(unsigned: string, owner: string) {
           message.staticAccounts[instruction.programAddressIndex] === MEMO_PROGRAM_ADDRESS
       );
     if (memo?.data?.length)
-      return { account: address(owner), memo: Buffer.from(memo.data).toString("utf8") };
+      return { account: address(owner), memo: getUtf8Decoder().decode(memo.data) };
   }
   throw internalError("Prepared wallet transaction has no history binding");
 }
@@ -170,7 +170,7 @@ async function observeWalletBroadcast(
   let build: Awaited<ReturnType<typeof readEarnOperationBuild>> | undefined;
   // Follow older pages only once the message cannot land on a newer page.
   // Keep a margin for clock skew between preparation and Solana block time.
-  const earliest = Date.parse(operation.updatedAt) - BLOCK_TIME_MARGIN_MS;
+  const earliest = scan.preparedAtMs - BLOCK_TIME_MARGIN_MS;
   for (const entry of page) {
     if (entry.blockTime !== null && Number(entry.blockTime) * 1000 < earliest) break;
     before = entry.signature;

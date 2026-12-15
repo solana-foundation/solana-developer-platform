@@ -49,6 +49,7 @@ import {
 } from "@/db/repositories/earn-redemption-release.repository";
 import { conflict, internalError, notFound } from "@/lib/errors";
 import { type MoneyPrincipal, moneyPrincipalSchema } from "@/lib/money-principal";
+import { getLogger } from "@/runtime/logger";
 import { OPERATION_WORKER_LEASE_MS } from "@/services/earn/operation-worker-budget";
 
 const RECENT_OPERATION_EXECUTION_SQL = `error IS NULL
@@ -1546,6 +1547,7 @@ export type OperationsRepository = ReturnType<typeof createOperationsRepository>
 /** A history cursor never holds the operation's submit lease across RPC. */
 export interface WalletBroadcastScan {
   record: OperationRecord;
+  preparedAtMs: number;
   before: string | null;
   scheduledAt: string;
 }
@@ -1570,11 +1572,26 @@ export async function claimWalletBroadcastScans(
                 sdp_format_timestamp(wallet_scan_due_at) AS scheduled_at`,
     [environment, limit]
   );
-  return rows.map((row) => ({
-    record: parseRecord(row),
-    before: z.string().nullable().parse(row.wallet_scan_before),
-    scheduledAt: z.string().parse(row.scheduled_at),
-  }));
+  return rows.flatMap((row) => {
+    // Check before parsing the operation so a corrupt time only holds this
+    // preparation. Its next scan retries the same page after repair.
+    const preparedAtMs = parseStoredTimestamp(z.string().parse(row.updated_at));
+    if (!Number.isFinite(preparedAtMs)) {
+      getLogger().error(
+        { event: "earn_wallet_scan_invalid_timestamp", environment, operationId: row.id },
+        "Skipped wallet history lookup for an unreadable preparation time"
+      );
+      return [];
+    }
+    return [
+      {
+        record: parseRecord({ ...row, updated_at: new Date(preparedAtMs).toISOString() }),
+        preparedAtMs,
+        before: z.string().nullable().parse(row.wallet_scan_before),
+        scheduledAt: z.string().parse(row.scheduled_at),
+      },
+    ];
+  });
 }
 
 // A newer scan, refreshed action or concurrent submission always wins.

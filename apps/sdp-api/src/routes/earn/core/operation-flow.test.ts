@@ -36,6 +36,8 @@ import {
   generateKeyPair,
   getAddressFromPublicKey,
   getBase58Decoder,
+  getBase64Decoder,
+  getBase64Encoder,
   getSignatureFromTransaction,
   getTransactionDecoder,
   getTransactionEncoder,
@@ -2009,7 +2011,7 @@ describe("Earn core operation HTTP flow", () => {
       memo: string | null = "[25] reviewed strategy deposit"
     ) {
       const signature = getSignatureFromTransaction(
-        getTransactionDecoder().decode(Uint8Array.from(Buffer.from(bytes, "base64")))
+        getTransactionDecoder().decode(getBase64Encoder().encode(bytes))
       );
       const err = failed ? "AccountNotFound" : null;
       clusterRpc.answer("getEpochInfo", epochInfoResult({ absoluteSlot: 500, blockHeight: 300 }));
@@ -2387,9 +2389,9 @@ describe("Earn core operation HTTP flow", () => {
 
     it("requires a valid signature even when the exact message and history ID match", async () => {
       const operation = await prepare();
-      const forged = Buffer.from(signed, "base64");
-      forged[1] = forged.readUInt8(1) ^ 1;
-      history(forged.toString("base64"));
+      const forged = Uint8Array.from(getBase64Encoder().encode(signed));
+      forged[1] ^= 1;
+      history(getBase64Decoder().decode(forged));
       await scan();
       const start = clusterRpc.calls.length;
       await scan();

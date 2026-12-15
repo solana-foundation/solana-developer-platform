@@ -33,7 +33,7 @@ Every operation says what to do next in `nextAction`:
 
 | `nextAction.type` | What to do |
 | --- | --- |
-| `sign_transaction` | Have the owner, and any `feePayer`, sign `transaction` unchanged. Call `/submit` with `signedTransaction` and the current `actionId` and `version`. |
+| `sign_transaction` | If the [wallet already broadcast the transaction](#wallet-broadcasts), keep polling. Otherwise, have the owner and any `feePayer` sign `transaction` unchanged. Call `/submit` with `signedTransaction` and the current `actionId` and `version`. |
 | `select_option` | A recovery is on record, and it pays nothing, so you choose. Call `/refresh` with an `id` from `terms.options` as `optionId`, plus the current `actionId` and `version`. Review the new transaction. |
 | `wait` | Keep polling. `reason` says what SDP is waiting for. |
 | `submit` | SDP custody wallets only. Call `/submit` with the current `actionId` and `version` and no `signedTransaction`. SDP starts the custody provider's supported execution mode. |
@@ -45,12 +45,12 @@ Treat any other `type` as unsupported. Don't submit, refresh or prepare again
 because of it, and stop polling the operation automatically until someone
 reviews it.
 
-These calls live under `/v1/operations/{operationId}`. Execution starts
-only after you call `/submit`. An async custodian can then require approval in its
-own workspace. `actionId`
-and `version` identify the exact transaction you were shown. Each refresh
-issues a new pair, and submitting an old pair returns `409`. Submit and refresh
-with the API key that prepared the operation: another key gets `409`.
+These calls live under `/v1/operations/{operationId}`. SDP starts execution
+when you call `/submit`. An async custodian can then require approval in its
+own workspace. `actionId` and `version` identify the exact transaction you
+were shown. Each refresh issues a new pair. Submitting an old pair returns
+`409`. Use the API key that prepared the operation for submit and refresh.
+Another key gets `409`.
 
 ## Wallet broadcasts
 

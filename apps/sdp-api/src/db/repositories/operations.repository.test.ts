@@ -170,6 +170,32 @@ describe("durable operations repository", () => {
     await seedDefaultProjects(db, { organizationId: ORG, createdBy: USER, members: [USER] });
   });
 
+  it("holds only the wallet scan with an unreadable timestamp until it is repaired", async () => {
+    const db = getDb(env);
+    const { record: first } = await repository().createOrReplay(input());
+    const { record: second } = await repository().createOrReplay(
+      input({ requestKey: "deposit-2" })
+    );
+    const setTime = (time: string) =>
+      db.execute("UPDATE operations SET updated_at = ?, wallet_scan_due_at = now() WHERE id = ?", [
+        time,
+        first.operation.id,
+      ]);
+    await setTime("unreadable");
+    await db.execute("UPDATE operations SET wallet_scan_due_at = now() WHERE id = ?", [
+      second.operation.id,
+    ]);
+    const claim = () => claimWalletBroadcastScans(db, scope.environment, 2);
+    expect(await claim()).toMatchObject([{ record: second }]);
+    await setTime("2026-03-08 10:04:05.100");
+    expect(await claim()).toMatchObject([
+      {
+        preparedAtMs: Date.UTC(2026, 2, 8, 10, 4, 5, 100),
+        record: { operation: { id: first.operation.id, updatedAt: "2026-03-08T10:04:05.100Z" } },
+      },
+    ]);
+  });
+
   it("rotates due wallet scans by index and fences stale scan results", async () => {
     const db = getDb(env);
     const { record } = await repository().createOrReplay(input());
