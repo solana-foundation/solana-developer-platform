@@ -1168,41 +1168,29 @@ export function createOperationsRepository(db: DatabaseClient) {
         throw conflict("Custody execution was cancelled before dispatch");
     },
 
-    /**
-     * Atomically assign the async lane and legacy observation/dispatch fences before create.
-     * Only an unsigned, unbound sync attempt can enter this lane. An existing async attempt
-     * may restore its observation fence after migration without opening a replacement.
-     */
+    /** The first reservation atomically assigns the async lane. A second one must roll back. */
     async markAsyncDispatchStarted(
       scope: OperationScope,
       claim: OperationClaim,
       tx: DatabaseExecutor
     ): Promise<boolean> {
-      {
-        const row = await requireClaim(tx, scope, claim);
-        const attempt = await currentAttempt(tx, scope, row.operation);
-        if (attempt === null) throw internalError("Operation attempt is missing");
-        if (attempt.executionLane === "async") {
-          await tx.execute(
-            `UPDATE operation_attempts SET observation_only = TRUE WHERE id = ? AND ${scopeSql}`,
-            [attempt.id, ...scopeValues(scope)]
-          );
-          return true;
-        }
-        if (row.operation.cancelRequestedAt !== null && row.actionPurpose === "execute")
-          throw conflict("Operation cancellation was requested");
-        if (attempt.observationOnly) throw conflict("Operation attempt permits observation only");
-        if (attempt.dispatchStartedAt !== null) return false;
-        if (attempt.signedTransaction !== null || attempt.proposalBinding !== null)
-          throw conflict("A bound or signed attempt has no async execution to start");
-        await wakeRecovery(tx, scope, claim.operation.id);
-        return (
-          (await tx.execute(
-            `UPDATE operation_attempts SET execution_lane = 'async', observation_only = TRUE, dispatch_started_at = sdp_iso_now() WHERE id = ? AND ${scopeSql} AND execution_lane = 'sync' AND dispatch_started_at IS NULL AND proposal_binding IS NULL AND signed_transaction IS NULL`,
-            [attempt.id, ...scopeValues(scope)]
-          )) === 1
-        );
-      }
+      const row = await requireClaim(tx, scope, claim);
+      const attempt = await currentAttempt(tx, scope, row.operation);
+      if (attempt === null) throw internalError("Operation attempt is missing");
+      if (attempt.executionLane === "async") return false;
+      if (row.operation.cancelRequestedAt !== null && row.actionPurpose === "execute")
+        throw conflict("Operation cancellation was requested");
+      if (attempt.observationOnly) throw conflict("Operation attempt permits observation only");
+      if (attempt.dispatchStartedAt !== null) return false;
+      if (attempt.signedTransaction !== null || attempt.proposalBinding !== null)
+        throw conflict("A bound or signed attempt has no async execution to start");
+      await wakeRecovery(tx, scope, claim.operation.id);
+      return (
+        (await tx.execute(
+          `UPDATE operation_attempts SET execution_lane = 'async', observation_only = TRUE, dispatch_started_at = sdp_iso_now() WHERE id = ? AND ${scopeSql} AND execution_lane = 'sync' AND dispatch_started_at IS NULL AND proposal_binding IS NULL AND signed_transaction IS NULL`,
+          [attempt.id, ...scopeValues(scope)]
+        )) === 1
+      );
     },
 
     async transition(

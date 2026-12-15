@@ -451,6 +451,18 @@ describe("asynchronous operation execution", () => {
     }
   });
 
+  it("never replaces a missing ledger row for a previously reserved async attempt", async () => {
+    const handle = asyncProvider(null);
+    claim.attempt.executionLane = "async";
+    claim.attempt.observationOnly = true;
+    claim.attempt.executionRequestedAt = new Date().toISOString();
+    await expect(advance()).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(mocks.moneyAdmission).not.toHaveBeenCalled();
+    expect(handle.prepare).not.toHaveBeenCalled();
+    expect(handle.create).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
   it("rejects an unreadable acceptance time before provider dispatch", async () => {
     const handle = asyncProvider(null);
     claim.attempt.executionRequestedAt = "unreadable";

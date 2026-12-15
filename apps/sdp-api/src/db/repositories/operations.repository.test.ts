@@ -647,7 +647,7 @@ describe("durable operations repository", () => {
     });
     await getDb(env).transaction(async (tx) => {
       expect(await repo.markAsyncDispatchStarted(scope, claim, tx)).toBe(true);
-      expect(await repo.markAsyncDispatchStarted(scope, claim, tx)).toBe(true);
+      expect(await repo.markAsyncDispatchStarted(scope, claim, tx)).toBe(false);
     });
     expect(await repo.getAttempt(scope, claim.operation.id)).toMatchObject({
       executionLane: "async",

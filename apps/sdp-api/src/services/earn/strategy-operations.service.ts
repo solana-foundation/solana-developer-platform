@@ -509,8 +509,8 @@ async function admitOperationEffect(
     stage = "deposit";
     await admitDeposit(env, scope, claim.operation);
     if (check === "beforeBroadcast" && built.movement === "earn.deposit") {
-      // Approval can outlive issuer eligibility. Recheck the exact stored recipient
-      // immediately before sending, after signed bytes are durable for recovery.
+      // Check the stored recipient before an SDP broadcast or the initial request
+      // for provider execution. Pending approvals only need the permission check.
       const client = resolveEarnExecutionClient(env, built.provider, createVaultDeadline());
       if (client === null) throw badRequest("This deposit provider is no longer available");
       await assertVaultDepositEligible(

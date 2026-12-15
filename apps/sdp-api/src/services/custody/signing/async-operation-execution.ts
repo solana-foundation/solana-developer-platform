@@ -106,10 +106,10 @@ export async function advanceAsyncOperation(input: {
     service.transition(scope, claim, change, (tx) => input.finish(tx, row));
   const repository = new CustodyAsyncTransactionsRepository(getDb(env), scope);
   const existing = await repository.get(claim.attempt.id);
-  if (existing !== null && !claim.attempt.observationOnly)
-    await getDb(env).transaction((tx) =>
-      service.repository.markAsyncDispatchStarted(scope, claim, tx)
-    );
+  // The lane and ledger row commit together. A missing record cannot authorize a new
+  // external identity, even if the original provider request is no longer visible.
+  if (existing === null && claim.attempt.executionLane === "async")
+    throw conflict("The original async custody execution is missing");
   const approvalDeadline = existing?.approval_deadline ?? input.approvalDeadline();
   const expired = () => isStoredDeadlineReached(approvalDeadline, Date.now());
   const admission = await operationAdmission(
