@@ -179,16 +179,135 @@ export interface AdminAlertEmail {
   content: EmailContent;
 }
 
-/** Each count's label, in the order an email lists them. */
-const MONEY_COUNT_LABELS = [
-  ["transfers", "Transfers"],
-  ["batches", "Batch payouts"],
-  ["recurringCollections", "Recurring collections"],
-  ["paymentRequestSettlements", "Payment request settlements"],
-  ["deposits", "Deposits"],
-  ["offramps", "Off-ramps"],
-  ["onramps", "On-ramps"],
-] as const satisfies readonly (readonly [keyof MoneyMovementCounts, string])[];
+interface MoneyKindWords {
+  /** The detail row's label. */
+  label: string;
+  /** One of them, capitalized, as a heading starts it: "Transfer". */
+  one: string;
+  /** Its article in a sentence: "a" or "an". */
+  article: "a" | "an";
+  /** More than one, mid-sentence: "transfers". */
+  many: string;
+  /** What happened to it: "sent". */
+  verb: string;
+  /** How the summary ties it to the project: sent "from" it, received "in" it. */
+  preposition: "from" | "in";
+}
+
+/** How an email names each kind of payment, in the order it lists them. */
+const MONEY_KINDS = [
+  [
+    "transfers",
+    {
+      label: "Transfers",
+      one: "Transfer",
+      article: "a",
+      many: "transfers",
+      verb: "sent",
+      preposition: "from",
+    },
+  ],
+  [
+    "batches",
+    {
+      label: "Batch payouts",
+      one: "Batch payout",
+      article: "a",
+      many: "batch payouts",
+      verb: "sent",
+      preposition: "from",
+    },
+  ],
+  [
+    "recurringCollections",
+    {
+      label: "Recurring payments",
+      one: "Recurring payment",
+      article: "a",
+      many: "recurring payments",
+      verb: "collected",
+      preposition: "in",
+    },
+  ],
+  [
+    "paymentRequestSettlements",
+    {
+      label: "Payment requests paid",
+      one: "Payment request",
+      article: "a",
+      many: "payment requests",
+      verb: "paid",
+      preposition: "in",
+    },
+  ],
+  [
+    "deposits",
+    {
+      label: "Deposits",
+      one: "Deposit",
+      article: "a",
+      many: "deposits",
+      verb: "received",
+      preposition: "in",
+    },
+  ],
+  [
+    "offramps",
+    {
+      label: "Off-ramps",
+      one: "Off-ramp",
+      article: "an",
+      many: "off-ramps",
+      verb: "started",
+      preposition: "in",
+    },
+  ],
+  [
+    "onramps",
+    {
+      label: "On-ramps",
+      one: "On-ramp",
+      article: "an",
+      many: "on-ramps",
+      verb: "started",
+      preposition: "in",
+    },
+  ],
+] as const satisfies readonly (readonly [keyof MoneyMovementCounts, MoneyKindWords])[];
+
+/**
+ * A payment digest's heading and summary, naming what happened: "Transfer sent" for one,
+ * "3 transfers sent" for several of one kind, and "Payment activity" when kinds are mixed (the
+ * detail rows then list each kind).
+ */
+function describeMoney(
+  counts: MoneyMovementCounts,
+  place: string
+): { heading: string; summary: string } {
+  const present = MONEY_KINDS.filter(([key]) => counts[key] > 0);
+  const total = present.reduce((sum, [key]) => sum + counts[key], 0);
+  if (present.length === 1) {
+    const [key, words] = present[0];
+    const count = counts[key];
+    return count === 1
+      ? {
+          heading: `${words.one} ${words.verb}`,
+          summary: `${capitalize(words.article)} ${words.one.toLowerCase()} was ${words.verb} ${words.preposition} ${place}.`,
+        }
+      : {
+          heading: `${count} ${words.many} ${words.verb}`,
+          summary: `${count} ${words.many} were ${words.verb} ${words.preposition} ${place}.`,
+        };
+  }
+  return {
+    heading: "Payment activity",
+    summary: `${total} new ${total === 1 ? "payment" : "payments"} in ${place}.`,
+  };
+}
+
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
 
 const ENVIRONMENT_LABELS = {
   production: "Mainnet",
@@ -329,10 +448,10 @@ function describe(
             summary: `${organization} can no longer use mainnet projects.`,
           };
     case "money_movement":
-      return {
-        heading: "Money movement",
-        summary: `New money movement started in ${details.project?.name ?? organization}.`,
-      };
+      return describeMoney(
+        moneyAlertDetailsSchema.parse(details).counts,
+        details.project?.name ?? organization
+      );
     case "custody_policy_refused":
       throw new Error("A custody policy alert renders through policyAlertEmail");
     default: {
@@ -377,10 +496,10 @@ function detailRows(
   const rows = locationRows(details);
   if (kind === "money_movement") {
     const money = moneyAlertDetailsSchema.parse(details);
-    for (const [key, label] of MONEY_COUNT_LABELS) {
+    for (const [key, { label }] of MONEY_KINDS) {
       if (money.counts[key] > 0) rows.push({ label, value: String(money.counts[key]) });
     }
-    rows.push({ label: "Started", value: utcWindow(money.windowStart, money.windowEnd) });
+    rows.push({ label: "When", value: utcWindow(money.windowStart, money.windowEnd) });
     return rows;
   }
   if (kind === "member_role_changed") {
@@ -404,7 +523,7 @@ function alertNote(
 ): string {
   switch (audience) {
     case "admin":
-      return `You get this email because you are an admin of ${organization}. If you did not expect this change, review your organization's members and API keys.${optOutSentence(kind)}`;
+      return `You get this email because you are an admin of ${organization}. If you did not expect ${kind === "money_movement" ? "this activity" : "this change"}, review your organization's members and API keys.${optOutSentence(kind)}`;
     case "affected":
       return `You get this email because this change removed your admin access to ${organization}. If you did not expect it, contact another admin of ${organization}.`;
     default: {
@@ -438,7 +557,8 @@ export function adminAlertEmail(input: {
   const { heading, summary } = describe(kind, details);
   const closing = emailClosing(input);
   return {
-    subject: `${heading} in ${details.organizationName}`,
+    // A payment names its project, where the admin will look; every other alert its organization.
+    subject: `${heading} in ${kind === "money_movement" && details.project ? details.project.name : details.organizationName}`,
     content: {
       preheader: summary,
       heading,
