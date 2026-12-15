@@ -348,7 +348,8 @@ export async function reconcileEarnVaultMovementBatch(
       {
         snapshot,
         // A pool endpoint that holds the signature at the finalized floor answers for it when the
-        // primary still misses, so the row records the finality that endpoint reports.
+        // primary still misses, so the row records the finality that endpoint reports. Only a
+        // finalized answer is used (`proveUnsentMovements`).
         status: expiry.statuses[index] ?? unsent.statuses[index] ?? null,
         observeOnly: legacySignatures.has(signatures[index]),
         currentBlockHeight:
@@ -539,7 +540,9 @@ async function proveUnsentMovements(
         throw new Error("Earn vault absence proof returned fewer verdicts than candidates");
       }
       verdicts[index] = proof.verdict;
-      if (proof.status !== null) statuses[index] = proof.status;
+      // Only finality moves the row. A confirmed row leaves this candidate set and the primary
+      // may never serve it, so an earlier answer leaves the row submitted and read again here.
+      if (proof.status?.confirmationStatus === "finalized") statuses[index] = proof.status;
       // An endpoint that failed or could not reach the floor leaves the row
       // pending, but the sweep still reports the failed history read.
       if (proof.unresolved) unreadable = true;

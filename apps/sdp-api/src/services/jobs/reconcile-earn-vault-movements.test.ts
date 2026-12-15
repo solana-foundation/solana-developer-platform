@@ -1679,6 +1679,38 @@ describe("reconcileEarnVaultMovements", () => {
       expect(broadcastVaultTransaction).not.toHaveBeenCalled();
     });
 
+    it("keeps reading another endpoint's confirmed answer until it reports finality", async () => {
+      const seeded = await seedSubmitted("100");
+      getSignatureStatuses.mockResolvedValue([null]);
+      finalizedHeightIs(101);
+      historyAtFinalizedSlotIs(null);
+      const foundAt = (confirmationStatus: "confirmed" | "finalized") => [
+        {
+          kind: "found" as const,
+          status: { slot: 1n, confirmations: null, err: null, confirmationStatus },
+        },
+      ];
+      getSignatureStatusesFromEveryEndpoint.mockResolvedValue(foundAt("confirmed"));
+
+      await sweep("sandbox");
+      await sweep("sandbox");
+      // A confirmed row would leave the absence read, and the primary still misses it.
+      await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
+        status: "submitted",
+        failure_reason: null,
+      });
+
+      getSignatureStatusesFromEveryEndpoint.mockResolvedValue(foundAt("finalized"));
+      await sweep("sandbox");
+
+      await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
+        status: "finalized",
+        failure_reason: null,
+      });
+      expect(getSignatureStatusesFromEveryEndpoint).toHaveBeenCalledTimes(2);
+      expect(broadcastVaultTransaction).not.toHaveBeenCalled();
+    });
+
     it("leaves a parked row unresolved when an endpoint cannot answer at the floor", async () => {
       const seeded = await seedSubmitted("100");
       getSignatureStatuses.mockResolvedValue([null]);
