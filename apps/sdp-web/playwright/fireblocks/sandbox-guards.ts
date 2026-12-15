@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { open } from "node:fs/promises";
 import path from "node:path";
+import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import { GENESIS_HASH_BY_CLUSTER, SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 
@@ -134,6 +135,18 @@ const tokenBalance = z.object({
   owner: z.string().optional(),
   uiTokenAmount: z.object({ amount: z.string().regex(/^\d+$/) }),
 });
+// jsonParsed returns SPL Memo text directly. Only that program may supply a
+// string, so malformed system instructions still fail receipt verification.
+const instruction = z.union([
+  z.object({
+    programId: z.string(),
+    parsed: z.object({ type: z.string(), info: z.unknown() }).optional(),
+  }),
+  z.object({
+    programId: z.literal(MEMO_PROGRAM_ADDRESS),
+    parsed: z.string().transform((info) => ({ type: "memo", info })),
+  }),
+]);
 const landed = z.object({
   slot: z.number().int().positive(),
   meta: z.object({
@@ -146,12 +159,7 @@ const landed = z.object({
     signatures: z.array(z.string()),
     message: z.object({
       accountKeys: z.array(z.object({ pubkey: z.string(), signer: z.boolean() })),
-      instructions: z.array(
-        z.object({
-          programId: z.string(),
-          parsed: z.object({ type: z.string(), info: z.unknown() }).optional(),
-        })
-      ),
+      instructions: z.array(instruction),
     }),
   }),
 });

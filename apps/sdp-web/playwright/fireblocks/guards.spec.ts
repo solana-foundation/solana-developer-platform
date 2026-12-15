@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import { GENESIS_HASH_BY_CLUSTER, SOL_MINT } from "@sdp/types/well-known-tokens";
 import {
   claim,
@@ -133,6 +134,14 @@ test("a finalized deposit needs the bound payer, nonce advance, strategy and suc
   expect(() => verify({ accountKeys: [{ pubkey: source, signer: false }] })).toThrow();
   expect(() => verify({ instructions: [{ programId: program }, nonce] })).toThrow();
   expect(() => verify({ instructions: [nonce] })).toThrow();
+  const memo = { programId: MEMO_PROGRAM_ADDRESS, parsed: "devnet deposit" };
+  expect(verify({ instructions: [nonce, { programId: program }, memo] })).toMatchObject({
+    nonceAccount,
+  });
+  expect(() => verify({ instructions: [memo, nonce, { programId: program }] })).toThrow();
+  expect(() =>
+    verify({ instructions: [nonce, { programId: program }, { ...memo, programId: system }] })
+  ).toThrow();
   expect(() => verifyFinalized(config, "deposit", "another", landed)).toThrow();
   expect(() =>
     verifyFinalized(config, "deposit", "sig", { ...landed, meta: { ...landed.meta, err: {} } })
