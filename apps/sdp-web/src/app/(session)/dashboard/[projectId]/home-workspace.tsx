@@ -53,7 +53,7 @@ import {
   type TodaysVolumeFigure,
 } from "./home-page.data";
 import { buildTokenSymbolsByMint } from "./home-token-symbols";
-import { useHomeActivitySnapshot } from "./home-workspace.data";
+import { type HomeBalances, useHomeActivitySnapshot, useHomeBalances } from "./home-workspace.data";
 import { OverviewNetwork } from "./overview-network";
 import { useOverviewNetwork } from "./overview-network.data";
 import { payLineKey } from "./payments/payments-command-center.utils";
@@ -83,6 +83,8 @@ interface HomeWorkspaceProps {
   balances: CustodyWalletTokenBalance[];
   walletCount: number;
   issuedTokens: PaymentsIssuedTokenSymbol[];
+  /** When the server read the balances; null when there is nothing to keep current. */
+  balancesReadAtMs: number | null;
 }
 
 const BALANCE_ROW_COUNT = 3;
@@ -229,6 +231,7 @@ function volumeCensusEntry(
 function BalanceSummary({
   totalBalance,
   totalBalanceError,
+  stale,
   hasPricedValue,
   balances,
   walletCount,
@@ -238,6 +241,8 @@ function BalanceSummary({
 }: {
   totalBalance: number | null;
   totalBalanceError: string | null;
+  /** The last re-read failed: the figures are the last good read, dimmed as on wallet cards. */
+  stale: boolean;
   hasPricedValue: boolean;
   balances: CustodyWalletTokenBalance[];
   walletCount: number;
@@ -302,8 +307,11 @@ function BalanceSummary({
           <p className="mt-2 text-body text-error">{totalBalanceError}</p>
         </>
       ) : hasPricedValue ? (
-        <p className="mt-1 flex items-center gap-2 text-amount font-medium text-primary tabular-nums">
+        <p
+          className={`mt-1 flex items-center gap-2 text-amount font-medium tabular-nums ${stale ? "text-muted" : "text-primary"}`}
+        >
           {formatCurrencyAmount(totalBalance, locale)}
+          {stale ? <span className="sr-only"> {t("DashboardCustody.stale")}</span> : null}
           <UnpricedHoldingsHint balances={balances} />
         </p>
       ) : (
@@ -672,25 +680,41 @@ function useHomeActivity(
 }
 
 /**
+ * The Overview's balance column, kept current (`useHomeBalances`), with Earn receipt tokens
+ * counted at their deposit-token value, as on each wallet's Overview: the API totals what it
+ * priced, and the positions are added once their read lands.
+ */
+function useOverviewBalances(
+  server: HomeBalances,
+  readAtMs: number | null,
+  wallets: PaymentsDashboardWallet[]
+): HomeBalances & { stale: boolean } {
+  // A failed server read leaves the count unknown; keep reading until one lands.
+  const keepCurrent = server.walletCount > 0 || server.totalBalanceError !== null;
+  const read = useHomeBalances(server, keepCurrent ? readAtMs : null);
+  const receiptHoldings = useProjectEarnHoldings(read.balances, wallets);
+  if (receiptHoldings.size === 0) return read;
+  const balances = withReceiptHoldingValues(read.balances, receiptHoldings);
+  return { ...read, balances, totalBalance: resolveTotalBalance(balances) };
+}
+
+/**
  * The Overview: setup while it is unfinished, the organization's balance beside the flows it can
  * start, approvals waiting on the viewer, Solana network context, and the latest activity.
  * Before the first wallet the balance column becomes the prompt to create one and the activity
  * list stays out, since there is nothing it could show.
  */
 export function HomeWorkspace({
-  totalBalance: readTotalBalance,
-  totalBalanceError,
   wallets,
-  balances: readBalances,
-  walletCount,
   issuedTokens,
+  balancesReadAtMs,
+  ...serverBalances
 }: HomeWorkspaceProps) {
-  // Earn receipt tokens count at their deposit-token value, as on each wallet's Overview. The
-  // page totals what the API priced; this adds the positions once their read lands.
-  const receiptHoldings = useProjectEarnHoldings(readBalances, wallets);
-  const balances = withReceiptHoldingValues(readBalances, receiptHoldings);
-  const totalBalance =
-    receiptHoldings.size === 0 ? readTotalBalance : resolveTotalBalance(balances);
+  const { totalBalance, totalBalanceError, balances, walletCount, stale } = useOverviewBalances(
+    serverBalances,
+    balancesReadAtMs,
+    wallets
+  );
   const { dashboardAccess, flags } = useDashboardWorkspace();
   const { capabilities } = dashboardAccess;
   const heroState = resolveHomeHeroState({
@@ -774,6 +798,7 @@ export function HomeWorkspace({
           <BalanceSummary
             totalBalance={totalBalance}
             totalBalanceError={totalBalanceError}
+            stale={stale}
             hasPricedValue={heroState.kind === "populated" ? heroState.hasPricedValue : true}
             balances={balances}
             walletCount={walletCount}
