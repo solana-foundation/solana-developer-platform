@@ -1,9 +1,11 @@
 // Real PostgreSQL and the external GCP secret-store seam.
+import type { CredentialSecretCleanupStatus } from "@sdp/types/custody";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { rootLogger } from "@/runtime/logger";
 import { CredentialSecretStoreError } from "@/services/credential-secret-store";
 import { ProviderCredentialStore } from "@/services/stores/provider-credential.store";
+import { ProviderCredentialSecretCleanupStore } from "@/services/stores/provider-credential-secret-cleanup.store";
 import { env as baseEnv } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
@@ -59,6 +61,14 @@ async function reserve(
   return row;
 }
 
+// Owners created by the previous release have no inventory completion record.
+async function requireLegacyInventory() {
+  await getDb(env).execute(
+    "UPDATE provider_credentials SET secret_initial_cleanup = 'inventory' WHERE secret_ref = ? AND secret_next_scan_at IS NOT NULL",
+    [PARENT]
+  );
+}
+
 async function finalize(id: string, version: number) {
   return new ProviderCredentialStore(getDb(env)).finalizeCredentialCreation({
     organizationId: ORG,
@@ -66,6 +76,19 @@ async function finalize(id: string, version: number) {
     secretRef: PARENT,
     secretVersionRef: ref(version),
   });
+}
+
+function cleanupState(id: string) {
+  return getDb(env).queryOne<{
+    status: CredentialSecretCleanupStatus;
+    retained: boolean;
+    timestamped: boolean;
+  }>(
+    `SELECT secret_cleanup_status AS status, secret_retention_expires_at IS NOT NULL AS retained,
+            secret_cleanup_completed_at IS NOT NULL AS timestamped
+     FROM provider_credentials WHERE id = ?`,
+    [id]
+  );
 }
 
 describe("shared-container orphan cleanup", () => {
@@ -88,6 +111,82 @@ describe("shared-container orphan cleanup", () => {
     });
   });
 
+  it("keeps an acknowledged import idle and cleans an exact child without listing versions", async () => {
+    const safeProxy = stubSafeProxyCredentials();
+    const store = new ProviderCredentialStore(getDb(env));
+    await reserve("pcred_idle", 1);
+    await finalize("pcred_idle", 1);
+    const [kept] = seedVersions(safeProxy, 1);
+    expect((await scanGcpCredentialContainers(env)).scanned).toEqual([]);
+
+    await reserve("pcred_child", 2, "pcred_idle");
+    const [child] = seedVersions(safeProxy, 1);
+    await finalize("pcred_child", 2);
+    expect((await scanGcpCredentialContainers(env)).scanned).toEqual([]);
+    await store.recordRotationFailure("pcred_child", "invalid_credentials");
+    safeProxy.spies.destroy.mockRejectedValueOnce(
+      new CredentialSecretStoreError("lost", "UPSTREAM_ERROR")
+    );
+    const now = Date.now();
+    const tick = (minutes: number) =>
+      scanGcpCredentialContainers(env, { now: new Date(now + minutes * 60_000) });
+    expect((await tick(0)).failed).toEqual([PARENT]);
+    expect((await tick(5)).cleaned).toBe(1);
+    expect((await tick(10)).scanned).toEqual([]);
+    expect(safeProxy.destroyed).toEqual([child]);
+    expect(safeProxy.liveVersions(PARENT)).toEqual([kept]);
+    expect(safeProxy.spies.list).not.toHaveBeenCalled();
+  });
+
+  it("wakes a settled owner when rollback retention expires and leaves the active version alone", async () => {
+    const safeProxy = stubSafeProxyCredentials();
+    await reserve("pcred_retained", 1);
+    await finalize("pcred_retained", 1);
+    await reserve("pcred_active", 2, "pcred_retained");
+    await finalize("pcred_active", 2);
+    const [retained, active] = seedVersions(safeProxy, 2);
+    const db = getDb(env);
+    await db.execute(
+      "UPDATE provider_credentials SET status = 'retired', secret_retention_expires_at = '2099-01-01T00:00:00.000Z' WHERE id = 'pcred_retained'"
+    );
+    await db.execute("UPDATE provider_credentials SET status = 'active' WHERE id = 'pcred_active'");
+    expect((await scanGcpCredentialContainers(env)).scanned).toEqual([]);
+    await db.execute(
+      "UPDATE provider_credentials SET secret_retention_expires_at = sdp_iso_now() WHERE id = 'pcred_retained'"
+    );
+    expect((await scanGcpCredentialContainers(env)).cleaned).toBe(1);
+    expect(safeProxy.destroyed).toEqual([retained]);
+    expect(safeProxy.liveVersions(PARENT)).toEqual([active]);
+    expect(safeProxy.spies.list).not.toHaveBeenCalled();
+  });
+
+  it("arms an idle owner for an uncertain child until a late acknowledgement resolves it", async () => {
+    const safeProxy = stubSafeProxyCredentials();
+    await reserve("pcred_known", 1);
+    await finalize("pcred_known", 1);
+    const [kept] = seedVersions(safeProxy, 1);
+    await reserve("pcred_unknown", 2, "pcred_known");
+    await new ProviderCredentialStore(getDb(env)).abandonCredentialCreation({
+      organizationId: ORG,
+      credentialId: "pcred_unknown",
+    });
+    const now = Date.now();
+    const tick = (minutes: number) =>
+      scanGcpCredentialContainers(env, { now: new Date(now + minutes * 60_000) });
+    expect((await tick(0)).scanned).toEqual([PARENT]);
+    seedVersions(safeProxy, 1);
+    expect((await tick(5)).cleaned).toBe(1);
+    await new ProviderCredentialSecretCleanupStore(getDb(env)).recordAcknowledgedGcpVersion({
+      id: "pcred_unknown",
+      secretRef: PARENT,
+      secretVersionRef: ref(2),
+    });
+    expect((await tick(10)).cleaned).toBe(1);
+    expect((await tick(15)).scanned).toEqual([]);
+    expect(safeProxy.spies.list).toHaveBeenCalledTimes(2);
+    expect(safeProxy.liveVersions(PARENT)).toEqual([kept]);
+  });
+
   it.each(["privy", "fireblocks"] as const)(
     "cleans %s orphans while preserving active and retained rollback versions",
     async (provider) => {
@@ -95,6 +194,7 @@ describe("shared-container orphan cleanup", () => {
       const safeProxy = stubSafeProxyCredentials();
       await reserve("pcred_proto_previous", 1, null, provider);
       await finalize("pcred_proto_previous", 1);
+      await requireLegacyInventory();
       await getDb(env).execute(
         "UPDATE provider_credentials SET status = 'retired', secret_retention_expires_at = '2099-01-01T00:00:00.000Z' WHERE id = ?",
         ["pcred_proto_previous"]
@@ -162,6 +262,33 @@ describe("shared-container orphan cleanup", () => {
     expect(await finalize("pcred_proto_inflight", 1)).toMatchObject({ status: "pending" });
   });
 
+  it("imports a legacy confirmation once without inventing a completion time or retrying the destroy", async () => {
+    const safeProxy = stubSafeProxyCredentials();
+    const id = "pcred_legacy_destroyed";
+    await reserve(id, 1);
+    await finalize(id, 1);
+    await requireLegacyInventory();
+    await getDb(env).execute(
+      `UPDATE provider_credentials SET status = 'retired', secret_cleanup_outcome = 'confirmed_destroyed'
+       WHERE id = ?`,
+      [id]
+    );
+    const now = Date.now();
+    expect((await scanGcpCredentialContainers(env, { now: new Date(now) })).scanned).toEqual([
+      PARENT,
+    ]);
+    expect(await cleanupState(id)).toEqual({
+      status: "completed",
+      retained: false,
+      timestamped: false,
+    });
+    expect(
+      (await scanGcpCredentialContainers(env, { now: new Date(now + 300_000) })).scanned
+    ).toEqual([]);
+    expect(safeProxy.spies.list).toHaveBeenCalledOnce();
+    expect(safeProxy.spies.destroy).not.toHaveBeenCalled();
+  });
+
   it("keeps a retained version's cleanup work until Safe Proxy confirms its destruction", async () => {
     const log = vi.spyOn(rootLogger, "info").mockImplementation(() => rootLogger);
     const safeProxy = stubSafeProxyCredentials();
@@ -178,23 +305,25 @@ describe("shared-container orphan cleanup", () => {
         "UPSTREAM_ERROR"
       )
     );
-    const marker = () =>
-      getDb(env).queryOne<{ pending: boolean }>(
-        "SELECT secret_retention_expires_at IS NOT NULL AS pending FROM provider_credentials WHERE id = ?",
-        ["pcred_delayed_destroy"]
-      );
-
     await expect(scanGcpCredentialContainers(env)).resolves.toMatchObject({
       cleaned: 0,
       failed: [PARENT],
     });
-    expect(await marker()).toEqual({ pending: true });
+    expect(await cleanupState("pcred_delayed_destroy")).toEqual({
+      status: "unconfirmed",
+      retained: true,
+      timestamped: false,
+    });
     expect(log).not.toHaveBeenCalledWith(expect.anything(), "provider_credential_secret_destroyed");
 
     await expect(
       scanGcpCredentialContainers(env, { now: new Date(Date.now() + 6 * 60_000) })
     ).resolves.toMatchObject({ cleaned: 1, failed: [] });
-    expect(await marker()).toEqual({ pending: false });
+    expect(await cleanupState("pcred_delayed_destroy")).toEqual({
+      status: "completed",
+      retained: false,
+      timestamped: true,
+    });
     expect(safeProxy.liveVersions(PARENT)).toEqual([]);
     expect(log).toHaveBeenCalledWith(
       expect.objectContaining({ secretVersionRef: ref(1), outcome: "confirmed_destroyed" }),
@@ -222,12 +351,11 @@ describe("shared-container orphan cleanup", () => {
     expect(safeProxy.spies.destroy.mock.calls.map(([, versionRef]) => versionRef)).toEqual([
       ref(1),
     ]);
-    expect(
-      await getDb(env).queryOne<{ pending: boolean }>(
-        "SELECT secret_retention_expires_at IS NOT NULL AS pending FROM provider_credentials WHERE id = ?",
-        ["pcred_already_absent"]
-      )
-    ).toEqual({ pending: false });
+    expect(await cleanupState("pcred_already_absent")).toEqual({
+      status: "completed",
+      retained: false,
+      timestamped: true,
+    });
     expect(log).toHaveBeenCalledWith(
       expect.objectContaining({
         providerCredentialId: "pcred_already_absent",
@@ -263,6 +391,7 @@ describe("shared-container orphan cleanup", () => {
     const safeProxy = stubSafeProxyCredentials();
     await reserve("pcred_proto_existing", 1);
     await finalize("pcred_proto_existing", 1);
+    await requireLegacyInventory();
     seedVersions(safeProxy, 1);
     const list = required(safeProxy.spies.list.getMockImplementation());
     safeProxy.spies.list.mockImplementationOnce(async (...args) => {
@@ -334,6 +463,7 @@ describe("shared-container orphan cleanup", () => {
     const safeProxy = stubSafeProxyCredentials();
     await reserve("pcred_proto_before_sweep", 1);
     await finalize("pcred_proto_before_sweep", 1);
+    await requireLegacyInventory();
     seedVersions(safeProxy, 2);
     const destroy = required(safeProxy.spies.destroy.getMockImplementation());
     safeProxy.spies.destroy.mockImplementationOnce(async (...args) => {
@@ -412,6 +542,7 @@ describe("shared-container orphan cleanup", () => {
     const safeProxy = stubSafeProxyCredentials();
     await reserve("pcred_deadline_audit", 1);
     await finalize("pcred_deadline_audit", 1);
+    await requireLegacyInventory();
     seedVersions(safeProxy, 2);
     const time = performance.now();
     const clock = vi.spyOn(performance, "now").mockReturnValue(time);
