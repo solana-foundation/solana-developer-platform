@@ -15,7 +15,7 @@ const exampleRequest = {
   token: "EXAMPLE_TOKEN_MINT",
   destinationAddress: "EXAMPLE_WALLET_ADDRESS",
   reference: "EXAMPLE_REFERENCE_ADDRESS",
-  expiresAt: null,
+  expiresAt: "2099-01-01T00:00:00.000Z",
   createdAt: "2026-06-24T12:00:00.000Z",
 };
 const exampleCreatedRequest = { ...exampleRequest, publicToken: "example-public-token" };
@@ -88,7 +88,7 @@ export function buildPaymentRequestsPlaygroundEndpointConfigs(
         {
           key: "expiresAt",
           label: "expiresAt",
-          placeholder: "2026-07-01T09:00:00-04:00",
+          placeholder: exampleRequest.expiresAt,
         },
       ],
       expectedResponse: exampleCreatedRequest,

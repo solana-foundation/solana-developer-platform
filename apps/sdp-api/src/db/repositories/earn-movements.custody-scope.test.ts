@@ -143,7 +143,6 @@ async function seedCustody(): Promise<void> {
       connectionId: CONNECTION_ID,
       credentialId: "pcred_earn_custody_scope",
       createdBy: USER_ID,
-      stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "ciphertext" },
       providerAccountFingerprint: "sha256:pcred_earn_custody_scope",
       lastCheckStatus: "success",
       wallets: [

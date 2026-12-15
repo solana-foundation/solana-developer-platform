@@ -759,7 +759,7 @@ describe("Private Channels — deposit and withdrawal access", () => {
     );
     expect(createCustodySender).toHaveBeenLastCalledWith(expect.anything(), {
       provider: "privy",
-      credential: { mode: "byok", ref: "projects/sdp-test/secrets/pcred-pcv/versions/1" },
+      credential: { mode: "byok", ref: testSecretManagerCredential("pcred-pcv").secretVersionRef },
     });
   });
 

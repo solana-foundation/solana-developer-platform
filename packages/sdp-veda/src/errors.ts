@@ -48,45 +48,6 @@ export class SdpVedaError extends Error {
 }
 
 /**
- * A caller-supplied amount that is not a decimal string, is negative, or is
- * zero. Raised BEFORE any RPC call — an unparseable amount is a programming
- * error on the caller's side and must never reach the chain.
- */
-export function invalidAmount(field: string, value: string): SdpVedaError {
-  return new SdpVedaError(
-    "INVALID_AMOUNT",
-    `Veda ${field} must be a positive decimal string; received ${JSON.stringify(value)}`
-  );
-}
-
-/**
- * A caller-supplied amount that is finer than the mint can represent.
- *
- * Distinct from `invalidAmount` because the value IS a well-formed decimal — it
- * simply carries more places than the mint has atoms. Veda's SDK takes atomic
- * `bigint`s, so SDP does the conversion, and the only two options at the
- * boundary are refuse or round. Rounding is the dangerous one: a deposit of
- * `1.0000009` on a six-decimal mint would be RECORDED as 1.0000009 while
- * 1.000000 moved, and a `minSharesOut` rounded below one atom becomes `0` — a
- * slippage floor that reads as protection everywhere and imposes none on chain.
- */
-export function amountTooPrecise(field: string, value: string, decimals: number): SdpVedaError {
-  return new SdpVedaError(
-    "INVALID_AMOUNT",
-    `Veda ${field} ${JSON.stringify(value)} has more precision than its mint supports ` +
-      `(${decimals} decimals). Encoding it would move a different amount than was requested.`
-  );
-}
-
-/** A decimal whose mint-scaled integer cannot fit Veda's on-chain u64 field. */
-export function amountOutOfRange(field: string, value: string): SdpVedaError {
-  return new SdpVedaError(
-    "INVALID_AMOUNT",
-    `Veda ${field} ${JSON.stringify(value)} exceeds the maximum unsigned 64-bit base-unit amount`
-  );
-}
-
-/**
  * SDP has no confirmed Veda deployment for this cluster.
  *
  * A missing entry in `VEDA_DEPLOYMENTS` is a configuration error. Building against an

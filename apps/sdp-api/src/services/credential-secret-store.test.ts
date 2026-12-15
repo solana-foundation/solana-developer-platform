@@ -4,7 +4,6 @@ import {
   CredentialSecretStoreError,
   GcpSecretManagerCredentialSecretStore,
   prepareGcpCredentialSecret,
-  resolveCredentialSecretStoreBackend,
 } from "./credential-secret-store";
 
 function encodeBase64(value: string): string {
@@ -34,7 +33,6 @@ describe("GcpSecretManagerCredentialSecretStore", () => {
     } as Env;
     const prepared = prepareGcpCredentialSecret(env, "pcred_123");
     expect(prepared).toEqual({
-      storageBackend: "gcp_secret_manager",
       secretRef: `projects/${PROJECT_ID}/secrets/${SECRET_ID}`,
     });
     const store = new GcpSecretManagerCredentialSecretStore({
@@ -342,7 +340,7 @@ describe("GcpSecretManagerCredentialSecretStore", () => {
         store.read({
           orgId: "org_123",
           stored: {
-            storageBackend: "gcp_secret_manager",
+            secretRef: `projects/${PROJECT_NUMBER}/secrets/${SECRET_ID}`,
             secretVersionRef: `projects/${PROJECT_NUMBER}/secrets/${SECRET_ID}/versions/1`,
           },
         })
@@ -598,7 +596,6 @@ describe("GcpSecretManagerCredentialSecretStore", () => {
     });
 
     expect(stored).toEqual({
-      storageBackend: "gcp_secret_manager",
       secretRef: `projects/${PROJECT_ID}/secrets/${SECRET_ID}`,
       secretVersionRef: `projects/${PROJECT_ID}/secrets/${SECRET_ID}/versions/1`,
     });
@@ -752,7 +749,7 @@ describe("GcpSecretManagerCredentialSecretStore", () => {
       store.read({
         orgId: "org_123",
         stored: {
-          storageBackend: "gcp_secret_manager",
+          secretRef: "projects/sdp-dev-123/secrets/sdp-dev-provider-credentials-pcred_123",
           secretVersionRef:
             "projects/sdp-dev-123/secrets/sdp-dev-provider-credentials-pcred_123/versions/latest",
         },
@@ -999,7 +996,7 @@ describe("GcpSecretManagerCredentialSecretStore", () => {
       store.read({
         orgId: "org_123",
         stored: {
-          storageBackend: "gcp_secret_manager",
+          secretRef: "projects/sdp-dev-123/secrets/sdp-dev-provider-credentials-pcred_123",
           secretVersionRef:
             "projects/sdp-dev-123/secrets/sdp-dev-provider-credentials-pcred_123/versions/1",
         },
@@ -1044,32 +1041,5 @@ describe("GcpSecretManagerCredentialSecretStore", () => {
         payload: { appSecret: "secret" },
       })
     ).rejects.toMatchObject({ code: "UPSTREAM_ERROR" });
-  });
-});
-
-describe("resolveCredentialSecretStoreBackend", () => {
-  it.each([
-    ["managed", "gcp_secret_manager"],
-    ["local", "encrypted_db"],
-  ] as const)("defaults a %s deployment to %s", (mode, backend) => {
-    expect(
-      resolveCredentialSecretStoreBackend({
-        ENVIRONMENT: "development",
-        API_VERSION: "v1",
-        SDP_DEPLOYMENT_MODE: mode,
-      })
-    ).toBe(backend);
-  });
-
-  it("wraps invalid deployment mode defaults in CredentialSecretStoreError", () => {
-    let thrown: unknown;
-    try {
-      resolveCredentialSecretStoreBackend({ SDP_DEPLOYMENT_MODE: "invalid" } as unknown as Env);
-    } catch (error) {
-      thrown = error;
-    }
-
-    expect(thrown).toBeInstanceOf(CredentialSecretStoreError);
-    expect(thrown).toMatchObject({ code: "INVALID_CONFIGURATION" });
   });
 });

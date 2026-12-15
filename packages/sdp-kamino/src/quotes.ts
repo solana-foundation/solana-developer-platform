@@ -1,4 +1,4 @@
-import { formatDecimalAmount } from "@sdp/solana/amount";
+import { formatDecimalAmount, MAX_TOKEN_BASE_UNITS } from "@sdp/solana/amount";
 import type { Address, Slot } from "@solana/kit";
 
 /**
@@ -11,6 +11,10 @@ import type { Address, Slot } from "@solana/kit";
  * the Earn contract carries. Keeping the rules here makes them unit-testable
  * without loading the SDK, which is where a wrong number would otherwise hide.
  */
+
+function formatVaultAmount(baseUnits: bigint, decimals: number, symbol: string | null): string {
+  return `${formatDecimalAmount(baseUnits, decimals)} ${symbol ?? "tokens"}`;
+}
 
 export interface KaminoQuoteIssue {
   code: string;
@@ -48,201 +52,164 @@ export interface KaminoWithdrawQuote {
   issues: KaminoQuoteIssue[];
 }
 
-/** What `sdk.ts` observed from the SDK's deposit estimate, all in integer base units. */
+/** Deposit pricing at the SDK snapshot, in token and share base units. */
 export interface KaminoDepositEstimate {
-  /** Share base units the SDK estimates for the deposit. */
   sharesOutBaseUnits: bigint;
   shareDecimals: number;
-  /** Token base units the SDK prices once crank funds are deducted. May be <= 0. */
+  /** Request less the vault's per-reserve charge. May be zero or negative. */
   tokensForSharesBaseUnits: bigint;
   tokenDecimals: number;
-  /** Per-deposit crank funding removed before the user's vault deposit is priced. */
+  assetSymbol: string | null;
   crankFundsBaseUnits: bigint;
-  /** Vault-enforced minimum after crank funding is removed. */
   minimumDepositBaseUnits: bigint;
-  /** Vault deposit cap in token base units; 0 means uncapped. */
+  /** Zero means uncapped. */
   depositCapBaseUnits: bigint;
-  /**
-   * Net vault AUM in token base units, rounded up, as the SDK prices the
-   * deposit. Ignored when no shares are issued yet.
-   */
-  netAumBaseUnits: bigint;
+  /** Unrounded net AUM, or null if a reward tick made the snapshot ambiguous. */
+  netAumBaseUnits: { numerator: bigint; denominator: bigint } | null;
   sharesIssuedBaseUnits: bigint;
 }
 
-/**
- * Whether the SDK clamped the priced amount to the vault's remaining deposit
- * cap. klend-sdk mirrors the program (`get_max_depositable_in_vault`): the
- * deposit is silently reduced to `depositCap - netAum`, so a preview that
- * repeated the estimate without saying so would quote shares for less money
- * than the caller is about to send.
- *
- * The verdict is cross-checked against the SDK's own output: the clamp is
- * reported only when the estimate equals the clamped prediction AND differs
- * from the uncapped one. `netAumBaseUnits` is this package's replica of the
- * SDK's pricing (it vests pending rewards against wall-clock time), so a
- * replica that drifts by a lamport can withhold the issue, never invent it.
- * A deposit that fills the remaining cap exactly is not a clamp: both
- * predictions agree and nothing is reported.
- */
-export function detectDepositCapClamp(estimate: KaminoDepositEstimate): boolean {
-  const { depositCapBaseUnits: cap, tokensForSharesBaseUnits: tokens } = estimate;
-  if (cap <= 0n || tokens <= 0n) return false;
-  if (estimate.sharesIssuedBaseUnits === 0n) {
-    // First deposit: shares mint 1:1 with token base units, clamped to the whole cap.
-    return tokens > cap && estimate.sharesOutBaseUnits === cap;
-  }
-  if (estimate.netAumBaseUnits <= 0n) return false;
-  const remaining = cap > estimate.netAumBaseUnits ? cap - estimate.netAumBaseUnits : 0n;
-  if (tokens <= remaining) return false;
-  const uncapped = (estimate.sharesIssuedBaseUnits * tokens) / estimate.netAumBaseUnits;
-  const clamped = (estimate.sharesIssuedBaseUnits * remaining) / estimate.netAumBaseUnits;
-  return estimate.sharesOutBaseUnits === clamped && clamped !== uncapped;
+function ceilRatio(numerator: bigint, denominator: bigint): bigint {
+  return (numerator + denominator - 1n) / denominator;
 }
 
-export function deriveKaminoDepositQuote(estimate: KaminoDepositEstimate): KaminoDepositQuote {
-  const issues: KaminoQuoteIssue[] = [];
-  if (detectDepositCapClamp(estimate)) {
-    issues.push({
+/** Bounds on the amount left after crank funds, using kvault's deposit rounding. */
+function depositLimits(estimate: KaminoDepositEstimate) {
+  const {
+    netAumBaseUnits: aum,
+    sharesIssuedBaseUnits: supply,
+    tokensForSharesBaseUnits: tokens,
+    minimumDepositBaseUnits: minimum,
+  } = estimate;
+  if (aum === null || (supply > 0n && aum.numerator === 0n)) return null;
+
+  const roundedAum = ceilRatio(aum.numerator, aum.denominator);
+  const cap =
+    estimate.depositCapBaseUnits === 0n ? MAX_TOKEN_BASE_UNITS : estimate.depositCapBaseUnits;
+  const remaining = cap > roundedAum ? cap - roundedAum : 0n;
+  // Verify the snapshot against the SDK before quoting a limit. A cap can
+  // reduce the deposit even when both amounts mint the same whole shares.
+  // biome-ignore lint/complexity/useMathMinMax: Math.min rejects bigint operands.
+  const capped = tokens > remaining ? remaining : tokens;
+  const priced = capped > 0n ? capped : 0n;
+  const minted = supply === 0n ? priced : (priced * supply) / roundedAum;
+  if (minted !== estimate.sharesOutBaseUnits) return null;
+
+  // kvault checks ceil(AUM * minted / supply) against the minimum. Invert
+  // this check, then invert floor(tokens * supply / ceil(AUM)) to find the
+  // first request that buys enough shares. The first mint is 1:1.
+  const required = minimum > 0n ? minimum : 1n;
+  if (supply === 0n) return { minimum: required, remaining };
+  const shares = ((required - 1n) * supply * aum.denominator) / aum.numerator + 1n;
+  return { minimum: ceilRatio(shares * roundedAum, supply), remaining };
+}
+
+function depositIssue(estimate: KaminoDepositEstimate): KaminoQuoteIssue | null {
+  const { tokensForSharesBaseUnits: tokens, crankFundsBaseUnits: fee } = estimate;
+  const limits = depositLimits(estimate);
+  if (limits === null) {
+    // Even without a reliable price we can still reject a known shortfall.
+    if (tokens < estimate.minimumDepositBaseUnits && estimate.minimumDepositBaseUnits > 0n) {
+      return { code: "DEPOSIT_BELOW_MINIMUM", message: "This deposit is below the vault minimum." };
+    }
+    return estimate.sharesOutBaseUnits === 0n
+      ? {
+          code: "ZERO_SHARES_OUT",
+          message: "This deposit would give you no shares.",
+        }
+      : null;
+  }
+  const format = (amount: bigint) =>
+    formatVaultAmount(amount + fee, estimate.tokenDecimals, estimate.assetSymbol);
+  if (limits.remaining < limits.minimum || limits.minimum + fee > MAX_TOKEN_BASE_UNITS) {
+    return {
       code: "DEPOSIT_CAP_EXCEEDED",
-      message:
-        "This deposit exceeds the vault's remaining deposit cap. Kamino's program clamps a " +
-        "deposit to the remaining capacity, so less than the requested amount would be accepted.",
-    });
+      message: "Deposits are unavailable. Try again later.",
+    };
   }
-  if (
-    estimate.minimumDepositBaseUnits > 0n &&
-    estimate.tokensForSharesBaseUnits < estimate.minimumDepositBaseUnits
-  ) {
-    const minimum = formatDecimalAmount(estimate.minimumDepositBaseUnits, estimate.tokenDecimals);
-    const requestedMinimum = formatDecimalAmount(
-      estimate.minimumDepositBaseUnits + estimate.crankFundsBaseUnits,
-      estimate.tokenDecimals
-    );
-    issues.push({
-      code: "DEPOSIT_BELOW_MINIMUM",
-      message:
-        `Kamino requires at least ${minimum} vault tokens after its crank-fund charge. ` +
-        `Increase the requested deposit to at least ${requestedMinimum}.`,
-    });
+  if (tokens > limits.remaining) {
+    return {
+      code: "DEPOSIT_CAP_EXCEEDED",
+      message: `Deposit up to ${format(limits.remaining)} right now.`,
+    };
   }
-  if (estimate.sharesOutBaseUnits <= 0n) {
-    issues.push({
-      code: "ZERO_SHARES_OUT",
-      message: "Kamino would mint no shares for this amount at the vault's current state.",
-    });
+  if (tokens < limits.minimum) {
+    return {
+      code: estimate.minimumDepositBaseUnits > 0n ? "DEPOSIT_BELOW_MINIMUM" : "ZERO_SHARES_OUT",
+      message: `Deposit at least ${format(limits.minimum)}.`,
+    };
   }
+  return null;
+}
+
+/** Report one reason, even when a full vault would also mint zero shares. */
+export function deriveKaminoDepositQuote(estimate: KaminoDepositEstimate): KaminoDepositQuote {
+  const issue = depositIssue(estimate);
   return {
     sharesOut: formatDecimalAmount(estimate.sharesOutBaseUnits, estimate.shareDecimals),
     shareDecimals: estimate.shareDecimals,
-    issues,
+    issues: issue === null ? [] : [issue],
   };
 }
 
-/** What `sdk.ts` observed from the SDK's exit plan, all in integer token base units. */
+/** Net proceeds of each withdrawal instruction, or the liquidity shortfall. */
 export interface KaminoExitPlanObservation {
-  /** Net tokens after the SDK's aggregate penalty (`netTokenLamportsToWithdraw`). */
-  netBaseUnits: bigint;
-  /** Effective flat penalty per withdraw instruction, `max(vault, global config)`. */
-  flatPenaltyBaseUnits: bigint;
-  /**
-   * The plan's net amount per withdraw instruction, in plan order: the leg
-   * drawn from the vault's idle liquidity (`availableTokenLamportsToWithdraw`)
-   * when it is positive, then one leg per reserve (`reserveTokenLamportsToWithdraw`).
-   * Empty when the plan draws nothing.
-   */
-  legNetBaseUnits: readonly bigint[];
-  /** Net tokens the vault and its reserves cannot cover right now (`remainingNetTokenLamportsToWithdraw`). */
+  instructionNets: readonly bigint[];
   remainingBaseUnits: bigint;
-  /** The vault's `minWithdrawAmount`; the program refuses a net amount at or below it. */
   minimumWithdrawalBaseUnits: bigint;
   assetDecimals: number;
+  assetSymbol: string | null;
 }
 
-/**
- * Withdraw instructions the SDK's exit builder emits for a plan: one per leg
- * (the idle-liquidity leg plus one per reserve it draws on), never fewer than
- * one, because an exit the idle liquidity covers is still one
- * `withdraw_from_available` instruction.
- */
-export function exitInstructionCount(legNetBaseUnits: readonly bigint[]): number {
-  return Math.max(1, legNetBaseUnits.length);
+/** A split can fail on just one part, even when the total is large. */
+function withdrawalMinimumMessage(scope: "single" | "split", minimum: string | undefined): string {
+  switch (scope) {
+    case "single":
+      return minimum === undefined
+        ? "Nothing remains after fees. Try a larger amount."
+        : `Withdraw more than ${minimum} after fees.`;
+    case "split":
+      return minimum === undefined
+        ? "One part would pay nothing. Try a different amount."
+        : `Each part must exceed ${minimum} after fees. Try a different amount.`;
+    default: {
+      const exhaustive: never = scope;
+      throw new Error(`Unknown withdrawal scope: ${String(exhaustive)}`);
+    }
+  }
 }
 
-/**
- * The plan's net amount, lowered to what a split exit can be relied on to
- * return.
- *
- * klend-sdk computes the penalty ONCE on the aggregate gross amount, while the
- * program charges `max(ceil(bps x gross_i), flat)` on EACH withdraw
- * instruction (`ShareExitLiquidityPlan` doc). For N instructions the actual
- * penalty exceeds the aggregate by at most (N - 1) x flat, plus one base unit
- * per extra instruction for the per-instruction rounding of the bps share.
- * Subtracting that bound keeps the quote at or below what the exit pays out,
- * so a floor derived from it is never higher than what lands.
- */
-export function conservativeExitNetBaseUnits(
-  observation: Pick<
-    KaminoExitPlanObservation,
-    "netBaseUnits" | "flatPenaltyBaseUnits" | "legNetBaseUnits"
-  >
-): bigint {
-  const extraInstructions = BigInt(exitInstructionCount(observation.legNetBaseUnits) - 1);
-  const overstatement = extraInstructions * (observation.flatPenaltyBaseUnits + 1n);
-  return observation.netBaseUnits > overstatement ? observation.netBaseUnits - overstatement : 0n;
-}
-
+/** Validate the payout of each instruction after its own fee and rounding. */
 export function deriveKaminoWithdrawQuote(
   observation: KaminoExitPlanObservation
 ): KaminoWithdrawQuote {
-  const { assetDecimals } = observation;
-  const format = (baseUnits: bigint) => formatDecimalAmount(baseUnits, assetDecimals);
+  const {
+    assetDecimals,
+    assetSymbol,
+    instructionNets,
+    minimumWithdrawalBaseUnits: minimum,
+  } = observation;
+  const amount = (baseUnits: bigint) => formatVaultAmount(baseUnits, assetDecimals, assetSymbol);
   const issues: KaminoQuoteIssue[] = [];
-  const net = conservativeExitNetBaseUnits(observation);
+  const net = instructionNets.reduce((total, payout) => total + payout, 0n);
 
   if (observation.remainingBaseUnits > 0n) {
-    const fillable = observation.netBaseUnits - observation.remainingBaseUnits;
+    const available = net - observation.remainingBaseUnits;
     issues.push({
       code: "INSUFFICIENT_WITHDRAWAL_LIQUIDITY",
       message:
-        "Kamino cannot fill this exit from the vault's currently available liquidity: the vault " +
-        `and its reserves can cover ${format(fillable < 0n ? 0n : fillable)} of the ` +
-        `${format(observation.netBaseUnits)} this exit needs right now.`,
+        available > minimum
+          ? `Only ${amount(available)} is available. Try a smaller amount.`
+          : "Too little is available to withdraw. Try again later.",
     });
-  }
-  if (net <= 0n) {
+  } else if (net === 0n || instructionNets.some((payout) => payout <= minimum)) {
     issues.push({
-      code: "ZERO_ASSETS_OUT",
-      message:
-        "Kamino's withdrawal penalties consume this exit at the current share price; no tokens " +
-        "would be returned.",
+      code: net === 0n ? "ZERO_ASSETS_OUT" : "BELOW_MINIMUM_WITHDRAWAL",
+      message: withdrawalMinimumMessage(
+        instructionNets.length > 1 ? "split" : "single",
+        minimum === 0n ? undefined : amount(minimum)
+      ),
     });
-  } else {
-    // The program applies `min_withdraw_amount` to EACH withdraw instruction's
-    // net amount (`buildInstantWithdrawPlan`: allowed = net > minimum), so a
-    // split exit that clears the minimum in aggregate still fails when one
-    // reserve leg does not. Check every emitted leg; a plan with no legs is
-    // judged on its aggregate net. Both are on the SDK's own figures, never
-    // the conservative one, so this is a refusal the program will make.
-    const minimum = observation.minimumWithdrawalBaseUnits;
-    const legs =
-      observation.legNetBaseUnits.length > 0
-        ? observation.legNetBaseUnits
-        : [observation.netBaseUnits];
-    const shortLeg = legs.find((leg) => leg <= minimum);
-    if (shortLeg !== undefined) {
-      issues.push({
-        code: "BELOW_MINIMUM_WITHDRAWAL",
-        message:
-          legs.length > 1
-            ? "Kamino refuses this exit: it is split across the vault's reserves and one leg " +
-              `would return ${format(shortLeg)}, at or below the vault's minimum withdrawal of ` +
-              `${format(minimum)} per withdraw instruction. Withdraw a larger amount.`
-            : "Kamino refuses an exit whose net amount is at or below the vault's minimum " +
-              `withdrawal of ${format(minimum)}.`,
-      });
-    }
   }
-
-  return { assetsOut: format(net), assetDecimals, issues };
+  return { assetsOut: formatDecimalAmount(net, assetDecimals), assetDecimals, issues };
 }

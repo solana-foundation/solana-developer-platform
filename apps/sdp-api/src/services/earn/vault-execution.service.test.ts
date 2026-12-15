@@ -3,6 +3,11 @@ import type { FeePaymentPort } from "@sdp/fee-payment/port";
 import * as factory from "@sdp/rpc/factory";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import * as solanaRpc from "@sdp/rpc/solana";
+import {
+  JUPITER_LEND_EARN_PROGRAM_IDS,
+  JUPITER_LEND_LIQUIDITY_PROGRAM_IDS,
+} from "@sdp/types/jupiter-lend-programs";
+import { JUPITER_AGGREGATOR_PROGRAM_ID } from "@sdp/types/jupiter-swap-programs";
 import { GENESIS_HASH_BY_CLUSTER } from "@sdp/types/well-known-tokens";
 import {
   AccountRole,
@@ -11,8 +16,10 @@ import {
   type Blockhash,
   createNoopSigner,
   generateKeyPairSigner,
+  getAddressDecoder,
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
+  getTransactionSizeLimit,
   type Signature,
 } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,6 +28,7 @@ import { fetchFailedError, rpcHttpError } from "@/test/helpers/rpc-errors";
 import { createVaultDeadline } from "./vault-deadline";
 import * as execution from "./vault-execution.service";
 import { VaultTransactionTooLargeError } from "./vault-execution.service";
+import type { VaultFeeMode } from "./vault-sponsorship";
 
 /** Each stage in the cluster scope a Sandbox request opens, as every caller runs it. */
 function inSandbox<TArgs extends unknown[], TResult>(
@@ -62,10 +70,10 @@ const lookupTableSend = vi.fn();
 const simulatedWire: string[] = [];
 const rpc = {
   getMultipleAccounts: vi.fn(() => ({ send: lookupTableSend })),
-  simulateTransaction: (wire: string) => {
+  simulateTransaction: vi.fn((wire: string, _options: { innerInstructions?: boolean }) => {
     simulatedWire.push(wire);
     return { send: simulateSend };
-  },
+  }),
 };
 
 /** The fee payer of a compiled transaction is always static account index 0. */
@@ -86,6 +94,23 @@ function feePayment(overrides: Partial<FeePaymentPort> = {}): FeePaymentPort {
   } as FeePaymentPort;
 }
 
+function depositFee(kind: VaultFeeMode["kind"], payer: Address): VaultFeeMode {
+  switch (kind) {
+    case "wallet-pays":
+      return { kind };
+    case "provider-executed":
+      return { kind, additionalTransactionBytes: 204 };
+    case "caller-provided":
+      return { kind, feePayer: payer };
+    case "sponsored":
+      return { kind, feePayment: feePayment(), sponsor: payer };
+    default: {
+      const exhaustive: never = kind;
+      throw new Error(`Unknown vault fee mode: ${String(exhaustive)}`);
+    }
+  }
+}
+
 function planForOwner(owner: Address): EarnVaultTransactionPlan {
   return {
     ...plan,
@@ -104,6 +129,7 @@ beforeEach(() => {
   simulateSend.mockReset().mockResolvedValue({ value: { err: null, logs: [] } });
   lookupTableSend.mockReset();
   rpc.getMultipleAccounts.mockClear();
+  rpc.simulateTransaction.mockClear();
   vi.spyOn(factory, "createClusterRpc").mockReturnValue(rpc as never);
   vi.spyOn(solanaRpc, "getRecentBlockhash").mockResolvedValue({
     blockhash,
@@ -280,6 +306,47 @@ describe("vault execution validation", () => {
     expect(simulateSend).not.toHaveBeenCalled();
   });
 
+  it("reserves async provider additions before simulation so the compact retry can run", async () => {
+    const nearLimit: EarnVaultTransactionPlan = {
+      ...planForOwner(ownerAddress),
+      instructions: [
+        {
+          programAddress: "11111111111111111111111111111111",
+          accounts: [{ address: ownerAddress, role: AccountRole.READONLY_SIGNER }],
+          data: Buffer.alloc(1_000).toString("base64"),
+        },
+      ],
+    };
+    // The SDP message itself fits, but the final provider-executed shape does not.
+    const base = compileUnsignedVaultTransaction({
+      deadline: createVaultDeadline(),
+      expectedAssetIdentity: nearLimit.assetIdentity,
+      plan: nearLimit,
+      owner: ownerAddress,
+      prepared: { plan: nearLimit, lookupTables: {}, blockhash, lastValidBlockHeight: 100n },
+    });
+    const limit = getTransactionSizeLimit(getTransactionDecoder().decode(base.bytes));
+    const finalSize = base.bytes.length + 204;
+    expect(base.bytes.length).toBeLessThanOrEqual(limit);
+    expect(finalSize).toBeGreaterThan(limit);
+    await expect(
+      simulateVaultPlan({
+        deadline: createVaultDeadline(),
+        expectedAssetIdentity: nearLimit.assetIdentity,
+        plan: nearLimit,
+        owner: ownerAddress,
+        fee: { kind: "provider-executed", additionalTransactionBytes: 204 },
+      })
+    ).rejects.toMatchObject({
+      name: "VaultTransactionTooLargeError",
+      bytes: finalSize,
+      message: expect.stringContaining(`Solana allows at most ${limit}`),
+    });
+    expect(factory.createClusterRpc).not.toHaveBeenCalled();
+    expect(solanaRpc.getRecentBlockhash).not.toHaveBeenCalled();
+    expect(simulateSend).not.toHaveBeenCalled();
+  });
+
   it("blocks simulation and broadcast on wrong genesis", async () => {
     const methods = useRealPoolWithDevnetGenesis(GENESIS_HASH_BY_CLUSTER["mainnet-beta"]);
     const _owner = createNoopSigner(ownerAddress);
@@ -402,6 +469,31 @@ describe("vault execution validation", () => {
     expect(result.fault).toBe("caller");
   });
 
+  it("preserves a standalone amount refusal and its raw program error", async () => {
+    const err = { InstructionError: [1, { Custom: 7026 }] };
+    const logs = [
+      "Program log: AnchorError occurred. Error Code: DepositAmountBelowMinimum. Error Number: 7026. Error Message: Amount below minimum.",
+    ];
+    simulateSend.mockResolvedValueOnce({ value: { err, logs } });
+
+    await expect(
+      simulateVaultPlan({
+        deadline: createVaultDeadline(),
+        expectedAssetIdentity: plan.assetIdentity,
+        plan,
+        owner: ownerAddress,
+        fee: { kind: "wallet-pays" },
+      })
+    ).resolves.toEqual({
+      ok: false,
+      fault: "caller",
+      standalone: true,
+      error: "This deposit is below the vault minimum.",
+      raw: JSON.stringify(err),
+      logs,
+    });
+  });
+
   it("translates a fee-payer simulation failure into a readable verdict", async () => {
     simulateSend.mockResolvedValueOnce({ value: { err: "AccountNotFound", logs: [] } });
 
@@ -464,6 +556,203 @@ describe("vault lookup-table reads", () => {
     });
   }
 
+  function tableResponse(addresses: readonly string[]) {
+    return {
+      context: { slot: 1n },
+      value: [
+        {
+          owner: "AddressLookupTab1e1111111111111111111111111",
+          executable: false,
+          lamports: 1n,
+          data: {
+            program: "address-lookup-table",
+            parsed: {
+              type: "lookupTable",
+              info: { addresses },
+            },
+            space: BigInt(56 + 32 * addresses.length),
+          },
+        },
+      ],
+    };
+  }
+
+  describe("sponsored swap simulation", () => {
+    const earn = JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-beta"];
+    const liquidity = JUPITER_LEND_LIQUIDITY_PROGRAM_IDS["mainnet-beta"];
+    const programs = [earn, liquidity];
+    const venue = "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc";
+    const swapped = {
+      ...planWithLookupTable,
+      instructions: [
+        {
+          programAddress: JUPITER_AGGREGATOR_PROGRAM_ID,
+          accounts: [
+            { address: ownerAddress, role: AccountRole.READONLY_SIGNER },
+            { address: venue, role: AccountRole.READONLY },
+            { address: plan.assetIdentity.depositTokenMint, role: AccountRole.WRITABLE },
+          ],
+          data: "",
+        },
+        {
+          programAddress: earn,
+          accounts: [{ address: liquidity, role: AccountRole.READONLY }],
+          data: "",
+        },
+      ],
+    };
+
+    function simulateSwap(innerInstructions: unknown, swapProbe?: execution.VaultSimulationReads) {
+      // Five static keys, then the writable mint, then the read-only venue.
+      lookupTableSend.mockResolvedValue(
+        tableResponse([venue, plan.assetIdentity.depositTokenMint])
+      );
+      simulateSend.mockResolvedValue({ value: { err: null, innerInstructions } });
+      return simulateVaultPlan({
+        deadline: createVaultDeadline(),
+        expectedAssetIdentity: plan.assetIdentity,
+        plan: { ...swapped, lookupTables: [...swapped.lookupTables] },
+        owner: ownerAddress,
+        fee: depositFee("sponsored", feePayerAddress),
+        swapProbe,
+        sponsoredSwapPrograms: programs,
+      });
+    }
+
+    it("resolves loaded addresses in message order and permits the vault's own CPI", async () => {
+      lookupTableSend.mockResolvedValue(
+        tableResponse([venue, plan.assetIdentity.depositTokenMint])
+      );
+      const probe = await simulateVaultPlan({
+        deadline: createVaultDeadline(),
+        expectedAssetIdentity: plan.assetIdentity,
+        plan: swapped,
+        owner: ownerAddress,
+        fee: depositFee("sponsored", feePayerAddress),
+      });
+      if (!probe.ok) throw new Error(probe.error);
+      expect(rpc.simulateTransaction.mock.calls[0]?.[1].innerInstructions).toBeUndefined();
+      const { lookupTables, blockhash, lastValidBlockHeight } = probe.prepared;
+      const reads = { lookupTables, blockhash, lastValidBlockHeight };
+      const result = await simulateSwap(
+        [
+          { index: 0n, instructions: [{ programIdIndex: 6n }] },
+          { index: 1, instructions: [{ programId: liquidity }] },
+        ],
+        reads
+      );
+      expect(result).toMatchObject({ ok: true, prepared: reads });
+      expect(rpc.simulateTransaction).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ innerInstructions: true })
+      );
+      expect(lookupTableSend).toHaveBeenCalledOnce();
+      expect(solanaRpc.getRecentBlockhash).toHaveBeenCalledOnce();
+      expect(simulateSend).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([{ programId: liquidity }, { programIdIndex: 5 }])(
+      "refuses an extra swap CPI even alongside an approved venue (%o)",
+      async (unapproved) => {
+        await expect(
+          simulateSwap([{ index: 0, instructions: [{ programId: venue }, unapproved] }])
+        ).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          details: {
+            reason: "atomic_swap_route_unavailable",
+            depositTokenMint: plan.assetIdentity.depositTokenMint,
+          },
+        });
+      }
+    );
+
+    it.each([
+      { trace: null },
+      { trace: undefined },
+      { trace: [] },
+      { trace: [{ index: 0, instructions: [{ programId: JUPITER_AGGREGATOR_PROGRAM_ID }] }] },
+      { trace: [{ index: 2, instructions: [{ programId: venue }] }] },
+      { trace: [{ index: 0, instructions: [{ programIdIndex: 7 }] }] },
+      { trace: [{ index: 0, instructions: [{ programIdIndex: 6, programId: liquidity }] }] },
+    ])("fails closed on an unverifiable trace $trace", async ({ trace }) => {
+      await expect(simulateSwap(trace)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    });
+  });
+
+  describe.each(["wallet-pays", "caller-provided", "sponsored", "provider-executed"] as const)(
+    "%s direct deposits",
+    (kind) => {
+      // With the fixture's accounts and memo, these payloads reach 1,232
+      // bytes exactly. A second fee payer costs 32 key and 64 signature bytes.
+      const ownerPays = kind === "wallet-pays" || kind === "provider-executed";
+      const payer = ownerPays ? ownerAddress : feePayerAddress;
+      const overhead = kind === "provider-executed" ? 204 : 0;
+      const extra = ownerPays ? overhead : 96;
+      it.each([
+        { dataBytes: 608 - extra, compact: false, reads: 0 },
+        { dataBytes: 609 - extra, compact: true, reads: 0 },
+        { dataBytes: 663 - extra, compact: true, reads: 0 },
+        { dataBytes: 664 - extra, compact: true, reads: 1 },
+      ])(
+        "uses only the compression needed for $dataBytes data bytes",
+        async ({ dataBytes, compact, reads }) => {
+          const accounts = Array.from({ length: 10 }, (_, index) =>
+            getAddressDecoder().decode(new Uint8Array(32).fill(index + 1))
+          );
+          const deposit: EarnVaultTransactionPlan = {
+            ...plan,
+            lookupTableIfOversized: lookupTable,
+            instructions: [
+              {
+                programAddress: "11111111111111111111111111111111",
+                accounts: [
+                  { address: ownerAddress, role: AccountRole.READONLY_SIGNER },
+                  ...accounts.map((key) => ({ address: key, role: AccountRole.READONLY })),
+                ],
+                data: Buffer.alloc(dataBytes).toString("base64"),
+              },
+            ],
+          };
+          const id = "earn_wallet_transaction_00000000-0000-4000-8000-000000000001";
+          const fee = depositFee(kind, payer);
+          const { plan: bound, compact: usedCompactMemo } = execution.bindDirectDeposit(
+            deposit,
+            id,
+            payer,
+            fee
+          );
+          expect(usedCompactMemo).toBe(compact);
+          expect(bound.instructions).toEqual(
+            execution.appendVaultRequestMemo(deposit, "strategy-deposit", id, { compact })
+              .instructions
+          );
+          lookupTableSend.mockResolvedValue(tableResponse(accounts));
+          const input = {
+            deadline: createVaultDeadline(),
+            expectedAssetIdentity: deposit.assetIdentity,
+            plan: bound,
+            owner: ownerAddress,
+          };
+          const simulation = await simulateVaultPlan({ ...input, fee });
+          if (!simulation.ok) throw new Error(simulation.error);
+          const unsigned = compileUnsignedVaultTransaction({
+            ...input,
+            feePayer: ownerPays ? undefined : payer,
+            prepared: simulation.prepared,
+          });
+          expect(lookupTableSend).toHaveBeenCalledTimes(reads);
+          expect(simulatedWire).toEqual([Buffer.from(unsigned.bytes).toString("base64")]);
+          const transaction = getTransactionDecoder().decode(unsigned.bytes);
+          if (dataBytes + extra === 608 || dataBytes + extra === 663)
+            expect(unsigned.bytes.length + overhead).toBe(getTransactionSizeLimit(transaction));
+          expect(Object.keys(transaction.signatures)).toEqual(
+            ownerPays ? [ownerAddress] : [payer, ownerAddress]
+          );
+        }
+      );
+    }
+  );
+
   it("rethrows an exhausted transport failure without simulating an unprepared plan", async () => {
     vi.useFakeTimers();
     const failure = rpcHttpError(503);
@@ -490,24 +779,9 @@ describe("vault lookup-table reads", () => {
 
   it("recovers a transient read and uses the fetched table in the simulated transaction", async () => {
     vi.useFakeTimers();
-    lookupTableSend.mockRejectedValueOnce(fetchFailedError()).mockResolvedValue({
-      context: { slot: 1n },
-      value: [
-        {
-          owner: "AddressLookupTab1e1111111111111111111111111",
-          executable: false,
-          lamports: 1n,
-          data: {
-            program: "address-lookup-table",
-            parsed: {
-              type: "lookupTable",
-              info: { addresses: [plan.assetIdentity.depositTokenMint] },
-            },
-            space: 88n,
-          },
-        },
-      ],
-    });
+    lookupTableSend
+      .mockRejectedValueOnce(fetchFailedError())
+      .mockResolvedValue(tableResponse([plan.assetIdentity.depositTokenMint]));
 
     const result = expect(simulate()).resolves.toMatchObject({
       ok: true,
@@ -536,6 +810,27 @@ describe("vault lookup-table reads", () => {
 });
 
 describe("strategy execution preparation", () => {
+  it("reuses the swap probe's blockhash even when no lookup tables were needed", async () => {
+    const input = {
+      deadline: createVaultDeadline(),
+      expectedAssetIdentity: plan.assetIdentity,
+      plan: planForOwner(ownerAddress),
+      owner: ownerAddress,
+      fee: depositFee("caller-provided", feePayerAddress),
+    };
+    const probe = await simulateVaultPlan(input);
+    if (!probe.ok) throw new Error(probe.error);
+    const { lookupTables, blockhash, lastValidBlockHeight } = probe.prepared;
+    const final = await simulateVaultPlan({
+      ...input,
+      swapProbe: { lookupTables, blockhash, lastValidBlockHeight },
+    });
+    expect(final).toMatchObject({ ok: true, prepared: { blockhash, lastValidBlockHeight } });
+    expect(lookupTableSend).not.toHaveBeenCalled();
+    expect(solanaRpc.getRecentBlockhash).toHaveBeenCalledOnce();
+    expect(simulateSend).toHaveBeenCalledTimes(2);
+  });
+
   it("reuses simulation preparation for the exact unsigned message without another RPC read", async () => {
     const simulation = await simulateVaultPlan({
       deadline: createVaultDeadline(),

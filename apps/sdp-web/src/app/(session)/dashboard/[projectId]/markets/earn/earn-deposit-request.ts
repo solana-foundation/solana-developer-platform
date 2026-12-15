@@ -1,14 +1,7 @@
 import { EARN_SWAP_DEFAULT_SLIPPAGE_BPS, type EarnStrategy } from "@sdp/types/earn";
 import type { OperationIntent } from "@sdp/types/operations";
 import { z } from "zod";
-import {
-  EARN_SLIPPAGE_PRESETS_BPS,
-  EARN_SLIPPAGE_RANGE_BPS,
-  type EarnSlippageChoice,
-  earnSlippageBps,
-  earnSlippageChoice,
-  earnSlippageChoiceSchema,
-} from "./earn-slippage";
+import { earnSlippageChoiceSchema, earnSlippageOf } from "./earn-slippage";
 
 /**
  * A deposit's request: the tolerance it is sent with and the intent and retry fingerprint it is
@@ -54,18 +47,11 @@ export function depositSlippageOf(
   strategy: Pick<EarnStrategy, "depositSlippage">,
   chosen: EarnDepositSlippageChoice | null,
   swap: boolean
-): { choice: EarnSlippageChoice | undefined; bps: number | undefined; invalid: boolean } {
-  let choice: EarnSlippageChoice | undefined;
-  if (chosen !== null && chosen.swap === swap) {
-    choice = chosen.choice;
-  } else {
-    const defaultBps = defaultDepositSlippageBps(strategy, swap);
-    if (defaultBps !== undefined)
-      choice = earnSlippageChoice(defaultBps, EARN_SLIPPAGE_PRESETS_BPS);
-  }
-  if (choice === undefined) return { choice, bps: undefined, invalid: false };
-  const bps = earnSlippageBps(choice, EARN_SLIPPAGE_RANGE_BPS);
-  return { choice, bps, invalid: bps === undefined };
+) {
+  return earnSlippageOf(
+    defaultDepositSlippageBps(strategy, swap),
+    chosen?.swap === swap ? chosen.choice : undefined
+  );
 }
 
 type DepositIntent = Extract<OperationIntent, { kind: "earn.deposit" }>;

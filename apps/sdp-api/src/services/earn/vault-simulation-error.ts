@@ -40,6 +40,7 @@
  */
 
 import { safeStringify } from "@sdp/solana/token-2022.utils";
+import { z } from "zod";
 import { ANCHOR_FRAMEWORK_ERRORS } from "./anchor-framework-errors";
 
 /** The cluster's own variant name for a blockhash it does not know. */
@@ -50,14 +51,19 @@ const BLOCKHASH_NOT_FOUND_VARIANT = "BlockhashNotFound";
  * kind, plus the ADDRESS for a caller-provided payer so the prose can name
  * the wallet that is actually short. Any full `VaultFeeMode` is assignable.
  */
-export type VaultFeeAttribution =
-  | { kind: "sponsored" }
-  | { kind: "wallet-pays" }
-  | { kind: "caller-provided"; feePayer: string };
+export const vaultFeeAttributionSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("sponsored") }),
+  z.object({ kind: z.literal("wallet-pays") }),
+  z.object({ kind: z.literal("provider-executed") }),
+  z.object({ kind: z.literal("caller-provided"), feePayer: z.string() }),
+]);
+export type VaultFeeAttribution = z.infer<typeof vaultFeeAttributionSchema>;
 
 export interface VaultSimulationVerdict {
-  /** The sentence a customer reads. Never carries the raw variant. */
+  /** The reason for the failure, without the operation prefix. */
   message: string;
+  /** The message already explains the operation and can stand on its own. */
+  standalone?: true;
   /**
    * The chain's own `TransactionError`, quoted-JSON, capped at 2000 chars: the
    * value an operator greps saved logs for. Callers place it in API `details`
@@ -95,15 +101,15 @@ export function rawSimulationDetails(raw: string | undefined): Record<string, un
 /** A verdict before `raw` is attached; what the internal describers return. */
 type VaultSimulationVerdictBody = Omit<VaultSimulationVerdict, "raw">;
 
-function stringifyRaw(err: unknown): string {
+function stringifyRaw(cause: unknown): string {
   let out: string | undefined;
   try {
     // JSON.stringify returns undefined for undefined/symbol/function inputs.
-    out = safeStringify(err);
+    out = safeStringify(cause);
   } catch {
     out = undefined;
   }
-  return (out ?? String(err)).slice(0, 2000);
+  return (out ?? String(cause)).slice(0, 2000);
 }
 
 /** "WouldExceedMaxAccountCostLimit" -> "would exceed max account cost limit" */
@@ -319,13 +325,14 @@ const ANCHOR_ERROR_LOG =
 
 function anchorErrorFromLogs(
   logs: readonly string[],
-  code: number | bigint
+  code: number
 ): { name: string; message: string } | undefined {
   for (const line of logs) {
     const match = ANCHOR_ERROR_LOG.exec(line);
     if (!match) continue;
-    if (BigInt(match[2] as string) !== BigInt(code)) continue;
-    return { name: match[1] as string, message: match[3] as string };
+    const [, name, codeText, message] = match;
+    if (name !== undefined && message !== undefined && Number(codeText) === code)
+      return { name, message };
   }
   return undefined;
 }
@@ -337,65 +344,104 @@ function anchorErrorFromLogs(
  * an operator can still search for them; the sentence in front is for the
  * customer.
  */
-function describeCustomProgramError(code: number | bigint, logs: readonly string[]): string {
-  const numeric = Number(code);
-  const framework = ANCHOR_FRAMEWORK_ERRORS.get(numeric);
+function describeCustomProgramError(
+  code: number,
+  own: ReturnType<typeof anchorErrorFromLogs>
+): string {
+  const framework = ANCHOR_FRAMEWORK_ERRORS.get(code);
   if (framework) {
     const tag = `Anchor ${framework.name}, code ${code}`;
     // Only 101 means "no such instruction on this build": 100 is a missing
     // discriminator and 102/103 are (de)serialization failures, which point at
     // the instruction DATA, not at the deployed program's age.
-    if (numeric === 101) {
+    if (code === 101) {
       return (
         `the program on this cluster does not recognize this instruction (${tag}). ` +
         "The deployed program is an older build than this integration expects"
       );
     }
-    if (numeric < 1000) {
+    if (code < 1000) {
       return `the program could not read this instruction: ${framework.message} (${tag})`;
     }
-    if (numeric >= 2000 && numeric < 3000) {
+    if (code >= 2000 && code < 3000) {
       return `the program's account constraints rejected the transaction: ${framework.message} (${tag})`;
     }
-    if (numeric >= 3000 && numeric < 4000) {
+    if (code >= 3000 && code < 4000) {
       return `the program rejected an account it was given: ${framework.message} (${tag})`;
     }
     return `the program failed inside its framework: ${framework.message} (${tag})`;
   }
-  const own = anchorErrorFromLogs(logs, code);
   if (own) return `the program refused it: ${own.message} (${own.name}, code ${code})`;
   return `the program rejected it with error code ${code}`;
 }
 
-function describeInstructionErrorDetail(detail: unknown, logs: readonly string[]): string {
+// Kit returns integers as numbers, bigints or decimal strings. Solana
+// encodes instruction and account indices as u8 and program errors as u32.
+const rpcUint32 = z
+  .union([z.number(), z.bigint(), z.string().regex(/^\d+$/)])
+  .transform(Number)
+  .pipe(z.uint32());
+const rpcIndex = rpcUint32.refine((value) => value <= 255);
+// RPC instruction errors have no shared discriminator. The payload is
+// either a variant name or a single externally tagged value.
+const instructionDetail = z
+  .string()
+  .or(z.strictObject({ Custom: rpcUint32 }))
+  .or(z.strictObject({ BorshIoError: z.string() }));
+const instructionFailure = z.tuple([rpcIndex, instructionDetail]);
+const simulationError = z.string().or(
+  z.object({
+    InstructionError: z
+      .unknown()
+      .transform((payload) => instructionFailure.safeParse(payload))
+      .optional(),
+    InsufficientFundsForRent: z.object({ account_index: rpcIndex }).optional(),
+  })
+);
+
+function describeInstructionFailure(
+  [index, detail]: z.infer<typeof instructionFailure>,
+  logs: readonly string[]
+): VaultSimulationVerdictBody {
+  const rejected = (reason: string): VaultSimulationVerdictBody => ({
+    fault: "caller",
+    message: `instruction at index ${index} was rejected: ${reason}`,
+  });
+  const amountRefusal = (message: string): VaultSimulationVerdictBody => ({
+    fault: "caller",
+    standalone: true,
+    message,
+  });
   if (typeof detail === "string") {
-    return INSTRUCTION_ERROR_DETAILS.get(detail) ?? `it failed with ${humanizeVariantName(detail)}`;
+    return rejected(
+      INSTRUCTION_ERROR_DETAILS.get(detail) ?? `it failed with ${humanizeVariantName(detail)}`
+    );
   }
-  if (detail !== null && typeof detail === "object") {
-    // The RPC delivers the code as a number, a bigint, or — through kit's
-    // big-integer-safe JSON — a decimal STRING (`{"Custom":"101"}` is what the
-    // dashboard actually showed). All three are the same code.
-    const custom = (detail as Record<string, unknown>).Custom;
-    if (typeof custom === "number" || typeof custom === "bigint") {
-      return describeCustomProgramError(custom, logs);
-    }
-    if (typeof custom === "string" && /^\d+$/.test(custom)) {
-      return describeCustomProgramError(BigInt(custom), logs);
-    }
-    const borsh = (detail as Record<string, unknown>).BorshIoError;
-    if (typeof borsh === "string") {
-      return `the program could not decode its input (${borsh})`;
-    }
+  if ("BorshIoError" in detail) {
+    return rejected(`the program could not decode its input (${detail.BorshIoError})`);
   }
-  return `it failed with ${stringifyRaw(detail)}`;
+  const code = detail.Custom;
+  // State can change between quote and simulation. Match the failed
+  // instruction's code before using a name, and never repeat a stale limit.
+  const own = anchorErrorFromLogs(logs, code);
+  switch (own?.name) {
+    case "DepositAmountBelowMinimum":
+      return amountRefusal("This deposit is below the vault minimum.");
+    // biome-ignore lint/security/noSecrets: public Kamino Anchor error name.
+    case "WithdrawAmountBelowMinimum":
+      return amountRefusal(
+        "This withdrawal doesn’t meet the vault minimum. Try a different amount."
+      );
+    // biome-ignore lint/security/noSecrets: public Kamino Anchor error name.
+    case "WithdrawAmountLessThanWithdrawalPenalty":
+      return amountRefusal("Nothing remains after fees. Try a larger amount.");
+    case "CannotWithdrawZeroLamports":
+      return amountRefusal("This withdrawal rounds to zero. Try a larger amount.");
+    default:
+      return rejected(describeCustomProgramError(code, own));
+  }
 }
 
-/**
- * One readable line for a `TransactionError` value, raw variant appended in
- * parentheses. Unrecognized shapes fall back to the raw JSON so nothing is
- * hidden. `fee` is an attribution hint for the fee-payer failures; omit it when
- * the fee mode is unknown.
- */
 /** Who to name, what to suggest, and whose fault a fee-payer failure is. */
 function feePayerWording(fee?: VaultFeeAttribution): {
   feePayerNoun: string;
@@ -422,6 +468,7 @@ function feePayerWording(fee?: VaultFeeAttribution): {
         feeFault: "caller",
         feeCause: {},
       };
+    case "provider-executed":
     case "wallet-pays":
       return {
         feePayerNoun: "the wallet",
@@ -440,16 +487,18 @@ function feePayerWording(fee?: VaultFeeAttribution): {
 }
 
 export function describeVaultSimulationError(
-  err: unknown,
+  cause: unknown,
   fee?: VaultFeeAttribution,
   logs: readonly string[] = []
 ): VaultSimulationVerdict {
-  const raw = stringifyRaw(err);
-  return { ...describeVerdictBody(err, raw, fee, logs), raw };
+  const raw = stringifyRaw(cause);
+  const parsed = simulationError.safeParse(cause);
+  if (!parsed.success) return { message: raw, fault: "caller", raw };
+  return { ...describeVerdictBody(parsed.data, raw, fee, logs), raw };
 }
 
 function describeVerdictBody(
-  err: unknown,
+  err: z.infer<typeof simulationError>,
   raw: string,
   fee: VaultFeeAttribution | undefined,
   logs: readonly string[]
@@ -503,30 +552,20 @@ function describeVerdictBody(
     }
   }
 
-  if (err !== null && typeof err === "object") {
-    const record = err as Record<string, unknown>;
+  const instruction = err.InstructionError;
+  if (instruction !== undefined) {
+    if (!instruction.success) return { message: "an instruction was rejected", fault: "caller" };
+    const refined = describeInstructionFailureFromLogs(logs, fee);
+    if (refined) return refined;
+    return describeInstructionFailure(instruction.data, logs);
+  }
 
-    const instruction = record.InstructionError;
-    if (Array.isArray(instruction) && instruction.length === 2) {
-      const refined = describeInstructionFailureFromLogs(logs, fee);
-      if (refined) return refined;
-      const [index, detail] = instruction;
-      return {
-        message: `instruction at index ${String(index)} was rejected: ${describeInstructionErrorDetail(detail, logs)}`,
-        fault: "caller",
-      };
-    }
-
-    const rent = record.InsufficientFundsForRent;
-    if (rent !== null && typeof rent === "object" && !Array.isArray(rent)) {
-      const accountIndex = (rent as Record<string, unknown>).account_index;
-      if (typeof accountIndex === "number" || typeof accountIndex === "bigint") {
-        return {
-          message: `the account at index ${accountIndex} would be left below the rent-exempt minimum; the transaction needs more SOL for rent`,
-          fault: "caller",
-        };
-      }
-    }
+  if (err.InsufficientFundsForRent !== undefined) {
+    const accountIndex = err.InsufficientFundsForRent.account_index;
+    return {
+      message: `the account at index ${accountIndex} would be left below the rent-exempt minimum; the transaction needs more SOL for rent`,
+      fault: "caller",
+    };
   }
 
   return { message: raw, fault: "caller" };

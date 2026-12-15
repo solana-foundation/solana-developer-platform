@@ -47,7 +47,11 @@ describe("organization incident control", () => {
   });
 
   it("suspends and restores the organization with attributable audit events", async () => {
-    await expect(status()).resolves.toMatchObject({ status: "active", version: 0 });
+    await expect(status()).resolves.toEqual({
+      organizationId: TEST_ORG.id,
+      status: "active",
+      version: 0,
+    });
     await expect(suspend()).resolves.toMatchObject({ status: "suspended", version: 1 });
     await expect(resume(1)).resolves.toMatchObject({ status: "active", version: 2 });
     const events = await getDb(env)

@@ -514,7 +514,6 @@ async function seedConnectionWallet() {
       connectionId,
       credentialId,
       createdBy: TEST_USER.id,
-      stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "ciphertext" },
       providerAccountFingerprint: "sha256:wallet-by-id",
       lastCheckStatus: "success",
       wallets: [

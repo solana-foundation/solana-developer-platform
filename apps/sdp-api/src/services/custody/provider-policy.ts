@@ -91,10 +91,7 @@ async function inspectBatch(
   };
   const inspect = async (target: PolicyCheckTarget): Promise<WalletPolicyResult> => {
     try {
-      const credential = byokCredentialRef({
-        storageBackend: target.storage_backend,
-        secretVersionRef: target.secret_version_ref,
-      });
+      const credential = byokCredentialRef({ secretVersionRef: target.secret_version_ref });
       if (target.provider === "privy") {
         const sender = await providerCheckSender(env, { provider: "privy", credential });
         return { result: await readPrivyWalletPolicy(sender, target.wallet_id) };

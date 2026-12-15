@@ -3,10 +3,16 @@ import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { Address } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
+import * as executionMode from "@/services/custody/execution-mode";
 import * as sponsorshipService from "@/services/sponsorship.service";
 import type { Env } from "@/types/env";
 import { createVaultDeadline } from "./vault-deadline";
-import { resolveVaultSponsorship, vaultRentPayer } from "./vault-sponsorship";
+import {
+  isEarnPositionFeeSponsored,
+  resolveVaultSponsorship,
+  vaultFeeModeSchema,
+  vaultRentPayer,
+} from "./vault-sponsorship";
 
 const resolveProjectSponsorshipScope = vi.fn();
 const createSponsorshipFeePayment = vi.fn();
@@ -55,6 +61,7 @@ function resolveIn(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.spyOn(executionMode, "custodyWalletExecutionProfile").mockResolvedValue({ mode: "sync" });
   vi.spyOn(sponsorshipService, "resolveProjectSponsorshipScope").mockImplementation(
     resolveProjectSponsorshipScope
   );
@@ -68,6 +75,37 @@ beforeEach(() => {
 });
 
 describe("resolveVaultSponsorship", () => {
+  it("checks provider packet allowances and caller fee payer addresses", () => {
+    const provider = { kind: "provider-executed", additionalTransactionBytes: 204 };
+    expect(vaultFeeModeSchema.parse(provider)).toEqual(provider);
+    for (const bytes of [-1, 0.1, undefined])
+      expect(
+        vaultFeeModeSchema.safeParse({ ...provider, additionalTransactionBytes: bytes }).success
+      ).toBe(false);
+    expect(
+      vaultFeeModeSchema.safeParse({ kind: "caller-provided", feePayer: "invalid" }).success
+    ).toBe(false);
+  });
+
+  it("projects Fireblocks and owner positions as wallet-paid even when their strategy is eligible", async () => {
+    const { env } = scope(MAINNET_KORA);
+    await runInClusterScope({ projectId: "prj_1", environment: "production" }, async () => {
+      expect(isEarnPositionFeeSponsored(env, "kamino", { provider: "fireblocks" })).toBe(false);
+      expect(isEarnPositionFeeSponsored(env, "kamino", undefined)).toBe(false);
+      expect(isEarnPositionFeeSponsored(env, "kamino", { provider: "privy" })).toBe(true);
+    });
+  });
+  it("reserves provider packet space even with sponsorship disabled, without touching Kora", async () => {
+    vi.mocked(executionMode.custodyWalletExecutionProfile).mockResolvedValue({
+      mode: "async",
+      additionalTransactionBytes: 204,
+    });
+    const { env, input } = scope({ EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "false" });
+    const fee = await resolveIn("sandbox", env, input);
+    expect(fee).toEqual({ kind: "provider-executed", additionalTransactionBytes: 204 });
+    expect(vaultRentPayer(fee)).toBeUndefined();
+    expect(createSponsorshipFeePayment).not.toHaveBeenCalled();
+  });
   it("sponsors devnet when the flag is on, resolving the sponsor once", async () => {
     const { env, input } = scope(MAINNET_KORA);
 
@@ -129,19 +167,36 @@ describe("resolveVaultSponsorship", () => {
     expect(resolveProjectSponsorshipScope).not.toHaveBeenCalled();
   });
 
-  it.each(["earn.deposit", "earn.withdraw"] as const)(
-    "sponsors %s when mainnet sponsorship is enabled",
-    async (movement) => {
-      const { env, input } = scope(MAINNET_KORA);
+  it.each([
+    { provider: "kamino", movement: "earn.deposit", swapFundedDeposit: false },
+    { provider: "kamino", movement: "earn.withdraw", swapFundedDeposit: false },
+    { provider: "jupiter_lend", movement: "earn.deposit", swapFundedDeposit: false },
+    { provider: "jupiter_lend", movement: "earn.withdraw", swapFundedDeposit: false },
+    { provider: "kamino", movement: "earn.deposit", swapFundedDeposit: true },
+    { provider: "jupiter_lend", movement: "earn.deposit", swapFundedDeposit: true },
+  ] as const)(
+    "sponsors $provider $movement (swap $swapFundedDeposit) through the wallet's project",
+    async (path) => {
+      const { env, input } = scope({
+        ...MAINNET_KORA,
+        EARN_JUPITER_LEND_SPONSORSHIP_ENABLED: "true",
+        EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED: "true",
+        EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED: "true",
+      });
       const productionScope = { ...WALLET_SCOPE, environment: "production" } as const;
       resolveProjectSponsorshipScope.mockResolvedValue(productionScope);
 
-      const fee = await resolveIn("production", env, { ...input, movement });
+      const fee = await resolveIn("production", env, { ...input, ...path });
 
       expect(fee).toMatchObject({ kind: "sponsored", sponsor: SPONSOR });
-      expect(createSponsorshipFeePayment).toHaveBeenCalledWith(env, productionScope, movement, {
-        custodyWalletId: "cwlt_1",
-      });
+      expect(createSponsorshipFeePayment).toHaveBeenCalledWith(
+        env,
+        productionScope,
+        path.movement,
+        {
+          custodyWalletId: "cwlt_1",
+        }
+      );
     }
   );
 

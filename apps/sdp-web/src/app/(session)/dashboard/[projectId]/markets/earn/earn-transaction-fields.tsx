@@ -79,7 +79,6 @@ export function EarnFormField({
  * line under it always keeps its height: what is available arrives with the wallet's balances.
  *
  * @param props.unit - What the amount is counted in, such as the token's symbol.
- * @param props.maxDecimals - The most decimals the unit takes; longer input is not accepted.
  * @param props.onMax - Fills in the whole balance; Max is left out without it.
  * @param props.hint - What is available, or why the amount cannot go through.
  * @param props.invalid - The hint is the amount's error.
@@ -89,7 +88,6 @@ export function EarnAmountField({
   label,
   value,
   unit,
-  maxDecimals,
   onChange,
   onMax,
   hint,
@@ -100,7 +98,6 @@ export function EarnAmountField({
   label: string;
   value: string;
   unit: string;
-  maxDecimals?: number;
   onChange: (value: string) => void;
   onMax?: () => void;
   hint?: ReactNode;
@@ -118,7 +115,6 @@ export function EarnAmountField({
         placeholder="0.00"
         inputClassName="tabular-nums"
         value={value}
-        maxDecimals={maxDecimals}
         disabled={disabled}
         aria-invalid={invalid ? true : undefined}
         aria-describedby={hintId}

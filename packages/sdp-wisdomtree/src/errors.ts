@@ -3,11 +3,10 @@ import type { VaultProviderErrorCodeOf } from "@sdp/earn/types";
 /**
  * Error taxonomy for `@sdp/wisdomtree` — the package's own class, per the
  * provider-package convention (`SdpKaminoError` precedent): the API layer maps
- * codes it recognizes onto HTTP answers and rethrows the rest. The mapped
- * vocabulary is shared with every vault-direct provider — see the API's
- * `rethrowVaultProviderFailure`: `INVALID_AMOUNT`, `DEPOSIT_REFUSED` and
- * `WITHDRAW_REFUSED` are caller-fixable 400s, `VAULT_UNREADABLE` is a
- * retryable 503, and everything else keeps bubbling as an internal fault.
+ * codes it recognizes onto HTTP answers and rethrows the rest. See
+ * `rethrowVaultProviderFailure` for the shared mapping. Invalid amounts,
+ * refused deposits or withdrawals and missing compliance approval return
+ * 400. Unreadable state returns a retryable 503.
  */
 export type SdpWisdomTreeErrorCode = VaultProviderErrorCodeOf<
   /** The fund's instrument does not exist on the requested cluster. */
@@ -19,6 +18,8 @@ export type SdpWisdomTreeErrorCode = VaultProviderErrorCodeOf<
    * USDC leg could land without WisdomTree ever delivering shares.
    */
   | "DEPOSIT_REFUSED"
+  /** The issuer must allow the destination to receive shares before payment. */
+  | "COMPLIANCE_APPROVAL_REQUIRED"
   /**
    * The redemption refuses: the fund is paused, or the compliance hook does
    * not recognize a wallet — hook resolution failing IS the KYC gate answering

@@ -1,5 +1,9 @@
-import type { CredentialSecretVersionState } from "@sdp/types/custody";
+import type {
+  CredentialSecretVersionState,
+  CredentialSecretVersionTarget,
+} from "@sdp/types/custody";
 import type { SafeProxyProvider } from "@sdp/types/safe-proxy";
+import type { CredentialVersionId } from "./ref";
 
 export interface CredentialVersion {
   ref: string;
@@ -15,8 +19,7 @@ export type FirstVersion =
 export const CREDENTIAL_VERSION_LISTINGS = ["all", "live"] as const;
 export type CredentialVersionListing = (typeof CREDENTIAL_VERSION_LISTINGS)[number];
 
-/** A version is born enabled; these are the states a caller may move it to. */
-export type CredentialVersionTarget = Exclude<CredentialSecretVersionState, "enabled">;
+export type CredentialVersionTarget = CredentialSecretVersionTarget;
 
 /**
  * Customer credentials, one secret per credential id, named by the store. Payloads are opaque
@@ -42,10 +45,14 @@ export interface CredentialStore {
     listing: CredentialVersionListing,
     signal: AbortSignal
   ): Promise<CredentialVersion[]>;
-  /** The payload of an enabled exact version; a disabled or destroyed one is `not_found`. */
+  /** The payload of an enabled exact version; one in any other state is `not_found`. */
   read(ref: string, signal: AbortSignal): Promise<string>;
+  versionOf(ref: string): CredentialVersionId | null;
   readFirst(credentialId: string, signal: AbortSignal): Promise<FirstVersion>;
-  /** Follows `CREDENTIAL_SECRET_VERSION_TRANSITIONS`; a repeated change answers the current state. */
+  /**
+   * Follows `CREDENTIAL_SECRET_VERSION_TRANSITIONS`; a repeated change answers the current state.
+   * A destroy answers `destroy_scheduled` where the store delays destruction.
+   */
   changeVersionState(
     credentialId: string,
     version: number,

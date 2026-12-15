@@ -32,6 +32,7 @@ export default async function DashboardPage() {
         balances={[]}
         walletCount={0}
         issuedTokens={[]}
+        balancesReadAtMs={null}
       />
     );
   }
@@ -53,6 +54,7 @@ export default async function DashboardPage() {
         : Promise.resolve({ ok: true as const, data: [] }),
     ]);
 
+    const readAtMs = Date.now();
     const wallets = walletsResult.data ?? [];
     const isWalletEmptyState = walletsResult.ok && wallets.length === 0;
     const balances = aggregateResult.data?.balances ?? [];
@@ -79,6 +81,7 @@ export default async function DashboardPage() {
         balances={balances}
         walletCount={aggregateResult.data?.walletCount ?? wallets.length}
         issuedTokens={issuedTokensResult.data ?? []}
+        balancesReadAtMs={readAtMs}
       />
     );
   } catch (error) {

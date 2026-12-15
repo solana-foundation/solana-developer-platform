@@ -393,7 +393,7 @@ async function persistPreparedSubmission(
     const stored =
       container.existingSecretRef === null
         ? await prepareSubmissionSecret(prepared, providerCredentialId, connectionId)
-        : { storageBackend: "gcp_secret_manager" as const, secretRef: container.existingSecretRef };
+        : { secretRef: container.existingSecretRef };
 
     const transaction = await commitSubmission({
       ...prepared,
@@ -418,7 +418,6 @@ async function persistPreparedSubmission(
       await prepared.audit.completeCritical(prepared.c, auditIntent, {
         metadata: {
           event: "provider_credential_submitted",
-          storageBackend: stored.storageBackend,
           credentialStatus: transaction.result.providerCredential.status,
         },
       });
@@ -488,13 +487,12 @@ async function writeSubmissionSecret(
       submission.container,
       secretRef
     );
-    return { storageBackend: "gcp_secret_manager", secretRef, secretVersionRef };
+    return { secretRef, secretVersionRef };
   } catch (error) {
     if (error instanceof CredentialSecretStoreError && error.code === "UPSTREAM_ERROR") {
       logOrphanRisk({
         provider: submission.input.provider,
         providerCredentialId: submission.providerCredentialId,
-        storageBackend: "gcp_secret_manager",
         requestId: submission.c.get("requestId"),
         reason: "secret_write_outcome_unknown",
         cause: error,
@@ -507,7 +505,6 @@ async function writeSubmissionSecret(
       logOrphanRisk({
         provider: submission.input.provider,
         providerCredentialId: submission.providerCredentialId,
-        storageBackend: "gcp_secret_manager",
         requestId: submission.c.get("requestId"),
         reason: "secret_write_failed",
         cause: error,
@@ -517,7 +514,6 @@ async function writeSubmissionSecret(
       reason: "secret_store_failure",
       resourceId: submission.providerCredentialId,
       connectionId: submission.connectionId,
-      storageBackend: "gcp_secret_manager",
     });
     throw internalError();
   }
@@ -558,7 +554,6 @@ async function refuseSubmission(
         reason: "provider_preflight_refused",
         resourceId: submission.providerCredentialId,
         connectionId: submission.connectionId,
-        storageBackend: "gcp_secret_manager",
       });
       throw refusal;
     case "unknown":
@@ -616,7 +611,6 @@ async function commitSubmission(submission: PersistedSubmission): Promise<Transa
     await auditFailure(submission.c, submission.audit, submission.auditBase, {
       reason: error instanceof PrivyCheckError ? "provider_check_failed" : "database_failure",
       resourceId: submission.providerCredentialId,
-      storageBackend: "gcp_secret_manager",
       compensationOutcome: "deferred",
     });
     throw internalError();
@@ -826,7 +820,6 @@ async function recoverTransactionFailure(
       reason: "setup_conflict",
       resourceId: submission.providerCredentialId,
       connectionId: error.connectionId ?? submission.connectionId,
-      storageBackend: submission.stored.storageBackend,
       compensationOutcome,
     });
     throw setupConflictResponse(error);
@@ -837,7 +830,6 @@ async function recoverTransactionFailure(
       reason: "idempotency_key_reused",
       resourceId: submission.providerCredentialId,
       connectionId: submission.connectionId,
-      storageBackend: submission.stored.storageBackend,
       compensationOutcome,
     });
     throw error;
@@ -849,7 +841,6 @@ async function recoverTransactionFailure(
       reason: "setup_conflict",
       resourceId: submission.providerCredentialId,
       connectionId: submission.connectionId,
-      storageBackend: submission.stored.storageBackend,
       compensationOutcome,
     });
     throw setupConflictResponse(setupError);
@@ -859,7 +850,6 @@ async function recoverTransactionFailure(
     reason: "database_failure",
     resourceId: submission.providerCredentialId,
     connectionId: submission.connectionId,
-    storageBackend: submission.stored.storageBackend,
     compensationOutcome,
   });
   throw internalError();
@@ -1129,7 +1119,6 @@ export function mapProviderCredential(row: ProviderCredentialRow): SafeProviderC
 function logOrphanRisk(params: {
   provider: ByokCustodyProvider;
   providerCredentialId: string;
-  storageBackend: "gcp_secret_manager";
   providerResourceVersion?: number;
   requestId: string;
   reason: "secret_write_outcome_unknown" | "secret_write_failed" | "secret_cleanup_failed";
@@ -1139,7 +1128,6 @@ function logOrphanRisk(params: {
     {
       providerCredentialId: params.providerCredentialId,
       provider: params.provider,
-      storageBackend: params.storageBackend,
       ...(params.providerResourceVersion !== undefined && {
         providerResourceVersion: params.providerResourceVersion,
       }),
@@ -1164,7 +1152,6 @@ async function auditFailure(
     reason: string;
     resourceId?: string;
     connectionId?: string;
-    storageBackend?: string;
     compensationOutcome?: CompensationOutcome;
   }
 ): Promise<void> {
@@ -1180,9 +1167,6 @@ async function auditFailure(
       scope: base.scope,
       reason: failure.reason,
       ...(failure.connectionId && { connectionId: failure.connectionId }),
-      ...(failure.storageBackend && {
-        storageBackend: failure.storageBackend,
-      }),
       ...(failure.compensationOutcome && {
         compensationOutcome: failure.compensationOutcome,
       }),

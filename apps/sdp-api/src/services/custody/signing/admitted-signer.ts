@@ -109,6 +109,8 @@ export interface CustodyClientSetup {
   custodyMode: CustodyMode;
   /** Runs before every call that starts something at the provider, and throws to refuse it. */
   admit: () => Promise<void>;
+  /** Async execution persists its dispatch fence only after all provider preflight reads. */
+  beforeAsyncCreate?: () => Promise<void>;
 }
 
 /** SDP's custody client for one credential: every provider call admitted, bounded and logged once. */
@@ -117,10 +119,12 @@ export async function custodyClient({
   access,
   custodyMode,
   admit,
+  beforeAsyncCreate,
 }: CustodyClientSetup): Promise<CustodyClient> {
   const details = providerCallDetails(custodyMode);
   return createCustodyClient(access.provider, await scopedSender(env, access), {
     admit,
+    beforeAsyncCreate,
     onCall: (record) => logProviderCall(record, details),
   });
 }
@@ -271,7 +275,12 @@ export function throwApiError(cause: unknown, signal: AbortSignal): never {
 
 /** A read that found no verdict yet: the request is still waiting, or the read carries none. */
 function isUndecidedRead(record: ProviderCallRecord & { outcome: "succeeded" }): boolean {
-  if (record.operation !== "proposal.read" && record.operation !== "transfer.read") return false;
+  if (
+    record.operation !== "proposal.read" &&
+    record.operation !== "transfer.read" &&
+    record.operation !== "async_transaction.read"
+  )
+    return false;
   return record.verdict === null || !isTerminalCustodyProposalPhase(record.verdict.phase);
 }
 
@@ -288,4 +297,12 @@ function logProviderCall(record: ProviderCallRecord, details: VendorCallDetails)
     // A proposal or transfer is read many times while it waits; only a read that decides it is logged.
     logVendorCallSuccess(record.provider, record.operation, startedAt, details);
   }
+}
+
+/** Provider-owned execution is separate from both signing and sponsorship. */
+export async function asyncTransactionsFor(setup: CustodyClientSetup) {
+  const calls = (await custodyClient(setup)).asyncTransaction;
+  if (!calls)
+    throw new SigningError("Custody provider cannot submit program calls", "INVALID_REQUEST");
+  return calls;
 }

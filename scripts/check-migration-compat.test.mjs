@@ -557,3 +557,18 @@ test("existing migrations: 0132's foreign key blocks, the concurrent build and t
     []
   );
 });
+
+test("a column added in another schema cannot exempt a destructive backfill", () => {
+  const add = "apps/sdp-api/src/db/migrations/postgres/0101_add.sql";
+  const update = "apps/sdp-api/src/db/migrations/postgres/0102_update.sql";
+  const violations = checkMigrationChange(
+    [add, update],
+    (file) =>
+      file === add
+        ? "ALTER TABLE audit.operations ADD COLUMN status TEXT;"
+        : "UPDATE public.operations SET status = 'failed';",
+    () => null
+  );
+  assert.equal(violations.length, 1);
+  assert.match(violations[0], /UPDATE public.operations/);
+});

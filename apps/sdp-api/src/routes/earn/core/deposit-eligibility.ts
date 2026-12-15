@@ -35,5 +35,14 @@ export async function getEarnDepositEligibility(c: AppContext) {
     { organizationId: actor.organizationId, projectId: actor.projectId, database: c.env }
   );
   c.header("Cache-Control", "no-store");
-  return success(c, verdict);
+  // Only a dashboard session that passed the project and wallet checks above
+  // can see why this fund is blocked. API keys get the generic verdict.
+  return success(c, {
+    eligible: verdict.eligible,
+    reason: verdict.reason,
+    ...(!verdict.eligible &&
+      actor.auth.authType === "clerk" && {
+        restriction: verdict.restriction,
+      }),
+  });
 }

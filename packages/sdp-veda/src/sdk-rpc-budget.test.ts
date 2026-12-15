@@ -498,6 +498,36 @@ describe("Veda queued-withdrawal RPC budget (recorded devnet Test Vault)", () =>
     expect(warm).toEqual(OPTIONS);
   });
 
+  it("blocks a discount that rounds the minimum withdrawal to zero, including at build time", async () => {
+    const chain = recordedChain(QUEUED_WITHDRAWAL);
+    const client = vedaClient();
+    const terms = { providerReference: VAULT, ...TERMS, discountBps: 100 };
+    const message = "You'd receive nothing. Try more shares or a lower discount.";
+
+    chain.at(QUEUED_WITHDRAWAL.slots[0]);
+    const quote = await client.quoteQueuedWithdrawal(sandbox, terms);
+    chain.take();
+
+    chain.at(QUEUED_WITHDRAWAL.slots[1]);
+    await expect(
+      client.buildQueuedWithdrawalRequest(sandbox, { ...terms, owner: REPEAT_OWNER })
+    ).rejects.toMatchObject({ code: "INVALID_AMOUNT", message });
+    expect(quote).toMatchObject({
+      assets: "0",
+      blockingIssues: [{ code: "ZERO_ASSETS_OUT", message }],
+    });
+    expect(chain.take()).toMatchObject({
+      requests: { getMultipleAccounts: 1, getBlockTime: 1 },
+      rounds: 2,
+      unexpected: [],
+    });
+
+    chain.at(QUEUED_WITHDRAWAL.slots[2]);
+    await expect(
+      client.quoteQueuedWithdrawal(sandbox, { ...terms, shares: "0.000002" })
+    ).resolves.toMatchObject({ assets: "0.000001", blockingIssues: [] });
+  });
+
   it("quotes and builds a queued request from one read of its accounts", async () => {
     const chain = recordedChain(QUEUED_WITHDRAWAL);
     const client = vedaClient();

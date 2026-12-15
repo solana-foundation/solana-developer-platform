@@ -1378,7 +1378,6 @@ describe("Issuance Routes", () => {
             connectionId: "cconn_other_production_project",
             credentialId: "pcred_other_production_project",
             createdBy: TEST_USER.id,
-            stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "not-read" },
             providerAccountFingerprint: "sha256:other-production-project",
             lastCheckStatus: "success",
             wallets: [
@@ -8257,6 +8256,7 @@ describe("Issuance Routes", () => {
             lastValidBlockHeight: 0n,
             mint: TEST_SOLANA_ADDRESSES.mint,
             listAddress: undefined,
+            withinSizeLimit: true,
           } as never);
         const simulateTransactionSpy = vi
           .spyOn(SolanaRpc, "simulateTransaction")
@@ -8303,8 +8303,7 @@ describe("Issuance Routes", () => {
           requiresAllowlist: false,
         });
 
-        // base64 of 1644 chars decodes to 1233 raw bytes — one over the limit.
-        const oversizedTx = "A".repeat(1644);
+        const oversizedTx = "b3ZlcnNpemVkLXR4";
         const slimTx = "ZmFrZS1zZXJpYWxpemVkLXR4";
 
         const prepareCreateTokenSpy = vi
@@ -8315,6 +8314,7 @@ describe("Issuance Routes", () => {
             lastValidBlockHeight: 0n,
             mint: TEST_SOLANA_ADDRESSES.mint,
             listAddress: undefined,
+            withinSizeLimit: false,
           } as never)
           .mockResolvedValueOnce({
             serializedTx: slimTx,
@@ -8322,6 +8322,7 @@ describe("Issuance Routes", () => {
             lastValidBlockHeight: 0n,
             mint: TEST_SOLANA_ADDRESSES.mint,
             listAddress: undefined,
+            withinSizeLimit: true,
           } as never);
         const simulateTransactionSpy = vi
           .spyOn(SolanaRpc, "simulateTransaction")
@@ -9074,6 +9075,7 @@ describe("Issuance Routes", () => {
             lastValidBlockHeight: 0n,
             mint: TEST_SOLANA_ADDRESSES.mint,
             listAddress: undefined,
+            withinSizeLimit: true,
           } as never);
         const simulateTransactionSpy = vi
           .spyOn(SolanaRpc, "simulateTransaction")

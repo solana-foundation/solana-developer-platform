@@ -11,6 +11,7 @@ import { errorResponseSchema } from "@/openapi/schemas/base";
 import type { createTransferSchema } from "@/routes/payments/transfers/schemas";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { testSecretManagerCredential } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import {
   seedCachedKey,
@@ -149,11 +150,17 @@ export async function seedConnectionOwnedDuplicateProviderWallet(): Promise<void
   await getDb(env).batch([
     getDb(env)
       .prepare(`INSERT INTO provider_credentials (
-      id, organization_id, project_id, provider, label, scope, source, storage_backend,
-      encrypted_secret_payload, status, credential_version, created_by
+      id, organization_id, project_id, provider, label, scope, source, secret_ref,
+      status, credential_version, created_by
     ) VALUES (?, ?, ?, 'local', 'Duplicate provider wallet', 'project', 'stored',
-      'encrypted_db', 'not-read', 'active', 1, ?)`)
-      .bind(credentialId, TEST_ORG.id, TEST_PROJECT.id, TEST_USER.id),
+      ?, 'active', 1, ?)`)
+      .bind(
+        credentialId,
+        TEST_ORG.id,
+        TEST_PROJECT.id,
+        testSecretManagerCredential(credentialId).secretRef,
+        TEST_USER.id
+      ),
     getDb(env)
       .prepare(`INSERT INTO custody_connections (
       id, organization_id, project_id, provider, scope, provider_credential_id,

@@ -6,6 +6,7 @@ import { SWRConfig } from "swr";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
+import { testEarnOperation } from "@/test/earn-operations";
 import { useEarnVaultPositions } from "./earn-data";
 
 const position: EarnVaultPosition = {
@@ -246,6 +247,94 @@ it("carries the last certified summary through targeted reads to the next full r
   expect(result.current.reads.at(-1)?.lastCertifiedSummary).toBeUndefined();
 });
 
+function dashboardWrapper({ children }: { children: ReactNode }) {
+  return (
+    <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => new Map() }}>{children}</SWRConfig>
+  );
+}
+
+function completedDeposit(ageMs: number, positionId = position.id) {
+  return testEarnOperation({
+    updatedAt: new Date(Date.now() - ageMs).toISOString(),
+    resourceRef: { kind: "earn.movement", id: "deposit" },
+    result: {
+      positionId,
+      source: { walletId: position.custodyWalletId },
+      signature: "signature",
+      settledAmount: { mint: position.tokenMint, value: "10" },
+      settlementOutcome: "delivered",
+    },
+  });
+}
+
+const awaitingEarnings = { ...position, costBasis: "10", earned: null };
+
+it("times the shared poll for withheld earnings, then resumes the normal cadence", async () => {
+  vi.useFakeTimers();
+  const { requests } = stubPositionReads();
+  const operations = [
+    completedDeposit(1_000, "other"),
+    { ...completedDeposit(2_000), updatedAt: "invalid" },
+    completedDeposit(7_000),
+  ];
+  const { result } = renderHook(() => useEarnVaultPositions(operations), {
+    wrapper: dashboardWrapper,
+  });
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  await act(async () => requests[0]?.answer(200, [awaitingEarnings]));
+
+  // The old schedule read at 22 and 37 seconds after settlement. Use the
+  // same two requests at 19 and 31 seconds, past the 30-second hold.
+  for (const index of [1, 2]) {
+    await act(() => vi.advanceTimersByTimeAsync(11_999));
+    expect(requests).toHaveLength(index);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(requests).toHaveLength(index + 1);
+    const reading = index === 1 ? awaitingEarnings : { ...awaitingEarnings, earned: "0" };
+    await act(async () => requests[index]?.answer(200, [reading]));
+  }
+  expect(result.current.positions?.[0]?.earned).toBe("0");
+  await act(() => vi.advanceTimersByTimeAsync(14_999));
+  expect(requests).toHaveLength(3);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(requests).toHaveLength(4);
+});
+
+it("keeps the existing poll when a settlement reaches the feed late", async () => {
+  vi.useFakeTimers();
+  const { requests } = stubPositionReads();
+  const deposit = completedDeposit(17_000);
+  const { rerender } = renderHook(
+    (loaded) => useEarnVaultPositions(loaded ? [deposit] : undefined),
+    {
+      wrapper: dashboardWrapper,
+      initialProps: false,
+    }
+  );
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  await act(async () => requests[0]?.answer(200, [awaitingEarnings]));
+  await act(() => vi.advanceTimersByTimeAsync(8_000));
+  rerender(true);
+  await act(() => vi.advanceTimersByTimeAsync(7_000));
+  expect(requests).toHaveLength(2);
+});
+
+it("keeps the normal poll when the principal or live value is unknown", async () => {
+  vi.useFakeTimers();
+  const { requests } = stubPositionReads();
+  const deposit = completedDeposit(7_000);
+  renderHook(() => useEarnVaultPositions([deposit]), { wrapper: dashboardWrapper });
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  const unsettled = { ...awaitingEarnings, costBasis: null };
+  await act(async () => requests[0]?.answer(200, [unsettled]));
+  await act(() => vi.advanceTimersByTimeAsync(14_999));
+  expect(requests).toHaveLength(1);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  await act(async () => requests[1]?.answer(200, [{ ...awaitingEarnings, tokenValue: undefined }]));
+  await act(() => vi.advanceTimersByTimeAsync(14_999));
+  expect(requests).toHaveLength(2);
+});
+
 it("polls on the live cadence once a targeted read brings a project's first position", async () => {
   vi.useFakeTimers();
   const { requests } = stubPositionReads();
@@ -253,11 +342,7 @@ it("polls on the live cadence once a targeted read brings a project's first posi
     corePosition("new-position", "20", "deposit", 110)
   );
   const { result } = renderHook(() => useEarnVaultPositions(), {
-    wrapper: ({ children }: { children: ReactNode }) => (
-      <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => new Map() }}>
-        {children}
-      </SWRConfig>
-    ),
+    wrapper: dashboardWrapper,
   });
   await act(() => vi.advanceTimersByTimeAsync(0));
   await act(async () => requests[0]?.answer(200, []));

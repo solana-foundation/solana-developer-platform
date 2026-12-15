@@ -170,10 +170,17 @@ describe("Recurring Payment exact source selection", () => {
 
   it("saves a pending payment with a Connection wallet even when signing is unavailable", async () => {
     const unavailable = { ...source, isRuntimeExecutionAllowed: false };
+    const asyncWallet: PaymentsDashboardWallet = {
+      ...source,
+      id: "async",
+      provider: "fireblocks",
+      label: "Async only",
+    };
+    const inventory = [unavailable, asyncWallet];
     const writes: unknown[] = [];
     vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input).includes("/wallets?"))
-        return Response.json({ data: { wallets: [unavailable] } });
+        return Response.json({ data: { wallets: inventory } });
       if (String(input).includes("/accounts?"))
         return Response.json({ data: { accounts: [account] } });
       if (init?.method === "POST") writes.push(JSON.parse(String(init.body)));
@@ -187,7 +194,7 @@ describe("Recurring Payment exact source selection", () => {
     });
     render(
       <RecurringPaymentCreateWorkspace
-        wallets={[unavailable]}
+        wallets={inventory}
         walletsError={null}
         issuedTokenSymbolsByMint={{}}
         issuedTokensByMint={{}}
@@ -200,6 +207,7 @@ describe("Recurring Payment exact source selection", () => {
     await user.click(screen.getByRole("button", { name: /Receiver/ }));
     // The contact's only Solana address is the destination; no field asks for it.
     await user.click(screen.getByRole("button", { name: "Source wallet" }));
+    expect(screen.queryByRole("button", { name: /Async only/ })).toBeNull();
     await user.click(screen.getByRole("button", { name: /Treasury/ }));
     expect(screen.getByText(/Signing is disabled for this wallet\./)).toBeTruthy();
     await user.type(screen.getByRole("spinbutton", { name: "Amount" }), "1");

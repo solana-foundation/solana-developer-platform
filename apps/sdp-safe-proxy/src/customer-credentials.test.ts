@@ -115,6 +115,24 @@ it("reads the customer credential on every request, so a disabled version stops 
   assert.equal(forwardApp.calls.length, 1);
 });
 
+it("logs the credential id and version its ref names", async (t) => {
+  const forwardApp = await customerApp(t);
+  await forwardApp.store.create(CREDENTIAL_ID, "privy", PAYLOADS.privy, NO_DEADLINE);
+  await forwardApp.store.addVersion(CREDENTIAL_ID, PAYLOADS.privy, NO_DEADLINE);
+  await forwardApp.send(PATHS.privy, {
+    headers: { [SAFE_PROXY_CREDENTIAL_REF_HEADER]: VERSION_2 },
+  });
+
+  assert.deepEqual(
+    forwardApp.logged.map(({ status, credential_id, credential_version }) => ({
+      status,
+      credential_id,
+      credential_version,
+    })),
+    [{ status: 200, credential_id: CREDENTIAL_ID, credential_version: 2 }]
+  );
+});
+
 const refusals: {
   name: string;
   path: string;

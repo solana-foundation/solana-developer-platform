@@ -2,12 +2,14 @@
 
 import type { EarnStrategyWithCapabilities } from "@sdp/types/earn-core";
 import {
+  EARN_DEPOSIT_INELIGIBLE,
   type EarnDepositEligibility,
   type EarnDepositEligibilityStatus,
   isEarnDepositReviewAllowed,
 } from "@sdp/types/earn-deposit-eligibility";
 import useSWR from "swr";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
+import type { EarnApiError } from "@/lib/earn-client";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { earnQueryKeys } from "./earn-query-key";
 
@@ -18,12 +20,13 @@ function depositEligibilityStatus(
   required: boolean,
   walletId: string | undefined,
   data: EarnDepositEligibility | undefined,
-  error: unknown
+  checkFailed: boolean
 ): EarnDepositEligibilityStatus {
   if (!required) return "not_required";
   if (!walletId) return "select_wallet";
-  if (error) return "unavailable";
+  if (checkFailed) return "unavailable";
   if (!data) return "checking";
+  if (data.restriction === "fund_frozen") return "fund_frozen";
   return data.eligible ? "approved" : "not_approved";
 }
 
@@ -53,10 +56,28 @@ export function useEarnDepositEligibility(
       errorRetryCount: 1,
     }
   );
-  const status = depositEligibilityStatus(required, walletId, data, error);
+  const status = depositEligibilityStatus(required, walletId, data, Boolean(error));
+
+  async function recheckOnRefusal(caught: EarnApiError): Promise<boolean> {
+    if (
+      !required ||
+      caught.status !== 409 ||
+      caught.code !== "CONFLICT" ||
+      caught.details?.reason !== EARN_DEPOSIT_INELIGIBLE
+    )
+      return false;
+
+    // Preparation invalidated the last approval. Only the scoped wallet read
+    // can explain the refusal, and a failed recheck must keep Review closed.
+    await mutate(undefined, { revalidate: false });
+    const verdict = await mutate();
+    return !verdict?.eligible;
+  }
+
   return {
     status,
     reviewAllowed: isEarnDepositReviewAllowed(status),
+    recheckOnRefusal,
     // The bound mutate never rejects; SWR owns the error state.
     refresh: () => mutate(),
   };
