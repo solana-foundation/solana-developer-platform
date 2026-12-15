@@ -76,7 +76,9 @@ ends the operation as `cancelled`. A failed or abandoned preflight reports
   nor authorize a replacement. Cancel acknowledgement is not cancellation.
 - Before create the worker checks permission and deposit eligibility. During
   approval it rechecks permission alone. A refusal prompts best-effort cancellation.
-  A recovery error does not count as a refusal. Settlement tracking continues.
+  The attempt retains the first refusal independently of later polling errors so
+  a late execution still triggers an alert. Only an owner's cancellation sets
+  `cancelRequestedAt`. Settlement tracking continues after either event.
 
 Earn reserves deposit exposure in the execution-reservation transaction, under
 the same per-vault lock as ordinary deposit writes. The exposure function counts
@@ -126,7 +128,19 @@ history before reclaiming a request address. This removes one redundant finalize
 The initial receipt verification uses one transaction read and one inclusion-block read;
 cached verification uses neither. A current redemption release retains the event
 logs on the first finalized read, saving a second transaction read at settlement.
-Missing required timestamps or logs stay retryable. Live closure-history reads remain necessary.
+Missing required timestamps and missing or empty required event logs stay retryable.
+Live closure-history reads remain necessary.
+
+The handoff transaction records verified chain finality alongside the movement or
+queued action. It needs no additional RPC call. A provider order remains confirmed
+until its own settlement evidence arrives. A finalized queue creation lets the
+payout worker track the request while the payout is still pending. Neither path
+depends on signature history remaining available.
+
+During a rolling deploy, the database requires a matching custody transaction
+reference for terminal writes before handoff. A verified redemption release
+remains protected until settlement. A disputed release stays open for investigation
+so an older worker cannot cancel the historical request or restore its lease.
 For missing signatures, each recovery batch checks provider ownership once and
 looks up legacy source wallets in one query. Provider-owned signatures never
 expire by block height. Legacy async-only wallets cannot rebroadcast.

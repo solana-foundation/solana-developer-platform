@@ -310,7 +310,26 @@ SELECT proposal.id, proposal.project_id, proposal.kind, proposal.provider_phase
 FROM custody_proposals proposal
 JOIN projects project ON project.id = proposal.project_id
 WHERE proposal.provider = 'fireblocks' AND project.environment = 'production';
+
+SELECT operation.id AS operation_id, attempt.id AS attempt_id, attempt.project_id,
+       operation.status, attempt.proposal_binding ->> 'externalId' AS external_id,
+       attempt.dispatch_started_at
+FROM operation_attempts attempt
+JOIN operations operation
+  ON operation.id = attempt.operation_id
+ AND operation.organization_id = attempt.organization_id
+ AND operation.project_id = attempt.project_id
+ AND operation.environment = attempt.environment
+WHERE attempt.environment = 'production'
+  AND attempt.proposal_binding ->> 'provider' = 'fireblocks'
+  AND attempt.dispatch_started_at IS NOT NULL
+  AND operation.status NOT IN ('completed', 'cancelled', 'failed');
 ```
+
+Legacy Earn approvals can exist only in `operation_attempts.proposal_binding`.
+Check every dispatched attempt against its Fireblocks workspace by external ID,
+even when `custody_proposals` is empty. Hold rollout while any outcome is unclear.
+Never resubmit a request to investigate it.
 
 Inspect each candidate's on-chain delegation or escrow and original Fireblocks
 approval. Resolve any outstanding obligation before enabling the sync ban.
