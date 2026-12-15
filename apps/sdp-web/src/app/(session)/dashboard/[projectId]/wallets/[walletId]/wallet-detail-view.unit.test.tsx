@@ -202,13 +202,13 @@ afterEach(() => {
 
 describe("Overview", () => {
   it.each([
-    ["fireblocks", "0", "0", true],
-    ["fireblocks", "9999999", "0.009999999", true],
-    ["fireblocks", "10000000", "0.01", false],
-    ["privy", "0", "0", false],
+    ["fireblocks", "0", "0", true, "0.00 SOL"],
+    ["fireblocks", "9999999", "0.009999999", true, "<0.01 SOL"],
+    ["fireblocks", "10000000", "0.01", false, ""],
+    ["privy", "0", "0", false, ""],
   ] as const)(
     "shows the fee warning for %s with %s native lamports: %s",
-    async (provider, amount, uiAmount, warn) => {
+    async (provider, amount, uiAmount, warn, shown) => {
       serveActivity(feed([], false));
       await renderView({ ...wallet, provider }, "overview", null, {
         balances: [
@@ -218,9 +218,8 @@ describe("Overview", () => {
       });
       expect(Boolean(screen.queryByText(/Low SOL balance/))).toBe(warn);
       if (warn)
-        expect(screen.getByText(/Low SOL balance/).textContent).toContain(
-          `${new Intl.NumberFormat("en", { minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(Number(uiAmount))} SOL`
-        );
+        // The list rule: two places, and dust under a hundredth reads "<0.01", never "0.01".
+        expect(screen.getByText(/Low SOL balance/).textContent).toContain(` ${shown}`);
     }
   );
 

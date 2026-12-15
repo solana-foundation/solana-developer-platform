@@ -1,20 +1,23 @@
 // @vitest-environment jsdom
 
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getMessages } from "@/i18n/messages";
 import { I18nProvider } from "@/i18n/provider";
-import { HoldingsWorkspace } from "./holdings-workspace";
+import * as earnReceiptTokens from "@/lib/earn-receipt-tokens";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
-vi.mock("@/lib/earn-receipt-tokens", () => ({
-  useEarnReceiptTokens: () => new Map<string, string>(),
-  withReceiptTokenNames: (symbols: Record<string, string>) => symbols,
+// The request's project and environment: the ambient input every dashboard surface reads.
+vi.mock("@/contexts/dashboard-workspace-context", () => ({
+  useDashboardWorkspace: () => ({ sdpEnvironment: "sandbox", selectedProjectId: "prj_test" }),
+  useOptionalDashboardWorkspace: () => ({
+    sdpEnvironment: "sandbox",
+    selectedProjectId: "prj_test",
+  }),
 }));
-vi.mock("@/components/token-mark", () => ({ TokenMark: () => null }));
-vi.mock("@/components/unknown-mint-badge", () => ({ UnknownMintBadge: () => null }));
+
+const { HoldingsWorkspace } = await import("./holdings-workspace");
 
 function balance(index: number): CustodyWalletTokenBalance {
   return {
@@ -27,49 +30,53 @@ function balance(index: number): CustodyWalletTokenBalance {
   };
 }
 
-function renderHoldings(ui: ReactNode) {
+function renderHoldings(balances: CustodyWalletTokenBalance[]) {
   return render(
     <I18nProvider locale="en" messages={getMessages("en")}>
-      {ui}
+      <HoldingsWorkspace balances={balances} issuedMints={[]} />
     </I18nProvider>
   );
 }
 
+function rowTokens(): string[] {
+  return [...document.querySelectorAll<HTMLElement>("[data-holdings-row] a")].map(
+    (link) => link.textContent ?? ""
+  );
+}
+
+beforeEach(() => {
+  vi.spyOn(earnReceiptTokens, "useEarnReceiptTokens").mockReturnValue(new Map());
+});
+
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
 describe("HoldingsWorkspace", () => {
   it("pages a long list and keeps the count to every holding", () => {
-    renderHoldings(
-      <HoldingsWorkspace
-        balances={Array.from({ length: 23 }, (_, index) => balance(index))}
-        issuedMints={[]}
-      />
-    );
+    renderHoldings(Array.from({ length: 23 }, (_, index) => balance(index)));
 
     expect(screen.getByText("23 tokens")).toBeTruthy();
-    expect(document.querySelectorAll("[data-holdings-row]")).toHaveLength(20);
+    expect(rowTokens()).toHaveLength(20);
     expect(screen.getByText("1–20 of 23 tokens")).toBeTruthy();
     expect(screen.getAllByText("1.23 TK0").length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByRole("button", { name: "Next page" }));
 
-    const rows = document.querySelectorAll<HTMLElement>("[data-holdings-row]");
-    expect(rows).toHaveLength(3);
-    expect(within(rows[0] as HTMLElement).getByRole("link").textContent).toContain("TK20");
+    expect(rowTokens().map((text) => text.slice(0, 4))).toEqual(["TK20", "TK21", "TK22"]);
     expect(screen.getByText("21–23 of 23 tokens")).toBeTruthy();
   });
 
   it("shows no pager while every holding fits one page", () => {
-    renderHoldings(<HoldingsWorkspace balances={[balance(0), balance(1)]} issuedMints={[]} />);
+    renderHoldings([balance(0), balance(1)]);
 
     expect(screen.getByText("2 tokens")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
   });
 
   it("says so when nothing is held", () => {
-    renderHoldings(<HoldingsWorkspace balances={[]} issuedMints={[]} />);
+    renderHoldings([]);
 
     expect(screen.getByText("This organization holds no tokens yet.")).toBeTruthy();
   });

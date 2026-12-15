@@ -7,7 +7,6 @@ import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableRow } from "@solana/design-system/table";
 import Link from "next/link";
-import { useState } from "react";
 import {
   formatCurrencyAmount,
   resolveTransferTokenLabel,
@@ -21,8 +20,9 @@ import { useLocale, useTranslations } from "@/i18n/provider";
 import { useEarnReceiptTokens, withReceiptTokenNames } from "@/lib/earn-receipt-tokens";
 import { formatListTokenAmount } from "@/lib/token-amount-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
+import { usePagedRows } from "@/lib/use-paged-rows";
 import { tokenActivityHref } from "./holdings-links";
-import { buildHoldingsRows, HOLDINGS_PAGE_SIZE, holdingsPage } from "./holdings-rows";
+import { buildHoldingsRows, HOLDINGS_PAGE_SIZE } from "./holdings-rows";
 
 /**
  * Every token an organization holds, a page at a time.
@@ -42,8 +42,8 @@ export function HoldingsWorkspace({
   const t = useTranslations();
   const locale = useLocale();
   const href = useProjectHref();
-  const [page, setPage] = useState(1);
   const rows = buildHoldingsRows(balances);
+  const shown = usePagedRows(rows, HOLDINGS_PAGE_SIZE);
   const issued = new Set(issuedMints);
 
   // Balances carry their own symbols, so a token the catalogue has never heard of
@@ -61,7 +61,6 @@ export function HoldingsWorkspace({
     );
   }
 
-  const shown = holdingsPage(rows, page);
   const columns = [
     { id: "token", label: t("Shared.homeWorkspace.holdingsToken") },
     { id: "amount", label: t("Shared.homeWorkspace.holdingsAmount"), className: "text-right" },
@@ -155,11 +154,11 @@ export function HoldingsWorkspace({
           page={shown.page}
           pageCount={shown.pageCount}
           summary={t("Shared.homeWorkspace.holdingsRange", {
-            start: (shown.page - 1) * HOLDINGS_PAGE_SIZE + 1,
-            end: (shown.page - 1) * HOLDINGS_PAGE_SIZE + shown.rows.length,
+            start: shown.start,
+            end: shown.end,
             total: rows.length,
           })}
-          onPageChange={setPage}
+          onPageChange={shown.goToPage}
         />
       ) : null}
     </DashboardWorkspaceOverviewPanel>

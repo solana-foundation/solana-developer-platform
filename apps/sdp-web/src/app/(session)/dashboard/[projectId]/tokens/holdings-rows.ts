@@ -126,21 +126,3 @@ export function buildHoldingsRows(balances: CustodyWalletTokenBalance[]): Holdin
 
 /** Rows on one page of the Holdings table. */
 export const HOLDINGS_PAGE_SIZE = 20;
-
-/**
- * One page of the ranked holdings. A page past the last (holdings shrank on a refresh) clamps
- * to the last, so the table never draws empty while there is something to show.
- *
- * @param rows - Every holding, ranked (`buildHoldingsRows`).
- * @param page - The page asked for, from 1.
- * @returns The page's rows, the page they are on and how many pages there are.
- */
-export function holdingsPage(
-  rows: readonly HoldingRow[],
-  page: number
-): { rows: readonly HoldingRow[]; page: number; pageCount: number } {
-  const pageCount = Math.max(1, Math.ceil(rows.length / HOLDINGS_PAGE_SIZE));
-  const current = Math.min(Math.max(1, Math.trunc(page) || 1), pageCount);
-  const start = (current - 1) * HOLDINGS_PAGE_SIZE;
-  return { rows: rows.slice(start, start + HOLDINGS_PAGE_SIZE), page: current, pageCount };
-}
