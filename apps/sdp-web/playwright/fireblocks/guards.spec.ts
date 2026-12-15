@@ -10,6 +10,7 @@ import {
   paymentGuard,
   requireAction,
   requireSandbox,
+  rpcSuccess,
   settings,
   usdc,
   verifyFinalized,
@@ -36,6 +37,17 @@ const payment = {
   token: SOL_MINT,
 };
 const url = `${origin}/dashboard/prj_test/wallets`;
+
+test("accepts JSON-RPC results without an error property and rejects mixed or unmatched responses", () => {
+  const request = { jsonrpc: "2.0", id: 1 };
+  const ok = { ...request, result: GENESIS_HASH_BY_CLUSTER.devnet };
+  expect(rpcSuccess.parse(ok).result).toBe(GENESIS_HASH_BY_CLUSTER.devnet);
+  expect(rpcSuccess.parse({ ...request, result: null }).result).toBeNull();
+  expect(() => rpcSuccess.parse(request)).toThrow();
+  expect(() => rpcSuccess.parse({ ...ok, id: 2 })).toThrow();
+  expect(() => rpcSuccess.parse({ ...ok, error: { code: -32000 } })).toThrow();
+  expect(() => rpcSuccess.parse({ ...request, error: { code: -32000 } })).toThrow();
+});
 
 test("requires a local, project-bound devnet sandbox and explicit single-case opt-in", () => {
   const { devnet } = GENESIS_HASH_BY_CLUSTER;

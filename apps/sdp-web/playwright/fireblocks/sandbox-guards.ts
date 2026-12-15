@@ -7,6 +7,13 @@ import { z } from "zod";
 export const origin = "http://localhost:3037";
 export const usdc = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
 export const mint = { sol: SOL_MINT, usdc };
+// JSON-RPC successes omit error. Match the request ID and reject mixed results.
+export const rpcSuccess = z.object({
+  jsonrpc: z.literal("2.0"),
+  id: z.literal(1),
+  error: z.never().optional(),
+  result: z.unknown(),
+});
 export const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,160}$/);
 const address = z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/);
 export const amounts = { sol: "0.001", usdc: "0.01", deposit: "1", withdraw: "0.1" };

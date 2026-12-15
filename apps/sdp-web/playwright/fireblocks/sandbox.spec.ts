@@ -19,6 +19,7 @@ import {
   paymentGuard,
   requireAction,
   requireSandbox,
+  rpcSuccess,
   settings,
   usdc,
   verifyFinalized,
@@ -71,8 +72,7 @@ async function rpc(method: string, params: unknown[] = []): Promise<unknown> {
     signal: AbortSignal.timeout(20_000),
   });
   assert(response.ok, `Devnet RPC ${method} failed with ${response.status}`);
-  const body = z.object({ error: z.undefined(), result: z.unknown() }).parse(await response.json());
-  return body.result;
+  return rpcSuccess.parse(await response.json()).result;
 }
 
 async function environment(page: Page, project: string) {
