@@ -156,8 +156,10 @@ Things that will bite:
   without grouping by denomination.
 - **A direct vault withdrawal is one signed movement.** The movement owns the requested
   shares, actor, idempotency key, signature, signed bytes and blockhash window.
-  It is recorded before broadcast and reconciled through the same outbox path
-  as a vault deposit.
+  Like a deposit, it enters the ledger before SDP broadcasts or after the
+  reconciler verifies a direct wallet broadcast. The latter commits the
+  finalized receipt and observation-only attempt together. The scan cursor
+  never holds the submit lease during RPC.
 - **An async payout is unique by durable request, not transaction signature.**
   Migration 0119 adds `withdrawal_request_id` to observed payout rows; a solver
   transaction may fulfill several requests. Initiated movements retain their

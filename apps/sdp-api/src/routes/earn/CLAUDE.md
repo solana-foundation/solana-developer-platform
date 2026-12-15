@@ -254,8 +254,9 @@ a sendable deposit. Exit auditing retains its best-effort posture.
 Retry an uncertain submission with its exact signed body and original identity.
 Blockhash expiry, a timeout or missing RPC history alone does not prove
 nonexecution. Exposed owner transactions may have been broadcast independently.
-After submit acceptance, only track the outcome. Refresh and cancellation must
-return `409 CONFLICT`. A definite signing rejection or proven nonexecution is
+After submit acceptance or a verified successful owner broadcast, only track
+the outcome. Refresh and cancellation must return `409 CONFLICT`. A definite
+signing rejection or proven nonexecution is
 terminal `failed`, with no refresh action. Retrying after that known failure
 uses a new deposit/withdrawal request and idempotency key. Unknown outcomes
 retain `wait` and the same attempt. Refresh never signs, broadcasts or revokes
@@ -335,8 +336,9 @@ hides it.
 
 `costBasis` (finalized deposits minus observed payouts) and `earned` (holding
 value, `parIntermediate` included, minus `costBasis`) come from one
-`aggregatePositionLedgers` read per request, after every live read. Movements
-are recorded before broadcast, so anything the live value reflects has a row.
+`aggregatePositionLedgers` read per request, after every live read. A direct
+wallet broadcast can change a balance before its movement reaches the ledger.
+Wait for settlement before relying on `earned`.
 Both are null, never 0, for unknown cost basis, an unvalued amount, a settling
 movement or an open queued request. A ledger change within
 `LIVE_READ_LEDGER_MARGIN_MS` (30 s) before the live read began, or during it,
