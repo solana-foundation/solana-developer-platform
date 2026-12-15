@@ -111,6 +111,24 @@ export async function advanceAsyncEarnOperation(input: {
   });
 }
 
+function receiptEvidence(built: PreparedStrategySigningTarget, currentRelease: boolean) {
+  const action = currentRelease ? "earn.redemption_release" : built.movement;
+  switch (action) {
+    case "earn.redemption_release":
+      return "events";
+    case "earn.queued_withdraw_request":
+      return built.mechanism === "operator_redemption" ? "timestamp" : "receipt";
+    case "earn.deposit":
+    case "earn.withdraw":
+    case "earn.queued_withdraw_cancel":
+      return "receipt";
+    default: {
+      const exhaustive: never = action;
+      throw internalError(`Unknown async Earn action ${exhaustive}`);
+    }
+  }
+}
+
 /**
  * The provider's receipt is Earn's own submission: its exact bytes are recorded as the attempt's
  * signed transaction, then observed into the operation's settlement like any submitted build.
@@ -140,12 +158,7 @@ async function completedOutcome(
     const receipt = await verifiedAsyncTransactionReceipt(
       env,
       row,
-      input.currentRelease
-        ? "events"
-        : input.built.movement === "earn.queued_withdraw_request" &&
-            input.built.mechanism === "operator_redemption"
-          ? "timestamp"
-          : "receipt"
+      receiptEvidence(input.built, input.currentRelease)
     );
     if (input.currentRelease) {
       const decoded = getTransactionDecoder().decode(
