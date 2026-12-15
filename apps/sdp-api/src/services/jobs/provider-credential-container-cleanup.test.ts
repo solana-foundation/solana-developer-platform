@@ -1,4 +1,5 @@
 // Real PostgreSQL and the external GCP secret-store seam.
+import type { CredentialSecretCleanupStatus } from "@sdp/types/custody";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { rootLogger } from "@/runtime/logger";
@@ -75,6 +76,19 @@ async function finalize(id: string, version: number) {
     secretRef: PARENT,
     secretVersionRef: ref(version),
   });
+}
+
+function cleanupState(id: string) {
+  return getDb(env).queryOne<{
+    status: CredentialSecretCleanupStatus;
+    retained: boolean;
+    timestamped: boolean;
+  }>(
+    `SELECT secret_cleanup_status AS status, secret_retention_expires_at IS NOT NULL AS retained,
+            secret_cleanup_completed_at IS NOT NULL AS timestamped
+     FROM provider_credentials WHERE id = ?`,
+    [id]
+  );
 }
 
 describe("shared-container orphan cleanup", () => {
@@ -248,6 +262,33 @@ describe("shared-container orphan cleanup", () => {
     expect(await finalize("pcred_proto_inflight", 1)).toMatchObject({ status: "pending" });
   });
 
+  it("imports a legacy confirmation once without inventing a completion time or retrying the destroy", async () => {
+    const safeProxy = stubSafeProxyCredentials();
+    const id = "pcred_legacy_destroyed";
+    await reserve(id, 1);
+    await finalize(id, 1);
+    await requireLegacyInventory();
+    await getDb(env).execute(
+      `UPDATE provider_credentials SET status = 'retired', secret_cleanup_outcome = 'confirmed_destroyed'
+       WHERE id = ?`,
+      [id]
+    );
+    const now = Date.now();
+    expect((await scanGcpCredentialContainers(env, { now: new Date(now) })).scanned).toEqual([
+      PARENT,
+    ]);
+    expect(await cleanupState(id)).toEqual({
+      status: "completed",
+      retained: false,
+      timestamped: false,
+    });
+    expect(
+      (await scanGcpCredentialContainers(env, { now: new Date(now + 300_000) })).scanned
+    ).toEqual([]);
+    expect(safeProxy.spies.list).toHaveBeenCalledOnce();
+    expect(safeProxy.spies.destroy).not.toHaveBeenCalled();
+  });
+
   it("keeps a retained version's cleanup work until Safe Proxy confirms its destruction", async () => {
     const log = vi.spyOn(rootLogger, "info").mockImplementation(() => rootLogger);
     const safeProxy = stubSafeProxyCredentials();
@@ -264,23 +305,25 @@ describe("shared-container orphan cleanup", () => {
         "UPSTREAM_ERROR"
       )
     );
-    const marker = () =>
-      getDb(env).queryOne<{ pending: boolean }>(
-        "SELECT secret_retention_expires_at IS NOT NULL AS pending FROM provider_credentials WHERE id = ?",
-        ["pcred_delayed_destroy"]
-      );
-
     await expect(scanGcpCredentialContainers(env)).resolves.toMatchObject({
       cleaned: 0,
       failed: [PARENT],
     });
-    expect(await marker()).toEqual({ pending: true });
+    expect(await cleanupState("pcred_delayed_destroy")).toEqual({
+      status: "unconfirmed",
+      retained: true,
+      timestamped: false,
+    });
     expect(log).not.toHaveBeenCalledWith(expect.anything(), "provider_credential_secret_destroyed");
 
     await expect(
       scanGcpCredentialContainers(env, { now: new Date(Date.now() + 6 * 60_000) })
     ).resolves.toMatchObject({ cleaned: 1, failed: [] });
-    expect(await marker()).toEqual({ pending: false });
+    expect(await cleanupState("pcred_delayed_destroy")).toEqual({
+      status: "completed",
+      retained: false,
+      timestamped: true,
+    });
     expect(safeProxy.liveVersions(PARENT)).toEqual([]);
     expect(log).toHaveBeenCalledWith(
       expect.objectContaining({ secretVersionRef: ref(1), outcome: "confirmed_destroyed" }),
@@ -308,12 +351,11 @@ describe("shared-container orphan cleanup", () => {
     expect(safeProxy.spies.destroy.mock.calls.map(([, versionRef]) => versionRef)).toEqual([
       ref(1),
     ]);
-    expect(
-      await getDb(env).queryOne<{ pending: boolean }>(
-        "SELECT secret_retention_expires_at IS NOT NULL AS pending FROM provider_credentials WHERE id = ?",
-        ["pcred_already_absent"]
-      )
-    ).toEqual({ pending: false });
+    expect(await cleanupState("pcred_already_absent")).toEqual({
+      status: "completed",
+      retained: false,
+      timestamped: true,
+    });
     expect(log).toHaveBeenCalledWith(
       expect.objectContaining({
         providerCredentialId: "pcred_already_absent",

@@ -776,8 +776,29 @@ export const FIREBLOCKS_CSR_OPEN_STATUSES = [
 ] as const satisfies readonly FireblocksCsrStatus[];
 
 /** One-time cleanup owed by a credential container. A settled container has no initial work. */
-export const CREDENTIAL_SECRET_INITIAL_CLEANUPS = ["inventory", "fireblocks_key"] as const;
+export const CREDENTIAL_SECRET_INITIAL_CLEANUPS = ["inventory", "fireblocks_key", "none"] as const;
 export type CredentialSecretInitialCleanup = (typeof CREDENTIAL_SECRET_INITIAL_CLEANUPS)[number];
+
+export const CREDENTIAL_SECRET_INITIAL_CLEANUP_TRANSITIONS = {
+  inventory: [],
+  fireblocks_key: [],
+  none: ["inventory", "fireblocks_key"],
+} as const satisfies Record<
+  CredentialSecretInitialCleanup,
+  readonly CredentialSecretInitialCleanup[]
+>;
+
+/** Exact-version cleanup is independent of whether retention and ownership allow it yet. */
+export const CREDENTIAL_SECRET_CLEANUP_STATUSES = ["unconfirmed", "completed"] as const;
+export type CredentialSecretCleanupStatus = (typeof CREDENTIAL_SECRET_CLEANUP_STATUSES)[number];
+
+export const CREDENTIAL_SECRET_CLEANUP_TRANSITIONS = {
+  unconfirmed: [],
+  completed: ["unconfirmed"],
+} as const satisfies Record<
+  CredentialSecretCleanupStatus,
+  readonly CredentialSecretCleanupStatus[]
+>;
 
 /** State of one stored version of a provider credential's secret, the same in every credential store. */
 export const CREDENTIAL_SECRET_VERSION_STATES = [

@@ -1129,7 +1129,7 @@ export class ProviderCredentialStore {
         params.createdBy,
         params.ownsGcpContainer ?? false,
         // A Fireblocks join leaves the generated signing key alongside the joined version.
-        params.ownsGcpContainer && params.provider === "fireblocks" ? "fireblocks_key" : null,
+        params.ownsGcpContainer && params.provider === "fireblocks" ? "fireblocks_key" : "none",
       ]
     );
 

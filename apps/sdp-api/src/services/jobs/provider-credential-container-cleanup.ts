@@ -130,7 +130,7 @@ export async function scanGcpCredentialContainers(
     // Record acknowledged destruction even if there is no time left to clear its marker.
     await destroyVersion(owner, row.secret_version_ref, row.id);
     checkDeadline();
-    const cleared = await store.clearGcpRetentionMarker({
+    const cleared = await store.completeExactCleanup({
       id: candidate.id,
       expectedSecretVersionRef: row.secret_version_ref,
       expectedRetentionExpiresAt: candidate.secret_retention_expires_at,
@@ -179,12 +179,46 @@ export async function scanGcpCredentialContainers(
     result.cleaned += 1;
   }
 
+  async function cleanupFireblocksKey(
+    owner: CredentialSecretContainerRow,
+    rows: RetainedProviderCredentialSecretRow[],
+    handled: Set<string>
+  ): Promise<void> {
+    // The join writes a separate version. The CSR identifies the old key even
+    // before Secret Manager's version listing catches up.
+    const key = await store.fireblocksKeyVersion(owner);
+    checkDeadline();
+    if (
+      owner.provider !== "fireblocks" ||
+      !relativeVersionRef(key).startsWith(`${relativeVersionRef(owner.secret_ref)}/versions/`) ||
+      rows.some(
+        (row) =>
+          row.secret_version_ref !== null &&
+          relativeVersionRef(row.secret_version_ref) === relativeVersionRef(key)
+      )
+    ) {
+      throw new Error("Fireblocks setup key is not an unreferenced version of this secret");
+    }
+    await destroyVersion(owner, key);
+    result.cleaned += 1;
+    handled.add(key);
+    checkDeadline();
+    await store.completeInitialCleanup(owner, now);
+    checkDeadline();
+  }
+
   async function scan(owner: CredentialSecretContainerRow): Promise<void> {
     await store.cancelStaleCreations(owner);
     checkDeadline();
     const rows = await store.listContainerCredentials(owner.secret_ref);
     assertContainerOwnership(owner, rows);
     checkDeadline();
+    const initial = rows.find((row) => row.id === owner.id);
+    if (!initial) throw new Error("Missing credential container owner");
+    if (initial.initial_cleanup === "inventory") {
+      await store.importLegacyConfirmations(owner);
+      checkDeadline();
+    }
     const handled = new Set<string>();
     await cleanupPending(owner, handled);
 
@@ -195,30 +229,8 @@ export async function scanGcpCredentialContainers(
       result.skipped += 1;
       return;
     }
-    const initial = rows.find((row) => row.id === owner.id);
-    if (!initial) throw new Error("Missing credential container owner");
     if (initial.initial_cleanup === "fireblocks_key") {
-      // The join writes a separate version. The CSR identifies the old key even
-      // before Secret Manager's version listing catches up.
-      const key = await store.fireblocksKeyVersion(owner);
-      checkDeadline();
-      if (
-        owner.provider !== "fireblocks" ||
-        !relativeVersionRef(key).startsWith(`${relativeVersionRef(owner.secret_ref)}/versions/`) ||
-        rows.some(
-          (row) =>
-            row.secret_version_ref !== null &&
-            relativeVersionRef(row.secret_version_ref) === relativeVersionRef(key)
-        )
-      ) {
-        throw new Error("Fireblocks setup key is not an unreferenced version of this secret");
-      }
-      await destroyVersion(owner, key);
-      result.cleaned += 1;
-      handled.add(key);
-      checkDeadline();
-      await store.completeInitialCleanup(owner, now);
-      checkDeadline();
+      await cleanupFireblocksKey(owner, rows, handled);
     }
     if (initial.initial_cleanup !== "inventory" && !rows.some((row) => row.unknown_write)) return;
     const versions = await listCredentialVersions(env, owner.secret_ref, signal);
