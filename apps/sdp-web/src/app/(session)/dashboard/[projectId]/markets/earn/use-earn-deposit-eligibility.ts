@@ -9,7 +9,7 @@ import {
 } from "@sdp/types/earn-deposit-eligibility";
 import useSWR from "swr";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
-import { EarnApiError } from "@/lib/earn-client";
+import type { EarnApiError } from "@/lib/earn-client";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { earnQueryKeys } from "./earn-query-key";
 
@@ -20,11 +20,11 @@ function depositEligibilityStatus(
   required: boolean,
   walletId: string | undefined,
   data: EarnDepositEligibility | undefined,
-  error: unknown
+  checkFailed: boolean
 ): EarnDepositEligibilityStatus {
   if (!required) return "not_required";
   if (!walletId) return "select_wallet";
-  if (error) return "unavailable";
+  if (checkFailed) return "unavailable";
   if (!data) return "checking";
   if (data.restriction === "fund_frozen") return "fund_frozen";
   return data.eligible ? "approved" : "not_approved";
@@ -56,12 +56,11 @@ export function useEarnDepositEligibility(
       errorRetryCount: 1,
     }
   );
-  const status = depositEligibilityStatus(required, walletId, data, error);
+  const status = depositEligibilityStatus(required, walletId, data, Boolean(error));
 
-  async function recheckOnRefusal(caught: unknown): Promise<boolean> {
+  async function recheckOnRefusal(caught: EarnApiError): Promise<boolean> {
     if (
       !required ||
-      !(caught instanceof EarnApiError) ||
       caught.status !== 409 ||
       caught.code !== "CONFLICT" ||
       caught.details?.reason !== EARN_DEPOSIT_INELIGIBLE

@@ -4,6 +4,7 @@ import type { EarnWithdrawalExitRouteId } from "@sdp/types/earn-withdrawal-route
 import type { Operation, OperationIntent } from "@sdp/types/operations";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { useTranslations } from "@/i18n/provider";
+import { EarnApiError } from "@/lib/earn-client";
 import { prepareEarnOperation } from "./earn-operation-keys";
 import { routesStillOpen } from "./earn-withdrawal-route-refusal";
 
@@ -52,7 +53,7 @@ export function usePreparedOperation(
   async function run(
     fingerprint: string,
     intent: OperationIntent,
-    handleRefusal?: (caught: unknown) => Promise<boolean>
+    handleRefusal?: (caught: EarnApiError) => Promise<boolean>
   ) {
     if (running.current) return;
     running.current = true;
@@ -63,7 +64,7 @@ export function usePreparedOperation(
       setPrepared(operation);
       onUpdated?.(operation);
     } catch (caught) {
-      if (await handleRefusal?.(caught)) return;
+      if (caught instanceof EarnApiError && (await handleRefusal?.(caught))) return;
       setFailure({
         message: caught instanceof Error ? caught.message : t("DashboardEarn.core.actionFailed"),
         openRoutes: routesStillOpen(caught),

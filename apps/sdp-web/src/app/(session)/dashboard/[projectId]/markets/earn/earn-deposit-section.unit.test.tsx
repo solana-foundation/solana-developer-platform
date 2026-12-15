@@ -728,10 +728,12 @@ describe("Earn deposit eligibility", () => {
   const unavailable =
     "We couldn't verify this wallet's approval. Deposits are paused until verification succeeds.";
 
-  async function prepareWithConflict(reason: string) {
-    mocks.deposit.mockRejectedValueOnce(
-      new EarnApiError(409, "CONFLICT", "Deposit refused", undefined, { reason })
-    );
+  function depositConflict(reason: string) {
+    return new EarnApiError(409, "CONFLICT", "Deposit refused", undefined, { reason });
+  }
+
+  async function prepareWithFailure(error: Error) {
+    mocks.deposit.mockRejectedValueOnce(error);
     renderWithFreshCache(wisdomTree);
     fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "10" } });
     await act(async () => {});
@@ -761,7 +763,7 @@ describe("Earn deposit eligibility", () => {
     mocks.depositEligibility
       .mockResolvedValueOnce({ eligible: true })
       .mockReturnValueOnce(pending.promise);
-    await prepareWithConflict(EARN_DEPOSIT_INELIGIBLE);
+    await prepareWithFailure(depositConflict(EARN_DEPOSIT_INELIGIBLE));
 
     expect(mocks.depositEligibility).toHaveBeenCalledTimes(2);
     expect(mocks.depositEligibility.mock.calls[1]).toEqual(mocks.depositEligibility.mock.calls[0]);
@@ -779,19 +781,29 @@ describe("Earn deposit eligibility", () => {
     mocks.depositEligibility
       .mockResolvedValueOnce({ eligible: true })
       .mockRejectedValueOnce(new Error("Unavailable"));
-    await prepareWithConflict(EARN_DEPOSIT_INELIGIBLE);
+    await prepareWithFailure(depositConflict(EARN_DEPOSIT_INELIGIBLE));
 
     expect(eligibility()).toBe(unavailable);
     expect(screen.queryByText("Deposit refused")).toBeNull();
     expect(review().hasAttribute("disabled")).toBe(true);
   });
 
-  it("keeps an unrelated deposit conflict without rechecking eligibility", async () => {
+  it.each([
+    ["an unrelated conflict", depositConflict("limit")],
+    [
+      "a non-API error with matching fields",
+      Object.assign(new Error("Local failure"), {
+        status: 409,
+        code: "CONFLICT",
+        details: { reason: EARN_DEPOSIT_INELIGIBLE },
+      }),
+    ],
+  ] as const)("keeps %s without rechecking eligibility", async (_, error) => {
     mocks.depositEligibility.mockResolvedValueOnce({ eligible: true });
-    await prepareWithConflict("limit");
+    await prepareWithFailure(error);
 
     expect(mocks.depositEligibility).toHaveBeenCalledOnce();
-    expect(screen.getByText("Deposit refused")).toBeDefined();
+    expect(screen.getByText(error.message)).toBeDefined();
   });
 
   it("offers issuer onboarding before a funding wallet is available", () => {
