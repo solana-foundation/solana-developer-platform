@@ -53,6 +53,9 @@ export const API_KEY_WALLET_SCOPES = ["all", "selected"] as const;
  */
 export type ApiKeyWalletScope = (typeof API_KEY_WALLET_SCOPES)[number];
 
+/** The most custody wallets one key may list. */
+export const API_KEY_MAX_SIGNING_WALLETS = 100;
+
 export interface ApiKey {
   id: string; // key_xxxxxxxxxxxx
   organizationId: string;

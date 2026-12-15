@@ -711,6 +711,61 @@ describe("Public payment request routes", () => {
       expect(sign).not.toHaveBeenCalled();
     });
 
+    async function readSponsorOutcome(requestId: string) {
+      const rows = await getDb(env)
+        .prepare(
+          "SELECT status, metadata FROM audit_logs WHERE resource_type = 'payment_request' AND resource_id = ?"
+        )
+        .bind(requestId)
+        .all();
+      expect(rows.results).toHaveLength(1);
+      return sponsoredOutcomeAuditSchema.parse(rows.results[0]);
+    }
+
+    it("closes the audit intent without signing if the request expires while recording it", async () => {
+      const { request, passDeadline } = await createRequestDueSoon();
+      const sign = stubCountedSponsorship(sponsorSignTestTransaction);
+      const begin = AuditService.prototype.beginCritical;
+      const intent = vi
+        .spyOn(AuditService.prototype, "beginCritical")
+        .mockImplementationOnce(async function (this: AuditService, ...args) {
+          const recorded = await begin.call(this, ...args);
+          passDeadline();
+          return recorded;
+        });
+      onTestFinished(() => intent.mockRestore());
+
+      const response = await postTransaction(request.public_token);
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual(NO_LONGER_PAYABLE);
+      expect(sign).not.toHaveBeenCalled();
+      const outcome = await readSponsorOutcome(request.id);
+      expect(outcome.status).toBe("failure");
+      expect(JSON.parse(outcome.metadata)).toMatchObject({ errorCode: "BAD_REQUEST" });
+    });
+
+    it("audits a late sponsor signature without saving or returning it", async () => {
+      const { request, passDeadline } = await createRequestDueSoon();
+      const sign = stubCountedSponsorship(async (bytes) => {
+        const signed = await sponsorSignTestTransaction(bytes);
+        passDeadline();
+        return signed;
+      });
+
+      const response = await postTransaction(request.public_token);
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual(NO_LONGER_PAYABLE);
+      expect(sign).toHaveBeenCalledTimes(1);
+      expect(
+        await createSystemPaymentRequestsRepository(env).getSponsoredTransactionClaim(request.id)
+      ).toMatchObject({ signedTransaction: null });
+      const outcome = await readSponsorOutcome(request.id);
+      expect(outcome.status).toBe("success");
+      expect(JSON.parse(outcome.metadata)).toMatchObject({ signature: expect.any(String) });
+    });
+
     it("does not serve the payer's concurrently signed claim once the request passes its deadline while signing", async () => {
       stubCountedSponsorship(sponsorSignTestTransaction);
       const { request, passDeadline } = await createRequestDueSoon();
@@ -877,9 +932,7 @@ describe("Public payment request routes", () => {
       expect(sign).not.toHaveBeenCalled();
     });
 
-    it("serves the payer's claim another of its posts signed before this one's sign-time read", async () => {
-      const sign = stubCountedSponsorship(sponsorSignTestTransaction);
-      const request = await createAwaitingPaymentRequest(SANDBOX_REQUEST_WALLET);
+    function signClaimConcurrently(onSignedRead?: () => void) {
       const systemRepository = repositoryFactory.createSystemPaymentRequestsRepository;
       const factory = vi
         .spyOn(repositoryFactory, "createSystemPaymentRequestsRepository")
@@ -898,9 +951,33 @@ describe("Public payment request routes", () => {
               return claimed;
             }
           );
+          const read = repository.getSponsoredTransactionClaim.bind(repository);
+          vi.spyOn(repository, "getSponsoredTransactionClaim").mockImplementation(async (id) => {
+            const current = await read(id);
+            if (current?.signedTransaction) onSignedRead?.();
+            return current;
+          });
           return repository;
         });
       onTestFinished(() => factory.mockRestore());
+    }
+
+    it("refuses a concurrent signature when the deadline passes during the sign-time read", async () => {
+      const sign = stubCountedSponsorship(sponsorSignTestTransaction);
+      const { request, passDeadline } = await createRequestDueSoon();
+      signClaimConcurrently(passDeadline);
+
+      const response = await postTransaction(request.public_token);
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual(NO_LONGER_PAYABLE);
+      expect(sign).not.toHaveBeenCalled();
+    });
+
+    it("serves the payer's claim another of its posts signed before this one's sign-time read", async () => {
+      const sign = stubCountedSponsorship(sponsorSignTestTransaction);
+      const request = await createAwaitingPaymentRequest(SANDBOX_REQUEST_WALLET);
+      signClaimConcurrently();
 
       const response = await postTransaction(request.public_token);
 
@@ -1163,14 +1240,7 @@ describe("Public payment request routes", () => {
 
       expect((await postTransaction(request.public_token)).status).toBe(500);
 
-      const rows = await getDb(env)
-        .prepare(
-          "SELECT status, metadata FROM audit_logs WHERE resource_type = 'payment_request' AND resource_id = ?"
-        )
-        .bind(request.id)
-        .all();
-      expect(rows.results).toHaveLength(1);
-      const outcome = sponsoredOutcomeAuditSchema.parse(rows.results[0]);
+      const outcome = await readSponsorOutcome(request.id);
       expect(outcome.status).toBe("failure");
       expect(JSON.parse(outcome.metadata)).toMatchObject({
         auditPhase: "outcome",

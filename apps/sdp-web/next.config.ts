@@ -1,55 +1,11 @@
 import { withSentryConfig } from "@sentry/nextjs/config";
 import type { NextConfig } from "next";
-import { SENTRY_TUNNEL_PATH } from "./src/lib/sentry-tunnel";
-
-const docsProxyOrigin = (
-  process.env.SDP_DOCS_PROXY_ORIGIN?.trim() ||
-  (process.env.NODE_ENV === "development"
-    ? "http://localhost:3001"
-    : "https://docs.platform.solana.com")
-).replace(/\/$/, "");
 
 const nextConfig: NextConfig = {
   distDir: process.env.PLAYWRIGHT_NEXT_DIST_DIR?.trim() || ".next",
-  async rewrites() {
-    return [
-      {
-        source: "/postman/collection.json",
-        destination: `${docsProxyOrigin}/docs/postman/collection.json`,
-      },
-      {
-        source: "/provider-onboarding/:path*",
-        destination: `${docsProxyOrigin}/provider-onboarding/:path*`,
-      },
-      // Agents look for llms.txt at the site root; the docs app's canonical copies
-      // live under /docs/ai.
-      {
-        source: "/llms.txt",
-        destination: `${docsProxyOrigin}/docs/ai/llms.txt`,
-      },
-      {
-        source: "/llms-full.txt",
-        destination: `${docsProxyOrigin}/docs/ai/llms-full.txt`,
-      },
-      // The docs skill agents install; the docs app serves it from public/.
-      {
-        source: "/SKILL.md",
-        destination: `${docsProxyOrigin}/SKILL.md`,
-      },
-      {
-        source: "/docs.md",
-        destination: `${docsProxyOrigin}/docs.md`,
-      },
-      {
-        source: "/docs",
-        destination: `${docsProxyOrigin}/docs`,
-      },
-      {
-        source: "/docs/:path*",
-        destination: `${docsProxyOrigin}/docs/:path*`,
-      },
-    ];
-  },
+  // No rewrites to another origin: Next forwards every request header with
+  // them, the session cookie included. proxy.ts routes those requests through
+  // rewriteOffOrigin (src/lib/off-origin.ts); next-config.unit.test.ts enforces it.
   async headers() {
     return [
       {
@@ -77,9 +33,6 @@ const nextConfig: NextConfig = {
   },
 };
 
-const sentryDisabled =
-  process.env.NEXT_PUBLIC_DISABLE_SENTRY === "1" || process.env.PLAYWRIGHT_DISABLE_SENTRY === "1";
-
 export default withSentryConfig(nextConfig, {
   // For all available options, see:
   // https://www.npmjs.com/package/@sentry/webpack-plugin#options
@@ -97,13 +50,9 @@ export default withSentryConfig(nextConfig, {
   // Upload a larger set of source maps for prettier stack traces (increases build time)
   widenClientFileUpload: true,
 
-  ...(sentryDisabled
-    ? {}
-    : {
-        // Route browser requests to Sentry through the app's own origin to circumvent ad-blockers.
-        // This can increase your server load as well as your hosting bill.
-        tunnelRoute: SENTRY_TUNNEL_PATH,
-      }),
+  // No `tunnelRoute`: its rewrite forwards the browser's cookies to Sentry. The
+  // browser posts to SENTRY_TUNNEL_PATH (instrumentation-client.ts), which the
+  // proxy forwards with the body alone.
 
   // Automatically tree-shake Sentry logger statements to reduce bundle size.
   bundleSizeOptimizations: { excludeDebugStatements: true },

@@ -80,7 +80,6 @@ function buildApp() {
 
 async function seedActiveProjectCredential(): Promise<void> {
   const stored = {
-    storageBackend: "gcp_secret_manager",
     secretRef: PARENT_SECRET_REF,
     secretVersionRef: secrets.seedVersion(PARENT_SECRET_REF),
   } as const;
@@ -413,7 +412,6 @@ describe("provider credential lifecycle", () => {
       scope: "project",
       source: "stored",
       stored: {
-        storageBackend: "gcp_secret_manager",
         secretRef,
         secretVersionRef: secrets.seedVersion(secretRef),
       },
@@ -1080,7 +1078,6 @@ describe("provider credential lifecycle", () => {
       projectId: PROJECT_B_ID,
       provider: "privy",
       label: "Foreign Privy",
-      stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "foreign-ciphertext" },
       credentialFingerprint: await appFingerprint(),
       displayMetadata: {},
       status: "active",

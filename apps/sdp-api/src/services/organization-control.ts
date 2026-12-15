@@ -11,15 +11,17 @@ import type { Env } from "@/types/env";
 const versionSchema = z.number().int().nonnegative().max(2_147_483_646);
 const controlRowSchema = z.object({
   id: z.string(),
-  name: z.string(),
   status: z.enum(ORGANIZATION_STATUSES),
   status_control_version: z.number().int().nonnegative(),
 });
 
-/** Organization identity, enforced status and revision required for restoration. */
+/**
+ * Organization id, enforced status and revision required for restoration. It
+ * leaves out tenant-chosen fields such as the name, since the result is printed
+ * to the workflow run summary.
+ */
 export interface OrganizationControl {
   organizationId: string;
-  name: string;
   status: OrganizationStatus;
   version: number;
 }
@@ -28,7 +30,6 @@ function parseControl(row: z.infer<typeof controlRowSchema>): OrganizationContro
   const parsed = controlRowSchema.parse(row);
   return {
     organizationId: parsed.id,
-    name: parsed.name,
     status: parsed.status,
     version: parsed.status_control_version,
   };
@@ -41,7 +42,7 @@ async function readControl(
 ): Promise<OrganizationControl> {
   const row = await db
     .prepare(
-      `SELECT id, name, status, status_control_version FROM organizations
+      `SELECT id, status, status_control_version FROM organizations
         WHERE id = ?${forUpdate ? " FOR UPDATE" : ""}`
     )
     .bind(organizationId)
@@ -102,7 +103,7 @@ export function changeOrganizationControl(
             SET status = ?, status_control_version = status_control_version + 1,
                 updated_at = sdp_iso_now()
           WHERE id = ? AND status = ? AND status_control_version = ?
-          RETURNING id, name, status, status_control_version`
+          RETURNING id, status, status_control_version`
       )
       .bind(status, change.organizationId, before.status, before.version)
       .first<z.infer<typeof controlRowSchema>>();

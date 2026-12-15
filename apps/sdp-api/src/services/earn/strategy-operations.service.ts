@@ -1,6 +1,7 @@
 import { isStructuredProviderRejection } from "@sdp/fee-payment/port";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { EarnMovementStatus, EarnVaultWithdrawalRequestStatus } from "@sdp/types/earn";
+import { EARN_DEPOSIT_INELIGIBLE } from "@sdp/types/earn-deposit-eligibility";
 import { providerSettlementHoldFromData } from "@sdp/types/earn-provider-orders";
 import type {
   Operation,
@@ -48,6 +49,7 @@ import { SPONSORSHIP_REFUSAL_MESSAGE } from "@/services/fee-payment-errors";
 import { acceptOperationExecution } from "@/services/operation-execution-audit.service";
 import { createOperationsService } from "@/services/operations.service";
 import type { Env } from "@/types/env";
+import { isAsyncOwnedAttempt, routeAsyncEarnOperation } from "./async-custody-operations";
 import { assertVaultDepositEligible } from "./deposit-eligibility";
 import { resolveEarnExecutionClient } from "./execution-registry";
 import {
@@ -411,9 +413,14 @@ async function admitRecordedCustodyBroadcast(
   built: Awaited<ReturnType<typeof resolveEarnOperationBuild>>["target"],
   custodyWalletId: string
 ): Promise<EffectRefusal | null> {
-  const refusal = await admitOperationEffect(env, scope, claim, built, custodyWalletId, {
-    beforeBroadcast: true,
-  });
+  const refusal = await admitOperationEffect(
+    env,
+    scope,
+    claim,
+    built,
+    custodyWalletId,
+    "beforeBroadcast"
+  );
   if (refusal !== null) return refusal;
   try {
     if (claim.attempt.signedTransaction !== null && claim.attempt.proposalBinding !== null) {
@@ -483,7 +490,7 @@ async function admitOperationEffect(
   claim: OperationClaim,
   built: PreparedStrategySigningTarget,
   custodyWalletId: string | null,
-  options?: { beforeBroadcast: true }
+  check?: "beforeBroadcast" | "permissionOnly"
 ): Promise<EffectRefusal | null> {
   let stage: "permission" | "deposit" = "permission";
   try {
@@ -498,11 +505,12 @@ async function admitOperationEffect(
       },
       { custodyWalletId }
     );
+    if (check === "permissionOnly") return null;
     stage = "deposit";
     await admitDeposit(env, scope, claim.operation);
-    if (options?.beforeBroadcast && built.movement === "earn.deposit") {
-      // Approval can outlive issuer eligibility. Recheck the exact stored recipient
-      // immediately before sending, after signed bytes are durable for recovery.
+    if (check === "beforeBroadcast" && built.movement === "earn.deposit") {
+      // Check the stored recipient before an SDP broadcast or the initial request
+      // for provider execution. Pending approvals only need the permission check.
       const client = resolveEarnExecutionClient(env, built.provider, createVaultDeadline());
       if (client === null) throw badRequest("This deposit provider is no longer available");
       await assertVaultDepositEligible(
@@ -514,10 +522,15 @@ async function admitOperationEffect(
     }
     return null;
   } catch (error) {
-    if (
-      !(error instanceof MoneyMovementRefusedError) &&
-      !(error instanceof AppError && (error.code === "BAD_REQUEST" || error.code === "FORBIDDEN"))
-    ) {
+    const refused =
+      error instanceof MoneyMovementRefusedError ||
+      (error instanceof AppError &&
+        (error.code === "BAD_REQUEST" ||
+          error.code === "FORBIDDEN" ||
+          (stage === "deposit" &&
+            error.code === "CONFLICT" &&
+            error.details?.reason === EARN_DEPOSIT_INELIGIBLE)));
+    if (!refused) {
       throw error;
     }
     // A strategy that stopped admitting the deposit refused it; the caller kept permission.
@@ -661,8 +674,17 @@ export async function advanceEarnOperation(
 ): Promise<Operation> {
   if (scope.environment !== currentClusterScope().environment)
     throw internalError("Operation cluster scope changed");
-  const workerBudget = createOperationWorkerBudget();
   if (isTerminalOperation(claim.operation)) return claim.operation;
+  return advanceActiveEarnOperation(env, scope, claim, observations);
+}
+
+async function advanceActiveEarnOperation(
+  env: Env,
+  scope: OperationScope,
+  claim: OperationClaim,
+  observations: OperationObservationRpc
+): Promise<Operation> {
+  const workerBudget = createOperationWorkerBudget();
   if (claim.operation.resourceRef?.kind === "earn.redemption_release")
     return advanceCurrentRedemptionRelease(env, scope, claim, observations);
   const service = createOperationsService(env);
@@ -689,9 +711,9 @@ export async function advanceEarnOperation(
   let attempt = claim.attempt;
   let signedTransaction = attempt.signedTransaction;
   const stopping = claim.operation.cancelRequestedAt !== null;
-  let observeOnly = stopping || attempt.observationOnly;
+  let observeOnly = stopping || (attempt.observationOnly && attempt.executionLane !== "async");
   let refusal: EffectRefusal | null = null;
-  async function admitNewEffect(options?: { beforeBroadcast: true }): Promise<boolean> {
+  async function admitNewEffect(check?: "beforeBroadcast" | "permissionOnly"): Promise<boolean> {
     if (observeOnly) return false;
     refusal = await admitOperationEffect(
       env,
@@ -699,7 +721,7 @@ export async function advanceEarnOperation(
       claim,
       built,
       transactionScope.custodyWalletId,
-      options
+      check
     );
     observeOnly = refusal !== null;
     return refusal === null;
@@ -711,6 +733,25 @@ export async function advanceEarnOperation(
       resourceRef: null,
       error: refusal ?? recordedDepositRefusal(claim.operation) ?? PERMISSION_WITHDRAWN,
     });
+  const asyncRoute = await routeAsyncEarnOperation({
+    env,
+    scope,
+    claim,
+    built,
+    currentRelease,
+    custodyWalletId: transactionScope.custodyWalletId,
+    signedTransaction,
+    observeOnly,
+    admit: async (phase) => {
+      if (await admitNewEffect(phase === "create" ? "beforeBroadcast" : "permissionOnly"))
+        return { allowed: true };
+      return { allowed: false, error: refusal ?? PERMISSION_WITHDRAWN };
+    },
+    submitObserved: (transaction, externalId) => submit(transaction, false, externalId),
+    update,
+  });
+  if (asyncRoute.kind === "handled") return asyncRoute.operation;
+  observeOnly = asyncRoute.observeOnly;
   if (!observeOnly && signedTransaction === null && transactionScope.custodyWalletId !== null)
     await admitNewEffect();
   if (observeOnly && !stopping && signedTransaction === null && attempt.dispatchStartedAt === null)
@@ -766,6 +807,11 @@ export async function advanceEarnOperation(
     let binding = attempt.proposalBinding;
     let observation: TransactionProposalObservation | null;
     if (binding === null) {
+      if (isAsyncOwnedAttempt(attempt))
+        // The provider-owned execution claimed this attempt: a signing pass must not prepare
+        // its own proposal over the same build. Stalling leaves the pass to be retried after
+        // the custody ledger decides the execution.
+        throw conflict("This operation's execution belongs to its custody provider");
       if (stopping) throw conflict("Operation cancellation was requested");
       await admitDeposit(env, scope, claim.operation);
       if ((await observations.confirmedHeight(scope)) > BigInt(built.last_valid_block_height)) {
@@ -946,6 +992,11 @@ export async function advanceEarnOperation(
     );
     switch (handle.kind) {
       case "signer": {
+        if (isAsyncOwnedAttempt(attempt))
+          // The provider-owned execution claimed this attempt: signing over the same build
+          // here could double-spend it. Stalling leaves the pass to be retried after the
+          // custody ledger decides the execution.
+          throw conflict("This operation's execution belongs to its custody provider");
         if (stopping) throw conflict("Operation cancellation was requested");
         await admitDeposit(env, scope, claim.operation);
         if ((await observations.confirmedHeight(scope)) > BigInt(built.last_valid_block_height)) {
@@ -1002,7 +1053,7 @@ export async function advanceEarnOperation(
     observeOnly = refusal !== null;
   }
   if (!observeOnly && transactionScope.custodyWalletId === null)
-    await admitNewEffect({ beforeBroadcast: true });
+    await admitNewEffect("beforeBroadcast");
   // A late owner signature after cancellation is retained for observation,
   // never used as permission to initiate a fresh broadcast.
   const broadcast = !observeOnly;

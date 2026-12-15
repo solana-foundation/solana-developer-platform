@@ -23,6 +23,11 @@
       "types": "./src/token-2022.utils.ts",
       "import": "./src/token-2022.utils.ts",
       "default": "./src/token-2022.utils.ts"
+    },
+    "./transaction-message": {
+      "types": "./src/transaction-message.ts",
+      "import": "./src/transaction-message.ts",
+      "default": "./src/transaction-message.ts"
     }
   },
   "scripts": {

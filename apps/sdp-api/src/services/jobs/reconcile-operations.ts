@@ -20,10 +20,26 @@ async function recordRecoveryFailure(
   const current = await service.repository.get(scope, claim.operation.id);
   if (current === null || current.claimToken !== claim.token) return;
   if (isTerminalOperation(current.operation)) return;
+  const action = current.operation.nextAction;
+  const retryable =
+    !(error instanceof AppError) || error.statusCode >= 500 || error.statusCode === 429;
+  const keepApproval =
+    action?.type === "sign_in_provider" &&
+    retryable &&
+    current.operation.cancelRequestedAt === null &&
+    claim.attempt.executionLane === "async" &&
+    claim.attempt.executionRefusal === null &&
+    (await service.repository.approvalStillPending(
+      scope,
+      claim.attempt.id,
+      action.providerTransactionId
+    ));
   await service.transition(scope, claim, {
     status: current.operation.status,
     resourceRef: current.operation.resourceRef,
-    nextAction: { type: "wait", reason: "Recovery will retry this operation" },
+    nextAction: keepApproval
+      ? action
+      : { type: "wait", reason: "Recovery will retry this operation" },
     error: {
       code: error instanceof AppError ? error.code : "SERVICE_UNAVAILABLE",
       message:

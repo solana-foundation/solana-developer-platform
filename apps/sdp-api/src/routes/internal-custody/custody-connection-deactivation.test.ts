@@ -20,6 +20,7 @@ import {
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
   type TestStoredProviderCredential,
+  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
@@ -102,7 +103,6 @@ async function seedConnection(status: SeededConnectionStatus) {
     projectId: PROJECT,
     provider: "privy",
     label: "Deactivation test",
-    stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "retained-ciphertext" },
     credentialFingerprint: "sha256:deactivation-test-app",
     displayMetadata: {},
     status: status === "failed" ? "failed_validation" : "pending",
@@ -313,10 +313,13 @@ describe("custody Connection deactivation", () => {
     expect(await lifecycleAudits()).toMatchObject([{ action: "deactivate", status: "success" }]);
     expect(
       await getDb(env).queryOne(
-        "SELECT status, encrypted_secret_payload FROM provider_credentials WHERE id = ?",
+        "SELECT status, secret_version_ref FROM provider_credentials WHERE id = ?",
         [CREDENTIAL]
       )
-    ).toEqual({ status: "failed_validation", encrypted_secret_payload: "retained-ciphertext" });
+    ).toEqual({
+      status: "failed_validation",
+      secret_version_ref: testSecretManagerCredential(CREDENTIAL).secretVersionRef,
+    });
     expect(fetch).not.toHaveBeenCalled();
   });
 

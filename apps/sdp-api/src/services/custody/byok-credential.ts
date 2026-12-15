@@ -5,7 +5,6 @@ import { checkPrivyCredential } from "@sdp/custody/providers/privy/credential";
 import { hashString } from "@sdp/payments/hash";
 import { z } from "zod";
 import { internalError } from "@/lib/errors";
-import type { CredentialSecretStorageBackend } from "@/services/credential-secret-store";
 import { providerCheckSender } from "@/services/custody/signing/admitted-signer";
 import type { CustodyCredential } from "@/services/custody/signing/safe-proxy-sender";
 import type { Env } from "@/types/env";
@@ -102,15 +101,12 @@ export async function credentialFingerprint(registration: ByokRegistration): Pro
 
 /**
  * The exact secret version a stored credential is held under, which Safe Proxy authenticates its
- * requests with. Only a credential in the external secret store has one.
+ * requests with.
  *
  * @throws 500 for a credential with no stored secret version.
  */
-export function byokCredentialRef(row: {
-  storageBackend: CredentialSecretStorageBackend;
-  secretVersionRef: string | null;
-}): CustodyCredential {
-  if (row.storageBackend !== "gcp_secret_manager" || row.secretVersionRef === null) {
+export function byokCredentialRef(row: { secretVersionRef: string | null }): CustodyCredential {
+  if (row.secretVersionRef === null) {
     throw internalError("Custody credential has no stored secret version");
   }
   return { mode: "byok", ref: row.secretVersionRef };

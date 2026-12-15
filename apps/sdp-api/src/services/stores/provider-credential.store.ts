@@ -35,7 +35,6 @@ export interface ProviderCredentialRow {
 export interface LifecycleCredentialRow extends ProviderCredentialRow {
   provider: "privy" | "fireblocks";
   source: "stored" | "runtime";
-  storage_backend: StoredCredentialSecret["storageBackend"];
   deactivated_at: string | null;
   last_validated_at: string | null;
   last_failed_at: string | null;
@@ -45,7 +44,6 @@ export interface LifecycleCredentialRow extends ProviderCredentialRow {
 export interface LifecycleCredentialWithSecretRow extends LifecycleCredentialRow {
   secret_ref: string | null;
   secret_version_ref: string | null;
-  encrypted_secret_payload: string | null;
   /** What the credential authenticates as, recorded at submission; null only on a terminal row. */
   credential_fingerprint: string | null;
 }
@@ -115,10 +113,8 @@ export interface InstallationConnectionState extends CustodyConnectionRow {
   credential_version: number;
   credential_scope: "organization" | "project";
   credential_project_id: string | null;
-  credential_storage_backend: StoredCredentialSecret["storageBackend"];
   credential_secret_ref: string | null;
   credential_secret_version_ref: string | null;
-  credential_encrypted_secret_payload: string | null;
   credential_display_metadata: unknown;
   /** What the credential authenticates as, recorded at submission; null only on a terminal row. */
   credential_fingerprint: string | null;
@@ -237,7 +233,7 @@ export class ProviderCredentialStore {
   ): Promise<LifecycleCredentialRow | null> {
     return this.db.queryOne<LifecycleCredentialRow>(
       `SELECT id, organization_id, project_id, provider, label, scope, scope_key,
-              source, storage_backend, display_metadata, status, credential_version,
+              source, display_metadata, status, credential_version,
               rotated_from_provider_credential_id, idempotency_key,
               idempotency_fingerprint, deactivated_at, last_validated_at,
               last_failed_at, last_failure_code, secret_retention_expires_at, created_at
@@ -254,8 +250,7 @@ export class ProviderCredentialStore {
   ): Promise<LifecycleCredentialWithSecretRow | null> {
     return this.db.queryOne<LifecycleCredentialWithSecretRow>(
       `SELECT id, organization_id, project_id, provider, label, scope, scope_key,
-              source, storage_backend, secret_ref, secret_version_ref,
-              encrypted_secret_payload, credential_fingerprint,
+              source, secret_ref, secret_version_ref, credential_fingerprint,
               display_metadata, status, credential_version,
               rotated_from_provider_credential_id, idempotency_key,
               idempotency_fingerprint, deactivated_at, last_validated_at,
@@ -270,7 +265,7 @@ export class ProviderCredentialStore {
     const row = await this.db.queryOne<{ secret_ref: string }>(
       `SELECT secret_ref FROM provider_credentials
        WHERE id = ? AND organization_id = ? AND provider IN ('privy', 'fireblocks')
-         AND source = 'stored' AND storage_backend = 'gcp_secret_manager'
+         AND source = 'stored'
          AND secret_ref IS NOT NULL AND secret_version_ref IS NOT NULL`,
       [credentialId, organizationId]
     );
@@ -387,7 +382,7 @@ export class ProviderCredentialStore {
   ): Promise<LifecycleCredentialRow | null> {
     return this.db.queryOne<LifecycleCredentialRow>(
       `SELECT id, organization_id, project_id, provider, label, scope, scope_key,
-              source, storage_backend, display_metadata, status, credential_version,
+              source, display_metadata, status, credential_version,
               rotated_from_provider_credential_id, idempotency_key,
               idempotency_fingerprint, deactivated_at, last_validated_at,
               last_failed_at, last_failure_code, secret_retention_expires_at, created_at
@@ -424,11 +419,8 @@ export class ProviderCredentialStore {
       (await this.db.execute(
         `UPDATE provider_credentials
          SET status = 'failed_validation',
-             encrypted_secret_payload =
-               CASE WHEN storage_backend = 'encrypted_db' THEN NULL
-                    ELSE encrypted_secret_payload END,
              secret_retention_expires_at =
-               CASE WHEN storage_backend = 'gcp_secret_manager' THEN sdp_iso_now()
+               CASE WHEN secret_ref IS NOT NULL THEN sdp_iso_now()
                     ELSE secret_retention_expires_at END,
              last_failed_at = sdp_iso_now(),
              last_failure_code = ?,
@@ -569,11 +561,8 @@ export class ProviderCredentialStore {
       (await this.db.execute(
         `UPDATE provider_credentials candidate
          SET status = 'deactivated',
-             encrypted_secret_payload =
-               CASE WHEN storage_backend = 'encrypted_db' THEN NULL
-                    ELSE encrypted_secret_payload END,
              secret_retention_expires_at =
-               CASE WHEN storage_backend = 'gcp_secret_manager' THEN sdp_iso_now()
+               CASE WHEN secret_ref IS NOT NULL THEN sdp_iso_now()
                     ELSE secret_retention_expires_at END,
              deactivated_at = sdp_iso_now(), updated_at = sdp_iso_now()
          WHERE candidate.id = ?
@@ -761,10 +750,8 @@ export class ProviderCredentialStore {
               pc.credential_version,
               pc.scope AS credential_scope,
               pc.project_id AS credential_project_id,
-              pc.storage_backend AS credential_storage_backend,
               pc.secret_ref AS credential_secret_ref,
               pc.secret_version_ref AS credential_secret_version_ref,
-              pc.encrypted_secret_payload AS credential_encrypted_secret_payload,
               pc.display_metadata AS credential_display_metadata,
               pc.credential_fingerprint,
               pc.created_at AS credential_created_at,
@@ -982,9 +969,6 @@ export class ProviderCredentialStore {
     const credential = await this.db.queryOne<ProviderCredentialRow>(
       `UPDATE provider_credentials
        SET status = 'failed_validation',
-           encrypted_secret_payload =
-             CASE WHEN storage_backend = 'encrypted_db' THEN NULL
-                  ELSE encrypted_secret_payload END,
            last_failed_at = sdp_iso_now(),
            last_failure_code = ?,
            updated_at = sdp_iso_now()
@@ -1075,9 +1059,6 @@ export class ProviderCredentialStore {
     const updatedCredential = await this.db.execute(
       `UPDATE provider_credentials
        SET status = 'deactivated',
-           encrypted_secret_payload =
-             CASE WHEN storage_backend = 'encrypted_db' THEN NULL
-                  ELSE encrypted_secret_payload END,
            deactivated_at = sdp_iso_now(),
            updated_at = sdp_iso_now()
        WHERE id = ?
@@ -1116,13 +1097,13 @@ export class ProviderCredentialStore {
     const row = await this.db.queryOne<ProviderCredentialRow>(
       `INSERT INTO provider_credentials (
          id, organization_id, project_id, provider, label, scope, source,
-         storage_backend, secret_ref, secret_version_ref, encrypted_secret_payload,
+         secret_ref, secret_version_ref,
          credential_fingerprint, display_metadata, status, credential_version,
          rotated_from_provider_credential_id, idempotency_key,
-         idempotency_fingerprint, created_by, secret_next_scan_at
+         idempotency_fingerprint, created_by, secret_next_scan_at, secret_initial_cleanup
        ) VALUES (
          ?, ?, ?, ?, ?, ?, ?,
-         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN clock_timestamp() ELSE NULL END
+         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN clock_timestamp() ELSE NULL END, ?
        )
        RETURNING id, organization_id, project_id, provider, label, scope, scope_key,
                  display_metadata, status, credential_version,
@@ -1136,10 +1117,8 @@ export class ProviderCredentialStore {
         params.label,
         params.scope,
         params.source,
-        params.stored.storageBackend,
-        params.stored.secretRef ?? null,
+        params.stored.secretRef,
         params.stored.secretVersionRef ?? null,
-        params.stored.encryptedSecretPayload ?? null,
         params.credentialFingerprint,
         JSON.stringify(params.displayMetadata),
         params.status ?? "pending",
@@ -1149,6 +1128,8 @@ export class ProviderCredentialStore {
         params.idempotencyFingerprint,
         params.createdBy,
         params.ownsGcpContainer ?? false,
+        // A Fireblocks join leaves the generated signing key alongside the joined version.
+        params.ownsGcpContainer && params.provider === "fireblocks" ? "fireblocks_key" : "none",
       ]
     );
 
@@ -1188,7 +1169,7 @@ export class ProviderCredentialStore {
       `UPDATE provider_credentials
        SET status = 'pending', secret_version_ref = ?, updated_at = sdp_iso_now()
        WHERE id = ? AND organization_id = ? AND provider IN ('privy', 'fireblocks')
-         AND status = 'creating' AND source = 'stored' AND storage_backend = 'gcp_secret_manager'
+         AND status = 'creating' AND source = 'stored'
          AND secret_ref = ? AND secret_version_ref IS NULL
        RETURNING id, organization_id, project_id, provider, label, scope, scope_key,
                  display_metadata, status, credential_version,
@@ -1209,7 +1190,7 @@ export class ProviderCredentialStore {
              last_failed_at = sdp_iso_now(), last_failure_code = 'secret_creation_abandoned',
              secret_retention_expires_at = sdp_iso_now(), updated_at = sdp_iso_now()
          WHERE pc.id = ? AND pc.organization_id = ? AND pc.provider IN ('privy', 'fireblocks')
-           AND pc.status = 'creating' AND pc.storage_backend = 'gcp_secret_manager'
+           AND pc.status = 'creating' AND pc.secret_ref IS NOT NULL
            AND NOT EXISTS (
              SELECT 1 FROM custody_connections c
              WHERE c.provider_credential_id = pc.id AND c.status <> 'deactivated'

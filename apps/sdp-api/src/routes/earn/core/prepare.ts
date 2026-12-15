@@ -1,5 +1,6 @@
 import { supportsVaultDirect } from "@sdp/earn/capabilities";
 import { notImplemented } from "@sdp/earn/errors";
+import type { EarnVaultPositionSnapshot } from "@sdp/earn/types";
 import { compareDecimalAmounts } from "@sdp/payments/decimal";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
@@ -81,8 +82,12 @@ import {
   selectStrategyWithdrawal,
   type WithdrawalRouteRequest,
 } from "@/services/earn/strategy-queued-operations.service";
-import { strategySharesForTokenAmount } from "@/services/earn/strategy-terms";
+import {
+  assertStrategyTokenAmount,
+  strategySharesForTokenAmount,
+} from "@/services/earn/strategy-terms";
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
+import { rethrowVaultProviderFailure } from "@/services/earn/vault-refusals";
 import { resolveVaultSponsorship, type VaultFeeMode } from "@/services/earn/vault-sponsorship";
 import {
   buildWalletDepositTransaction,
@@ -261,6 +266,7 @@ async function preparedTransactionAction(
   source: EarnStrategySource,
   built: WalletBuiltTransaction | PreparedQueuedStrategyTransaction,
   terms: OperationTerms,
+  fee: VaultFeeMode | undefined,
   kind: "earn.strategy_transaction" | "earn.queued_transaction"
 ): Promise<PreparedOperationAction> {
   const { transaction, lastValidBlockHeight, feeMode } =
@@ -275,6 +281,12 @@ async function preparedTransactionAction(
           lastValidBlockHeight: built.last_valid_block_height,
           feeMode: built.fee_mode,
         };
+  // The provider sets compute pricing and can add instructions after approval.
+  // Pricing SDP's input message would understate the wallet's liability.
+  if (fee?.kind === "provider-executed") {
+    terms.fees = null;
+    return { nextAction: { type: "submit" }, terms, buildRef: { kind, id: built.id } };
+  }
   const startedAt = Date.now();
   try {
     const { fee } = await getTransactionNetworkFee(
@@ -366,7 +378,9 @@ async function prepareDepositAction(
     { sourceTokenMint: intent.amount.mint, swapSlippageBps: intent.slippageBps },
     tokenMint
   );
+  if (swap === null) assertStrategyTokenAmount(intent.amount, "deposit");
   const policy = earnDepositSlippagePolicy(provider, actor.environment, strategy.host_cluster);
+  const signing = await strategySigning(c, resolved, "earn.deposit", provider, swap !== null);
   const result = await buildWalletDepositTransaction(c.env, {
     ...context,
     provider,
@@ -383,7 +397,7 @@ async function prepareDepositAction(
     label: strategy.name,
     amount: intent.amount.value,
     slippageBps: intent.slippageBps ?? policy?.defaultToleranceBps ?? DEFAULT_DEPOSIT_SLIPPAGE_BPS,
-    ...(await strategySigning(c, resolved, "earn.deposit", provider, swap !== null)),
+    ...signing,
     swap: swap ?? undefined,
   });
   const terms = emptyTerms();
@@ -399,7 +413,13 @@ async function prepareDepositAction(
     terms.estimate = { mint: strategy.share_mint, value: result.quote.sharesOut };
   if (result.built.min_shares_out !== null)
     terms.minimum = { mint: strategy.share_mint, value: result.built.min_shares_out };
-  return preparedTransactionAction(source, result.built, terms, "earn.strategy_transaction");
+  return preparedTransactionAction(
+    source,
+    result.built,
+    terms,
+    signing.fee,
+    "earn.strategy_transaction"
+  );
 }
 
 type WithdrawalPosition = EarnPositionRow & {
@@ -438,10 +458,15 @@ async function readWithdrawalHolding(
   const client = resolveEarnExecutionClient(c.env, position.provider, deadline);
   if (client === null || !supportsVaultDirect(client))
     throw notImplemented(position.provider, "strategy positions");
-  const holdings = await client.readVaultPositions(earnRuntime(c.env), {
-    owner: source.ownerAddress,
-    providerReferences: [position.strategy_reference],
-  });
+  let holdings: EarnVaultPositionSnapshot[];
+  try {
+    holdings = await client.readVaultPositions(earnRuntime(c.env), {
+      owner: source.ownerAddress,
+      providerReferences: [position.strategy_reference],
+    });
+  } catch (cause) {
+    rethrowVaultProviderFailure(cause);
+  }
   const holding = holdings.find(
     (row) =>
       row.providerReference === position.strategy_reference && row.owner === source.ownerAddress
@@ -479,8 +504,6 @@ async function sharesForTokenWithdrawal(
   position: WithdrawalPosition,
   amount: { mint: string; value: string }
 ): Promise<string> {
-  if (amount.mint !== position.token_mint)
-    throw badRequest("Withdrawal amount must use the strategy's deposit token");
   if (holding.tokenValue === undefined || compareDecimalAmounts(holding.tokenValue, "0") <= 0)
     throw badRequest("Strategy token value is unavailable");
   return strategySharesForTokenAmount({
@@ -498,6 +521,11 @@ async function withdrawalAmounts(
 ): Promise<WithdrawalAmounts> {
   const { intent, source } = resolved;
   const { amount } = intent;
+  if (amount.kind === "token") {
+    if (amount.mint !== position.token_mint)
+      throw badRequest("Withdrawal amount must use the strategy's deposit token");
+    assertStrategyTokenAmount(amount, "withdraw");
+  }
   const discovered = parseDiscoveredEarnPositionLocator(position.id) !== null;
   const amounts: WithdrawalAmounts = { discovered };
   if (amount.kind === "shares" && !discovered) {
@@ -659,7 +687,7 @@ async function buildRecoveryAction(
     terms.minimum = null;
     terms.description =
       "Release the wallet's current pending redemption at execution, including any replacement request. Available wYLDS stays in the wallet; this does not return PRIME or pay USDC.";
-    return preparedTransactionAction(source, built, terms, "earn.queued_transaction");
+    return preparedTransactionAction(source, built, terms, signing.fee, "earn.queued_transaction");
   }
   if (selected.recovery === undefined) throw internalError("Escrow recovery request is missing");
   const built = await prepareQueuedStrategyRecovery(c.env, {
@@ -670,7 +698,7 @@ async function buildRecoveryAction(
     ...signing,
   });
   terms.inputAmount = { mint: selected.recovery.share_mint, value: selected.recovery.shares };
-  return preparedTransactionAction(source, built, terms, "earn.queued_transaction");
+  return preparedTransactionAction(source, built, terms, signing.fee, "earn.queued_transaction");
 }
 
 async function buildSelectedWithdrawalAction(
@@ -690,11 +718,12 @@ async function buildSelectedWithdrawalAction(
   const provider = findEarnProviderId(position.provider);
   if (selected.kind === "queued") {
     if (selected.terms === undefined) throw internalError("Queued withdrawal terms are missing");
+    const signing = await strategySigning(c, resolved, "earn.queued_withdraw_request", provider);
     const built = await prepareQueuedStrategyWithdrawal(c.env, {
       actor: context,
       position: queuedPosition,
       terms: selected.terms,
-      ...(await strategySigning(c, resolved, "earn.queued_withdraw_request", provider)),
+      ...signing,
       discoveredStrategyId: discovered ? (position.strategy_id ?? undefined) : undefined,
     });
     if (built.build.quoted_assets !== null)
@@ -702,9 +731,10 @@ async function buildSelectedWithdrawalAction(
         mint: built.build.token_mint,
         value: built.build.quoted_assets,
       };
-    return preparedTransactionAction(source, built, terms, "earn.queued_transaction");
+    return preparedTransactionAction(source, built, terms, signing.fee, "earn.queued_transaction");
   }
   if (shares === undefined) throw internalError("Direct withdrawal has no share amount");
+  const signing = await strategySigning(c, resolved, "earn.withdraw", provider);
   const built = await buildWalletWithdrawalTransaction(c.env, {
     ...context,
     provider: position.provider,
@@ -722,9 +752,9 @@ async function buildSelectedWithdrawalAction(
     shareAtaRentFunder: position.share_ata_rent_funder,
     shares,
     minAmountOut: terms.minimum?.value,
-    ...(await strategySigning(c, resolved, "earn.withdraw", provider)),
+    ...signing,
   });
-  return preparedTransactionAction(source, built, terms, "earn.strategy_transaction");
+  return preparedTransactionAction(source, built, terms, signing.fee, "earn.strategy_transaction");
 }
 
 /** Refresh's dispatcher; never signs or broadcasts. */

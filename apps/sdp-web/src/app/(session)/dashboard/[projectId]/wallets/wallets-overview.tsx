@@ -41,6 +41,7 @@ import { useUrlSearchInput } from "@/lib/use-url-search-input";
 import { syncWalletFavorites, type WalletFavorite } from "@/lib/wallet-favorites";
 import { useWalletFavoriteToggle } from "./use-wallet-favorite-toggle";
 import { WalletActionsMenu } from "./wallet-actions-menu";
+import { WalletAddressQrButton } from "./wallet-address-qr-button";
 import { WalletFavoriteButton } from "./wallet-favorite-button";
 import { WalletProviderMark } from "./wallet-provider-mark";
 import {
@@ -107,7 +108,7 @@ function toFavorite(item: WalletItem): WalletFavorite {
 /** The same test the wallet page uses: a known provider says; an unknown one is the local signer. */
 function walletSupportsSignerCheck(item: WalletItem): boolean {
   return item.provider
-    ? getCustodyProviderEntry(item.provider).supportsSigning
+    ? getCustodyProviderEntry(item.provider).technicalCapabilities.supportsSynchronousSigning
     : !item.wallet.provider;
 }
 
@@ -124,6 +125,7 @@ function WalletRowActions({
 }) {
   return (
     <div className="relative z-10 flex items-center">
+      <WalletAddressQrButton address={item.wallet.publicKey} walletName={toFavorite(item).name} />
       {canPin ? (
         <WalletFavoriteButton
           favorite={toFavorite(item)}

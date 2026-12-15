@@ -2,19 +2,36 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
 import { SERVED_CLUSTER } from "@/test/helpers/clusters";
+import {
+  DURABLE_NONCE_BODY,
+  fromVault,
+  SIGN_ONLY_BODY,
+  TRANSFER_BODY,
+} from "@/test/helpers/fireblocks-bodies";
 import { matchEndpoint } from "./match";
 import { PRIVY } from "./privy";
 
 const TRANSACTIONS = ["fireblocks", "POST", "/v1/transactions"] as const;
 
 const REFUSED_PROGRAM_CALLS = [
-  ["signOnly false", '{"operation":"PROGRAM_CALL","extraParameters":{"signOnly":false}}'],
-  ["signOnly omitted", '{"operation":"PROGRAM_CALL","extraParameters":{}}'],
-  ["signOnly not a boolean", '{"operation":"PROGRAM_CALL","extraParameters":{"signOnly":"true"}}'],
-  ["no extraParameters", '{"operation":"PROGRAM_CALL"}'],
+  [
+    "signOnly false without a durable nonce",
+    '"operation":"PROGRAM_CALL","extraParameters":{"signOnly":false}',
+  ],
+  [
+    "signOnly false with the durable nonce disabled",
+    '"operation":"PROGRAM_CALL","extraParameters":{"signOnly":false,"useDurableNonce":false}',
+  ],
+  [
+    "signOnly false with a non-boolean durable nonce",
+    '"operation":"PROGRAM_CALL","extraParameters":{"signOnly":false,"useDurableNonce":1}',
+  ],
+  ["signOnly omitted", '"operation":"PROGRAM_CALL","extraParameters":{}'],
+  ["signOnly not a boolean", '"operation":"PROGRAM_CALL","extraParameters":{"signOnly":"true"}'],
+  ["no extraParameters", '"operation":"PROGRAM_CALL"'],
   [
     "a second nested key that differs from signOnly only in case",
-    '{"operation":"PROGRAM_CALL","extraParameters":{"signOnly":true,"SignOnly":false}}',
+    '"operation":"PROGRAM_CALL","extraParameters":{"signOnly":true,"SignOnly":false}',
   ],
 ] as const;
 
@@ -41,19 +58,19 @@ const cases = [
   [
     "refuses a body-rule value not allowed",
     ...TRANSACTIONS,
-    '{"operation":"RAW"}',
+    fromVault('"operation":"RAW"'),
     "body_not_allowed",
   ],
   [
     "refuses a second key that differs from the ruled field only in case",
     ...TRANSACTIONS,
-    '{"operation":"TRANSFER","Operation":"PROGRAM_CALL"}',
+    fromVault('"operation":"TRANSFER","Operation":"PROGRAM_CALL"'),
     "body_not_allowed",
   ],
   [
     "refuses a ruled body not in the exact form JSON.stringify writes",
     ...TRANSACTIONS,
-    '{"operation":"BURN","operation":"TRANSFER"}',
+    fromVault('"operation":"BURN","operation":"TRANSFER"'),
     "body_not_allowed",
   ],
   [
@@ -66,18 +83,53 @@ const cases = [
   ],
   ...REFUSED_PROGRAM_CALLS.map(
     ([what, body]) =>
-      [`refuses PROGRAM_CALL with ${what}`, ...TRANSACTIONS, body, "body_not_allowed"] as const
+      [
+        `refuses PROGRAM_CALL with ${what}`,
+        ...TRANSACTIONS,
+        fromVault(body),
+        "body_not_allowed",
+      ] as const
   ),
+  [
+    "refuses a sign-only PROGRAM_CALL with no vault source",
+    ...TRANSACTIONS,
+    '{"operation":"PROGRAM_CALL","extraParameters":{"signOnly":true}}',
+    "body_not_allowed",
+  ],
+  [
+    "refuses TRANSFER with no vault source",
+    ...TRANSACTIONS,
+    '{"operation":"TRANSFER"}',
+    "body_not_allowed",
+  ],
+  [
+    "refuses TRANSFER from a source other than a vault account",
+    ...TRANSACTIONS,
+    '{"operation":"TRANSFER","source":{"type":"EXCHANGE_ACCOUNT","id":"41"}}',
+    "body_not_allowed",
+  ],
   [
     "matches a sign-only PROGRAM_CALL to its own endpoint",
     ...TRANSACTIONS,
-    '{"operation":"PROGRAM_CALL","extraParameters":{"signOnly":true}}',
+    SIGN_ONLY_BODY,
     "/v1/transactions for api cron",
+  ],
+  [
+    "matches the durable-nonce PROGRAM_CALL the provider executes to its own endpoint",
+    ...TRANSACTIONS,
+    DURABLE_NONCE_BODY,
+    "/v1/transactions for api cron",
+  ],
+  [
+    "refuses a durable-nonce PROGRAM_CALL with no vault source",
+    ...TRANSACTIONS,
+    '{"operation":"PROGRAM_CALL","extraParameters":{"signOnly":false,"useDurableNonce":true}}',
+    "body_not_allowed",
   ],
   [
     "matches TRANSFER to its own endpoint",
     ...TRANSACTIONS,
-    '{"operation":"TRANSFER"}',
+    TRANSFER_BODY,
     "/v1/transactions for api",
   ],
 ] as const;
@@ -106,4 +158,30 @@ it("matchEndpoint yields the host a provider declares for the cluster and refuse
     ...declared,
     "cluster_not_allowed",
   ]);
+});
+
+it("matchEndpoint names the wallet or vault an allowed call acts on, from its path or its body", () => {
+  const resource = (provider: string, method: string, path: string, body: string) => {
+    const result = matchEndpoint({ provider, cluster: SERVED_CLUSTER, method, path, body });
+    assert.ok(result.allowed, `${method} ${path} is allowed`);
+    return result.resource;
+  };
+  assert.deepEqual(
+    [
+      resource("privy", "POST", "/v1/wallets/wal_9/rpc", '{"method":"signTransaction"}'),
+      resource("fireblocks", "GET", "/v1/vault/accounts/12/SOL_TEST/addresses_paginated", ""),
+      resource(...TRANSACTIONS, SIGN_ONLY_BODY),
+      resource(...TRANSACTIONS, DURABLE_NONCE_BODY),
+      resource(...TRANSACTIONS, TRANSFER_BODY),
+      resource("privy", "GET", "/v1/wallets", ""),
+    ],
+    [
+      { wallet: "wal_9" },
+      { vault: "12", asset: "SOL_TEST" },
+      { vault: "41" },
+      { vault: "41" },
+      { vault: "41" },
+      {},
+    ]
+  );
 });

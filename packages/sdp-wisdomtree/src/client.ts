@@ -1,9 +1,6 @@
 import { badRequest } from "@sdp/earn/errors";
 import { WisdomTreeEarnClient } from "@sdp/earn/providers/wisdomtree/client";
-import {
-  getWisdomTreeOnReceiptWallet,
-  WISDOMTREE_DEPOSIT_INELIGIBLE_REASON,
-} from "@sdp/earn/providers/wisdomtree/connect";
+import { getWisdomTreeOnReceiptWallet } from "@sdp/earn/providers/wisdomtree/connect";
 import type {
   EarnDepositEligibilityInput,
   EarnProvenRpcResolver,
@@ -35,7 +32,7 @@ import {
 } from "@sdp/types/wisdomtree-programs";
 import { address, createNoopSigner } from "@solana/kit";
 import { createWisdomTreeChainReader, type WisdomTreeChainReader } from "./chain";
-import { hasWisdomTreeDepositCredential } from "./deposit-eligibility";
+import { readWisdomTreeOnChainEligibility } from "./deposit-eligibility";
 import { SdpWisdomTreeError } from "./errors";
 import { permittedPlanPrograms } from "./guards";
 import { buildWisdomTreeDepositPlan, buildWisdomTreeRedemptionPlan } from "./plan";
@@ -124,15 +121,14 @@ export class WisdomTreeVaultDirectClient
         const verdict = await super.checkDepositEligibility(ctx, input);
         if (!verdict.eligible) return verdict;
         const fund = this.fundFor(input.providerReference, runtime.cluster);
-        const eligible = await hasWisdomTreeDepositCredential(
+        const onChain = await readWisdomTreeOnChainEligibility(
           this.createReader(runtime.rpcUrl),
           fund,
-          input.owner
+          input.owner,
+          input.phase
         );
         assertActive();
-        return eligible
-          ? { eligible: true }
-          : { eligible: false, reason: WISDOMTREE_DEPOSIT_INELIGIBLE_REASON };
+        return onChain;
       }
     );
   }

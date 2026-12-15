@@ -2,9 +2,9 @@
 
 import { Button } from "@sdp/ui/button";
 import * as Sentry from "@sentry/nextjs";
-import { TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useTransition } from "react";
+import { ErrorPanel } from "@/components/error-panel";
 import { useTranslations } from "@/i18n/provider";
 
 // Without a boundary here, a throw in any dashboard page escapes all the way to
@@ -47,23 +47,17 @@ export default function DashboardError({
 
   return (
     <div className="flex h-full items-center justify-center p-6">
-      <div className="max-w-lg rounded-2xl border border-border-default bg-surface-raised p-6 text-center">
-        <span className="mx-auto flex h-9 w-9 items-center justify-center rounded-[10px] border border-border-subtle bg-fill-subtle text-warning">
-          <TriangleAlert className="h-[18px] w-[18px]" strokeWidth={1.75} />
-        </span>
-        {/* h2, not h1: the shell above this boundary already owns the page title. */}
-        <h2 className="mt-4 text-xl font-medium text-primary">{t("Error.viewTitle")}</h2>
-        <p className="mt-2 text-sm leading-6 text-tertiary">{t("Error.viewDescription")}</p>
-        <Button className="mt-5" disabled={isRetrying} onClick={retry} type="button">
+      {/* h2, not h1: the shell above this boundary already owns the page title. */}
+      <ErrorPanel
+        description={t("Error.viewDescription")}
+        headingLevel="h2"
+        reference={error.digest ? t("Error.reference", { digest: error.digest }) : undefined}
+        title={t("Error.viewTitle")}
+      >
+        <Button disabled={isRetrying} onClick={retry} type="button">
           {t("Error.tryAgain")}
         </Button>
-        {/* Quiet, but the one thing worth reading back to support. */}
-        {error.digest ? (
-          <p className="mt-4 text-xs text-tertiary">
-            {t("Error.reference", { digest: error.digest })}
-          </p>
-        ) : null}
-      </div>
+      </ErrorPanel>
     </div>
   );
 }

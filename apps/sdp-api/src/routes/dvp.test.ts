@@ -147,10 +147,10 @@ async function seedPartyConnectionWallet(id: string, createdAt: string) {
     db
       .prepare(`INSERT INTO provider_credentials
       (id, organization_id, project_id, provider, label, scope, source,
-       storage_backend, secret_ref, secret_version_ref, credential_fingerprint, status,
+       secret_ref, secret_version_ref, credential_fingerprint, status,
        credential_version, created_by)
       VALUES (?, ?, ?, 'privy', 'Own Privy', 'project', 'stored',
-              'gcp_secret_manager', ?, ?, ?, 'active', 1, ?)`)
+              ?, ?, ?, 'active', 1, ?)`)
       .bind(
         credentialId,
         PARTY_ORG.id,

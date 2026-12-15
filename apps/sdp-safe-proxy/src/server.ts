@@ -4,6 +4,7 @@ import { createGoogleIdentityKeys } from "@sdp/metadata-server/receiver";
 import { z } from "zod";
 import { gcpProjectIdSchema, secretPrefixSchema } from "./credentials/ref";
 import { createSecretManagerStore, hostProjectNumber } from "./credentials/secret-manager";
+import { logger } from "./logger";
 import { googleCaller } from "./middleware";
 import { startSafeProxy } from "./runtime";
 import { positiveInteger, readEnv } from "./utils";
@@ -13,22 +14,36 @@ import { positiveInteger, readEnv } from "./utils";
 
 const IDENTITY_TOKEN_LIFETIME_SECONDS = 3600;
 
-// Direct VPC egress can take time to come up. With JOSE's 5-second fetch
-// timeout, the attempts and waits fit within the Cloud Run startup probe window.
-const GOOGLE_KEY_RETRY_DELAYS_MS = [2_000, 4_000, 8_000, 16_000] as const;
-
-async function loadGoogleIdentityKeys() {
-  const keys = createGoogleIdentityKeys();
-  for (const delayMs of GOOGLE_KEY_RETRY_DELAYS_MS) {
+// Direct VPC egress can take minutes to come up. Cloud Run's startup probe
+// owns the deadline. Keep retrying one fetch at a time until then.
+async function loadGoogleIdentityKeys(
+  keys: ReturnType<typeof createGoogleIdentityKeys>,
+  signal: AbortSignal
+): Promise<void> {
+  let delayMs = 2_000;
+  for (let attempt = 1; !signal.aborted; attempt++) {
     try {
       await keys.reload();
-      return keys;
-    } catch {
-      await sleep(delayMs);
+    } catch (error) {
+      if (signal.aborted) return;
+      logger.warn(
+        {
+          severity: "WARNING",
+          attempt,
+          retry_in_ms: delayMs,
+          error: error instanceof Error ? error.name : "unknown",
+        },
+        "sdp_safe_proxy_identity_keys_retry"
+      );
+      await sleep(delayMs, undefined, { signal });
+      delayMs = Math.min(delayMs * 2, 16_000);
+      continue;
     }
+    if (attempt > 1) {
+      logger.info({ severity: "INFO", attempt }, "sdp_safe_proxy_identity_keys_recovered");
+    }
+    return;
   }
-  await keys.reload();
-  return keys;
 }
 
 await startSafeProxy(async () => {
@@ -50,8 +65,9 @@ await startSafeProxy(async () => {
     throw new Error("invalid settings: SAFE_PROXY_CRON_CALLER");
   }
   const projectNumber = await hostProjectNumber(cloud.GCP_SECRET_MANAGER_PROJECT_ID, fetch);
-  const keys = await loadGoogleIdentityKeys();
+  const keys = createGoogleIdentityKeys();
   return {
+    loadCallerKeys: (signal) => loadGoogleIdentityKeys(keys, signal),
     caller: googleCaller({
       audience: cloud.SAFE_PROXY_AUDIENCE,
       keys,

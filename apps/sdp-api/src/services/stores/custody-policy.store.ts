@@ -9,7 +9,6 @@ import {
 import { z } from "zod";
 import type { DatabaseExecutor } from "@/db/client";
 import { parsePostgresJson } from "@/db/postgres-utils";
-import type { CredentialSecretStorageBackend } from "@/services/credential-secret-store";
 
 const storedPolicySchema = z.object({
   credentialId: z.string(),
@@ -27,10 +26,8 @@ export interface PolicyCheckTarget {
   provider_credential_id: string;
   credential_version: number;
   source: "stored" | "runtime";
-  storage_backend: CredentialSecretStorageBackend;
   secret_ref: string | null;
   secret_version_ref: string | null;
-  encrypted_secret_payload: string | null;
   claim: string;
   /** The observation the wallet already holds, if any; audited writes compare against it. */
   previous_status: ProviderPolicyCheck["status"] | null;
@@ -70,8 +67,7 @@ export class CustodyPolicyStore {
       )
       SELECT w.id, w.wallet_id, c.organization_id, c.project_id, w.custody_connection_id,
         c.provider, c.provider_credential_id, pc.credential_version, pc.source,
-        pc.storage_backend, pc.secret_ref,
-        pc.secret_version_ref, pc.encrypted_secret_payload, w.policy_check_claimed_at::text AS claim,
+        pc.secret_ref, pc.secret_version_ref, w.policy_check_claimed_at::text AS claim,
         w.provider_policy->>'status' AS previous_status,
         w.provider_policy->>'reason' AS previous_reason,
         w.provider_policy->>'credentialId' AS previous_credential_id

@@ -67,15 +67,13 @@ function SettingsSectionSkeleton({
   titleWidth,
   aside,
   children,
-  ...attributes
 }: {
   titleWidth: string;
   aside?: ReactNode;
   children: ReactNode;
-  "data-loading-settings-onboarding"?: true;
 }) {
   return (
-    <section {...attributes} className="flex flex-col gap-3.5 pt-5.5">
+    <section className="flex flex-col gap-3.5 pt-5.5">
       <div className="flex h-8 items-center justify-between gap-3">
         <SkeletonBlock className={`h-5 ${titleWidth}`} />
         {aside}
@@ -117,7 +115,7 @@ export function SettingsPageSkeleton() {
         <SettingsRecordRowSkeleton valueWidth="w-32" />
         <SettingsRecordRowSkeleton valueWidth="w-48" />
       </SettingsSectionSkeleton>
-      <SettingsSectionSkeleton titleWidth="w-24" data-loading-settings-onboarding>
+      <SettingsSectionSkeleton titleWidth="w-24">
         <SettingsActionRowSkeleton
           control={<SkeletonBlock className="h-control-lg w-28 shrink-0 rounded-control" />}
         />

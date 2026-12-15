@@ -2,6 +2,7 @@ import { z } from "zod";
 import { type AllowedEndpoint, digits, type ProviderDeclaration, token } from "./endpoint";
 
 const ASSET = z.enum(["SOL", "SOL_TEST"]);
+const VAULT_SOURCE = z.looseObject({ type: z.literal("VAULT_ACCOUNT"), id: digits });
 
 const readVaultAddresses: AllowedEndpoint = {
   method: "GET",
@@ -109,10 +110,17 @@ const signProgramCall: AllowedEndpoint = {
   query: [],
   callers: ["api", "cron"],
   requestHeaders: ["idempotency-key"],
-  body: z.looseObject({
-    operation: z.literal("PROGRAM_CALL"),
-    extraParameters: z.looseObject({ signOnly: z.literal(true) }),
-  }),
+  // Older clients request sign-only. Current clients require Fireblocks to use a durable nonce.
+  body: z
+    .looseObject({
+      operation: z.literal("PROGRAM_CALL"),
+      source: VAULT_SOURCE,
+      extraParameters: z.discriminatedUnion("signOnly", [
+        z.looseObject({ signOnly: z.literal(true) }),
+        z.looseObject({ signOnly: z.literal(false), useDurableNonce: z.literal(true) }),
+      ]),
+    })
+    .transform((body) => ({ vault: body.source.id })),
 };
 
 const createTransfer: AllowedEndpoint = {
@@ -122,7 +130,9 @@ const createTransfer: AllowedEndpoint = {
   query: [],
   callers: ["api"],
   requestHeaders: ["idempotency-key"],
-  body: z.looseObject({ operation: z.literal("TRANSFER") }),
+  body: z
+    .looseObject({ operation: z.literal("TRANSFER"), source: VAULT_SOURCE })
+    .transform((body) => ({ vault: body.source.id })),
 };
 
 const readActivePolicy: AllowedEndpoint = {

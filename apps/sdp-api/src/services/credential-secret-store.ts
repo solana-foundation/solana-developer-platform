@@ -1,8 +1,5 @@
 import { z } from "zod";
-import { getDeploymentMode, type SdpDeploymentMode } from "@/lib/runtime-env";
 import type { Env } from "@/types/env";
-
-export type CredentialSecretStorageBackend = "gcp_secret_manager" | "encrypted_db";
 
 export type CredentialSecretPayload = Record<string, unknown>;
 
@@ -20,10 +17,8 @@ const gcpNotFoundSchema = z.object({
 });
 
 export interface StoredCredentialSecret {
-  storageBackend: CredentialSecretStorageBackend;
-  secretRef?: string;
+  secretRef: string;
   secretVersionRef?: string;
-  encryptedSecretPayload?: string;
 }
 
 export interface WriteCredentialSecretParams {
@@ -63,7 +58,6 @@ export interface CredentialSecretVersionPage {
 }
 
 export interface CredentialSecretStore {
-  readonly storageBackend: CredentialSecretStorageBackend;
   write(params: WriteCredentialSecretParams): Promise<StoredCredentialSecret>;
   read(params: ReadCredentialSecretParams): Promise<CredentialSecretPayload>;
   destroyVersion(params: DestroyCredentialSecretVersionParams): Promise<void>;
@@ -72,9 +66,8 @@ export interface CredentialSecretStore {
    * BEFORE anything external exists. Lets a caller record a durable cleanup
    * obligation ahead of the write, so no externally readable version can ever
    * outlive both the write's transaction and the record of its existence.
-   * Backends without an external artifact return null.
    */
-  predictFirstVersionRef(params: { providerCredentialId: string }): string | null;
+  predictFirstVersionRef(params: { providerCredentialId: string }): string;
   listVersions?(params: ListCredentialSecretVersionsParams): Promise<CredentialSecretVersionPage>;
 }
 
@@ -86,7 +79,6 @@ export class CredentialSecretStoreError extends Error {
       | "INVALID_SECRET_REF"
       | "MISSING_SECRET"
       | "SECRET_EXISTS"
-      | "UNSUPPORTED_OPERATION"
       | "UPSTREAM_ERROR"
   ) {
     super(message);
@@ -125,8 +117,6 @@ const projectNumberCache = new Map<string, string>();
 const GCP_REQUEST_TIMEOUT_MS = 10_000;
 
 export class GcpSecretManagerCredentialSecretStore implements CredentialSecretStore {
-  readonly storageBackend = "gcp_secret_manager" as const;
-
   private readonly apiBaseUrl: string;
   private readonly fetcher: typeof fetch;
   private readonly metadataTokenUrl: string;
@@ -174,7 +164,6 @@ export class GcpSecretManagerCredentialSecretStore implements CredentialSecretSt
     const versionRef = await this.addSecretVersion(secretRef, JSON.stringify(params.payload));
 
     return {
-      storageBackend: this.storageBackend,
       secretRef,
       secretVersionRef: versionRef,
     };
@@ -308,7 +297,7 @@ export class GcpSecretManagerCredentialSecretStore implements CredentialSecretSt
     }
   }
 
-  predictFirstVersionRef(params: { providerCredentialId: string }): string | null {
+  predictFirstVersionRef(params: { providerCredentialId: string }): string {
     const secretRef = buildGcpSecretRef({
       projectId: this.options.projectId,
       secretPrefix: this.options.secretPrefix,
@@ -560,24 +549,8 @@ function gcpRequestSignal(signal?: AbortSignal | null): AbortSignal {
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
-export function createCredentialSecretStore(
-  env: Env,
-  persistedBackend?: CredentialSecretStorageBackend
-): CredentialSecretStore {
-  const backend = persistedBackend ?? resolveCredentialSecretStoreBackend(env);
-  switch (backend) {
-    case "gcp_secret_manager":
-      return new GcpSecretManagerCredentialSecretStore(gcpCredentialSecretOptions(env));
-    case "encrypted_db":
-      throw new CredentialSecretStoreError(
-        "The encrypted_db credential store is no longer available",
-        "UNSUPPORTED_OPERATION"
-      );
-    default: {
-      const unhandled: never = backend;
-      throw new Error(`Unhandled credential storage backend: ${String(unhandled)}`);
-    }
-  }
+export function createCredentialSecretStore(env: Env): CredentialSecretStore {
+  return new GcpSecretManagerCredentialSecretStore(gcpCredentialSecretOptions(env));
 }
 
 /** Reserve this location durably before the first external write for this credential ID. */
@@ -586,7 +559,6 @@ export function prepareGcpCredentialSecret(
   providerCredentialId: string
 ): StoredCredentialSecret {
   return {
-    storageBackend: "gcp_secret_manager",
     secretRef: buildGcpSecretRef({ ...gcpCredentialSecretOptions(env), providerCredentialId }),
   };
 }
@@ -606,38 +578,6 @@ export function credentialSecretLocation(env: Env): CredentialSecretLocation {
 
 function gcpCredentialSecretOptions(env: Env): GcpSecretManagerCredentialSecretStoreOptions {
   return { ...credentialSecretLocation(env), apiBaseUrl: env.GCP_SECRET_MANAGER_API_BASE_URL };
-}
-
-const DEFAULT_CREDENTIAL_SECRET_STORE_BACKEND = {
-  managed: "gcp_secret_manager",
-  local: "encrypted_db",
-} as const satisfies Record<SdpDeploymentMode, CredentialSecretStorageBackend>;
-
-export function resolveCredentialSecretStoreBackend(env: Env): CredentialSecretStorageBackend {
-  const configured = env.CREDENTIAL_SECRET_STORE_BACKEND;
-  if (configured) {
-    if (configured !== "gcp_secret_manager" && configured !== "encrypted_db") {
-      throw new CredentialSecretStoreError(
-        `Invalid CREDENTIAL_SECRET_STORE_BACKEND: ${configured}`,
-        "INVALID_CONFIGURATION"
-      );
-    }
-
-    return configured;
-  }
-
-  try {
-    return DEFAULT_CREDENTIAL_SECRET_STORE_BACKEND[getDeploymentMode(env)];
-  } catch (error) {
-    if (error instanceof CredentialSecretStoreError) {
-      throw error;
-    }
-
-    throw new CredentialSecretStoreError(
-      error instanceof Error ? error.message : "Invalid deployment mode configuration",
-      "INVALID_CONFIGURATION"
-    );
-  }
 }
 
 function buildGcpSecretRef(params: {

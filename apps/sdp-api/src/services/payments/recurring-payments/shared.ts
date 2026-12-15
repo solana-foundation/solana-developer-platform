@@ -10,6 +10,7 @@ import {
 } from "@sdp/rpc/solana";
 import { withTransientRpcRetry } from "@sdp/rpc/transient";
 import { assertValidAddress } from "@sdp/solana/address";
+import { buildTransactionMessage } from "@sdp/solana/transaction-message";
 import type { ApiKeyWalletScope, SdpEnvironment } from "@sdp/types/api-keys";
 import type { MovementOf, WaistMovement } from "@sdp/types/movements";
 import type { PreparedPaymentSubscriptionTransaction } from "@sdp/types/payments";
@@ -17,10 +18,8 @@ import { SOL_MINT, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens
 import {
   type Address,
   addSignersToTransactionMessage,
-  appendTransactionMessageInstructions,
   assertIsSignature,
   compileTransaction,
-  createTransactionMessage,
   getBase64EncodedWireTransaction,
   getTransactionEncoder,
   type Instruction,
@@ -28,8 +27,6 @@ import {
   partiallySignTransactionMessageWithSigners,
   pipe,
   type Signature,
-  setTransactionMessageFeePayer,
-  setTransactionMessageLifetimeUsingBlockhash,
   type TransactionSigner,
 } from "@solana/kit";
 import { findPlanPda, type SubscriptionDelegation } from "@solana/subscriptions";
@@ -201,12 +198,11 @@ export async function buildPreparedSubscriptionTransaction(
   const rpc = createClusterRpc();
   const { blockhash, lastValidBlockHeight } = await getRecentBlockhash(rpc, "confirmed");
 
-  const message = pipe(
-    createTransactionMessage({ version: 0 }),
-    (m) => setTransactionMessageFeePayer(feePayer, m),
-    (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash, lastValidBlockHeight }, m),
-    (m) => appendTransactionMessageInstructions(instructions, m)
-  );
+  const message = buildTransactionMessage({
+    feePayer,
+    lifetime: { blockhash, lastValidBlockHeight },
+    instructions,
+  });
   const compiled = compileTransaction(message);
   const signers = new Set<string>([...requiredSigners.map(String), String(feePayer)]);
 
@@ -340,10 +336,11 @@ export async function sendCustodySignedSubscriptionInstructions<
   );
   const feePayer = input.feePayer ?? (await feePayment.getFeePayer());
   const message = pipe(
-    createTransactionMessage({ version: 0 }),
-    (m) => setTransactionMessageFeePayer(feePayer, m),
-    (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash, lastValidBlockHeight }, m),
-    (m) => appendTransactionMessageInstructions(input.instructions, m),
+    buildTransactionMessage({
+      feePayer,
+      lifetime: { blockhash, lastValidBlockHeight },
+      instructions: input.instructions,
+    }),
     (m) => addSignersToTransactionMessage([signer], m)
   );
   const partiallySigned = await partiallySignTransactionMessageWithSigners(message);

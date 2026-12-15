@@ -159,8 +159,33 @@ async function refreshProviderMetrics(
 ): Promise<void> {
   const logContext = { provider: client.provider, environment: ctx.environment };
 
+  // Read the stored rows BEFORE the provider request. A row awaiting its first
+  // refresh is confirmed only by a refresh that already saw it: an insert can
+  // stay invisible well after its statement time, and a provider read that
+  // started before the row was visible may predate its figures. The same rows
+  // feed the figure anomaly check below. Unreadable rows confirm nothing.
+  let stored: Awaited<ReturnType<EarnRepository["listStrategyFigures"]>> | undefined;
+  try {
+    stored = await repo.listStrategyFigures({
+      provider: client.provider,
+      environment: ctx.environment,
+    });
+  } catch (err) {
+    getLogger().warn(
+      { ...logContext, error: err instanceof Error ? err.message : String(err) },
+      "refreshEarnStrategyMetrics: stored figures unreadable; skipping confirmation and the anomaly check"
+    );
+  }
+  const storedIdByReference = new Map(
+    (stored ?? []).map((row) => [row.provider_reference, row.id])
+  );
+
   let metrics: ProviderStrategyMetrics[] | undefined;
   const startedAt = Date.now();
+  // Stamped when the read STARTS: the repository applies these figures only if
+  // no write already holds figures read later, so a slow response can never
+  // replace newer ones (the catalogue sync stamps the same way).
+  const observedAt = new Date(startedAt).toISOString();
   try {
     metrics = await withDeadline(
       client.listStrategyMetrics(ctx),
@@ -203,16 +228,11 @@ async function refreshProviderMetrics(
     return;
   }
 
-  const observedAt = new Date().toISOString();
   // Figure anomaly check (PRO-1867) against the stored shelf BEFORE the
   // writes. Read-only and never fatal; entries for references the catalogue
   // does not hold are skipped exactly as the update below no-ops on them.
   let anomalies = 0;
-  try {
-    const stored = await repo.listStrategyFigures({
-      provider: client.provider,
-      environment: ctx.environment,
-    });
+  if (stored !== undefined) {
     anomalies = reportFigureAnomalies({
       source: "metrics_refresh",
       provider: client.provider,
@@ -229,11 +249,6 @@ async function refreshProviderMetrics(
         tvlUsd: entry.riskMetadata?.tvlUsd,
       })),
     });
-  } catch (err) {
-    getLogger().warn(
-      { ...logContext, error: err instanceof Error ? err.message : String(err) },
-      "refreshEarnStrategyMetrics: skipped figure anomaly check, stored figures unreadable"
-    );
   }
 
   let updated = 0;
@@ -247,6 +262,8 @@ async function refreshProviderMetrics(
     currentApy: entry.currentApy ?? null,
     rateObservedAt: entry.currentApy === undefined ? null : observedAt,
     riskMetadata: entry.riskMetadata ?? {},
+    observedAt,
+    confirmableStrategyId: storedIdByReference.get(entry.providerReference) ?? null,
   }));
   try {
     updated = await repo.updateStrategyMetricsBatch(updates);

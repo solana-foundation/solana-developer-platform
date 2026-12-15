@@ -134,17 +134,20 @@ refresh is update-only.
 
 ### Vault composition cache
 
-`refresh-earn-compositions` runs every five minutes. Providers opt in through
-`EarnCompositionProvider`; Kamino reads its public
+`refresh-earn-compositions` runs once per worker every five minutes outside any
+cluster scope. Providers opt in through `EarnCompositionProvider`. Kamino
+reads its public
 `GET /kvaults/vaults/{vault}/allocations` endpoint for actual reserve percentages
 and the idle share. These are public descriptions, never execution inputs.
 
 The `earn_vault_compositions` Postgres table keys snapshots by provider, vault
-reference and host cluster. An atomic slot claim deduplicates worker replicas
-and sandbox mainnet mirrors; only admitted, non-deprecated catalogue rows are
-claimed. Up to 100 due vaults are processed per registration with six concurrent
-reads and a ten-second HTTP deadline per vault. A failed read keeps the previous
-snapshot; older observations and late workers cannot replace a newer snapshot.
+reference and host cluster. For each provider the global job combines the
+deployment's enabled catalogues, filters out deprecated rows and unsupported
+clusters, and counts a mainnet vault and its sandbox preview once. It selects
+up to 100 due vaults per provider, oldest attempt first. Replicas claim them
+atomically in primary-key order. Each worker runs up to six concurrent vault
+reads. A failed read keeps the previous snapshot. Older observations and late
+workers cannot replace a newer snapshot.
 `asOf` records the provider's observation, and `fetchedAt` the successful read.
 The hourly catalogue sync never rewrites either marker.
 

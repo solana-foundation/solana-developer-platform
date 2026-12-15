@@ -1,4 +1,6 @@
+import type { PaymentsDashboardWallet } from "@sdp/types/payments";
 import type { ApiKeyDetail } from "@/app/(session)/dashboard/[projectId]/api-keys/api-keys.data";
+import { syntheticWalletAddress } from "./wallets";
 
 /**
  * An active Sandbox key on every wallet, as the API answers it; a list row is the same key less
@@ -21,5 +23,19 @@ export function testApiKey(overrides: Partial<ApiKeyDetail>): ApiKeyDetail {
     createdAt: "2026-11-01T00:00:00.000Z",
     allowedIps: null,
     ...overrides,
+  };
+}
+
+export function testApiKeyWallet(
+  id: string,
+  label: string,
+  index: number
+): PaymentsDashboardWallet {
+  return {
+    id,
+    walletId: id,
+    publicKey: syntheticWalletAddress(index),
+    label,
+    isRuntimeExecutionAllowed: true,
   };
 }

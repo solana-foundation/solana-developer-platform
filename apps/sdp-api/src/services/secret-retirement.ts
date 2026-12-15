@@ -1,16 +1,13 @@
 // Durable retirement of credential-secret versions, for every consumer of the
 // credential secret store.
 //
-// Only GCP Secret Manager has external versions to destroy — the other
-// backends keep ciphertext inline, and it dies with the row. A version written
-// there outlives its request, so "clean up on failure" cannot be a catch block
-// alone: the process can die between the write and the compensating destroy
-// (worker loss), and the destroy itself can fail (timeout, outage). So the
-// destroy is a durable obligation in `secret_retirements` plus a sweeper
+// A version written to Secret Manager outlives its request, so "clean up on
+// failure" cannot be a catch block alone: the process can die between the
+// write and the compensating destroy (worker loss), and the destroy itself
+// can fail (timeout, outage). So the destroy is a durable obligation in `secret_retirements` plus a sweeper
 // (`services/jobs/retire-orphaned-secrets.ts`), shared by every consumer
 // (today, Privy provider credentials). `source_id` is a nullable
-// trace column with no foreign key, and the sweeper resolves the store per row
-// from `storage_backend`.
+// trace column with no foreign key.
 //
 // The ordering rule is the only one that closes worker loss: record the obligation AFTER the backend write but
 // BEFORE the database row that will reference the version; the transaction
@@ -41,9 +38,8 @@ export interface SecretRetirementContext {
   sourceId: string | null;
 }
 
-/** A version exists to destroy only for GCP-backed secrets with a version ref. */
 function destroyableVersionRef(stored: StoredCredentialSecret | null | undefined): string | null {
-  if (stored?.storageBackend !== "gcp_secret_manager" || !stored.secretVersionRef) {
+  if (!stored?.secretVersionRef) {
     return null;
   }
   return stored.secretVersionRef;
@@ -106,8 +102,7 @@ async function queueRetirement(
       await createSecretRetirementsRepository(env).recordRetirement({
         organizationId: context.orgId ?? "unknown",
         sourceId: context.sourceId,
-        storageBackend: stored.storageBackend,
-        secretRef: stored.secretRef ?? null,
+        secretRef: stored.secretRef,
         secretVersionRef,
         error: reason,
         nextAttemptAt: nextAttemptAt ?? null,
@@ -136,7 +131,6 @@ function logOrphanRisk(
   getLogger().error(
     {
       provider: context.provider,
-      storageBackend: stored.storageBackend,
       ...(version && /^[1-9][0-9]*$/.test(version)
         ? { providerResourceVersion: Number(version) }
         : {}),
@@ -169,7 +163,6 @@ export async function queueOrphanedSecretVersion(
   await insertSecretRetirement(exec, {
     organizationId: context.orgId ?? "unknown",
     sourceId: context.sourceId,
-    storageBackend: stored?.storageBackend as string,
     secretRef: stored?.secretRef ?? null,
     secretVersionRef,
     error: reason,
@@ -195,7 +188,6 @@ export async function destroySecretVersion(
 ): Promise<SecretRetirementOutcome> {
   const secretVersionRef = destroyableVersionRef(stored);
   if (!secretVersionRef) {
-    // Nothing outlives the row for this backend, so there is nothing to owe.
     return "destroyed";
   }
 

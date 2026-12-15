@@ -1070,7 +1070,6 @@ jobs:
       PLAYWRIGHT_NEXT_DIST_DIR: .next-playwright
       NEXT_PUBLIC_DISABLE_SENTRY: "1"
       NEXT_PUBLIC_SENTRY_DSN: ""
-      PLAYWRIGHT_DISABLE_SENTRY: "1"
     services:
       postgres:
         image: postgres:16-alpine

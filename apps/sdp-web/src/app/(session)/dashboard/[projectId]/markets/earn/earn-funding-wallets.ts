@@ -7,6 +7,7 @@ import useSWR, { type Cache, unstable_serialize, useSWRConfig } from "swr";
 import { z } from "zod";
 import { shortenMarketAddress } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
+import { custodyWalletTokenBalanceSchema } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-balances.data";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
 
 /**
@@ -20,16 +21,6 @@ import { dashboardRequest } from "@/lib/dashboard-fetch";
  * deposit and holds the resulting shares. One live wallet inventory serves
  * both flows; their write contracts remain deliberately separate.
  */
-
-const walletTokenBalanceSchema = z.object({
-  token: z.string(),
-  mint: z.string(),
-  amount: z.string(),
-  uiAmount: z.string(),
-  decimals: z.number(),
-  usdPrice: z.number().optional(),
-  usdValue: z.number().optional(),
-});
 
 /**
  * The wallet fields this seam actually promises its callers, PARSED rather than
@@ -57,7 +48,7 @@ const earnFundingWalletSchema = z.object({
   status: z.enum(["active", "inactive"]),
   isRuntimeExecutionAllowed: z.boolean(),
   custodyConnectionId: z.string().optional(),
-  balances: z.array(walletTokenBalanceSchema).optional(),
+  balances: z.array(custodyWalletTokenBalanceSchema).optional(),
 });
 
 /**
@@ -77,7 +68,7 @@ const fundingWalletBalanceResponseSchema = z.object({
       .object({ minimumSlot: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER) })
       .optional(),
     walletBalances: z.object({
-      balances: z.array(walletTokenBalanceSchema),
+      balances: z.array(custodyWalletTokenBalanceSchema),
     }),
   }),
 });

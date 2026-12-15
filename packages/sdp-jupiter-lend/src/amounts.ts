@@ -1,4 +1,4 @@
-import { acceptTokenAmount, TokenAmountError } from "@sdp/solana/amount";
+import { acceptTokenAmount, TokenAmountError, tokenAmountRefusalMessage } from "@sdp/solana/amount";
 import BN from "bn.js";
 import { SdpJupiterLendError } from "./errors";
 
@@ -8,21 +8,9 @@ export function toAtoms(field: string, value: string, decimals = 6): BN {
     ({ baseUnits } = acceptTokenAmount(value, decimals, { positive: true }));
   } catch (error) {
     if (!(error instanceof TokenAmountError)) throw error;
-    if (error.reason === "invalid") {
-      throw new SdpJupiterLendError(
-        "INVALID_AMOUNT",
-        `Jupiter Lend ${field} must be a positive decimal string; received ${JSON.stringify(value)}`
-      );
-    }
-    if (error.reason === "too_precise") {
-      throw new SdpJupiterLendError(
-        "INVALID_AMOUNT",
-        `Jupiter Lend ${field} has more than ${decimals} decimal places`
-      );
-    }
     throw new SdpJupiterLendError(
       "INVALID_AMOUNT",
-      `Jupiter Lend ${field} must encode a positive unsigned 64-bit amount`
+      tokenAmountRefusalMessage(field, error.reason, decimals)
     );
   }
   return new BN(baseUnits.toString());

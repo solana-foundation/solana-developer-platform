@@ -778,6 +778,14 @@ describe("whose account", () => {
       },
     ]);
 
+    fireEvent.click(screen.getByText("Before your first signing test"));
+    expect(
+      screen.getByText(/Fireblocks manages durable nonces, signs and broadcasts/)
+    ).toBeTruthy();
+    expect(screen.getByText(/Signer check is unavailable/)).toBeTruthy();
+    expect(screen.getByText(/Developer Sandbox auto-approves/)).toBeTruthy();
+    expect(screen.queryByText(/sign-only/i)).toBeNull();
+
     // Nothing was typed and nothing was sent, so Cancel leaves at once.
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).toBeNull();

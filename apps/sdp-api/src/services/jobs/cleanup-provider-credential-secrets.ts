@@ -1,6 +1,4 @@
-import { getDb } from "@/db/client";
 import { getLogger } from "@/runtime/logger";
-import { ProviderCredentialSecretCleanupStore } from "@/services/stores/provider-credential-secret-cleanup.store";
 import type { Env } from "@/types/env";
 import { scanGcpCredentialContainers } from "./provider-credential-container-cleanup";
 
@@ -21,28 +19,6 @@ export async function cleanupRetiredProviderCredentialSecrets(
   const result: CleanupProviderCredentialSecretsResult = { cleaned: 0, skipped: 0, failed: 0 };
   // ponytail: SQL waits retain the existing client behavior; admission and HTTP,
   // not an outstanding SQL wait, are bounded by this deadline.
-  const store = new ProviderCredentialSecretCleanupStore(getDb(env));
-  if (performance.now() < deadlineMs) {
-    const rows = await store.listDueEncrypted(25);
-    for (const row of rows) {
-      if (performance.now() >= deadlineMs) break;
-      try {
-        const cleaned =
-          row.secret_retention_expires_at &&
-          (await store.cleanupEncryptedDb({
-            id: row.id,
-            expectedRetentionExpiresAt: row.secret_retention_expires_at,
-          }));
-        result[cleaned ? "cleaned" : "skipped"] += 1;
-      } catch {
-        result.failed += 1;
-        getLogger().error(
-          { providerCredentialId: row.id, reason: "secret_cleanup_failed" },
-          "provider_credential_orphan_risk"
-        );
-      }
-    }
-  }
   const scanned = await scanGcpCredentialContainers(env, { deadlineMs });
   result.cleaned += scanned.cleaned;
   result.skipped += scanned.skipped;

@@ -79,6 +79,7 @@ describe("operation claim recovery", () => {
     { signedTransaction: null, dispatchStartedAt: null },
     {
       signedTransaction: "retained-signed-bytes",
+      executionLane: "sync",
       dispatchStartedAt: "already-started",
     },
   ])(
@@ -100,6 +101,41 @@ describe("operation claim recovery", () => {
         })
       );
       expect(mocks.getAttempt).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([true, false])(
+    "keeps a provider approval on a transient failure only while pending (%s)",
+    async (pending) => {
+      const action = { type: "sign_in_provider", providerTransactionId: "provider-1" };
+      const repository = operationsService.createOperationsService(env).repository;
+      const check = vi.spyOn(repository, "approvalStillPending").mockResolvedValue(pending);
+      mocks.claim.mockResolvedValueOnce({
+        operation: { id: "one" },
+        token: "one",
+        fence: 1,
+        attempt: { id: "attempt", executionLane: "async", executionRefusal: null },
+      });
+      mocks.advance.mockRejectedValueOnce(new Error("Provider read timed out"));
+      mocks.get.mockResolvedValueOnce({
+        claimToken: "one",
+        operation: {
+          status: "awaiting_signature",
+          resourceRef: null,
+          nextAction: action,
+          cancelRequestedAt: null,
+        },
+      });
+      await expect(scoped()).rejects.toThrow("1 operation recovery attempts failed");
+      expect(check).toHaveBeenCalledWith(expect.anything(), "attempt", "provider-1");
+      expect(mocks.transition).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.objectContaining({
+          nextAction: pending ? action : expect.objectContaining({ type: "wait" }),
+          error: expect.objectContaining({ code: "SERVICE_UNAVAILABLE" }),
+        })
+      );
     }
   );
 

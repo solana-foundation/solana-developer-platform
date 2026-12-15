@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { testEarnOperation } from "@/test/earn-operations";
 import { EARN_SLIPPAGE_RANGE_BPS, type EarnSlippageChoice, earnSlippageBps } from "./earn-slippage";
 import {
-  DEFAULT_WITHDRAWAL_SLIPPAGE_BPS,
+  defaultWithdrawalSlippageBps,
   type EarnWithdrawLimit,
   type EarnWithdrawRequestInput,
   earnPositionOutgoing,
@@ -19,7 +19,7 @@ const TOKEN = "usdc-mint";
 const INTERMEDIATE = "wylds-mint";
 
 type LimitPosition = Parameters<typeof earnWithdrawLimit>[0];
-type RequestPosition = Parameters<typeof earnWithdrawalRequest>[1];
+type RequestPosition = Parameters<typeof earnWithdrawalRecoveryRequest>[1];
 
 const PAR_INTERMEDIATE = {
   mint: INTERMEDIATE,
@@ -30,6 +30,7 @@ const PAR_INTERMEDIATE = {
 
 const POSITION: RequestPosition = {
   id: "position-1",
+  provider: "veda",
   custodyWalletId: "wallet-1",
   tokenMint: TOKEN,
 };
@@ -133,7 +134,10 @@ describe("earnWithdrawMax", () => {
   });
 
   it("asks for the whole position while every share is free", () => {
-    expect(earnWithdrawMax(limit({}))).toStrictEqual({ amount: "10.00", max: { kind: "all" } });
+    expect(earnWithdrawMax(limit({}))).toStrictEqual({
+      amount: "10.00",
+      max: { kind: "all", shares: "3" },
+    });
   });
 
   it("asks for exactly the free shares while some are locked", () => {
@@ -160,9 +164,12 @@ describe("earnWithdrawMax", () => {
     const shares = limit({ unit: "shares", mint: undefined, free: "1", freeShares: "1" });
     expect(earnWithdrawMax({ ...shares, freeIsAll: false })).toStrictEqual({
       amount: "1",
-      max: undefined,
+      max: { kind: "shares", shares: "1" },
     });
-    expect(earnWithdrawMax(shares)).toStrictEqual({ amount: "1", max: { kind: "all" } });
+    expect(earnWithdrawMax(shares)).toStrictEqual({
+      amount: "1",
+      max: { kind: "all", shares: "1" },
+    });
   });
 
   it("offers no Max while what is free is unread, zero or not a decimal", () => {
@@ -281,13 +288,22 @@ describe("earnPositionOutgoing", () => {
   });
 });
 
+describe("defaultWithdrawalSlippageBps", () => {
+  it("uses the provider policy only when the strategy is missing from discovery", () => {
+    expect(defaultWithdrawalSlippageBps("kamino", undefined)).toBeUndefined();
+    expect(defaultWithdrawalSlippageBps("veda", undefined)).toBe(10);
+    expect(defaultWithdrawalSlippageBps("jupiter_lend", undefined)).toBe(10);
+    expect(defaultWithdrawalSlippageBps("hastra", null)).toBeUndefined();
+  });
+});
+
 describe("earnWithdrawalRequest", () => {
   const input = (changes: Partial<EarnWithdrawRequestInput>): EarnWithdrawRequestInput => ({
     source: "shares",
     amount: "5",
     max: undefined,
     unit: "token",
-    slippageBps: DEFAULT_WITHDRAWAL_SLIPPAGE_BPS,
+    slippageBps: 50,
     route: undefined,
     ...changes,
   });
@@ -351,11 +367,11 @@ describe("earnWithdrawalRequest", () => {
     const { intent, fingerprint } = earnWithdrawalRequest(
       "project-1",
       { ...POSITION, parIntermediate: PAR_INTERMEDIATE },
-      input({ source: "intermediate", amount: "4", unit: "intermediate" })
+      input({ source: "intermediate", amount: "4", unit: "intermediate", slippageBps: undefined })
     );
     expect(intent.amount).toStrictEqual({ kind: "intermediate", mint: INTERMEDIATE, value: "4" });
     expect(fingerprint).toBe(
-      '["project-1","prepare","withdraw","position-1","wallet-1","wylds-mint",true,"4",false,"token","50",null]'
+      '["project-1","prepare","withdraw","position-1","wallet-1","wylds-mint",true,"4",false,"token",null,null]'
     );
   });
 
@@ -447,17 +463,17 @@ describe("earnWithdrawalRecoveryRequest", () => {
       kind: "earn.withdraw",
       positionId: "position-1",
       amount: { kind: "all" },
-      slippageBps: DEFAULT_WITHDRAWAL_SLIPPAGE_BPS,
+      slippageBps: 10,
     });
     expect(recovery.fingerprint).toBe(
-      '["project-1","prepare","withdraw","position-1","wallet-1","usdc-mint",false,null,true,"token","50",null]'
+      '["project-1","prepare","withdraw","position-1","wallet-1","usdc-mint",false,null,true,"token","10",null]'
     );
     const all = earnWithdrawalRequest("project-1", POSITION, {
       source: "shares",
       amount: "10.00",
       max: { kind: "all" },
       unit: "token",
-      slippageBps: DEFAULT_WITHDRAWAL_SLIPPAGE_BPS,
+      slippageBps: 10,
       route: undefined,
     });
     expect(all).toStrictEqual(recovery);
@@ -481,7 +497,7 @@ describe("earnWithdrawalRecoveryRequest", () => {
       null,
       true,
       "token",
-      "50",
+      "10",
       "solver_queue",
     ]);
   });
