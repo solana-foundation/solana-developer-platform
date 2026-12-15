@@ -438,11 +438,13 @@ describe("Earn queued withdrawal repository", () => {
 
   beforeEach(async () => {
     const db = getDb(env);
+    // The mixed-version guard intentionally refuses DELETE on an active provider hold.
+    await db.execute(
+      "TRUNCATE earn_vault_withdrawal_request_reservations, earn_vault_withdrawal_request_pda_leases"
+    );
     for (const table of [
       "earn_wallet_withdrawal_request_transactions",
       "earn_vault_withdrawal_request_actions",
-      "earn_vault_withdrawal_request_reservations",
-      "earn_vault_withdrawal_request_pda_leases",
       "earn_movements",
       "earn_vault_withdrawal_requests",
       "earn_positions",
