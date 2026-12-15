@@ -1,3 +1,4 @@
+import { currentClusterScope } from "@sdp/rpc/scope";
 import {
   type FetchedTransaction,
   type ParsedTokenBalance,
@@ -5,11 +6,7 @@ import {
   tokenBalanceDelta,
 } from "@sdp/rpc/solana";
 import { MAX_TOKEN_BASE_UNITS } from "@sdp/solana/amount";
-import {
-  type SolanaCluster,
-  SPL_TOKEN_PROGRAMS,
-  WELL_KNOWN_TOKEN_BY_MINT,
-} from "@sdp/types/well-known-tokens";
+import { SPL_TOKEN_PROGRAMS, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 
 export type TokenMetadataProblem =
   | "token_metadata_missing"
@@ -19,7 +16,7 @@ export type TokenMetadataProblem =
 type TokenEvidence =
   | { delta: TokenBalanceDelta | null }
   | { reason: TokenMetadataProblem | "token_identity_changed" };
-type TokenMatch = { mint: string; owner: string; cluster: SolanaCluster };
+type TokenMatch = { mint: string; owner: string };
 type AccountBalances = { pre?: ParsedTokenBalance; post?: ParsedTokenBalance };
 
 function createdAccount(tx: FetchedTransaction, balance: ParsedTokenBalance): boolean {
@@ -55,8 +52,9 @@ function indexTokenBalances(
   match: TokenMatch
 ): Map<number, AccountBalances> | TokenMetadataProblem {
   if (!tx.tokenBalancesKnown) return "token_metadata_missing";
+  const { cluster } = currentClusterScope();
   const token = WELL_KNOWN_TOKEN_BY_MINT.get(match.mint);
-  let decimals = token?.clusters.includes(match.cluster) ? token.decimals : undefined;
+  let decimals = token?.clusters.includes(cluster) ? token.decimals : undefined;
   const accounts = new Map<number, AccountBalances>();
   for (const [side, rows] of [
     ["pre", tx.preTokenBalances],

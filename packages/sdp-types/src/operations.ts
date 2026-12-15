@@ -9,7 +9,7 @@ export const OPERATION_FEATURES_HEADER = "sdp-operation-features";
 export const OPERATION_FEATURES = {
   custodyDeadline: "custody-deadline",
   quoteDetails: "quote-details",
-} as const;
+} as const satisfies Record<string, Lowercase<string>>;
 
 /** Keep only known, whole tokens in a stable order across the dashboard proxy. */
 export function operationFeatures(header: string | null | undefined) {

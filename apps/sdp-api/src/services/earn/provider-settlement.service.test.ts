@@ -8,7 +8,7 @@ import type { EarnMovementDirection } from "@sdp/types/earn";
 import { EARN_PROVIDER_SETTLEMENT_MISMATCH_REASONS } from "@sdp/types/earn-provider-orders";
 import { SPL_TOKEN_PROGRAMS, wellKnownMint } from "@sdp/types/well-known-tokens";
 import { WISDOMTREE_FUNDS } from "@sdp/types/wisdomtree-programs";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, aroundEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import type { EarnMovementRow, EarnPositionRow } from "@/db/repositories/earn-movements.repository";
 import * as movementRepositories from "@/db/repositories/earn-movements.repository";
@@ -18,7 +18,9 @@ import * as executionRegistry from "./execution-registry";
 import { reconcileEarnProviderOrders, verifyProviderDelivery } from "./provider-settlement.service";
 import { createVaultDeadline } from "./vault-deadline";
 
-// SAFETY: this pure verifier reads only the recorded identity fields supplied here.
+aroundEach((run) => runInClusterScope({ projectId: null, environment: "production" }, run));
+
+// SAFETY: the verifier only reads these recorded movement identity fields.
 const movement = {
   direction: "withdrawal",
   source_address: "vault",
@@ -26,8 +28,9 @@ const movement = {
   signature: "source",
   vault_address: "vault",
 } as EarnMovementRow;
+// SAFETY: the verifier only reads the position’s token and share mints.
 const position = { token_mint: "usdc", share_mint: "shares" } as EarnPositionRow;
-const source = { slot: 41n, cluster: "mainnet-beta" } as const;
+const sourceSlot = 41n;
 const candidate = {
   sourceSignature: "source",
   owner: "owner",
@@ -57,7 +60,7 @@ function transaction(): FetchedTransaction {
 describe("provider delivery evidence", () => {
   it("records the exact finalized payout in token units", () => {
     expect(
-      verifyProviderDelivery(movement, position, candidate, transaction(), source)
+      verifyProviderDelivery(movement, position, candidate, transaction(), sourceSlot)
     ).toMatchObject({
       outcome: "delivered",
       amount: "1",
@@ -73,21 +76,21 @@ describe("provider delivery evidence", () => {
         position,
         { ...candidate, [field]: "other" },
         transaction(),
-        source
+        sourceSlot
       )
     ).toThrow("identity");
   });
   it("does not turn an unrelated credit into provider fulfillment", () => {
     const tx = transaction();
     tx.instructions = [];
-    expect(() => verifyProviderDelivery(movement, position, candidate, tx, source)).toThrow(
+    expect(() => verifyProviderDelivery(movement, position, candidate, tx, sourceSlot)).toThrow(
       "receipt"
     );
   });
   it("requires the intended owner to receive the payout", () => {
     const tx = transaction();
     tx.postTokenBalances = tx.postTokenBalances?.map((balance) => ({ ...balance, owner: "other" }));
-    expect(() => verifyProviderDelivery(movement, position, candidate, tx, source)).toThrow(
+    expect(() => verifyProviderDelivery(movement, position, candidate, tx, sourceSlot)).toThrow(
       "receipt"
     );
   });
@@ -101,7 +104,7 @@ describe("provider delivery evidence", () => {
           ...transaction(),
           executionResultKnown: false,
         },
-        source
+        sourceSlot
       )
     ).toBeNull();
   });
@@ -115,7 +118,7 @@ describe("provider delivery evidence", () => {
           ...transaction(),
           err: { InstructionError: [0, 1] },
         },
-        source
+        sourceSlot
       )
     ).toThrow("receipt");
   });
@@ -129,14 +132,14 @@ describe("provider delivery evidence", () => {
           ...transaction(),
           slot,
         },
-        source
+        sourceSlot
       )
     ).toThrow("after its source");
   });
   it.each(["100", "99"])("holds an observed non-positive owner credit: %s", (amount) => {
     const tx = transaction();
     tx.postTokenBalances = [{ accountIndex: 0, mint: "usdc", owner: "owner", amount, decimals: 6 }];
-    expect(() => verifyProviderDelivery(movement, position, candidate, tx, source)).toThrow(
+    expect(() => verifyProviderDelivery(movement, position, candidate, tx, sourceSlot)).toThrow(
       "positive credit"
     );
   });
@@ -152,7 +155,7 @@ describe("incomplete provider token balances", () => {
           position,
           candidate,
           { ...transaction(), ...changes },
-          source
+          sourceSlot
         )
       ).toBeNull();
     }
@@ -167,13 +170,13 @@ describe("incomplete provider token balances", () => {
         position,
         { ...candidate, expectedAmount: "1.0001" },
         tx,
-        source
+        sourceSlot
       )
     ).toBeNull();
   });
   it("holds a complete receipt with no credit for the recorded owner and mint", () => {
     const tx = { ...transaction(), preTokenBalances: [], postTokenBalances: [] };
-    expect(() => verifyProviderDelivery(movement, position, candidate, tx, source)).toThrow(
+    expect(() => verifyProviderDelivery(movement, position, candidate, tx, sourceSlot)).toThrow(
       "no credit"
     );
   });
@@ -190,7 +193,7 @@ describe("incomplete provider token balances", () => {
           preTokenBalances: [],
           postTokenBalances: [],
         },
-        source
+        sourceSlot
       )
     ).toBeNull();
     expect(warn).toHaveBeenCalledWith(
@@ -205,7 +208,7 @@ describe("incomplete provider token balances", () => {
       tx.preTokenBalances = tx.preTokenBalances?.map((balance) => ({ ...balance, owner: null }));
     if (side !== "pre")
       tx.postTokenBalances = tx.postTokenBalances?.map((balance) => ({ ...balance, owner: null }));
-    expect(verifyProviderDelivery(movement, position, candidate, tx, source)).toBeNull();
+    expect(verifyProviderDelivery(movement, position, candidate, tx, sourceSlot)).toBeNull();
   });
 });
 
@@ -271,7 +274,7 @@ describe("WisdomTree provider delivery evidence", () => {
     "verifies a %s using its output token program and exact recipient credit",
     async (direction) => {
       const { intent, holding, receipt, tx, amount } = await delivery(direction);
-      expect(verifyProviderDelivery(intent, holding, receipt, tx, source)).toMatchObject({
+      expect(verifyProviderDelivery(intent, holding, receipt, tx, sourceSlot)).toMatchObject({
         ownerAddress: owner,
         providerReference: holding.share_mint,
         tokenMint: receipt.tokenMint,
@@ -287,7 +290,7 @@ describe("WisdomTree provider delivery evidence", () => {
         position,
         { ...candidate, expectedAmount: amount },
         transaction(),
-        source
+        sourceSlot
       )
     ).toBeNull();
   });
@@ -300,7 +303,7 @@ describe("WisdomTree provider delivery evidence", () => {
         ...balance,
         amount: (BigInt(balance.amount) * 2n).toString(),
       }));
-      expect(verifyProviderDelivery(intent, holding, receipt, tx, source)).toBeNull();
+      expect(verifyProviderDelivery(intent, holding, receipt, tx, sourceSlot)).toBeNull();
     }
   );
 
@@ -313,7 +316,7 @@ describe("WisdomTree provider delivery evidence", () => {
           position,
           { ...candidate, expectedAmount },
           transaction(),
-          source
+          sourceSlot
         )
       ).toThrow();
     }
@@ -322,10 +325,10 @@ describe("WisdomTree provider delivery evidence", () => {
   it("requires the intended recipient account and token program", async () => {
     const { intent, holding, receipt, tx } = await delivery("withdrawal");
     expect(() =>
-      verifyProviderDelivery(intent, holding, receipt, { ...tx, accountKeys: [] }, source)
+      verifyProviderDelivery(intent, holding, receipt, { ...tx, accountKeys: [] }, sourceSlot)
     ).toThrow("receipt");
     expect(() =>
-      verifyProviderDelivery(intent, holding, receipt, { ...tx, instructions: [] }, source)
+      verifyProviderDelivery(intent, holding, receipt, { ...tx, instructions: [] }, sourceSlot)
     ).toThrow("receipt");
   });
 });
@@ -377,9 +380,7 @@ describe("provider settlement reconciliation diagnostics", () => {
         "Provider evidence conflicts with recorded intent"
       );
       mocks.read.mockRejectedValue(cause);
-      await runInClusterScope({ projectId: null, environment: "production" }, () =>
-        reconcileEarnProviderOrders(env)
-      );
+      await reconcileEarnProviderOrders(env);
       expect(mocks.hold).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
           movementId: "movement",
@@ -411,9 +412,7 @@ describe("provider settlement reconciliation diagnostics", () => {
     async (observation) => {
       const mocks = collaborators();
       mocks.read.mockResolvedValue({ ...candidate, destinationSignature: null, observation });
-      await runInClusterScope({ projectId: null, environment: "production" }, () =>
-        reconcileEarnProviderOrders(env)
-      );
+      await reconcileEarnProviderOrders(env);
       expect(mocks.warn).toHaveBeenCalledWith(
         expect.objectContaining({ observation }),
         expect.any(String)

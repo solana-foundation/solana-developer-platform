@@ -933,11 +933,7 @@ async function observeWithdrawalPayout(
       transaction.err !== null
     )
       return null;
-    const evidence = earnTokenBalanceEvidence(transaction, {
-      mint: tokenMint,
-      owner: receiver,
-      cluster: currentClusterScope().cluster,
-    });
+    const evidence = earnTokenBalanceEvidence(transaction, { mint: tokenMint, owner: receiver });
     if ("reason" in evidence) return null;
     const { delta } = evidence;
     if (!delta || delta.baseUnits <= 0n) return null;

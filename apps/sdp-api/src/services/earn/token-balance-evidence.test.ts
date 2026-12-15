@@ -1,11 +1,12 @@
+import { runInClusterScope } from "@sdp/rpc/scope";
 import type { FetchedTransaction } from "@sdp/rpc/solana";
 import { SPL_TOKEN_PROGRAMS, wellKnownMint } from "@sdp/types/well-known-tokens";
-import { describe, expect, it } from "vitest";
+import { aroundEach, describe, expect, it } from "vitest";
 import { required } from "@/test/helpers/required";
 import { earnTokenBalanceEvidence } from "./token-balance-evidence";
 
 const mint = required(wellKnownMint("USDC", "mainnet-beta"));
-const match = { mint, owner: "receiver", cluster: "mainnet-beta" } as const;
+const match = { mint, owner: "receiver" };
 const balance = {
   accountIndex: 0,
   mint,
@@ -27,7 +28,33 @@ const receipt: FetchedTransaction = {
   postTokenBalances: [{ ...balance, amount: "9007199254741000" }],
 };
 
+it("requires a cluster scope before validating token decimals", () => {
+  expect(() => earnTokenBalanceEvidence(receipt, match)).toThrow(
+    expect.objectContaining({ code: "CLUSTER_SCOPE_MISSING" })
+  );
+});
+
+it("checks the same mint address against each environment's own decimals", () => {
+  const mint = required(wellKnownMint("USDS", "mainnet-beta"));
+  const pre = { ...balance, mint, decimals: 9 };
+  const tx = {
+    ...receipt,
+    preTokenBalances: [pre],
+    postTokenBalances: [{ ...pre, amount: "9007199254740994" }],
+  };
+  const evidence = () => earnTokenBalanceEvidence(tx, { ...match, mint });
+  // This address is an unrelated mint on devnet.
+  expect(runInClusterScope({ projectId: null, environment: "sandbox" }, evidence)).toEqual({
+    delta: { baseUnits: 1n, decimals: 9 },
+  });
+  expect(runInClusterScope({ projectId: null, environment: "production" }, evidence)).toEqual({
+    reason: "token_metadata_inconsistent",
+  });
+});
+
 describe("Earn token evidence", () => {
+  aroundEach((run) => runInClusterScope({ projectId: null, environment: "production" }, run));
+
   it("sums exact atoms across an existing and a closed account", () => {
     const tx = {
       ...receipt,
@@ -85,22 +112,6 @@ describe("Earn token evidence", () => {
     },
   ])("rejects malformed or contradictory balances %j", (changes) => {
     expect(earnTokenBalanceEvidence({ ...receipt, ...changes }, match)).toEqual({
-      reason: "token_metadata_inconsistent",
-    });
-  });
-
-  it("does not apply the mainnet USDS scale to the unrelated devnet mint at that address", () => {
-    const mint = required(wellKnownMint("USDS", "mainnet-beta"));
-    const pre = { ...balance, mint, decimals: 9 };
-    const tx = {
-      ...receipt,
-      preTokenBalances: [pre],
-      postTokenBalances: [{ ...pre, amount: "9007199254740994" }],
-    };
-    expect(earnTokenBalanceEvidence(tx, { ...match, mint, cluster: "devnet" })).toEqual({
-      delta: { baseUnits: 1n, decimals: 9 },
-    });
-    expect(earnTokenBalanceEvidence(tx, { ...match, mint })).toEqual({
       reason: "token_metadata_inconsistent",
     });
   });
