@@ -39,7 +39,7 @@ const TOASTER_SURFACE: CustomPropertyStyle = {
  */
 const TOAST_CLASS_NAMES = {
   toast:
-    "flex-wrap! items-start! gap-x-2! gap-y-2! font-sans! shadow-ring! duration-300! [transition-timing-function:cubic-bezier(0.32,0.72,0,1)]!",
+    "flex-wrap! items-start! gap-x-2! gap-y-2! font-sans! shadow-ring! duration-300! ease-reveal!",
   icon: "mt-2! mr-0! ml-0! size-1.5! self-start",
   content: "gap-1.5! grow-0! basis-[calc(100%-2.875rem)]! min-w-0",
   title: "text-base! leading-6! font-medium! text-primary!",
