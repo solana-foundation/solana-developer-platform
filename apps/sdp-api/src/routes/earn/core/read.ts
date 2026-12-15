@@ -16,7 +16,6 @@ import type {
   EarnDiscoveryResponse,
   EarnPositionsResponse,
 } from "@sdp/types/earn-core";
-import { findEarnProviderId } from "@sdp/types/provider-access";
 import type { z } from "zod";
 import { getDb } from "@/db/client";
 import { createEarnCompositionsRepository } from "@/db/repositories/earn-compositions.repository";
@@ -27,7 +26,6 @@ import {
 } from "@/db/repositories/earn-movements.repository";
 import { getAuth, requireProjectId } from "@/lib/auth";
 import { badRequest, internalError, notFound } from "@/lib/errors";
-import { isEarnVaultSponsorshipEnabled } from "@/lib/feature-flags";
 import { success } from "@/lib/response";
 import type { AppContext } from "@/routes/earn/context";
 import { getEarnRepository } from "@/routes/earn/context";
@@ -63,6 +61,7 @@ import {
 } from "@/services/earn/jurisdiction-gate";
 import { resolveVaultBalanceReadContext } from "@/services/earn/vault-balance-read-context";
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
+import { isEarnPositionFeeSponsored } from "@/services/earn/vault-sponsorship";
 import type { Env } from "@/types/env";
 import { parseDiscoveredEarnPositionLocator } from "./discovered-position";
 import { buildDiscoveredEarnPositionRows } from "./position-discovery";
@@ -468,16 +467,19 @@ async function loadEarnPositions(
     discoveryCatalogue ?? (visible.some((row) => row.strategy_id == null) ? readCatalogue() : []),
   ]);
   const strategyIds = earnStrategyIdsByInstrument(strategies);
+  const custodyWallets = new Map<string | null, ReadableWallets[number]>(
+    wallets.map((wallet) => [wallet.id, wallet])
+  );
   const positions: EarnCorePosition[] = visible.map((row) => {
     const holding = holdingsById.get(row.id);
     if (!holding) throw internalError("Earn position is missing its instrument identity");
     return projectEarnCorePosition(row, holding, live.get(row.id), {
       discovered: discoveredIds.has(row.id),
-      feeSponsored: isEarnVaultSponsorshipEnabled(c.env, {
-        cluster,
-        provider: findEarnProviderId(row.provider),
-        movement: "earn.withdraw",
-      }),
+      feeSponsored: isEarnPositionFeeSponsored(
+        c.env,
+        row.provider,
+        custodyWallets.get(row.custody_wallet_id)
+      ),
       strategyIds,
       principal: settledPrincipalOf(principals, row.id),
     });

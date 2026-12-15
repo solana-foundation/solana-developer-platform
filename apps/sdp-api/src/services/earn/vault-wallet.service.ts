@@ -149,6 +149,7 @@ function preparedFeePayer(fee: VaultFeeMode): ReturnType<typeof address> | undef
 
 function storedFeeMode(fee: VaultFeeMode): "wallet" | "partner" | "sponsored" {
   switch (fee.kind) {
+    case "provider-executed":
     case "wallet-pays":
       return "wallet";
     case "caller-provided":
@@ -487,7 +488,8 @@ export async function buildWalletDepositTransaction(
         const binding = bindDirectDeposit(
           built,
           transactionId,
-          preparedFeePayer(fee) ?? address(input.ownerAddress)
+          preparedFeePayer(fee) ?? address(input.ownerAddress),
+          fee
         );
         plan = binding.plan;
         compactedLocally = binding.compact;

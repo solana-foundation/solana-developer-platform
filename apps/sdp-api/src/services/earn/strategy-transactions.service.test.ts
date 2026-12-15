@@ -13,7 +13,8 @@ import {
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as executionMode from "@/services/custody/execution-mode";
 import { spyOnCustodySigner } from "@/test/helpers/custody-runtime-targets";
 import { env } from "@/test/helpers/env";
 import {
@@ -71,7 +72,10 @@ async function preparedProviderTransaction(owner: string): Promise<PreparedStrat
 
 beforeEach(() => {
   resolveSigner.mockReset();
+  // This unit suite uses a synchronous custody signer without a database wallet fixture.
+  vi.spyOn(executionMode, "custodyWalletExecutionProfile").mockResolvedValue({ mode: "sync" });
 });
+afterEach(() => vi.mocked(executionMode.custodyWalletExecutionProfile).mockRestore());
 
 describe("prepared strategy custody signing", () => {
   it.each([

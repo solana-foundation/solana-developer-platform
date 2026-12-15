@@ -429,10 +429,21 @@ request with its key and refuses to send one the browser can't keep). A lost
 response retries the same request and exact signed bytes. Wire amounts stay
 fixed across an ambiguous retry, Max's included; live quotes and balances cannot
 change the retained request. Do not prepare another transaction because an RPC read
-is missing or a signature expired. Show cancellation only when the API returns
-`canCancel: true`. It discards an unsubmitted preparation. Once `/submit` has
-been accepted, cancellation and refresh stay unavailable. Cancellation never
-revokes an onchain transaction or a provider withdrawal request.
+is missing or a signature expired. After an accepted submit, refresh stays
+unavailable. Show Cancel only with `canCancel: true` and management authority.
+Before submission, Cancel discards the preparation. For open async custody
+execution, Cancel requests best-effort cancellation. When `cancelRequestedAt`
+is set, remove the approval prompt and keep polling the same operation until
+it ends. A request can still settle. Cancel does not revoke a landed transaction
+or cancel an onchain withdrawal request.
+
+Request `sdp-operation-features: custody-deadline` on operation reads. For
+`sign_in_provider`, show `nextAction.expiresAt` in the viewer's time zone. Earn
+allows 24 hours from accepted submit, or five minutes for swap-funded deposits.
+After the deadline, stop prompting for approval. Keep polling through
+`CUSTODY_APPROVAL_EXPIRED` with `wait`. Never offer a replacement on timeout.
+The input blockhash does not determine the provider approval deadline.
+
 
 ## Positions and balances
 

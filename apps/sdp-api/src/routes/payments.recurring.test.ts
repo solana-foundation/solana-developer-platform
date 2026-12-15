@@ -1159,6 +1159,43 @@ describe("Payments routes — recurring", () => {
     ).toEqual({ status: "active" });
   });
 
+  it("refuses an async-only wallet before persisting a schedule", async () => {
+    const counterpartyId = await seedCounterparty({ externalId: "async_recurring" });
+    const counterpartyAccountId = await seedCryptoWalletCounterpartyAccount({
+      counterpartyId,
+      address: TEST_SOLANA_ADDRESSES.wallet2,
+    });
+    await getDb(env).execute("UPDATE custody_wallets SET provider = 'fireblocks' WHERE id = ?", [
+      TEST_CUSTODY_WALLET_ID,
+    ]);
+    const response = await app.request(
+      "/v1/payments/recurring-payments",
+      {
+        method: "POST",
+        headers: RECURRING_HEADERS,
+        body: JSON.stringify({
+          sourceCustodyWalletId: TEST_CUSTODY_WALLET_ID,
+          counterpartyId,
+          counterpartyAccountId,
+          token: "USDC",
+          amount: "25.00",
+          periodHours: 24,
+        }),
+      },
+      env
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: { details: { reason: "async_custody_required" } },
+    });
+    expect(
+      await getDb(env).queryOne(
+        "SELECT 1 FROM payment_recurring_payments WHERE source_custody_wallet_id = ?",
+        [TEST_CUSTODY_WALLET_ID]
+      )
+    ).toBeNull();
+  });
+
   it("restricts recurring payment tokens to USD stablecoins and project-issued tokens", async () => {
     const counterpartyId = await seedCounterparty({ externalId: "recurring_token_gate" });
     const counterpartyAccountId = await seedCryptoWalletCounterpartyAccount({
@@ -1641,6 +1678,49 @@ describe("Payments routes — recurring", () => {
           .first<{ status: string; stage: string }>()
       ).toEqual({ status: "confirmed", stage: "finalize" });
       expect(sendTransactionMock).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  it.each(["pending_activation", "active"] as const)(
+    "refuses a new async-only source on a keyed %s edit before recording the attempt",
+    async (status) => {
+      const fixture = { ...DEFAULT_RECURRING_FIXTURE, headers: RECURRING_HEADERS };
+      const payment =
+        status === "active"
+          ? await activateRecurringPaymentFixture(fixture)
+          : await createRecurringPaymentFixture(fixture);
+      const id = "cwlt_async_replacement";
+      await seedReplacementCustodyWallet({
+        custodyWalletId: id,
+        publicKey: recurringExecution.sourceSigner().address,
+      });
+      const db = getDb(env);
+      await db.execute("UPDATE custody_wallets SET provider = 'fireblocks' WHERE id = ?", [id]);
+      const response = await app.request(
+        `/v1/payments/recurring-payments/${payment.id}`,
+        {
+          method: "PATCH",
+          headers: { ...RECURRING_HEADERS, "Idempotency-Key": crypto.randomUUID() },
+          body: JSON.stringify({ sourceCustodyWalletId: id }),
+        },
+        env
+      );
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        error: { code: "BAD_REQUEST", details: { reason: "async_custody_required" } },
+      });
+      expect(
+        await db.queryOne(
+          "SELECT source_custody_wallet_id, status FROM payment_recurring_payments WHERE id = ?",
+          [payment.id]
+        )
+      ).toEqual({ source_custody_wallet_id: payment.sourceCustodyWalletId, status });
+      expect(
+        await db.queryOne(
+          "SELECT 1 FROM payment_recurring_payment_update_attempts WHERE recurring_payment_id = ?",
+          [payment.id]
+        )
+      ).toBeNull();
     }
   );
 

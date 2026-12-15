@@ -236,12 +236,17 @@ export class OperationsService {
   }
 
   /** Project domain observations without making the operation another settlement ledger. */
-  transition(scope: OperationScope, claim: OperationClaim, update: OperationUpdate) {
+  transition(
+    scope: OperationScope,
+    claim: OperationClaim,
+    update: OperationUpdate,
+    onTerminalWithin?: (tx: DatabaseExecutor) => Promise<void>
+  ) {
     operationSchema.shape.status.parse(update.status);
-    return this.repository.transition(scope, claim, update);
+    return this.repository.transition(scope, claim, update, onTerminalWithin);
   }
 
-  /** Cancel only a safe preparation before any submission has been accepted. */
+  /** Cancel a preparation or request cancellation of an open custody execution. */
   cancelPreparation(scope: OperationScope, id: string) {
     return this.repository.cancelPreparation(scope, id);
   }

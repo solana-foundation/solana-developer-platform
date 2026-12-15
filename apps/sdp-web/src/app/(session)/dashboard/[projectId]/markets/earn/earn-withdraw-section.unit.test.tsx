@@ -5,6 +5,7 @@ import {
   OPERATION_NETWORK_FEE_KIND,
   type Operation,
   type OperationOption,
+  PRE_SUBMISSION_OPERATION_STATUSES,
 } from "@sdp/types/operations";
 import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -1401,6 +1402,42 @@ describe("Earn withdraw outcome", () => {
     expect(screen.getByRole("button", { name: "Done" })).toBeDefined();
   });
 
+  it.each(PRE_SUBMISSION_OPERATION_STATUSES)(
+    "shows the dispatch reason before payout while %s",
+    async (status) => {
+      const reason = "Waiting for custody provider execution";
+      await submitWithdrawal(
+        userEvent.setup(),
+        withdrawal(),
+        withdrawal({ status, nextAction: { type: "wait", reason } }),
+        "Withdraw 10 USDC"
+      );
+      expect(within(outcome()).getByText(reason)).toBeDefined();
+      expect(within(outcome()).queryByText(/Paying out to/)).toBeNull();
+    }
+  );
+
+  it.each(["awaiting_signature", "submitted"] as const)(
+    "shows the custody wait reason and error instead of claiming payout while %s",
+    async (status) => {
+      const reason = "Contact support and keep tracking this operation.";
+      const message = "The provider has not confirmed dispatch.";
+      await submitWithdrawal(
+        userEvent.setup(),
+        withdrawal(),
+        withdrawal({
+          status,
+          error: { code: "SERVICE_UNAVAILABLE", message },
+          nextAction: { type: "wait", reason },
+        }),
+        "Withdraw 10 USDC"
+      );
+      expect(within(outcome()).getByText(message)).toBeDefined();
+      expect(within(outcome()).getByText(reason)).toBeDefined();
+      expect(within(outcome()).queryByText(/Paying out to/)).toBeNull();
+    }
+  );
+
   it("shows the custody provider's own instructions while the withdrawal waits on them", async () => {
     const user = userEvent.setup();
     await submitWithdrawal(
@@ -1412,6 +1449,7 @@ describe("Earn withdraw outcome", () => {
           type: "sign_in_provider",
           provider: "Fireblocks",
           providerTransactionId: "provider-transaction",
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
           instructions: "Approve the withdrawal in the Fireblocks console.",
           handoffUrl: "https://custody.example/transactions/provider-transaction",
         },
@@ -1420,6 +1458,7 @@ describe("Earn withdraw outcome", () => {
     );
     expect(outcome().dataset.earnSectionOutcome).toBe("pending");
     expect(within(outcome()).getByText("Withdrawing 10 USDC")).toBeDefined();
+    expect(await within(outcome()).findByText(/^Approve by /)).toBeDefined();
     // The provider's words replace the line about paying out, with a link to act on them.
     expect(
       within(outcome()).getByText("Approve the withdrawal in the Fireblocks console.")
@@ -1429,6 +1468,29 @@ describe("Earn withdraw outcome", () => {
       within(outcome()).getByRole("link", { name: "Open Fireblocks" }).getAttribute("href")
     ).toBe("https://custody.example/transactions/provider-transaction");
     expect(screen.getByRole("button", { name: "Close" })).toBeDefined();
+  });
+
+  it("hides expired provider instructions while the original withdrawal is reconciled", async () => {
+    await submitWithdrawal(
+      userEvent.setup(),
+      withdrawal(),
+      withdrawal({
+        status: "awaiting_signature",
+        nextAction: {
+          type: "sign_in_provider",
+          provider: "Fireblocks",
+          providerTransactionId: "original",
+          instructions: "Approve this withdrawal",
+          expiresAt: new Date(Date.now() - 60_000).toISOString(),
+          handoffUrl: "https://custody.example/transactions/original",
+        },
+      }),
+      "Withdraw 10 USDC"
+    );
+    expect(await within(outcome()).findByText(/The approval window has closed/)).toBeDefined();
+    expect(within(outcome()).queryByRole("link")).toBeNull();
+    expect(screen.queryByText("Approve this withdrawal")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Withdraw 10 USDC" })).toBeNull();
   });
 
   it("says why a submitted withdrawal failed, and offers only Close", async () => {
