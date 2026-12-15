@@ -1150,25 +1150,26 @@ async function completedExecution(memo?: string, externalId = "durable-attempt")
     safeProxyRequest(new Request(...args)) === null ? rpcFetch(...args) : answer("COMPLETED")
   );
   const row = await advanceAsyncCustodyTransaction(input);
-  rpc.answer("getTransaction", {
-    slot: 50,
-    version: 0,
-    blockTime: 1,
-    transaction: [wire, "base64"],
-    meta: {
-      err: null,
-      fee: 5000,
-      preBalances: [],
-      postBalances: [],
-      innerInstructions: [],
-      logMessages: [],
-      preTokenBalances: [],
-      postTokenBalances: [],
-      rewards: [],
-      loadedAddresses: { readonly: [], writable: [] },
-      computeUnitsConsumed: 123,
-    },
-  });
+  const answerReceipt = (logMessages: string[]) =>
+    rpc.answer("getTransaction", {
+      slot: 50,
+      version: 0,
+      blockTime: 1,
+      transaction: [wire, "base64"],
+      meta: {
+        err: null,
+        fee: 5000,
+        preBalances: [],
+        postBalances: [],
+        innerInstructions: [],
+        logMessages,
+        preTokenBalances: [],
+        postTokenBalances: [],
+        rewards: [],
+        loadedAddresses: { readonly: [], writable: [] },
+        computeUnitsConsumed: 123,
+      },
+    });
   rpc.answer("getBlock", {
     blockHeight: 40,
     blockTime: 1,
@@ -1176,7 +1177,8 @@ async function completedExecution(memo?: string, externalId = "durable-attempt")
     blockhash: "11111111111111111111111111111111",
     previousBlockhash: "11111111111111111111111111111111",
   });
-  return { input, row, wire };
+  answerReceipt([]);
+  return { input, row, wire, answerReceipt };
 }
 
 describe("finalized async custody evidence", () => {
@@ -1308,16 +1310,34 @@ describe("finalized async custody evidence", () => {
   );
 
   it("repairs an incomplete receipt once and replays event evidence without another chain read", async () => {
-    const { input, row } = await completedExecution();
+    const { input, row, answerReceipt } = await completedExecution();
+    await expect(verifiedAsyncTransactionReceipt(env, row, "events")).rejects.toMatchObject({
+      code: "SERVICE_UNAVAILABLE",
+    });
+    expect(await input.repository.get(input.externalId)).toMatchObject({
+      verification_status: "unverified",
+    });
     await verifiedAsyncTransactionReceipt(env, row);
     await getDb(env).execute(
-      "UPDATE custody_async_transactions SET finalized_context = jsonb_set(finalized_context, '{blockTime}', 'null') WHERE id = ?",
+      "UPDATE custody_async_transactions SET finalized_context = finalized_context || '{\"logs\":[]}'::jsonb WHERE id = ?",
       [row.id]
     );
     const incomplete = await input.repository.get(input.externalId);
     assert.isNotNull(incomplete);
+    const logs = ["Program log: release"];
+    answerReceipt(logs);
     const repaired = await verifiedAsyncTransactionReceipt(env, incomplete, "events");
-    expect(repaired.finalizedContext).toEqual({ slot: "50", blockTime: "1", logs: [] });
+    expect(repaired.finalizedContext).toEqual({ slot: "50", blockTime: "1", logs });
+    const concurrent = await input.repository.verified(
+      incomplete,
+      repaired.transaction,
+      repaired.blockHeight,
+      {
+        ...repaired.finalizedContext,
+        logs: ["other event"],
+      }
+    );
+    expect(concurrent.finalized_context).toEqual(repaired.finalizedContext);
     const cached = await input.repository.get(input.externalId);
     assert.isNotNull(cached);
     const reads = rpc.calls.length;

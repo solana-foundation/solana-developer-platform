@@ -50,7 +50,7 @@ export async function verifiedAsyncTransactionReceipt(
     throw transactionFailed("The custody transaction failed on chain");
   const complete = (context: CustodyFinalizedContext) =>
     (evidence === "receipt" || context.blockTime !== null) &&
-    (evidence !== "events" || context.logs !== undefined);
+    (evidence !== "events" || (context.logs !== undefined && context.logs.length > 0));
   if (
     row.verification_status === "verified" &&
     row.finalized_context !== null &&
@@ -135,7 +135,7 @@ export async function verifiedAsyncTransactionReceipt(
     blockTime: (receipt.blockTime ?? block.blockTime)?.toString() ?? null,
   };
   const logs = receipt.meta.logMessages;
-  if (evidence === "events" && logs) context.logs = [...logs];
+  if (evidence === "events" && logs?.length) context.logs = [...logs];
   // A missing timestamp or event list is inconclusive. Never freeze it into a receipt
   // which would prevent the next observation from completing settlement.
   if (!complete(context)) throw serviceUnavailable("Waiting for finalized custody evidence");
