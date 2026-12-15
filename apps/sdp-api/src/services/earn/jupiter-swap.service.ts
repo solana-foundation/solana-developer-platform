@@ -11,10 +11,15 @@ import {
   TokenAmountError,
 } from "@sdp/solana/amount";
 import { HASTRA_DEPLOYMENTS } from "@sdp/types/hastra-programs";
+import {
+  JUPITER_AGGREGATOR_PROGRAM_ID,
+  JUPITER_SWAP_SPONSORED_DEXES,
+} from "@sdp/types/jupiter-swap-programs";
 import { SPL_TOKEN_PROGRAMS, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { isAddress } from "@solana/addresses";
 import { address } from "@solana/kit";
 import { findAssociatedTokenPda } from "@solana-program/token-2022";
+import { z } from "zod";
 import { badRequest } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
@@ -28,12 +33,8 @@ import type { VaultDeadline } from "./vault-deadline";
  * swap routed through Jupiter's Swap API, PREPENDED into the same transaction
  * as the vault deposit, so the two legs land atomically or not at all.
  *
- * Everything returned here is plain data in the `EarnVaultTransactionPlan`
- * instruction shape, so the existing vault execution seam — simulate with the
- * owner as fee payer, size-check after lookup-table compression, compile or
- * sign — applies to the composed transaction unchanged. Simulation is what
- * makes the composition safe: it executes the swap and the deposit together
- * against live state before anything is signed.
+ * The vault builder checks the size after lookup-table compression and
+ * simulates the swap and deposit together with the resolved fee payer.
  *
  * ── Why the deposit is sized to the swap's WORST-CASE output ────────────────
  * Jupiter's Router builds ExactIn swaps: the input is fixed and the output is
@@ -95,8 +96,6 @@ export const COMPACT_SWAP_ROUTE = { maxAccounts: 24, maxBytes: 700 } as const;
  * like the well-known mint catalogue. If Jupiter ships a new router program,
  * builds fail closed until the id is added here.
  */
-// biome-ignore lint/security/noSecrets: Jupiter aggregator v6 program id, public on-chain address.
-const JUPITER_AGGREGATOR_PROGRAM_ID = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
 // biome-ignore lint/security/noSecrets: SPL Associated Token Account program id, public.
 const ASSOCIATED_TOKEN_PROGRAM_ID = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
 const SYSTEM_PROGRAM_ID = "11111111111111111111111111111111";
@@ -210,8 +209,10 @@ export interface JupiterSwapRequest {
   sourceAmount: string;
   /** The wallet that authorizes the swap and receives its output. */
   owner: string;
-  /** Optional transaction-fee and ATA-rent payer for caller-paid flows. */
+  /** Optional transaction-fee and ATA-rent payer, either a partner or Kora. */
   payer?: string;
+  /** Only SDP sponsorship restricts Jupiter's venue selection. */
+  sponsored?: boolean;
   /** Swap slippage tolerance, basis points. */
   slippageBps: number;
   /** Route account ceiling; see COMPOSED_SWAP_MAX_ACCOUNTS. */
@@ -245,29 +246,42 @@ export interface JupiterSwapLeg {
   slippageBps: number;
 }
 
-interface JupiterApiInstruction {
-  programId: string;
-  accounts: { pubkey: string; isSigner: boolean; isWritable: boolean }[];
-  data: string;
-}
+const solanaAddress = z.string().refine(isAddress);
+const jupiterAccount = z.object({
+  pubkey: solanaAddress,
+  isSigner: z.boolean(),
+  isWritable: z.boolean(),
+});
+type ExpectedJupiterAccount = z.input<typeof jupiterAccount>;
 
-interface JupiterBuildResponse {
-  inputMint: string;
-  outputMint: string;
-  inAmount: string;
-  outAmount: string;
-  otherAmountThreshold: string;
-  slippageBps: number;
-  priceImpactPct: string | number;
-  routePlan?: { swapInfo?: { label?: string } }[];
-  computeBudgetInstructions?: JupiterApiInstruction[];
-  setupInstructions?: JupiterApiInstruction[];
-  swapInstruction: JupiterApiInstruction;
-  cleanupInstruction?: JupiterApiInstruction | null;
-  otherInstructions?: JupiterApiInstruction[];
-  tipInstruction?: JupiterApiInstruction | null;
-  addressesByLookupTableAddress?: Record<string, string[]> | null;
-}
+const jupiterInstruction = z.object({
+  programId: solanaAddress,
+  accounts: z.array(jupiterAccount),
+  data: z.string(),
+});
+type JupiterApiInstruction = z.infer<typeof jupiterInstruction>;
+
+// Parse every account, including the opaque venue tail. Compute budget
+// instructions are ignored because the vault builder sets its own limit.
+const jupiterBuildResponse = z.object({
+  inputMint: z.string(),
+  outputMint: z.string(),
+  inAmount: z.string(),
+  outAmount: z.string(),
+  otherAmountThreshold: z.string(),
+  slippageBps: z.number(),
+  priceImpactPct: z.union([z.string(), z.number()]).nullish(),
+  routePlan: z
+    .array(z.object({ swapInfo: z.object({ label: z.string().nullish() }).nullish() }))
+    .nullish(),
+  setupInstructions: z.array(jupiterInstruction).nullish(),
+  swapInstruction: jupiterInstruction,
+  cleanupInstruction: jupiterInstruction.nullish(),
+  otherInstructions: z.array(jupiterInstruction).nullish(),
+  tipInstruction: jupiterInstruction.nullish(),
+  addressesByLookupTableAddress: z.record(solanaAddress, z.array(z.string())).nullish(),
+});
+type JupiterBuildResponse = z.infer<typeof jupiterBuildResponse>;
 
 interface ExpectedSwapAccounts {
   sourceTokenAccount: string;
@@ -346,9 +360,6 @@ function toEarnVaultInstruction(
   instruction: JupiterApiInstruction,
   allowedSigners: ReadonlySet<string>
 ): EarnVaultInstruction {
-  if (!isAddress(instruction.programId)) {
-    throw providerUnavailable("Jupiter returned an instruction with an invalid program address");
-  }
   if (!EARN_SWAP_ALLOWED_PROGRAM_IDS.has(instruction.programId)) {
     throw providerUnavailable(
       "Jupiter returned an instruction for a program outside the swap contract",
@@ -358,11 +369,6 @@ function toEarnVaultInstruction(
   return {
     programAddress: instruction.programId,
     accounts: instruction.accounts.map((account) => {
-      if (!isAddress(account.pubkey)) {
-        throw providerUnavailable(
-          "Jupiter returned an instruction with an invalid account address"
-        );
-      }
       if (account.isSigner && !allowedSigners.has(account.pubkey)) {
         // The taker and an explicitly requested payer are the only authorities
         // this transaction may carry. A foreign signer slot would either brick
@@ -393,7 +399,7 @@ function decodeInstructionData(data: string): Buffer {
 
 function sameAccount(
   actual: JupiterApiInstruction["accounts"][number] | undefined,
-  expected: { pubkey: string; isSigner: boolean; isWritable: boolean }
+  expected: ExpectedJupiterAccount
 ): boolean {
   return (
     actual !== undefined &&
@@ -463,7 +469,7 @@ async function isIntermediateAtaCreate(
 function requireSwapAccount(
   accounts: JupiterApiInstruction["accounts"],
   index: number,
-  expected: { pubkey: string; isSigner: boolean; isWritable: boolean },
+  expected: ExpectedJupiterAccount,
   role: string
 ): void {
   if (!sameAccount(accounts[index], expected)) {
@@ -690,9 +696,6 @@ async function swapLegInstructions(
   quotedOutAtoms: bigint,
   minOutAtoms: bigint
 ): Promise<EarnVaultInstruction[]> {
-  if (!body.swapInstruction) {
-    throw providerUnavailable("Jupiter answered without a swap instruction");
-  }
   const setupInstructions = body.setupInstructions ?? [];
   const payer = request.payer ?? request.owner;
   const seenSetups = new Set<string>();
@@ -733,6 +736,14 @@ async function swapLegInstructions(
       "Jupiter returned auxiliary instructions that this stablecoin swap did not request"
     );
   }
+  // Signer privileges apply across the transaction. Even a read-only
+  // reference in the route would grant the aggregator signer privileges.
+  if (
+    payer !== request.owner &&
+    body.swapInstruction.accounts.some(({ pubkey }) => pubkey === payer)
+  ) {
+    throw providerUnavailable("Jupiter included the fee payer in the swap instruction");
+  }
   validateSwapInstruction(
     body.swapInstruction,
     request,
@@ -745,8 +756,6 @@ async function swapLegInstructions(
   const ownerOnly = new Set([request.owner]);
   return [
     ...setupInstructions.map((instruction) => toEarnVaultInstruction(instruction, setupSigners)),
-    // `payer` changes who funds ATA creation and the transaction fee. It never
-    // becomes swap authority, including in Jupiter's opaque route-account tail.
     toEarnVaultInstruction(body.swapInstruction, ownerOnly),
   ];
 }
@@ -771,6 +780,12 @@ export async function fetchJupiterSwapLeg(
   request: JupiterSwapRequest
 ): Promise<JupiterSwapLeg> {
   const { url, apiKey } = resolveJupiterSwapConfig(env);
+  if (
+    request.sponsored &&
+    (request.payer === undefined || !isAddress(request.payer) || request.payer === request.owner)
+  ) {
+    throw providerUnavailable("A sponsored swap requires a fee payer distinct from the owner");
+  }
   const sourceToken = requireEarnSwapMintMetadata(request.inputMint, "input token");
   const destinationToken = requireEarnSwapMintMetadata(request.outputMint, "output token");
   const sourceDecimals = sourceToken.decimals;
@@ -811,6 +826,7 @@ export async function fetchJupiterSwapLeg(
     wrapAndUnwrapSol: "false",
   });
   if (request.payer !== undefined) query.set("payer", request.payer);
+  if (request.sponsored) query.set("dexes", JUPITER_SWAP_SPONSORED_DEXES);
   if (request.maxBytes !== undefined) query.set("maxBytes", String(request.maxBytes));
 
   const response = await deadline.run("Building the Jupiter swap leg", () =>
@@ -824,11 +840,11 @@ export async function fetchJupiterSwapLeg(
 
   let body: JupiterBuildResponse;
   try {
-    body = (await response.json()) as JupiterBuildResponse;
+    body = jupiterBuildResponse.parse(await response.json());
   } catch {
     throw providerUnavailable("Jupiter swap routing returned an unreadable response");
   }
-  if (!body || !isTokenAtoms(body.otherAmountThreshold) || !isTokenAtoms(body.outAmount)) {
+  if (!isTokenAtoms(body.otherAmountThreshold) || !isTokenAtoms(body.outAmount)) {
     throw providerUnavailable("Jupiter swap routing returned malformed amounts");
   }
   if (
@@ -864,7 +880,7 @@ export async function fetchJupiterSwapLeg(
     priceImpactPct: String(body.priceImpactPct ?? "0"),
     routeLabels: (body.routePlan ?? [])
       .map((step) => step.swapInfo?.label)
-      .filter((label): label is string => typeof label === "string" && label.length > 0),
+      .filter((label): label is string => label != null && label.length > 0),
     slippageBps: request.slippageBps,
   };
 }
@@ -1055,13 +1071,20 @@ async function readJupiterError(response: Response): Promise<string> {
  */
 export function prependSwapLegToVaultPlan(
   plan: EarnVaultTransactionPlan,
-  leg: JupiterSwapLeg
+  leg: JupiterSwapLeg,
+  options?: { includeFallbackTable: boolean }
 ): EarnVaultTransactionPlan {
   if (plan.providerTransaction !== undefined)
     throw badRequest("A provider-signed transaction cannot be composed with a swap.");
+  const tables = new Set([...leg.lookupTableAddresses, ...plan.lookupTables]);
+  // Large reserve lists can crowd out a second signer. Include the vault
+  // table in the compact route's existing batch, once.
+  if (options?.includeFallbackTable && plan.lookupTableIfOversized) {
+    tables.add(plan.lookupTableIfOversized);
+  }
   return {
     ...plan,
     instructions: [...leg.instructions, ...plan.instructions],
-    lookupTables: [...new Set([...leg.lookupTableAddresses, ...plan.lookupTables])],
+    lookupTables: [...tables],
   };
 }

@@ -16,9 +16,10 @@ See [all deposit parameters](/docs/reference/api/earn/prepare-earn-deposit).
 | --- | --- |
 | `strategyId` | From [discovery](/docs/earn/strategies). |
 | `source.ownerAddress` | The wallet that signs and owns the position. |
+| `source.walletId` | For an SDP custody wallet, send this instead of `source.ownerAddress`. SDP selects the fee payer. |
 | `amount` | The `mint` you fund with, and `value` as a decimal string in whole tokens. `"10"` is 10 USDC, not base units. |
 | `slippageBps` | Optional, at the top level. `50` is 0.5%, at most `500`. Sets the share floor, `terms.minimum`, below the quote. Defaults to the strategy's `depositSlippage.defaultToleranceBps`. A strategy whose `depositSlippage` is `null` takes no floor. |
-| `feePayer` | Optional address that pays network fees and rent instead of the owner. It must also sign. |
+| `feePayer` | Optional with `source.ownerAddress` only. This address pays network fees and rent and must also sign. |
 
 Use the funding token's precision. For example, USDC takes up to six decimal
 places. Preparation returns `400 BAD_REQUEST` if the amount is out of range
@@ -37,9 +38,14 @@ to `transaction_too_large`. If you set `feePayer`, retry without it.
 On mainnet you can fund an atomically settling deposit with USDC, USDG, PYUSD or
 USDT. Set `amount.mint` to the token you fund with. If it differs from the
 strategy's deposit mint, SDP puts the swap and the deposit in one transaction.
-If a suitable route can't fit, preparation fails before signing. Choose a
-different funding token or use the strategy's deposit token. `slippageBps`
-also caps the swap, which otherwise allows 2 bps (0.02%).
+`slippageBps` also caps the swap, which otherwise allows 2 bps (0.02%).
+
+Sponsored custody swaps use only approved venues. If no eligible route fits,
+preparation fails before signing and SDP won't switch the fee to your wallet.
+For `400 BAD_REQUEST` with `details.reason` set to `swap_route_unavailable`,
+`atomic_swap_route_unavailable` or `atomic_swap_deposit_too_large`, try another
+funding token or deposit in the strategy's own token. If SDP can't verify the
+route, preparation returns `503`. Retry with the same key and body.
 
 If either instruction fails on-chain, Solana rolls back both legs. The network
 can still charge its transaction fee.
@@ -109,9 +115,13 @@ after SDP quotes and simulates the transaction. Show your customer:
 
 ## Sign and submit
 
-`nextAction.transaction` is a v0 transaction. The owner signs it without
-changing it, and so does the `feePayer` if you set one. Don't broadcast it
-yourself. Send the signed transaction, base64-encoded, to
+For an SDP custody wallet, follow the
+[`submit` action](/docs/earn/integration-details#next-actions). SDP requests
+the signature from your custody provider.
+
+For an owner address, `nextAction.transaction` is a v0 transaction. The owner
+signs it without changing it, and so does the `feePayer` if you set one. Don't
+broadcast it yourself. Send the signed transaction, base64-encoded, to
 `POST /v1/operations/{operationId}/submit` with the operation's `actionId` and
 `version`. SDP checks that it matches the prepared transaction, then
 broadcasts it.

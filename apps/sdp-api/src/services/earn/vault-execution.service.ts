@@ -5,6 +5,7 @@ import { currentClusterScope } from "@sdp/rpc/scope";
 import { getRecentBlockhash, sendTransaction } from "@sdp/rpc/solana";
 import { withTransientRpcRetry } from "@sdp/rpc/transient";
 import {
+  type BlockhashLifetime,
   buildTransactionMessage,
   SDP_TRANSACTION_SIZE_LIMIT_BYTES,
 } from "@sdp/solana/transaction-message";
@@ -13,7 +14,6 @@ import {
   type Address,
   type AddressesByLookupTableAddress,
   address,
-  type Blockhash,
   compileTransaction,
   compressTransactionMessageUsingAddressLookupTables,
   fetchAddressesForLookupTables,
@@ -27,6 +27,7 @@ import {
   pipe,
 } from "@solana/kit";
 import { partiallySignTransactionMessageWithSigners } from "@solana/signers";
+import { assertSponsoredSwapPrograms } from "./sponsored-swap";
 import type { VaultDeadline } from "./vault-deadline";
 import {
   describeVaultSimulationError,
@@ -114,11 +115,13 @@ export interface VaultPlanExecutionScope extends VaultExecutionScope {
   expectedAssetIdentity: EarnVaultAssetIdentity;
 }
 
-export interface PreparedVaultPlanExecution {
-  plan: EarnVaultTransactionPlan;
+/** RPC reads shared by the compute probe and final simulation of one route. */
+export interface VaultSimulationReads extends BlockhashLifetime {
   lookupTables: AddressesByLookupTableAddress;
-  blockhash: Blockhash;
-  lastValidBlockHeight: bigint;
+}
+
+export interface PreparedVaultPlanExecution extends VaultSimulationReads {
+  plan: EarnVaultTransactionPlan;
 }
 
 function assertExpectedPlan(
@@ -281,7 +284,7 @@ const SIZING_LIFETIME = {
 function vaultTransactionMessage(
   plan: EarnVaultTransactionPlan,
   feePayer: Address,
-  lifetime: { blockhash: Blockhash; lastValidBlockHeight: bigint },
+  lifetime: BlockhashLifetime,
   lookupTables: AddressesByLookupTableAddress
 ) {
   const instructions = planInstructions(plan).map(toKitInstruction);
@@ -470,6 +473,10 @@ export async function simulateVaultPlan(
   input: VaultPlanExecutionScope & {
     plan: EarnVaultTransactionPlan;
     owner: Address;
+    /** Same route, with only the compute-unit limit changed since the probe. */
+    swapProbe?: VaultSimulationReads;
+    /** Provider CPI targets for the final sponsored funding swap. */
+    sponsoredSwapPrograms?: readonly string[];
     /**
      * The SAME fee mode signing will use. Simulation enforces that the fee
      * payer can cover the fee, so simulating as the owner while signing as a
@@ -586,10 +593,11 @@ export async function simulateVaultPlan(
   // program simulation verdict. Let them reject so callers preserve their
   // idempotency key and return a retryable 5xx instead of a caller-fault 400.
   const [lookupTables, { blockhash, lastValidBlockHeight }] = await Promise.all([
-    resolveLookupTables(input),
-    input.deadline.run("Fetching the vault simulation blockhash", () =>
-      getRecentBlockhash(rpc, "confirmed")
-    ),
+    input.swapProbe?.lookupTables ?? resolveLookupTables(input),
+    input.swapProbe ??
+      input.deadline.run("Fetching the vault simulation blockhash", () =>
+        getRecentBlockhash(rpc, "confirmed")
+      ),
   ]);
   const message = vaultTransactionMessage(
     input.plan,
@@ -616,6 +624,7 @@ export async function simulateVaultPlan(
         encoding: "base64",
         sigVerify: false,
         replaceRecentBlockhash: true,
+        ...(input.sponsoredSwapPrograms && { innerInstructions: true }),
       })
       .send()
   );
@@ -625,6 +634,16 @@ export async function simulateVaultPlan(
     // failing program's own log line says "insufficient lamports" outright.
     const logs = result.value.logs ?? [];
     return failedSimulation(describeVaultSimulationError(result.value.err, input.fee, logs), logs);
+  }
+  if (input.sponsoredSwapPrograms) {
+    assertSponsoredSwapPrograms({
+      transaction: compiled,
+      lookupTables,
+      innerInstructions:
+        "innerInstructions" in result.value ? result.value.innerInstructions : null,
+      providerPrograms: input.sponsoredSwapPrograms,
+      depositTokenMint: input.expectedAssetIdentity.depositTokenMint,
+    });
   }
   const unitsConsumed = result.value.unitsConsumed;
   return {
