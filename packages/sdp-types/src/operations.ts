@@ -58,13 +58,22 @@ export function isUnsuccessfulOperationStatus(status: OperationStatus): boolean 
   return UNSUCCESSFUL_OPERATION_STATUS_SET.has(status);
 }
 
+/** Work is accepted but submission to the chain is still unconfirmed. */
+export const PRE_SUBMISSION_OPERATION_STATUSES = [
+  "queued",
+  "awaiting_signature",
+] as const satisfies readonly OperationStatus[];
+
+export function isAwaitingSubmission(status: OperationStatus): boolean {
+  return PRE_SUBMISSION_OPERATION_STATUSES.some((value) => value === status);
+}
+
 /**
  * Accepted work SDP's own pipeline is moving (queue, custody signature, confirmation), as
  * opposed to waiting on the user (`prepared`) or on a provider (`settling`, which can take days).
  */
 export const SDP_PROGRESS_OPERATION_STATUSES = [
-  "queued",
-  "awaiting_signature",
+  ...PRE_SUBMISSION_OPERATION_STATUSES,
   "submitted",
 ] as const satisfies readonly OperationStatus[];
 
