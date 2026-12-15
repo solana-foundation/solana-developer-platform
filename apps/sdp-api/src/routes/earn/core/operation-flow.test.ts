@@ -1003,6 +1003,23 @@ describe("Earn customer balances", () => {
     expect(mocks.readPositions).not.toHaveBeenCalled();
   });
 
+  it("keeps a retired provider visible as unavailable without polling it", async () => {
+    await prepare();
+    await refresh();
+    await getDb(env).execute("UPDATE earn_customer_routes SET provider = 'retired'");
+    await getDb(env).execute("UPDATE earn_strategies SET provider = 'retired' WHERE id = ?", [
+      strategyId,
+    ]);
+    vi.mocked(executionRegistry.resolveVaultDirectClient).mockRestore();
+    mocks.readPositions.mockClear();
+    await refresh();
+    expect(await (await dashboard()).json()).toMatchObject({
+      data: { summary: { positionCount: 1, unavailablePositionCount: 1 } },
+    });
+    expect(mocks.readPositions).not.toHaveBeenCalled();
+    expect(clusterRpc.calls.filter(({ method }) => method === "getEpochInfo")).toHaveLength(1);
+  });
+
   it("prioritizes new preparations over a full backlog and backs off funded watches", async () => {
     await prepare();
     const db = getDb(env);

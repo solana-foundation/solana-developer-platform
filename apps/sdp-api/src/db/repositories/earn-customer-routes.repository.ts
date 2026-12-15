@@ -4,9 +4,11 @@ import {
   EARN_OPEN_CUSTOMER_ROUTE_STATUSES,
 } from "@sdp/types/earn";
 import { PROJECT_STATUSES_THAT_MAY_AUTHENTICATE } from "@sdp/types/projects";
+import { EARN_PROVIDERS, type EarnProviderId } from "@sdp/types/provider-access";
 import type { DatabaseExecutor } from "@/db/client";
 import { sqlLiteralList } from "@/db/postgres-utils";
 import { earnOrganizationIdsSql } from "./earn-organizations";
+import type { EarnWalletTransactionRow } from "./earn-wallet-transactions.repository";
 import type { OperationRecord, OperationScope } from "./operations.repository";
 
 /** Only an admitted owner deposit can start a watch. Discarded builds and
@@ -48,16 +50,16 @@ export async function watchEarnCustomerRoute(tx: DatabaseExecutor, record: Opera
   );
 }
 
-export interface CustomerRoute {
-  owner_address: string;
-  strategy_id: string;
-  provider: string;
-  vault_address: string;
-  token_mint: string;
-  share_mint: string;
-}
+type CustomerRoute = Pick<
+  EarnWalletTransactionRow,
+  "owner_address" | "vault_address" | "token_mint" | "share_mint"
+>;
 
+// ADR 0002: a holding can outlive its provider. Keep it in the dashboard
+// as unavailable, but only claim providers this revision can dispatch.
 export interface ActiveCustomerRoute extends CustomerRoute {
+  provider: EarnWalletTransactionRow["provider"];
+  strategy_id: string;
   prepared_at: string;
 }
 
@@ -72,6 +74,7 @@ export function listActiveCustomerRoutes(db: DatabaseExecutor, scope: OperationS
 }
 
 interface CustomerRouteClaim extends CustomerRoute {
+  provider: EarnProviderId;
   build_id: string;
   last_valid_block_height: string;
   lease: string;
@@ -102,12 +105,13 @@ export function claimCustomerRoutes(
                            AND p.environment = r.environment
            WHERE r.environment = ? AND (r.next_check_at IS NULL OR r.next_check_at <= now())
              AND r.status IN (${sqlLiteralList(EARN_OPEN_CUSTOMER_ROUTE_STATUSES)})
+             AND r.provider IN (${sqlLiteralList(EARN_PROVIDERS)})
              AND p.status IN (${sqlLiteralList(PROJECT_STATUSES_THAT_MAY_AUTHENTICATE)})
              AND r.organization_id IN (${earnOrganizationIdsSql(previewOnly)})
            ORDER BY r.next_check_at NULLS FIRST, r.prepared_at, r.build_id
            LIMIT 128 FOR UPDATE OF r SKIP LOCKED
         )
-        RETURNING route.build_id, route.owner_address, route.strategy_id, route.provider,
+        RETURNING route.build_id, route.owner_address, route.provider,
                   route.vault_address, route.token_mint, route.share_mint,
                   route.last_valid_block_height, route.next_check_at::text AS lease,
                   (route.status = 'active' OR route.prepared_at <= now() - interval '24 hours') AS close_on_zero
