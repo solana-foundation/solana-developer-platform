@@ -102,6 +102,30 @@ describe("WalletCardBalanceValue", () => {
     ]);
   });
 
+  it("holds a cold visit's total until the first read lands, then counts it up", async () => {
+    stubDashboardFetch(() =>
+      dashboardDataResponse(200, {
+        wallets: [{ walletId: WALLET_ID, balances: [usdcBalance(12)] }],
+      })
+    );
+
+    const { container } = render(
+      <EnglishI18n>
+        <FreshSWRCache>
+          <WalletCardBalanceValue
+            walletId={WALLET_ID}
+            custodyWalletId="cwlt_test"
+            initialBalances={undefined}
+          />
+        </FreshSWRCache>
+      </EnglishI18n>
+    );
+
+    expect(container.querySelector('[data-usd-total="pending"]')).not.toBeNull();
+    expect(container.textContent).not.toContain("—");
+    expect((await screen.findByText("$12.00")).textContent).toBe("$12.00");
+  });
+
   it("shows this wallet's own balance when the shared read leaves it out", () => {
     const markup = renderBalance([
       [BATCH_KEY, { data: { "other-wallet": [] } }],

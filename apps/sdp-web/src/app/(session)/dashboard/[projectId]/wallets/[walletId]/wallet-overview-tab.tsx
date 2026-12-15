@@ -24,6 +24,7 @@ import { GetTestFundsDialog } from "@/app/(session)/dashboard/[projectId]/wallet
 import { useWalletActions } from "@/app/(session)/dashboard/[projectId]/wallets/use-wallet-actions";
 import { WalletMetadataCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
 import { WalletAddressQrButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-qr-button";
+import { useCrossWalletQuotes } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-card-balance-value";
 import {
   truncateMiddle,
   walletSignersKey,
@@ -43,6 +44,7 @@ import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { formatDate } from "@/lib/date-format";
 import {
+  hasUnpricedHoldings,
   receiptHoldingValue,
   useEarnReceiptTokens,
   useWalletEarnHoldings,
@@ -117,7 +119,12 @@ function BalanceFigure({
   const { balances: read, error } = use(balancesPromise);
   // Earn receipt tokens count at their deposit-token value, as their rows below show it; the
   // figure holds until they are valued, so it never shows a short total first.
-  const { balances, valuing } = useWalletValuedBalances(wallet.custodyWalletId, read);
+  // Priced at the same cross-wallet quotes as the wallet's card, so the two agree when another
+  // wallet holds the deposit token; that read is made only when something here is unpriced.
+  const crossWallet = useCrossWalletQuotes(hasUnpricedHoldings(read));
+  const valued = useWalletValuedBalances(wallet.custodyWalletId, read, crossWallet.quotes);
+  const balances = valued.balances;
+  const valuing = valued.valuing || crossWallet.pending;
   if (error) {
     return (
       <div className="flex flex-col gap-1">

@@ -19,8 +19,11 @@ interface WalletCardBalanceValueProps {
   walletId: string;
   /** The custody wallet's id (`cwlt_…`), which its Earn positions name. */
   custodyWalletId: string;
-  initialBalances: CustodyWalletTokenBalance[];
+  /** The server's read; undefined when the page rendered without balances (a cold visit). */
+  initialBalances: CustodyWalletTokenBalance[] | undefined;
 }
+
+const NO_QUOTES: ReadonlyMap<string, number> = new Map();
 
 /**
  * Every wallet's balances in one request, refreshed every 30 seconds. SWR shares the one read
@@ -39,6 +42,20 @@ export function useWalletCardBalances(enabled = true) {
       keepPreviousData: true,
     }
   );
+}
+
+/**
+ * Market prices from every wallet's balances, for a wallet page that must value its receipt
+ * tokens as its card does. It reads only when `enabled` (the wallet holds something unpriced),
+ * shares the cards' one read, and quotes nothing from a read that failed, never an old price.
+ */
+export function useCrossWalletQuotes(enabled: boolean): {
+  quotes: ReadonlyMap<string, number>;
+  pending: boolean;
+} {
+  const { data, error } = useWalletCardBalances(enabled);
+  const quotes = useMemo(() => (error ? NO_QUOTES : marketQuotes(data)), [data, error]);
+  return { quotes, pending: enabled && data === undefined && error === undefined };
 }
 
 /**
@@ -68,20 +85,31 @@ export function WalletCardBalanceValue({
   );
 
   const read = batchFailed
-    ? (fallbackBalances ?? batchBalances?.[walletId] ?? initialBalances)
-    : (batchBalances?.[walletId] ?? initialBalances);
+    ? (fallbackBalances ?? batchBalances?.[walletId] ?? initialBalances ?? [])
+    : (batchBalances?.[walletId] ?? initialBalances ?? []);
   // Quotes from every wallet's rows, so a wallet that deposited all its USDC still values its
-  // receipt tokens, and the cards add up to the Overview's total.
-  const quotes = useMemo(() => marketQuotes(batchBalances), [batchBalances]);
+  // receipt tokens, and the cards add up to the Overview's total. Only from a batch read that
+  // succeeded: SWR keeps a failed refresh's old data, whose prices are not this read's.
+  const quotes = useMemo(
+    () => (batchFailed ? NO_QUOTES : marketQuotes(batchBalances)),
+    [batchFailed, batchBalances]
+  );
   const { balances, valuing } = useWalletValuedBalances(custodyWalletId, read, quotes);
   const hasError = batchFailed && (fallbackBalances === undefined || Boolean(fallbackError));
+  // A cold visit renders without balances: hold the total until a first read lands (or both
+  // reads fail), so it counts up once rather than mounting on a dash.
+  const firstReadPending =
+    initialBalances === undefined &&
+    batchBalances?.[walletId] === undefined &&
+    fallbackBalances === undefined &&
+    !(batchFailed && fallbackError);
   const totalBalance = resolveTotalBalance(balances);
 
   return (
     <span className={`font-medium ${hasError ? "text-muted" : "text-primary"}`}>
       <UsdTotal
         value={totalBalance}
-        pending={valuing}
+        pending={valuing || firstReadPending}
         pendingLabel={t("Shared.SharedComponents.loading")}
       />
       {hasError ? <span className="sr-only"> {t("DashboardCustody.stale")}</span> : null}

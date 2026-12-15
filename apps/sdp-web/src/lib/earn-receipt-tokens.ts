@@ -520,6 +520,11 @@ export function marketQuotes(
   return quotes;
 }
 
+/** Whether anything held has no price, so a valuation (receipt tokens) may still add to it. */
+export function hasUnpricedHoldings(balances: readonly CustodyWalletTokenBalance[]): boolean {
+  return unpricedMintsSignature(balances) !== "";
+}
+
 /** The held tokens with no price, sorted and joined: empty when every holding is priced. */
 function unpricedMintsSignature(balances: readonly CustodyWalletTokenBalance[]): string {
   return [

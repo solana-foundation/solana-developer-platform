@@ -414,7 +414,10 @@ function BalanceSummary({
           </p>
           <p className="mt-2 text-body text-error">{totalBalanceError}</p>
         </>
-      ) : hasPricedValue ? (
+      ) : valuing || hasPricedValue ? (
+        // While positions are valued the total holds its place, even when receipt tokens are
+        // the only holding and nothing is priced yet.
+
         <p
           className={`mt-1 flex items-center gap-2 text-amount font-medium tabular-nums ${stale ? "text-muted" : "text-primary"}`}
         >

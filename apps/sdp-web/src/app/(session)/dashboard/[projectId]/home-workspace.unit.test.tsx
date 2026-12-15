@@ -325,6 +325,17 @@ describe("Overview (HomeWorkspace)", () => {
     expect(balance.getByText("Loading…")).toBeTruthy();
   });
 
+  it("holds the total, not the unpriced note, while receipt tokens alone are valued", () => {
+    vi.spyOn(earnReceiptTokens, "useProjectValuedBalances").mockImplementation((balances) => ({
+      balances: [...balances],
+      valuing: true,
+    }));
+    renderOverview({ totalBalance: null, balances: [UNPRICED_SOL] });
+    const balance = within(requireSection("balance"));
+    expect(balance.queryByText("Holdings with no price feed")).toBeNull();
+    expect(balance.getByText("Loading…")).toBeTruthy();
+  });
+
   it("counts today's payments when one moved a token with no price, never adding SOL to dollars", () => {
     mocks.swr["dashboard-home-activity"] = {
       data: {
