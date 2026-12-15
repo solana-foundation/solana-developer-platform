@@ -26,8 +26,8 @@ export function ErrorPanel({
 }) {
   return (
     <div className="max-w-lg rounded-2xl border border-border-default bg-surface-raised p-6 text-center">
-      <span className="mx-auto flex h-9 w-9 items-center justify-center rounded-[10px] border border-border-subtle bg-fill-subtle text-warning">
-        <TriangleAlert className="h-[18px] w-[18px]" strokeWidth={1.75} />
+      <span className="mx-auto flex h-9 w-9 items-center justify-center rounded-card border border-border-subtle bg-fill-subtle text-warning">
+        <TriangleAlert className="size-4.5" strokeWidth={1.75} />
       </span>
       <Heading className="mt-4 text-xl font-medium text-primary">{title}</Heading>
       <p className="mt-2 text-sm leading-6 text-tertiary">{description}</p>

@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 import GlobalError from "./global-error";
 
 vi.mock("./fonts", () => ({ APP_FONT_VARIABLES: "app-font-variables" }));
-vi.mock("@sentry/nextjs", () => ({ captureException: vi.fn(), showReportDialog: vi.fn() }));
 
 function render(error: Error & { digest?: string }) {
   return renderToStaticMarkup(<GlobalError error={error} retry={vi.fn()} />);
