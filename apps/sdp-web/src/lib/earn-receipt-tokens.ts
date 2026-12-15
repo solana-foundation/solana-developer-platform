@@ -87,11 +87,12 @@ export function receiptDepositMintsFromStrategies(
 function useReceiptStrategies(): readonly EarnCoreStrategy[] | undefined {
   const projectId = useEarnOpenProjectId();
   const key = projectId ? earnQueryKeys.strategies({ cluster: "environment-default" }) : null;
+  // The options match `useEarnStrategies` and leave dedupe at the dashboard default: a longer
+  // window on this shared key would swallow the holdings shelf's five-minute refresh when this
+  // hook mounts first.
   const { data } = useSWR(key, () => fetchEarnStrategies(), {
     keepPreviousData: true,
     revalidateOnFocus: false,
-    dedupingInterval: 10 * 60_000,
-    shouldRetryOnError: false,
   });
   return data;
 }
