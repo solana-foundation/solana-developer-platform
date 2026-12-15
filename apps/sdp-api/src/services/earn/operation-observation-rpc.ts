@@ -168,6 +168,8 @@ type EveryEndpointSignatureStatus = Awaited<
 export interface UnsentProof {
   verdict: UnsentTransactionVerdict;
   unresolved: boolean;
+  /** The finalized status the endpoint that holds a `landed` signature answered; otherwise null. */
+  status: Extract<EveryEndpointSignatureStatus, { kind: "found" }>["status"] | null;
 }
 
 /** A signature a cheaper read missed, and the last block height its blockhash is valid for. */
@@ -195,7 +197,11 @@ export async function unsentVerdictsAtFinalized(
   candidates: readonly UnsentCandidate[],
   finalized: ChainHeight
 ): Promise<UnsentProof[]> {
-  const verdicts: UnsentProof[] = candidates.map(() => ({ verdict: "pending", unresolved: false }));
+  const verdicts: UnsentProof[] = candidates.map(() => ({
+    verdict: "pending",
+    unresolved: false,
+    status: null,
+  }));
   const expired = candidates.flatMap((candidate, index) =>
     finalized.blockHeight > candidate.lastValidBlockHeight ? [{ ...candidate, index }] : []
   );
@@ -219,6 +225,7 @@ export async function unsentVerdictsAtFinalized(
         read
       ),
       unresolved: read.kind === "unresolved",
+      status: read.kind === "found" ? read.status : null,
     };
   }
   return verdicts;

@@ -331,7 +331,7 @@ export async function reconcileEarnVaultMovementBatch(
   const currentBlockHeight = finalized?.blockHeight ?? null;
   const unsent =
     finalized === null
-      ? { verdicts: [], unreadable: false }
+      ? { verdicts: [], statuses: [], unreadable: false }
       : await proveUnsentMovements(
           environment,
           rows,
@@ -347,7 +347,9 @@ export async function reconcileEarnVaultMovementBatch(
       snapshot.id,
       {
         snapshot,
-        status: expiry.statuses[index] ?? null,
+        // A pool endpoint that holds the signature at the finalized floor answers for it when the
+        // primary still misses, so the row records the finality that endpoint reports.
+        status: expiry.statuses[index] ?? unsent.statuses[index] ?? null,
         observeOnly: legacySignatures.has(signatures[index]),
         currentBlockHeight:
           expiry.unproven.has(index) || providerSignatures.has(signatures[index])
@@ -507,7 +509,11 @@ async function proveUnsentMovements(
   finalized: ChainHeight,
   // Provider-owned rows never expire here, so their absence is never read.
   providerSignatures: ReadonlySet<string>
-): Promise<{ verdicts: Array<UnsentTransactionVerdict | undefined>; unreadable: boolean }> {
+): Promise<{
+  verdicts: Array<UnsentTransactionVerdict | undefined>;
+  statuses: Array<SignatureStatusInfo | undefined>;
+  unreadable: boolean;
+}> {
   const candidates = rows.flatMap((row, index) => {
     const signature = signatures[index];
     const lastValidBlockHeight = row.last_valid_block_height;
@@ -522,7 +528,8 @@ async function proveUnsentMovements(
       : [];
   });
   const verdicts: Array<UnsentTransactionVerdict | undefined> = [];
-  if (candidates.length === 0) return { verdicts, unreadable: false };
+  const statuses: Array<SignatureStatusInfo | undefined> = [];
+  if (candidates.length === 0) return { verdicts, statuses, unreadable: false };
   try {
     const proven = await unsentVerdictsAtFinalized(environment, candidates, finalized);
     let unreadable = false;
@@ -532,11 +539,12 @@ async function proveUnsentMovements(
         throw new Error("Earn vault absence proof returned fewer verdicts than candidates");
       }
       verdicts[index] = proof.verdict;
+      if (proof.status !== null) statuses[index] = proof.status;
       // An endpoint that failed or could not reach the floor leaves the row
       // pending, but the sweep still reports the failed history read.
       if (proof.unresolved) unreadable = true;
     }
-    return { verdicts, unreadable };
+    return { verdicts, statuses, unreadable };
   } catch (error) {
     logEvent("error", {
       event: "sdp_api_earn_vault_reconciliation_status_read_failed",
@@ -546,7 +554,7 @@ async function proveUnsentMovements(
       ...describeError(error),
       error_message: errorMessage(error),
     });
-    return { verdicts, unreadable: true };
+    return { verdicts, statuses, unreadable: true };
   }
 }
 
@@ -729,8 +737,8 @@ async function reconcileExpiredMovement(
   // A second pooled miss is still not proof: one lagging or pruned endpoint can answer null for a
   // landed transaction. Fail only when every endpoint, read at the finalized slot past the expiry,
   // missed it with at least two distinct endpoints answering (`proveUnsentMovements`). An endpoint
-  // that holds it, cannot answer, or answers alone leaves the row for a later tick, where the
-  // finalized history read above takes the landed path once the pool serves it.
+  // that holds it reaches this function as the observed status instead; one that cannot answer or
+  // answers alone leaves the row for a later tick.
   if (chain.unsentVerdict !== "expired") return "unchanged";
   await failMovement(ledger, movement, "Transaction blockhash expired before confirmation");
   return "failed";

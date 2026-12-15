@@ -1656,38 +1656,42 @@ describe("reconcileEarnVaultMovements", () => {
       });
     });
 
-    it.each([
-      [
-        "an endpoint holds the transaction",
-        {
-          kind: "found",
-          status: { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
-        },
-        false,
-      ],
-      [
-        "an endpoint cannot answer at the floor",
-        { kind: "unresolved", failures: [{ reason: "node_behind_floor", contextSlot: 4_999n }] },
-        true,
-      ],
-    ] satisfies Array<
-      [
-        string,
-        Awaited<ReturnType<typeof actualGetSignatureStatusesFromEveryEndpoint>>[number],
-        boolean,
-      ]
-    >)("leaves a parked row unresolved when %s", async (_case, read, readFailed) => {
+    it("records the finality another endpoint reports while the primary keeps missing", async () => {
       const seeded = await seedSubmitted("100");
       getSignatureStatuses.mockResolvedValue([null]);
       finalizedHeightIs(101);
       historyAtFinalizedSlotIs(null);
-      getSignatureStatusesFromEveryEndpoint.mockResolvedValue([read]);
+      getSignatureStatusesFromEveryEndpoint.mockResolvedValue([
+        {
+          kind: "found",
+          status: { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
+        },
+      ]);
+
+      await sweep("sandbox");
+      await sweep("sandbox");
+
+      await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
+        status: "finalized",
+        failure_reason: null,
+      });
+      expect(getSignatureStatusesFromEveryEndpoint).toHaveBeenCalledTimes(1);
+      expect(broadcastVaultTransaction).not.toHaveBeenCalled();
+    });
+
+    it("leaves a parked row unresolved when an endpoint cannot answer at the floor", async () => {
+      const seeded = await seedSubmitted("100");
+      getSignatureStatuses.mockResolvedValue([null]);
+      finalizedHeightIs(101);
+      historyAtFinalizedSlotIs(null);
+      getSignatureStatusesFromEveryEndpoint.mockResolvedValue([
+        { kind: "unresolved", failures: [{ reason: "node_behind_floor", contextSlot: 4_999n }] },
+      ]);
 
       await sweep("sandbox");
       // An endpoint that could not answer is a failed history read: the tick
-      // reports it, and the row stays pending either way.
-      if (readFailed) await expect(sweep("sandbox")).rejects.toThrow();
-      else await sweep("sandbox");
+      // reports it, and the row stays pending.
+      await expect(sweep("sandbox")).rejects.toThrow();
 
       await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
         status: "submitted",
