@@ -29,6 +29,7 @@ import {
   createPostgresEarnWalletTransactionsRepository,
   type EarnWalletTransactionRow,
 } from "@/db/repositories/earn-wallet-transactions.repository";
+import type { EarnVaultWithdrawalMechanism } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import { conflict, internalError, notFound } from "@/lib/errors";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { MAX_CUSTODY_SIGNING_TIMEOUT_MS } from "@/services/custody/signing/signing-timeout";
@@ -69,7 +70,11 @@ export type PreparedStrategySigningTarget = Pick<
   | "last_valid_block_height"
   | "fee_mode"
   | "fee_payer"
-> & { movement: MovementOf<"earn">; swapFundedDeposit: boolean };
+> & {
+  movement: MovementOf<"earn">;
+  swapFundedDeposit: boolean;
+  mechanism?: EarnVaultWithdrawalMechanism;
+};
 
 /** Add the admitted owner signature to the exact message shown at preparation. */
 export async function signPreparedStrategyTransaction(

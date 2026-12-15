@@ -143,7 +143,7 @@ async function completedOutcome(
       input.currentRelease
         ? "events"
         : input.built.movement === "earn.queued_withdraw_request" &&
-            input.built.provider === "hastra"
+            input.built.mechanism === "operator_redemption"
           ? "timestamp"
           : "receipt"
     );

@@ -786,7 +786,7 @@ describe("asynchronous operation execution", () => {
         verification_status: "verified",
         verified_transaction: signed,
         executed_block_height: "40",
-        finalized_context: { slot: "50", blockTime: "1" },
+        finalized_context: { slot: "50", blockTime: "1", logs: ["provider event"] },
       };
       asyncProvider(row);
       mocks.submit.mockResolvedValue({ kind: "earn.redemption_release", id: target.id });
