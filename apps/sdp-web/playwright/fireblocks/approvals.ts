@@ -1,4 +1,6 @@
 import { createHash, createPublicKey, type KeyObject, randomUUID, sign } from "node:crypto";
+import { parseTokenAmount } from "@sdp/solana/amount";
+import { SOL_DECIMALS } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 
 export const identifier = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
@@ -84,11 +86,15 @@ type Vote = "approve" | "reject";
 const pendingUser = "USER_NOT_APPROVED";
 const approvedUser = "USER_APPROVED";
 
+export const solAmount = z
+  .string()
+  .regex(
+    /^(0|[1-9]\d{0,9})(\.\d{1,9})?$/,
+    "Expected a SOL decimal with at most nine fractional digits"
+  );
+
 export function solLamports(amount: string): bigint {
-  if (!/^(0|[1-9]\d{0,9})(\.\d{1,9})?$/.test(amount))
-    throw new Error("Expected a SOL decimal with at most nine fractional digits");
-  const [whole, fraction = ""] = amount.split(".");
-  return BigInt(whole) * 1_000_000_000n + BigInt(fraction.padEnd(9, "0"));
+  return parseTokenAmount(solAmount.parse(amount), SOL_DECIMALS);
 }
 
 function readPath(root: unknown, path: readonly string[]): unknown {

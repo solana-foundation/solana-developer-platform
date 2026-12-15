@@ -8,11 +8,11 @@ import {
   FireblocksApprovalController,
   identifier,
   payloadBindingSchema,
+  solAmount,
   solLamports,
 } from "./approvals";
 
 const address = z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/);
-const amount = z.string().regex(/^(0|[1-9]\d{0,9})(\.\d{1,9})?$/);
 const absolutePath = z.string().refine(isAbsolute);
 const localOrigin = z.url().refine((value) => {
   const url = new URL(value);
@@ -36,7 +36,7 @@ const liveConfig = z.strictObject({
   walletId: identifier,
   source: address,
   destination: address,
-  amount,
+  amount: solAmount,
   rpcUrl: z.url({ protocol: /^https$/ }),
   workspaceId: identifier,
   initiatorId: identifier,
@@ -62,7 +62,7 @@ const transferSchema = z.object({
   source: address,
   destination: address,
   token: z.string(),
-  amount,
+  amount: solAmount,
   status: z.string(),
   signature: z.string().nullable(),
   fireblocks: z

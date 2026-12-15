@@ -1,7 +1,16 @@
 import { createHash, generateKeyPairSync, verify } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { z } from "zod";
-import { FireblocksApprovalController } from "./approvals";
+import { FireblocksApprovalController, solLamports } from "./approvals";
+
+test("preserves the SOL fixture limits and compares lamports at full precision", () => {
+  expect(solLamports("0.000000001")).toBe(1n);
+  expect(solLamports("0.001000000")).toBe(solLamports("0.001"));
+  expect(solLamports("9999999999.999999999")).toBe(9_999_999_999_999_999_999n);
+  for (const invalid of ["-1", " 1", "01", "1e-9", "0.0000000001", "10000000000"]) {
+    expect(() => solLamports(invalid)).toThrow();
+  }
+});
 
 const api = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const approverA = generateKeyPairSync("ed25519");
