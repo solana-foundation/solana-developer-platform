@@ -58,6 +58,7 @@
     "@clerk/backend": "3.26.2",
     "@clerk/testing": "2.2.50",
     "@playwright/test": "1.64.1",
+    "@sdp/rpc": "workspace:*",
     "@solana-program/system": "catalog:",
     "@solana/kit": "catalog:",
     "@solana/kora": "0.3.0-beta.3",

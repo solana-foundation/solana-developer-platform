@@ -1,0 +1,6 @@
+# Compose 2.24.4+. Replace both default bindings. The CLI also isolates the volume by project.
+services:
+  postgres:
+    ports: !override ["127.0.0.1:55476:5432"]
+  redis:
+    ports: !override ["127.0.0.1:56376:6379"]

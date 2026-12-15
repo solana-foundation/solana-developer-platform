@@ -78,6 +78,8 @@ const MODULE_METADATA = [
       "@sdp/types",
       "@sdp/ui",
     ],
+    // Playwright reads Fireblocks receipts with the shared transaction version.
+    allowedTestDependencies: ["@sdp/rpc"],
   },
   {
     name: "@sdp/api-catalog",
