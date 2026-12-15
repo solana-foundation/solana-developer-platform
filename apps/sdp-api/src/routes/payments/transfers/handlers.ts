@@ -9,6 +9,7 @@ import {
 } from "@sdp/rpc/solana";
 import { assertValidAddress } from "@sdp/solana/address";
 import { formatDecimalAmount, parseTokenAmount } from "@sdp/solana/amount";
+import { buildTransactionMessage } from "@sdp/solana/transaction-message";
 import type { Action } from "@sdp/types/actions";
 import {
   isRampTransferType,
@@ -28,14 +29,10 @@ import {
   type Address,
   address,
   addSignersToTransactionMessage,
-  appendTransactionMessageInstructions,
-  createTransactionMessage,
   getTransactionEncoder,
   type Instruction,
   pipe,
   type Signature,
-  setTransactionMessageFeePayer,
-  setTransactionMessageLifetimeUsingBlockhash,
   type TransactionSigner,
 } from "@solana/kit";
 import { partiallySignTransactionMessageWithSigners } from "@solana/signers";
@@ -904,10 +901,11 @@ async function executeSponsoredTransfer(
   const { blockhash, lastValidBlockHeight } = await getRecentBlockhash(rpc, "confirmed");
 
   const message = pipe(
-    createTransactionMessage({ version: 0 }),
-    (m) => setTransactionMessageFeePayer(feePayer, m),
-    (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash, lastValidBlockHeight }, m),
-    (m) => appendTransactionMessageInstructions(instructions, m),
+    buildTransactionMessage({
+      feePayer,
+      lifetime: { blockhash, lastValidBlockHeight },
+      instructions,
+    }),
     (m) => addSignersToTransactionMessage([signer], m)
   );
 

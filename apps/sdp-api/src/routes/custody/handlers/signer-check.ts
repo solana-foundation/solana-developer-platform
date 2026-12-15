@@ -3,18 +3,15 @@ import { SigningError } from "@sdp/custody/signing";
 import { FeePaymentError } from "@sdp/fee-payment/port";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { getRecentBlockhash, simulateTransaction } from "@sdp/rpc/solana";
+import { buildTransactionMessage } from "@sdp/solana/transaction-message";
 import type { SignerCheckResponse } from "@sdp/types/custody";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
   AccountRole,
   addSignersToTransactionMessage,
-  appendTransactionMessageInstructions,
-  createTransactionMessage,
   getBase58Decoder,
   getTransactionEncoder,
   pipe,
-  setTransactionMessageFeePayer,
-  setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
 import { partiallySignTransactionMessageWithSigners } from "@solana/signers";
 import { getDb } from "@/db/client";
@@ -87,14 +84,11 @@ export const signerCheck = async (c: ValidatedBodyContext<typeof signerCheckSche
     };
 
     const message = pipe(
-      createTransactionMessage({ version: 0 }),
-      (transaction) => setTransactionMessageFeePayer(feePayer, transaction),
-      (transaction) =>
-        setTransactionMessageLifetimeUsingBlockhash(
-          { blockhash, lastValidBlockHeight },
-          transaction
-        ),
-      (transaction) => appendTransactionMessageInstructions([memoInstruction], transaction),
+      buildTransactionMessage({
+        feePayer,
+        lifetime: { blockhash, lastValidBlockHeight },
+        instructions: [memoInstruction],
+      }),
       (transaction) => addSignersToTransactionMessage([signer], transaction)
     );
 
