@@ -869,8 +869,8 @@ describe("admin alert emails (HOO-2299)", () => {
         [OTHER_ADMIN.email, TEST_USER.email].sort()
       );
       const [email] = emails;
-      expect(email?.subject).toBe("Payment activity in Default Production Project");
-      expect(email?.body).toContain("5 new payments in Default Production Project.");
+      expect(email?.subject).toBe("New payment activity in Default Production Project");
+      expect(email?.body).toContain("5 new payments started in Default Production Project.");
       for (const row of [
         "Network: Mainnet",
         "Transfers: 2",
@@ -1275,6 +1275,34 @@ describe("admin alert emails (HOO-2299)", () => {
     });
   });
 
+  it("refuses to render a money alert without its project", () => {
+    expect(() =>
+      adminAlertEmail({
+        kind: "money_movement",
+        audience: "admin",
+        details: {
+          organizationName: "Acme",
+          project: null,
+          actor: null,
+          subject: null,
+          counts: {
+            transfers: 1,
+            batches: 0,
+            recurringCollections: 0,
+            paymentRequestSettlements: 0,
+            deposits: 0,
+            offramps: 0,
+            onramps: 0,
+          },
+          windowStart: "2026-10-30T10:00:00.000Z",
+          windowEnd: "2026-10-30T10:01:00.000Z",
+        },
+        occurredAt: "2026-10-30T10:01:00.000Z",
+        dashboardOrigin: DASHBOARD,
+      })
+    ).toThrow();
+  });
+
   it("refuses to render a money alert without its counts and window", () => {
     expect(() =>
       adminAlertEmail({
@@ -1335,8 +1363,10 @@ describe("admin alert emails (HOO-2299)", () => {
       occurredAt: "2026-10-30T10:15:00.000Z",
       dashboardOrigin: DASHBOARD,
     });
-    expect(email.subject).toBe("Payment activity in Treasury");
-    expect(email.content.summary).toBe("3 new payments in Treasury.");
+    expect(email.subject).toBe("New payment activity in Treasury");
+    expect(email.content.summary).toBe(
+      "3 new payments started in Treasury. The dashboard shows their status."
+    );
     expect(email.content.details).toEqual([
       { label: "Organization", value: "Acme" },
       { label: "Project", value: "Treasury" },
@@ -1350,22 +1380,41 @@ describe("admin alert emails (HOO-2299)", () => {
   });
 
   it.each<[Partial<MoneyMovementCounts>, string, string]>([
-    [{ transfers: 1 }, "Transfer sent", "A transfer was sent from Treasury."],
-    [{ transfers: 3 }, "3 transfers sent", "3 transfers were sent from Treasury."],
-    [{ batches: 1 }, "Batch payout sent", "A batch payout was sent from Treasury."],
+    [
+      { transfers: 1 },
+      "New transfer",
+      "A new transfer started in Treasury. The dashboard shows its status.",
+    ],
+    [
+      { transfers: 3 },
+      "3 new transfers",
+      "3 new transfers started in Treasury. The dashboard shows their status.",
+    ],
+    [
+      { batches: 1 },
+      "New batch payout",
+      "A new batch payout started in Treasury. The dashboard shows its status.",
+    ],
     [
       { recurringCollections: 1 },
-      "Recurring payment collected",
-      "A recurring payment was collected in Treasury.",
+      "New recurring payment",
+      "A new recurring payment started in Treasury. The dashboard shows its status.",
     ],
     [
       { paymentRequestSettlements: 2 },
-      "2 payment requests paid",
-      "2 payment requests were paid in Treasury.",
+      "2 new payments to requests",
+      "2 new payments to requests started in Treasury. The dashboard shows their status.",
     ],
-    [{ deposits: 1 }, "Deposit received", "A deposit was received in Treasury."],
-    [{ offramps: 1 }, "Off-ramp started", "An off-ramp was started in Treasury."],
-    [{ onramps: 2 }, "2 on-ramps started", "2 on-ramps were started in Treasury."],
+    [
+      { deposits: 1 },
+      "New deposit",
+      "A new deposit started in Treasury. The dashboard shows its status.",
+    ],
+    [
+      { offramps: 1 },
+      "New off-ramp",
+      "A new off-ramp started in Treasury. The dashboard shows its status.",
+    ],
   ])("names a payment digest of %o as %s", (only, heading, summary) => {
     const email = adminAlertEmail({
       kind: "money_movement",
