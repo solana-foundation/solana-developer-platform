@@ -110,7 +110,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
       errors[403].description = depositRegionRefusal;
       errors[409] = {
         ...earnDepositConflictResponse,
-        description: `${earnDepositConflictResponse.description} For \`PARTNER_DEPOSIT_LIMIT\`, retry with the same key and body once capacity returns.`,
+        description: `${earnDepositConflictResponse.description} For \`PARTNER_DEPOSIT_LIMIT\`, retry with the same key and body once capacity returns. For \`VAULT_EXPOSURE_CAP\`, try a smaller deposit or wait for [vault capacity](/docs/earn/deposits#vault-exposure-cap).`,
       };
       errors[503].description =
         "SDP couldn't verify eligibility, limits or a swap route, or the provider is unavailable. Retry with the same key and body.";

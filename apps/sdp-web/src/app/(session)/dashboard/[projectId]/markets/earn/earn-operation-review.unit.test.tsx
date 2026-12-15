@@ -707,10 +707,12 @@ describe("Earn operation review", () => {
     });
     render(<EarnOperationReview operation={quoted} shareMint="shares" canAct />);
     expect(screen.getByText("9.99 shareUnit")).toBeDefined();
+    expect(screen.getByText("sharesForDeposit")).toBeDefined();
     expect(screen.getByText(/^9\.5 /).textContent).not.toContain("share");
     cleanup();
     render(<EarnOperationReview operation={quoted} canAct />);
     expect(screen.queryByText("9.99 shareUnit")).toBeNull();
+    expect(screen.queryByText("sharesForDeposit")).toBeNull();
     expect(screen.getByText(/^9\.99 /)).toBeDefined();
   });
 

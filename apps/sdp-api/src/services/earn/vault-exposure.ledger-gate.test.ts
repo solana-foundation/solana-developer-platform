@@ -43,7 +43,7 @@ vi.mock("@/services/earn/vault-exposure-caps", async (importOriginal) => {
   };
 });
 
-const { ledgerVaultExposureGate } = await import("./vault-exposure");
+const { assertVaultExposureWithinCap, ledgerVaultExposureGate } = await import("./vault-exposure");
 
 const ORG = "org_earn_gate";
 const ORG_OTHER = "org_earn_gate_other";
@@ -192,6 +192,15 @@ describe("vault exposure cap: the ledger write gate", () => {
     };
   }
 
+  function otherTenantIntent(amount: string) {
+    return intent(amount, {
+      organizationId: ORG_OTHER,
+      projectId: PROJECT_OTHER,
+      custodyWalletId: WALLET_OTHER,
+      sourceAddress: WALLET_OTHER_PUBKEY,
+    });
+  }
+
   /**
    * Write as the organization's request would: in its project's sandbox cluster scope, through a
    * tenant-stamped transaction, not the test's system identity.
@@ -293,6 +302,83 @@ describe("vault exposure cap: the ledger write gate", () => {
         ["60", true],
       ])
     );
+  });
+
+  it("releases a payout once across tenants racing for the same capacity", async () => {
+    const deposit = await asTenant(ORG, PROJECT, () =>
+      ledger().createSignedVaultDepositIntent(intent("100"))
+    );
+    const settledAt = "2026-09-10T00:00:00.000Z";
+    await ledger().advanceVaultMovement({
+      organizationId: ORG,
+      movementId: deposit.movement.id,
+      toStatus: "finalized",
+      confirmedAt: settledAt,
+      settledAt,
+      depositReceipt: { amount: "100", sharesOut: "100" },
+    });
+    const exit = await ledger().createSignedVaultWithdrawalIntent({
+      organizationId: ORG,
+      projectId: PROJECT,
+      environment: "sandbox",
+      provider: "kamino",
+      positionId: deposit.position.id,
+      vaultAddress: VAULT,
+      custodyWalletId: WALLET,
+      walletAddress: WALLET_PUBKEY,
+      shareMint: SHARE_MINT,
+      requestedShares: "55",
+      signature: "earn-gate-withdrawal",
+      signedTransaction: "AQ==",
+      lastValidBlockHeight: "123456",
+      requestId: "gate-withdraw",
+      idempotencyFingerprint: "gate-withdraw",
+    });
+    const check = () =>
+      asTenant(ORG_OTHER, PROJECT_OTHER, () =>
+        assertVaultExposureWithinCap(
+          env,
+          {
+            provider: "kamino",
+            provider_reference: VAULT,
+            risk_metadata: {},
+          },
+          "60"
+        )
+      );
+    await expect(check()).rejects.toMatchObject({ code: "VAULT_EXPOSURE_CAP" });
+    await ledger().advanceVaultMovement({
+      organizationId: ORG,
+      movementId: exit.movement.id,
+      toStatus: "finalized",
+      confirmedAt: "2026-09-11T00:00:00.000Z",
+      settledAt: "2026-09-11T00:00:00.000Z",
+      tokenAmountSettled: "60",
+    });
+    await expect(check()).resolves.toMatchObject({
+      evaluation: { exposure: "40", projected: "100" },
+    });
+
+    logEvent.mockClear();
+    const meet = rendezvous(2);
+    const outcomes = await Promise.allSettled([
+      asTenant(ORG, PROJECT, () => overlappingWrite(meet, intent("60"))),
+      asTenant(ORG_OTHER, PROJECT_OTHER, () => overlappingWrite(meet, otherTenantIntent("60"))),
+    ]);
+    expect(outcomes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ status: "fulfilled" }),
+        expect.objectContaining({
+          status: "rejected",
+          reason: expect.objectContaining({ code: "VAULT_EXPOSURE_CAP" }),
+        }),
+      ])
+    );
+    expect(ledgerWriteEvents().map((event) => [event.exposure, event.would_block])).toEqual([
+      ["40", false],
+      ["100", true],
+    ]);
+    expect(await ledgerRows()).toHaveLength(3);
   });
 
   it("answers a same-key twin that raced the write as a replay, never a refusal", async () => {
@@ -410,14 +496,7 @@ describe("vault exposure cap: the ledger write gate", () => {
     // ITS tenant identity, which row-level security would ordinarily scope to
     // ORG's own rows: the cap must still see the other organization's 90.
     await asTenant(ORG_OTHER, PROJECT_OTHER, () =>
-      ledger().createSignedVaultDepositIntent(
-        intent("90", {
-          organizationId: ORG_OTHER,
-          projectId: PROJECT_OTHER,
-          custodyWalletId: WALLET_OTHER,
-          sourceAddress: WALLET_OTHER_PUBKEY,
-        })
-      )
+      ledger().createSignedVaultDepositIntent(otherTenantIntent("90"))
     );
 
     await expect(
@@ -441,14 +520,7 @@ describe("vault exposure cap: the ledger write gate", () => {
     // organizations, so the caller's identity must come back exactly as it
     // went in, and a tenant read right after must still be tenant-scoped.
     await asTenant(ORG_OTHER, PROJECT_OTHER, () =>
-      ledger().createSignedVaultDepositIntent(
-        intent("90", {
-          organizationId: ORG_OTHER,
-          projectId: PROJECT_OTHER,
-          custodyWalletId: WALLET_OTHER,
-          sourceAddress: WALLET_OTHER_PUBKEY,
-        })
-      )
+      ledger().createSignedVaultDepositIntent(otherTenantIntent("90"))
     );
 
     const observed = await asTenant(ORG, PROJECT, () =>

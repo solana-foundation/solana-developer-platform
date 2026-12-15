@@ -160,6 +160,61 @@ describe("Unified earn movement ledger (postgres)", () => {
     };
   }
 
+  function exposure() {
+    return ledger.sumVaultDepositExposure({
+      environment: "sandbox",
+      provider: "kamino",
+      vaultAddress: VAULT,
+    });
+  }
+
+  function withdraw(positionId: string) {
+    return ledger.createSignedVaultWithdrawalIntent({
+      organizationId: ORG,
+      projectId: PROJECT,
+      environment: "sandbox",
+      provider: "kamino",
+      positionId,
+      vaultAddress: VAULT,
+      custodyWalletId: WALLET,
+      shareMint: SHARE_MINT,
+      requestedShares: "40",
+      walletAddress: WALLET_PUBKEY,
+      signature: `sig_${crypto.randomUUID()}`,
+      signedTransaction: "AQ==",
+      lastValidBlockHeight: "12345",
+      requestId: crypto.randomUUID(),
+      idempotencyFingerprint: crypto.randomUUID(),
+    });
+  }
+
+  const depositTime = "2026-08-19T12:00:00.000Z";
+  const exitTime = "2026-08-19T12:30:00.000Z";
+
+  async function settleDeposit(movement: EarnMovementRow, amount = "100", settledAt = depositTime) {
+    await ledger.advanceVaultMovement({
+      organizationId: movement.organization_id,
+      movementId: movement.id,
+      toStatus: "finalized",
+      confirmedAt: settledAt,
+      settledAt,
+      depositReceipt: { amount, sharesOut: "40" },
+    });
+  }
+
+  async function settleExit(positionId: string, payout: string | null) {
+    const { movement } = await withdraw(positionId);
+    await ledger.advanceVaultMovement({
+      organizationId: ORG,
+      movementId: movement.id,
+      toStatus: "finalized",
+      confirmedAt: exitTime,
+      settledAt: exitTime,
+      tokenAmountSettled: payout,
+    });
+    return movement.id;
+  }
+
   describe("provider settlement accounting", () => {
     it("parks mismatched provider evidence, scopes the hold, and blocks later automatic settlement", async () => {
       const { movement } = await ledger.createSignedVaultDepositIntent(
@@ -288,6 +343,86 @@ describe("Unified earn movement ledger (postgres)", () => {
         outcome: "cancelled",
         amount: "10",
       });
+    });
+  });
+
+  describe("vault exposure", () => {
+    it("releases a full exit only once its exact token payout is observed", async () => {
+      const { position, movement } = await ledger.createSignedVaultDepositIntent(intent());
+      await settleDeposit(movement, "99.999999");
+      const movementId = await settleExit(position.id, null);
+      expect(await exposure()).toBe("99.999999");
+
+      const payout = { organizationId: ORG, movementId, tokenAmountSettled: "99.999999" };
+      expect(await ledger.recordWithdrawalPayout(payout)).toBe(true);
+      expect(await exposure()).toBe("0");
+      expect(await ledger.recordWithdrawalPayout(payout)).toBe(false);
+      expect(await exposure()).toBe("0");
+    });
+
+    it("never carries excess yield into an in-flight or later settled deposit", async () => {
+      const { position, movement } = await ledger.createSignedVaultDepositIntent(intent());
+      await settleDeposit(movement);
+      const next = await ledger.createSignedVaultDepositIntent(intent({ requestedAmount: "50" }));
+      expect(next.position.id).toBe(position.id);
+      await settleExit(position.id, "110");
+      expect(await exposure()).toBe("50");
+
+      await ledger.advanceVaultMovement({
+        organizationId: ORG,
+        movementId: next.movement.id,
+        toStatus: "confirmed",
+        confirmedAt: exitTime,
+      });
+      expect(await exposure()).toBe("50");
+      // 12:31 UTC, despite the earlier local clock in this legacy timestamp.
+      await settleDeposit(next.movement, "50", "2026-08-19T08:31:00.000-04:00");
+      expect(await exposure()).toBe("50");
+    });
+
+    it("applies a late payout repair to the original exit, before a new deposit", async () => {
+      const first = await ledger.createSignedVaultDepositIntent(intent());
+      await settleDeposit(first.movement);
+      const movementId = await settleExit(first.position.id, null);
+      const next = await ledger.createSignedVaultDepositIntent(intent());
+      await settleDeposit(next.movement, "50", "2026-08-20T12:00:00.000Z");
+      expect(await exposure()).toBe("150");
+      await ledger.recordWithdrawalPayout({
+        organizationId: ORG,
+        movementId,
+        tokenAmountSettled: "110",
+      });
+      expect(await exposure()).toBe("50");
+    });
+
+    it("reserves the deposit when the ledger cannot prove it settled before the exit", async () => {
+      const { position, movement } = await ledger.createSignedVaultDepositIntent(intent());
+      await settleDeposit(movement, "100", exitTime);
+      const exitId = await settleExit(position.id, "100");
+      expect(await exposure()).toBe("100");
+
+      const stamp = (id: string, value: string) =>
+        getDb(env)
+          .prepare("UPDATE earn_movements SET settled_at = ? WHERE id = ?")
+          .bind(value, id)
+          .run();
+      await stamp(movement.id, "unreadable");
+      expect(await exposure()).toBe("100");
+      await stamp(movement.id, depositTime);
+      expect(await exposure()).toBe("0");
+      await stamp(exitId, "unreadable");
+      expect(await exposure()).toBe("100");
+    });
+
+    it("keeps a deposit with an inconsistent historical mint out of payout netting", async () => {
+      const { position, movement } = await ledger.createSignedVaultDepositIntent(intent());
+      await settleDeposit(movement);
+      await getDb(env)
+        .prepare("UPDATE earn_movements SET denomination = ? WHERE id = ?")
+        .bind("OtherMint", movement.id)
+        .run();
+      await settleExit(position.id, "100");
+      expect(await exposure()).toBe("100");
     });
   });
 
@@ -451,6 +586,7 @@ describe("Unified earn movement ledger (postgres)", () => {
         amount_settled: null,
         token_amount_settled: null,
       });
+      expect(await exposure()).toBe("100");
       const receipt = {
         movementId: created.movement.id,
         organizationId: ORG,
@@ -471,13 +607,7 @@ describe("Unified earn movement ledger (postgres)", () => {
         token_amount_settled: "3",
         shares_out: "2.9",
       });
-      expect(
-        await ledger.sumVaultDepositExposure({
-          environment: "sandbox",
-          provider: "kamino",
-          vaultAddress: VAULT,
-        })
-      ).toBe("3");
+      expect(await exposure()).toBe("3");
     });
 
     it("finalizes a provider deposit with the verified share amount in one step", async () => {
@@ -707,6 +837,7 @@ describe("Unified earn movement ledger (postgres)", () => {
         toStatus: "submitted",
       });
       expect((await onlyMovement()).status).toBe("submitted");
+      expect(await exposure()).toBe("100");
 
       const confirmedAt = "2026-08-19T12:00:00.000Z";
       await ledger.advanceVaultMovement({
@@ -764,6 +895,7 @@ describe("Unified earn movement ledger (postgres)", () => {
         // Nothing moved, so nothing is ever reported as settled.
         amount_settled: null,
       });
+      expect(await exposure()).toBe("0");
       // The only movement failed, so the holding loses its activation — and the
       // mirror has to reflect that, not just the movement's own state.
       const [position] = await positions();
@@ -961,23 +1093,7 @@ describe("Unified earn movement ledger (postgres)", () => {
         shares_out: "99.5",
       });
 
-      const withdrawal = await ledger.createSignedVaultWithdrawalIntent({
-        organizationId: ORG,
-        projectId: PROJECT,
-        environment: "sandbox",
-        provider: "kamino",
-        positionId: deposit.position.id,
-        vaultAddress: VAULT,
-        custodyWalletId: WALLET,
-        shareMint: SHARE_MINT,
-        requestedShares: "40",
-        walletAddress: WALLET_PUBKEY,
-        signature: `sig_${crypto.randomUUID()}`,
-        signedTransaction: "AQ==",
-        lastValidBlockHeight: "12345",
-        requestId: crypto.randomUUID(),
-        idempotencyFingerprint: crypto.randomUUID(),
-      });
+      const withdrawal = await withdraw(deposit.position.id);
       // A withdrawal's token amount is only ever what the caller OBSERVED on
       // the landed transaction; shares never leak into the token column.
       await ledger.advanceVaultMovement({
@@ -985,7 +1101,7 @@ describe("Unified earn movement ledger (postgres)", () => {
         organizationId: ORG,
         toStatus: "finalized",
         confirmedAt: settledAt,
-        settledAt,
+        settledAt: "2026-08-19T12:31:00.000Z",
         tokenAmountSettled: "41.5",
       });
       const rows = await movements();
@@ -994,27 +1110,12 @@ describe("Unified earn movement ledger (postgres)", () => {
         amount_settled: "40",
         token_amount_settled: "41.5",
       });
+      expect(await exposure()).toBe("58.4");
     });
 
     it("leaves a withdrawal's token amount NULL when no payout was observed", async () => {
       const deposit = await ledger.createSignedVaultDepositIntent(intent());
-      const withdrawal = await ledger.createSignedVaultWithdrawalIntent({
-        organizationId: ORG,
-        projectId: PROJECT,
-        environment: "sandbox",
-        provider: "kamino",
-        positionId: deposit.position.id,
-        vaultAddress: VAULT,
-        custodyWalletId: WALLET,
-        shareMint: SHARE_MINT,
-        requestedShares: "40",
-        walletAddress: WALLET_PUBKEY,
-        signature: `sig_${crypto.randomUUID()}`,
-        signedTransaction: "AQ==",
-        lastValidBlockHeight: "12345",
-        requestId: crypto.randomUUID(),
-        idempotencyFingerprint: crypto.randomUUID(),
-      });
+      const withdrawal = await withdraw(deposit.position.id);
       const settledAt = "2026-08-19T12:30:00.000Z";
       await ledger.advanceVaultMovement({
         movementId: withdrawal.movement.id,
@@ -1077,14 +1178,11 @@ describe("Unified earn movement ledger (postgres)", () => {
         theirs.position.id
       );
 
-      await db
-        .prepare("DELETE FROM earn_movements WHERE organization_id = ?")
-        .bind(ORG_OTHER)
-        .run();
-      await db
-        .prepare("DELETE FROM earn_positions WHERE organization_id = ?")
-        .bind(ORG_OTHER)
-        .run();
+      await settleDeposit(mine.movement);
+      await settleDeposit(theirs.movement);
+      await settleExit(mine.position.id, "110");
+      expect(await exposure()).toBe("100");
+
       await db
         .prepare("DELETE FROM earn_movements WHERE organization_id = ?")
         .bind(ORG_OTHER)
