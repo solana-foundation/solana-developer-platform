@@ -75,6 +75,7 @@ interface CustomerRouteClaim extends CustomerRoute {
   build_id: string;
   last_valid_block_height: string;
   lease: string;
+  close_on_zero: boolean;
 }
 
 /** New preparations first, then oldest due. A wallet can replace the prepared
@@ -88,12 +89,7 @@ export function claimCustomerRoutes(
   return db.queryMany<CustomerRouteClaim>(
     `WITH claimed AS (
        UPDATE earn_customer_routes AS route
-          SET status = CASE
-                WHEN route.status = 'pending' AND route.prepared_at <= now() - interval '24 hours'
-                  THEN 'archived'
-                ELSE route.status
-              END,
-              next_check_at = now() + CASE
+          SET next_check_at = now() + CASE
                 WHEN route.status = 'pending' AND route.prepared_at > now() - interval '5 minutes'
                   THEN interval '1 minute'
                 WHEN route.status = 'pending' AND route.prepared_at > now() - interval '1 hour'
@@ -111,28 +107,32 @@ export function claimCustomerRoutes(
            ORDER BY r.next_check_at NULLS FIRST, r.prepared_at, r.build_id
            LIMIT 128 FOR UPDATE OF r SKIP LOCKED
         )
-        RETURNING route.status, route.build_id, route.owner_address, route.strategy_id, route.provider,
+        RETURNING route.build_id, route.owner_address, route.strategy_id, route.provider,
                   route.vault_address, route.token_mint, route.share_mint,
-                  route.last_valid_block_height, route.next_check_at::text AS lease
-     ) SELECT * FROM claimed WHERE status <> 'archived' ORDER BY random()`,
+                  route.last_valid_block_height, route.next_check_at::text AS lease,
+                  (route.status = 'active' OR route.prepared_at <= now() - interval '24 hours') AS close_on_zero
+     ) SELECT * FROM claimed ORDER BY random()`,
     [environment]
   );
 }
 
-/** Only a previously funded watch can exit. A finalized tracked position
- * takes over once the original deposit can no longer land. */
+/** Decide close_on_zero at claim time. A read started before the deadline
+ * cannot close a pending watch just because it finished after the deadline. */
 export async function reconcileCustomerRoutes(
   db: DatabaseExecutor,
-  observations: readonly { build_id: string; lease: string; held: boolean; expired: boolean }[]
+  observations: readonly (Pick<CustomerRouteClaim, "build_id" | "lease" | "close_on_zero"> & {
+    held: boolean;
+    expired: boolean;
+  })[]
 ) {
   if (!observations.length) return;
   await db.execute(
     `MERGE INTO earn_customer_routes r
      USING jsonb_to_recordset(?::jsonb)
-       AS o(build_id text, lease timestamptz, held boolean, expired boolean)
+       AS o(build_id text, lease timestamptz, close_on_zero boolean, held boolean, expired boolean)
         ON r.build_id = o.build_id AND r.next_check_at = o.lease
        AND r.status IN (${sqlLiteralList(EARN_CUSTOMER_ROUTE_TRANSITIONS.archived)})
-     WHEN MATCHED AND o.expired AND ((r.status = 'active' AND NOT o.held) OR EXISTS (
+     WHEN MATCHED AND o.expired AND ((o.close_on_zero AND NOT o.held) OR EXISTS (
        SELECT 1 FROM earn_positions p
         WHERE p.organization_id = r.organization_id AND p.project_id = r.project_id
           AND p.environment = r.environment AND p.owner_address = r.owner_address

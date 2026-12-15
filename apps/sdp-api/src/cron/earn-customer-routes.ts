@@ -48,18 +48,21 @@ export async function refreshEarnCustomerRoutes(env: Env) {
       ),
     }
   );
-  const observations = routes.flatMap(({ build_id, lease, last_valid_block_height }) => {
-    const balance = live.get(build_id);
-    if (!balance) return [];
-    return [
-      {
-        build_id,
-        lease,
-        held: !isEarnVaultHoldingEmpty(balance),
-        expired: height.blockHeight > BigInt(last_valid_block_height),
-      },
-    ];
-  });
+  const observations = routes.flatMap(
+    ({ build_id, lease, close_on_zero, last_valid_block_height }) => {
+      const balance = live.get(build_id);
+      if (!balance) return [];
+      return [
+        {
+          build_id,
+          lease,
+          close_on_zero,
+          held: !isEarnVaultHoldingEmpty(balance),
+          expired: height.blockHeight > BigInt(last_valid_block_height),
+        },
+      ];
+    }
+  );
   await reconcileCustomerRoutes(db, observations);
   const missing = routes.length - observations.length;
   if (missing > 0) throw new Error(`Could not read ${missing} Earn customer routes`);

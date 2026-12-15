@@ -955,16 +955,31 @@ describe("Earn customer balances", () => {
     expect(await routes()).toEqual([expect.objectContaining({ status: "archived" })]);
   });
 
-  it("stops polling an unfunded route at 24 hours, even after a replay", async () => {
+  it.each([
+    ["0", "archived"],
+    ["5", "active"],
+  ])("retries the final 24-hour check and maps balance %s to %s", async (amount, status) => {
     await prepare();
-    await getDb(env).execute(
-      "UPDATE earn_customer_routes SET prepared_at = now() - interval '24 hours'"
+    const db = getDb(env);
+    balance = "0";
+    await db.execute(
+      "UPDATE earn_customer_routes SET prepared_at = now() - interval '23 hours 55 minutes'"
     );
-    await prepare();
     await refresh();
-    expect(await routes()).toEqual([expect.objectContaining({ status: "archived" })]);
-    expect(mocks.readPositions).not.toHaveBeenCalled();
-    expect(clusterRpc.calls.some(({ method }) => method === "getEpochInfo")).toBe(false);
+    expect(await routes()).toEqual([expect.objectContaining({ status: "pending" })]);
+
+    await db.execute("UPDATE earn_customer_routes SET prepared_at = now() - interval '24 hours'");
+    await prepare(); // Replaying the same request cannot extend the window.
+    mocks.readPositions.mockRejectedValueOnce(new Error("provider unavailable"));
+    await expect(refresh()).rejects.toThrow("Could not read");
+    expect(await routes()).toEqual([expect.objectContaining({ status: "pending" })]);
+
+    balance = amount;
+    await refresh();
+    expect(await routes()).toEqual([expect.objectContaining({ status })]);
+    expect(await (await dashboard()).json()).toMatchObject({
+      data: { summary: { positionCount: status === "active" ? 1 : 0 } },
+    });
   });
 
   it("skips inactive tenants and checks preview access for each project", async () => {
@@ -1020,9 +1035,7 @@ describe("Earn customer balances", () => {
     expect(await claimCustomerRoutes(db, "sandbox", false)).toEqual([]);
     await db.execute("UPDATE earn_customer_routes SET prepared_at = now() - interval '25 hours'");
     expect((await request("earn/deposit", "POST", depositBody("10"), "renew")).status).toBe(202);
-    await reconcileCustomerRoutes(db, [
-      { build_id: claim.build_id, lease: claim.lease, held: true, expired: true },
-    ]);
+    await reconcileCustomerRoutes(db, [{ ...claim, held: true, expired: true }]);
     expect(await routes()).toEqual([expect.objectContaining({ status: "pending" })]);
     balance = "0";
     await refresh();
