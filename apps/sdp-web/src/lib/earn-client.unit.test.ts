@@ -119,6 +119,22 @@ describe("Earn core client", () => {
     expect(result.strategies[0].capabilities.depositEligibilityOnboarding).toEqual(onboarding);
   });
 
+  it("preserves a fund freeze on the selected wallet's eligibility response", async () => {
+    const data = { eligible: false, restriction: "fund_frozen" };
+    const client = createEarnClient(async () => Response.json({ data }));
+    await expect(
+      client.depositEligibility({ strategyId: "strategy", walletId: "wallet" })
+    ).resolves.toEqual(data);
+  });
+
+  it("rejects approval paired with a fund freeze", async () => {
+    const data = { eligible: true, restriction: "fund_frozen" };
+    const client = createEarnClient(async () => Response.json({ data }));
+    await expect(
+      client.depositEligibility({ strategyId: "strategy", walletId: "wallet" })
+    ).rejects.toThrow();
+  });
+
   it.each(["http://issuer.example/onboarding", "javascript:alert(1)"])(
     "rejects unsafe onboarding URL %s",
     async (url) => {

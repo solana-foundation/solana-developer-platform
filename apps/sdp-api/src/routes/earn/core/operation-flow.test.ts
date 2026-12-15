@@ -3,6 +3,7 @@ import { RpcUnavailableError } from "@sdp/rpc/errors";
 import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { EARN_LIVE_VAULT_WITHDRAWAL_REQUEST_STATUSES } from "@sdp/types/earn";
+import { EARN_DEPOSIT_INELIGIBLE_MESSAGE } from "@sdp/types/earn-deposit-eligibility";
 import * as earnShelf from "@sdp/types/earn-shelf";
 import {
   EARN_WITHDRAWAL_ROUTES,
@@ -83,6 +84,7 @@ import type {
 } from "@/services/earn/vault-wallet.service";
 import * as vaultWallet from "@/services/earn/vault-wallet.service";
 import * as operationsService from "@/services/operations.service";
+import { clerkHeaders } from "@/test/helpers/clerk";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
@@ -730,6 +732,80 @@ describe("Earn core operation HTTP flow", () => {
       { organizationId: tenant.org.id, projectId: tenant.project.id, database: expect.anything() }
     );
     expect(mocks.build).not.toHaveBeenCalled();
+    expect(mocks.sign).not.toHaveBeenCalled();
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it("shows a verified freeze only to the dashboard session for the custody wallet", async () => {
+    const walletId = await seedOperationCustodyWallet("frozen_fund");
+    const path = `earn/deposit-eligibility?strategyId=${strategyId}&walletId=${walletId}`;
+    const reason = EARN_DEPOSIT_INELIGIBLE_MESSAGE;
+    vi.spyOn(depositEligibility, "readVaultDepositEligibility").mockResolvedValue({
+      eligible: false,
+      reason,
+      restriction: "fund_frozen",
+    });
+    const dashboard = await app.request(
+      `/v1/${path}`,
+      { headers: clerkHeaders(tenant.token, tenant.project.id) },
+      requestEnv
+    );
+    expect(dashboard.status, await dashboard.clone().text()).toBe(200);
+    expect(dashboard.headers.get("Cache-Control")).toBe("no-store");
+    expect(await dashboard.json()).toMatchObject({
+      data: { eligible: false, reason, restriction: "fund_frozen" },
+    });
+    const partner = await request(path);
+    expect(partner.status).toBe(200);
+    expect((await partner.json()).data).toEqual({ eligible: false, reason });
+    expect(mocks.build).not.toHaveBeenCalled();
+  });
+
+  it("allows a same-key retry after a deposit eligibility conflict clears", async () => {
+    mocks.build.mockRejectedValueOnce(depositEligibility.depositIneligible("wisdomtree", owner));
+    const refused = await request("earn/deposit", "POST", depositBody("10"), "blocked-fund");
+    expect(refused.status, await refused.clone().text()).toBe(409);
+    const body = await refused.json();
+    expect(body.error.code).toBe("CONFLICT");
+    expect(body.error.message).toBe(EARN_DEPOSIT_INELIGIBLE_MESSAGE);
+    expect(body.error.details).toEqual({
+      provider: "wisdomtree",
+      owner,
+      reason: "deposit_ineligible",
+    });
+    const retry = await request("earn/deposit", "POST", depositBody("10"), "blocked-fund");
+    expect(retry.status, await retry.clone().text()).toBe(202);
+    expect(mocks.build).toHaveBeenCalledTimes(2);
+    expect(mocks.sign).not.toHaveBeenCalled();
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it("keeps the original custody preparation when refresh finds an ineligible wallet", async () => {
+    const walletId = await seedOperationCustodyWallet("blocked_refresh");
+    const deposit = await readOperation(
+      await request(
+        "earn/deposit",
+        "POST",
+        { strategyId, source: { walletId }, amount: { mint: TOKEN, value: "10" } },
+        "initial-custody-deposit"
+      )
+    );
+    const refresh = () =>
+      request(
+        `operations/${deposit.id}/refresh`,
+        "POST",
+        { actionId: deposit.actionId, version: deposit.version },
+        "blocked-refresh"
+      );
+    mocks.build.mockRejectedValueOnce(depositEligibility.depositIneligible("wisdomtree", owner));
+    const refused = await refresh();
+    expect(refused.status, await refused.clone().text()).toBe(409);
+    expect(await refused.json()).toMatchObject({
+      error: { code: "CONFLICT", details: { reason: "deposit_ineligible" } },
+    });
+    const retry = await refresh();
+    expect(retry.status, await retry.clone().text()).toBe(202);
+    expect(await readOperation(retry)).toMatchObject({ version: deposit.version + 1 });
     expect(mocks.sign).not.toHaveBeenCalled();
     expect(mocks.broadcast).not.toHaveBeenCalled();
   });

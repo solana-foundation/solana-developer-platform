@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
+import { EARN_DEPOSIT_INELIGIBLE_MESSAGE } from "@sdp/types/earn-deposit-eligibility";
 import { WISDOMTREE_FUNDS } from "@sdp/types/wisdomtree-programs";
 import { SdpEarnError } from "#/errors";
 import type { EarnRuntimeContext } from "#/types";
@@ -380,22 +381,41 @@ describe("Moderator deposit identity", () => {
     owner: "wallet",
     customer: { moderatorReference: moderatorGuid, customerReference: childGuid },
   };
-  it("reads wallets and products in the assigned child context", async () => {
+  it("rechecks the assigned child's wallet and products when a token freezes", async () => {
+    const assigned = ok({ guid: moderatorGuid, client_organizations: [{ guid: childGuid }] });
+    const fund = WISDOMTREE_FUNDS[0];
+    const products = ok({ products: [{ exchange_code: fund.exchangeCode, can_trade: true }] });
+    const wallet = { public_key: input.owner, status: "Approved" };
+    const freeze = { ticker: fund.exchangeCode, contract_address: fund.mint, chain_id: null };
     const f = replies(
       ok(token),
-      ok({ guid: moderatorGuid, client_organizations: [{ guid: childGuid }] }),
-      ok({ data: { Solana: [{ public_key: "wallet", status: "Approved" }] } }),
-      ok({ products: [{ exchange_code: WISDOMTREE_FUNDS[0].exchangeCode, can_trade: true }] })
+      assigned,
+      ok({ data: { Solana: [{ ...wallet, is_frozen: false, frozen_tokens: [] }] } }),
+      products,
+      assigned,
+      ok({ data: { Solana: [{ ...wallet, is_frozen: true, frozen_tokens: [freeze] }] } }),
+      products
     );
     assert.equal((await earn.checkDepositEligibility(ctx, input)).eligible, true);
-    assert.match(
-      String(f.mock.calls[2].arguments[0]),
-      new RegExp(`/organizations/${childGuid}/wallets$`)
-    );
-    assert.equal(
-      new URL(String(f.mock.calls[3].arguments[0])).searchParams.get("organization_guid"),
-      childGuid
-    );
+    assert.deepEqual(await earn.checkDepositEligibility(ctx, input), {
+      eligible: false,
+      reason: EARN_DEPOSIT_INELIGIBLE_MESSAGE,
+      restriction: "fund_frozen",
+    });
+    assert.equal(f.mock.callCount(), 7);
+    for (const offset of [1, 4]) {
+      assert.match(String(f.mock.calls[offset].arguments[0]), /\/organizations\/me$/);
+      assert.match(
+        String(f.mock.calls[offset + 1].arguments[0]),
+        new RegExp(`/organizations/${childGuid}/wallets$`)
+      );
+      assert.equal(
+        new URL(String(f.mock.calls[offset + 2].arguments[0])).searchParams.get(
+          "organization_guid"
+        ),
+        childGuid
+      );
+    }
   });
   it("refuses revoked assignments before reading either customer's data", async () => {
     const f = replies(ok(token), ok({ guid: moderatorGuid, client_organizations: [] }));

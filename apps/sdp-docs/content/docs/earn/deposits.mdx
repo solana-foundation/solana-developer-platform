@@ -71,6 +71,12 @@ Devnet test vaults are exempt, and existing positions can still withdraw.
 See [minimum mainnet vault size](/docs/earn/strategies#minimum-mainnet-vault-size)
 for refresh timing.
 
+If the wallet fails the issuer's [eligibility check](/docs/earn/integration-details#provider-eligibility),
+preparation returns `409 CONFLICT` with `details.reason` set to
+`deposit_ineligible`. A freeze on the selected fund can block a deposit even
+if the wallet is approved. Wait until eligibility changes before retrying
+with the same `Idempotency-Key` and body.
+
 If SDP configures a rolling deposit limit for your project and funding mint,
 all API keys in the project share the allowance. Each successful preparation
 counts in `amount.mint` units, including swap-funded and unsigned deposits.

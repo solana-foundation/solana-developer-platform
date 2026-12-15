@@ -2,6 +2,7 @@
 
 import type { EarnStrategy } from "@sdp/types/earn";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
+import { EARN_DEPOSIT_INELIGIBLE } from "@sdp/types/earn-deposit-eligibility";
 import { OPERATION_NETWORK_FEE_KIND, type Operation } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
@@ -10,6 +11,7 @@ import userEvent from "@testing-library/user-event";
 import { SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
+import { EarnApiError } from "@/lib/earn-client";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import * as earnOperations from "@/lib/earn-operations";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
@@ -721,6 +723,89 @@ describe("Earn deposit section", () => {
 });
 
 describe("Earn deposit eligibility", () => {
+  const frozenMessage =
+    "This wallet can’t receive shares because its account for this fund is frozen. Contact WisdomTree Connect for help.";
+  const unavailable =
+    "We couldn't verify this wallet's approval. Deposits are paused until verification succeeds.";
+
+  function depositConflict(reason: string) {
+    return new EarnApiError(409, "CONFLICT", "Deposit refused", undefined, { reason });
+  }
+
+  async function prepareWithFailure(error: Error) {
+    mocks.deposit.mockRejectedValueOnce(error);
+    renderWithFreshCache(wisdomTree);
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "10" } });
+    await act(async () => {});
+    await act(async () => fireEvent.submit(depositForm()));
+  }
+
+  it("explains a freeze for this wallet and fund, and offers a recheck without onboarding", async () => {
+    mocks.depositEligibility.mockResolvedValueOnce({ eligible: false, restriction: "fund_frozen" });
+    renderWithFreshCache(wisdomTree);
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "10" } });
+    await act(async () => {});
+
+    expect(eligibility()).toBe(frozenMessage);
+    expect(screen.queryByRole("link", { name: /Start onboarding/ })).toBeNull();
+    expect(review().hasAttribute("disabled")).toBe(true);
+    await act(async () => fireEvent.submit(depositForm()));
+    expect(mocks.deposit).not.toHaveBeenCalled();
+
+    mocks.depositEligibility.mockResolvedValueOnce({ eligible: true });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Check again" })));
+    expect(screen.queryByText(frozenMessage)).toBeNull();
+    expect(review().hasAttribute("disabled")).toBe(false);
+  });
+
+  it("rechecks a stale approval on a deposit eligibility refusal before allowing another Review", async () => {
+    const pending = Promise.withResolvers<{ eligible: false; restriction: "fund_frozen" }>();
+    mocks.depositEligibility
+      .mockResolvedValueOnce({ eligible: true })
+      .mockReturnValueOnce(pending.promise);
+    await prepareWithFailure(depositConflict(EARN_DEPOSIT_INELIGIBLE));
+
+    expect(mocks.depositEligibility).toHaveBeenCalledTimes(2);
+    expect(mocks.depositEligibility.mock.calls[1]).toEqual(mocks.depositEligibility.mock.calls[0]);
+    expect(screen.getByText("Checking this wallet's approval with the issuer…")).toBeDefined();
+    await act(async () => fireEvent.submit(depositForm()));
+    expect(mocks.deposit).toHaveBeenCalledOnce();
+    await act(async () => pending.resolve({ eligible: false, restriction: "fund_frozen" }));
+
+    expect(eligibility()).toBe(frozenMessage);
+    expect(screen.queryByText("Deposit refused")).toBeNull();
+    expect(review().hasAttribute("disabled")).toBe(true);
+  });
+
+  it("blocks Review without guessing a restriction when the recheck fails", async () => {
+    mocks.depositEligibility
+      .mockResolvedValueOnce({ eligible: true })
+      .mockRejectedValueOnce(new Error("Unavailable"));
+    await prepareWithFailure(depositConflict(EARN_DEPOSIT_INELIGIBLE));
+
+    expect(eligibility()).toBe(unavailable);
+    expect(screen.queryByText("Deposit refused")).toBeNull();
+    expect(review().hasAttribute("disabled")).toBe(true);
+  });
+
+  it.each([
+    ["an unrelated conflict", depositConflict("limit")],
+    [
+      "a non-API error with matching fields",
+      Object.assign(new Error("Local failure"), {
+        status: 409,
+        code: "CONFLICT",
+        details: { reason: EARN_DEPOSIT_INELIGIBLE },
+      }),
+    ],
+  ] as const)("keeps %s without rechecking eligibility", async (_, error) => {
+    mocks.depositEligibility.mockResolvedValueOnce({ eligible: true });
+    await prepareWithFailure(error);
+
+    expect(mocks.depositEligibility).toHaveBeenCalledOnce();
+    expect(screen.getByText(error.message)).toBeDefined();
+  });
+
   it("offers issuer onboarding before a funding wallet is available", () => {
     stubFundingWallets();
     renderWithFreshCache(wisdomTree);
@@ -788,8 +873,6 @@ describe("Earn deposit eligibility", () => {
       walletId: "reserve",
     });
     await act(async () => pending.reject(new Error("RPC unavailable")));
-    const unavailable =
-      "We couldn't verify this wallet's approval. Deposits are paused until verification succeeds.";
     expect(eligibility()).toBe(unavailable);
     expect(review().hasAttribute("disabled")).toBe(true);
     mocks.depositEligibility.mockRejectedValueOnce(new Error("Still unavailable"));
