@@ -1,5 +1,7 @@
 import {
   KAMINO_DEVNET_KVAULT_PROGRAM_ID,
+  KAMINO_FARMS_PROGRAM_IDS,
+  KAMINO_KLEND_PROGRAM_IDS,
   KAMINO_KVAULT_DEPOSIT_FLOOR_SUPPORT,
   KAMINO_KVAULT_PROGRAM_IDS,
   KAMINO_SLOT_DURATION_MS,
@@ -74,6 +76,23 @@ describe("@sdp/types re-export", () => {
     // `getProgramAccounts` against the wrong program.
     expect(KAMINO_DEVNET_KVAULT_PROGRAM_ID).toBe("devkRngFnfp4gBc5a3LsadgbQKdPo8MSZ4prFiNSVmY");
     expect(KAMINO_KVAULT_PROGRAM_IDS.devnet).toBe("devkRngFnfp4gBc5a3LsadgbQKdPo8MSZ4prFiNSVmY");
+  });
+
+  it("pins the klend and farms tables to the on-chain literals, both clusters", () => {
+    // The klend and farms tables have no named re-export, so the only tests
+    // watching them compared the two clusters to EACH OTHER — an edit moving
+    // both entries to a program that is not deployed stayed green. Pin every
+    // entry to the address verified deployed and executable on its cluster
+    // (2026-08-15; see the tables' header in @sdp/types), so a table edit
+    // fails here until it is re-verified on-chain.
+    expect(KAMINO_KLEND_PROGRAM_IDS["mainnet-beta"]).toBe(
+      "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD"
+    );
+    expect(KAMINO_KLEND_PROGRAM_IDS.devnet).toBe("KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD");
+    expect(KAMINO_FARMS_PROGRAM_IDS["mainnet-beta"]).toBe(
+      "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr"
+    );
+    expect(KAMINO_FARMS_PROGRAM_IDS.devnet).toBe("FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr");
   });
 });
 
