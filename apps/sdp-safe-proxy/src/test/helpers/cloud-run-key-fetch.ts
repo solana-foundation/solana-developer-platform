@@ -4,8 +4,6 @@ import { mock } from "node:test";
 import { z } from "zod";
 import { fakeSecretManager } from "./secret-manager";
 
-const failures = Number(process.argv[2]);
-assert.ok(Number.isInteger(failures));
 assert.ok(process.send);
 const send = process.send.bind(process);
 const settings = z
@@ -20,22 +18,23 @@ const google = fakeSecretManager({
 });
 
 mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
-let attempts = 0;
 mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
   if (url.startsWith("http://metadata.google.internal/computeMetadata/v1/project/")) {
     return google.fetch(url, init);
   }
   assert.equal(url, "https://www.googleapis.com/oauth2/v3/certs");
-  attempts += 1;
   send(Date.now());
-  if (attempts <= failures) {
+  const [answer] = await once(process, "message");
+  if (answer === "fail" || answer === "pause") {
     // Let the server schedule its backoff before advancing the test clock.
-    setImmediate(() => mock.timers.runAll());
+    setImmediate(() => {
+      if (answer === "pause") send("sleeping");
+      else mock.timers.runAll();
+    });
     throw new TypeError("simulated Google key fetch failure");
   }
-  const [keys] = await once(process, "message");
-  return Response.json(keys);
+  return Response.json(answer);
 });
 
 await import("@/server");
-send("started");
+send("ready");

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildSnippets, type SnippetRequest } from "./snippets";
 
-const URL = "https://api-dev.solana.com/v1/wallets";
+const URL = "https://sdp-api-dev.solana.com/v1/wallets";
 
 /** A read with the API key; each test overrides what it exercises. */
 const READ: SnippetRequest = {
@@ -88,7 +88,7 @@ describe("buildSnippets", () => {
   });
 
   it("leaves the key out of a public route's call in each language", () => {
-    const url = "https://api-dev.solana.com/health";
+    const url = "https://sdp-api-dev.solana.com/health";
     const { curl, ts, py } = buildSnippets({ ...READ, url, auth: "none" });
     expect(curl).toBe(`curl '${url}'`);
     expect(ts).toBe(`const res = await fetch("${url}", {\n  method: "GET"\n});`);

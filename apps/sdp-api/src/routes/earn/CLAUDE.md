@@ -158,6 +158,9 @@ Only providers that deliver the position asset in the deposit transaction
 support swap funding. The vault cap checks the exact deposit amount after
 sizing the swap, including when a compact route changes the minimum output.
 The final route supplies the quoted output and deposit amount in `terms.swap`.
+On sponsored swaps, keep the same payer and venue restriction on both
+attempts. Check the final simulation's inner programs before persisting a
+build. A sponsorship refusal must never change the payer.
 
 Every withdrawal binds the full idempotency memo first, then the compact one if
 the full one pushes it past 1232 bytes: a sponsored first Veda queue request is
@@ -431,9 +434,10 @@ audit atomically under a fresh worker claim. See
 remains required in the normal worker.
 
 
-Atomic swap-funded builds retain one compute probe and one final simulation per
-attempt. An oversized request no longer reads a split baseline balance or runs
-two standalone-swap simulations. Successful atomic builds make no extra reads.
+Atomic swap-funded builds run one compute probe and one final simulation per
+successful attempt. They share one blockhash and at most one lookup-table
+batch. With tables this reduces simulation RPCs from six to four, and without
+tables from four to three. A compact retry builds a new route with fresh reads.
 
 ## Storage and checks
 

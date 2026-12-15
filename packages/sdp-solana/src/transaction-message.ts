@@ -24,7 +24,7 @@ import {
 const SDP_TRANSACTION_VERSION = 0 as const;
 
 /** A recent blockhash and the last block height at which it is valid. */
-type BlockhashLifetime = Parameters<typeof setTransactionMessageLifetimeUsingBlockhash>[0];
+export type BlockhashLifetime = Parameters<typeof setTransactionMessageLifetimeUsingBlockhash>[0];
 
 interface TransactionMessageInput<TInstructions extends readonly Instruction[]> {
   lifetime: BlockhashLifetime;

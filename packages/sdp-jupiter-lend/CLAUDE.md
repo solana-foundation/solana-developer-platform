@@ -6,6 +6,13 @@ It reads positions, quotes and builds unsigned plans through the pinned
 `@jup-ag/lend` SDK; it never signs or submits. The RPC budget rule in
 `packages/sdp-earn/CLAUDE.md` applies to every path here.
 
+## Custody sponsorship
+
+The owner authorizes Earn. The sponsor can fund the owner's associated
+token account and pay the network fee. `sponsoredPrograms` includes the
+Liquidity program called by Earn. Keep Liquidity out of the top-level plan
+guard. The API owns swap admission and [rollout flags](../../docs/decisions/0002-earn-provider-pluggability.md#sponsorship-scope-and-exit-safety).
+
 ## One read Connection per RPC URL (`src/rpc.ts`)
 
 `jupiterLendConnection(url)` keeps one web3.js Connection per URL (the 32 most

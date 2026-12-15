@@ -24,7 +24,7 @@ describe("docs page URLs", () => {
 });
 
 // platform.solana.com forwards only /docs/* and a few root files to this app
-// (apps/sdp-web/next.config.ts), so the dialog's default /api/search reached the
+// (apps/sdp-web/src/lib/docs-proxy.ts), so the dialog's default /api/search reached the
 // dashboard's sign-in redirect and every search failed.
 describe("search endpoint", () => {
   it("sits under /docs, which platform.solana.com forwards", () => {
