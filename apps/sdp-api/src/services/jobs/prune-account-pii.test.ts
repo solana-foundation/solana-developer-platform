@@ -9,13 +9,19 @@ import { readRetentionEvidence, seedRetentionEvidence } from "@/test/helpers/ret
 import { seedTestDatabase } from "@/test/mocks/db";
 import { pruneAccountPii } from "./prune-account-pii";
 
-const policy = vi.hoisted(() => ({ enforce: false }));
+const policy = vi.hoisted(() => ({ enforce: false, batchSize: 1000, maxBatches: 20 }));
 vi.mock("@/services/data-retention-policy", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/services/data-retention-policy")>();
   return {
     ...actual,
     get ACCOUNT_PII_RETENTION_ENFORCED() {
       return policy.enforce;
+    },
+    get ACCOUNT_PII_RETENTION_BATCH_SIZE() {
+      return policy.batchSize;
+    },
+    get ACCOUNT_PII_RETENTION_MAX_BATCHES() {
+      return policy.maxBatches;
     },
   };
 });
@@ -43,7 +49,7 @@ async function seedExpiredInvitation(id: string, ageDays: number) {
 
 describe("account PII retention", () => {
   beforeEach(async () => {
-    policy.enforce = false;
+    Object.assign(policy, { enforce: false, batchSize: 1000, maxBatches: 20 });
     await seedTestDatabase(env);
     await seedOrganizationMembers(getDb(env), { organization: ORG, members: [OWNER] });
   });
@@ -231,7 +237,7 @@ describe("account PII retention", () => {
 
   it("caps dry-run counts and enforcement batches on a large backlog", async () => {
     // The production cap is 20 batches of 1,000; scaled down, the same rows prove the same cap.
-    const limits = { batchSize: 10, maxBatches: 2 };
+    Object.assign(policy, { batchSize: 10, maxBatches: 2 });
     const db = getDb(env);
     await db.execute(
       `INSERT INTO invitations (id, organization_id, email, role, invited_by, expires_at, created_at)
@@ -240,7 +246,7 @@ describe("account PII retention", () => {
          FROM generate_series(1, 21) n`,
       [ORG.id, OWNER.userId]
     );
-    expect(await pruneAccountPii(env, undefined, limits)).toMatchObject({
+    expect(await pruneAccountPii(env)).toMatchObject({
       mode: "dry-run",
       invitations: 20,
       capped: true,
@@ -251,19 +257,13 @@ describe("account PII retention", () => {
       )
     ).toEqual({ count: 21 });
     policy.enforce = true;
-    expect(await pruneAccountPii(env, undefined, limits)).toMatchObject({
-      invitations: 20,
-      capped: true,
-    });
+    expect(await pruneAccountPii(env)).toMatchObject({ invitations: 20, capped: true });
     expect(
       await db.queryOne(
         "SELECT COUNT(*)::int AS count FROM invitations WHERE pii_pseudonymized_at IS NULL"
       )
     ).toEqual({ count: 1 });
-    expect(await pruneAccountPii(env, undefined, limits)).toMatchObject({
-      invitations: 1,
-      capped: false,
-    });
+    expect(await pruneAccountPii(env)).toMatchObject({ invitations: 1, capped: false });
   });
 
   it("retains invitations with recent acceptance, creation, or expiry in either UTC timestamp format", async () => {

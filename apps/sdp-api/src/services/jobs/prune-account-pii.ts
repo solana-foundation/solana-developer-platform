@@ -4,8 +4,10 @@ import { getDb } from "@/db/client";
 import { appendStoredTimestampRange } from "@/db/postgres-utils";
 import { getLogger } from "@/runtime/logger";
 import {
+  ACCOUNT_PII_RETENTION_BATCH_SIZE,
   ACCOUNT_PII_RETENTION_DAYS,
   ACCOUNT_PII_RETENTION_ENFORCED,
+  ACCOUNT_PII_RETENTION_MAX_BATCHES,
 } from "@/services/data-retention-policy";
 import type { Env } from "@/types/env";
 
@@ -14,12 +16,6 @@ const UNSENT_ALERT_STATUSES_SQL = ADMIN_ALERT_UNSENT_STATUSES.map((status) => `'
   ", "
 );
 const DAY_MS = 86_400_000;
-/** Rows scrubbed per transaction, and transactions per run: a run touches at most their product. */
-export interface RetentionLimits {
-  batchSize: number;
-  maxBatches: number;
-}
-const RETENTION_LIMITS: RetentionLimits = { batchSize: 1000, maxBatches: 20 };
 const countsSchema = z.object({
   invitations: z.number(),
   alerts: z.number(),
@@ -27,13 +23,9 @@ const countsSchema = z.object({
 });
 
 /** Report proposed retention candidates; enforce only after policy approval. */
-export async function pruneAccountPii(
-  env: Env,
-  now: Date = new Date(),
-  { batchSize, maxBatches }: RetentionLimits = RETENTION_LIMITS
-) {
+export async function pruneAccountPii(env: Env, now: Date = new Date()) {
   const db = getDb(env);
-  const maxRows = batchSize * maxBatches;
+  const maxRows = ACCOUNT_PII_RETENTION_BATCH_SIZE * ACCOUNT_PII_RETENTION_MAX_BATCHES;
   const cutoff = new Date(now.getTime() - ACCOUNT_PII_RETENTION_DAYS * DAY_MS).toISOString();
   const expiryClauses: string[] = [];
   const expiryValues: unknown[] = [];
@@ -78,14 +70,7 @@ export async function pruneAccountPii(
            SELECT 1 FROM admin_alert_deliveries WHERE ${deliveryEligible}
            LIMIT ?
          ) candidates) AS deliveries`,
-        [
-          ...invitationValues,
-          maxRows,
-          ...createdValues,
-          maxRows,
-          ...createdValues,
-          maxRows,
-        ]
+        [...invitationValues, maxRows, ...createdValues, maxRows, ...createdValues, maxRows]
       )
     );
     const capped = Object.values(counts).some((count) => count === maxRows);
@@ -103,7 +88,7 @@ export async function pruneAccountPii(
     mode: "enforce",
     capped: false,
   };
-  for (let batch = 0; batch < maxBatches; batch++) {
+  for (let batch = 0; batch < ACCOUNT_PII_RETENTION_MAX_BATCHES; batch++) {
     const changed = await db.transaction(async (tx) => {
       const invitations = await tx.execute(
         `UPDATE invitations SET
@@ -114,7 +99,7 @@ export async function pruneAccountPii(
            SELECT id FROM invitations WHERE ${invitationEligible}
            ORDER BY sdp_try_parse_timestamp(expires_at), id LIMIT ? FOR UPDATE SKIP LOCKED
          )`,
-        [...invitationValues, batchSize]
+        [...invitationValues, ACCOUNT_PII_RETENTION_BATCH_SIZE]
       );
       const alerts = await tx.execute(
         `UPDATE admin_alerts SET details = details || '{"actor":null,"subject":null}'::jsonb
@@ -122,7 +107,7 @@ export async function pruneAccountPii(
             SELECT id FROM admin_alerts WHERE ${alertEligible}
             ORDER BY sdp_try_parse_timestamp(created_at), id LIMIT ? FOR UPDATE SKIP LOCKED
           )`,
-        [...createdValues, batchSize]
+        [...createdValues, ACCOUNT_PII_RETENTION_BATCH_SIZE]
       );
       const deliveries = await tx.execute(
         `UPDATE admin_alert_deliveries SET
@@ -135,14 +120,16 @@ export async function pruneAccountPii(
             ORDER BY sdp_try_parse_timestamp(created_at), alert_id, user_id
             LIMIT ? FOR UPDATE SKIP LOCKED
          )`,
-        [...createdValues, batchSize]
+        [...createdValues, ACCOUNT_PII_RETENTION_BATCH_SIZE]
       );
       return { invitations, alerts, deliveries };
     });
     for (const key of ["invitations", "alerts", "deliveries"] as const) {
       counts[key] += changed[key];
     }
-    counts.capped = Object.values(changed).some((count) => count === batchSize);
+    counts.capped = Object.values(changed).some(
+      (count) => count === ACCOUNT_PII_RETENTION_BATCH_SIZE
+    );
     if (!counts.capped) break;
   }
   getLogger().info(
