@@ -732,7 +732,7 @@ export function EarnOperationCosts({ operation }: { operation: Operation }) {
   );
 }
 
-function CustodyApprovalPrompt({
+export function CustodyApprovalPrompt({
   action,
 }: {
   action: Extract<Operation["nextAction"], { type: "sign_in_provider" }>;

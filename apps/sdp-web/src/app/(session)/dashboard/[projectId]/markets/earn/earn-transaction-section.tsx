@@ -11,6 +11,7 @@ import { useTranslations } from "@/i18n/provider";
 import { isEarnOperationTerminal } from "@/lib/earn-operations";
 import { explorerTxUrl } from "@/lib/explorer";
 import {
+  CustodyApprovalPrompt,
   EarnOperationStatus,
   EarnPendingDot,
   useEarnOperationReview,
@@ -304,15 +305,9 @@ export function EarnSectionResult({
   const nextAction = operation.nextAction;
   let note: ReactNode = outcome.note;
   let action: ReactNode;
-  if (pending && nextAction?.type === "sign_in_provider") {
-    note = nextAction.instructions;
-    if (nextAction.handoffUrl && new URL(nextAction.handoffUrl).protocol === "https:") {
-      action = (
-        <OutcomeLink href={nextAction.handoffUrl}>
-          {t("DashboardEarn.core.openProvider", { provider: nextAction.provider })}
-        </OutcomeLink>
-      );
-    }
+  const approval = pending && nextAction?.type === "sign_in_provider" ? nextAction : null;
+  if (approval) {
+    note = null;
   } else if (pending && nextAction?.type === "sign_transaction") {
     note = t("DashboardEarn.core.walletSignature");
   } else if (outcome.tone === "landed" && operation.result?.signature) {
@@ -349,6 +344,7 @@ export function EarnSectionResult({
       >
         {note}
       </StateBand>
+      {approval && <CustodyApprovalPrompt action={approval} />}
       {review.error ? <Callout variant="danger">{review.error}</Callout> : null}
       {review.readError ? (
         <Callout variant="warning">{t("DashboardEarn.core.refreshFailed")}</Callout>
@@ -357,7 +353,7 @@ export function EarnSectionResult({
   );
 }
 
-/** A link the outcome offers, out to the explorer or the custody provider, in a new tab. */
+/** A link the outcome offers, out to the explorer, in a new tab. */
 function OutcomeLink({ href, children }: { href: string; children: ReactNode }) {
   return (
     <Button asChild size="sm" variant="outline">
