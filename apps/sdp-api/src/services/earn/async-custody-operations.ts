@@ -146,7 +146,7 @@ async function completedOutcome(
       });
     }
     const resourceRef = await input.submitObserved(receipt.transaction, row.external_id);
-    if (refusal !== null && claim.operation.cancelRequestedAt === null)
+    if (refusal !== null)
       getLogger().fatal({
         event: "sdp_api_custody_async_committed_after_refusal",
         provider: handle.provider,
