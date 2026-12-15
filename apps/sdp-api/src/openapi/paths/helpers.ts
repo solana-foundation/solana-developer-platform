@@ -61,12 +61,16 @@ export interface IdempotencyDocumentation {
 function idempotencyKeyDescription(mode: IdempotencyDocumentation): string {
   const format =
     "Use 1–255 printable ASCII characters per request. Reuse the same key and credential on retries. Changing the request within 24 hours returns `422`.";
-  const interrupted =
-    mode.recovery === "record"
-      ? "Interrupted requests recover from the original record."
-      : "For `409 IDEMPOTENCY_KEY_OUTCOME_UNKNOWN`, verify the outcome before starting a new request.";
+  const interrupted = describeInterruptedRetry(mode);
   const guide = "[Retry and recovery rules](/docs/developing-with-sdp/idempotency)";
   return [format, describeServerErrorRetry(mode), interrupted, guide].join(" ");
+}
+
+function describeInterruptedRetry(mode: IdempotencyDocumentation): string {
+  if (mode.recovery === "record") return "Interrupted requests recover from the original record.";
+  if (mode.serverErrors === "rerun")
+    return "Once an interrupted request's lease and renewal window expire, the same key can run it again.";
+  return "For `409 IDEMPOTENCY_KEY_OUTCOME_UNKNOWN`, verify the outcome before starting a new request.";
 }
 
 function describeServerErrorRetry(mode: IdempotencyDocumentation): string {

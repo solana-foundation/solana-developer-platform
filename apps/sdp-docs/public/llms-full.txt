@@ -572,9 +572,13 @@ After that, retry with the same key.
 - Transfers, batches, recurring payments and wallet creation recover from
   the original record. For unsent batch rows marked `failed`, use
   [batch retry](/docs/payments/send-payouts#recovering-from-a-partial-failure).
-- Other routes return `IDEMPOTENCY_KEY_OUTCOME_UNKNOWN` without
-  `Retry-After` until the record expires. Never rely on expiry to retry
-  an uncertain payment.
+- Routes that allow a retry to run again, such as payment request cancellation,
+  can finish the request with the original key.
+- If the route allows neither recovery nor another attempt, the key returns
+  `IDEMPOTENCY_KEY_OUTCOME_UNKNOWN` until expiry. Verify the outcome before
+  starting a new request.
+
+Check the endpoint's `Idempotency-Key` header for its recovery rule.
 
 ### API key rotation
 
@@ -2526,10 +2530,15 @@ SDP replays stored responses for 24 hours. While the original request is still
 running, the retry gets `409 IDEMPOTENCY_KEY_IN_FLIGHT`, so resend after
 `Retry-After`. If a retry returns the same `5xx`, read the operation instead.
 
-After 24 hours, or after the original crashed before answering, a deposit or
-withdrawal retried with its key returns the operation's current state, marked
-`Idempotent-Replayed: true`. A different body
-under the same key gets `422 IDEMPOTENCY_KEY_REUSED`.
+If a deposit or withdrawal already has an operation, retrying preparation with
+the same key and body returns its current state with `Idempotent-Replayed: true`,
+even after 24 hours. A different body under that key returns
+`422 IDEMPOTENCY_KEY_REUSED`.
+
+If a request stopped before recording its outcome, wait for the
+[retry window](/docs/developing-with-sdp/idempotency#interrupted-requests).
+Preparation can recover its operation. Submit, refresh and cancel can run again
+with the same key and body.
 
 Resume from each operation's `nextAction`. For an external wallet, include
 `ownerAddress` even when querying known IDs.
@@ -24642,7 +24651,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
 - **`Idempotency-Key`** · `string`
 
-  Use 1–255 printable ASCII characters per request. Reuse the same key and credential on retries. Changing the request within 24 hours returns `422`. Retry a `5xx` with the same key. For `409 IDEMPOTENCY_KEY_OUTCOME_UNKNOWN`, verify the outcome before starting a new request. [Retry and recovery rules](/docs/developing-with-sdp/idempotency)
+  Use 1–255 printable ASCII characters per request. Reuse the same key and credential on retries. Changing the request within 24 hours returns `422`. Retry a `5xx` with the same key. Once an interrupted request's lease and renewal window expire, the same key can run it again. [Retry and recovery rules](/docs/developing-with-sdp/idempotency)
 
 ## Responses
 
@@ -38976,7 +38985,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 - **`Idempotency-Key`** · `string` · required
 
-  Use 1–255 printable ASCII characters per request. Reuse the same key and credential on retries. Changing the request within 24 hours returns `422`. Retry a `5xx` with the same key. If the error replays, check the operation with `GET`. For `409 IDEMPOTENCY_KEY_OUTCOME_UNKNOWN`, verify the outcome before starting a new request. [Retry and recovery rules](/docs/developing-with-sdp/idempotency)
+  Use 1–255 printable ASCII characters per request. Reuse the same key and credential on retries. Changing the request within 24 hours returns `422`. Retry a `5xx` with the same key. If the error replays, check the operation with `GET`. Once an interrupted request's lease and renewal window expire, the same key can run it again. [Retry and recovery rules](/docs/developing-with-sdp/idempotency)
 
 ## Request body
 
@@ -39587,7 +39596,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 - **`Idempotency-Key`** · `string` · required
 
-  Use 1–255 printable ASCII characters per request. Reuse the same key and credential on retries. Changing the request within 24 hours returns `422`. Retry a `5xx` with the same key. If the error replays, check the operation with `GET`. For `409 IDEMPOTENCY_KEY_OUTCOME_UNKNOWN`, verify the outcome before starting a new request. [Retry and recovery rules](/docs/developing-with-sdp/idempotency)
+  Use 1–255 printable ASCII characters per request. Reuse the same key and credential on retries. Changing the request within 24 hours returns `422`. Retry a `5xx` with the same key. If the error replays, check the operation with `GET`. Once an interrupted request's lease and renewal window expire, the same key can run it again. [Retry and recovery rules](/docs/developing-with-sdp/idempotency)
 
 ## Request body
 
@@ -40220,7 +40229,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
 - **`Idempotency-Key`** · `string` · required
 
-  Use 1–255 printable ASCII characters per request. Reuse the same key and credential on retries. Changing the request within 24 hours returns `422`. Retry a `5xx` with the same key. If the error replays, check the operation with `GET`. For `409 IDEMPOTENCY_KEY_OUTCOME_UNKNOWN`, verify the outcome before starting a new request. [Retry and recovery rules](/docs/developing-with-sdp/idempotency)
+  Use 1–255 printable ASCII characters per request. Reuse the same key and credential on retries. Changing the request within 24 hours returns `422`. Retry a `5xx` with the same key. If the error replays, check the operation with `GET`. Once an interrupted request's lease and renewal window expire, the same key can run it again. [Retry and recovery rules](/docs/developing-with-sdp/idempotency)
 
 ## Request body
 

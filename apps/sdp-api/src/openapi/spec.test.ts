@@ -17,7 +17,11 @@ import type {
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { ERROR_CODES } from "@/lib/errors";
-import { declaredIdempotency, declaredIdempotencyRecovery } from "@/middleware/idempotency";
+import {
+  declaredIdempotency,
+  declaredIdempotencyRecovery,
+  declaresIdempotencyRerun,
+} from "@/middleware/idempotency";
 import {
   ANONYMOUS_MAX_REQUESTS,
   API_KEY_MAX_REQUESTS,
@@ -1019,9 +1023,13 @@ describe("OpenAPI Idempotency-Key headers", () => {
   }
 
   const modes = declaredModes();
-  const recovering = new Set(
+  const canTakeOverLapsed = new Set(
     stableMutatingRouteSteps()
-      .filter((step) => declaredIdempotencyRecovery(step.handler) === "record")
+      .filter(
+        (step) =>
+          declaresIdempotencyRerun(step.handler) ||
+          declaredIdempotencyRecovery(step.handler) === "record"
+      )
       .map((step) => step.route.replace(/:([A-Za-z0-9_]+)/g, "{$1}"))
   );
 
@@ -1052,18 +1060,22 @@ describe("OpenAPI Idempotency-Key headers", () => {
     expect(missing).toEqual([]);
   });
 
-  it("documents IDEMPOTENCY_KEY_OUTCOME_UNKNOWN only where the chain does not recover from its record", () => {
+  it("documents IDEMPOTENCY_KEY_OUTCOME_UNKNOWN only where the chain blocks a lapsed key", () => {
     const drift = [...modes]
       .filter(([route, mode]) => mode !== undefined && !UNDOCUMENTED.includes(route))
       .filter(([route]) => {
         const header = idempotencyHeaderOf(route);
         const description =
           header !== undefined && "description" in header ? header.description : "";
-        return description?.includes("IDEMPOTENCY_KEY_OUTCOME_UNKNOWN") === recovering.has(route);
+        return (
+          description?.includes("IDEMPOTENCY_KEY_OUTCOME_UNKNOWN") === canTakeOverLapsed.has(route)
+        );
       })
       .map(([route]) => route);
     expect(drift).toEqual([]);
-    expect(recovering.size).toBeGreaterThan(0);
+    expect(canTakeOverLapsed.has("POST /v1/payments/requests/{paymentRequestId}/cancel")).toBe(
+      true
+    );
   });
 });
 

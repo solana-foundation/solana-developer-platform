@@ -179,10 +179,15 @@ SDP replays stored responses for 24 hours. While the original request is still
 running, the retry gets `409 IDEMPOTENCY_KEY_IN_FLIGHT`, so resend after
 `Retry-After`. If a retry returns the same `5xx`, read the operation instead.
 
-After 24 hours, or after the original crashed before answering, a deposit or
-withdrawal retried with its key returns the operation's current state, marked
-`Idempotent-Replayed: true`. A different body
-under the same key gets `422 IDEMPOTENCY_KEY_REUSED`.
+If a deposit or withdrawal already has an operation, retrying preparation with
+the same key and body returns its current state with `Idempotent-Replayed: true`,
+even after 24 hours. A different body under that key returns
+`422 IDEMPOTENCY_KEY_REUSED`.
+
+If a request stopped before recording its outcome, wait for the
+[retry window](/docs/developing-with-sdp/idempotency#interrupted-requests).
+Preparation can recover its operation. Submit, refresh and cancel can run again
+with the same key and body.
 
 Resume from each operation's `nextAction`. For an external wallet, include
 `ownerAddress` even when querying known IDs.

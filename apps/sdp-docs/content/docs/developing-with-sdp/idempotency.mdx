@@ -118,9 +118,13 @@ After that, retry with the same key.
 - Transfers, batches, recurring payments and wallet creation recover from
   the original record. For unsent batch rows marked `failed`, use
   [batch retry](/docs/payments/send-payouts#recovering-from-a-partial-failure).
-- Other routes return `IDEMPOTENCY_KEY_OUTCOME_UNKNOWN` without
-  `Retry-After` until the record expires. Never rely on expiry to retry
-  an uncertain payment.
+- Routes that allow a retry to run again, such as payment request cancellation,
+  can finish the request with the original key.
+- If the route allows neither recovery nor another attempt, the key returns
+  `IDEMPOTENCY_KEY_OUTCOME_UNKNOWN` until expiry. Verify the outcome before
+  starting a new request.
+
+Check the endpoint's `Idempotency-Key` header for its recovery rule.
 
 ### API key rotation
 
