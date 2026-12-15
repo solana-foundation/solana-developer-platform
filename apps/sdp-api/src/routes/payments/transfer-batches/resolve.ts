@@ -21,6 +21,7 @@ import {
   isNativePaymentToken,
   normalizePaymentToken,
 } from "@/services/payment-operation.service";
+import { assertSynchronousCustodyWallet } from "@/services/custody/execution-mode";
 import { loadPaymentMint, type PaymentAmountConverter } from "@/services/payments/token-amount";
 import type { CustodyWallet } from "@/services/stores/custody-config.store";
 import type {
@@ -203,9 +204,15 @@ export async function authorizeBatchRequest(
  * reaches it.
  */
 export async function resolveBatchMovement(
+  c: AppContext,
   input: TransferBatchMovementInput,
   authorized: AuthorizedBatchRequest
 ): Promise<ResolvedBatchRequest> {
+  await assertSynchronousCustodyWallet(c.env, {
+    organizationId: authorized.scope.auth.organizationId,
+    projectId: authorized.projectId,
+    custodyWalletId: authorized.sourceWallet.id,
+  });
   const token = normalizePaymentToken(input.token);
   const rpc = createClusterRpc();
   const tokenContext = await resolveTokenContext(token, authorized.sourceAddress);
@@ -237,5 +244,5 @@ export async function resolveBatchRequest(
   c: AppContext,
   input: TransferBatchMovementInput
 ): Promise<ResolvedBatchRequest> {
-  return resolveBatchMovement(input, await authorizeBatchRequest(c, input));
+  return resolveBatchMovement(c, input, await authorizeBatchRequest(c, input));
 }

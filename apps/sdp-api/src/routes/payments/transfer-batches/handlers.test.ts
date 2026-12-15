@@ -621,6 +621,23 @@ describe("payment transfer batches", () => {
     }
   );
 
+  it.each([EXECUTE_PATH, `${BATCHES_PATH}/estimate`])(
+    "refuses async-only wallets at %s before pricing or creating a batch",
+    async (path) => {
+      const recipient = await seedRecipientAccount(WALLET_A);
+      await getDb(env).execute("UPDATE custody_wallets SET provider = 'fireblocks' WHERE id = ?", [
+        TEST_CUSTODY_WALLET_ID,
+      ]);
+      const error = await readError(
+        await postBatchRequest(path, [{ ...recipient, amount: "0.1" }]),
+        400
+      );
+      expect(error.message).toContain("async transaction execution");
+      expect(rpc.calls).toEqual([]);
+      expect(await countBatches()).toBe(0);
+    }
+  );
+
   it("estimates a batch's transactions and the network fee of every one", async () => {
     rpc.answer("getFeeForMessage", { context: { slot: 1 }, value: 5000 });
     const recipients = await seedTwoChunkRecipients();
