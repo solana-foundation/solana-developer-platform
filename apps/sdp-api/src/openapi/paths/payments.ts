@@ -1044,7 +1044,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Collect subscription",
     operationId: "collectPaymentSubscription",
     description:
-      "Collects the subscription's due period now, the same pull SDP's collection job makes on schedule: the plan's collector wallet signs, SDP sponsors the fee, and the program pulls at most the plan amount into the plan's destination. Only a due `active` or `canceling` subscription can be collected; a `canceling` one until its cancel takes effect. A period that went uncollected is gone, not owed. Requires an Idempotency-Key: a retry is answered from the attempt it wrote and never pulls a second period. A subscription a recurring payment owns, or one paid from an SDP wallet, answers 409.",
+      "Collects the subscription's due period now, as SDP's scheduled job does. The plan's collector wallet signs and the program pulls at most the plan amount. Only a due `active` or `canceling` subscription is collected.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyRequiredRerunHeaders,
@@ -1059,7 +1059,9 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         description: "Collect result",
         content: jsonContent(paymentSubscriptionCollectionResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 429, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 429, 500, 503], {
+        409: "A recurring payment owns the subscription, or an SDP wallet pays it. Collect through the recurring payment.",
+      }),
     },
   });
 
@@ -1071,7 +1073,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Unpause subscription",
     operationId: "unpausePaymentSubscription",
     description:
-      "Resumes collections on a subscription SDP paused. Its `pausedReason` says why: `failed_attempts` (five failed collections in a row, across periods, until one succeeds), `custody_policy_refused` (the collector's custody policy refused to sign), `custody_approval_required` (the same limit, reached when the collector's custody did not sign in time because it was waiting for a person to approve) or `destination_unavailable` (the plan's destination was archived). One paused for its destination answers 409 while that destination stays unavailable: archive the plan and create a new one. The next collection is due at once. An `active` subscription answers as it is. A subscription the subscriber canceled is not paused; it cannot be unpaused.",
+      "Resumes collections on a subscription SDP paused after failed collections, a custody refusal or an unavailable destination. The next collection is due at once. An `active` subscription answers as it is.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedRerunHeaders,
@@ -1086,7 +1088,9 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         description: "Subscription active",
         content: jsonContent(paymentSubscriptionResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500], {
+        409: "The plan's destination is still unavailable: archive the plan and create a new one. A subscription the subscriber canceled cannot be unpaused.",
+      }),
     },
   });
 
