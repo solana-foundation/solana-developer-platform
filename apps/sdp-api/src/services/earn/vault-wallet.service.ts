@@ -1,4 +1,8 @@
-import { supportsProviderRedemptionModes, supportsVaultDepositQuote } from "@sdp/earn/capabilities";
+import {
+  supportsDepositEligibility,
+  supportsProviderRedemptionModes,
+  supportsVaultDepositQuote,
+} from "@sdp/earn/capabilities";
 import { notImplemented } from "@sdp/earn/errors";
 import type { EarnVaultDepositQuote, EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
@@ -26,7 +30,7 @@ import {
 import { AppError, badRequest, internalError } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
-import { assertVaultDepositEligible } from "./deposit-eligibility";
+import { assertVaultDepositEligible, depositIneligible } from "./deposit-eligibility";
 import { resolveVaultDirectClient, resolveVaultWithdrawClient } from "./execution-registry";
 import {
   bufferedComputeUnitLimit,
@@ -53,7 +57,11 @@ import {
 } from "./vault-execution.service";
 import { assertVaultExposureWithinCap } from "./vault-exposure";
 import { isSlippageSimulationFailure } from "./vault-intent-execution.service";
-import { rethrowVaultProviderFailure, withdrawalTooLargeRefusal } from "./vault-refusals";
+import {
+  rethrowVaultProviderFailure,
+  vaultProviderErrorCode,
+  withdrawalTooLargeRefusal,
+} from "./vault-refusals";
 import { ranTokenAccountShort, rawSimulationDetails } from "./vault-simulation-error";
 import { type VaultFeeMode, vaultRentPayer } from "./vault-sponsorship";
 
@@ -396,6 +404,7 @@ export async function buildWalletDepositTransaction(
     client,
     runtime,
     {
+      phase: "before_build",
       providerReference: input.providerReference,
       owner: input.ownerAddress,
     },
@@ -484,6 +493,16 @@ export async function buildWalletDepositTransaction(
         );
       }
     } catch (error) {
+      if (
+        vaultProviderErrorCode(error) === "COMPLIANCE_APPROVAL_REQUIRED" &&
+        supportsDepositEligibility(client)
+      ) {
+        throw depositIneligible(
+          client.provider,
+          input.ownerAddress,
+          client.depositEligibilityCustomerScope?.ineligibleReason
+        );
+      }
       rethrowProviderBuildFailure(error, "wallet deposit");
     }
 

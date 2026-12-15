@@ -33,10 +33,8 @@ import type { SolanaCluster } from "./well-known-tokens";
  * EPXC, not the WTPIX the docs table claims). Trust the chain, not the table:
  * a new fund enters this registry only after its mint decodes cleanly.
  *
- * WisdomTree deploys on Solana MAINNET ONLY. Their sandbox environment is
- * Ethereum Sepolia; there is no devnet deployment of any fund or of the hook
- * program, which is why the per-cluster helpers below answer empty for devnet
- * rather than carrying a placeholder address.
+ * SDP has verified only mainnet fund and hook addresses. Connect sandbox
+ * access alone cannot establish a Solana devnet deployment.
  */
 
 /**
@@ -48,8 +46,6 @@ import type { SolanaCluster } from "./well-known-tokens";
 export const WISDOMTREE_TRANSFER_HOOK_PROGRAM_IDS: Partial<Record<SolanaCluster, string>> = {
   // biome-ignore lint/security/noSecrets: a public Solana program address, not a credential
   "mainnet-beta": "F4wFSShcdmaHWGRRXhCHinNTt8spgdh26Wi8hbN2Rzbh",
-  // No devnet deployment exists. Absent on purpose — a placeholder here would
-  // let a devnet build "succeed" against an address that serves nothing.
 };
 
 /** One tokenized fund's Solana identity. */

@@ -999,6 +999,8 @@ export interface EarnProviderRedemptionModesProvider extends EarnVaultWithdrawPr
 }
 
 export interface EarnDepositEligibilityInput {
+  /** Only immediately before buildVaultDeposit, which checks its own destination. */
+  phase?: "before_build";
   /** API-resolved customer identity, never supplied directly by an API caller. */
   customer?: { moderatorReference: string; customerReference: string };
   /** The strategy's `providerReference` (for WisdomTree, the fund's mint). */

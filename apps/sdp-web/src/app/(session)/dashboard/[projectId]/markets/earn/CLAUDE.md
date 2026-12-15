@@ -262,11 +262,13 @@ Questions promises a swap.
 - The consent line (`useEarnDepositConsent`) names Clerk's organization and
   the country its mainnet access request recorded, read once per organization.
   It holds Deposit while it reads and falls back to general words.
-- `useEarnDepositEligibility` checks the selected custody wallet when discovery
-  declares a deposit eligibility gate,
-  before Review, with separate checking, unapproved and unavailable states.
-  Never carry another wallet's verdict or treat the read as transfer authority;
-  the API rechecks preparation and broadcast. Exits do not read eligibility.
+- `useEarnDepositEligibility` checks the selected custody wallet before Review
+  when discovery declares an eligibility gate. A confirmed freeze applies to
+  that wallet and fund. Offer Check again and issuer contact guidance, keeping
+  onboarding for wallets that still need approval. A `deposit_ineligible`
+  refusal clears stale approval and triggers a fresh wallet check. Failed
+  checks block Review. The API rechecks at preparation and broadcast.
+  Exits do not read eligibility.
 - `earn-movements.tsx` shows the amount asked until SDP verifies what was
   delivered, and its Status word says which. Queue acceptance or Solana
   submission never means payout.

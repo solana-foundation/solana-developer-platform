@@ -560,8 +560,8 @@ the five-minute pass would re-pay the whole catalogue cost for the rate alone.
   preparation and again before broadcast after async signing, using the recorded
   owner and instrument. Refusals retain exposed signed bytes for observation;
   provider outages retry without sending. Approval polling and settlement reads
-  do not repeat eligibility checks. WisdomTree implements this over its Connect
-  wallet registry. Kamino has live metrics,
+  do not repeat eligibility checks. See [WisdomTree eligibility](../../docs/architecture/wisdomtree-onboarding.md#deposit-boundary-and-request-budget)
+  for its Connect and Solana checks. Kamino has live metrics,
   vault-direct, vault-withdraw (PRO-1702), and both quotes (`@sdp/kamino`);
   Veda implements both instant and queued vault exits (see
   `docs/decisions/0003-veda-vault-withdrawals.md`). Hastra defaults to the
