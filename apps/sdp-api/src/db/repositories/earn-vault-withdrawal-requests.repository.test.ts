@@ -1,10 +1,14 @@
 import { readFileSync } from "node:fs";
 import { SDP_ENVIRONMENTS, type SdpEnvironment } from "@sdp/types/api-keys";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { runWithSystemDatabaseIdentity, runWithTenantDatabaseIdentity } from "@/db/identity";
 import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.postgres";
-import { createPostgresEarnMovementsRepository } from "@/db/repositories/earn-movements.repository";
+import {
+  createPostgresEarnMovementsRepository,
+  queuedFulfillmentMovementId,
+} from "@/db/repositories/earn-movements.repository";
 import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositories/earn-wallet-transactions.repository";
 import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
 import {
@@ -42,6 +46,7 @@ const POSITION = "earn_position_queued_withdrawal_repo";
 const OWNER_POSITION = "earn_position_queued_withdrawal_repo_external";
 const OTHER_OWNER_POSITION = "earn_position_queued_withdrawal_repo_other_external";
 const OWNER_ADDRESS = "CVfExternalQueueOwner11111111111111111111111";
+const EXPOSURE_KEY = { environment: "sandbox", provider: "veda", vaultAddress: VAULT } as const;
 
 describe("Earn queued withdrawal repository", () => {
   let repository: EarnVaultWithdrawalRequestsRepository;
@@ -448,6 +453,7 @@ describe("Earn queued withdrawal repository", () => {
       "earn_movements",
       "earn_vault_withdrawal_requests",
       "earn_positions",
+      "custody_async_transactions",
       "custody_wallets",
       "custody_connections",
       "provider_credentials",
@@ -596,6 +602,39 @@ describe("Earn queued withdrawal repository", () => {
   async function createRequest(overrides: Partial<CreateSignedQueuedWithdrawalRequestInput> = {}) {
     const input = await reserveInput(requestInput(overrides));
     return repository.createSignedRequest(input);
+  }
+
+  async function fundCustodyPosition(
+    requestedAmount: string,
+    settledAt = "2026-08-01T00:00:00.000Z"
+  ) {
+    const ledger = createPostgresEarnMovementsRepository(getDb(env));
+    const { movement } = await ledger.createSignedVaultDepositIntent({
+      ...EXPOSURE_KEY,
+      organizationId: ORG,
+      projectId: PROJECT,
+      custodyWalletId: WALLET,
+      sourceAddress: OWNER,
+      shareMint: SHARE_MINT,
+      tokenMint: TOKEN_MINT,
+      label: "Veda queued vault",
+      requestedAmount,
+      signature: `queued-deposit-${settledAt}`,
+      signedTransaction: "AQ==",
+      lastValidBlockHeight: "12345",
+      requestId: `queued-deposit-key-${settledAt}`,
+      idempotencyFingerprint: `queued-deposit-fingerprint-${settledAt}`,
+    });
+    expect(
+      await ledger.advanceVaultMovement({
+        organizationId: ORG,
+        movementId: movement.id,
+        toStatus: "finalized",
+        confirmedAt: settledAt,
+        settledAt,
+      })
+    ).toMatchObject({ position_id: POSITION, status: "finalized" });
+    return ledger;
   }
 
   it("hands a verified creation directly to payout tracking without a signature lookup", async () => {
@@ -1916,6 +1955,7 @@ describe("Earn queued withdrawal repository", () => {
     });
 
     it("records the exact already-finalized body without reopening the request", async () => {
+      const ledger = await fundCustodyPosition("100");
       const { request, input } = await recoveryBuild();
       await repository.advanceRequest({
         organizationId: ORG,
@@ -1945,6 +1985,8 @@ describe("Earn queued withdrawal repository", () => {
         })
       ).toMatchObject({ consumed_action_id: input.actionId });
       expect((await repository.createSignedCancel(input)).replayed).toBe(true);
+      // Escrow recovery returns shares. It releases no deposit capacity.
+      expect(await ledger.sumVaultDepositExposure(EXPOSURE_KEY)).toBe("100");
     });
 
     it.each([
@@ -2433,6 +2475,96 @@ describe("Earn queued withdrawal repository", () => {
     expect(later.get(OWNER_POSITION)?.recentChangeCount).toBe(0);
   });
 
+  it("credits only the observed payout for each request in a solver batch", async () => {
+    const ledger = await fundCustodyPosition("100");
+    const first = await createRequest();
+    const second = await createRequest();
+    const unpaid = await createRequest();
+    expect(await ledger.sumVaultDepositExposure(EXPOSURE_KEY)).toBe("100");
+    const fulfill = (withdrawalRequestId: string, assetsPaid: string) =>
+      repository.advanceRequest({
+        withdrawalRequestId,
+        organizationId: ORG,
+        toStatus: "fulfilled",
+        closingSignature: "shared-solver-signature",
+        assetsPaid,
+      });
+    await fulfill(first.request.id, "9.875");
+    await fulfill(second.request.id, "9.75");
+    await fulfill(unpaid.request.id, "0");
+    expect(await fulfill(first.request.id, "9.875")).toBeNull();
+    expect(await ledger.sumVaultDepositExposure(EXPOSURE_KEY)).toBe("80.375");
+
+    // A repair can see both payments in the wallet's transaction delta.
+    // That delta cannot establish a third payment.
+    expect(
+      await ledger.recordWithdrawalPayout({
+        organizationId: ORG,
+        movementId: queuedFulfillmentMovementId(unpaid.request.id),
+        tokenAmountSettled: "19.625",
+      })
+    ).toBe(true);
+    expect(await ledger.sumVaultDepositExposure(EXPOSURE_KEY)).toBe("80.375");
+  });
+
+  it("protects a new deposit while an older withdrawal waits in the queue", async () => {
+    const ledger = await fundCustodyPosition("10");
+    const { request } = await createRequest();
+    const requestedAt = parseStoredTimestamp(request.created_at);
+    await fundCustodyPosition("50", new Date(requestedAt + 1_000).toISOString());
+    expect(await ledger.sumVaultDepositExposure(EXPOSURE_KEY)).toBe("60");
+    await repository.advanceRequest({
+      withdrawalRequestId: request.id,
+      organizationId: ORG,
+      toStatus: "fulfilled",
+      closingSignature: "late-fulfillment",
+      assetsPaid: "11",
+      fulfilledAt: new Date(requestedAt + 2_000).toISOString(),
+    });
+    expect(await ledger.sumVaultDepositExposure(EXPOSURE_KEY)).toBe("50");
+  });
+
+  it("protects deposits settled while a custodian was approving a queued exit", async () => {
+    const ledger = await fundCustodyPosition("10");
+    const input = requestInput({ chainFinalized: true });
+    await getDb(env).execute(
+      `INSERT INTO custody_async_transactions
+       (id, organization_id, project_id, environment, custody_wallet_id, external_id, movement,
+        binding, approval_deadline, unsigned_transaction, fingerprint, principal, status,
+        provider_transaction_id, signature, verification_status, verified_transaction,
+        executed_block_height, created_at)
+       VALUES ('async_exit', ?, ?, 'sandbox', ?, 'attempt', 'earn.queued_withdraw_request',
+        '{}', now(), 'AQ==', 'exit', 'null', 'completed', 'provider-exit', ?, 'verified',
+        ?, 1000, '2026-08-02T00:00:00Z')`,
+      [ORG, PROJECT, WALLET, input.signature, input.signedTransaction]
+    );
+    await fundCustodyPosition("50", "2026-08-03T00:00:00.000Z");
+    const { request } = await createRequest(input);
+    await repository.advanceRequest({
+      withdrawalRequestId: request.id,
+      organizationId: ORG,
+      toStatus: "fulfilled",
+      closingSignature: "async-solver-signature",
+      assetsPaid: "11",
+    });
+    expect(await ledger.sumVaultDepositExposure(EXPOSURE_KEY)).toBe("50");
+  });
+
+  it("keeps exposure when the fulfilled request pays a different mint", async () => {
+    const ledger = await fundCustodyPosition("100");
+    const { request } = await createRequest({ tokenMint: INTERMEDIATE_MINT });
+    expect(
+      await repository.advanceRequest({
+        withdrawalRequestId: request.id,
+        organizationId: ORG,
+        toStatus: "fulfilled",
+        closingSignature: "other-mint-signature",
+        assetsPaid: "9.875",
+      })
+    ).toMatchObject({ status: "fulfilled", token_mint: INTERMEDIATE_MINT });
+    expect(await ledger.sumVaultDepositExposure(EXPOSURE_KEY)).toBe("100");
+  });
+
   it("records every payout in a batched solver transaction exactly once", async () => {
     const first = await createRequest({
       positionId: OWNER_POSITION,
@@ -2735,6 +2867,7 @@ describe("Earn queued withdrawal repository", () => {
   );
 
   it("ledgers a par request over held intermediate in the intermediate it burned", async () => {
+    const ledger = await fundCustodyPosition("2500");
     // A solver queue still has to escrow shares.
     await expect(createRequest({ shares: "0" })).rejects.toThrow();
 
@@ -2767,6 +2900,7 @@ describe("Earn queued withdrawal repository", () => {
       fulfilledAt: "2026-09-29T01:00:00.000Z",
     });
     expect(fulfilled?.status).toBe("fulfilled");
+    expect(await ledger.sumVaultDepositExposure(EXPOSURE_KEY)).toBe("500");
 
     const movementId = `earn_queue_fulfillment_${created.request.id}`;
     const persisted = await getDb(env)
@@ -2788,6 +2922,7 @@ describe("Earn queued withdrawal repository", () => {
     // The read-side projection, the fallback for an unpersisted payout,
     // denominates it the same way.
     await getDb(env).prepare("DELETE FROM earn_movements WHERE id = ?").bind(movementId).run();
+    expect(await ledger.sumVaultDepositExposure(EXPOSURE_KEY)).toBe("2500");
     await expect(
       createPostgresEarnMovementsRepository(getDb(env)).getMovementById({
         organizationId: ORG,
