@@ -308,6 +308,15 @@ export function EarnSectionResult({
   const approval = pending && nextAction?.type === "sign_in_provider" ? nextAction : null;
   if (approval) {
     note = null;
+  } else if (
+    pending &&
+    nextAction?.type === "wait" &&
+    (operation.error !== null ||
+      operation.status === "awaiting_signature" ||
+      operation.status === "queued")
+  ) {
+    // Dispatch may still be uncertain. A payout or deposit note implies it already started.
+    note = nextAction.reason;
   } else if (pending && nextAction?.type === "sign_transaction") {
     note = t("DashboardEarn.core.walletSignature");
   } else if (outcome.tone === "landed" && operation.result?.signature) {
@@ -345,6 +354,9 @@ export function EarnSectionResult({
         {note}
       </StateBand>
       {approval && <CustodyApprovalPrompt action={approval} />}
+      {pending && operation.error ? (
+        <Callout variant="warning">{operation.error.message}</Callout>
+      ) : null}
       {review.error ? <Callout variant="danger">{review.error}</Callout> : null}
       {review.readError ? (
         <Callout variant="warning">{t("DashboardEarn.core.refreshFailed")}</Callout>
