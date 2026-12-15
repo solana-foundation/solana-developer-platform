@@ -23,6 +23,14 @@ export async function custodyRecoverySignatures(
 ) {
   const providerSignatures = await asyncCustodySignatures(env, requests);
   const historical = requests.filter(({ signature }) => !providerSignatures.has(signature));
+  return { providerSignatures, legacySignatures: await legacyCustodySignatures(env, historical) };
+}
+
+/** Inspect only source wallets that could be eligible for a local rebroadcast. */
+export async function legacyCustodySignatures(
+  env: Env,
+  historical: readonly { organizationId: string; signature: string }[]
+) {
   const legacySignatures = new Set<string>();
   if (historical.length > 0) {
     const environment = currentClusterScope().environment;
@@ -53,5 +61,5 @@ export async function custodyRecoverySignatures(
       if (!CUSTODY_PROVIDER_CAPABILITIES[provider].supportsSynchronousSigning)
         legacySignatures.add(signature);
   }
-  return { providerSignatures, legacySignatures };
+  return legacySignatures;
 }

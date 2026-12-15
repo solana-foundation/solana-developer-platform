@@ -36,6 +36,7 @@ import {
 import { mapSettledWithConcurrency } from "@/lib/concurrency";
 import { getLogger } from "@/runtime/logger";
 import { logEvent } from "@/runtime/money-path-events";
+import { asyncCustodySignatures } from "@/services/custody/signing/async-transaction-receipt";
 import {
   resolveVaultParRedemptionClient,
   resolveVaultQueuedWithdrawClient,
@@ -48,7 +49,7 @@ import {
   unchangedEarnRecoveryState,
 } from "@/services/earn/vault-recovery-observation";
 import type { Env } from "@/types/env";
-import { custodyRecoverySignatures } from "./async-custody-observation";
+import { custodyRecoverySignatures, legacyCustodySignatures } from "./async-custody-observation";
 
 const ACTION_BATCH_SIZE = 128;
 const ACTION_RECOVERY_CONCURRENCY = 4;
@@ -597,13 +598,12 @@ export async function reconcileAction(
   if (chain.currentHeight === null) return "unchanged";
   // A batched provider-owned signature already received a null height. Single-action
   // callers still need to classify the signature before considering expiry.
-  const policy =
-    chain.observeOnly === undefined
-      ? await custodyRecoverySignatures(env, [
-          { organizationId: actionRow.organization_id, signature: actionRow.signature },
-        ])
-      : undefined;
-  if (policy?.providerSignatures.has(actionRow.signature)) return "unchanged";
+  const request = { organizationId: actionRow.organization_id, signature: actionRow.signature };
+  if (
+    chain.observeOnly === undefined &&
+    (await asyncCustodySignatures(env, [request])).has(actionRow.signature)
+  )
+    return "unchanged";
   if (actionRow.status === "confirmed") return "unchanged";
   if (actionRow.status !== "requested" && actionRow.status !== "submitted") return "unchanged";
   if (
@@ -625,7 +625,8 @@ export async function reconcileAction(
     // durable recovery queue merely because signature history was incomplete.
     return recoverExpiredUnknownAction(env, ledger, actionRow, chain.rpc);
   }
-  if (chain.observeOnly ?? policy?.legacySignatures.has(actionRow.signature)) return "unchanged";
+  if (chain.observeOnly ?? (await legacyCustodySignatures(env, [request])).has(actionRow.signature))
+    return "unchanged";
   await broadcastVaultTransaction({
     deadline: createVaultDeadline(),
     bytes: Uint8Array.from(Buffer.from(actionRow.signed_transaction, "base64")),
