@@ -18,7 +18,7 @@ import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
-import { type AdminAlertDetails, adminAlertEmail } from "./content";
+import { type AdminAlertDetails, adminAlertEmail, type MoneyMovementCounts } from "./content";
 import { adminAlertEmailsEnabled, deliverAdminAlerts } from "./deliver";
 import {
   ADMIN_ALERT_MAX_AGE_MS,
@@ -869,12 +869,13 @@ describe("admin alert emails (HOO-2299)", () => {
         [OTHER_ADMIN.email, TEST_USER.email].sort()
       );
       const [email] = emails;
-      expect(email?.subject).toBe("Money movement in Acme Pay");
+      expect(email?.subject).toBe("New payment activity in Default Production Project");
+      expect(email?.body).toContain("5 new payments started in Default Production Project.");
       for (const row of [
         "Network: Mainnet",
         "Transfers: 2",
         "Batch payouts: 1",
-        "Recurring collections: 1",
+        "Recurring payments: 1",
         "Deposits: 1",
       ]) {
         expect(email?.body).toContain(row);
@@ -1270,8 +1271,36 @@ describe("admin alert emails (HOO-2299)", () => {
       await asWorker(() => deliverAdminAlerts(env));
       const emails = sentEmails();
       expect(emails).toHaveLength(2);
-      expect(emails[0]?.body).toContain("Transfers: 1\nStarted:");
+      expect(emails[0]?.body).toContain("Transfers: 1\nWhen:");
     });
+  });
+
+  it("refuses to render a money alert without its project", () => {
+    expect(() =>
+      adminAlertEmail({
+        kind: "money_movement",
+        audience: "admin",
+        details: {
+          organizationName: "Acme",
+          project: null,
+          actor: null,
+          subject: null,
+          counts: {
+            transfers: 1,
+            batches: 0,
+            recurringCollections: 0,
+            paymentRequestSettlements: 0,
+            deposits: 0,
+            offramps: 0,
+            onramps: 0,
+          },
+          windowStart: "2026-10-30T10:00:00.000Z",
+          windowEnd: "2026-10-30T10:01:00.000Z",
+        },
+        occurredAt: "2026-10-30T10:01:00.000Z",
+        dashboardOrigin: DASHBOARD,
+      })
+    ).toThrow();
   });
 
   it("refuses to render a money alert without its counts and window", () => {
@@ -1334,17 +1363,86 @@ describe("admin alert emails (HOO-2299)", () => {
       occurredAt: "2026-10-30T10:15:00.000Z",
       dashboardOrigin: DASHBOARD,
     });
-    expect(email.subject).toBe("Money movement in Acme");
-    expect(email.content.summary).toBe("New money movement started in Treasury.");
+    expect(email.subject).toBe("New payment activity in Treasury");
+    expect(email.content.summary).toBe(
+      "3 new payments started in Treasury. The dashboard shows their status."
+    );
     expect(email.content.details).toEqual([
       { label: "Organization", value: "Acme" },
       { label: "Project", value: "Treasury" },
       { label: "Network", value: "Mainnet" },
       { label: "Transfers", value: "1" },
-      { label: "Recurring collections", value: "2" },
-      { label: "Started", value: "30 Oct 2026, 10:00 to 10:15 UTC" },
+      { label: "Recurring payments", value: "2" },
+      { label: "When", value: "30 Oct 2026, 10:00 to 10:15 UTC" },
     ]);
     expect(email.content.action?.url).toBe(`${DASHBOARD}/dashboard/prj_1/payments/transactions`);
+    expect(email.content.note).toContain("If you did not expect this activity,");
+  });
+
+  it.each<[Partial<MoneyMovementCounts>, string, string]>([
+    [
+      { transfers: 1 },
+      "New transfer",
+      "A new transfer started in Treasury. The dashboard shows its status.",
+    ],
+    [
+      { transfers: 3 },
+      "3 new transfers",
+      "3 new transfers started in Treasury. The dashboard shows their status.",
+    ],
+    [
+      { batches: 1 },
+      "New batch payout",
+      "A new batch payout started in Treasury. The dashboard shows its status.",
+    ],
+    [
+      { recurringCollections: 1 },
+      "New recurring payment",
+      "A new recurring payment started in Treasury. The dashboard shows its status.",
+    ],
+    [
+      { paymentRequestSettlements: 2 },
+      "2 new payments to requests",
+      "2 new payments to requests started in Treasury. The dashboard shows their status.",
+    ],
+    [
+      { deposits: 1 },
+      "New deposit",
+      "A new deposit started in Treasury. The dashboard shows its status.",
+    ],
+    [
+      { offramps: 1 },
+      "New off-ramp",
+      "A new off-ramp started in Treasury. The dashboard shows its status.",
+    ],
+  ])("names a payment digest of %o as %s", (only, heading, summary) => {
+    const email = adminAlertEmail({
+      kind: "money_movement",
+      audience: "admin",
+      details: {
+        organizationName: "Acme",
+        project: { id: "prj_1", name: "Treasury", environment: "production" },
+        actor: null,
+        subject: null,
+        counts: {
+          transfers: 0,
+          batches: 0,
+          recurringCollections: 0,
+          paymentRequestSettlements: 0,
+          deposits: 0,
+          offramps: 0,
+          onramps: 0,
+          ...only,
+        },
+        windowStart: "2026-10-30T10:00:00.000Z",
+        windowEnd: "2026-10-30T10:01:00.000Z",
+      },
+      occurredAt: "2026-10-30T10:01:00.000Z",
+      dashboardOrigin: DASHBOARD,
+    });
+    expect(email.subject).toBe(`${heading} in Treasury`);
+    expect(email.content.heading).toBe(heading);
+    expect(email.content.summary).toBe(summary);
   });
 
   it.each<[AdminAlertDetails["project"], string]>([

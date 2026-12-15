@@ -7,6 +7,7 @@ import { z } from "zod";
 import { custodyQueryKeys } from "@/app/(session)/dashboard/[projectId]/wallets/custody-query-key";
 import {
   BALANCE_REFRESH_INTERVAL_MS,
+  custodyWalletTokenBalanceSchema,
   fetchWalletBalance,
 } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-balances.data";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
@@ -29,19 +30,7 @@ function fulfilled(value: WalletBalancesResult): Promise<WalletBalancesResult> {
 const statusMessageSchema = z.object({ live: z.boolean() });
 /** The fields the page reads; the API sends the balances route's full shape. */
 const balancesMessageSchema = z.object({
-  balances: z.array(
-    z
-      .object({
-        token: z.string(),
-        mint: z.string(),
-        amount: z.string(),
-        uiAmount: z.string(),
-        decimals: z.number(),
-        usdPrice: z.number().optional(),
-        usdValue: z.number().optional(),
-      })
-      .loose()
-  ),
+  balances: z.array(custodyWalletTokenBalanceSchema.loose()),
 });
 
 /** `data` parsed and checked against `schema`, or null when it is not JSON or not that shape. */

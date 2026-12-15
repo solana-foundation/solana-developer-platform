@@ -17,7 +17,7 @@ BEGIN
     PERFORM set_config('app.tenant_isolation_identity', 'system', true);
     PERFORM set_config('app.tenant_isolation_actor', 'earn:vault-exposure-cap', true);
 
-    -- Inline both reads so each can use its own partial index (0100, 0279).
+    -- Inline both reads so each can use its own partial index (0100, 0280).
     WITH vault AS NOT MATERIALIZED (
         SELECT *
           FROM earn_movements

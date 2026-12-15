@@ -91,6 +91,14 @@ credential's stored version, and the registration is archived once the credentia
 secret-retirement worker destroys the keys of expired, unused registrations in bounded batches. Responses expose only public CSR data and,
 for stored credentials, the API user ID suffix. Rotations generate a new key and CSR.
 
+After registration, the credential cleanup job uses the CSR's exact key version to retire
+the standalone key. It preserves the joined version. For both Fireblocks and Privy, the
+five-minute job checks Postgres for work. Healthy imports generate no recurring version
+listings. A cancelled write without an acknowledged version keeps its secret scheduled
+for inventory because a late write can appear after an empty result. A late acknowledgement
+moves that work to exact-version cleanup. Containers from before migration `0279` get one
+initial inventory, retried until it succeeds.
+
 The project environment decides the Fireblocks native asset: `SOL_TEST` for sandbox and `SOL`
 for production. The credential does not store it; every read, signature and policy check takes it
 from the project's network. A credential stored before this change still carries the asset and is

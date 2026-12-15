@@ -82,7 +82,7 @@ position or a later deposit on the same position.
   counted even after both finalize. The same applies if their times tie or
   either timestamp is unreadable. This can overstate exposure after a fast
   exit, but an older withdrawal can never clear a pending deposit.
-- **Cutover (PRO-1939).** Migration 0280 applies the rule to existing ledger
+- **Cutover (PRO-1939).** Migration 0281 applies the rule to existing ledger
   rows immediately, including for the previous API revision. An unknown
   payout releases nothing, however old it is. A later verified repair counts
   at the original exit, so it cannot consume a new deposit. No backfill runs.
