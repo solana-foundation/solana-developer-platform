@@ -1,10 +1,14 @@
 "use client";
 
+import { decimalStringFromNumber } from "@sdp/payments/decimal";
 import { isDecimalString, scaleDecimalAmountByBps } from "@sdp/solana/amount";
 import { useReducedMotion } from "motion/react";
 import { useLayoutEffect, useState } from "react";
 import { formatUsd } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
-import { formatTotalBalance } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
+import {
+  formatCurrencyAmount,
+  formatTotalBalance,
+} from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import { useLocale } from "@/i18n/provider";
 import { easeOutCubic } from "@/lib/easing";
 
@@ -30,18 +34,22 @@ function formatFigure(value: UsdFigure, locale: string): string {
   return formatUsd(value, locale);
 }
 
-/** A share of the figure, rounded down to the cent or the string's own scale, never past it. */
-function shareOf(value: string | number, bps: number): string | number {
-  if (typeof value === "string") return scaleDecimalAmountByBps(value, bps);
-  return Math.floor((value * bps) / 100) / 100;
+/**
+ * A share of the figure, rounded down to its own scale (`scaleDecimalAmountByBps`), never past it.
+ * A display total converts once to its decimal string, so both kinds scale through the shared
+ * decimal helper; the frame formats as the figure does, a total through the rows' formatter.
+ */
+function formatShareOf(value: string | number, bps: number, locale: string): string {
+  if (typeof value === "string") return formatUsd(scaleDecimalAmountByBps(value, bps), locale);
+  return formatCurrencyAmount(scaleDecimalAmountByBps(decimalStringFromNumber(value), bps), locale);
 }
 
 /**
  * A dollar figure that counts up from zero once, when it mounts with a figure to show, then
  * stands: a later figure, a refresh's included, replaces it at once. Keep it mounted while the
  * figure refreshes (hide it rather than swap it out) and it never counts again. Each frame shows
- * an exact share of the figure, rounded down to its own scale (`scaleDecimalAmountByBps`, or the
- * cent for a display total), so the count never passes it and ends on the figure itself. Under
+ * an exact share of the figure, rounded down to its own scale (`scaleDecimalAmountByBps`), so
+ * the count never passes it and ends on the figure itself. Under
  * reduced motion the figure shows at once. Assistive tech reads the figure once; the moving
  * digits are hidden from it.
  *
@@ -92,9 +100,7 @@ export function UsdCountUp({ value }: { value: UsdFigure }) {
   if (progress === null || !isCountable(value)) return figure;
   return (
     <>
-      <span aria-hidden="true">
-        {formatFigure(shareOf(value, Math.floor(progress * 10_000)), locale)}
-      </span>
+      <span aria-hidden="true">{formatShareOf(value, Math.floor(progress * 10_000), locale)}</span>
       <span className="sr-only">{figure}</span>
     </>
   );
