@@ -44,7 +44,7 @@ async function seedContainer(suffix: string, due = NOW): Promise<string> {
   return parent;
 }
 
-describe("single-column container scan scheduling", () => {
+describe("event-driven container cleanup", () => {
   afterEach(() => vi.restoreAllMocks());
   beforeEach(async () => {
     await seedTestDatabase(env);
@@ -64,17 +64,17 @@ describe("single-column container scan scheduling", () => {
     });
   });
 
-  it("scans a due container, skips it before the next interval, then finds a later orphan", async () => {
+  it("reconciles a legacy container once and leaves it idle across later ticks", async () => {
     const safeProxy = stubSafeProxyCredentials();
     const parent = await seedContainer("due");
     const [kept, orphan] = [safeProxy.seedVersion(parent), safeProxy.seedVersion(parent)];
 
     await scanGcpCredentialContainers(env, { now: NOW });
     expect(safeProxy.destroyed).toEqual([orphan]);
-    const late = safeProxy.seedVersion(parent);
-    await scanGcpCredentialContainers(env, { now: later(1) });
-    expect(safeProxy.liveVersions(parent)).toEqual([kept, late]);
-    await scanGcpCredentialContainers(env, { now: later(5) });
+    for (const minutes of [1, 5, 10, 1440]) {
+      expect((await scanGcpCredentialContainers(env, { now: later(minutes) })).scanned).toEqual([]);
+    }
+    expect(safeProxy.spies.list).toHaveBeenCalledOnce();
     expect(safeProxy.liveVersions(parent)).toEqual([kept]);
   });
 
@@ -129,11 +129,8 @@ describe("single-column container scan scheduling", () => {
     }
     expect((await first).failed).toEqual([parent]);
     expect(safeProxy.liveVersions(parent)).toEqual([kept]);
-    const late = safeProxy.seedVersion(parent);
-    await scanGcpCredentialContainers(env, { now: later(6) });
-    expect(safeProxy.liveVersions(parent)).toEqual([kept, late]);
-    await scanGcpCredentialContainers(env, { now: later(10) });
-    expect(safeProxy.liveVersions(parent)).toEqual([kept]);
+    expect((await scanGcpCredentialContainers(env, { now: later(10) })).scanned).toEqual([]);
+    expect(safeProxy.spies.list).toHaveBeenCalledTimes(2);
   });
 
   it("admits one of two workers that both selected the same due owner", async () => {
