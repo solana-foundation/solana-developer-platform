@@ -238,7 +238,7 @@ describe("Overview", () => {
     expect(screen.getByText("Active")).toBeTruthy();
     const activity = await activityTable();
     expect(within(activity).getByText("−500.00 USDC")).toBeTruthy();
-    expect(within(activity).getByText("+1250.00 USDC")).toBeTruthy();
+    expect(within(activity).getByText("+1,250.00 USDC")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "View all activity" }));
 
@@ -349,7 +349,7 @@ describe("Overview", () => {
     );
     // Recent activity names the receipt token from the same holding, not its mint.
     const activity = await activityTable();
-    expect(within(activity).getByText("+15 Steakhouse USDC")).toBeTruthy();
+    expect(within(activity).getByText("+15.00 Steakhouse USDC")).toBeTruthy();
     expect(within(activity).queryByText("Unknown mint")).toBeNull();
     // One holdings read serves the total, the row and the activity, by the custody wallet id.
     expect(positions).toHaveBeenCalledExactlyOnceWith({ walletId: "cwlt_one", limit: 100 });
@@ -409,7 +409,7 @@ describe("Overview", () => {
     expect(await screen.findByText("Wallet activity is unavailable right now.")).toBeTruthy();
     const activity = await activityTable();
     expect(within(activity).getByText("−500.00 USDC")).toBeTruthy();
-    expect(within(activity).getByText("+1250.00 USDC")).toBeTruthy();
+    expect(within(activity).getByText("+1,250.00 USDC")).toBeTruthy();
   });
 
   it("says a restricted wallet cannot sign, and offers no faucet", async () => {

@@ -29,6 +29,7 @@ import { projectHref } from "@/lib/dashboard-project-path";
 import { filterEnabledRampProviderAccess } from "@/lib/provider-availability";
 import { createTimedTrace } from "@/lib/request-tracing";
 import { requestMemberRole, requestProjectId, type SdpApiClient } from "@/lib/sdp-api";
+import { formatListTokenAmount } from "@/lib/token-amount-format";
 import { fetchCounterparties } from "./counterparty/counterparty-page.data";
 import {
   fetchIssuedTokenSymbolsWhenIssuanceEnabled,
@@ -53,7 +54,6 @@ import {
 } from "./payments-command-center-skeletons";
 import {
   formatCurrencyAmount,
-  formatTokenAmount,
   formatTotalBalance,
   normalizeAggregateBalances,
   resolveTokenByMint,
@@ -214,7 +214,7 @@ async function AvailableBalance({ apiClientPromise }: { apiClientPromise: ApiCli
                     <UnknownMintBadge mint={balance.mint} issued={Boolean(resolved.tokenId)} />
                   </span>
                   <span className="block text-meta text-secondary tabular-nums">
-                    {formatTokenAmount(balance.uiAmount, locale)}
+                    {formatListTokenAmount(balance.uiAmount, locale)}
                   </span>
                 </span>
                 {usdValue === null ? null : (

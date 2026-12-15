@@ -7,13 +7,13 @@ import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/desi
 import Link from "next/link";
 import {
   formatCurrencyAmount,
-  formatDisplayAmount,
   resolveTransferTokenLabel,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import { TokenMark } from "@/components/token-mark";
 import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useEarnReceiptTokens, withReceiptTokenNames } from "@/lib/earn-receipt-tokens";
+import { formatListTokenAmount } from "@/lib/token-amount-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { tokenActivityHref } from "./holdings-links";
 import { buildHoldingsRows } from "./holdings-rows";
@@ -99,7 +99,7 @@ export function HoldingsWorkspace({
                       </Link>
                     </TableCell>
                     <TableCell className="text-right tabular-nums text-secondary">
-                      {formatDisplayAmount(row.uiAmount, symbol)}
+                      {formatListTokenAmount(row.uiAmount, locale, symbol)}
                     </TableCell>
                     <TableCell className="hidden text-right tabular-nums text-tertiary sm:table-cell">
                       {/* Unpriced holdings are not part of the priced total, so they

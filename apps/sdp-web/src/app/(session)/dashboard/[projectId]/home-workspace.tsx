@@ -39,6 +39,7 @@ import {
   withReceiptTokenNames,
 } from "@/lib/earn-receipt-tokens";
 import { explorerAddressUrl, explorerTxUrl } from "@/lib/explorer";
+import { formatListTokenAmount } from "@/lib/token-amount-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import { formatRelativeTime } from "./activity-format-utils";
@@ -60,8 +61,6 @@ import { payLineKey } from "./payments/payments-command-center.utils";
 import {
   balanceTokenLabel,
   formatCurrencyAmount,
-  formatDisplayAmount,
-  formatTokenAmount,
   normalizeAggregateBalances,
   resolveTokenByMint,
   resolveTotalBalance,
@@ -362,7 +361,7 @@ function BalanceSummary({
                       <UnknownMintBadge mint={balance.mint} issued={Boolean(resolved.tokenId)} />
                     </span>
                     <span className="block text-body text-secondary tabular-nums">
-                      {formatTokenAmount(balance.uiAmount, locale)}
+                      {formatListTokenAmount(balance.uiAmount, locale)}
                     </span>
                   </span>
                   {usdValue === null ? null : (
@@ -478,7 +477,7 @@ function activityAmountLabel(
       missing: true,
     };
   }
-  return { text: formatDisplayAmount(row.amount, "", locale).trim(), missing: false };
+  return { text: formatListTokenAmount(row.amount, locale), missing: false };
 }
 
 function RecentActivity({

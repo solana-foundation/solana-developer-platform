@@ -8,6 +8,7 @@ import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import type { StatusTone } from "@sdp/ui/status-text";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
+import { formatListTokenAmount } from "@/lib/token-amount-format";
 
 /** Whether a transfer brought value into the wallet: a buy, or anything inbound. */
 export function isInboundTransfer(transfer: PaymentTransferSummary): boolean {
@@ -127,7 +128,8 @@ export function saleFiatLabel(transfer: PaymentTransferSummary, locale?: string)
 
 /**
  * An amount with the sign of its direction and its asset: "+18.40 SOL", "−2,400.00 USDC".
- * Uses the typographic minus so signed columns align.
+ * Two places, as every list writes a token amount (`formatListTokenAmount`). Uses the
+ * typographic minus so signed columns align.
  *
  * @param amount - Unsigned or signed decimal string.
  * @param direction - "inbound" signs +, "outbound" signs −, anything else is unsigned.
@@ -142,7 +144,7 @@ export function formatSignedAmount(
   locale?: string
 ): string | null {
   if (!amount) return null;
-  const unsigned = formatDecimalAmount(amount.replace(/^[-+]/, ""), locale);
+  const unsigned = formatListTokenAmount(amount.replace(/^[-+]/, ""), locale);
   const sign = direction === "inbound" ? "+" : direction === "outbound" ? "−" : "";
   return `${sign}${unsigned}${asset ? ` ${asset}` : ""}`;
 }

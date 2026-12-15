@@ -24,10 +24,11 @@ describe("activityKind", () => {
 });
 
 describe("formatSignedAmount", () => {
-  it("signs by direction with a typographic minus and two fraction digits", () => {
+  it("signs by direction with a typographic minus, cut to two places", () => {
     expect(formatSignedAmount("2400", "outbound", "USDC", "en-US")).toBe("−2,400.00 USDC");
     expect(formatSignedAmount("-18.4", "inbound", "SOL", "en-US")).toBe("+18.40 SOL");
-    expect(formatSignedAmount("0.000125", undefined, undefined, "en-US")).toBe("0.000125");
+    expect(formatSignedAmount("12.349999", "inbound", "USDC", "en-US")).toBe("+12.34 USDC");
+    expect(formatSignedAmount("0.000125", undefined, undefined, "en-US")).toBe("<0.01");
   });
 
   it("returns null without an amount", () => {

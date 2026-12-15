@@ -11,7 +11,6 @@ import Link from "next/link";
 import { Suspense, use, useState } from "react";
 import {
   formatCurrencyAmount,
-  formatDisplayAmount,
   formatTotalBalance,
   resolveTotalBalance,
   resolveUsdBalanceValue,
@@ -48,6 +47,7 @@ import {
   useWalletEarnHoldings,
   withReceiptHoldingValues,
 } from "@/lib/earn-receipt-tokens";
+import { formatListTokenAmount } from "@/lib/token-amount-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { FireblocksProposals } from "./fireblocks-proposals";
 import { useWalletActivity } from "./use-wallet-activity";
@@ -150,7 +150,7 @@ function BalanceFigure({
       {lowFeeBalance ? (
         <p role="status" className="mt-1 text-body text-warning">
           {t("DashboardCustody.lowFeeBalance", {
-            balance: formatDisplayAmount(native.uiAmount, undefined, locale),
+            balance: formatListTokenAmount(native.uiAmount, locale),
           })}
         </p>
       ) : null}
@@ -284,10 +284,10 @@ function TokenValue({
   if (depositValue) {
     return (
       <span data-wallet-token-deposit-value>
-        {formatDisplayAmount(
+        {formatListTokenAmount(
           depositValue.amount,
-          depositTokenSymbol(depositValue.tokenMint),
-          locale
+          locale,
+          depositTokenSymbol(depositValue.tokenMint)
         )}
       </span>
     );
@@ -404,7 +404,7 @@ function TokensTable({
                 <TableCell
                   className={cn(PAYMENTS_TABLE_CELL, "text-right text-primary tabular-nums")}
                 >
-                  {formatDisplayAmount(balance.uiAmount, amountUnit, locale)}
+                  {formatListTokenAmount(balance.uiAmount, locale, amountUnit)}
                 </TableCell>
                 <TableCell
                   className={cn(PAYMENTS_TABLE_CELL, "text-right text-primary tabular-nums")}

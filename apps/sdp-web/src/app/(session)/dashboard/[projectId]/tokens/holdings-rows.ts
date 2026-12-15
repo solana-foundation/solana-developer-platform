@@ -1,3 +1,5 @@
+import { sumDecimalAmounts } from "@sdp/payments/decimal";
+import { isDecimalString } from "@sdp/solana/amount";
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 
 export interface HoldingRow {
@@ -21,7 +23,40 @@ export interface HoldingRow {
  */
 function isHeld(balance: CustodyWalletTokenBalance): boolean {
   const amount = Number(balance.uiAmount);
-  return Number.isFinite(amount) && amount > 0;
+  return isDecimalString(balance.uiAmount) && Number.isFinite(amount) && amount > 0;
+}
+
+/**
+ * One balance per mint. The mint is the row's identity and its React key, so two balances of
+ * one mint (two token accounts, or one labeled twice) would draw two rows under one key, and
+ * React would keep the second row's stale render. Amounts add exactly; the value adds only
+ * while every part is priced, so a half-priced holding never reads as fully priced.
+ */
+function mergeByMint(balances: CustodyWalletTokenBalance[]): CustodyWalletTokenBalance[] {
+  const byMint = new Map<string, CustodyWalletTokenBalance>();
+  for (const balance of balances) {
+    const held = byMint.get(balance.mint);
+    byMint.set(balance.mint, held ? mergeBalances(held, balance) : balance);
+  }
+  return [...byMint.values()];
+}
+
+function mergeBalances(
+  left: CustodyWalletTokenBalance,
+  right: CustodyWalletTokenBalance
+): CustodyWalletTokenBalance {
+  const leftValue = usdValueOf(left);
+  const rightValue = usdValueOf(right);
+  const rawAmounts = /^\d+$/.test(left.amount) && /^\d+$/.test(right.amount);
+  return {
+    // A label other than the mint names the token; the mint itself names nothing.
+    token: left.token === left.mint ? right.token : left.token,
+    mint: left.mint,
+    amount: rawAmounts ? (BigInt(left.amount) + BigInt(right.amount)).toString() : left.amount,
+    uiAmount: sumDecimalAmounts([left.uiAmount, right.uiAmount]),
+    decimals: left.decimals,
+    ...(leftValue === null || rightValue === null ? {} : { usdValue: leftValue + rightValue }),
+  };
 }
 
 function usdValueOf(balance: CustodyWalletTokenBalance): number | null {
@@ -54,7 +89,7 @@ export function buildHoldingsRows(balances: CustodyWalletTokenBalance[]): Holdin
   const priced: HoldingRow[] = [];
   const unpriced: HoldingRow[] = [];
 
-  for (const balance of balances.filter(isHeld)) {
+  for (const balance of mergeByMint(balances.filter(isHeld))) {
     const usdValue = usdValueOf(balance);
     const row: HoldingRow = {
       mint: balance.mint,

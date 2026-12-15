@@ -77,6 +77,35 @@ describe("buildHoldingsRows", () => {
     expect(rows[1]).toMatchObject({ token: "ATD", sharePercent: null, usdValue: null });
   });
 
+  it("lists a mint once, summing its balances exactly", () => {
+    const share = "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs";
+    const rows = buildHoldingsRows([
+      balance({ mint: share, token: share, amount: "1100000", uiAmount: "1.1" }),
+      balance({ mint: share, token: "Steakhouse USDC", amount: "2200000", uiAmount: "2.2" }),
+    ]);
+
+    expect(rows).toEqual([
+      {
+        mint: share,
+        token: "Steakhouse USDC",
+        uiAmount: "3.3",
+        usdValue: null,
+        sharePercent: null,
+      },
+    ]);
+  });
+
+  it("prices a merged mint only while every part is priced", () => {
+    const priced = buildHoldingsRows([
+      balance({ usdValue: 1 }),
+      balance({ uiAmount: "2", usdPrice: 1 }),
+    ]);
+    const partial = buildHoldingsRows([balance({ usdValue: 1 }), balance({ uiAmount: "2" })]);
+
+    expect(priced).toMatchObject([{ uiAmount: "3", usdValue: 3, sharePercent: 100 }]);
+    expect(partial).toMatchObject([{ uiAmount: "3", usdValue: null, sharePercent: null }]);
+  });
+
   it("returns nothing for an organization holding nothing", () => {
     expect(buildHoldingsRows([])).toEqual([]);
   });
