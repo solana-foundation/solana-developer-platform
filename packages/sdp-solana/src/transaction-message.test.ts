@@ -26,6 +26,9 @@ import {
   computeBudgetFromSimulation,
   declareSignerTransactionVersion,
   MAX_COMPUTE_BUDGET,
+  releasedTransactionVersion,
+  SPONSOR_TRANSACTION_VERSION,
+  TRANSACTION_V1_RELEASED,
   transactionVersionForSigners,
 } from "./transaction-message";
 
@@ -129,7 +132,14 @@ describe("transactionVersionForSigners", () => {
   });
 
   it("treats an empty list as sponsor-only", () => {
-    assert.equal(transactionVersionForSigners([]), 1);
+    assert.equal(transactionVersionForSigners([]), SPONSOR_TRANSACTION_VERSION);
+  });
+
+  it("builds v0 for providers and the sponsor until v1 is released", () => {
+    assert.equal(TRANSACTION_V1_RELEASED, false);
+    assert.equal(releasedTransactionVersion(1), 0);
+    assert.equal(releasedTransactionVersion(0), 0);
+    assert.equal(SPONSOR_TRANSACTION_VERSION, 0);
   });
 
   it("counts a caller's wallet at the version the caller declared", () => {

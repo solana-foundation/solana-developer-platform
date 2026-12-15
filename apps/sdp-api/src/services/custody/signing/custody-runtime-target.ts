@@ -1,7 +1,10 @@
 import { hasCustodyDefinition, proposesInsteadOfSigning } from "@sdp/custody/client";
 import type { CreatedWallet } from "@sdp/custody/provider";
 import { SigningError } from "@sdp/custody/signing";
-import { declareSignerTransactionVersion } from "@sdp/solana/transaction-message";
+import {
+  declareSignerTransactionVersion,
+  releasedTransactionVersion,
+} from "@sdp/solana/transaction-message";
 import {
   CUSTODY_PROVIDER_CAPABILITIES,
   CUSTODY_PROVIDER_MAX_TRANSACTION_VERSION,
@@ -737,7 +740,7 @@ export class CustodyRuntimeTargets {
         admit: admissionCheck(decide, context),
         timeoutMs: custodySigningTimeoutMs(this.env),
       }),
-      CUSTODY_PROVIDER_MAX_TRANSACTION_VERSION[target.provider]
+      releasedTransactionVersion(CUSTODY_PROVIDER_MAX_TRANSACTION_VERSION[target.provider])
     );
   }
 

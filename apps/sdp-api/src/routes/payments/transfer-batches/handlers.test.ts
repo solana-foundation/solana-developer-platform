@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { SigningError } from "@sdp/custody/signing";
 import { FeePaymentError } from "@sdp/fee-payment/port";
 import * as solanaRpc from "@sdp/rpc/solana";
-import { declareSignerTransactionVersion } from "@sdp/solana/transaction-message";
+import {
+  declareSignerTransactionVersion,
+  releasedTransactionVersion,
+} from "@sdp/solana/transaction-message";
 import { ASSET_AUDIT_STATUSES, type AssetAuditStatus } from "@sdp/types/audit";
 import {
   PAYMENT_TRANSFER_BATCH_RECIPIENT_STATUSES,
@@ -660,11 +663,13 @@ describe("payment transfer batches", () => {
   });
 
   it.each([
-    { provider: "local", version: 1, transactionCount: 1 },
-    { provider: "dfns", version: 0, transactionCount: 2 },
+    // A local wallet signs v1 once it is released.
+    { provider: "local", version: releasedTransactionVersion(1) },
+    { provider: "dfns", version: 0 },
   ] as const)(
     "estimates the chunks a $provider source submits at v$version",
-    async ({ provider, version, transactionCount }) => {
+    async ({ provider, version }) => {
+      const transactionCount = version === 1 ? 1 : 2;
       rpc.answer("getFeeForMessage", { context: { slot: 1 }, value: 5000 });
       await getDb(env)
         .prepare("UPDATE custody_wallets SET provider = ? WHERE id = ?")

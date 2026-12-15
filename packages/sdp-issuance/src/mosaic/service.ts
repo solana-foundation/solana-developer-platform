@@ -24,6 +24,7 @@ import type { SponsoredSubmitter } from "@sdp/solana/token-2022";
 import {
   buildMeasuredTransactionMessageWithFeePayerSigner,
   declareSignerTransactionVersion,
+  SPONSOR_TRANSACTION_VERSION,
   transactionVersionForSigners,
 } from "@sdp/solana/transaction-message";
 import {
@@ -1287,7 +1288,7 @@ export class MosaicService {
   }
 }
 
-/** SDP's sponsor as a signer slot: it signs v1, so it never holds a message at v0. */
+/** SDP's sponsor as a signer slot, at the version it signs. */
 function sponsorSigner(feePayer: Address): TransactionSigner {
-  return declareSignerTransactionVersion(createNoopSigner(feePayer), 1);
+  return declareSignerTransactionVersion(createNoopSigner(feePayer), SPONSOR_TRANSACTION_VERSION);
 }

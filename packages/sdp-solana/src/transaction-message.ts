@@ -339,9 +339,25 @@ export function declareSignerTransactionVersion<TSigner extends TransactionSigne
 }
 
 /**
+ * Whether SDP builds v1 transactions for providers and its sponsor. Off until
+ * every revision that can read a queued SDP transaction (the operation worker
+ * and the rollback target) verifies v1 signatures and stores v1 sizes; until
+ * then a v1 build could be queued for a worker that rejects it.
+ */
+export const TRANSACTION_V1_RELEASED = false;
+
+/** The version to build for a signer that takes `version`: v0 until v1 is released. */
+export function releasedTransactionVersion(version: SdpTransactionVersion): SdpTransactionVersion {
+  return TRANSACTION_V1_RELEASED ? version : 0;
+}
+
+/** The version SDP's sponsor (Kora) signs. */
+export const SPONSOR_TRANSACTION_VERSION = releasedTransactionVersion(1);
+
+/**
  * The version for a message that each of `signers` signs, with SDP's sponsor
- * left out: it signs v1, so a message only the sponsor signs takes an empty
- * list. A signer object counts at the version the custody waist declared for
+ * left out, so a message only the sponsor signs takes an empty list and
+ * {@link SPONSOR_TRANSACTION_VERSION}. A signer object counts at the version the custody waist declared for
  * it, and an undeclared one (a no-op stand-in, a generated keypair) as v0. A
  * wallet named by its address is the caller's: it counts at
  * `callerWalletVersion`, what the caller said its wallet signs (v0 unless it
@@ -352,6 +368,7 @@ export function transactionVersionForSigners(
   options: { callerWalletVersion?: SdpTransactionVersion } = {}
 ): SdpTransactionVersion {
   const callerWalletVersion = options.callerWalletVersion ?? 0;
+  if (signers.length === 0) return SPONSOR_TRANSACTION_VERSION;
   return signers.every((signer) =>
     typeof signer === "string" ? callerWalletVersion === 1 : signerVersions.get(signer) === 1
   )

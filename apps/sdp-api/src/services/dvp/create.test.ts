@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { FeePaymentError } from "@sdp/fee-payment/port";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import * as solanaRpc from "@sdp/rpc/solana";
+import { SPONSOR_TRANSACTION_VERSION } from "@sdp/solana/transaction-message";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import {
   address,
@@ -765,11 +766,15 @@ describe("createDvpTrade", () => {
     const message = getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
     expect(Object.keys(transaction.signatures)).toEqual([sponsor.address]);
     expect(message.staticAccounts[0]).toBe(sponsor.address);
-    // Only the sponsor signs a create, and it signs v1.
-    expect(message).toMatchObject({
-      version: 1,
-      instructionPayloads: [{ instructionAccountIndices: expect.arrayContaining([0]) }],
-    });
+    // Only the sponsor signs a create, so it takes the sponsor's version.
+    expect(message).toMatchObject(
+      SPONSOR_TRANSACTION_VERSION === 1
+        ? {
+            version: 1,
+            instructionPayloads: [{ instructionAccountIndices: expect.arrayContaining([0]) }],
+          }
+        : { version: 0, instructions: [{ accountIndices: expect.arrayContaining([0]) }] }
+    );
     expect(trade.createSignature).toBe(getSignatureFromTransaction(transaction));
     expect(sponsorshipService.resolveProjectSponsorshipScope).toHaveBeenCalledWith(env, {
       organizationId: TEST_ORG.id,

@@ -6,7 +6,10 @@ import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { getTransactionNetworkFee } from "@sdp/rpc/solana";
 import { formatDecimalAmount } from "@sdp/solana/amount";
-import type { SdpTransactionVersion } from "@sdp/solana/transaction-message";
+import {
+  releasedTransactionVersion,
+  type SdpTransactionVersion,
+} from "@sdp/solana/transaction-message";
 import { CUSTODY_PROVIDER_MAX_TRANSACTION_VERSION } from "@sdp/types/custody";
 import {
   EARN_WITHDRAWAL_ROUTE_UNAVAILABLE,
@@ -362,11 +365,14 @@ async function strategySigning(
   if (source.wallet === null)
     return {
       feePayer: intent.feePayer,
-      allowedTransactionVersion: intent.maxSupportedTransactionVersion ?? 0,
+      allowedTransactionVersion: releasedTransactionVersion(
+        intent.maxSupportedTransactionVersion ?? 0
+      ),
     };
   const custodyWalletId = source.wallet.id;
-  const allowedTransactionVersion =
-    CUSTODY_PROVIDER_MAX_TRANSACTION_VERSION[source.wallet.provider];
+  const allowedTransactionVersion = releasedTransactionVersion(
+    CUSTODY_PROVIDER_MAX_TRANSACTION_VERSION[source.wallet.provider]
+  );
   const fee = await resolveVaultSponsorship(c.env, {
     movement,
     provider,

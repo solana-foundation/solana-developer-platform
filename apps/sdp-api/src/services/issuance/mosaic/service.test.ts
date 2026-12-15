@@ -13,7 +13,10 @@ import { MosaicService } from "@sdp/issuance/mosaic/service";
 import type { CreateTokenOptions } from "@sdp/issuance/mosaic/types";
 import * as RpcModule from "@sdp/rpc/solana";
 import type { SponsoredSubmitter } from "@sdp/solana/token-2022";
-import { declareSignerTransactionVersion } from "@sdp/solana/transaction-message";
+import {
+  declareSignerTransactionVersion,
+  SPONSOR_TRANSACTION_VERSION,
+} from "@sdp/solana/transaction-message";
 import type { Address, Signature, TransactionSigner } from "@solana/kit";
 import * as Kit from "@solana/kit";
 import * as MosaicSdk from "@solana/mosaic-sdk";
@@ -701,7 +704,7 @@ describe("MosaicService — sponsored transaction version", () => {
     vi.restoreAllMocks();
   });
 
-  it("builds a Kora-sponsored ACL authority update as v1 when the authority signs v1", async () => {
+  it("builds a Kora-sponsored ACL authority update at the sponsor's version when the authority signs v1", async () => {
     const authority = declareSignerTransactionVersion(await Kit.generateKeyPairSigner(), 1);
     const mint = (await Kit.generateKeyPairSigner()).address;
     const fee = makeSponsor((await Kit.generateKeyPairSigner()).address);
@@ -746,6 +749,6 @@ describe("MosaicService — sponsored transaction version", () => {
       feePayer: authority,
     });
 
-    expect(submit.mock.calls[0]?.[0]).toMatchObject({ version: 1 });
+    expect(submit.mock.calls[0]?.[0]).toMatchObject({ version: SPONSOR_TRANSACTION_VERSION });
   });
 });
