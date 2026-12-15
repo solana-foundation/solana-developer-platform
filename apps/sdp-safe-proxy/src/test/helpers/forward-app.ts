@@ -89,6 +89,7 @@ export interface ForwardRequest {
 }
 
 export interface ForwardAppOptions {
+  isReady?: AppDependencies["isReady"];
   answer?: (call: ProviderCall) => Response | Promise<Response>;
   caller?: AppDependencies["caller"];
   keys?: JWTVerifyGetKey;
@@ -151,7 +152,7 @@ export function createForwardApp(t: TestContext, options: ForwardAppOptions = {}
   }
 
   const app = createApp({
-    isReady: () => true,
+    isReady: options.isReady ?? (() => true),
     caller:
       options.caller ??
       googleCaller({
