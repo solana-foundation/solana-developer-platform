@@ -52,11 +52,11 @@ Two constraints shape the design:
 Three layers, each bounding one thing. All three refuse or interpose on
 **deposits only**.
 
-| Layer                    | Owner                                           | Bounds                                                                                     | On breach                                                                                                       |
-| ------------------------ | ----------------------------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| 1. Vault exposure        | SDP, platform-wide                              | Net deposits in one vault, subject to a TVL share and an absolute ceiling                  | An enforced cap refuses new deposits over the limit.                                                            |
-| 2. Org velocity defaults | SDP sets tier defaults; org may request a raise | Per-org rolling 24h deposit volume; per-transaction large-deposit line                     | Existing approval flow: 202 `SIGNING_PENDING`, approver clears in the dashboard. Never denied.                  |
-| 3. Org-configured policy | The org                                         | Whatever the org expresses via wallet policy or control profile                            | Existing deny / review / approval semantics.                                                                    |
+| Layer                    | Owner                                           | Bounds                                                                    | On breach                                                                                      |
+| ------------------------ | ----------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| 1. Vault exposure        | SDP, platform-wide                              | Net deposits in one vault, subject to a TVL share and an absolute ceiling | An enforced cap refuses new deposits over the limit.                                           |
+| 2. Org velocity defaults | SDP sets tier defaults; org may request a raise | Per-org rolling 24h deposit volume; per-transaction large-deposit line    | Existing approval flow: 202 `SIGNING_PENDING`, approver clears in the dashboard. Never denied. |
+| 3. Org-configured policy | The org                                         | Whatever the org expresses via wallet policy or control profile           | Existing deny / review / approval semantics.                                                   |
 
 ### Layer 1: vault exposure
 
