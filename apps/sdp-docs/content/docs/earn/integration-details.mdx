@@ -52,9 +52,9 @@ and `version` identify the exact transaction you were shown. Each refresh
 issues a new pair, and submitting an old pair returns `409`. Submit and refresh
 with the API key that prepared the operation: another key gets `409`.
 
-Signing or broadcasting outside SDP doesn't update the operation. Send the same
-signed transaction to `/submit` even if you already broadcast it yourself, so
-SDP can track it.
+For `sign_transaction`, send the signed transaction to `/submit` even if the
+owner already broadcast it, so SDP can track it. With `sign_in_provider`, keep
+polling the same operation after approval.
 
 ## Async custody execution
 
@@ -70,10 +70,11 @@ repeating `/submit`, refreshing, or changing the transaction cannot replace it.
 
 SDP verifies the finalized execution before recording the settlement result and
 retains the receipt for recovery. Pending deposits reserve exposure before provider
-acceptance. Worker-lease and preflight failures before provider dispatch end as
-definitely unsent. A claim interrupted before dispatch can also end on cancellation
-or expiry. Once the dispatch fence has committed, a missing provider lookup and
-elapsed time do not prove nonexecution or release the hold.
+acceptance. If preflight fails or its one-minute lease expires before dispatch,
+the operation ends with `CUSTODY_NOT_SENT`. If SDP confirms cancellation before
+dispatch, the operation ends as `cancelled`. If the provider cannot confirm a
+potentially sent request, keep polling the same operation. Contact support when
+`nextAction` asks you to. Do not submit a replacement.
 
 For a queued withdrawal, the custody transaction creates the withdrawal request.
 Keep polling while Earn waits for payment. A later withdrawal cancellation ends
@@ -81,8 +82,9 @@ the operation `cancelled`. A superseding redemption release ends it `failed` wit
 `REDEMPTION_SUPERSEDED`. The completed custody transaction stays recorded in both cases.
 
 The approval window starts when SDP accepts the submit. It lasts 24 hours, or
-five minutes for a deposit with a funding swap. An earlier `terms.expiresAt`
-takes precedence. Send `sdp-operation-features: custody-deadline` on operation reads to receive the UTC deadline in `nextAction.expiresAt` while
+five minutes for a deposit with a funding swap. Send
+`sdp-operation-features: custody-deadline` on operation reads to receive the UTC
+deadline in `nextAction.expiresAt` while
 `nextAction.type` is `sign_in_provider`.
 
 After the deadline, stop approving the request. An open operation can report
@@ -219,13 +221,14 @@ release operation completes on its own and doesn't reopen the original or
 enable its `/cancel`. If you're unsure whether a release was broadcast, don't
 build another one.
 
-A release that never lands ends `failed` with `TRANSACTION_EXPIRED`. SDP
-decides that only after the blockhash expires and two finalized-history checks,
-at least 30 seconds apart, both miss the transaction. The second check must
-miss it on every RPC endpoint SDP uses, with at least two different endpoints
-answering. With only one endpoint, the outcome stays pending. Once SDP proves
-the release never ran, it drops its hold on the redemption address and you can
-prepare a new release.
+For SDP broadcasts, a release ends `failed` with `TRANSACTION_EXPIRED` only
+after blockhash expiry and two finalized-history checks at least 30 seconds
+apart both miss it. The second check must miss on every configured RPC
+endpoint, with at least two different endpoints answering. With just one,
+the outcome stays pending.
+
+Once SDP proves the release never ran, it drops its hold on the redemption
+address and you can prepare a new release.
 
 ## Retries and idempotency
 
@@ -261,10 +264,10 @@ response, even after a later submit. It doesn't build anything new. Read
 
 After you submit, start over with a new key only when the operation is `failed`
 because the transaction was definitively rejected or proven never to have run.
-`REDEMPTION_SUPERSEDED` ends tracking without that proof, so never retry it
-automatically.
+Never retry `REDEMPTION_SUPERSEDED` or `CUSTODY_EXECUTION_REFUSED` automatically.
+Both require investigation.
 
-SDP sponsors fees only for SDP custody wallets. For those, a definitive refusal
+For a sponsored SDP broadcast, a definitive refusal
 from the fee sponsor's transaction signing call ends the operation `failed`
 with `SIGNING_REJECTED` and `nextAction: null`. Retrying the
 same transaction will not help; check the transaction and sponsorship policy
@@ -277,7 +280,7 @@ history doesn't prove a submitted transaction never ran. Keep tracking until
 SDP knows. A transaction you never submitted or sent can't land once the
 network passes its `lastValidBlockHeight`, so you can prepare a new one then.
 
-If SDP stops before sending a signed transaction, for example because the key
+For SDP broadcasts, if SDP stops before sending a signed transaction because the key
 lost `earn.execute`, it keeps watching for it. Once its blockhash has expired
 and every configured RPC endpoint misses the signature in a finalized read,
 with at least two different endpoints answering, the operation ends `failed`
@@ -355,16 +358,17 @@ record agreement acceptance. The terms link is a starting point; additional
 product agreements can apply.
 
 Where a provider supports an eligibility check, Earn runs it when you prepare
-or refresh a deposit and again before the first broadcast, including after
-delayed custody signing.
+or refresh a deposit and again before SDP broadcasts or requests provider
+execution. While async approval is pending, SDP checks the original caller's
+permission without repeating the eligibility check.
 
 If the wallet is ineligible, preparation or refresh returns `409 CONFLICT`.
 `details.reason` is `deposit_ineligible`. `details.owner` and `details.provider`
 identify the wallet and provider. The response keeps the underlying
 restriction private. Check with the issuer before retrying.
 
-If the wallet fails the last check before broadcast, Earn reports
-`DEPOSIT_REFUSED` and stops the broadcast. Earn keeps watching any signed
+If the wallet fails the last check, Earn reports `DEPOSIT_REFUSED` and stops
+new sends. Earn keeps watching any signed
 transaction the owner could still send. If Earn can't verify eligibility,
 preparation or refresh returns `503`. Earn retries verification before sending
 a pending transaction.

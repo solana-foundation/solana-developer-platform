@@ -174,8 +174,9 @@ cover what each one does.
 
 ## Sign, submit and track
 
-Sign and submit as for a [deposit](/docs/earn/deposits#sign-and-submit), then
-poll the [operation](/docs/earn/api-overview#operation):
+For an owner address, sign and submit as for a [deposit](/docs/earn/deposits#sign-and-submit).
+For a custody wallet, [follow the provider steps](/docs/earn/integration-details#async-custody-execution).
+Then poll the [operation](/docs/earn/api-overview#operation):
 
 - A delayed withdrawal shows `submitted` until its request confirms, then
   `settling` while SDP tracks its outcome. Poll it every few minutes.
@@ -188,11 +189,14 @@ poll the [operation](/docs/earn/api-overview#operation):
   `result.settledAmount` means there's no verified amount, so don't show it as
   zero.
 
-You can't refresh or cancel a withdrawal once it's submitted, even while it's
-queued. If it ends `failed`, you can prepare a new one with a new
-`Idempotency-Key`, unless `error.code` is `REDEMPTION_SUPERSEDED`. That code
-ends tracking without proving the withdrawal never ran, so never retry it
-automatically. An unknown outcome isn't a failure, so keep tracking it.
+After submission you can't refresh. While `canCancel` is true, you can request
+best-effort cancellation of open async custody execution. This cannot cancel a
+withdrawal request that already landed. Keep tracking the original operation
+until you know the outcome.
+
+If the operation fails, prepare a new withdrawal with a new `Idempotency-Key`
+only after confirming the original never ran. Investigate `REDEMPTION_SUPERSEDED`
+and `CUSTODY_EXECUTION_REFUSED` before taking any further action.
 
 ### Track a queued request
 

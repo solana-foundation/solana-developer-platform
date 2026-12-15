@@ -147,16 +147,14 @@ approval deadline. Once it passes, stop approving and keep polling the original
 operation. SDP asks Fireblocks to cancel while the request is still cancellable.
 Signing or broadcast can win that race.
 
-Fireblocks manages the durable nonce. SDP does not track a separate nonce-account
-address, advance or invalidate the nonce, or independently prove that cancellation
-made previously signed bytes unusable. SDP relies on Fireblocks' cancellation
-status and verifies finalized executions that Fireblocks reports.
+Fireblocks manages the durable nonce. SDP requests cancellation through the
+Fireblocks API on a best-effort basis and verifies finalized executions before
+recording settlement.
 [Fireblocks cancellation API](https://developers.fireblocks.com/api-reference/transactions/cancel-a-transaction).
 
 A workspace whose designated signer uses an API Co-signer can optionally configure
 a Callback Handler to approve or reject a request before signing. SDP neither
-integrates nor requires this handler. The callback runs at signing time. It cannot
-enforce an atomic SDP admission check at broadcast.
+integrates nor requires this signing-time handler.
 [Fireblocks API Co-signer architecture](https://fireblocks.readme.io/docs/cosigner-architecture-overview).
 
 SDP reserves packet space for the instructions and accounts Fireblocks adds.
