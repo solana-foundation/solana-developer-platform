@@ -8,6 +8,7 @@ import {
 import type { CustodyProvider } from "@sdp/types/custody";
 import {
   type CustodyAsyncTransactionBinding,
+  isCancellableCustodyAsyncTransaction,
   isOpenCustodyAsyncTransaction,
 } from "@sdp/types/custody-async-transactions";
 import type { MovementId } from "@sdp/types/movements";
@@ -123,6 +124,7 @@ export async function advanceAsyncCustodyTransaction(input: {
     row.movement !== input.handle.movement
   )
     throw conflict("Custody execution does not match the prepared action");
+  const canCancel = input.cancelRequested && isCancellableCustodyAsyncTransaction(row.status);
   if (row.status === "prepared") {
     if (JSON.stringify(row.principal) !== JSON.stringify(currentMoneyPrincipal()))
       throw conflict("Custody execution requires its original principal");
@@ -130,7 +132,7 @@ export async function advanceAsyncCustodyTransaction(input: {
       await repo.refused(row, "approval_expired");
       return requireRow(repo, input.externalId);
     }
-    if (!input.allowCreate || input.cancelRequested) {
+    if (!input.allowCreate || canCancel) {
       await repo.refused(row, "not_sent");
       return requireRow(repo, input.externalId);
     }
@@ -143,7 +145,7 @@ export async function advanceAsyncCustodyTransaction(input: {
     case "claimed": {
       // A stopped preflight loses its dispatch CAS if recovery closes the claim first.
       const expired = isStoredDeadlineReached(row.approval_deadline, Date.now());
-      if (input.cancelRequested || expired || preflightExpired(row)) {
+      if (canCancel || expired || preflightExpired(row)) {
         await repo.refused(
           row,
           expired && !input.cancelRequested ? "approval_expired" : "not_sent"
@@ -260,7 +262,7 @@ async function observeAsyncTransaction(
     });
   if (
     (cancelRequested || expired) &&
-    current.status === "pending" &&
+    isCancellableCustodyAsyncTransaction(current.status) &&
     observation.phase === "pending"
   ) {
     const claimed = await repository.claimCancellation(current);

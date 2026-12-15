@@ -55,6 +55,19 @@ export const CUSTODY_ASYNC_OPEN_STATUSES = [
   "executing",
 ] as const satisfies readonly CustodyAsyncTransactionStatus[];
 
+/** A worker can stop a local claim or ask the provider to cancel a pending approval. */
+export const CUSTODY_ASYNC_CANCELLABLE_STATUSES = [
+  "prepared",
+  "claimed",
+  "pending",
+] as const satisfies readonly CustodyAsyncTransactionStatus[];
+
+export function isCancellableCustodyAsyncTransaction(
+  status: CustodyAsyncTransactionStatus
+): boolean {
+  return CUSTODY_ASYNC_CANCELLABLE_STATUSES.some((value) => value === status);
+}
+
 export const CUSTODY_ASYNC_ENDED_STATUSES = [
   "failed",
   "cancelled",

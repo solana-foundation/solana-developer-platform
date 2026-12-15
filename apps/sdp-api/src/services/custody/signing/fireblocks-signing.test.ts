@@ -546,6 +546,21 @@ describe("Fireblocks executes asynchronously", () => {
       },
     };
     const pending = await advanceAsyncCustodyTransaction(input);
+    for (const [status, canCancel] of [
+      ["prepared", true],
+      ["claimed", true],
+      ["dispatching", false],
+      ["executing", false],
+      ["pending", true],
+    ] as const) {
+      await db.execute("UPDATE custody_async_transactions SET status = ? WHERE id = ?", [
+        status,
+        pending.id,
+      ]);
+      expect((await operations.get(operationScope, claim.operation.id))?.operation.canCancel).toBe(
+        canCancel
+      );
+    }
     await operations.transition(operationScope, claim, {
       status: "awaiting_signature",
       resourceRef: null,

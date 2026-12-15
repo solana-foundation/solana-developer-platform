@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDecimalString } from "@sdp/solana/amount";
 import { SDP_ENVIRONMENTS, type SdpEnvironment } from "@sdp/types/api-keys";
 import {
-  CUSTODY_ASYNC_OPEN_STATUSES,
+  CUSTODY_ASYNC_CANCELLABLE_STATUSES,
   CUSTODY_EXECUTION_LANES,
 } from "@sdp/types/custody-async-transactions";
 import {
@@ -232,7 +232,7 @@ const rowSchema = z.object({
   created_at: z.string(),
   updated_at: z.string(),
   has_submitted: z.boolean(),
-  has_async_execution: z.boolean(),
+  has_cancellable_async_execution: z.boolean(),
 });
 const attemptRowSchema = z.object({
   id: z.string(),
@@ -269,7 +269,8 @@ const OPERATION_COLUMNS = `id, organization_id, project_id, environment, kind, s
     ON execution.external_id = attempt.id AND execution.organization_id = attempt.organization_id
     AND execution.project_id = attempt.project_id AND execution.environment = attempt.environment
     WHERE attempt.operation_id = operations.id AND attempt.execution_lane = 'async'
-      AND execution.status IN (${sqlLiteralList(CUSTODY_ASYNC_OPEN_STATUSES)})) AS has_async_execution`;
+      AND attempt.action_id = operations.action_id AND attempt.action_version = operations.action_version
+      AND execution.status IN (${sqlLiteralList(CUSTODY_ASYNC_CANCELLABLE_STATUSES)})) AS has_cancellable_async_execution`;
 const scopeSql = "organization_id = ? AND project_id = ? AND environment = ?";
 const scopeValues = (scope: OperationScope) => [
   scope.organizationId,
@@ -363,7 +364,7 @@ function parseRecord(value: unknown): OperationRecord {
     buildRef: row.build_ref,
     resourceRef: row.resource_ref,
     canCancel:
-      (row.has_async_execution && row.cancel_requested_at === null) ||
+      (row.has_cancellable_async_execution && row.cancel_requested_at === null) ||
       (row.status === "prepared" &&
         row.action_purpose === "execute" &&
         row.resource_ref === null &&
