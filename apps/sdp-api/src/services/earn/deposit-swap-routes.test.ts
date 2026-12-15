@@ -1,0 +1,170 @@
+import type { EarnVaultDirectProvider } from "@sdp/earn/types";
+import { runInClusterScope } from "@sdp/rpc/scope";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { badRequest, serviceUnavailable } from "@/lib/errors";
+import { env } from "@/test/helpers/env";
+import { checkDepositSwapRoutes } from "./deposit-swap-routes";
+import * as jupiter from "./jupiter-swap.service";
+import { createVaultDeadline } from "./vault-deadline";
+
+const usdc = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+const usdt = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
+const usdg = WELL_KNOWN_TOKENS.USDG.mints["mainnet-beta"].address;
+const pyusd = WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address;
+const configured = { ...env, JUPITER_SWAP_API_KEY: "test" };
+const leg: jupiter.JupiterSwapLeg = {
+  instructions: [],
+  lookupTableAddresses: [],
+  sourceAmount: "100",
+  quotedAmount: "99.9097",
+  minOutAmount: "99.889719",
+  priceImpactPct: "0",
+  routeLabels: [],
+  slippageBps: 2,
+};
+
+function vault(providerReference: string) {
+  const buildVaultDeposit = vi
+    .fn<EarnVaultDirectProvider["buildVaultDeposit"]>()
+    .mockResolvedValue({
+      cluster: "mainnet-beta",
+      assetIdentity: { depositTokenMint: usdc, shareMint: "shares" },
+      instructions: [],
+      lookupTables: [],
+    });
+  const client: EarnVaultDirectProvider = {
+    provider: "kamino",
+    declaredSupport: { sourceKinds: ["defi"], depositTokens: ["USDC"] },
+    listStrategies: vi.fn(),
+    buildVaultDeposit,
+    readVaultPositions: vi.fn(),
+    sponsoredPrograms: vi.fn(),
+  };
+  return {
+    client,
+    providerReference,
+    depositMint: usdc,
+    requested: [usdt],
+    deadline: createVaultDeadline(),
+  };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("deposit swap availability", () => {
+  it("skips devnet, delayed settlement, unconfigured swaps and unsupported sources", async () => {
+    const fetch = vi.spyOn(jupiter, "fetchJupiterSwapLeg").mockResolvedValue(leg);
+    const check = vault("ineligible");
+    await runInClusterScope({ projectId: null, environment: "sandbox" }, async () => {
+      expect((await checkDepositSwapRoutes(configured, check)).swapMints).toEqual([]);
+    });
+    await runInClusterScope({ projectId: null, environment: "production" }, async () => {
+      const delayed = { ...check, client: { ...check.client, provider: "wisdomtree" as const } };
+      expect((await checkDepositSwapRoutes(configured, delayed)).swapMints).toEqual([]);
+      expect(
+        (await checkDepositSwapRoutes({ ...env, JUPITER_SWAP_API_KEY: "" }, check)).swapMints
+      ).toEqual([]);
+      expect(
+        (await checkDepositSwapRoutes(configured, { ...check, requested: [usdc, "unknown"] }))
+          .swapMints
+      ).toEqual([]);
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(check.client.buildVaultDeposit).not.toHaveBeenCalled();
+  });
+
+  it("shares one vault build, caches refusals briefly and retries only unread routes", async () => {
+    vi.useFakeTimers();
+    const fetch = vi
+      .spyOn(jupiter, "fetchJupiterSwapLeg")
+      .mockResolvedValue(leg)
+      .mockRejectedValueOnce(badRequest("No route", { reason: "swap_route_unavailable" }))
+      .mockRejectedValueOnce(serviceUnavailable("Offline"));
+    await runInClusterScope({ projectId: null, environment: "production" }, async () => {
+      const check = vault("shared");
+      const read = () =>
+        checkDepositSwapRoutes(configured, {
+          ...check,
+          requested: [usdt, usdc, usdg, pyusd, usdt],
+          deadline: createVaultDeadline(),
+        });
+      const partial = { swapMints: [usdt], unavailable: [pyusd] };
+      expect(await Promise.all([read(), read()])).toEqual([partial, partial]);
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(check.client.buildVaultDeposit).toHaveBeenCalledOnce();
+      expect((await read()).swapMints).toEqual([pyusd, usdt]);
+      expect(fetch).toHaveBeenCalledTimes(4);
+      vi.advanceTimersByTime(30_001);
+      expect((await read()).swapMints).toEqual([usdg, pyusd, usdt]);
+      expect(fetch).toHaveBeenCalledTimes(7);
+      expect(check.client.buildVaultDeposit).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  it("keeps a third account off the compact route and isolates sponsored venues", async () => {
+    const fetch = vi
+      .spyOn(jupiter, "fetchJupiterSwapLeg")
+      .mockResolvedValue(leg)
+      .mockRejectedValueOnce(new jupiter.JupiterIntermediateAtaRequiredError());
+    const sponsored = {
+      ...configured,
+      KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
+      EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
+      EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED: "true",
+    };
+    await runInClusterScope({ projectId: null, environment: "production" }, async () => {
+      const check = vault("sponsored");
+      expect(await checkDepositSwapRoutes(sponsored, check)).toEqual({
+        swapMints: [],
+        unavailable: [],
+      });
+      expect(check.client.buildVaultDeposit).not.toHaveBeenCalled();
+      expect((await checkDepositSwapRoutes(configured, check)).swapMints).toEqual([usdt]);
+    });
+    const [first, wallet] = fetch.mock.calls.map(([, , request]) => request);
+    expect(first).toMatchObject({
+      inputMint: usdt,
+      outputMint: usdc,
+      sourceAmount: "100",
+      slippageBps: 2,
+      sponsored: true,
+      payer: expect.any(String),
+      ...jupiter.COMPACT_SWAP_ROUTE,
+    });
+    expect(first?.payer).not.toBe(first?.owner);
+    expect(wallet?.sponsored).toBe(false);
+    expect(wallet?.payer).toBeUndefined();
+  });
+
+  it("hides an oversized route for one vault without hiding the same pair elsewhere", async () => {
+    vi.spyOn(jupiter, "fetchJupiterSwapLeg").mockResolvedValue(leg);
+    await runInClusterScope({ projectId: null, environment: "production" }, async () => {
+      const large = vault("large");
+      vi.mocked(large.client.buildVaultDeposit).mockResolvedValue({
+        cluster: "mainnet-beta",
+        assetIdentity: { depositTokenMint: usdc, shareMint: "shares" },
+        instructions: [
+          { programAddress: usdg, accounts: [], data: Buffer.alloc(1100).toString("base64") },
+        ],
+        lookupTables: [],
+      });
+      expect(await checkDepositSwapRoutes(configured, large)).toEqual({
+        swapMints: [],
+        unavailable: [],
+      });
+      const small = vault("small");
+      vi.mocked(small.client.buildVaultDeposit).mockRejectedValueOnce(
+        serviceUnavailable("Offline")
+      );
+      expect(await checkDepositSwapRoutes(configured, small)).toEqual({
+        swapMints: [],
+        unavailable: [usdt],
+      });
+      expect((await checkDepositSwapRoutes(configured, small)).swapMints).toEqual([usdt]);
+    });
+  });
+});

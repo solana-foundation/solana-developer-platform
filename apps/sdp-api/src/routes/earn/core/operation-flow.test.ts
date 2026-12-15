@@ -64,6 +64,7 @@ import { AuditService } from "@/services/audit.service";
 import type { CustodyWalletRef } from "@/services/custody/signing/custody-runtime-target";
 import { admissionCheck } from "@/services/custody/signing/signer-admission";
 import * as depositEligibility from "@/services/earn/deposit-eligibility";
+import * as swapRoutes from "@/services/earn/deposit-swap-routes";
 import * as executionRegistry from "@/services/earn/execution-registry";
 import * as observationRpc from "@/services/earn/operation-observation-rpc";
 import * as partnerDepositLimits from "@/services/earn/partner-deposit-limits";
@@ -735,6 +736,40 @@ describe("Earn core operation HTTP flow", () => {
     expect(mocks.build).not.toHaveBeenCalled();
     expect(mocks.sign).not.toHaveBeenCalled();
     expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it("checks requested swap mints only for an eligible dashboard wallet", async () => {
+    await seedAdmittedMainnetStrategy();
+    const walletId = await seedOperationCustodyWallet("swap_routes", "production");
+    const usdt = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
+    const path = `earn/deposit-eligibility?strategyId=${strategyId}&walletId=${walletId}&swapMints=${usdt}`;
+    const check = vi
+      .spyOn(swapRoutes, "checkDepositSwapRoutes")
+      .mockResolvedValue({ swapMints: [usdt], unavailable: [] });
+    const verdict = vi
+      .spyOn(depositEligibility, "readVaultDepositEligibility")
+      .mockResolvedValue({ eligible: true });
+    const dashboard = () =>
+      app.request(
+        `/v1/${path}`,
+        { headers: clerkHeaders(tenant.token, tenant.project.id) },
+        requestEnv
+      );
+    const response = await dashboard();
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect((await response.json()).data).toEqual({ eligible: true, swapMints: [usdt] });
+    expect(check).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        depositMint: TOKEN,
+        requested: [usdt],
+      })
+    );
+    expect((await (await request(path)).json()).data).toEqual({ eligible: true });
+    verdict.mockResolvedValue({ eligible: false });
+    expect((await (await dashboard()).json()).data).toEqual({ eligible: false });
+    expect(check).toHaveBeenCalledOnce();
+    expect(mocks.build).not.toHaveBeenCalled();
   });
 
   it("shows a verified freeze only to the dashboard session for the custody wallet", async () => {

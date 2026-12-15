@@ -29,6 +29,7 @@ import {
   depositPayment,
   exceedsSpendable,
   fundingMintDecimals,
+  walletFundingMints,
   walletSpendable,
 } from "./earn-deposit-funding";
 import {
@@ -57,6 +58,7 @@ import {
   useEarnDepositConsentLine,
 } from "./earn-operation-review";
 import { EarnProviderOnboardingLink } from "./earn-provider-onboarding-link";
+import { reviewDepositInput } from "./earn-review-rules";
 import { earnDepositOutcome } from "./earn-section-outcome";
 import {
   EARN_SLIPPAGE_PRESETS_BPS,
@@ -118,11 +120,7 @@ export function EarnDepositSection({
   const form = useEarnDepositForm(strategy, section);
   const consent = useEarnDepositConsentLine(strategy.provider);
   const { operation, step } = section;
-  // The step's input once terms carry it, else the amount asked for.
-  const spends =
-    operation?.intent.kind === "earn.deposit"
-      ? (operation.terms.inputAmount ?? operation.intent.amount)
-      : undefined;
+  const spends = reviewDepositInput(operation);
   const asking = step === "details" || step === "review";
   const outcome =
     section.submitted && operation !== undefined
@@ -206,10 +204,8 @@ function depositNote(section: EarnSectionOperation, t: ReturnType<typeof useTran
 const depositFormSchema = z.object({
   /** The funding wallet; null until chosen, meaning the first eligible one. */
   walletId: z.string().nullable(),
-  /** The token it pays with; null, or one the wallet cannot pay in, means the deposit mint. */
-  mint: z.string().nullable(),
   amount: earnAmountSchema,
-  /** The token the amount was entered in; null until one is. */
+  /** The token picked or typed in. Until then, use the deposit mint. */
   amountMint: z.string().nullable(),
   /** The tolerance as chosen; null takes the default for how the deposit funds. */
   slippage: earnDepositSlippageChoiceSchema.nullable(),
@@ -261,7 +257,6 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
   const amountId = useId();
   const form = useZodForm(depositFormSchema, {
     walletId: null,
-    mint: null,
     amount: "",
     amountMint: null,
     slippage: null,
@@ -273,17 +268,18 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
     values.walletId,
     section.inputsHeld
   );
-  // The issuer's verdict matters only before Review: preparation and broadcast check it again.
+  const fundingMints = walletFundingMints(earnDepositFundingMints(strategy), selectedWalletRow);
+  const [depositMint, ...swapCandidates] = fundingMints;
   const eligibility = useEarnDepositEligibility(
-    section.operation === undefined ? strategy : undefined,
-    selectedWallet
+    strategy,
+    selectedWallet,
+    swapCandidates,
+    section.operation !== undefined
   );
-  const fundingMints = earnDepositFundingMints(strategy);
-  const depositMint = fundingMints[0];
   const { payableMints, tokenMint } = depositPayment(
     fundingMints,
-    selectedWalletRow,
-    values,
+    eligibility.swapMints,
+    values.amountMint,
     section.inputsHeld
   );
   // The amount counts in the token it was entered in. A read that changes what the deposit pays
@@ -293,7 +289,7 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
   // terms go: they say what Submit sends, and a submission whose answer was lost has spent the
   // token yet retries under them.
   if (values.amountMint !== null && values.amountMint !== tokenMint) {
-    edit({ amount: "", amountMint: null });
+    form.setFields({ amount: "", amountMint: null });
   }
   const swapOutputMint =
     tokenMint !== undefined && tokenMint !== depositMint ? depositMint : undefined;
@@ -340,7 +336,9 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
       amount: { mint: tokenMint, value: parsed.data.amount },
       slippageBps: tolerance.bps,
     });
-    void section.run(fingerprint, intent, eligibility.recheckOnRefusal);
+    void section.run(fingerprint, intent, (error) =>
+      eligibility.recheckOnRefusal(error, tokenMint)
+    );
   }
 
   return {
@@ -374,7 +372,7 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
       // is no choice, so the amount keeps its own token.
       if (next === null || next === tokenMint || !payableMints.includes(next)) return;
       // Picked by hand, the amount shown moves to the new token with it.
-      edit({ mint: next, amountMint: next });
+      edit({ amountMint: next });
     },
     changeAmount: (value: string) => edit({ amount: value, amountMint: tokenMint ?? null }),
     chooseSlippage: (choice: EarnDepositSlippageChoice["choice"]) =>
@@ -401,7 +399,7 @@ function EarnDepositFields({
       ) : (
         <EarnFundingWalletField form={form} walletActions={walletActions} />
       )}
-      <EarnPayWithField form={form} />
+      {form.payableMints.length > 1 ? <EarnPayWithField form={form} /> : null}
       <EarnDepositAmountField form={form} />
     </>
   );
@@ -482,11 +480,7 @@ function EarnFundingWalletField({
   );
 }
 
-/**
- * Pay with: the strategy's token, then each other stablecoin the wallet holds, which Jupiter swaps
- * in the same transaction; a sandbox, or a provider that cannot take a swap, offers only the
- * strategy's token. A chosen swap is named under the field.
- */
+/** The direct token already appears in Amount. Offer Pay with only when a swap is possible. */
 function EarnPayWithField({ form }: { form: EarnDepositForm }) {
   const t = useTranslations();
   const id = useId();
@@ -501,7 +495,7 @@ function EarnPayWithField({ form }: { form: EarnDepositForm }) {
       : undefined;
   const depositMint = payableMints[0];
   const help =
-    payableMints.length > 1 && selectedWalletRow !== undefined && depositMint !== undefined
+    selectedWalletRow !== undefined && depositMint !== undefined
       ? t("DashboardEarn.core.payWithHelp", {
           wallet: walletDisplayName(
             selectedWalletRow,
@@ -520,7 +514,7 @@ function EarnPayWithField({ form }: { form: EarnDepositForm }) {
     >
       <Select
         ariaDescribedBy={swapNotice === undefined ? undefined : swapId}
-        disabled={form.locked || payableMints.length === 0}
+        disabled={form.locked}
         id={id}
         onValueChange={form.chooseMint}
         value={tokenMint ?? null}

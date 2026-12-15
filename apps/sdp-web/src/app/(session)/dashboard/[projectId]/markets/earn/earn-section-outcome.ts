@@ -3,6 +3,7 @@ import type { useTranslations } from "@/i18n/provider";
 import { formatDateTime } from "@/lib/date-format";
 import { earnProviderLabel, formatAskedWithdrawal, formatReviewTokenQuantity } from "./earn-format";
 import { type EarnMovementWord, earnMovementStatus, isEarnMovement } from "./earn-movement-status";
+import { reviewDepositInput } from "./earn-review-rules";
 import type { EarnSectionOutcome } from "./earn-transaction-section";
 import { withdrawalDates, withdrawSummaryKind } from "./earn-withdraw-terms";
 
@@ -81,13 +82,11 @@ export function earnDepositOutcome(
   operation: Operation,
   context: EarnOutcomeContext
 ): EarnSectionOutcome | undefined {
-  if (!isEarnMovement(operation) || operation.intent.kind !== "earn.deposit") return undefined;
+  const input = reviewDepositInput(operation);
+  if (!isEarnMovement(operation) || !input) return undefined;
   const { locale, t } = context;
   const { word } = earnMovementStatus(operation);
-  const paid = formatReviewTokenQuantity(
-    operation.terms.inputAmount ?? operation.intent.amount,
-    locale
-  );
+  const paid = formatReviewTokenQuantity(input, locale);
   const swap = operation.terms.swap;
   if (word === "depositing") {
     return {

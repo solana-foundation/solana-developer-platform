@@ -35,7 +35,13 @@ import {
 } from "./earn-format";
 import { EARN_TRANSACTION_MODAL_FRAME } from "./earn-modal";
 import { durableKey, operationKeys } from "./earn-operation-keys";
-import { type EarnReviewRenewal, reviewButtonState, reviewDescription } from "./earn-review-rules";
+import {
+  type EarnReviewRenewal,
+  quotedSwapRate,
+  reviewButtonState,
+  reviewDepositInput,
+  reviewDescription,
+} from "./earn-review-rules";
 import { EarnSummaryLabel } from "./earn-transaction-fields";
 import { earnWithdrawalRecoveryRequest } from "./earn-withdraw-request";
 import {
@@ -558,12 +564,7 @@ function EarnOperationActionButtons({
   const buttons = reviewButtonState(renewalStage, busy, expired);
   const canRefresh =
     operation.status === "prepared" && (nextAction?.type === "refresh" || buttons.offerRetry);
-  // A deposit's button names what it spends: the step's input once terms carry it, else the
-  // amount asked for.
-  const spends =
-    operation.intent.kind === "earn.deposit"
-      ? (operation.terms.inputAmount ?? operation.intent.amount)
-      : undefined;
+  const spends = reviewDepositInput(operation);
   return (
     <div className="flex flex-wrap justify-end gap-3 pt-4">
       {operation.canCancel ? (
@@ -689,26 +690,37 @@ export function EarnSwapRouteRow({
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const { swap, inputAmount } = operation.terms;
-  if (!swap) return null;
-  const asked = operation.intent.kind === "earn.deposit" ? operation.intent.amount : undefined;
+  const { swap } = operation.terms;
+  const input = reviewDepositInput(operation);
+  if (!swap || !input) return null;
+  const rate = quotedSwapRate(input.value, swap.quotedOutput.value);
   const depositAmount = formatReviewTokenQuantity(swap.depositAmount, locale);
   return (
-    <DetailRow label={t("DashboardEarn.core.route")} fit="wrap">
-      <ol className="space-y-1">
-        <li>
-          {t("DashboardEarn.core.routeSwap", {
-            input: formatReviewTokenQuantity(inputAmount ?? asked ?? swap.quotedOutput, locale),
-            output: formatReviewTokenQuantity(swap.quotedOutput, locale),
+    <>
+      <DetailRow label={t("DashboardEarn.core.route")} fit="wrap">
+        <ol className="space-y-1">
+          <li>
+            {t("DashboardEarn.core.routeSwap", {
+              input: formatReviewTokenQuantity(input, locale),
+              output: formatReviewTokenQuantity(swap.quotedOutput, locale),
+            })}
+          </li>
+          <li>
+            {strategyName === undefined
+              ? t("DashboardEarn.core.routeDepositUnnamed", { amount: depositAmount })
+              : t("DashboardEarn.core.routeDeposit", { amount: depositAmount, name: strategyName })}
+          </li>
+        </ol>
+      </DetailRow>
+      {rate !== undefined ? (
+        <DetailRow label={t("DashboardEarn.core.quotedRate")} fit="figure">
+          {t("DashboardEarn.core.swapRate", {
+            source: tokenSymbol(input.mint),
+            rate: formatProviderAmount(rate, locale, tokenSymbol(swap.quotedOutput.mint), 9),
           })}
-        </li>
-        <li>
-          {strategyName === undefined
-            ? t("DashboardEarn.core.routeDepositUnnamed", { amount: depositAmount })
-            : t("DashboardEarn.core.routeDeposit", { amount: depositAmount, name: strategyName })}
-        </li>
-      </ol>
-    </DetailRow>
+        </DetailRow>
+      ) : null}
+    </>
   );
 }
 

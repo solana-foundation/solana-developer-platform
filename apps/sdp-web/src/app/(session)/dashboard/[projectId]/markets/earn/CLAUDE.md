@@ -202,10 +202,9 @@ them (`termsUrl`). Timing answers live in Questions. Veda's
 it as one (`shareLock`) and it never stands in for when a withdrawal pays:
 Questions states the lock, and every Liquidity label
 (`earnStrategyLiquidityLabel`, on Details, Strategies and the Embed picker)
-reads it as a lock, never T+N. The deposit section's Pay with lists the
-strategy's token, then each stablecoin the chosen wallet holds that Jupiter can
-swap in the same transaction (`walletFundingMints`), so neither the band nor
-Questions promises a swap.
+reads it as a lock, never T+N. Show Pay with only when deposit eligibility
+returns a route for a stablecoin the selected wallet can spend. Keep the
+strategy's token first. Only preparation simulates the user's actual deposit.
 
 ## Data and action seams
 
@@ -235,7 +234,8 @@ Questions promises a swap.
   (`earn-section-outcome.ts`, worded from the movement's word, as Activity's)
   takes the form's place, never a toast. A funding swap reads as the Route row:
   the quoted output, then the encoded deposit amount, both from the current
-  action's `terms.swap`; no swap fee row until the quote carries one. The
+  action's `terms.swap`. Divide the quoted output by `terms.inputAmount` for
+  the unit rate. Omit the swap fee row until the quote carries one. The
   fields come from `earn-transaction-fields.tsx`, which both sections share, so
   keep them free of deposit logic.
 - The withdraw section's From the position of lists each wallet that holds the
@@ -260,7 +260,8 @@ Questions promises a swap.
 - Max, the available hint and the over-balance block read the wallet list's
   balances (`earn-deposit-funding.ts`); a balance that did not read blocks
   nothing, since the API checks what it builds. The list revalidates when the
-  section mounts once its 10 s dedupe has passed, so the section adds no read.
+  section mounts once its 10 s dedupe has passed. Never fetch balances again
+  for the picker. Unread balances leave only direct funding available.
   A read that takes away the token chosen under Pay with clears a typed amount,
   whose digits would otherwise count in the token that replaces it.
 - The consent line (`useEarnDepositConsent`) names Clerk's organization and

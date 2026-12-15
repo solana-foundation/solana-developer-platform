@@ -487,9 +487,22 @@ describe("Earn operation review", () => {
     expect(screen.getByText("100 USDC")).toBeDefined();
     // Without the strategy's name, the deposit step says less.
     expect(screen.getByText("routeSwap")).toBeDefined();
+    expect(screen.getByText("quotedRate")).toBeDefined();
     expect(screen.getByText("routeDepositUnnamed")).toBeDefined();
     expect(screen.getByText("swapRemainder")).toBeDefined();
     expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("omits a rate for a zero input instead of crashing review", () => {
+    const step = operation();
+    step.terms.inputAmount = { mint: "usdt", value: "0" };
+    step.terms.swap = {
+      quotedOutput: { mint: "usdc", value: "99.9097" },
+      depositAmount: { mint: "usdc", value: "99.889719" },
+    };
+    render(<EarnOperationReview operation={step} canAct />);
+    expect(screen.queryByText("quotedRate")).toBeNull();
+    expect(screen.getByText("routeDepositUnnamed")).toBeDefined();
   });
 
   it("shows provider signing instructions without inventing a transaction or completing", () => {

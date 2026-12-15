@@ -1,26 +1,54 @@
 import { z } from "zod";
+import { earnSwapSourceTokens } from "./earn";
+import { earnProviderDepositSettlement } from "./provider-access";
+import type { SolanaCluster } from "./well-known-tokens";
 
-/**
- * A provider's live verdict on one wallet's deposit admission — the shared
- * shape of the `EarnDepositEligibilityProvider` capability's answer and of the
- * wire read the dashboard polls. One definition, so the two cannot drift.
- */
-export interface EarnDepositEligibility {
-  eligible: boolean;
-  /** The provider's stated reason when ineligible — customer-renderable prose. */
-  reason?: string;
-  /** Only the dashboard's scoped custody-wallet read may expose a restriction. */
-  restriction?: "fund_frozen";
+/** Recheck the selected wallet when its cached route availability expires. */
+export const EARN_DEPOSIT_ELIGIBILITY_REFRESH_MS = 30_000;
+
+/** Candidate sources in picker order. A specific pair still needs a live route. */
+export function earnDepositSwapMints(
+  cluster: SolanaCluster,
+  provider: string,
+  depositMint: string
+): string[] {
+  if (earnProviderDepositSettlement(provider) !== "atomic") return [];
+  return earnSwapSourceTokens(cluster)
+    .map(({ mint }) => mint)
+    .filter((mint) => mint !== depositMint);
+}
+
+/** A refused route can be dropped from Pay with. An outage is inconclusive. */
+export function isEarnDepositSwapRefusal(reason: unknown): boolean {
+  return (
+    reason === "swap_route_unavailable" ||
+    reason === "atomic_swap_route_unavailable" ||
+    reason === "atomic_swap_deposit_too_large"
+  );
 }
 
 /** Approval is advisory at read time; money-in always checks again. */
-export const earnDepositEligibilitySchema: z.ZodType<EarnDepositEligibility> = z
+export const earnDepositEligibilitySchema = z
   .object({
     eligible: z.boolean(),
+    /** The provider's customer-facing reason when ineligible. */
     reason: z.string().optional(),
+    /** Only the dashboard's scoped custody-wallet read may expose a restriction. */
     restriction: z.literal("fund_frozen").optional(),
+    swapMints: z
+      .array(z.string())
+      .optional()
+      .describe(
+        "Requested funding mints with a recent Jupiter route into the deposit token. Dashboard only. Preparation checks the actual amount and transaction."
+      ),
   })
   .refine((verdict) => !verdict.eligible || verdict.restriction === undefined);
+
+/** Providers supply the verdict. The API alone attaches dashboard routes. */
+export type EarnDepositEligibility = Omit<
+  z.infer<typeof earnDepositEligibilitySchema>,
+  "swapMints"
+>;
 
 /** Public preparation refusals deliberately do not identify the underlying restriction. */
 export const EARN_DEPOSIT_INELIGIBLE = "deposit_ineligible";

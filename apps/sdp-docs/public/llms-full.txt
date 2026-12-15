@@ -1641,9 +1641,10 @@ If a deposit funded in the strategy's deposit token can't fit in one Solana
 transaction, preparation returns `400 BAD_REQUEST` with `details.reason` set
 to `transaction_too_large`. If you set `feePayer`, retry without it.
 
-On mainnet you can fund an atomically settling deposit with USDC, USDG, PYUSD or
-USDT. Set `amount.mint` to the token you fund with. If it differs from the
-strategy's deposit mint, SDP puts the swap and the deposit in one transaction.
+On mainnet you can pay with USDC, USDG, PYUSD or USDT when a route is
+available and the deposit settles immediately. Set `amount.mint` to the token
+you pay with. If it differs from the strategy's deposit mint, SDP puts the
+swap and the deposit in one transaction.
 `slippageBps` also caps the swap, which otherwise allows 2 bps (0.02%).
 
 Sponsored custody swaps use only approved venues. If no eligible route fits,
@@ -1711,7 +1712,8 @@ after SDP quotes and simulates the transaction. Show your customer:
 - `terms.inputAmount` is the funding amount. For a swap-funded deposit,
   `terms.swap.quotedOutput` shows what the swap quotes in the deposit token.
   `terms.swap.depositAmount` shows the amount encoded in the deposit. The swap
-  must deliver at least that amount, and any excess stays in the wallet.
+  must deliver at least that amount, and any excess stays in the wallet. See
+  the [USDT to USDC example](/docs/earn/integration-details#fees-and-rates).
 - `terms.estimate`: the quoted shares, or `null` without a quote.
 - `terms.minimum`: the fewest shares the transaction accepts, or `null` when
   the strategy takes no floor.
@@ -2539,10 +2541,19 @@ with a funding swap qualifies separately. Sponsorship covers the Solana
 network fee and eligible account rent for the whole transaction. Swap trading
 fees still apply. Show the payer from `terms.fees[].kind` when quoted.
 
-For a funding swap, compare `terms.inputAmount` with
-`terms.swap.quotedOutput` to show the quoted conversion. Show
-`terms.swap.depositAmount` as the amount the transaction sets aside for the
-deposit. A better-than-minimum swap leaves the excess in the wallet.
+For example, a customer pays 100 USDT into a USDC vault. Show these amounts
+from the same prepared deposit before asking them to confirm.
+
+| What the customer sees | Prepared field | Example |
+| --- | --- | --- |
+| Pay with | `terms.inputAmount` | 100 USDT |
+| Quoted swap output | `terms.swap.quotedOutput` | 99.9097 USDC |
+| Amount entering the vault | `terms.swap.depositAmount` | 99.889719 USDC |
+
+Divide the quoted output by the input for the **quoted rate**. Here,
+1 USDT ≈ 0.999097 USDC. With a 0.02% swap tolerance, the transaction deposits
+99.889719 USDC. If the swap fills at the quote, the remaining 0.019981 USDC
+stays in the customer's wallet.
 
 A position can have a known `shares` balance while its `tokenValue` is absent.
 Treat an unavailable conversion rate as unknown value. Keep the holding visible;

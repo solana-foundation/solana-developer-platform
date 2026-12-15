@@ -23,8 +23,10 @@ import {
   getTransactionEncoder,
   getTransactionMessageSize,
   type Instruction,
+  isSolanaError,
   blockhash as parseBlockhash,
   pipe,
+  SOLANA_ERROR__TRANSACTION__TOO_MANY_ACCOUNT_ADDRESSES,
 } from "@solana/kit";
 import { partiallySignTransactionMessageWithSigners } from "@solana/signers";
 import { assertSponsoredSwapPrograms } from "./sponsored-swap";
@@ -185,14 +187,15 @@ function immutableVaultTransaction(
  * fallback.
  */
 async function resolveLookupTables(
-  input: VaultExecutionScope & { plan: EarnVaultTransactionPlan }
+  deadline: VaultDeadline,
+  tables: readonly string[]
 ): Promise<AddressesByLookupTableAddress> {
-  if (input.plan.lookupTables.length === 0) return {};
+  if (tables.length === 0) return {};
   const rpc = createClusterRpc();
-  return input.deadline.run("Fetching the vault lookup tables", () =>
+  return deadline.run("Fetching the vault lookup tables", () =>
     withTransientRpcRetry(() =>
       fetchAddressesForLookupTables(
-        input.plan.lookupTables.map((table) => address(table)),
+        tables.map((table) => address(table)),
         rpc
       )
     )
@@ -287,6 +290,41 @@ function vaultTransactionMessage(
   );
 }
 
+function vaultPlanFits(
+  plan: EarnVaultTransactionPlan,
+  feePayer: Address,
+  tables: AddressesByLookupTableAddress
+): boolean {
+  return (
+    getTransactionMessageSize(vaultTransactionMessage(plan, feePayer, SIZING_LIFETIME, tables)) <=
+    SDP_TRANSACTION_SIZE_LIMIT_BYTES
+  );
+}
+
+/**
+ * Size the candidate transactions without signing or simulating. Read shared
+ * tables once, but compress each route with only the tables it would use.
+ */
+export async function sizeVaultPlans(
+  plans: ReadonlyMap<string, EarnVaultTransactionPlan>,
+  feePayer: Address,
+  deadline: VaultDeadline
+): Promise<Map<string, boolean>> {
+  const tables = new Set([...plans.values()].flatMap((plan) => plan.lookupTables));
+  const all = await resolveLookupTables(deadline, [...tables]);
+  const fits = new Map<string, boolean>();
+  for (const [mint, plan] of plans) {
+    const own = Object.fromEntries(plan.lookupTables.map((key) => [key, all[address(key)]]));
+    try {
+      fits.set(mint, vaultPlanFits(plan, feePayer, own));
+    } catch (error) {
+      if (!isSolanaError(error, SOLANA_ERROR__TRANSACTION__TOO_MANY_ACCOUNT_ADDRESSES)) throw error;
+      fits.set(mint, false);
+    }
+  }
+  return fits;
+}
+
 /**
  * Size the actual payer and signer set. Try the compact binding locally
  * before reading a fallback table or rebuilding the same deposit. Simulation
@@ -299,20 +337,17 @@ export function bindDirectDeposit(
 ): { plan: EarnVaultTransactionPlan; compact: boolean } {
   const full = appendVaultRequestMemo(plan, "strategy-deposit", requestId);
   const table = plan.lookupTableIfOversized;
-  const fits = (bound: EarnVaultTransactionPlan) =>
-    getTransactionMessageSize(vaultTransactionMessage(bound, feePayer, SIZING_LIFETIME, {})) <=
-    SDP_TRANSACTION_SIZE_LIMIT_BYTES;
   if (
     table === undefined ||
     plan.providerTransaction !== undefined ||
     plan.lookupTables.length > 0 ||
-    fits(full)
+    vaultPlanFits(full, feePayer, {})
   ) {
     return { plan: full, compact: false };
   }
   const compact = appendVaultRequestMemo(plan, "strategy-deposit", requestId, { compact: true });
   return {
-    plan: fits(compact) ? compact : { ...compact, lookupTables: [table] },
+    plan: vaultPlanFits(compact, feePayer, {}) ? compact : { ...compact, lookupTables: [table] },
     compact: true,
   };
 }
@@ -579,7 +614,7 @@ export async function simulateVaultPlan(
   // program simulation verdict. Let them reject so callers preserve their
   // idempotency key and return a retryable 5xx instead of a caller-fault 400.
   const [lookupTables, { blockhash, lastValidBlockHeight }] = await Promise.all([
-    input.swapProbe?.lookupTables ?? resolveLookupTables(input),
+    input.swapProbe?.lookupTables ?? resolveLookupTables(input.deadline, input.plan.lookupTables),
     input.swapProbe ??
       input.deadline.run("Fetching the vault simulation blockhash", () =>
         getRecentBlockhash(rpc, "confirmed")

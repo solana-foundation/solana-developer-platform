@@ -533,6 +533,42 @@ describe("vault lookup-table reads", () => {
     };
   }
 
+  it("batches shared tables but sizes each route with only its own compression", async () => {
+    const accounts = Array.from({ length: 10 }, (_, index) =>
+      getAddressDecoder().decode(new Uint8Array(32).fill(index + 1))
+    );
+    lookupTableSend.mockResolvedValue(tableResponse(accounts));
+    const large = {
+      ...planWithLookupTable,
+      instructions: [
+        {
+          programAddress: "11111111111111111111111111111111",
+          accounts: accounts.map((key) => ({ address: key, role: AccountRole.READONLY })),
+          data: Buffer.alloc(850).toString("base64"),
+        },
+      ],
+    };
+    const plans = new Map([
+      ["compressed", large],
+      ["shared", planWithLookupTable],
+      ["uncompressed", { ...large, lookupTables: [] }],
+    ]);
+    const fits = await inSandbox(execution.sizeVaultPlans)(
+      plans,
+      ownerAddress,
+      createVaultDeadline()
+    );
+    expect(Object.fromEntries(fits)).toEqual({
+      compressed: true,
+      shared: true,
+      uncompressed: false,
+    });
+    expect(lookupTableSend).toHaveBeenCalledOnce();
+    expect(rpc.getMultipleAccounts).toHaveBeenCalledWith([lookupTable], { encoding: "jsonParsed" });
+    expect(solanaRpc.getRecentBlockhash).not.toHaveBeenCalled();
+    expect(simulateSend).not.toHaveBeenCalled();
+  });
+
   describe("sponsored swap simulation", () => {
     const earn = JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-beta"];
     const liquidity = JUPITER_LEND_LIQUIDITY_PROGRAM_IDS["mainnet-beta"];

@@ -4,6 +4,7 @@ import { type AppContext, requireEarnStrategyForCaller } from "@/routes/earn/con
 import { assertVaultDepositAdmissible } from "@/routes/earn/handlers/admission";
 import { parseQuery } from "@/routes/earn/handlers/shared";
 import { readVaultDepositEligibility } from "@/services/earn/deposit-eligibility";
+import { checkDepositSwapRoutes } from "@/services/earn/deposit-swap-routes";
 import { resolveEarnExecutionClient } from "@/services/earn/execution-registry";
 import { earnRuntime } from "@/services/earn/runtime";
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
@@ -26,7 +27,8 @@ export async function getEarnDepositEligibility(c: AppContext) {
   // preparation immediately rejects.
   assertCustodyWalletExecutable(source);
   const provider = await assertVaultDepositAdmissible(c, strategy);
-  const client = resolveEarnExecutionClient(c.env, provider, createVaultDeadline());
+  const deadline = createVaultDeadline();
+  const client = resolveEarnExecutionClient(c.env, provider, deadline);
   if (client === null) throw serviceUnavailable("This deposit provider is unavailable");
   const verdict = await readVaultDepositEligibility(
     client,
@@ -34,15 +36,24 @@ export async function getEarnDepositEligibility(c: AppContext) {
     { providerReference: strategy.provider_reference, owner: source.ownerAddress },
     { organizationId: actor.organizationId, projectId: actor.projectId, database: c.env }
   );
+  const dashboard = actor.auth.authType === "clerk";
+  const routes =
+    dashboard && verdict.eligible && query.swapMints
+      ? await checkDepositSwapRoutes(c.env, {
+          client,
+          providerReference: strategy.provider_reference,
+          depositMint: strategy.deposit_mints[0],
+          requested: query.swapMints.split(","),
+          deadline,
+        })
+      : undefined;
   c.header("Cache-Control", "no-store");
   // Only a dashboard session that passed the project and wallet checks above
   // can see why this fund is blocked. API keys get the generic verdict.
   return success(c, {
     eligible: verdict.eligible,
     reason: verdict.reason,
-    ...(!verdict.eligible &&
-      actor.auth.authType === "clerk" && {
-        restriction: verdict.restriction,
-      }),
+    swapMints: routes?.swapMints,
+    ...(!verdict.eligible && dashboard && { restriction: verdict.restriction }),
   });
 }

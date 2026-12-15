@@ -367,6 +367,21 @@ async function buildDepositWithCompactRetry(
   }
 }
 
+/** The picker sizes the same compact binding that preparation retries. */
+export function bindSwapDeposit(
+  built: EarnVaultTransactionPlan,
+  swap: JupiterSwapLeg,
+  transactionId: string,
+  compact: boolean
+): EarnVaultTransactionPlan {
+  return appendVaultRequestMemo(
+    prependSwapLegToVaultPlan(built, swap, { includeFallbackTable: compact }),
+    "strategy-deposit",
+    transactionId,
+    { compact }
+  );
+}
+
 export async function buildWalletDepositTransaction(
   env: Env,
   input: WalletDepositBuildInput
@@ -492,16 +507,9 @@ export async function buildWalletDepositTransaction(
         plan = binding.plan;
         compactedLocally = binding.compact;
       } else {
-        plan = appendVaultRequestMemo(
-          swapLeg
-            ? prependSwapLegToVaultPlan(built, swapLeg, {
-                includeFallbackTable: compact && fee.kind !== "wallet-pays",
-              })
-            : built,
-          "strategy-deposit",
-          transactionId,
-          { compact }
-        );
+        plan = swapLeg
+          ? bindSwapDeposit(built, swapLeg, transactionId, compact)
+          : appendVaultRequestMemo(built, "strategy-deposit", transactionId, { compact });
       }
     } catch (error) {
       if (

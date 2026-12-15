@@ -1077,8 +1077,8 @@ export function prependSwapLegToVaultPlan(
   if (plan.providerTransaction !== undefined)
     throw badRequest("A provider-signed transaction cannot be composed with a swap.");
   const tables = new Set([...leg.lookupTableAddresses, ...plan.lookupTables]);
-  // Large reserve lists can crowd out a second signer. Include the vault
-  // table in the compact route's existing batch, once.
+  // Large reserve lists can overflow even a single-signer transaction.
+  // Include the vault table in the compact route's existing batch, once.
   if (options?.includeFallbackTable && plan.lookupTableIfOversized) {
     tables.add(plan.lookupTableIfOversized);
   }

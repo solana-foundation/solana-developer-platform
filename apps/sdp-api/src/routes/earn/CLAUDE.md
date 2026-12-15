@@ -162,6 +162,23 @@ On sponsored swaps, keep the same payer and venue restriction on both
 attempts. Check the final simulation's inner programs before persisting a
 build. A sponsorship refusal must never change the payer.
 
+The dashboard's deposit eligibility read sizes a sample compact transaction
+per requested funding mint. Keep the vault's fallback table on compact
+retries even for a single signer. Cache only availability per vault, mint
+and sponsorship mode. Never send customer addresses or balances to Jupiter
+for this check. Preparation still simulates the actual deposit.
+
+With the mainnet RPC pool and `JUPITER_SWAP_API_KEY` configured, run
+`pnpm --filter @sdp/api verify:earn-swap:routes` to size every shelf pair
+without signing. Add `--sponsored` to model sponsorship where supported.
+An unavailable check exits nonzero. A route that cannot fit is a valid result.
+
+The picker previously made no route reads. A cache hit still adds none.
+Each missing source costs one Jupiter build. All sources share one vault
+build and one lookup-table batch. With a warm RPC pool, the mainnet check
+used two Solana requests for Jupiter Lend and three for Kamino or Veda.
+Veda's first compatibility check raised that to 28 per vault (PRO-2728).
+
 Every withdrawal binds the full idempotency memo first, then the compact one if
 the full one pushes it past 1232 bytes: a sponsored first Veda queue request is
 1248 bytes full and 1163 compact. Queued actions (request, recovery, release)
