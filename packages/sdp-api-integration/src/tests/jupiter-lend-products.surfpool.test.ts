@@ -334,7 +334,6 @@ describe.each(JUPITER_LEND_MARKETS)("Jupiter Lend $symbol", (market) => {
         hostCluster: "mainnet-beta",
         environment: "production",
         observedAt: new Date().toISOString(),
-        metricsRefreshOwnsFigures: false,
       });
       if (!strategy) throw new Error("Failed to seed the Jupiter Lend USDT strategy");
       strategyId = strategy.id;

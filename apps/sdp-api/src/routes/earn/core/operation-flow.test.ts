@@ -105,6 +105,13 @@ import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 import type { Env } from "@/types/env";
 
+// Seeded rows stand in for confirmed figures: the metrics refresh coverage
+// policy is swapped out so a covered row is not inserted awaiting_metrics.
+vi.mock("@/services/earn/strategy-figure-freshness", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/earn/strategy-figure-freshness")>()),
+  isCoveredByMetricsRefresh: vi.fn(() => false),
+}));
+
 /**
  * Rewrite a stored intent as only a later revision could have written it. The immutability
  * trigger is off only inside this one transaction, on this worker's own database.
@@ -381,7 +388,6 @@ async function seedOperationScope(environment: SdpEnvironment) {
   });
   const strategy = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
     observedAt: new Date().toISOString(),
-    metricsRefreshOwnsFigures: false,
     provider: "kamino",
     providerReference: VAULT,
     name: "Test strategy",
@@ -627,6 +633,7 @@ async function updateMainnetTvl(tvlUsd: number) {
   if (strategy === null) throw new Error("Expected the mainnet strategy fixture");
   await repo.updateStrategyMetrics({
     observedAt: new Date().toISOString(),
+    confirmableStrategyId: null,
     provider: "kamino",
     providerReference: strategy.provider_reference,
     environment: "production",
@@ -662,7 +669,6 @@ async function lateCatalogueWrite(observedAt: string, tvlUsd: number) {
       hostCluster: strategy.host_cluster,
       environment: "production",
       observedAt,
-      metricsRefreshOwnsFigures: false,
     },
   ]);
 }
@@ -1046,7 +1052,6 @@ describe("Earn core operation HTTP flow", () => {
     if (usdy === undefined) throw new Error("Expected the mainnet USDY deployment");
     const strategy = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
       observedAt: new Date().toISOString(),
-      metricsRefreshOwnsFigures: false,
       provider: "ondo",
       providerReference: usdy,
       name: "Ondo USDY",

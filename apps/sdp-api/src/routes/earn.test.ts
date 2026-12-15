@@ -16,6 +16,13 @@ import { env } from "@/test/helpers/env";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores, readRateLimitCount } from "@/test/mocks/kv";
 
+// Seeded rows stand in for confirmed figures: the metrics refresh coverage
+// policy is swapped out so a covered row is not inserted awaiting_metrics.
+vi.mock("@/services/earn/strategy-figure-freshness", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/earn/strategy-figure-freshness")>()),
+  isCoveredByMetricsRefresh: vi.fn(() => false),
+}));
+
 // Discovery lists the reviewed shelf, so the indexed fixtures must not depend on today's picks.
 vi.mock("@sdp/types/earn-shelf", async (original) => {
   const { withTestEarnShelf } = await import("@/test/helpers/earn-shelf");
@@ -97,7 +104,6 @@ beforeEach(async () => {
 async function strategy(overrides: Partial<UpsertEarnStrategyInput> = {}) {
   const row = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
     observedAt: new Date().toISOString(),
-    metricsRefreshOwnsFigures: false,
     provider: "kamino",
     providerReference: crypto.randomUUID(),
     name: "Indexed USDC strategy",

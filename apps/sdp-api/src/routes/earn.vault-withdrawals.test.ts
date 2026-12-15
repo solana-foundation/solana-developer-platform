@@ -25,6 +25,13 @@ import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks
 import { clearKVStores } from "@/test/mocks/kv";
 import type { Env } from "@/types/env";
 
+// Seeded rows stand in for confirmed figures: the metrics refresh coverage
+// policy is swapped out so a covered row is not inserted awaiting_metrics.
+vi.mock("@/services/earn/strategy-figure-freshness", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/earn/strategy-figure-freshness")>()),
+  isCoveredByMetricsRefresh: vi.fn(() => false),
+}));
+
 const buildWithdrawal = vi.hoisted(() => vi.fn());
 const onShelf = vi.hoisted(() => ({ value: true }));
 const reconcileEarnVaultMovementReadThrough = vi.hoisted(() =>
@@ -441,7 +448,6 @@ describe("POST /v1/earn/withdraw exit safety (ADR 0002)", () => {
     await seedAuth();
     await createPostgresEarnRepository(getDb(env)).upsertStrategy({
       observedAt: new Date().toISOString(),
-      metricsRefreshOwnsFigures: false,
       provider: "kamino",
       providerReference: VAULT,
       name: "Paused Exit Vault",

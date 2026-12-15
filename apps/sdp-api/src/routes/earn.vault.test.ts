@@ -32,6 +32,13 @@ import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks
 import { clearKVStores } from "@/test/mocks/kv";
 import type { Env } from "@/types/env";
 
+// Seeded rows stand in for confirmed figures: the metrics refresh coverage
+// policy is swapped out so a covered row is not inserted awaiting_metrics.
+vi.mock("@/services/earn/strategy-figure-freshness", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/earn/strategy-figure-freshness")>()),
+  isCoveredByMetricsRefresh: vi.fn(() => false),
+}));
+
 const build = vi.hoisted(() => vi.fn());
 // Admission fixtures are independent of the current address curation picks.
 vi.mock("@sdp/types/earn-shelf", async (original) => {
@@ -184,7 +191,6 @@ async function seedAuth(): Promise<void> {
 async function seedStrategy(overrides: Partial<UpsertEarnStrategyInput>): Promise<EarnStrategyRow> {
   const strategy = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
     observedAt: new Date().toISOString(),
-    metricsRefreshOwnsFigures: false,
     provider: "kamino",
     providerReference: `vault-${crypto.randomUUID()}`,
     name: "Test USDC Vault",

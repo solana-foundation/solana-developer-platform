@@ -27,7 +27,7 @@ function writeStatements(source: string): string[] {
   const pattern =
     /UPDATE\s+earn_strategies\b|ON CONFLICT \(provider, provider_reference, environment\)/g;
   for (const match of source.matchAll(pattern)) {
-    const start = match.index ?? 0;
+    const start = match.index;
     const rest = source.slice(start);
     const end = rest.search(/RETURNING|`;/);
     statements.push(end === -1 ? rest : rest.slice(0, end));

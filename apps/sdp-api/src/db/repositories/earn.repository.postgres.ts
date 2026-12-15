@@ -12,6 +12,7 @@ import { EARN_MIN_DEPOSIT_TVL_USD } from "@sdp/types/earn-shelf";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { CLUSTER_BY_SDP_ENVIRONMENT } from "@sdp/types/well-known-tokens";
 import type { DatabaseClient as AppDb } from "@/db/client";
+import { isCoveredByMetricsRefresh } from "@/services/earn/strategy-figure-freshness";
 import type {
   DeprecateUnlistedEarnStrategiesInput,
   EarnRepository,
@@ -136,10 +137,12 @@ const CATALOGUE_FIGURES_FRESH_SQL = `(earn_strategies.metrics_observed_at IS NUL
       OR EXCLUDED.catalogue_observed_at > earn_strategies.metrics_observed_at
       OR ${OTHER_LANE_SQL})`;
 
-// A row the metrics refresh covers is inserted `awaiting_metrics` with no
-// figure stamp (`metricsRefreshOwnsFigures`), so it takes no deposits until a
-// refresh that started after the insert confirms its figures. Every other row
-// is inserted `observed` and stamped with its catalogue read.
+// A row the metrics refresh covers (`isCoveredByMetricsRefresh`) is inserted
+// `awaiting_metrics` with no figure stamp, so it takes no deposits until a
+// refresh that saw the row before its provider read confirms its figures: a
+// newer metrics read that finished before the row existed had nothing to
+// update, and the catalogue's older figures must not stand in for it. Every
+// other row is inserted `observed` and stamped with its catalogue read.
 
 // Titles are curated reference data, independent of catalogue syncs. `name`
 // stays the stored provider name so an unmapped or archived override uses it
@@ -272,7 +275,11 @@ function strategyBatchRecord(input: UpsertEarnStrategyInput) {
     host_cluster: input.hostCluster,
     environment: input.environment,
     observed_at: observationStamp(input.observedAt),
-    metrics_refresh_owns_figures: input.metricsRefreshOwnsFigures,
+    metrics_refresh_owns_figures: isCoveredByMetricsRefresh(
+      input.provider,
+      input.hostCluster,
+      input.environment
+    ),
   };
 }
 
@@ -285,6 +292,7 @@ function metricsBatchRecord(input: UpdateEarnStrategyMetricsInput) {
     rate_observed_at: input.currentApy === null ? null : (input.rateObservedAt ?? null),
     risk_metadata: figureKeysOf(input.riskMetadata ?? {}),
     observed_at: observationStamp(input.observedAt),
+    confirmable_strategy_id: input.confirmableStrategyId,
   };
 }
 
@@ -327,6 +335,11 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
     async upsertStrategy(input: UpsertEarnStrategyInput) {
       const id = generateEarnStrategyId();
       const observedAt = observationStamp(input.observedAt);
+      const awaitsMetrics = isCoveredByMetricsRefresh(
+        input.provider,
+        input.hostCluster,
+        input.environment
+      );
 
       const row = await db
         .prepare(
@@ -361,11 +374,11 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
           input.status,
           input.hostCluster,
           input.environment,
-          input.metricsRefreshOwnsFigures,
+          awaitsMetrics,
           observedAt,
           observedAt,
-          input.metricsRefreshOwnsFigures,
-          input.metricsRefreshOwnsFigures
+          awaitsMetrics,
+          awaitsMetrics
         )
         .first<Record<string, unknown>>();
 
@@ -443,9 +456,11 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
       // started before the stored figures were read matches nothing. A row
       // `awaiting_metrics` is confirmed only by a read that started after it
       // entered that state (`figures_awaiting_since`) and no earlier than the
-      // catalogue read behind its current figures (`catalogue_observed_at`), so
-      // neither a read in flight at insert time nor one older than a later
-      // catalogue rewrite can confirm it.
+      // catalogue read behind its current figures (`catalogue_observed_at`),
+      // and only by a refresh that saw the row before its provider read
+      // (`confirmableStrategyId`): an insert can stay invisible well after its
+      // statement time, so neither a read in flight at insert time nor one older
+      // than a later catalogue rewrite can confirm it.
       //
       // `metrics_observed_at` dates the stored TVL, so a read that reports no
       // tvlUsd clears it rather than restamping the previous figure as new.
@@ -468,7 +483,8 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
             WHERE provider = ? AND provider_reference = ? AND environment = ?
               AND (metrics_observed_at IS NULL OR metrics_observed_at <= ?::timestamptz)
               AND (figures_status = 'observed'
-                   OR (figures_awaiting_since <= ?::timestamptz
+                   OR (id = ?
+                       AND figures_awaiting_since <= ?::timestamptz
                        AND (catalogue_observed_at IS NULL OR catalogue_observed_at <= ?::timestamptz)))
             RETURNING id`
         )
@@ -484,6 +500,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
           input.providerReference,
           input.environment,
           observedAt,
+          input.confirmableStrategyId,
           observedAt,
           observedAt
         )
@@ -504,7 +521,8 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
                  current_apy TEXT,
                  rate_observed_at TEXT,
                  risk_metadata JSONB,
-                 observed_at TEXT
+                 observed_at TEXT,
+                 confirmable_strategy_id TEXT
                )
            ), updated AS (
              UPDATE earn_strategies strategy
@@ -527,7 +545,8 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
                 AND (strategy.metrics_observed_at IS NULL
                      OR strategy.metrics_observed_at <= incoming.observed_at::timestamptz)
                 AND (strategy.figures_status = 'observed'
-                     OR (strategy.figures_awaiting_since <= incoming.observed_at::timestamptz
+                     OR (strategy.id = incoming.confirmable_strategy_id
+                         AND strategy.figures_awaiting_since <= incoming.observed_at::timestamptz
                          AND (strategy.catalogue_observed_at IS NULL
                               OR strategy.catalogue_observed_at <= incoming.observed_at::timestamptz)))
              RETURNING strategy.id
@@ -785,7 +804,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
       // bag is open, so a non-numeric tvlUsd reads as "no figure", not a 500.
       const result = await db
         .prepare(
-          `SELECT provider_reference, host_cluster, status, current_apy, environment,
+          `SELECT id, provider_reference, host_cluster, status, current_apy, environment,
                   CASE WHEN jsonb_typeof(risk_metadata->'tvlUsd') = 'number'
                        THEN (risk_metadata->>'tvlUsd')::numeric END AS tvl_usd
              FROM earn_strategies
@@ -798,6 +817,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
         const environment = row.environment as SdpEnvironment;
         const tvl = row.tvl_usd === null || row.tvl_usd === undefined ? null : Number(row.tvl_usd);
         return {
+          id: row.id as string,
           provider_reference: row.provider_reference as string,
           // NULL host_cluster reads as the environment's own cluster, the
           // mapStrategyRow rule.

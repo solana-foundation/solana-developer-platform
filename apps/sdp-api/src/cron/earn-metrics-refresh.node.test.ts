@@ -115,6 +115,7 @@ describe("refreshEarnStrategyMetrics", () => {
           rateObservedAt: expect.any(String),
           riskMetadata: { tvlUsd: 1_000_000 },
           observedAt: expect.any(String),
+          confirmableStrategyId: null,
         },
         {
           provider: "kamino",
@@ -124,6 +125,7 @@ describe("refreshEarnStrategyMetrics", () => {
           rateObservedAt: expect.any(String),
           riskMetadata: { tvlUsd: 1_000_000 },
           observedAt: expect.any(String),
+          confirmableStrategyId: null,
         },
       ]);
     }
@@ -153,6 +155,7 @@ describe("refreshEarnStrategyMetrics", () => {
   it("emits a figure anomaly on a 10x APY jump against the stored row, and still writes it (PRO-1867)", async () => {
     mocks.listStrategyFigures.mockResolvedValue([
       {
+        id: "strategy-a",
         provider_reference: "vault-a",
         host_cluster: "mainnet-beta",
         status: "active",
@@ -185,6 +188,39 @@ describe("refreshEarnStrategyMetrics", () => {
     );
   });
 
+  it("names a stored row as confirmable only when it read the row before the provider", async () => {
+    const order: string[] = [];
+    mocks.listStrategyFigures.mockImplementation(async () => {
+      order.push("stored");
+      return [
+        {
+          id: "strategy-a",
+          provider_reference: "vault-a",
+          host_cluster: "mainnet-beta",
+          status: "active",
+          current_apy: "0.05",
+          tvl_usd: 20_000_000,
+        },
+      ];
+    });
+    mocks.providerClients.kamino = liveMetricsProvider("kamino", async () => {
+      order.push("provider");
+      return [metrics("vault-a", "0.05"), metrics("vault-new", "0.05")];
+    });
+
+    await refreshIn("production");
+
+    expect(order).toEqual(["stored", "provider"]);
+    const [updates] = mocks.updateStrategyMetricsBatch.mock.calls[0] ?? [];
+    expect(updates).toEqual([
+      expect.objectContaining({
+        providerReference: "vault-a",
+        confirmableStrategyId: "strategy-a",
+      }),
+      expect.objectContaining({ providerReference: "vault-new", confirmableStrategyId: null }),
+    ]);
+  });
+
   it("never lets a stored-figure read failure cost the refresh its write", async () => {
     mocks.listStrategyFigures.mockRejectedValue(new Error("unreadable"));
     mocks.providerClients.kamino = liveMetricsProvider("kamino", async () => [
@@ -195,6 +231,10 @@ describe("refreshEarnStrategyMetrics", () => {
 
     expect(mocks.logEvent).not.toHaveBeenCalled();
     expect(mocks.updateStrategyMetrics).toHaveBeenCalledTimes(1);
+    // Without the stored rows it cannot confirm a pending one.
+    expect(mocks.updateStrategyMetrics).toHaveBeenCalledWith(
+      expect.objectContaining({ confirmableStrategyId: null })
+    );
   });
 
   it("guards the Token-2022 deposit mints once, after the provider passes (PRO-1962)", async () => {

@@ -1,7 +1,10 @@
 import { hasEarnDepositTvl } from "@sdp/types/earn-shelf";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
-import { earnFigureFreshnessCutoffs } from "@/services/earn/strategy-figure-freshness";
+import {
+  earnFigureFreshnessCutoffs,
+  isCoveredByMetricsRefresh,
+} from "@/services/earn/strategy-figure-freshness";
 
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { env } from "@/test/helpers/env";
@@ -13,6 +16,12 @@ import {
   claimDiscoveredStrategyPosition,
   createPostgresEarnMovementsRepository,
 } from "./earn-movements.repository";
+
+// Rows insert `observed` unless a test covers them with the metrics refresh.
+vi.mock("@/services/earn/strategy-figure-freshness", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/earn/strategy-figure-freshness")>()),
+  isCoveredByMetricsRefresh: vi.fn(() => false),
+}));
 
 const TEST_PROJECT_ID = "prj_earn_repo_test";
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -94,7 +103,6 @@ describe("EarnRepository (postgres)", () => {
       hostCluster: "devnet",
       environment: "sandbox",
       observedAt: nextDefaultStamp(),
-      metricsRefreshOwnsFigures: false,
       ...overrides,
     };
   }
@@ -411,6 +419,7 @@ describe("EarnRepository (postgres)", () => {
       currentApy: "0.0731",
       riskMetadata: { tvlUsd: 4_200_000 },
       observedAt: new Date().toISOString(),
+      confirmableStrategyId: null,
       ...overrides,
     });
 
@@ -522,6 +531,12 @@ describe("EarnRepository (postgres)", () => {
    * older figures back.
    */
   describe("observation stamps", () => {
+    beforeEach(() => {
+      vi.mocked(isCoveredByMetricsRefresh).mockReturnValue(false);
+    });
+    const coverWithMetricsRefresh = () =>
+      vi.mocked(isCoveredByMetricsRefresh).mockReturnValue(true);
+
     const at = (offsetMs: number) =>
       new Date(Date.parse("2026-12-14T12:00:00.000Z") + offsetMs).toISOString();
     const T0 = at(0);
@@ -553,6 +568,7 @@ describe("EarnRepository (postgres)", () => {
           currentApy: "0.04",
           riskMetadata: { tvlUsd: 9_000_000, holders: 12 },
           observedAt: T2,
+          confirmableStrategyId: null,
         })
       ).toBe(true);
       // A catalogue read that started at T1 finishes after that write.
@@ -583,6 +599,7 @@ describe("EarnRepository (postgres)", () => {
           currentApy: "0.04",
           riskMetadata: { tvlUsd: 9_000_000 },
           observedAt: T2,
+          confirmableStrategyId: null,
         },
       ]);
       await repo.upsertStrategies([
@@ -600,6 +617,7 @@ describe("EarnRepository (postgres)", () => {
         currentApy: "0.09",
         riskMetadata: { tvlUsd: 20_000_000 },
         observedAt: T1,
+        confirmableStrategyId: null,
       };
       expect(await repo.updateStrategyMetrics(input)).toBe(false);
       expect(await repo.updateStrategyMetricsBatch([input])).toBe(0);
@@ -618,6 +636,7 @@ describe("EarnRepository (postgres)", () => {
         currentApy: "0.05",
         riskMetadata: { tvlUsd: 21_000_000, curator: "someone-else", riskTier: "low" },
         observedAt: T1,
+        confirmableStrategyId: null,
       });
       expect((await stored()).risk_metadata).toEqual({ curator: "gauntlet", tvlUsd: 21_000_000 });
     });
@@ -667,7 +686,9 @@ describe("EarnRepository (postgres)", () => {
         currentApy: "0.05",
         riskMetadata: { holders: 5 },
       };
-      expect(await repo.updateStrategyMetrics({ ...input, observedAt: T1 })).toBe(true);
+      expect(
+        await repo.updateStrategyMetrics({ ...input, observedAt: T1, confirmableStrategyId: null })
+      ).toBe(true);
       let row = await stored();
       expect(row.risk_metadata).toEqual({ holders: 5 });
       expect(row.metrics_observed_at).toBe(T1);
@@ -676,8 +697,13 @@ describe("EarnRepository (postgres)", () => {
         ...input,
         riskMetadata: { tvlUsd: 20_000_000 },
         observedAt: T2,
+        confirmableStrategyId: null,
       });
-      expect(await repo.updateStrategyMetricsBatch([{ ...input, observedAt: T3 }])).toBe(1);
+      expect(
+        await repo.updateStrategyMetricsBatch([
+          { ...input, observedAt: T3, confirmableStrategyId: null },
+        ])
+      ).toBe(1);
       row = await stored();
       expect(row.risk_metadata).toEqual({ holders: 5 });
       expect(row.metrics_observed_at).toBe(T3);
@@ -741,88 +767,96 @@ describe("EarnRepository (postgres)", () => {
     // clock, so leave a second of margin for the test container.
     const afterInsert = () => new Date(Date.now() + 1_000).toISOString();
 
+    const pendingMetrics = (
+      observedAt: string,
+      tvlUsd: number,
+      confirmableStrategyId: string | null
+    ) => ({
+      provider: "veda" as const,
+      providerReference: "vault-usdc-prime",
+      environment: "sandbox" as const,
+      currentApy: "0.04",
+      riskMetadata: { tvlUsd },
+      observedAt,
+      confirmableStrategyId,
+    });
+
     it("confirms a new metrics-covered row only with a read that started after the insert", async () => {
-      const metrics = (observedAt: string, tvlUsd: number) => ({
-        provider: "veda" as const,
-        providerReference: "vault-usdc-prime",
-        environment: "sandbox" as const,
-        currentApy: "0.04",
-        riskMetadata: { tvlUsd },
-        observedAt,
-      });
+      coverWithMetricsRefresh();
       // Catalogue read at T0, then two metrics reads at T1 ($20M) and T2 ($9M).
       // The newer one finishes first, before the row exists.
-      expect(await repo.updateStrategyMetricsBatch([metrics(T2, 9_000_000)])).toBe(0);
+      expect(await repo.updateStrategyMetricsBatch([pendingMetrics(T2, 9_000_000, null)])).toBe(0);
       await repo.upsertStrategies([
-        strategyInput({
-          observedAt: T0,
-          metricsRefreshOwnsFigures: true,
-          riskMetadata: { tvlUsd: 20_000_000 },
-        }),
+        strategyInput({ observedAt: T0, riskMetadata: { tvlUsd: 20_000_000 } }),
       ]);
       let row = await stored();
       expect(row.figures_status).toBe("awaiting_metrics");
       expect(row.metrics_observed_at).toBeNull();
-      // The older read lands after the insert: it was in flight, so it cannot confirm.
-      expect(await repo.updateStrategyMetrics(metrics(T1, 20_000_000))).toBe(false);
-      expect(await repo.updateStrategyMetricsBatch([metrics(T2, 9_000_000)])).toBe(0);
+      // The older read lands after the insert: it was in flight, so it cannot
+      // confirm, even naming the row.
+      expect(await repo.updateStrategyMetrics(pendingMetrics(T1, 20_000_000, row.id))).toBe(false);
       expect((await stored()).figures_status).toBe("awaiting_metrics");
-      // A refresh that started after the insert confirms it.
+      // A refresh that saw the row and started after the insert confirms it.
       const confirmedAt = afterInsert();
-      expect(await repo.updateStrategyMetricsBatch([metrics(confirmedAt, 9_000_000)])).toBe(1);
+      expect(
+        await repo.updateStrategyMetricsBatch([pendingMetrics(confirmedAt, 9_000_000, row.id)])
+      ).toBe(1);
       row = await stored();
       expect(row.figures_status).toBe("observed");
       expect(row.risk_metadata.tvlUsd).toBe(9_000_000);
       expect(row.metrics_observed_at).toBe(confirmedAt);
     });
 
-    it("refuses a metrics read older than a catalogue rewrite of a pending row", async () => {
-      await repo.upsertStrategy(
-        strategyInput({
-          observedAt: T0,
-          metricsRefreshOwnsFigures: true,
-          riskMetadata: { tvlUsd: 20_000_000 },
-        })
+    it("confirms a pending row only through a refresh that saw it before its read", async () => {
+      coverWithMetricsRefresh();
+      // The insert committed late: a refresh whose read started after its
+      // statement time but before it was visible did not see the row.
+      const row = await repo.upsertStrategy(
+        strategyInput({ observedAt: T0, riskMetadata: { tvlUsd: 9_000_000 } })
       );
-      const metrics = (observedAt: string, tvlUsd: number) => ({
-        provider: "veda" as const,
-        providerReference: "vault-usdc-prime",
-        environment: "sandbox" as const,
-        currentApy: "0.04",
-        riskMetadata: { tvlUsd },
-        observedAt,
-      });
+      if (row === null) throw new Error("missing strategy");
+      const lateRead = pendingMetrics(afterInsert(), 20_000_000, null);
+      expect(await repo.updateStrategyMetrics(lateRead)).toBe(false);
+      expect(await repo.updateStrategyMetricsBatch([lateRead])).toBe(0);
+      expect((await stored()).figures_status).toBe("awaiting_metrics");
+      // The next refresh saw it, so it confirms (single-row fallback too).
+      expect(
+        await repo.updateStrategyMetrics(pendingMetrics(afterInsert(), 9_000_000, row.id))
+      ).toBe(true);
+      expect((await stored()).figures_status).toBe("observed");
+    });
+
+    it("refuses a metrics read older than a catalogue rewrite of a pending row", async () => {
+      coverWithMetricsRefresh();
+      const inserted = await repo.upsertStrategy(
+        strategyInput({ observedAt: T0, riskMetadata: { tvlUsd: 20_000_000 } })
+      );
+      if (inserted === null) throw new Error("missing strategy");
       // A metrics read starts after the insert, then a later catalogue read
       // writes $9M before that metrics response lands.
       const metricsStartedAt = afterInsert();
       const catalogueReadAt = new Date(Date.parse(metricsStartedAt) + 1_000).toISOString();
       await repo.upsertStrategy(
-        strategyInput({
-          observedAt: catalogueReadAt,
-          metricsRefreshOwnsFigures: true,
-          riskMetadata: { tvlUsd: 9_000_000 },
-        })
+        strategyInput({ observedAt: catalogueReadAt, riskMetadata: { tvlUsd: 9_000_000 } })
       );
-      expect(await repo.updateStrategyMetrics(metrics(metricsStartedAt, 20_000_000))).toBe(false);
-      expect(await repo.updateStrategyMetricsBatch([metrics(metricsStartedAt, 20_000_000)])).toBe(
-        0
-      );
+      const older = pendingMetrics(metricsStartedAt, 20_000_000, inserted.id);
+      expect(await repo.updateStrategyMetrics(older)).toBe(false);
+      expect(await repo.updateStrategyMetricsBatch([older])).toBe(0);
       let row = await stored();
       expect(row.figures_status).toBe("awaiting_metrics");
       expect(row.risk_metadata.tvlUsd).toBe(9_000_000);
       // A read no older than that catalogue read confirms it (metrics wins a tie).
-      expect(await repo.updateStrategyMetrics(metrics(catalogueReadAt, 9_500_000))).toBe(true);
+      expect(
+        await repo.updateStrategyMetrics(pendingMetrics(catalogueReadAt, 9_500_000, inserted.id))
+      ).toBe(true);
       row = await stored();
       expect(row.figures_status).toBe("observed");
       expect(row.risk_metadata.tvlUsd).toBe(9_500_000);
     });
 
     it("keeps a pending row unconfirmed when the catalogue retries it", async () => {
-      const input = strategyInput({
-        observedAt: T1,
-        metricsRefreshOwnsFigures: true,
-        riskMetadata: { tvlUsd: 20_000_000 },
-      });
+      coverWithMetricsRefresh();
+      const input = strategyInput({ observedAt: T1, riskMetadata: { tvlUsd: 20_000_000 } });
       await repo.upsertStrategies([input]);
       // The batch committed but its acknowledgement was lost; the lane retries.
       await repo.upsertStrategy(input);
@@ -834,16 +868,9 @@ describe("EarnRepository (postgres)", () => {
       expect(row.catalogue_observed_at).toBe(T2);
       // Only the refresh confirms it.
       const confirmedAt = afterInsert();
-      expect(
-        await repo.updateStrategyMetrics({
-          provider: "veda",
-          providerReference: "vault-usdc-prime",
-          environment: "sandbox",
-          currentApy: "0.04",
-          riskMetadata: { tvlUsd: 9_000_000 },
-          observedAt: confirmedAt,
-        })
-      ).toBe(true);
+      expect(await repo.updateStrategyMetrics(pendingMetrics(confirmedAt, 9_000_000, row.id))).toBe(
+        true
+      );
       row = await stored();
       expect(row.figures_status).toBe("observed");
       expect(row.metrics_observed_at).toBe(confirmedAt);
@@ -858,6 +885,7 @@ describe("EarnRepository (postgres)", () => {
         currentApy: "0.04",
         riskMetadata: { tvlUsd: 9_000_000 },
         observedAt: T1,
+        confirmableStrategyId: null,
       };
       const catalogue = strategyInput({ observedAt: T1, riskMetadata: { tvlUsd: 20_000_000 } });
 
@@ -996,6 +1024,7 @@ describe("EarnRepository (postgres)", () => {
 
       expect(figures).toEqual([
         {
+          id: expect.any(String),
           provider_reference: "a",
           host_cluster: "devnet",
           status: "active",
@@ -1003,6 +1032,7 @@ describe("EarnRepository (postgres)", () => {
           tvl_usd: 1_500_000,
         },
         {
+          id: expect.any(String),
           provider_reference: "b",
           host_cluster: "devnet",
           status: "paused",
@@ -1010,6 +1040,7 @@ describe("EarnRepository (postgres)", () => {
           tvl_usd: null,
         },
         {
+          id: expect.any(String),
           provider_reference: "m",
           host_cluster: "mainnet-beta",
           status: "active",
@@ -1478,6 +1509,7 @@ describe("EarnRepository (postgres)", () => {
       expect(metadataUpdate?.rate_observed_at).toBe(observedAt);
       await repo.updateStrategyMetrics({
         observedAt: new Date().toISOString(),
+        confirmableStrategyId: null,
         provider: "veda",
         providerReference: "vault-usdc-prime",
         environment: "sandbox",
@@ -1487,6 +1519,7 @@ describe("EarnRepository (postgres)", () => {
       expect((await repo.getStrategyById(first.id))?.rate_observed_at).toBe(observedAt);
       await repo.updateStrategyMetrics({
         observedAt: new Date().toISOString(),
+        confirmableStrategyId: null,
         provider: "veda",
         providerReference: "vault-usdc-prime",
         environment: "sandbox",
@@ -1496,6 +1529,7 @@ describe("EarnRepository (postgres)", () => {
       expect((await repo.getStrategyById(first.id))?.rate_observed_at).toBeNull();
       await repo.updateStrategyMetrics({
         observedAt: new Date().toISOString(),
+        confirmableStrategyId: null,
         provider: "veda",
         providerReference: "vault-usdc-prime",
         environment: "sandbox",
@@ -1528,6 +1562,7 @@ describe("EarnRepository (postgres)", () => {
           environment: "sandbox",
           currentApy: null,
           rateObservedAt: observedAt,
+          confirmableStrategyId: null,
           riskMetadata: {},
           observedAt: new Date().toISOString(),
         },
