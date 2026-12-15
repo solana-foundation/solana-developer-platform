@@ -51,6 +51,11 @@ credential fingerprints. Keep both files in `.secrets/fireblocks-qa/` for the
 lifetime of the QA database so retries use the same fingerprints. Do not copy
 a production database or credential file into this stack.
 
+The Compose database defaults to `sdp`. If you have created a separate database
+in the same QA container, export `FIREBLOCKS_QA_DATABASE=sdp_<suffix>` in both
+terminals before starting the stack and running the tests. The launcher and
+the read-only Earn settlement check must use the same database.
+
 In a second terminal, run the following from the same directory.
 
 ```sh

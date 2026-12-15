@@ -427,7 +427,10 @@ function custodyProof(sandbox: Sandbox, wallet: Wallet, operation: Operation) {
       "-U",
       "sdp",
       "-d",
-      "sdp",
+      z
+        .string()
+        .regex(/^sdp(_[a-z0-9_]{1,40})?$/)
+        .parse(process.env.FIREBLOCKS_QA_DATABASE),
       "-v",
       `operation=${identifier.parse(operation.id)}`,
       "-v",

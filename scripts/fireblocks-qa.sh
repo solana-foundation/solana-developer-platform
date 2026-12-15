@@ -4,6 +4,13 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 
+# Keep the application and read-only settlement checks on the same Compose database.
+export FIREBLOCKS_QA_DATABASE="${FIREBLOCKS_QA_DATABASE:-sdp}"
+if [[ ! "$FIREBLOCKS_QA_DATABASE" =~ ^sdp(_[a-z0-9_]{1,40})?$ ]]; then
+  echo "Choose sdp or a dedicated sdp_<suffix> QA database." >&2
+  exit 1
+fi
+
 qa_compose() {
   docker compose -p sdp-fireblocks-qa -f infra/postgres/docker-compose.yml \
     -f scripts/fireblocks-qa.compose.yml "$@"
@@ -51,7 +58,7 @@ case "${1:-}" in
       exit 1
     }
     export CREDENTIAL_FINGERPRINT_PEPPER
-    export DATABASE_URL=postgresql://sdp:sdp@127.0.0.1:55476/sdp REDIS_URL=redis://127.0.0.1:56376
+    export DATABASE_URL="postgresql://sdp:sdp@127.0.0.1:55476/$FIREBLOCKS_QA_DATABASE" REDIS_URL=redis://127.0.0.1:56376
     export SDP_API_RESET_LOCAL_STATE=0 SDP_RELEASE_CHANNEL=experimental
     export SDP_API_PORT=8824 SDP_WORKER_PORT=8826 SDP_SAFE_PROXY_PORT=8828 PORT=3037
     export SDP_API_BASE_URL=http://127.0.0.1:8824 NEXT_PUBLIC_SDP_API_BASE_URL=http://127.0.0.1:8824
