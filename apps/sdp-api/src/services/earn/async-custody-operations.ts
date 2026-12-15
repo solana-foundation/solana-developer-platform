@@ -137,7 +137,16 @@ async function completedOutcome(
   const { env, scope, claim } = input;
   const service = createOperationsService(env);
   try {
-    const receipt = await verifiedAsyncTransactionReceipt(env, row);
+    const receipt = await verifiedAsyncTransactionReceipt(
+      env,
+      row,
+      input.currentRelease
+        ? "events"
+        : input.built.movement === "earn.queued_withdraw_request" &&
+            input.built.provider === "hastra"
+          ? "timestamp"
+          : "receipt"
+    );
     if (input.currentRelease) {
       const decoded = getTransactionDecoder().decode(
         getBase64Encoder().encode(receipt.transaction)

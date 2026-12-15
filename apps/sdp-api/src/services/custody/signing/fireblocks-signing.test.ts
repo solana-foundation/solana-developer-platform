@@ -1304,6 +1304,24 @@ describe("finalized async custody evidence", () => {
     }
   );
 
+  it("repairs an incomplete receipt once and replays event evidence without another chain read", async () => {
+    const { input, row } = await completedExecution();
+    await verifiedAsyncTransactionReceipt(env, row);
+    await getDb(env).execute(
+      "UPDATE custody_async_transactions SET finalized_context = jsonb_set(finalized_context, '{blockTime}', 'null') WHERE id = ?",
+      [row.id]
+    );
+    const incomplete = await input.repository.get(input.externalId);
+    assert.isNotNull(incomplete);
+    const repaired = await verifiedAsyncTransactionReceipt(env, incomplete, "events");
+    expect(repaired.finalizedContext).toEqual({ slot: "50", blockTime: "1", logs: [] });
+    const cached = await input.repository.get(input.externalId);
+    assert.isNotNull(cached);
+    const reads = rpc.calls.length;
+    expect(await verifiedAsyncTransactionReceipt(env, cached, "events")).toEqual(repaired);
+    expect(rpc.calls).toHaveLength(reads);
+  });
+
   it("accepts only the nonce transformation, caches finalized evidence, and never broadcasts", async () => {
     const { input, row, wire } = await completedExecution();
     await expect(verifiedAsyncTransactionReceipt(env, row)).resolves.toEqual({

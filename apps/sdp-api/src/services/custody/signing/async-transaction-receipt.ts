@@ -37,13 +37,24 @@ import type { Env } from "@/types/env";
 export const MAX_CUSTODY_EXECUTION_FEE_LAMPORTS = 1_000_000;
 
 /** Reads finalized chain bytes for accounting only. These bytes must never enter an SDP broadcaster. */
-export async function verifiedAsyncTransactionReceipt(env: Env, row: CustodyAsyncTransactionRow) {
+export async function verifiedAsyncTransactionReceipt(
+  env: Env,
+  row: CustodyAsyncTransactionRow,
+  evidence: "receipt" | "timestamp" | "events" = "receipt"
+) {
   if (row.status !== "completed" || row.signature === null)
     throw conflict("Custody execution has not completed");
   if (row.verification_status === "refused") throw custodyExecutionRefused();
   if (row.verification_status === "failed")
     throw transactionFailed("The custody transaction failed on chain");
-  if (row.verification_status === "verified" && row.finalized_context !== null)
+  const complete = (context: NonNullable<CustodyAsyncTransactionRow["finalized_context"]>) =>
+    (evidence === "receipt" || context.blockTime !== null) &&
+    (evidence !== "events" || context.logs !== undefined);
+  if (
+    row.verification_status === "verified" &&
+    row.finalized_context !== null &&
+    complete(row.finalized_context)
+  )
     return {
       transaction: row.verified_transaction,
       blockHeight: row.executed_block_height,
@@ -118,15 +129,21 @@ export async function verifiedAsyncTransactionReceipt(env: Env, row: CustodyAsyn
   // Preserve the actual inclusion height as chain evidence. Legacy build validation retains
   // its original cutoff; this observed height never becomes the request's approval deadline.
   const blockHeight = block.blockHeight.toString();
-  const recorded = await repository.verified(row, wire, blockHeight, {
+  const logs = evidence === "events" ? (receipt.meta.logMessages ?? undefined) : undefined;
+  const context = {
     slot: receipt.slot.toString(),
-    blockTime: receipt.blockTime === null ? null : receipt.blockTime.toString(),
-  });
+    blockTime: (receipt.blockTime ?? block.blockTime)?.toString() ?? null,
+    ...(logs === undefined ? {} : { logs: [...logs] }),
+  };
+  // A missing timestamp or event list is inconclusive. Never freeze it into a receipt
+  // which would prevent the next observation from completing settlement.
+  if (!complete(context)) throw serviceUnavailable("Waiting for finalized custody evidence");
+  const recorded = await repository.verified(row, wire, blockHeight, context);
   if (recorded.verification_status !== "verified")
     throw conflict("Finalized custody evidence disagrees with the recorded receipt");
   if (recorded.verified_transaction !== wire || recorded.executed_block_height !== blockHeight)
     throw conflict("Finalized custody receipt changed");
-  if (recorded.finalized_context === null)
+  if (recorded.finalized_context === null || !complete(recorded.finalized_context))
     throw serviceUnavailable("Waiting for finalized execution context");
   return {
     transaction: recorded.verified_transaction,
