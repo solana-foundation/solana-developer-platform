@@ -2,12 +2,15 @@
 
 import type { EarnVaultPosition } from "@sdp/types/earn";
 import { isEarnVaultHoldingEmpty } from "@sdp/types/earn";
-import type {
-  EarnCorePosition,
-  EarnCorePositionSummary,
-  EarnCoreStrategy,
+import {
+  type EarnCorePosition,
+  type EarnCorePositionSummary,
+  type EarnCoreStrategy,
+  LIVE_READ_LEDGER_MARGIN_MS,
 } from "@sdp/types/earn-core";
 import { earnBalanceReadContextSchema } from "@sdp/types/earn-wire";
+import type { Operation } from "@sdp/types/operations";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
@@ -55,15 +58,56 @@ function errorMessage(body: unknown, status: number): string {
 }
 
 const LIVE_FEED_REFRESH_MS = 15_000;
+// Stay past the dashboard's 10 s SWR dedupe window on every poll.
+const MIN_EARNINGS_REFRESH_MS = 11_000;
 const IDLE_REFRESH_MS = 120_000;
 const EARN_PAGE_SIZE = 100;
 const EARN_PAGE_LIMIT = 20;
 
-/** Position values poll while holdings exist, with a calmer empty-state cadence. */
+/** A scheduling hint only for holdings where the API withholds just earnings. */
+function latestSettlementMs(
+  read: EarnVaultPositionsRead,
+  operations: readonly Operation[] | undefined
+): number | undefined {
+  if (read.summary?.costBasisCoverage !== "complete" || !operations) return undefined;
+  const pending = new Map<string, string>();
+  for (const position of read.positions) {
+    if (
+      position.earned === null &&
+      position.costBasis != null &&
+      position.tokenValue !== undefined
+    ) {
+      pending.set(position.id, position.custodyWalletId);
+    }
+  }
+  if (pending.size === 0) return undefined;
+
+  let latest: number | undefined;
+  for (const { status, result, updatedAt } of operations) {
+    if (status !== "completed" || !result || !("walletId" in result.source)) continue;
+    if (pending.get(result.positionId) !== result.source.walletId) continue;
+    const updatedAtMs = parseStoredTimestamp(updatedAt);
+    if (!Number.isFinite(updatedAtMs)) continue;
+    if (latest === undefined || updatedAtMs > latest) latest = updatedAtMs;
+  }
+  return latest;
+}
+
+/**
+ * Aim the next one or two live polls just past the ledger margin. The
+ * API alone decides when the balance and principal are safe to compare.
+ */
 export function earnVaultPositionsRefreshInterval(
   read: EarnVaultPositionsRead | undefined
 ): number {
-  return read?.positions.length === 0 ? IDLE_REFRESH_MS : LIVE_FEED_REFRESH_MS;
+  if (read?.positions.length === 0) return IDLE_REFRESH_MS;
+  if (read?.lastSettledAtMs === undefined) return LIVE_FEED_REFRESH_MS;
+  const remaining = read.lastSettledAtMs + LIVE_READ_LEDGER_MARGIN_MS - read.landedAt;
+  if (remaining <= 0 || remaining > LIVE_READ_LEDGER_MARGIN_MS) return LIVE_FEED_REFRESH_MS;
+  // Leave a second for clock skew without delaying a regular poll.
+  const polls = Math.ceil(remaining / LIVE_FEED_REFRESH_MS);
+  const interval = Math.ceil((remaining + 1_000) / polls);
+  return Math.min(LIVE_FEED_REFRESH_MS, Math.max(MIN_EARNINGS_REFRESH_MS, interval));
 }
 
 /**
@@ -270,6 +314,8 @@ export interface EarnVaultPositionsRead {
   lastCertifiedSummary?: EarnCorePositionSummary;
   startedAt: number;
   landedAt: number;
+  /** Fixed per snapshot so a late feed response cannot restart a pending poll. */
+  lastSettledAtMs?: number;
   afterMovementIds?: readonly string[];
   minimumSlot?: number;
   minimumSlotsByPositionId?: ReadonlyMap<string, number>;
@@ -561,7 +607,7 @@ function mergedSummary(
  * refresh reads only the changed positions and withholds the summary, carrying the last certified
  * one, until the next full read.
  */
-export function useEarnVaultPositions() {
+export function useEarnVaultPositions(operations?: readonly Operation[]) {
   const afterMovementIds = useRef<readonly string[]>([]);
   const movementPositionIds = useRef<ReadonlyMap<string, string> | undefined>(undefined);
   const inFlight = useRef(new Map<string, Promise<EarnVaultPositionsRead>>());
@@ -645,16 +691,17 @@ export function useEarnVaultPositions() {
     const running = inFlight.current.get(key);
     if (running) return running;
     const readVersion = ++version.current;
-    const started = readEarnVaultPositions(ids, positionIds).then((incoming) =>
-      merge(incoming, readVersion, false)
-    );
+    const started = readEarnVaultPositions(ids, positionIds).then((incoming) => {
+      const snapshot = merge(incoming, readVersion, false);
+      return { ...snapshot, lastSettledAtMs: latestSettlementMs(snapshot, operations) };
+    });
     const settle = () => {
       if (inFlight.current.get(key) === started) inFlight.current.delete(key);
     };
     inFlight.current.set(key, started);
     started.then(settle, settle);
     return started;
-  }, [merge]);
+  }, [merge, operations]);
   const { data, error, isLoading, mutate } = useCadencedSWR(
     earnQueryKeys.vaultPositions(),
     read,
