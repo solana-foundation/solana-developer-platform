@@ -88,12 +88,11 @@ export function canonicalTransferBatchRequest(
 /**
  * What makes two submissions the SAME batch: the Project, the source wallet, the token,
  * every recipient with its amount (in canonical spelling), and the external reference. Change any one
- * and it is a different batch, not a retry. Recipients are read in canonical
- * order, which is also the order they are SENT in, so this key and the API's
- * own order-sensitive fingerprint agree on what one intent is.
+ * and it is a different batch, not a retry. Recipients are read in the order
+ * given: the canonical order, which is also the order they are SENT in, except
+ * when looking up what the previous release stored ({@link previousReleaseOrder}).
  */
-function transferBatchRequestFingerprint(request: DashboardTransferBatchRequest): string {
-  const canonical = canonicalTransferBatchRequest(request);
+function orderedRequestFingerprint(canonical: DashboardTransferBatchRequest): string {
   return JSON.stringify([
     canonical.projectId,
     canonical.externalId ?? null,
@@ -105,6 +104,23 @@ function transferBatchRequestFingerprint(request: DashboardTransferBatchRequest)
       recipient.amount,
     ]),
   ]);
+}
+
+/**
+ * The canonical request in the order the previous release put its recipients
+ * (`localeCompare`), which differs from code-unit order for some ids in some
+ * locales. A batch that release sent and never settled is stored under this
+ * order, so its key and run name are looked up here too.
+ */
+function previousReleaseOrder(
+  canonical: DashboardTransferBatchRequest
+): DashboardTransferBatchRequest {
+  return {
+    ...canonical,
+    recipients: [...canonical.recipients].sort((a, b) =>
+      a.counterpartyAccountId.localeCompare(b.counterpartyAccountId)
+    ),
+  };
 }
 
 /** Where a blank Reference's generated payout run name is kept, per batch content. */
@@ -128,9 +144,10 @@ function referenceStorage(): Storage | null {
   }
 }
 
+/** @param unnamed - The request in the order its recipients are read in. */
 function referenceStoreName(unnamed: DashboardTransferBatchRequest): string {
   const { externalId: _ignored, ...rest } = unnamed;
-  return `${DEFAULT_REFERENCE_STORE_PREFIX}${storageFingerprint(transferBatchRequestFingerprint(rest))}`;
+  return `${DEFAULT_REFERENCE_STORE_PREFIX}${storageFingerprint(orderedRequestFingerprint(rest))}`;
 }
 
 /**
@@ -149,7 +166,7 @@ function defaultTransferBatchReference(
   day: string
 ): string {
   const { externalId: _ignored, ...rest } = request;
-  return `batch-${day}-${storageFingerprint(transferBatchRequestFingerprint(rest))}`;
+  return `batch-${day}-${storageFingerprint(orderedRequestFingerprint(rest))}`;
 }
 
 /**
@@ -164,14 +181,16 @@ function claimDefaultTransferBatchReference(unnamed: DashboardTransferBatchReque
   const now = new Date();
   const storage = referenceStorage();
   const name = referenceStoreName(unnamed);
-  try {
-    const raw = storage?.getItem(name);
-    const stored = raw ? storedReferenceSchema.safeParse(JSON.parse(raw)) : null;
-    if (stored?.success && now.getTime() - stored.data.savedAtMs < DEFAULT_REFERENCE_TTL_MS) {
-      return stored.data.reference;
+  for (const kept of [name, referenceStoreName(previousReleaseOrder(unnamed))]) {
+    try {
+      const raw = storage?.getItem(kept);
+      const stored = raw ? storedReferenceSchema.safeParse(JSON.parse(raw)) : null;
+      if (stored?.success && now.getTime() - stored.data.savedAtMs < DEFAULT_REFERENCE_TTL_MS) {
+        return stored.data.reference;
+      }
+    } catch {
+      // An unreadable entry is replaced below.
     }
-  } catch {
-    // An unreadable entry is replaced below.
   }
   const reference = defaultTransferBatchReference(unnamed, now.toISOString().slice(0, 10));
   try {
@@ -221,17 +240,12 @@ function releaseDefaultReferenceNamed(reference: string): void {
   }
 }
 
-/** Forgets a settled send's default reference, so the next identical batch is a new run. */
+/**
+ * Forgets a settled send's default reference, so the next identical batch is a
+ * new run. Found by its name, whichever recipient order it was stored under.
+ */
 function releaseDefaultTransferBatchReference(sent: DashboardTransferBatchRequest): void {
-  const storage = referenceStorage();
-  const name = referenceStoreName(sent);
-  try {
-    const raw = storage?.getItem(name);
-    const stored = raw ? storedReferenceSchema.safeParse(JSON.parse(raw)) : null;
-    if (stored?.success && stored.data.reference === sent.externalId) storage?.removeItem(name);
-  } catch {
-    // Left to expire.
-  }
+  if (sent.externalId !== undefined) releaseDefaultReferenceNamed(sent.externalId);
 }
 
 /**
@@ -283,7 +297,7 @@ export async function sendTransferBatchUnderKey(
   t: Translate
 ): Promise<CreateTransferBatchResult> {
   const canonical = nameTransferBatchRequest(request);
-  const fingerprint = transferBatchRequestFingerprint(canonical);
+  const fingerprint = keptTransferBatchFingerprint(canonical);
   // However old the kept key is, the API answers it from the batch's own row
   // (`IDEMPOTENCY_REQUIRED_ROUTES`), so it goes out: a new key could pay again.
   const { key, persisted } = store.claim(fingerprint);
@@ -335,6 +349,20 @@ export async function sendTransferBatchUnderKey(
     if (!isPartiallyFailedTransferBatchStatus(status)) settleKey();
   });
   return result;
+}
+
+/**
+ * The fingerprint this batch's key is kept under: the previous release's
+ * recipient order when only that one holds a key, so a send it could not
+ * confirm is resent under its key. The API orders recipients itself, so the
+ * body's order does not change what it replays.
+ */
+function keptTransferBatchFingerprint(canonical: DashboardTransferBatchRequest): string {
+  const fingerprint = orderedRequestFingerprint(canonical);
+  const previous = orderedRequestFingerprint(previousReleaseOrder(canonical));
+  return previous !== fingerprint && !store.has(fingerprint) && store.has(previous)
+    ? previous
+    : fingerprint;
 }
 
 /** What makes two retry presses the SAME retry: the batch, and the recipients it found failed. */

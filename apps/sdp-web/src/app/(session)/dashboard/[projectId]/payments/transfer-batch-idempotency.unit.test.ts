@@ -10,6 +10,7 @@ import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { z } from "zod";
 import { MOVEMENT_POLL_INTERVAL_MS, resetMovementWatchesForTests } from "@/lib/dashboard-fetch";
+import { storageFingerprint } from "@/lib/idempotency";
 import { KEPT_KEY_WINDOW_MS } from "@/lib/idempotency-key-store";
 import { sentDashboardRequests, stubDashboardFetch } from "@/test/dashboard-fetch";
 import { required } from "@/test/required";
@@ -165,6 +166,43 @@ describe("sendTransferBatchUnderKey", () => {
         claimedAtMs: 1794312000000,
       },
     ]);
+  });
+
+  // The previous release put recipients in `localeCompare` order, which differs from code-unit
+  // order for some ids: a batch it sent and never settled must still be resent under its key and
+  // run name, or the API reads it as a new run and pays everyone again.
+  it("resends a batch the previous release could not confirm under its key and run name", async () => {
+    today("2026-11-10T12:00:00Z");
+    const lower = { counterpartyId: "cp_2", counterpartyAccountId: "acct_a", amount: "2" };
+    const upper = { counterpartyId: "cp_1", counterpartyAccountId: "acct_B", amount: "1.5" };
+    const previousOrder = (externalId: string | null) =>
+      JSON.stringify([
+        "prj_1",
+        externalId,
+        "cwlt_1",
+        BATCH.token,
+        [lower, upper].map((r) => [r.counterpartyId, r.counterpartyAccountId, r.amount]),
+      ]);
+    const digest = storageFingerprint(previousOrder(null));
+    const runName = `batch-2026-11-10-${digest}`;
+    const keptKey = "11111111-1111-4111-8111-111111111111";
+    window.localStorage.setItem(
+      `sdp:payments:transfer-batch:reference:v2:${digest}`,
+      JSON.stringify({ reference: runName, savedAtMs: Date.now() })
+    );
+    window.sessionStorage.setItem(
+      "sdp:idempotency-claims:v2:sdp:payments:transfer-batch:idempotency:v1",
+      JSON.stringify([{ id: previousOrder(runName), value: keptKey, claimedAtMs: Date.now() }])
+    );
+    vi.setSystemTime(new Date("2026-11-11T09:00:00Z"));
+    const fetchMock = stubDashboardFetch(() => answer("confirmed"));
+
+    await sendTransferBatchUnderKey({ ...BATCH, recipients: [lower, upper] }, t);
+
+    const [sent] = sentSends(fetchMock);
+    expect(sent?.idempotencyKey).toBe(keptKey);
+    expect(sent?.body).toMatchObject({ externalId: runName });
+    expect(Object.keys(window.localStorage)).toEqual([]);
   });
 
   it("ignores a run reference stored in the previous format", async () => {

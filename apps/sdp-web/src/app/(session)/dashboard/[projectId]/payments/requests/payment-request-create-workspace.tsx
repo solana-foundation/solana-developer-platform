@@ -28,7 +28,7 @@ import { PAYMENT_REQUESTS_HREF, paymentRequestHref } from "@/lib/payments-routes
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useOutcomeUnknownNotice } from "@/lib/use-outcome-unknown";
 import { noteCreatedRequestLink } from "./created-request-link";
-import { expiresAtForAction, settleExpiresAt } from "./payment-request-expiry";
+import { expiresAtForAction, hasExpiryForAction, settleExpiresAt } from "./payment-request-expiry";
 import { deriveTokenOptions, type PaymentRequestTokenOption } from "./payment-requests-page.data";
 
 const EXPIRY_OPTIONS = [
@@ -313,8 +313,15 @@ function PaymentRequestCreateForm({ wallets, walletsError }: PaymentRequestCreat
     try {
       // One spelling for the key, the frozen expiry and the body: `1.0` and `1`
       // are one request, so a retry after an unknown outcome reuses the first key.
-      const sentAmount = canonicalDecimalAmount(amount.trim());
-      const input = JSON.stringify([wallet.walletId, token.mintAddress, sentAmount, expiry]);
+      // A send the previous release could not confirm was kept under the amount
+      // as typed, so that one is resent as it was.
+      const typed = amount.trim();
+      const inputFor = (spelling: string) =>
+        JSON.stringify([wallet.walletId, token.mintAddress, spelling, expiry]);
+      const canonical = canonicalDecimalAmount(typed);
+      const sentAmount =
+        typed !== canonical && hasExpiryForAction(inputFor(typed)) ? typed : canonical;
+      const input = inputFor(sentAmount);
       // Read from the clock once per action, so a retry resends the same body
       // under the first attempt's key.
       const sentExpiry = expiresAtForAction(input, () => resolveExpiryDate(expiry));

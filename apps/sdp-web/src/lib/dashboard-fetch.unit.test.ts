@@ -347,6 +347,36 @@ describe("dashboardRequest Idempotency-Key per user action (HOO-1918)", () => {
     }
   });
 
+  // A payment request must keep its key across a reload, but only the key record answers a
+  // retry, so an old key is stopped like any other write's.
+  it("sends nothing under an outlived key on a payment-request create", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      openTab(`/dashboard/${SANDBOX_PROJECT.id}/payments/requests/new`);
+      const fetchMock = vi
+        .fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse(201))
+        .mockRejectedValueOnce(new TypeError("network down"));
+      vi.stubGlobal("fetch", fetchMock);
+      const create = () =>
+        dashboardRequest("/api/dashboard/payments/requests", {
+          method: "POST",
+          body: '{"amount":"1"}',
+        });
+
+      await expect(create()).rejects.toThrow("network down");
+      vi.setSystemTime(Date.now() + KEPT_KEY_WINDOW_MS);
+      const stopped = await create();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(stopped.status).toBe(409);
+
+      await create();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(keyOfCall(fetchMock, 1)).not.toBe(keyOfCall(fetchMock, 0));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("holds the key when the request never got an answer", async () => {
     openTab(`/dashboard/${SANDBOX_PROJECT.id}/payments/recurring`);
     const fetchMock = vi
