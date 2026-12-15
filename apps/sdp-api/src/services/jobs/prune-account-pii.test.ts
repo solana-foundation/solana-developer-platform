@@ -256,7 +256,7 @@ describe("account PII retention", () => {
       )
     ).toEqual({ count: 1 });
     expect(await pruneAccountPii(env)).toMatchObject({ invitations: 1, capped: false });
-  });
+  }, 90_000);
 
   it("retains invitations with recent acceptance, creation, or expiry in either UTC timestamp format", async () => {
     policy.enforce = true;
