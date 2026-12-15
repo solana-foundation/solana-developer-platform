@@ -101,11 +101,33 @@ export function formatTickerAmount(
   locale: string,
   bare = false
 ): string {
-  const symbol = bare ? undefined : tokenSymbol(mint);
-  if (isPositiveDecimal(value) && compareUnsignedDecimals(value, "0.01") === -1) {
-    return `<${formatProviderAmount("0.01", locale, symbol, 2, 2)}`;
+  return formatAtPrecision(value, locale, bare ? undefined : tokenSymbol(mint), 2);
+}
+
+/**
+ * Keep up to six places in the position detail. Cutting
+ * 1.999999 down to 1.99 makes a tiny difference look like a whole cent.
+ */
+export function formatPositionAmount(
+  value: string,
+  mint: string,
+  locale: string,
+  bare = false
+): string {
+  return formatAtPrecision(value, locale, bare ? undefined : tokenSymbol(mint), 6);
+}
+
+function formatAtPrecision(
+  value: string,
+  locale: string,
+  symbol: string | undefined,
+  digits: 2 | 6
+): string {
+  const minimum = digits === 2 ? "0.01" : "0.000001";
+  if (isPositiveDecimal(value) && compareUnsignedDecimals(value, minimum) === -1) {
+    return `<${formatProviderAmount(minimum, locale, symbol, digits, 2)}`;
   }
-  return formatProviderAmount(value, locale, symbol, 2, 2);
+  return formatProviderAmount(value, locale, symbol, digits, 2);
 }
 
 /** A percent-unit weight ("23.94" = 23.94%) as a locale percent string, for the strategy
