@@ -20874,7 +20874,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/update-payment-r
 
 `PATCH /v1/payments/recurring-payments/{id}`
 
-Pending records are updated directly. Active metadata and due-date edits are applied in place, while active term, source, destination, or token edits create a replacement Solana subscription, authorize it, cancel the old subscription, and then swap the recurring payment to the replacement records.
+A new source wallet must support synchronous signing. An async-only source returns 400 `BAD_REQUEST` with `details.reason` set to `async_custody_required` before SDP saves the change. Pending records are updated directly. Active metadata and due-date edits are applied in place, while active term, source, destination, or token edits create a replacement Solana subscription, authorize it, cancel the old subscription, and then swap the recurring payment to the replacement records.
 
 Send `expectedUpdatedAt` from the version you reviewed to make the edit apply to that version only: when the recurring payment has changed since, the edit returns `409` `RECURRING_PAYMENT_CHANGED` and changes nothing.
 
@@ -20906,7 +20906,7 @@ Updates a recurring payment. Pending payments are edited directly. Active metada
 
 - **`sourceCustodyWalletId`** · `string` · min length 1 · example `cwlt_example`
 
-  Optional exact replacement SDP Wallet ID (`id` from `GET /v1/wallets`). Provider `walletId`, wallet addresses, and the legacy `sourceWalletId` selector are not accepted. Active replacements require write access to both the old and new source wallets.
+  Optional exact replacement SDP Wallet ID (`id` from `GET /v1/wallets`). Provider `walletId`, wallet addresses, and the legacy `sourceWalletId` selector are not accepted. A new source must support synchronous signing. Active replacements require write access to both the old and new source wallets.
 
 - **`counterpartyId`** · `string` · min length 1 · example `cpty_example`
 
@@ -41203,9 +41203,10 @@ An outbound transfer starts at `processing`, and a successful `POST` usually ans
 
 ## Recurring payments
 
-Choose a wallet that supports synchronous signing. Creating a schedule with an
-async-only source returns `400 BAD_REQUEST` with `details.reason` set to
-`async_custody_required`. SDP saves no schedule.
+Choose a wallet that supports synchronous signing when you create a schedule or
+change its source wallet. An async-only source returns `400 BAD_REQUEST` with
+`details.reason` set to `async_custody_required`. SDP leaves an existing schedule
+unchanged, even if it still awaits activation.
 
 Unless you set `firstCollectionAt`, the first collection is due one billing
 period after activation. When you edit an active schedule in place, sending
@@ -41568,7 +41569,10 @@ A payout run pays many recipients at once: marketplace sellers, payroll, affilia
 
 Batch estimates, execution and retries require a wallet that supports synchronous signing.
 An async-only source returns `400 BAD_REQUEST` with `details.reason` set to
-`async_custody_required`. Use individual transfers with that wallet.
+`async_custody_required`. For individual transfers from an async-only wallet,
+use a bring-your-own-key (BYOK) connection and send SOL or canonical USDC.
+For managed custody or any other token, choose a wallet that supports
+synchronous signing.
 
 One request creates a durable batch, chunks its recipients into Solana transactions, and returns the batch, recipient, and transfer records:
 
