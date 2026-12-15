@@ -1,33 +1,12 @@
-import { ORGANIZATION_STATUSES_THAT_MAY_AUTHENTICATE } from "@sdp/types/organizations";
 import { getDb } from "@/db/client";
+import { earnOrganizationIdsSql } from "@/db/repositories/earn-organizations";
 import { isEarnEnabled } from "@/lib/feature-flags";
 import { logEvent } from "@/runtime/money-path-events";
 import type { Env } from "@/types/env";
 
-const STATUS_PLACEHOLDERS = ORGANIZATION_STATUSES_THAT_MAY_AUTHENTICATE.map(() => "?").join(", ");
-
-/**
- * Whether an organization that may authenticate is allowlisted for Earn's private preview: one
- * unindexed read, at most once per cron run, and only on a deployment where Earn is a preview.
- * Earn's crons register wherever `isEarnServed` holds and wrap their run in {@link whileEarnServed}.
- */
+/** Skip preview jobs when no eligible organization has opted in. */
 export async function anyOrganizationInEarnPreview(env: Env): Promise<boolean> {
-  const row = await getDb(env)
-    .prepare(
-      `SELECT 1 AS allowlisted
-         FROM organizations
-        WHERE status IN (${STATUS_PLACEHOLDERS})
-          -- A malformed settings row (migration 0055 left them in place) reads as no allowlist
-          -- rather than aborting the query for every organization.
-          AND CASE
-                WHEN NULLIF(settings, '') IS NOT NULL AND pg_input_is_valid(settings, 'jsonb')
-                  THEN (settings::jsonb -> 'previewModules') @> jsonb_build_array(?::text)
-                ELSE false
-              END
-        LIMIT 1`
-    )
-    .bind(...ORGANIZATION_STATUSES_THAT_MAY_AUTHENTICATE, "earn")
-    .first<{ allowlisted: number }>();
+  const row = await getDb(env).queryOne(`${earnOrganizationIdsSql(true)} LIMIT 1`);
   return row !== null;
 }
 

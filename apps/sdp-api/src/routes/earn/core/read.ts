@@ -213,7 +213,8 @@ function positionSummary(
   discoveredIds: ReadonlySet<string>,
   observedIds: ReadonlySet<string>,
   principals: ReadonlyMap<string, EarnSettledPrincipal | null>,
-  query: z.output<typeof earnPositionsQuerySchema>
+  query: z.output<typeof earnPositionsQuerySchema>,
+  unavailable: readonly EarnPositionHolding[]
 ): EarnCorePositionSummary | undefined {
   if (!query.includeSummary) return undefined;
   // Historical wallet-ID and owner-address claims can name one physical holding.
@@ -241,6 +242,7 @@ function positionSummary(
     }
   }
   const entries = [...unique.values()];
+  for (const holding of unavailable) entries.push({ holding, claims: [null] });
   const scope = entries.map((entry) => entry.holding);
   const unknownCostBasisPositionCount = scope.filter(
     (holding) => holding.costBasisKnown === false
@@ -399,6 +401,12 @@ async function loadEarnPositions(
   const discoverySource = discoverySourceOf(query);
   const discoveryCatalogue =
     query.discover || routes.length > 0 ? await readCatalogue() : undefined;
+  const customers = customerPositionRows(
+    routes,
+    discoveryCatalogue ?? [],
+    { ...scope, projectId },
+    page.rows
+  );
   const discoveredRows =
     discoveryCatalogue && discoverySource
       ? buildDiscoveredEarnPositionRows(
@@ -411,8 +419,9 @@ async function loadEarnPositions(
           },
           page.rows
         )
-      : customerPositionRows(routes, discoveryCatalogue ?? [], { ...scope, projectId }, page.rows);
+      : customers.rows;
   const discoveredIds = new Set(discoveredRows.map((row) => row.id));
+  for (const holding of customers.unavailable) discoveredIds.add(holding.id);
   const candidateRows =
     discoveredRows.length > 0 ? [...page.rows, ...discoveredRows].sort(newestFirst) : page.rows;
   const addresses = new Map(wallets.map((wallet) => [wallet.id, wallet.publicKey]));
@@ -505,7 +514,15 @@ async function loadEarnPositions(
           minimumSlot: balanceContext.minimumSlot,
         }
       : undefined,
-    summary: positionSummary(holdings, live, discoveredIds, observedIds, principals, query),
+    summary: positionSummary(
+      holdings,
+      live,
+      discoveredIds,
+      observedIds,
+      principals,
+      query,
+      customers.unavailable
+    ),
     coverage: query.discover ? "integrated_catalogue_positions" : "sdp_tracked_positions",
     discovery: query.discover
       ? {

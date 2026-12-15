@@ -64,6 +64,7 @@ import { app } from "@/index";
 import { AppError } from "@/lib/errors";
 import { decideMovement, readMoneyAdmissionFacts } from "@/lib/money-admission";
 import * as meteredQuota from "@/middleware/metered-quota";
+import { earnPositionsResponseSchema } from "@/openapi/schemas/earn-core";
 import * as admission from "@/routes/earn/handlers/admission";
 import * as catalogue from "@/routes/earn/strategy-catalogue";
 import { AuditService } from "@/services/audit.service";
@@ -802,15 +803,46 @@ describe("Earn customer balances", () => {
     expect(mocks.sign).not.toHaveBeenCalled();
   });
 
-  it("never redirects a watch to new assets or reports a partial total as complete", async () => {
+  it("keeps a reordered mint live and counts only the replaced instrument as unavailable", async () => {
     await prepare();
     await refresh();
-    await getDb(env).execute("UPDATE earn_strategies SET share_mint = ? WHERE id = ?", [
-      VAULT,
-      strategyId,
-    ]);
-    expect((await dashboard()).status).toBe(503);
+    const db = getDb(env);
+    await db.execute("UPDATE earn_strategies SET share_mint = ? WHERE id = ?", [VAULT, strategyId]);
+    expect(await (await dashboard()).json()).toMatchObject({
+      data: { summary: { positionCount: 1, unavailablePositionCount: 1 } },
+    });
     expect(mocks.readPositions).toHaveBeenCalledOnce();
+
+    // Two funded watches can have the same owner and strategy after a sync.
+    expect((await request("earn/deposit", "POST", depositBody("10"), "new-share")).status).toBe(
+      202
+    );
+    await db.execute("UPDATE earn_customer_routes SET status = 'active' WHERE share_mint = ?", [
+      VAULT,
+    ]);
+    await db.execute(
+      "UPDATE earn_strategies SET share_mint = ?, deposit_mints = ?::jsonb WHERE id = ?",
+      [SHARE, JSON.stringify([VAULT, TOKEN]), strategyId]
+    );
+    const result = await dashboard();
+    expect(result.status, await result.clone().text()).toBe(200);
+    const { summary } = earnPositionsResponseSchema.parse(await result.json()).data;
+    expect(summary).toMatchObject({
+      positionCount: 2,
+      unavailablePositionCount: 1,
+      walletCount: 1,
+      totalsByToken: [{ tokenMint: TOKEN, unavailablePositionCount: 1 }],
+    });
+    expect(summary?.totalsByToken[0]).not.toHaveProperty("tokenValue");
+    const positions = summary?.totalsByStrategy[0]?.positions;
+    expect(positions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ shareMint: SHARE, tokenValue: "1100" }),
+        expect.objectContaining({ shareMint: VAULT, createdAt: null, discovered: true }),
+      ])
+    );
+    expect(new Set(positions?.map(({ id }) => id)).size).toBe(2);
+    expect(mocks.readPositions).toHaveBeenCalledTimes(2);
   });
 
   it("handles a late deposit, an external partial exit, unreadable balances and a full exit", async () => {
@@ -819,7 +851,11 @@ describe("Earn customer balances", () => {
     expect(await routes()).toEqual([expect.objectContaining({ status: "active" })]);
     balance = "0";
     await refresh(100);
-    expect(await routes()).toEqual([expect.objectContaining({ status: "pending" })]);
+    // Keep the watch through the original blockhash but show the live zero.
+    expect(await routes()).toEqual([expect.objectContaining({ status: "active" })]);
+    expect(await (await dashboard()).json()).toMatchObject({
+      data: { summary: { positionCount: 0 } },
+    });
     balance = "5";
     await refresh();
     balance = "2";
@@ -893,21 +929,105 @@ describe("Earn customer balances", () => {
     expect(mocks.broadcast).toHaveBeenCalledOnce();
   });
 
+  it("keeps checking after blockhash expiry, then finds a balance within 24 hours", async () => {
+    await prepare();
+    balance = "0";
+    await refresh();
+    expect(await routes()).toEqual([expect.objectContaining({ status: "pending" })]);
+    await getDb(env).execute(
+      "UPDATE earn_customer_routes SET prepared_at = now() - interval '23 hours'"
+    );
+    balance = "5";
+    await refresh();
+    expect(await (await dashboard()).json()).toMatchObject({
+      data: { summary: { totalsByToken: [{ tokenValue: "5" }] } },
+    });
+    expect(clusterRpc.calls.filter(({ method }) => method === "getEpochInfo")).toHaveLength(2);
+    expect(mocks.readPositions).toHaveBeenCalledTimes(3);
+  });
+
+  it("retires a funded route on a full exit without another 24-hour window", async () => {
+    await prepare();
+    await refresh(90);
+    balance = "0";
+    await refresh(100);
+    await refresh();
+    expect(await routes()).toEqual([expect.objectContaining({ status: "archived" })]);
+  });
+
+  it("stops polling an unfunded route at 24 hours, even after a replay", async () => {
+    await prepare();
+    await getDb(env).execute(
+      "UPDATE earn_customer_routes SET prepared_at = now() - interval '24 hours'"
+    );
+    await prepare();
+    await refresh();
+    expect(await routes()).toEqual([expect.objectContaining({ status: "archived" })]);
+    expect(mocks.readPositions).not.toHaveBeenCalled();
+    expect(clusterRpc.calls.some(({ method }) => method === "getEpochInfo")).toBe(false);
+  });
+
+  it("skips inactive tenants and checks preview access for each project", async () => {
+    await prepare();
+    const db = getDb(env);
+    const other = await seedEarnAuthzTenant(env, "customer_preview", { environment: "sandbox" });
+    const allow = (id: string) =>
+      db.execute("UPDATE organizations SET settings = ? WHERE id = ?", [
+        JSON.stringify({ previewModules: ["earn"] }),
+        id,
+      ]);
+    await allow(other.org.id);
+    expect(await claimCustomerRoutes(db, "sandbox", true)).toEqual([]);
+    await allow(tenant.org.id);
+    await db.execute("UPDATE projects SET status = 'archived' WHERE id = ?", [tenant.project.id]);
+    expect(await claimCustomerRoutes(db, "sandbox", true)).toEqual([]);
+    await db.execute("UPDATE projects SET status = 'active' WHERE id = ?", [tenant.project.id]);
+    expect(await claimCustomerRoutes(db, "sandbox", true)).toHaveLength(1);
+    await db.execute("UPDATE organizations SET status = 'deleted' WHERE id = ?", [tenant.org.id]);
+    await refresh();
+    expect(mocks.readPositions).not.toHaveBeenCalled();
+  });
+
+  it("prioritizes new preparations over a full backlog and backs off funded watches", async () => {
+    await prepare();
+    const db = getDb(env);
+    await db.execute(
+      `INSERT INTO earn_customer_routes
+         (build_id, organization_id, project_id, environment, owner_address, strategy_id,
+          provider, vault_address, token_mint, share_mint, last_valid_block_height, status, next_check_at)
+       SELECT 'older-' || n, organization_id, project_id, environment, 'owner-' || n, strategy_id,
+              provider, vault_address, token_mint, share_mint, last_valid_block_height, 'active', now() - interval '1 hour'
+         FROM earn_customer_routes CROSS JOIN generate_series(1, 128) n`
+    );
+    const batch = await claimCustomerRoutes(db, "sandbox", false);
+    expect(batch).toHaveLength(128);
+    expect(batch.some((route) => route.owner_address === owner)).toBe(true);
+    expect(
+      await db.queryOne(
+        `SELECT count(*)::int AS deferred FROM earn_customer_routes
+        WHERE next_check_at > now() + interval '14 minutes' AND status = 'active'`
+      )
+    ).toEqual({ deferred: 127 });
+    expect(await claimCustomerRoutes(db, "sandbox", false)).toHaveLength(1);
+  });
+
   it("fences an old observation when a new preparation renews the route", async () => {
     await prepare();
     const db = getDb(env);
-    expect(await claimCustomerRoutes(db, "production")).toEqual([]);
-    const [claim] = await claimCustomerRoutes(db, "sandbox");
+    expect(await claimCustomerRoutes(db, "production", false)).toEqual([]);
+    const [claim] = await claimCustomerRoutes(db, "sandbox", false);
     if (!claim) throw new Error("Missing customer route");
-    expect(await claimCustomerRoutes(db, "sandbox")).toEqual([]);
+    expect(await claimCustomerRoutes(db, "sandbox", false)).toEqual([]);
+    await db.execute("UPDATE earn_customer_routes SET prepared_at = now() - interval '25 hours'");
     expect((await request("earn/deposit", "POST", depositBody("10"), "renew")).status).toBe(202);
     await reconcileCustomerRoutes(db, [
-      { build_id: claim.build_id, lease: claim.lease, held: false, expired: true },
+      { build_id: claim.build_id, lease: claim.lease, held: true, expired: true },
     ]);
-    expect(await routes()).toHaveLength(1);
+    expect(await routes()).toEqual([expect.objectContaining({ status: "pending" })]);
     balance = "0";
     await refresh();
-    expect(await routes()).toEqual([expect.objectContaining({ status: "archived" })]);
+    expect(await routes()).toEqual([expect.objectContaining({ status: "pending" })]);
+    expect(mocks.readPositions).toHaveBeenCalledOnce();
   });
 });
 

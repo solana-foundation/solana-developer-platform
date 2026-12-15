@@ -365,7 +365,7 @@ export interface EarnWalletPositionSummary {
   totalsByToken: EarnWalletTokenTotal[];
 }
 
-/** Only open watches are polled. Active ones have a finalized holding. */
+/** Only open watches are polled. Active ones have seen a finalized holding. */
 export const EARN_OPEN_CUSTOMER_ROUTE_STATUSES = ["pending", "active"] as const;
 export const EARN_CUSTOMER_ROUTE_STATUSES = [
   ...EARN_OPEN_CUSTOMER_ROUTE_STATUSES,
@@ -375,7 +375,7 @@ export type EarnCustomerRouteStatus = (typeof EARN_CUSTOMER_ROUTE_STATUSES)[numb
 
 /** Allowed sources by target. Only a new preparation can reopen an archive. */
 export const EARN_CUSTOMER_ROUTE_TRANSITIONS = {
-  pending: ["active", "archived"],
+  pending: ["archived"],
   active: ["pending"],
   archived: EARN_OPEN_CUSTOMER_ROUTE_STATUSES,
 } as const satisfies Record<EarnCustomerRouteStatus, readonly EarnCustomerRouteStatus[]>;

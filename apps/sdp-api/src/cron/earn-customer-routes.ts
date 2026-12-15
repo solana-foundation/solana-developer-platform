@@ -7,6 +7,7 @@ import {
   claimCustomerRoutes,
   reconcileCustomerRoutes,
 } from "@/db/repositories/earn-customer-routes.repository";
+import { isEarnEnabled } from "@/lib/feature-flags";
 import { isEarnServed } from "@/lib/private-preview";
 import {
   hydrateVaultPositions,
@@ -19,7 +20,11 @@ import { whileEarnServed } from "./earn-served";
 /** Keep membership only. Customers reads amounts live with the other positions. */
 export async function refreshEarnCustomerRoutes(env: Env) {
   const db = getDb(env);
-  const routes = await claimCustomerRoutes(db, currentClusterScope().environment);
+  const routes = await claimCustomerRoutes(
+    db,
+    currentClusterScope().environment,
+    !isEarnEnabled(env)
+  );
   if (!routes.length) return;
   // Never retire an empty route while a preparation can still land or from
   // a balance read older than the bank that established blockhash expiry.

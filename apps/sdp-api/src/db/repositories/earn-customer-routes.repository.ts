@@ -3,8 +3,10 @@ import {
   EARN_CUSTOMER_ROUTE_TRANSITIONS,
   EARN_OPEN_CUSTOMER_ROUTE_STATUSES,
 } from "@sdp/types/earn";
+import { PROJECT_STATUSES_THAT_MAY_AUTHENTICATE } from "@sdp/types/projects";
 import type { DatabaseExecutor } from "@/db/client";
 import { sqlLiteralList } from "@/db/postgres-utils";
+import { earnOrganizationIdsSql } from "./earn-organizations";
 import type { OperationRecord, OperationScope } from "./operations.repository";
 
 /** Only an admitted owner deposit can start a watch. Discarded builds and
@@ -32,8 +34,9 @@ export async function watchEarnCustomerRoute(tx: DatabaseExecutor, record: Opera
                   provider, vault_address, token_mint, share_mint)
      DO UPDATE SET build_id = EXCLUDED.build_id, strategy_id = EXCLUDED.strategy_id,
        last_valid_block_height = GREATEST(route.last_valid_block_height, EXCLUDED.last_valid_block_height),
-       status = CASE WHEN route.status = 'archived' THEN 'pending' ELSE route.status END,
-       next_check_at = now()`,
+       status = CASE WHEN route.status IN (${sqlLiteralList(EARN_CUSTOMER_ROUTE_TRANSITIONS.pending)})
+                     THEN 'pending' ELSE route.status END,
+       prepared_at = EXCLUDED.prepared_at, next_check_at = NULL`,
     [
       operation.buildRef.id,
       scope.organizationId,
@@ -54,9 +57,14 @@ export interface CustomerRoute {
   share_mint: string;
 }
 
+export interface ActiveCustomerRoute extends CustomerRoute {
+  prepared_at: string;
+}
+
 export function listActiveCustomerRoutes(db: DatabaseExecutor, scope: OperationScope) {
-  return db.queryMany<CustomerRoute>(
-    `SELECT owner_address, strategy_id, provider, vault_address, token_mint, share_mint
+  return db.queryMany<ActiveCustomerRoute>(
+    `SELECT owner_address, strategy_id, provider, vault_address, token_mint, share_mint,
+            sdp_format_timestamp(prepared_at) AS prepared_at
        FROM earn_customer_routes
       WHERE organization_id = ? AND project_id = ? AND environment = ? AND status = 'active'`,
     [scope.organizationId, scope.projectId, scope.environment]
@@ -69,28 +77,50 @@ interface CustomerRouteClaim extends CustomerRoute {
   lease: string;
 }
 
-/** Claim oldest first. Shuffle just this batch so a slow provider cannot
- * keep the same owners at the back of the shared read deadline. */
-export function claimCustomerRoutes(db: DatabaseExecutor, environment: SdpEnvironment) {
+/** New preparations first, then oldest due. A wallet can replace the prepared
+ * blockhash, so give it 24 hours to fund. Shuffle just this batch so a slow
+ * provider cannot keep the same owners at the back of the read deadline. */
+export function claimCustomerRoutes(
+  db: DatabaseExecutor,
+  environment: SdpEnvironment,
+  previewOnly: boolean
+) {
   return db.queryMany<CustomerRouteClaim>(
     `WITH claimed AS (
-       UPDATE earn_customer_routes AS route SET next_check_at = now() + interval '1 minute'
+       UPDATE earn_customer_routes AS route
+          SET status = CASE
+                WHEN route.status = 'pending' AND route.prepared_at <= now() - interval '24 hours'
+                  THEN 'archived'
+                ELSE route.status
+              END,
+              next_check_at = now() + CASE
+                WHEN route.status = 'pending' AND route.prepared_at > now() - interval '5 minutes'
+                  THEN interval '1 minute'
+                WHEN route.status = 'pending' AND route.prepared_at > now() - interval '1 hour'
+                  THEN interval '5 minutes'
+                ELSE interval '15 minutes'
+              END
         WHERE build_id IN (
-          SELECT build_id FROM earn_customer_routes
-           WHERE environment = ? AND next_check_at <= now()
-             AND status IN (${sqlLiteralList(EARN_OPEN_CUSTOMER_ROUTE_STATUSES)})
-           ORDER BY next_check_at, build_id LIMIT 128 FOR UPDATE SKIP LOCKED
+          SELECT r.build_id FROM earn_customer_routes r
+            JOIN projects p ON p.id = r.project_id AND p.organization_id = r.organization_id
+                           AND p.environment = r.environment
+           WHERE r.environment = ? AND (r.next_check_at IS NULL OR r.next_check_at <= now())
+             AND r.status IN (${sqlLiteralList(EARN_OPEN_CUSTOMER_ROUTE_STATUSES)})
+             AND p.status IN (${sqlLiteralList(PROJECT_STATUSES_THAT_MAY_AUTHENTICATE)})
+             AND r.organization_id IN (${earnOrganizationIdsSql(previewOnly)})
+           ORDER BY r.next_check_at NULLS FIRST, r.prepared_at, r.build_id
+           LIMIT 128 FOR UPDATE OF r SKIP LOCKED
         )
-        RETURNING route.build_id, route.owner_address, route.strategy_id, route.provider,
+        RETURNING route.status, route.build_id, route.owner_address, route.strategy_id, route.provider,
                   route.vault_address, route.token_mint, route.share_mint,
                   route.last_valid_block_height, route.next_check_at::text AS lease
-     ) SELECT * FROM claimed ORDER BY random()`,
+     ) SELECT * FROM claimed WHERE status <> 'archived' ORDER BY random()`,
     [environment]
   );
 }
 
-/** Cron owns only open routes, the sources eligible for archival. A tracked
- * position takes over once no prepared deposit can still land. */
+/** Only a previously funded watch can exit. A finalized tracked position
+ * takes over once the original deposit can no longer land. */
 export async function reconcileCustomerRoutes(
   db: DatabaseExecutor,
   observations: readonly { build_id: string; lease: string; held: boolean; expired: boolean }[]
@@ -102,7 +132,7 @@ export async function reconcileCustomerRoutes(
        AS o(build_id text, lease timestamptz, held boolean, expired boolean)
         ON r.build_id = o.build_id AND r.next_check_at = o.lease
        AND r.status IN (${sqlLiteralList(EARN_CUSTOMER_ROUTE_TRANSITIONS.archived)})
-     WHEN MATCHED AND o.expired AND (NOT o.held OR EXISTS (
+     WHEN MATCHED AND o.expired AND ((r.status = 'active' AND NOT o.held) OR EXISTS (
        SELECT 1 FROM earn_positions p
         WHERE p.organization_id = r.organization_id AND p.project_id = r.project_id
           AND p.environment = r.environment AND p.owner_address = r.owner_address
@@ -116,10 +146,7 @@ export async function reconcileCustomerRoutes(
      )) THEN UPDATE SET status = 'archived'
      WHEN MATCHED AND o.held
        AND r.status IN (${sqlLiteralList(EARN_CUSTOMER_ROUTE_TRANSITIONS.active)})
-       THEN UPDATE SET status = 'active'
-     WHEN MATCHED AND NOT o.held
-       AND r.status IN (${sqlLiteralList(EARN_CUSTOMER_ROUTE_TRANSITIONS.pending)})
-       THEN UPDATE SET status = 'pending'`,
+       THEN UPDATE SET status = 'active'`,
     [JSON.stringify(observations)]
   );
 }
