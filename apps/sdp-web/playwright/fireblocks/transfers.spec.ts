@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { isFireblocksTransactionCancelled } from "@sdp/types/fireblocks";
 import {
   ONCHAIN_TRANSFER_SETTLED_STATUSES,
   TRANSFER_CHAIN_VERDICT_STATUSES,
@@ -97,10 +98,20 @@ test("native SOL transfer reflects the decision of a 2-of-3 Fireblocks quorum @t
     expect(await approvals.vote("A", intent, fireblocksId, "approve")).toBe("already-approved");
     await assertPartialQuorum();
 
-    if (config.scenario === "approve")
-      expect(await approvals.vote("B", intent, fireblocksId, "approve")).toBe("submitted");
-    if (config.scenario === "reject")
-      expect(await approvals.vote("B", intent, fireblocksId, "reject")).toBe("submitted");
+    const scenario = config.scenario;
+    switch (scenario) {
+      case "approve":
+      case "reject":
+        expect(await approvals.vote("B", intent, fireblocksId, scenario)).toBe("submitted");
+        break;
+      case "expire":
+        // Leave the second vote outstanding until Fireblocks times out.
+        break;
+      default: {
+        const unexpected: never = scenario;
+        throw new Error(`Unexpected quorum scenario: ${unexpected}`);
+      }
+    }
 
     let settled = submitted;
     await expect
@@ -116,7 +127,7 @@ test("native SOL transfer reflects the decision of a 2-of-3 Fireblocks quorum @t
       )
       .toBe(true);
 
-    if (config.scenario === "approve") {
+    if (scenario === "approve") {
       expect(ONCHAIN_TRANSFER_SETTLED_STATUSES).toContain(settled.status);
       if (!settled.signature) throw new Error("Confirmed SDP transfer has no signature");
       expect(settled.fireblocks).toMatchObject({
@@ -131,14 +142,15 @@ test("native SOL transfer reflects the decision of a 2-of-3 Fireblocks quorum @t
     } else {
       expect(settled.status).toBe("failed");
       const provider = await approvals.transaction("A", intent);
-      if (config.scenario === "reject") {
-        expect(provider.status).toMatch(/^(CANCELLED|REJECTED)$/);
+      if (scenario === "reject") {
+        if (!isFireblocksTransactionCancelled(provider.status))
+          expect(provider.status).toBe("REJECTED");
         expect(provider.subStatus).toBe("REJECTED_BY_USER");
       } else {
         expect(provider).toMatchObject({ status: "FAILED", subStatus: "TIMEOUT" });
       }
       expect(provider.txHash || null).toBeNull();
-      expect(await sdp.get(id)).toMatchObject({
+      expect(settled).toMatchObject({
         signature: null,
         fireblocks: {
           transactionId: fireblocksId,
