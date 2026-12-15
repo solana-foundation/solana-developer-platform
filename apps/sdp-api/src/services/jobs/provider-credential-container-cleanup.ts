@@ -28,7 +28,7 @@ function relativeVersionRef(ref: string): string {
   return ref.replace(/^projects\/[^/]+\//, "");
 }
 
-/** One retained owner schedules a container; cancelled attempts never close its inventory. */
+/** The owner throttles retries. Work can come from any credential sharing its secret. */
 export async function scanGcpCredentialContainers(
   env: Env,
   options: { now?: Date; limit?: number; deadlineMs?: number } = {}
@@ -182,12 +182,45 @@ export async function scanGcpCredentialContainers(
   async function scan(owner: CredentialSecretContainerRow): Promise<void> {
     await store.cancelStaleCreations(owner);
     checkDeadline();
-    assertContainerOwnership(owner, await store.listContainerCredentials(owner.secret_ref));
+    const rows = await store.listContainerCredentials(owner.secret_ref);
+    assertContainerOwnership(owner, rows);
     checkDeadline();
     const handled = new Set<string>();
     await cleanupPending(owner, handled);
 
     checkDeadline();
+    // A writer may still adopt its version. Cancellation or finalization decides
+    // whether a subsequent tick needs an inventory at all.
+    if (rows.some((row) => row.status === "creating")) {
+      result.skipped += 1;
+      return;
+    }
+    const initial = rows.find((row) => row.id === owner.id);
+    if (!initial) throw new Error("Missing credential container owner");
+    if (initial.initial_cleanup === "fireblocks_key") {
+      // The join writes a separate version. The CSR identifies the old key even
+      // before Secret Manager's version listing catches up.
+      const key = await store.fireblocksKeyVersion(owner);
+      checkDeadline();
+      if (
+        owner.provider !== "fireblocks" ||
+        !relativeVersionRef(key).startsWith(`${relativeVersionRef(owner.secret_ref)}/versions/`) ||
+        rows.some(
+          (row) =>
+            row.secret_version_ref !== null &&
+            relativeVersionRef(row.secret_version_ref) === relativeVersionRef(key)
+        )
+      ) {
+        throw new Error("Fireblocks setup key is not an unreferenced version of this secret");
+      }
+      await destroyVersion(owner, key);
+      result.cleaned += 1;
+      handled.add(key);
+      checkDeadline();
+      await store.completeInitialCleanup(owner, now);
+      checkDeadline();
+    }
+    if (initial.initial_cleanup !== "inventory" && !rows.some((row) => row.unknown_write)) return;
     const versions = await listCredentialVersions(env, owner.secret_ref, signal);
     checkDeadline();
     // Decisions use a fresh primary-DB snapshot AFTER the inventory.
@@ -205,6 +238,14 @@ export async function scanGcpCredentialContainers(
         failure(owner, error, version.ref);
       }
     }
+    checkDeadline();
+    if (
+      initial.initial_cleanup === "inventory" &&
+      !failed.has(owner.secret_ref) &&
+      !credentials.some((row) => row.status === "creating")
+    ) {
+      await store.completeInitialCleanup(owner, now);
+    }
   }
 
   if (expired()) return { ...result, deadlineReached: true, deferred: 0 };
@@ -220,7 +261,7 @@ export async function scanGcpCredentialContainers(
   for (const [index, owner] of owners.entries()) {
     try {
       checkDeadline();
-      // Fixed revisit time, not a lease: no completion write can clobber a later scan.
+      // Claim before contacting Safe Proxy, including when retrying a failed destroy.
       if (!(await store.advanceContainerScan(owner, now))) continue;
       checkDeadline();
       await scan(owner);

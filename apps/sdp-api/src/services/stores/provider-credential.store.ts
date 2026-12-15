@@ -1100,10 +1100,10 @@ export class ProviderCredentialStore {
          secret_ref, secret_version_ref,
          credential_fingerprint, display_metadata, status, credential_version,
          rotated_from_provider_credential_id, idempotency_key,
-         idempotency_fingerprint, created_by, secret_next_scan_at
+         idempotency_fingerprint, created_by, secret_next_scan_at, secret_initial_cleanup
        ) VALUES (
          ?, ?, ?, ?, ?, ?, ?,
-         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN clock_timestamp() ELSE NULL END
+         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN clock_timestamp() ELSE NULL END, ?
        )
        RETURNING id, organization_id, project_id, provider, label, scope, scope_key,
                  display_metadata, status, credential_version,
@@ -1128,6 +1128,8 @@ export class ProviderCredentialStore {
         params.idempotencyFingerprint,
         params.createdBy,
         params.ownsGcpContainer ?? false,
+        // A Fireblocks join leaves the generated signing key alongside the joined version.
+        params.ownsGcpContainer && params.provider === "fireblocks" ? "fireblocks_key" : null,
       ]
     );
 

@@ -26,6 +26,7 @@ import { trackFireblocksProposals } from "@/services/custody/fireblocks-proposal
 import { eraseExpiredFireblocksCsrs } from "@/services/custody/fireblocks-registration.service";
 import { checkDueProviderPolicies } from "@/services/custody/provider-policy";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
+import { scanGcpCredentialContainers } from "@/services/jobs/provider-credential-container-cleanup";
 import { reconcileFireblocksProposals } from "@/services/jobs/reconcile-fireblocks-proposals";
 import { ProviderCredentialSecretCleanupStore } from "@/services/stores/provider-credential-secret-cleanup.store";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
@@ -820,6 +821,12 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     expect(await csrStatuses([fields.signingKeyId])).toEqual({
       [fields.signingKeyId]: "archived",
     });
+    const now = new Date(Date.now() + 60_000);
+    expect((await scanGcpCredentialContainers(testEnv, { now })).cleaned).toBe(1);
+    expect(safeProxy.destroyed).toEqual([csr.key_version_ref]);
+    expect(safeProxy.liveVersions(secretRef)).toEqual([`${secretRef}/versions/2`]);
+    expect(await cleanup.listDueContainers(new Date(now.getTime() + 300_000), 10)).toEqual([]);
+    expect(safeProxy.spies.list).not.toHaveBeenCalled();
   });
 });
 

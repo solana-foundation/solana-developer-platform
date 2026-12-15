@@ -775,6 +775,10 @@ export const FIREBLOCKS_CSR_OPEN_STATUSES = [
   "active",
 ] as const satisfies readonly FireblocksCsrStatus[];
 
+/** One-time cleanup owed by a credential container. A settled container has no initial work. */
+export const CREDENTIAL_SECRET_INITIAL_CLEANUPS = ["inventory", "fireblocks_key"] as const;
+export type CredentialSecretInitialCleanup = (typeof CREDENTIAL_SECRET_INITIAL_CLEANUPS)[number];
+
 /** State of one stored version of a provider credential's secret, the same in every credential store. */
 export const CREDENTIAL_SECRET_VERSION_STATES = [
   "enabled",

@@ -1,4 +1,4 @@
-import { BYOK_CUSTODY_PROVIDERS } from "@sdp/types/custody";
+import { BYOK_CUSTODY_PROVIDERS, type CredentialSecretInitialCleanup } from "@sdp/types/custody";
 import type { DatabaseExecutor } from "@/db/client";
 import { sqlLiteralList } from "@/db/postgres-utils";
 
@@ -13,6 +13,11 @@ export interface RetainedProviderCredentialSecretRow {
   secret_ref: string | null;
   secret_version_ref: string | null;
   secret_retention_expires_at: string | null;
+}
+
+interface ContainerCredential extends RetainedProviderCredentialSecretRow {
+  unknown_write: boolean;
+  initial_cleanup: CredentialSecretInitialCleanup | null;
 }
 
 export interface CredentialSecretContainerRow {
@@ -41,24 +46,43 @@ const RETENTION_DUE = `(${RETENTION_INSTANT} IS NOT NULL AND (
     WHERE child.rotated_from_provider_credential_id = pc.id AND child.status = 'active')))`;
 const GCP_TERMINAL = `(pc.status IN ('failed_validation', 'deactivated')
   OR (pc.status = 'retired' AND (pc.secret_retention_expires_at IS NULL OR ${RETENTION_DUE})))`;
+// A cancelled write with no acknowledgement can land after an empty inventory.
+// Its row keeps the whole shared container armed, even after a legacy absence
+// decision. A late acknowledgement switches it to exact-version cleanup.
+const UNKNOWN_WRITE = `pc.status = 'deactivated' AND pc.secret_version_ref IS NULL
+  AND pc.last_failure_code = 'secret_creation_abandoned'`;
+const EXACT_CLEANUP = `pc.secret_version_ref IS NOT NULL AND pc.secret_cleanup_completed_at IS NULL
+  AND pc.secret_cleanup_outcome IS DISTINCT FROM 'confirmed_destroyed'
+  AND ${GCP_TERMINAL} AND ${GCP_UNREFERENCED}`;
 const COLUMNS = `pc.id, pc.organization_id, pc.provider, pc.status,
   pc.secret_ref, pc.secret_version_ref, pc.secret_retention_expires_at`;
+
+function nextScanAt(now: Date): string {
+  return new Date(now.getTime() + 5 * 60_000).toISOString();
+}
 
 export class ProviderCredentialSecretCleanupStore {
   constructor(private readonly db: DatabaseExecutor) {}
 
   async listDueContainers(now: Date, limit: number): Promise<CredentialSecretContainerRow[]> {
+    // A rotation can create work on a child while its owner is idle. Filter
+    // before LIMIT so settled owners never consume the cleanup budget.
     return this.db.queryMany(
-      `SELECT id, provider, organization_id, secret_ref FROM provider_credentials
+      `SELECT id, provider, organization_id, secret_ref FROM provider_credentials owner
        WHERE provider IN ${SECRET_CONTAINER_PROVIDERS_SQL} AND source = 'stored'
          AND secret_ref IS NOT NULL AND secret_next_scan_at <= ?::timestamptz
+         AND (owner.secret_initial_cleanup IS NOT NULL OR owner.secret_ref IN (
+           SELECT pc.secret_ref FROM provider_credentials pc
+           WHERE pc.secret_ref IS NOT NULL AND pc.provider IN ${SECRET_CONTAINER_PROVIDERS_SQL}
+             AND (pc.status = 'creating' OR (${UNKNOWN_WRITE}) OR (${EXACT_CLEANUP}))
+         ))
        ORDER BY secret_next_scan_at, id LIMIT ?`,
       [now.toISOString(), limit]
     );
   }
 
   async advanceContainerScan(owner: CredentialSecretContainerRow, now: Date): Promise<boolean> {
-    const next = new Date(now.getTime() + 5 * 60_000).toISOString();
+    const next = nextScanAt(now);
     return (
       (await this.db.execute(
         `UPDATE provider_credentials SET secret_next_scan_at = ?::timestamptz
@@ -67,6 +91,16 @@ export class ProviderCredentialSecretCleanupStore {
          AND secret_next_scan_at <= ?::timestamptz`,
         [next, owner.id, owner.organization_id, owner.secret_ref, now.toISOString()]
       )) === 1
+    );
+  }
+
+  async completeInitialCleanup(owner: CredentialSecretContainerRow, now: Date): Promise<void> {
+    // An interrupted scan stays armed. A late worker cannot clear a newer claim.
+    await this.db.execute(
+      `UPDATE provider_credentials SET secret_initial_cleanup = NULL
+       WHERE id = ? AND organization_id = ? AND secret_ref = ?
+         AND secret_next_scan_at = ?::timestamptz AND secret_initial_cleanup IS NOT NULL`,
+      [owner.id, owner.organization_id, owner.secret_ref, nextScanAt(now)]
     );
   }
 
@@ -86,14 +120,24 @@ export class ProviderCredentialSecretCleanupStore {
     );
   }
 
-  async listContainerCredentials(
-    secretRef: string
-  ): Promise<RetainedProviderCredentialSecretRow[]> {
+  async listContainerCredentials(secretRef: string): Promise<ContainerCredential[]> {
     // Deliberately includes every reference, not just active rows or the owner.
     return this.db.queryMany(
-      `SELECT ${COLUMNS} FROM provider_credentials pc WHERE secret_ref = ?`,
+      `SELECT ${COLUMNS}, (${UNKNOWN_WRITE}) IS TRUE AS unknown_write,
+              CASE WHEN pc.secret_next_scan_at IS NOT NULL THEN pc.secret_initial_cleanup END AS initial_cleanup
+       FROM provider_credentials pc WHERE secret_ref = ?`,
       [secretRef]
     );
+  }
+
+  async fireblocksKeyVersion(owner: CredentialSecretContainerRow): Promise<string> {
+    const csr = await this.db.queryOne<{ key_version_ref: string }>(
+      `SELECT key_version_ref FROM fireblocks_csr_requests
+       WHERE organization_id = ? AND provider_credential_id = ? AND key_version_ref IS NOT NULL`,
+      [owner.organization_id, owner.id]
+    );
+    if (!csr) throw new Error("Missing Fireblocks registration key");
+    return csr.key_version_ref;
   }
 
   async listPendingDestructions(
@@ -104,9 +148,8 @@ export class ProviderCredentialSecretCleanupStore {
       `SELECT ${COLUMNS} FROM provider_credentials pc
        WHERE pc.organization_id = ? AND pc.secret_ref = ? AND pc.provider IN ${SECRET_CONTAINER_PROVIDERS_SQL}
          AND pc.source = 'stored'
-         AND pc.secret_version_ref IS NOT NULL AND pc.secret_retention_expires_at IS NOT NULL
-         AND ${GCP_TERMINAL} AND ${GCP_UNREFERENCED}
-       ORDER BY sdp_try_parse_timestamp(pc.updated_at), pc.id LIMIT ?`,
+         AND ${EXACT_CLEANUP}
+       ORDER BY pc.secret_retention_expires_at IS NULL, sdp_try_parse_timestamp(pc.updated_at), pc.id LIMIT ?`,
       [owner.organization_id, owner.secret_ref, limit]
     );
   }
@@ -119,7 +162,7 @@ export class ProviderCredentialSecretCleanupStore {
       `UPDATE provider_credentials pc SET updated_at = sdp_iso_now()
        WHERE pc.id = ? AND pc.provider IN ${SECRET_CONTAINER_PROVIDERS_SQL} AND pc.source = 'stored'
          AND pc.secret_ref IS NOT NULL AND pc.secret_version_ref = ?
-         AND ${GCP_TERMINAL} AND ${GCP_UNREFERENCED}
+         AND ${EXACT_CLEANUP}
          AND NOT EXISTS (SELECT 1 FROM provider_credentials other
            WHERE other.id <> pc.id
              AND regexp_replace(other.secret_version_ref, '^projects/[^/]+/', '') =
@@ -134,14 +177,14 @@ export class ProviderCredentialSecretCleanupStore {
     expectedRetentionExpiresAt: string | null;
     expectedSecretVersionRef: string;
   }): Promise<boolean> {
-    if (params.expectedRetentionExpiresAt === null) return true;
     return (
       (await this.db.execute(
         `UPDATE provider_credentials pc SET secret_retention_expires_at = NULL,
-         secret_cleanup_next_attempt_at = NULL, updated_at = sdp_iso_now()
+         secret_cleanup_next_attempt_at = NULL, secret_cleanup_completed_at = clock_timestamp(),
+         updated_at = sdp_iso_now()
        WHERE pc.id = ? AND pc.provider IN ${SECRET_CONTAINER_PROVIDERS_SQL} AND pc.source = 'stored'
          AND pc.secret_ref IS NOT NULL AND pc.secret_version_ref = ?
-         AND pc.secret_retention_expires_at = ? AND ${GCP_TERMINAL} AND ${GCP_UNREFERENCED}`,
+         AND pc.secret_retention_expires_at IS NOT DISTINCT FROM ? AND ${EXACT_CLEANUP}`,
         [params.id, params.expectedSecretVersionRef, params.expectedRetentionExpiresAt]
       )) === 1
     );
