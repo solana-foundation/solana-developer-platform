@@ -1321,6 +1321,27 @@ describe("finalized async custody evidence", () => {
     }
   );
 
+  it("can fill a missing timestamp without losing previously recorded events", async () => {
+    const { input, row, answerReceipt } = await completedExecution();
+    const logs = ["Program log: release"];
+    answerReceipt(logs);
+    const original = await verifiedAsyncTransactionReceipt(env, row, "events");
+    await getDb(env).execute(
+      "UPDATE custody_async_transactions SET finalized_context = jsonb_set(finalized_context, '{blockTime}', 'null') WHERE id = ?",
+      [row.id]
+    );
+    const incomplete = await input.repository.get(input.externalId);
+    assert.isNotNull(incomplete);
+    await expect(verifiedAsyncTransactionReceipt(env, incomplete, "events")).resolves.toEqual(
+      original
+    );
+    expect((await input.repository.get(input.externalId))?.finalized_context).toEqual({
+      slot: "50",
+      blockTime: "1",
+      logs,
+    });
+  });
+
   it("repairs an incomplete receipt once and replays event evidence without another chain read", async () => {
     const { input, row, answerReceipt } = await completedExecution();
     await expect(verifiedAsyncTransactionReceipt(env, row, "events")).rejects.toMatchObject({
