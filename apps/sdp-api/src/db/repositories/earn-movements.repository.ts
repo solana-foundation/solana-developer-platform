@@ -1449,7 +1449,9 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                       0,
                       CASE WHEN execution.status IN (${sqlLiteralList(CUSTODY_ASYNC_OPEN_STATUSES)})
                                 OR (execution.status = 'completed' AND execution.verification_status <> 'failed'
-                                    AND (CASE WHEN queued.id IS NOT NULL
+                                    AND (CASE WHEN queued.consumed_attempt_id IS NOT NULL
+                                              THEN queued.release_finalized_at IS NULL
+                                              WHEN queued.id IS NOT NULL
                                               THEN queued.consumed_action_id IS NULL
                                               ELSE direct.movement_id IS NULL END))
                            THEN 1 ELSE 0 END,
@@ -1477,7 +1479,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                        ON direct.position_id IS NULL AND direct.direction = 'deposit'
                       AND pending_position.kind = 'vault_direct'
                       AND pending_position.organization_id = execution.organization_id
-                      AND pending_position.project_id IS NOT DISTINCT FROM execution.project_id
+                      -- The position key is wallet-scoped, including historical rows with no project.
                       AND pending_position.environment = execution.environment
                       AND pending_position.provider = direct.provider
                       AND pending_position.vault_address = direct.vault_address

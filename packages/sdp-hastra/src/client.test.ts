@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   assertFireblocksPacketRefusal,
+  assertFireblocksPlanSignerRefusal,
   assertFireblocksProposal,
 } from "@sdp/custody/testing/fireblocks-proposal";
 import type {
@@ -463,7 +464,7 @@ describe("Hastra deposit", () => {
     expect(plan.cluster).toBe("mainnet-beta");
     expect(plan.assetIdentity).toEqual({ depositTokenMint: USDC, shareMint: DEPLOYMENT.primeMint });
     expect(plan.accepted).toEqual({ amount: "100" });
-    await assertFireblocksProposal(plan, OWNER);
+    await assertFireblocksPlanSignerRefusal(plan, OWNER);
     expect(plan.createsShareAccount).toBe(true);
     expect(plan.instructions.map((ix) => ix.programAddress)).toEqual([
       "ComputeBudget111111111111111111111111111111",
@@ -574,7 +575,7 @@ describe("Hastra DEX withdrawal", () => {
       HASTRA_SWAP_COMPUTE_UNIT_LIMIT
     );
     expect(instructionAmount(plan.instructions[5] as EarnVaultInstruction)).toBe(100_000_000n);
-    await assertFireblocksProposal(plan, OWNER);
+    await assertFireblocksPlanSignerRefusal(plan, OWNER);
     const transient = plan.instructions[5]?.accounts[6]?.address;
     expect(transient).toBeTruthy();
     expect(transient).not.toBe(ata(OWNER, DEPLOYMENT.wYldsMint));

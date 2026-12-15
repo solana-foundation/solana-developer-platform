@@ -6,6 +6,7 @@ import type { Operation, OperationReference, OperationSource } from "@sdp/types/
 import { isTerminalOperationStatus, projectedOperationStatus } from "@sdp/types/operations";
 import { signature } from "@solana/kit";
 import { getDb } from "@/db/client";
+import { CustodyAsyncTransactionsRepository } from "@/db/repositories/custody-async-transactions.repository";
 import { isCurrentRedemptionReleaseBuild } from "@/db/repositories/earn-redemption-release.repository";
 import {
   createPostgresEarnVaultWithdrawalRequestsRepository,
@@ -14,7 +15,10 @@ import {
 import type { OperationClaim, OperationScope } from "@/db/repositories/operations.repository";
 import { conflict, internalError, notFound } from "@/lib/errors";
 import { custodyWalletExecutionMode } from "@/services/custody/execution-mode";
-import { isAsyncCustodySignature } from "@/services/custody/signing/async-transaction-receipt";
+import {
+  isAsyncCustodySignature,
+  verifiedAsyncTransactionReceipt,
+} from "@/services/custody/signing/async-transaction-receipt";
 import { createOperationsService } from "@/services/operations.service";
 import type { Env } from "@/types/env";
 import { verifyEarnTransactionSubmission } from "./async-custody";
@@ -303,7 +307,30 @@ export async function advanceCurrentRedemptionRelease(
   };
   if (build.release_finalized_at != null) return update("completed");
   const chain = releaseChainReads();
-  const transaction = await (readTransaction ?? chain.readTransaction)(claim.attempt.signature);
+  let transaction: FinalizedReleaseTransaction | null;
+  if (claim.attempt.executionLane === "async") {
+    const row = await new CustodyAsyncTransactionsRepository(getDb(env), scope).get(
+      claim.attempt.id
+    );
+    if (
+      row === null ||
+      row.signature !== claim.attempt.signature ||
+      row.movement !== "earn.queued_withdraw_cancel"
+    )
+      throw conflict("Release evidence does not match the custody execution");
+    const receipt = await verifiedAsyncTransactionReceipt(env, row, "events");
+    if (receipt.transaction !== claim.attempt.signedTransaction)
+      throw conflict("Release evidence does not match the recorded transaction");
+    transaction = {
+      signature: row.signature,
+      executionResultKnown: true,
+      error: null,
+      logs: receipt.finalizedContext.logs ?? null,
+      blockTime: receipt.finalizedContext.blockTime,
+    };
+  } else {
+    transaction = await (readTransaction ?? chain.readTransaction)(claim.attempt.signature);
+  }
   if (transaction === null) {
     if (await isAsyncCustodySignature(env, scope.organizationId, claim.attempt.signature))
       return update("settling");

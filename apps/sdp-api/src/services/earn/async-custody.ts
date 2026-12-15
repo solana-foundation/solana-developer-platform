@@ -129,7 +129,7 @@ export function holdQueuedWithdrawalPdaLease(buildId: string) {
   return async (transaction: DatabaseExecutor) => {
     const db = asTransactionalClient(transaction);
     const reservation = await db.queryOne<{ id: string }>(
-      "SELECT id FROM earn_vault_withdrawal_request_reservations WHERE id = ? AND environment = ? FOR UPDATE",
+      "SELECT id FROM earn_vault_withdrawal_request_reservations WHERE id = ? AND environment = ? AND NOT custody_held FOR UPDATE",
       [buildId, currentClusterScope().environment]
     );
     if (reservation === null)
@@ -138,20 +138,46 @@ export function holdQueuedWithdrawalPdaLease(buildId: string) {
       });
     await db.execute(
       `UPDATE earn_vault_withdrawal_request_reservations
-       SET expires_at = ?, last_valid_block_height = NULL WHERE id = ? AND environment = ?`,
+       SET custody_held = TRUE, expires_at = ?, last_valid_block_height = NULL WHERE id = ? AND environment = ?`,
       ["9999-12-31T23:59:59.999Z", buildId, currentClusterScope().environment]
     );
     const changed = await db.execute(
       `UPDATE earn_vault_withdrawal_request_pda_leases
-          SET expires_at = ?, last_valid_block_height = NULL
-        WHERE lease_token = ? AND NOT occupied`,
-      ["9999-12-31T23:59:59.999Z", buildId]
+          SET custody_held = TRUE, expires_at = ?, last_valid_block_height = NULL
+        WHERE lease_token = ? AND environment = ? AND NOT occupied AND NOT custody_held`,
+      ["9999-12-31T23:59:59.999Z", buildId, currentClusterScope().environment]
     );
     if (changed !== 1)
       throw conflict("Queued withdrawal PDA lease is unavailable", {
         reason: "queued_withdrawal_lease_unavailable",
       });
   };
+}
+
+/** The request row serializes distinct operation attempts targeting one solver escrow. */
+export async function reserveAsyncEscrowRecovery(
+  tx: DatabaseExecutor,
+  scope: OperationScope,
+  buildId: string
+): Promise<void> {
+  const held = await tx.execute(
+    `UPDATE earn_vault_withdrawal_requests request
+        SET async_cancel_build_id = build.id
+       FROM earn_wallet_withdrawal_request_transactions build
+      WHERE build.id = ? AND build.organization_id = ? AND build.project_id = ? AND build.environment = ?
+        AND build.operation_only AND build.action = 'cancel' AND build.mechanism = 'solver_queue'
+        AND build.consumed_action_id IS NULL AND build.withdrawal_request_id = request.id
+        AND request.organization_id = build.organization_id AND request.environment = build.environment
+        AND request.project_id = build.project_id AND request.position_id = build.position_id
+        AND request.custody_wallet_id = build.custody_wallet_id AND request.request_address = build.request_address
+        AND request.mechanism = 'solver_queue' AND request.status = 'expired_cancelable'
+        AND request.async_cancel_build_id IS NULL`,
+    [buildId, scope.organizationId, scope.projectId, scope.environment]
+  );
+  if (held !== 1)
+    throw conflict("Withdrawal recovery is unavailable or already reserved", {
+      reason: "queued_withdrawal_lease_unavailable",
+    });
 }
 
 /** Earn's terminal hook runs with the operation transition, retaining all uncertain landed effects. */
@@ -161,21 +187,41 @@ export async function finishAsyncEarnExecution(
   claim: OperationClaim,
   row: CustodyAsyncTransactionRow
 ): Promise<void> {
-  if (claim.attempt.buildRef === null) return;
+  if (claim.attempt.buildRef?.kind !== "earn.queued_transaction") return;
+  const safe = await tx.queryOne(
+    `SELECT 1 FROM custody_async_transactions
+       WHERE id = ? AND external_id = ? AND organization_id = ? AND project_id = ? AND environment = ?
+         AND (status IN (${sqlLiteralList(CUSTODY_ASYNC_ENDED_STATUSES)}) OR verification_status = 'failed')`,
+    [row.id, claim.attempt.id, scope.organizationId, scope.projectId, scope.environment]
+  );
+  if (safe === null) return;
+  const key = [claim.attempt.buildRef.id, scope.environment];
+  if (row.movement === "earn.queued_withdraw_cancel") {
+    await tx.execute(
+      `UPDATE earn_vault_withdrawal_requests SET async_cancel_build_id = NULL
+       WHERE id = (SELECT withdrawal_request_id FROM earn_wallet_withdrawal_request_transactions WHERE id = ?)
+         AND environment = ? AND async_cancel_build_id = ? AND organization_id = ? AND project_id = ?`,
+      [...key, claim.attempt.buildRef.id, scope.organizationId, scope.projectId]
+    );
+    return;
+  }
+  await tx.execute(
+    `UPDATE earn_vault_withdrawal_request_reservations SET custody_held = FALSE
+     WHERE id = ? AND environment = ? AND custody_held`,
+    key
+  );
+  await tx.execute(
+    "DELETE FROM earn_vault_withdrawal_request_reservations WHERE id = ? AND environment = ?",
+    key
+  );
+  await tx.execute(
+    `UPDATE earn_vault_withdrawal_request_pda_leases SET custody_held = FALSE
+     WHERE lease_token = ? AND environment = ? AND NOT occupied AND custody_held`,
+    key
+  );
   await tx.execute(
     `DELETE FROM earn_vault_withdrawal_request_pda_leases
-      WHERE lease_token = ? AND environment = ? AND NOT occupied AND EXISTS (
-        SELECT 1 FROM custody_async_transactions execution
-        WHERE execution.id = ? AND execution.organization_id = ? AND execution.project_id = ?
-          AND execution.environment = ?
-          AND (execution.status IN (${sqlLiteralList(CUSTODY_ASYNC_ENDED_STATUSES)}) OR execution.verification_status = 'failed'))`,
-    [
-      claim.attempt.buildRef.id,
-      scope.environment,
-      row.id,
-      scope.organizationId,
-      scope.projectId,
-      scope.environment,
-    ]
+      WHERE lease_token = ? AND environment = ? AND NOT occupied`,
+    key
   );
 }

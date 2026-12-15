@@ -91,6 +91,8 @@ export const CUSTODY_ASYNC_CANCELLATION_TRANSITIONS = {
 >;
 
 export const custodyFinalizedContextSchema = z.object({
+  /** Persist only when settlement needs the finalized program events. */
+  logs: z.array(z.string()).optional(),
   slot: z.string().regex(/^\d+$/),
   blockTime: z.string().regex(/^\d+$/).nullable(),
 });

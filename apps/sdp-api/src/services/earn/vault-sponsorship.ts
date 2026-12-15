@@ -4,7 +4,8 @@ import type { CustodyProvider } from "@sdp/types/custody";
 import type { MovementOf } from "@sdp/types/movements";
 import type { EarnProviderId } from "@sdp/types/provider-access";
 import { findEarnProviderId } from "@sdp/types/provider-access";
-import type { Address } from "@solana/kit";
+import { type Address, isAddress } from "@solana/kit";
+import { z } from "zod";
 import { isEarnVaultSponsorshipEnabled } from "@/lib/feature-flags";
 import {
   custodyProviderCanUseSponsorship,
@@ -16,6 +17,22 @@ import {
 } from "@/services/sponsorship.service";
 import type { Env } from "@/types/env";
 import type { VaultDeadline } from "./vault-deadline";
+
+const feeAddress = z.custom<Address>((value) => typeof value === "string" && isAddress(value));
+const feePaymentPort = z.custom<FeePaymentPort>(
+  (value) =>
+    typeof value === "object" &&
+    value !== null &&
+    "providerId" in value &&
+    typeof value.providerId === "string" &&
+    "getFeePayer" in value &&
+    typeof value.getFeePayer === "function" &&
+    // biome-ignore lint/security/noSecrets: FeePaymentPort method name
+    "signAsFeePayer" in value &&
+    typeof value.signAsFeePayer === "function" &&
+    "getSponsorshipConfiguration" in value &&
+    typeof value.getSponsorshipConfiguration === "function"
+);
 
 /**
  * Who pays for an Earn vault movement, decided once per request.
@@ -49,8 +66,8 @@ import type { VaultDeadline } from "./vault-deadline";
  * trip. A sponsor rent payer WITHOUT a sponsor fee payer would instead need a
  * second real signature that SDP cannot produce, which is why these never split.
  */
-export type VaultFeeMode =
-  | { kind: "sponsored"; feePayment: FeePaymentPort; sponsor: Address }
+export const vaultFeeModeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("sponsored"), feePayment: feePaymentPort, sponsor: feeAddress }),
   /**
    * A fee payer the API CALLER named and will co-sign itself (the partner
    * fee payer on the wallet builds, PRO-1722). SDP holds no signer
@@ -59,9 +76,14 @@ export type VaultFeeMode =
    * as sponsorship applies — this address is also the rent payer, or rent
    * stays with the owner.
    */
-  | { kind: "caller-provided"; feePayer: Address }
-  | { kind: "wallet-pays" }
-  | { kind: "provider-executed"; additionalTransactionBytes: number };
+  z.object({ kind: z.literal("caller-provided"), feePayer: feeAddress }),
+  z.object({ kind: z.literal("wallet-pays") }),
+  z.object({
+    kind: z.literal("provider-executed"),
+    additionalTransactionBytes: z.number().int().nonnegative(),
+  }),
+]);
+export type VaultFeeMode = z.infer<typeof vaultFeeModeSchema>;
 
 export interface ResolveVaultSponsorshipInput {
   /** The movement the sponsored transaction serves (HOO-1955). */

@@ -38,10 +38,6 @@ import { mapSettledWithConcurrency } from "@/lib/concurrency";
 import { getLogger } from "@/runtime/logger";
 import { describeError, logEvent } from "@/runtime/money-path-events";
 import {
-  asyncCustodySignatures,
-  isAsyncCustodySignature,
-} from "@/services/custody/signing/async-transaction-receipt";
-import {
   resolveRecordedVaultWithdrawClient,
   resolveVaultDirectClient,
 } from "@/services/earn/execution-registry";
@@ -49,7 +45,7 @@ import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import { broadcastVaultTransaction } from "@/services/earn/vault-execution.service";
 import { describeVaultSimulationError } from "@/services/earn/vault-simulation-error";
 import type { Env } from "@/types/env";
-import { mustObserveCustodySignature } from "./async-custody-observation";
+import { custodyRecoverySignatures } from "./async-custody-observation";
 import {
   matchesEarnRecoveryTransaction,
   unchangedEarnRecoveryState,
@@ -282,7 +278,7 @@ export async function reconcileEarnVaultMovementBatch(
   // alone spent a discarded chain call every minute AND let its failure fail a
   // tick that had done its entire job. Gate the READ, so the failure
   // accounting below is correct by construction.
-  const providerSignatures = await asyncCustodySignatures(
+  const { providerSignatures, legacySignatures } = await custodyRecoverySignatures(
     env,
     rows.flatMap((row, index) =>
       statuses[index] == null && row.status !== "confirmed" && row.signature !== null
@@ -334,6 +330,7 @@ export async function reconcileEarnVaultMovementBatch(
       {
         snapshot,
         status: expiry.statuses[index] ?? null,
+        observeOnly: legacySignatures.has(signatures[index]),
         currentBlockHeight:
           expiry.unproven.has(index) || providerSignatures.has(signatures[index])
             ? null
@@ -370,6 +367,7 @@ export async function reconcileEarnVaultMovementBatch(
               rpc,
               // A previous miss cannot expire or resend a row that advanced while
               // awaiting its claim, including a newly recorded first absence.
+              observeOnly: observation.observeOnly,
               currentBlockHeight: unchangedEarnRecoveryState(observation.snapshot, movement)
                 ? observation.currentBlockHeight
                 : null,
@@ -468,6 +466,7 @@ function proveExpiredMovements(
 interface ChainObservation {
   rpc: SolanaRpc;
   currentBlockHeight: bigint | null;
+  observeOnly?: boolean;
   /** Fast observation leaves optional holding closure to normal live hydration. */
   observationTimeoutMs?: number;
 }
@@ -571,25 +570,14 @@ async function reconcileMovement(
   }
 
   if (chain.currentBlockHeight === null) return "unchanged";
-  // Provider execution was already finalized before this ledger row was recorded.
-  // A temporary history miss cannot turn that evidence into blockhash expiry.
-  if (
-    movement.signature !== null &&
-    (await isAsyncCustodySignature(env, movement.organization_id, movement.signature))
-  )
-    return "unchanged";
-
+  // Provider-owned entries receive a null height in the shared recovery snapshot.
   if (
     chain.currentBlockHeight !== null &&
     chain.currentBlockHeight > BigInt(lastValidBlockHeight)
   ) {
     return reconcileExpiredMovement(env, ledger, movement, chain);
   }
-  if (
-    movement.signature !== null &&
-    (await mustObserveCustodySignature(env, movement.organization_id, movement.signature))
-  )
-    return "unchanged";
+  if (chain.observeOnly !== false) return "unchanged";
   await broadcastVaultTransaction({
     deadline: createVaultDeadline(),
     bytes: Uint8Array.from(Buffer.from(signedTransaction, "base64")),

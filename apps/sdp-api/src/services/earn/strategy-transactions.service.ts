@@ -25,6 +25,7 @@ import {
   type EarnMovementRow,
   type EarnPositionRow,
 } from "@/db/repositories/earn-movements.repository";
+import type { EarnVaultWithdrawalMechanism } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import {
   createPostgresEarnWalletTransactionsRepository,
   type EarnWalletTransactionRow,
@@ -69,7 +70,11 @@ export type PreparedStrategySigningTarget = Pick<
   | "last_valid_block_height"
   | "fee_mode"
   | "fee_payer"
-> & { movement: MovementOf<"earn">; swapFundedDeposit: boolean };
+> & {
+  movement: MovementOf<"earn">;
+  swapFundedDeposit: boolean;
+  mechanism?: EarnVaultWithdrawalMechanism;
+};
 
 /** Add the admitted owner signature to the exact message shown at preparation. */
 export async function signPreparedStrategyTransaction(

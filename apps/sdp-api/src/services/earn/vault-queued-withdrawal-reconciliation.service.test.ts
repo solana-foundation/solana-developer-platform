@@ -220,7 +220,7 @@ describe("queued withdrawal reconciliation", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.spyOn(custodyReceipts, "isAsyncCustodySignature").mockResolvedValue(false);
+    vi.spyOn(custodyReceipts, "asyncCustodySignatures").mockResolvedValue(new Set());
     provider.client = null;
     parProvider.client = null;
   });
@@ -481,7 +481,9 @@ describe("queued withdrawal reconciliation", () => {
   });
 
   it("keeps finalized provider-owned actions pending through a history miss beyond the input lifetime", async () => {
-    vi.mocked(custodyReceipts.isAsyncCustodySignature).mockResolvedValueOnce(true);
+    vi.mocked(custodyReceipts.asyncCustodySignatures).mockResolvedValueOnce(
+      new Set([action().signature])
+    );
     const ledger = fakeLedger(request());
     await expect(
       inSandboxScope(() =>

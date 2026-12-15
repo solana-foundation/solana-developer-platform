@@ -10,6 +10,7 @@ import { createVaultDeadline } from "./vault-deadline";
 import {
   isEarnPositionFeeSponsored,
   resolveVaultSponsorship,
+  vaultFeeModeSchema,
   vaultRentPayer,
 } from "./vault-sponsorship";
 
@@ -74,6 +75,18 @@ beforeEach(() => {
 });
 
 describe("resolveVaultSponsorship", () => {
+  it("checks provider packet allowances and caller fee payer addresses", () => {
+    const provider = { kind: "provider-executed", additionalTransactionBytes: 204 };
+    expect(vaultFeeModeSchema.parse(provider)).toEqual(provider);
+    for (const bytes of [-1, 0.1, undefined])
+      expect(
+        vaultFeeModeSchema.safeParse({ ...provider, additionalTransactionBytes: bytes }).success
+      ).toBe(false);
+    expect(
+      vaultFeeModeSchema.safeParse({ kind: "caller-provided", feePayer: "invalid" }).success
+    ).toBe(false);
+  });
+
   it("projects Fireblocks and owner positions as wallet-paid even when their strategy is eligible", async () => {
     const { env } = scope(MAINNET_KORA);
     await runInClusterScope({ projectId: "prj_1", environment: "production" }, async () => {
@@ -154,19 +167,36 @@ describe("resolveVaultSponsorship", () => {
     expect(resolveProjectSponsorshipScope).not.toHaveBeenCalled();
   });
 
-  it.each(["earn.deposit", "earn.withdraw"] as const)(
-    "sponsors %s when mainnet sponsorship is enabled",
-    async (movement) => {
-      const { env, input } = scope(MAINNET_KORA);
+  it.each([
+    { provider: "kamino", movement: "earn.deposit", swapFundedDeposit: false },
+    { provider: "kamino", movement: "earn.withdraw", swapFundedDeposit: false },
+    { provider: "jupiter_lend", movement: "earn.deposit", swapFundedDeposit: false },
+    { provider: "jupiter_lend", movement: "earn.withdraw", swapFundedDeposit: false },
+    { provider: "kamino", movement: "earn.deposit", swapFundedDeposit: true },
+    { provider: "jupiter_lend", movement: "earn.deposit", swapFundedDeposit: true },
+  ] as const)(
+    "sponsors $provider $movement (swap $swapFundedDeposit) through the wallet's project",
+    async (path) => {
+      const { env, input } = scope({
+        ...MAINNET_KORA,
+        EARN_JUPITER_LEND_SPONSORSHIP_ENABLED: "true",
+        EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED: "true",
+        EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED: "true",
+      });
       const productionScope = { ...WALLET_SCOPE, environment: "production" } as const;
       resolveProjectSponsorshipScope.mockResolvedValue(productionScope);
 
-      const fee = await resolveIn("production", env, { ...input, movement });
+      const fee = await resolveIn("production", env, { ...input, ...path });
 
       expect(fee).toMatchObject({ kind: "sponsored", sponsor: SPONSOR });
-      expect(createSponsorshipFeePayment).toHaveBeenCalledWith(env, productionScope, movement, {
-        custodyWalletId: "cwlt_1",
-      });
+      expect(createSponsorshipFeePayment).toHaveBeenCalledWith(
+        env,
+        productionScope,
+        path.movement,
+        {
+          custodyWalletId: "cwlt_1",
+        }
+      );
     }
   );
 

@@ -269,7 +269,13 @@ export class CustodyAsyncTransactionsRepository {
        version = version + 1, updated_at = now()
        WHERE organization_id = ? AND project_id = ? AND environment = ? AND external_id = ?
        AND status = 'completed' AND (verification_status = 'unverified' OR
-         (verification_status = 'verified' AND finalized_context IS NULL AND verified_transaction = ? AND executed_block_height = ?))`,
+         (verification_status = 'verified' AND verified_transaction = ? AND executed_block_height = ?
+          AND (finalized_context IS NULL OR (
+            finalized_context ->> 'slot' = ? AND
+            (finalized_context ->> 'blockTime' IS NULL OR finalized_context ->> 'blockTime' = ?)
+            AND (finalized_context -> 'logs' IS NULL OR finalized_context -> 'logs' = ?::jsonb)
+            AND ((finalized_context ->> 'blockTime' IS NULL AND ?::text IS NOT NULL)
+              OR (finalized_context -> 'logs' IS NULL AND ?::jsonb IS NOT NULL))))))`,
       [
         transaction,
         height,
@@ -278,6 +284,11 @@ export class CustodyAsyncTransactionsRepository {
         row.external_id,
         transaction,
         height,
+        finalizedContext.slot,
+        finalizedContext.blockTime,
+        JSON.stringify(finalizedContext.logs) ?? null,
+        finalizedContext.blockTime,
+        JSON.stringify(finalizedContext.logs) ?? null,
       ]
     );
     return this.require(row.external_id);

@@ -21,6 +21,7 @@ import {
   finishAsyncEarnExecution,
   holdQueuedWithdrawalPdaLease,
   reserveAsyncEarnDeposit,
+  reserveAsyncEscrowRecovery,
 } from "./async-custody";
 import type { PreparedStrategySigningTarget } from "./strategy-transactions.service";
 
@@ -76,8 +77,10 @@ export async function advanceAsyncEarnOperation(input: {
         case "earn.queued_withdraw_request":
           return holdQueuedWithdrawalPdaLease(built.id)(transaction);
         case "earn.withdraw":
-        case "earn.queued_withdraw_cancel":
           return;
+        case "earn.queued_withdraw_cancel":
+          if (input.currentRelease) return;
+          return reserveAsyncEscrowRecovery(transaction, scope, built.id);
         default: {
           const exhaustive: never = built.movement;
           throw internalError(`Unknown async Earn movement ${exhaustive}`);
@@ -134,7 +137,16 @@ async function completedOutcome(
   const { env, scope, claim } = input;
   const service = createOperationsService(env);
   try {
-    const receipt = await verifiedAsyncTransactionReceipt(env, row);
+    const receipt = await verifiedAsyncTransactionReceipt(
+      env,
+      row,
+      input.currentRelease
+        ? "events"
+        : input.built.movement === "earn.queued_withdraw_request" &&
+            input.built.mechanism === "operator_redemption"
+          ? "timestamp"
+          : "receipt"
+    );
     if (input.currentRelease) {
       const decoded = getTransactionDecoder().decode(
         getBase64Encoder().encode(receipt.transaction)
@@ -146,7 +158,7 @@ async function completedOutcome(
       });
     }
     const resourceRef = await input.submitObserved(receipt.transaction, row.external_id);
-    if (refusal !== null && claim.operation.cancelRequestedAt === null)
+    if (refusal !== null)
       getLogger().fatal({
         event: "sdp_api_custody_async_committed_after_refusal",
         provider: handle.provider,

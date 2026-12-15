@@ -80,6 +80,13 @@ async function isSourceFencedByCurrentRedemptionRelease(
          AND operation.project_id = attempt.project_id AND operation.environment = attempt.environment
        WHERE request.id = ? AND request.organization_id = ? AND request.environment = ?
          AND (release.release_finalized_at IS NOT NULL
+           OR EXISTS (
+             SELECT 1 FROM custody_async_transactions execution
+             WHERE execution.external_id = attempt.id
+               AND execution.organization_id = attempt.organization_id
+               AND execution.project_id = attempt.project_id AND execution.environment = attempt.environment
+               AND execution.status = 'completed' AND execution.verification_status = 'refused'
+           )
            OR operation.status NOT IN (${sqlLiteralList(TERMINAL_OPERATION_STATUSES)}))
      ) AS fenced`,
     [input.id, input.organizationId, input.environment]
@@ -218,7 +225,8 @@ export async function acceptCurrentRedemptionReleaseWithin(
      ON CONFLICT (environment, request_address) DO UPDATE
        SET lease_token = EXCLUDED.lease_token, occupied = TRUE,
            expires_at = EXCLUDED.expires_at, last_valid_block_height = NULL
-     WHERE earn_vault_withdrawal_request_pda_leases.lease_token = EXCLUDED.lease_token
+     WHERE NOT earn_vault_withdrawal_request_pda_leases.custody_held
+       AND (earn_vault_withdrawal_request_pda_leases.lease_token = EXCLUDED.lease_token
        OR (NOT earn_vault_withdrawal_request_pda_leases.occupied
          AND earn_vault_withdrawal_request_pda_leases.last_valid_block_height IS NULL)
        OR (earn_vault_withdrawal_request_pda_leases.occupied AND EXISTS (
@@ -231,7 +239,7 @@ export async function acceptCurrentRedemptionReleaseWithin(
            AND request.token_mint = ? AND request.share_mint = ?
            AND request.request_address = EXCLUDED.request_address
            AND request.mechanism = 'operator_redemption'
-           AND request.status NOT IN (${sqlLiteralList(EARN_TERMINAL_VAULT_WITHDRAWAL_REQUEST_STATUSES)})))
+           AND request.status NOT IN (${sqlLiteralList(EARN_TERMINAL_VAULT_WITHDRAWAL_REQUEST_STATUSES)}))))
      RETURNING lease_token`,
     [
       scope.environment,

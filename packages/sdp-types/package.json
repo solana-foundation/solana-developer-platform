@@ -139,6 +139,11 @@
       "import": "./src/jupiter-lend-programs.ts",
       "default": "./src/jupiter-lend-programs.ts"
     },
+    "./jupiter-swap-programs": {
+      "types": "./src/jupiter-swap-programs.ts",
+      "import": "./src/jupiter-swap-programs.ts",
+      "default": "./src/jupiter-swap-programs.ts"
+    },
     "./kamino-programs": {
       "types": "./src/kamino-programs.ts",
       "import": "./src/kamino-programs.ts",

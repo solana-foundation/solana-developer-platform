@@ -72,7 +72,8 @@ let rpcFetch: typeof fetch;
 let chainSignature = CHAIN_SIGNATURE;
 const rpc = installClusterRpcStub();
 
-aroundEach((run) => inSandboxScope(run));
+const principal = { kind: "member", userId: "usr_async" } as const;
+aroundEach((run) => inSandboxScope(() => runAsMoneyPrincipal(principal, run)));
 beforeEach(async () => {
   await seedTestDatabase(env);
   const db = getDb(env);
@@ -86,10 +87,14 @@ beforeEach(async () => {
   );
   await db.execute(`INSERT INTO users (id, email, email_verified, status)
     VALUES ('usr_async', 'async@example.com', 1, 'active')`);
+  await db.execute(
+    "INSERT INTO organization_members (id, organization_id, user_id, role, status) VALUES ('om_async', ?, 'usr_async', 'admin', 'active')",
+    [ORGANIZATION_ID]
+  );
   await seedDefaultProjects(db, {
     organizationId: ORGANIZATION_ID,
     createdBy: "usr_async",
-    members: [],
+    members: ["usr_async"],
     ids: { sandbox: PROJECT_ID, production: `${PROJECT_ID}_production` },
   });
   await seedTestFireblocksConnection(env, {
@@ -199,7 +204,7 @@ async function prepareExecution(input: Awaited<ReturnType<typeof setup>>) {
     binding: await input.handle.prepare(),
     unsignedTransaction: getBase64EncodedWireTransaction(input.transaction),
     fingerprint: asyncTransactionFingerprint(input.transaction),
-    principal: null,
+    principal,
     approvalDeadline: input.approvalDeadline,
     resolvedLookupAccounts: {},
     reserve: null,
@@ -241,109 +246,112 @@ describe("Fireblocks executes asynchronously", () => {
     }
   );
 
-  it("withholds yield for a repeat deposit whose build has no position id", async () => {
-    const db = getDb(env);
-    const positionId = "repeat-deposit-position";
-    const buildId = "repeat-deposit-build";
-    const input = await setup(BYOK_WALLET);
-    await db.execute(
-      `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
+  it.each([PROJECT_ID, null])(
+    "withholds repeat principal on a position with project %s",
+    async (projectId) => {
+      const db = getDb(env);
+      const positionId = "repeat-deposit-position";
+      const buildId = "repeat-deposit-build";
+      const input = await setup(BYOK_WALLET);
+      await db.execute(
+        `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
        kind, custody_wallet_id, vault_address, token_mint, share_mint, label, activated_at, cost_basis_known)
        VALUES (?, ?, ?, 'sandbox', 'veda', 'vault_direct', ?, ?, ?, ?, 'Repeat deposit', sdp_iso_now(), FALSE)`,
-      [
-        positionId,
-        ORGANIZATION_ID,
-        PROJECT_ID,
-        BYOK_WALLET,
-        WALLET.address,
-        WALLET.address,
-        WALLET.address,
-      ]
-    );
-    const build = await createPostgresEarnWalletTransactionsRepository(db).create({
-      id: buildId,
-      ...scope,
-      environment: "sandbox",
-      provider: "veda",
-      custodyWalletId: BYOK_WALLET,
-      feeMode: "wallet",
-      direction: "deposit",
-      ownerAddress: WALLET.address,
-      vaultAddress: WALLET.address,
-      tokenMint: WALLET.address,
-      shareMint: WALLET.address,
-      label: "Repeat deposit",
-      denomination: WALLET.address,
-      amountRequested: "10",
-      createsShareAccount: false,
-      unsignedTransaction: getBase64EncodedWireTransaction(input.transaction),
-      lastValidBlockHeight: "1",
-    });
-    expect(build.position_id).toBeNull();
-    const operations = createOperationsRepository(db);
-    const operationScope = { ...scope, environment: "sandbox" as const };
-    const { record } = await operations.createOrReplay({
-      ...operationScope,
-      source: { walletId: BYOK_WALLET },
-      intent: {
-        kind: "earn.deposit",
-        strategyId: "strategy",
-        source: { walletId: BYOK_WALLET },
-        amount: { mint: WALLET.address, value: "10" },
-      },
-      principal: { kind: "member", userId: "usr_async" },
-      requestKey: "repeat-deposit",
-      fingerprint: "repeat",
-      prepared: {
-        nextAction: { type: "submit" },
-        terms: { expiresAt: null, estimate: null, minimum: null, fees: null, options: [] },
-        buildRef: { kind: "earn.strategy_transaction", id: buildId },
-      },
-    });
-    const claim = await operations.claimAction(
-      operationScope,
-      record.operation.id,
-      record.operation
-    );
-    const row = await input.repository.prepare({
-      externalId: claim.attempt.id,
-      custodyWalletId: BYOK_WALLET,
-      movement: "earn.deposit",
-      binding: await input.handle.prepare(),
-      unsignedTransaction: build.unsigned_transaction,
-      fingerprint: asyncTransactionFingerprint(input.transaction),
-      principal: null,
-      approvalDeadline: input.approvalDeadline,
-      resolvedLookupAccounts: {},
-      reserve: null,
-    });
-    const totals = () =>
-      createPostgresEarnMovementsRepository(db).aggregatePositionLedgers({
-        organizationId: ORGANIZATION_ID,
+        [
+          positionId,
+          ORGANIZATION_ID,
+          projectId,
+          BYOK_WALLET,
+          WALLET.address,
+          WALLET.address,
+          WALLET.address,
+        ]
+      );
+      const build = await createPostgresEarnWalletTransactionsRepository(db).create({
+        id: buildId,
+        ...scope,
         environment: "sandbox",
-        positionIds: [positionId],
-        changedSince: "2000-01-01T00:00:00.000Z",
+        provider: "veda",
+        custodyWalletId: BYOK_WALLET,
+        feeMode: "wallet",
+        direction: "deposit",
+        ownerAddress: WALLET.address,
+        vaultAddress: WALLET.address,
+        tokenMint: WALLET.address,
+        shareMint: WALLET.address,
+        label: "Repeat deposit",
+        denomination: WALLET.address,
+        amountRequested: "10",
+        createsShareAccount: false,
+        unsignedTransaction: getBase64EncodedWireTransaction(input.transaction),
+        lastValidBlockHeight: "1",
       });
-    expect((await totals()).get(positionId)?.unsettledMovementCount).toBe(1);
-    const claimed = await input.repository.claim(row);
-    assert.isNotNull(claimed);
-    expect((await totals()).get(positionId)?.unsettledMovementCount).toBe(1);
-    const dispatching = await input.repository.beginCreate(claimed, input.authorizeWithin);
-    assert.isNotNull(dispatching);
-    expect((await totals()).get(positionId)?.unsettledMovementCount).toBe(1);
-    await input.repository.observe(dispatching, {
-      phase: "completed",
-      providerId: "provider-1",
-      providerStatus: "COMPLETED",
-      providerSubStatus: null,
-      signature: signature(CHAIN_SIGNATURE),
-    });
-    const completed = await input.repository.get(claim.attempt.id);
-    assert.isNotNull(completed);
-    expect((await totals()).get(positionId)?.unsettledMovementCount).toBe(1);
-    await input.repository.verificationRefused(completed, "Receipt requires investigation");
-    expect((await totals()).get(positionId)?.unsettledMovementCount).toBe(1);
-  });
+      expect(build.position_id).toBeNull();
+      const operations = createOperationsRepository(db);
+      const operationScope = { ...scope, environment: "sandbox" as const };
+      const { record } = await operations.createOrReplay({
+        ...operationScope,
+        source: { walletId: BYOK_WALLET },
+        intent: {
+          kind: "earn.deposit",
+          strategyId: "strategy",
+          source: { walletId: BYOK_WALLET },
+          amount: { mint: WALLET.address, value: "10" },
+        },
+        principal: { kind: "member", userId: "usr_async" },
+        requestKey: "repeat-deposit",
+        fingerprint: "repeat",
+        prepared: {
+          nextAction: { type: "submit" },
+          terms: { expiresAt: null, estimate: null, minimum: null, fees: null, options: [] },
+          buildRef: { kind: "earn.strategy_transaction", id: buildId },
+        },
+      });
+      const claim = await operations.claimAction(
+        operationScope,
+        record.operation.id,
+        record.operation
+      );
+      const row = await input.repository.prepare({
+        externalId: claim.attempt.id,
+        custodyWalletId: BYOK_WALLET,
+        movement: "earn.deposit",
+        binding: await input.handle.prepare(),
+        unsignedTransaction: build.unsigned_transaction,
+        fingerprint: asyncTransactionFingerprint(input.transaction),
+        principal,
+        approvalDeadline: input.approvalDeadline,
+        resolvedLookupAccounts: {},
+        reserve: null,
+      });
+      const totals = () =>
+        createPostgresEarnMovementsRepository(db).aggregatePositionLedgers({
+          organizationId: ORGANIZATION_ID,
+          environment: "sandbox",
+          positionIds: [positionId],
+          changedSince: "2000-01-01T00:00:00.000Z",
+        });
+      expect((await totals()).get(positionId)?.unsettledMovementCount).toBe(1);
+      const claimed = await input.repository.claim(row);
+      assert.isNotNull(claimed);
+      expect((await totals()).get(positionId)?.unsettledMovementCount).toBe(1);
+      const dispatching = await input.repository.beginCreate(claimed, input.authorizeWithin);
+      assert.isNotNull(dispatching);
+      expect((await totals()).get(positionId)?.unsettledMovementCount).toBe(1);
+      await input.repository.observe(dispatching, {
+        phase: "completed",
+        providerId: "provider-1",
+        providerStatus: "COMPLETED",
+        providerSubStatus: null,
+        signature: signature(CHAIN_SIGNATURE),
+      });
+      const completed = await input.repository.get(claim.attempt.id);
+      assert.isNotNull(completed);
+      expect((await totals()).get(positionId)?.unsettledMovementCount).toBe(1);
+      await input.repository.verificationRefused(completed, "Receipt requires investigation");
+      expect((await totals()).get(positionId)?.unsettledMovementCount).toBe(1);
+    }
+  );
 
   it("protects recovery credentials from a rollback-style Connection retirement", async () => {
     const input = await setup(BYOK_WALLET);
@@ -407,7 +415,7 @@ describe("Fireblocks executes asynchronously", () => {
         binding,
         unsignedTransaction,
         fingerprint: asyncTransactionFingerprint(input.transaction),
-        principal: null,
+        principal,
         resolvedLookupAccounts: {},
         approvalDeadline: input.approvalDeadline,
         reserve: async (tx) => {
@@ -577,6 +585,27 @@ describe("Fireblocks executes asynchronously", () => {
       nextAction: { type: "wait" },
     });
     expect(cancellation.cancelRequestedAt).not.toBeNull();
+    expect(await operations.cancelPreparation(operationScope, claim.operation.id)).toEqual(
+      cancellation
+    );
+    // Simulate the prior revision's cleanup and release takeover after the build expires.
+    expect(
+      await db.execute("DELETE FROM earn_vault_withdrawal_request_reservations WHERE id = ?", [
+        buildId,
+      ])
+    ).toBe(0);
+    expect(
+      await db.execute(
+        "DELETE FROM earn_vault_withdrawal_request_pda_leases WHERE lease_token = ?",
+        [buildId]
+      )
+    ).toBe(0);
+    expect(
+      await db.execute(
+        "UPDATE earn_vault_withdrawal_request_pda_leases SET lease_token = 'replacement', occupied = TRUE WHERE lease_token = ? AND NOT occupied AND last_valid_block_height IS NULL",
+        [buildId]
+      )
+    ).toBe(0);
     const stopping = { ...input, allowCreate: false, cancelRequested: true };
     expect(await advanceAsyncCustodyTransaction(stopping)).toMatchObject({ status: "pending" });
     expect(
@@ -964,6 +993,32 @@ describe("Fireblocks executes asynchronously", () => {
     expect(providerFetch).not.toHaveBeenCalled();
   });
 
+  it.each(["rotation", "membership"])(
+    "refuses a withdrawal after %s changes during preflight",
+    async (change) => {
+      const input = await setup(BYOK_WALLET);
+      providerFetch.mockImplementationOnce(async () => {
+        if (change === "rotation") {
+          await getDb(env).execute(
+            "UPDATE provider_credentials SET credential_version = credential_version + 1 WHERE id = 'pcred_async'"
+          );
+        } else {
+          await getDb(env).execute(
+            "DELETE FROM project_members WHERE user_id = 'usr_async' AND project_id = ?",
+            [PROJECT_ID]
+          );
+        }
+        return fromProvider({ addresses: [{ address: WALLET.address }] });
+      });
+      expect(await advanceAsyncCustodyTransaction(input)).toMatchObject({
+        status: "failed",
+        error: "not_sent",
+      });
+      expect(providerFetch).toHaveBeenCalledTimes(1);
+      expect(providerId).toBe("uncreated");
+    }
+  );
+
   it("records a last-moment admission refusal without sending a provider request", async () => {
     const input = await setup(BYOK_WALLET);
     const handle = await new CustodyRuntimeTargets(getDb(env), env).asyncTransactionHandle<"earn">(
@@ -1251,6 +1306,24 @@ describe("finalized async custody evidence", () => {
       expect(rpc.calls.map((call) => call.method)).not.toContain("sendTransaction");
     }
   );
+
+  it("repairs an incomplete receipt once and replays event evidence without another chain read", async () => {
+    const { input, row } = await completedExecution();
+    await verifiedAsyncTransactionReceipt(env, row);
+    await getDb(env).execute(
+      "UPDATE custody_async_transactions SET finalized_context = jsonb_set(finalized_context, '{blockTime}', 'null') WHERE id = ?",
+      [row.id]
+    );
+    const incomplete = await input.repository.get(input.externalId);
+    assert.isNotNull(incomplete);
+    const repaired = await verifiedAsyncTransactionReceipt(env, incomplete, "events");
+    expect(repaired.finalizedContext).toEqual({ slot: "50", blockTime: "1", logs: [] });
+    const cached = await input.repository.get(input.externalId);
+    assert.isNotNull(cached);
+    const reads = rpc.calls.length;
+    expect(await verifiedAsyncTransactionReceipt(env, cached, "events")).toEqual(repaired);
+    expect(rpc.calls).toHaveLength(reads);
+  });
 
   it("accepts only the nonce transformation, caches finalized evidence, and never broadcasts", async () => {
     const { input, row, wire } = await completedExecution();

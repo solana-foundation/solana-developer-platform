@@ -51,11 +51,13 @@ const BLOCKHASH_NOT_FOUND_VARIANT = "BlockhashNotFound";
  * kind, plus the ADDRESS for a caller-provided payer so the prose can name
  * the wallet that is actually short. Any full `VaultFeeMode` is assignable.
  */
-export type VaultFeeAttribution =
-  | { kind: "sponsored" }
-  | { kind: "wallet-pays" }
-  | { kind: "provider-executed" }
-  | { kind: "caller-provided"; feePayer: string };
+export const vaultFeeAttributionSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("sponsored") }),
+  z.object({ kind: z.literal("wallet-pays") }),
+  z.object({ kind: z.literal("provider-executed") }),
+  z.object({ kind: z.literal("caller-provided"), feePayer: z.string() }),
+]);
+export type VaultFeeAttribution = z.infer<typeof vaultFeeAttributionSchema>;
 
 export interface VaultSimulationVerdict {
   /** The reason for the failure, without the operation prefix. */

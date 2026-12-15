@@ -1,4 +1,5 @@
 import { asyncTransactionAdditionalBytes } from "@sdp/custody/client";
+import type { Action } from "@sdp/types/actions";
 import { CUSTODY_PROVIDER_CAPABILITIES, type CustodyProvider } from "@sdp/types/custody";
 import type { MovementId } from "@sdp/types/movements";
 import { z } from "zod";
@@ -11,12 +12,17 @@ import type { Env } from "@/types/env";
  * sponsored fee payments, drains and one-off exits — keeps the synchronous lane, where the
  * signing and sponsorship waists refuse providers without synchronous capability.
  */
-const ASYNC_EXECUTION_MOVEMENTS: ReadonlySet<MovementId> = new Set<MovementId>([
-  "earn.deposit",
-  "earn.withdraw",
-  "earn.queued_withdraw_request",
-  "earn.queued_withdraw_cancel",
+const ASYNC_EXECUTION_ACTIONS: ReadonlyMap<MovementId, Action> = new Map<MovementId, Action>([
+  ["earn.deposit", "earn.execute"],
+  ["earn.withdraw", "earn.execute"],
+  ["earn.queued_withdraw_request", "earn.execute"],
+  ["earn.queued_withdraw_cancel", "earn.execute"],
 ]);
+
+/** Every provider-owned start or exit must recheck its initiating action before dispatch. */
+export function asyncExecutionAction(movement: MovementId): Action | undefined {
+  return ASYNC_EXECUTION_ACTIONS.get(movement);
+}
 
 /** Synchronous signing is required for SDP sponsorship of the final transaction. */
 export function custodyProviderCanUseSponsorship(provider: CustodyProvider): boolean {
@@ -31,7 +37,7 @@ export function custodyExecutionMode(
   provider: CustodyProvider,
   movement: MovementId
 ): "sync" | "async" {
-  return !custodyProviderCanUseSponsorship(provider) && ASYNC_EXECUTION_MOVEMENTS.has(movement)
+  return !custodyProviderCanUseSponsorship(provider) && asyncExecutionAction(movement) !== undefined
     ? "async"
     : "sync";
 }

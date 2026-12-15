@@ -109,6 +109,11 @@ const errorEnvelopeSchema = z.object({
  */
 export function createEarnClient(transport: EarnTransport) {
   async function read(path: string, init?: RequestInit): Promise<unknown> {
+    if (path.startsWith("/v1/operations")) {
+      const headers = new Headers(init?.headers);
+      headers.set("sdp-operation-features", "custody-deadline");
+      init = { ...init, headers };
+    }
     const response = await transport(path, init);
     const body: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {

@@ -36,10 +36,7 @@ import {
 import { mapSettledWithConcurrency } from "@/lib/concurrency";
 import { getLogger } from "@/runtime/logger";
 import { logEvent } from "@/runtime/money-path-events";
-import {
-  asyncCustodySignatures,
-  isAsyncCustodySignature,
-} from "@/services/custody/signing/async-transaction-receipt";
+import { asyncCustodySignatures } from "@/services/custody/signing/async-transaction-receipt";
 import {
   resolveVaultParRedemptionClient,
   resolveVaultQueuedWithdrawClient,
@@ -52,7 +49,7 @@ import {
   unchangedEarnRecoveryState,
 } from "@/services/earn/vault-recovery-observation";
 import type { Env } from "@/types/env";
-import { mustObserveCustodySignature } from "./async-custody-observation";
+import { custodyRecoverySignatures, legacyCustodySignatures } from "./async-custody-observation";
 
 const ACTION_BATCH_SIZE = 128;
 const ACTION_RECOVERY_CONCURRENCY = 4;
@@ -375,7 +372,7 @@ async function reconcileActions(
     return;
   }
 
-  const providerSignatures = await asyncCustodySignatures(
+  const { providerSignatures, legacySignatures } = await custodyRecoverySignatures(
     env,
     candidates.flatMap((row, index) =>
       awaitsChain(row, statuses[index])
@@ -394,7 +391,12 @@ async function reconcileActions(
   const observations = new Map<string, ActionRecoveryObservation>(
     candidates.map((row, index) => [
       row.id,
-      { row, status: expiry.statuses[index] ?? null, height: expiry.heightFor(index) },
+      {
+        row,
+        status: expiry.statuses[index] ?? null,
+        height: expiry.heightFor(index),
+        observeOnly: legacySignatures.has(row.signature),
+      },
     ])
   );
   const db = getDb(env);
@@ -417,6 +419,7 @@ interface ActionRecoveryObservation {
   row: EarnVaultWithdrawalRequestActionRow;
   status: SignatureStatusInfo | null;
   height: bigint | null;
+  observeOnly: boolean;
 }
 
 async function reconcileClaimedActions(
@@ -443,6 +446,7 @@ async function reconcileClaimedActions(
           rpc,
           // A saved miss cannot count as a later observation after another
           // worker records the first absence or changes this action's state.
+          observeOnly: observed.observeOnly,
           currentHeight: unchangedEarnRecoveryState(observed.row, actionRow)
             ? observed.height
             : null,
@@ -532,7 +536,12 @@ export async function reconcileAction(
   ledger: QueueLedger,
   actionRow: EarnVaultWithdrawalRequestActionRow,
   status: SignatureStatusInfo | null,
-  chain: { rpc: HistoryRpc; currentHeight: bigint | null; observationTimeoutMs?: number }
+  chain: {
+    rpc: HistoryRpc;
+    currentHeight: bigint | null;
+    observationTimeoutMs?: number;
+    observeOnly?: boolean;
+  }
 ): Promise<"advanced" | "failed" | "rebroadcast" | "unchanged"> {
   // A current release may affect a replacement at the same owner PDA. Keep
   // older financial history isolated while that accepted action can execute.
@@ -587,7 +596,13 @@ export async function reconcileAction(
   }
 
   if (chain.currentHeight === null) return "unchanged";
-  if (await isAsyncCustodySignature(env, actionRow.organization_id, actionRow.signature))
+  // A batched provider-owned signature already received a null height. Single-action
+  // callers still need to classify the signature before considering expiry.
+  const request = { organizationId: actionRow.organization_id, signature: actionRow.signature };
+  if (
+    chain.observeOnly === undefined &&
+    (await asyncCustodySignatures(env, [request])).has(actionRow.signature)
+  )
     return "unchanged";
   if (actionRow.status === "confirmed") return "unchanged";
   if (actionRow.status !== "requested" && actionRow.status !== "submitted") return "unchanged";
@@ -610,7 +625,7 @@ export async function reconcileAction(
     // durable recovery queue merely because signature history was incomplete.
     return recoverExpiredUnknownAction(env, ledger, actionRow, chain.rpc);
   }
-  if (await mustObserveCustodySignature(env, actionRow.organization_id, actionRow.signature))
+  if (chain.observeOnly ?? (await legacyCustodySignatures(env, [request])).has(actionRow.signature))
     return "unchanged";
   await broadcastVaultTransaction({
     deadline: createVaultDeadline(),
