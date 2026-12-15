@@ -4,11 +4,7 @@ import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { getRecentBlockhash, sendTransaction } from "@sdp/rpc/solana";
 import { withTransientRpcRetry } from "@sdp/rpc/transient";
-import {
-  type BlockhashLifetime,
-  buildTransactionMessage,
-  SDP_TRANSACTION_SIZE_LIMIT_BYTES,
-} from "@sdp/solana/transaction-message";
+import { type BlockhashLifetime, buildTransactionMessage } from "@sdp/solana/transaction-message";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
   type Address,
@@ -21,10 +17,13 @@ import {
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
   getTransactionEncoder,
-  getTransactionMessageSize,
+  getTransactionSize,
+  getTransactionSizeLimit,
   type Instruction,
+  isTransactionMessageWithinSizeLimit,
   blockhash as parseBlockhash,
   pipe,
+  type Transaction,
 } from "@solana/kit";
 import { partiallySignTransactionMessageWithSigners } from "@solana/signers";
 import { assertSponsoredSwapPrograms } from "./sponsored-swap";
@@ -154,8 +153,8 @@ function immutableVaultTransaction(
   const immutable = plan.providerTransaction;
   if (immutable === undefined) throw new Error("Provider transaction is required");
   const bytes = Uint8Array.from(Buffer.from(immutable.transactionBase64, "base64"));
-  assertVaultTransactionFits(bytes, feePayer === owner ? false : "caller-provided");
   const transaction = getTransactionDecoder().decode(bytes);
+  assertVaultTransactionFits(transaction, feePayer === owner ? false : "caller-provided");
   const compiled = getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
   if (compiled.staticAccounts[0] !== feePayer)
     throw new Error("Provider transaction fee payer differs from the admitted payer");
@@ -216,7 +215,7 @@ function applyLookupTables<TMessage>(
  * compact route without matching error text. A plan that still cannot fit
  * is refused before signing; it is never split into separate transactions.
  *
- * Vault exits deliberately fail closed on `SDP_TRANSACTION_SIZE_LIMIT_BYTES`
+ * Vault exits deliberately fail closed on Kit's size limit for the message version
  * after lookup-table compression. If a real provider plan exceeds it,
  * supporting it requires a deliberate multi-transaction design with ordered
  * persistence, submission and reconciliation. Do not silently split the plan
@@ -225,11 +224,12 @@ function applyLookupTables<TMessage>(
 export class VaultTransactionTooLargeError extends Error {
   constructor(
     public readonly bytes: number,
+    limit: number,
     extraSigner: "sponsored" | "caller-provided" | false
   ) {
     super(
       `Vault transaction is ${bytes} bytes; Solana allows at most ` +
-        `${SDP_TRANSACTION_SIZE_LIMIT_BYTES}` +
+        `${limit}` +
         (extraSigner === "sponsored"
           ? ". Sponsorship adds 96 bytes (one signature slot plus one account key) " +
             "that the provider did not know about when it sized this plan."
@@ -254,11 +254,13 @@ export class VaultTransactionTooLargeError extends Error {
  * nothing after that releases it) on a plan that can never be sent.
  */
 function assertVaultTransactionFits(
-  bytes: Uint8Array,
+  transaction: Transaction,
   extraSigner: "sponsored" | "caller-provided" | false
 ): void {
-  if (bytes.length <= SDP_TRANSACTION_SIZE_LIMIT_BYTES) return;
-  throw new VaultTransactionTooLargeError(bytes.length, extraSigner);
+  const bytes = getTransactionSize(transaction);
+  const limit = getTransactionSizeLimit(transaction);
+  if (bytes <= limit) return;
+  throw new VaultTransactionTooLargeError(bytes, limit, extraSigner);
 }
 
 /**
@@ -300,8 +302,9 @@ export function bindDirectDeposit(
   const full = appendVaultRequestMemo(plan, "strategy-deposit", requestId);
   const table = plan.lookupTableIfOversized;
   const fits = (bound: EarnVaultTransactionPlan) =>
-    getTransactionMessageSize(vaultTransactionMessage(bound, feePayer, SIZING_LIFETIME, {})) <=
-    SDP_TRANSACTION_SIZE_LIMIT_BYTES;
+    isTransactionMessageWithinSizeLimit(
+      vaultTransactionMessage(bound, feePayer, SIZING_LIFETIME, {})
+    );
   if (
     table === undefined ||
     plan.providerTransaction !== undefined ||
@@ -408,8 +411,8 @@ export function compileUnsignedVaultTransaction(
         : "Transactions must require exactly the fee-payer and owner signatures"
     );
   }
+  assertVaultTransactionFits(transaction, feePayer === undefined ? false : "caller-provided");
   const bytes = new Uint8Array(getTransactionEncoder().encode(transaction));
-  assertVaultTransactionFits(bytes, feePayer === undefined ? false : "caller-provided");
   return { bytes, lastValidBlockHeight: String(lastValidBlockHeight) };
 }
 
@@ -565,11 +568,7 @@ export async function simulateVaultPlan(
   // plan that fit the first time.
   if (input.plan.lookupTables.length === 0) {
     assertVaultTransactionFits(
-      new Uint8Array(
-        getTransactionEncoder().encode(
-          compileTransaction(vaultTransactionMessage(input.plan, feePayer, SIZING_LIFETIME, {}))
-        )
-      ),
+      compileTransaction(vaultTransactionMessage(input.plan, feePayer, SIZING_LIFETIME, {})),
       extraSigner
     );
   }
@@ -598,7 +597,7 @@ export async function simulateVaultPlan(
     partiallySignTransactionMessageWithSigners(message)
   );
   // A plan with lookup tables is sized here, once its tables have compressed it.
-  assertVaultTransactionFits(new Uint8Array(getTransactionEncoder().encode(compiled)), extraSigner);
+  assertVaultTransactionFits(compiled, extraSigner);
   const wire = getBase64EncodedWireTransaction(compiled);
   const result = await input.deadline.run("Simulating the vault transaction", () =>
     rpc
