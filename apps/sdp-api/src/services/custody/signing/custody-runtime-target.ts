@@ -820,6 +820,7 @@ export class CustodyRuntimeTargets {
       if (target.wallet === null) throw notFound("Custody wallet");
       const boundWallet = { walletId: target.wallet.walletId, address: target.wallet.publicKey };
       let access: CustodyAccess;
+      let credential: SignerCredentialBinding | null = null;
       let account: CustodyAsyncTransactionBinding["account"];
       if (target.kind === "connection") {
         const loaded = await this.loadConnectionCredential(target);
@@ -831,6 +832,7 @@ export class CustodyRuntimeTargets {
           throw conflict("Custody Connection is unavailable");
         if (creates && !isUsableCredentialOwner(loaded))
           throw conflict("Custody Connection is unavailable");
+        credential = connectionCredentialBinding(loaded);
         access = byokAccess(loaded);
         account = {
           mode: "byok",
@@ -857,7 +859,13 @@ export class CustodyRuntimeTargets {
       };
       if (binding !== null && JSON.stringify(current) !== JSON.stringify(binding))
         throw conflict("Custody execution account changed");
-      return { binding: current, wallet: boundWallet, access };
+      return {
+        binding: current,
+        wallet: boundWallet,
+        access,
+        credential,
+        target: { ...target, wallet: target.wallet },
+      };
     };
     const clientFor = (
       current: Awaited<ReturnType<typeof resolveAccess>>,
@@ -871,17 +879,23 @@ export class CustodyRuntimeTargets {
         admit: async () => {
           try {
             // Re-resolve the immutable account and live authority immediately before the create.
-            await resolveAccess(current.binding, true);
-            const live = await this.resolveExactWalletRecord(
-              wallet.organizationId,
-              wallet.projectId,
-              wallet.custodyWalletId
+            const live = await resolveAccess(current.binding, true);
+            const decide = await this.admitWalletRecord(
+              live.target,
+              ids,
+              movement.startsWith("earn.") ? "earn.execute" : undefined
             );
-            if (live.wallet === null) throw notFound("Custody wallet");
-            assertWalletMovementAdmitted(
-              await (await this.admitWalletRecord({ ...live, wallet: live.wallet }, ids))(),
-              ids
-            );
+            await admissionCheck(decide, {
+              ...ids,
+              provider: live.binding.provider,
+              credential:
+                current.credential === null
+                  ? null
+                  : {
+                      bound: current.credential,
+                      readCurrent: async () => live.credential,
+                    },
+            })();
           } catch (error) {
             throw new AsyncTransactionNotSentError(error);
           }
@@ -1157,7 +1171,8 @@ export class CustodyRuntimeTargets {
       projectId: string;
       custodyWalletId: string;
       movement: MovementId;
-    }
+    },
+    requiredAction?: Parameters<typeof decideMovement>[3]
   ): Promise<() => Promise<MoneyAdmissionDecision>> {
     const { organizationId, projectId, custodyWalletId, movement } = ids;
     assertWalletMovementAdmitted(decideWalletPurpose(movement, target.wallet.purpose), ids);
@@ -1173,7 +1188,8 @@ export class CustodyRuntimeTargets {
           movement,
           subject
         ),
-        subject
+        subject,
+        requiredAction
       );
   }
 

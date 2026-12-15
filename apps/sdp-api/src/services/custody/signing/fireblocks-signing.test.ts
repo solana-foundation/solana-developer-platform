@@ -72,7 +72,8 @@ let rpcFetch: typeof fetch;
 let chainSignature = CHAIN_SIGNATURE;
 const rpc = installClusterRpcStub();
 
-aroundEach((run) => inSandboxScope(run));
+const principal = { kind: "member", userId: "usr_async" } as const;
+aroundEach((run) => inSandboxScope(() => runAsMoneyPrincipal(principal, run)));
 beforeEach(async () => {
   await seedTestDatabase(env);
   const db = getDb(env);
@@ -86,10 +87,14 @@ beforeEach(async () => {
   );
   await db.execute(`INSERT INTO users (id, email, email_verified, status)
     VALUES ('usr_async', 'async@example.com', 1, 'active')`);
+  await db.execute(
+    "INSERT INTO organization_members (id, organization_id, user_id, role, status) VALUES ('om_async', ?, 'usr_async', 'admin', 'active')",
+    [ORGANIZATION_ID]
+  );
   await seedDefaultProjects(db, {
     organizationId: ORGANIZATION_ID,
     createdBy: "usr_async",
-    members: [],
+    members: ["usr_async"],
     ids: { sandbox: PROJECT_ID, production: `${PROJECT_ID}_production` },
   });
   await seedTestFireblocksConnection(env, {
@@ -199,7 +204,7 @@ async function prepareExecution(input: Awaited<ReturnType<typeof setup>>) {
     binding: await input.handle.prepare(),
     unsignedTransaction: getBase64EncodedWireTransaction(input.transaction),
     fingerprint: asyncTransactionFingerprint(input.transaction),
-    principal: null,
+    principal,
     approvalDeadline: input.approvalDeadline,
     resolvedLookupAccounts: {},
     reserve: null,
@@ -312,7 +317,7 @@ describe("Fireblocks executes asynchronously", () => {
       binding: await input.handle.prepare(),
       unsignedTransaction: build.unsigned_transaction,
       fingerprint: asyncTransactionFingerprint(input.transaction),
-      principal: null,
+      principal,
       approvalDeadline: input.approvalDeadline,
       resolvedLookupAccounts: {},
       reserve: null,
@@ -407,7 +412,7 @@ describe("Fireblocks executes asynchronously", () => {
         binding,
         unsignedTransaction,
         fingerprint: asyncTransactionFingerprint(input.transaction),
-        principal: null,
+        principal,
         resolvedLookupAccounts: {},
         approvalDeadline: input.approvalDeadline,
         reserve: async (tx) => {
@@ -963,6 +968,32 @@ describe("Fireblocks executes asynchronously", () => {
     expect(await input.repository.get(input.externalId)).toBeNull();
     expect(providerFetch).not.toHaveBeenCalled();
   });
+
+  it.each(["rotation", "membership"])(
+    "refuses a withdrawal after %s changes during preflight",
+    async (change) => {
+      const input = await setup(BYOK_WALLET);
+      providerFetch.mockImplementationOnce(async () => {
+        if (change === "rotation") {
+          await getDb(env).execute(
+            "UPDATE provider_credentials SET credential_version = credential_version + 1 WHERE id = 'pcred_async'"
+          );
+        } else {
+          await getDb(env).execute(
+            "DELETE FROM project_members WHERE user_id = 'usr_async' AND project_id = ?",
+            [PROJECT_ID]
+          );
+        }
+        return fromProvider({ addresses: [{ address: WALLET.address }] });
+      });
+      expect(await advanceAsyncCustodyTransaction(input)).toMatchObject({
+        status: "failed",
+        error: "not_sent",
+      });
+      expect(providerFetch).toHaveBeenCalledTimes(1);
+      expect(providerId).toBe("uncreated");
+    }
+  );
 
   it("records a last-moment admission refusal without sending a provider request", async () => {
     const input = await setup(BYOK_WALLET);
