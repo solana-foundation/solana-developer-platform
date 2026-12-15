@@ -158,10 +158,13 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
         },
       },
       responses: {
-        200: { description: "The operation you prepared earlier.", content: jsonContent(response) },
+        200: {
+          description: "Current state recovered from the original preparation.",
+          content: jsonContent(response),
+        },
         202: {
           description:
-            "Follow [`nextAction`](/docs/earn/integration-details#next-actions). Sign with the owner's wallet for `sign_transaction`. For `submit`, omit `signedTransaction`.",
+            "On a replay, read the latest operation before following [`nextAction`](/docs/earn/integration-details#next-actions). Sign with the owner's wallet for `sign_transaction`. For `submit`, omit `signedTransaction`.",
           content: jsonContent(response),
         },
         400: {

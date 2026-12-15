@@ -2526,19 +2526,19 @@ before you send it. After an uncertain response, such as a timeout or a `5xx`,
 resend the same body with the same key, including the same signed transaction.
 Don't rebuild a retry from a newer quote or balance.
 
-SDP replays stored responses for 24 hours. While the original request is still
-running, the retry gets `409 IDEMPOTENCY_KEY_IN_FLIGHT`, so resend after
-`Retry-After`. If a retry returns the same `5xx`, read the operation instead.
+While the original request is running, a retry gets `409 IDEMPOTENCY_KEY_IN_FLIGHT`.
+Wait for `Retry-After`. If a retry returns the same `5xx`, read the operation.
 
-If a deposit or withdrawal already has an operation, retrying preparation with
-the same key and body returns its current state with `Idempotent-Replayed: true`,
-even after 24 hours. A different body under that key returns
-`422 IDEMPOTENCY_KEY_REUSED`.
+For 24 hours, a saved response replays with its original status and body.
+A deposit can still return `202 prepared` after it completes. On
+`Idempotent-Replayed: true`, read `GET /v1/operations/{operationId}` before
+following `nextAction`.
 
-If a request stopped before recording its outcome, wait for the
-[retry window](/docs/developing-with-sdp/idempotency#interrupted-requests).
-Preparation can recover its operation. Submit, refresh and cancel can run again
-with the same key and body.
+After the key expires, or after an [interrupted request](/docs/developing-with-sdp/idempotency#interrupted-requests)
+can be retried, preparation returns `200` with the current state if it finds
+the original operation. A different body under its key returns
+`422 IDEMPOTENCY_KEY_REUSED`. Interrupted submit, refresh and cancel requests
+can run again with the same key and body.
 
 Resume from each operation's `nextAction`. For an external wallet, include
 `ownerAddress` even when querying known IDs.
@@ -36242,7 +36242,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 ## Responses
 
-- **`200`** The operation you prepared earlier.
+- **`200`** Current state recovered from the original preparation.
 
   - **`data`** · `object` · required
 
@@ -36598,7 +36598,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       ISO 8601 timestamp.
 
-- **`202`** Follow [`nextAction`](/docs/earn/integration-details#next-actions). Sign with the owner's wallet for `sign_transaction`. For `submit`, omit `signedTransaction`.
+- **`202`** On a replay, read the latest operation before following [`nextAction`](/docs/earn/integration-details#next-actions). Sign with the owner's wallet for `sign_transaction`. For `submit`, omit `signedTransaction`.
 
   Same fields as `200`.
 
@@ -36975,7 +36975,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 ## Responses
 
-- **`200`** The operation you prepared earlier.
+- **`200`** Current state recovered from the original preparation.
 
   - **`data`** · `object` · required
 
@@ -37331,7 +37331,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       ISO 8601 timestamp.
 
-- **`202`** Follow [`nextAction`](/docs/earn/integration-details#next-actions). Sign with the owner's wallet for `sign_transaction`. For `submit`, omit `signedTransaction`.
+- **`202`** On a replay, read the latest operation before following [`nextAction`](/docs/earn/integration-details#next-actions). Sign with the owner's wallet for `sign_transaction`. For `submit`, omit `signedTransaction`.
 
   Same fields as `200`.
 

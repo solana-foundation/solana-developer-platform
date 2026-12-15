@@ -12,6 +12,7 @@ import {
   submitOperationSchema,
 } from "@sdp/types/operations";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { prepareEarnDepositSchema, prepareEarnWithdrawalSchema } from "@/routes/earn/core/schemas";
 import { emptyOperationBodySchema } from "@/routes/operations/schemas";
 import {
@@ -259,18 +260,30 @@ describe("Earn position examples", () => {
 describe("Earn guide examples", () => {
   // A trimmed response can omit fields but must agree with the API example
   // on every value it shows. Only the guide's placeholders hide values.
-  const example = (page: string, title: string) => {
+  const jsonField = z.json();
+
+  function matchPlaceholders(value: z.infer<typeof jsonField>): unknown {
+    if (Array.isArray(value)) return value.map(matchPlaceholders);
+    if (value !== null && typeof value === "object") {
+      return Object.fromEntries(
+        Object.entries(value).map(([key, field]) => [key, matchPlaceholders(field)] as const)
+      );
+    }
+    return typeof value === "string" && /^(?:<[^>]+>|op_…|opa_…)$/.test(value)
+      ? expect.any(String)
+      : value;
+  }
+
+  const exampleSchema = z.record(z.string(), jsonField.transform(matchPlaceholders));
+  const example = (page: string, title: string): Record<string, unknown> => {
     const source = readFileSync(
       new URL(`../../../sdp-docs/content/docs/earn/${page}.mdx`, import.meta.url),
       "utf8"
     );
     const block = source.split(`\`\`\`json title="${title}"`)[1]?.split("```")[0];
     if (!block) throw new Error(`Missing ${title} in Earn ${page}`);
-    return JSON.parse(block, (_name, value: unknown) =>
-      typeof value === "string" && /^(?:<[^>]+>|op_…|opa_…)$/.test(value)
-        ? expect.any(String)
-        : value
-    );
+    const parsed: unknown = JSON.parse(block);
+    return exampleSchema.parse(parsed);
   };
 
   it("uses the published strategy, position and deposit in the overview and quickstart", () => {
