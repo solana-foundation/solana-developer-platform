@@ -375,6 +375,16 @@ function BalanceSummary({
           })}
         </ul>
       ) : null}
+      {topBalances.length > 0 ? (
+        // The list shows the largest few; every holding, with its share, is on the Holdings page.
+        <Link
+          href={href("/dashboard/tokens")}
+          className="mt-4 inline-block text-body text-secondary underline-offset-4 hover:text-primary hover:underline"
+          data-overview-view-holdings
+        >
+          {t("Shared.homeWorkspace.viewAllHoldings")}
+        </Link>
+      ) : null}
       <div className="mt-9 border-t border-border-default pt-6">
         {/*
           Wallets and tokens over today's volume at every width. No column holds all three on one

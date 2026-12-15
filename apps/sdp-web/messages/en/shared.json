@@ -601,6 +601,7 @@
     "holdingsUnavailable": "Holdings are unavailable right now.",
     "holdingsCount": "{count} tokens",
     "holdingsCountSingle": "1 token",
+    "holdingsRange": "{start}–{end} of {total} tokens",
     "quickActionToken": "Create a draft token",
     "quickActionTokenBody": "Classify it, then deploy.",
     "actionsLabel": "Start something",

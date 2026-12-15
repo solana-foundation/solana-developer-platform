@@ -1,14 +1,19 @@
 "use client";
 
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
-import { Card, CardContent } from "@sdp/ui/card";
+import { ArrowPagination } from "@sdp/ui/arrow-pagination";
+import { cn } from "@sdp/ui/cn";
+import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { TableCell } from "@sdp/ui/table";
-import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
+import { Table, TableBody, TableRow } from "@solana/design-system/table";
 import Link from "next/link";
+import { useState } from "react";
 import {
   formatCurrencyAmount,
   resolveTransferTokenLabel,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
+import { PAYMENTS_TABLE_CELL } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
+import { PaymentsTableHeader } from "@/app/(session)/dashboard/[projectId]/payments/payments-table-header";
 import { TokenMark } from "@/components/token-mark";
 import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import { useLocale, useTranslations } from "@/i18n/provider";
@@ -16,14 +21,14 @@ import { useEarnReceiptTokens, withReceiptTokenNames } from "@/lib/earn-receipt-
 import { formatListTokenAmount } from "@/lib/token-amount-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { tokenActivityHref } from "./holdings-links";
-import { buildHoldingsRows } from "./holdings-rows";
+import { buildHoldingsRows, HOLDINGS_PAGE_SIZE, holdingsPage } from "./holdings-rows";
 
 /**
- * Every token an organization holds.
+ * Every token an organization holds, a page at a time.
  *
- * The home allocation card caps at four priced and four unpriced holdings so it
- * stays a summary, which left an organization holding a dozen tokens looking at a
- * count with nothing behind it. This is what that count opens, so it caps nothing.
+ * The Overview lists the largest few; this is where its "View all holdings" link and token
+ * count lead. It draws the Payments list table (13px cells, no card), and a page holds
+ * `HOLDINGS_PAGE_SIZE` rows so a long tail of dust tokens never runs the page on.
  */
 export function HoldingsWorkspace({
   balances,
@@ -36,6 +41,7 @@ export function HoldingsWorkspace({
   const t = useTranslations();
   const locale = useLocale();
   const href = useProjectHref();
+  const [page, setPage] = useState(1);
   const rows = buildHoldingsRows(balances);
   const issued = new Set(issuedMints);
 
@@ -47,85 +53,110 @@ export function HoldingsWorkspace({
   );
 
   if (rows.length === 0) {
-    return (
-      <Card className="min-w-0">
-        <CardContent className="py-10 text-center text-sm text-secondary">
-          {t("Shared.homeWorkspace.holdingsEmpty")}
-        </CardContent>
-      </Card>
-    );
+    return <ListEmptyState message={t("Shared.homeWorkspace.holdingsEmpty")} />;
   }
 
+  const shown = holdingsPage(rows, page);
+  const columns = [
+    { id: "token", label: t("Shared.homeWorkspace.holdingsToken") },
+    { id: "amount", label: t("Shared.homeWorkspace.holdingsAmount"), className: "text-right" },
+    {
+      id: "share",
+      label: t("Shared.homeWorkspace.holdingsShare"),
+      className: "hidden text-right md:table-cell",
+    },
+    {
+      id: "value",
+      label: t("Shared.homeWorkspace.holdingsValue"),
+      className: "hidden text-right sm:table-cell",
+    },
+  ];
+
   return (
-    <div className="w-full space-y-4 py-2">
-      <p className="text-sm text-tertiary">
+    <section className="flex min-w-0 flex-1 flex-col" data-holdings>
+      <p className="mb-2 text-meta text-tertiary">
         {rows.length === 1
           ? t("Shared.homeWorkspace.holdingsCountSingle")
           : t("Shared.homeWorkspace.holdingsCount", { count: rows.length })}
       </p>
-      <Card className="min-w-0 overflow-hidden">
-        <CardContent className="px-0">
-          <Table className="min-w-0">
-            <TableHeader>
-              <TableRow>
-                <TableHead className="pl-6">{t("Shared.homeWorkspace.holdingsToken")}</TableHead>
-                <TableHead className="text-right">
-                  {t("Shared.homeWorkspace.holdingsAmount")}
-                </TableHead>
-                <TableHead className="hidden text-right sm:table-cell">
-                  {t("Shared.homeWorkspace.holdingsShare")}
-                </TableHead>
-                <TableHead className="pr-6 text-right">
-                  {t("Shared.homeWorkspace.holdingsValue")}
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((row) => {
-                const symbol = resolveTransferTokenLabel(row.mint, symbolsByMint) ?? row.token;
-                return (
-                  <TableRow key={row.mint}>
-                    <TableCell className="pl-6">
-                      {/* The transactions table already filters by asset, so a
-                          holding's history is a link into that filter rather than
-                          a second surface showing the same rows. */}
-                      <Link
-                        href={href(tokenActivityHref(row.mint))}
-                        className="flex min-w-0 items-center gap-3 hover:underline"
-                      >
-                        <TokenMark mint={row.mint} symbol={symbol} size="sm" />
-                        <span className="min-w-0 truncate font-medium text-primary">{symbol}</span>
-                        <UnknownMintBadge mint={row.mint} issued={issued.has(row.mint)} />
-                      </Link>
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums text-secondary">
+      <div className="overflow-x-auto -mx-3">
+        <Table className="rounded-none border-0 [&_table]:table-fixed">
+          <PaymentsTableHeader columns={columns} />
+          <TableBody>
+            {shown.rows.map((row) => {
+              const symbol = resolveTransferTokenLabel(row.mint, symbolsByMint) ?? row.token;
+              const value =
+                row.usdValue === null
+                  ? t("Shared.homeWorkspace.holdingsNotPriced")
+                  : formatCurrencyAmount(row.usdValue, locale);
+              return (
+                <TableRow key={row.mint} data-holdings-row>
+                  <TableCell className={cn(PAYMENTS_TABLE_CELL, "w-[44%] md:w-[40%]")}>
+                    {/* The transactions table already filters by asset, so a holding's
+                        history is a link into that filter rather than a second surface. */}
+                    <Link
+                      href={href(tokenActivityHref(row.mint))}
+                      className="flex min-w-0 items-center gap-2 text-primary hover:underline"
+                      title={row.mint}
+                    >
+                      <TokenMark mint={row.mint} symbol={symbol} size="sm" />
+                      <span className="min-w-0 truncate">{symbol}</span>
+                      <UnknownMintBadge mint={row.mint} issued={issued.has(row.mint)} />
+                    </Link>
+                  </TableCell>
+                  <TableCell
+                    className={cn(PAYMENTS_TABLE_CELL, "text-right text-primary tabular-nums")}
+                  >
+                    <span className="block truncate" title={row.uiAmount}>
                       {formatListTokenAmount(row.uiAmount, locale, symbol)}
-                    </TableCell>
-                    <TableCell className="hidden text-right tabular-nums text-tertiary sm:table-cell">
-                      {/* Unpriced holdings are not part of the priced total, so they
-                          get an em dash rather than 0% — which reads as worthless
-                          rather than unmeasured. A priced share below one percent
-                          rounds to "<1%" for the same reason. */}
-                      {row.sharePercent === null
-                        ? t("Shared.homeWorkspace.holdingsShareUnmeasured")
-                        : row.sharePercent > 0 && row.sharePercent < 1
-                          ? t("Shared.homeWorkspace.holdingsShareBelowOne")
-                          : t("Shared.homeWorkspace.holdingsSharePercent", {
-                              percent: Math.round(row.sharePercent),
-                            })}
-                    </TableCell>
-                    <TableCell className="pr-6 text-right font-medium tabular-nums text-primary">
-                      {row.usdValue === null
-                        ? t("Shared.homeWorkspace.holdingsNotPriced")
-                        : formatCurrencyAmount(row.usdValue, locale)}
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
-    </div>
+                    </span>
+                    {/* A phone drops the Value column; the value reads under the amount. */}
+                    <span className="block truncate text-tertiary sm:hidden">{value}</span>
+                  </TableCell>
+                  <TableCell
+                    className={cn(
+                      PAYMENTS_TABLE_CELL,
+                      "hidden text-right text-secondary tabular-nums md:table-cell"
+                    )}
+                  >
+                    {/* Unpriced holdings are not part of the priced total, so they get an em
+                        dash rather than 0%, which reads as worthless rather than unmeasured. */}
+                    {row.sharePercent === null
+                      ? t("Shared.homeWorkspace.holdingsShareUnmeasured")
+                      : row.sharePercent > 0 && row.sharePercent < 1
+                        ? t("Shared.homeWorkspace.holdingsShareBelowOne")
+                        : t("Shared.homeWorkspace.holdingsSharePercent", {
+                            percent: Math.round(row.sharePercent),
+                          })}
+                  </TableCell>
+                  <TableCell
+                    className={cn(
+                      PAYMENTS_TABLE_CELL,
+                      "hidden text-right tabular-nums sm:table-cell",
+                      row.usdValue === null ? "text-tertiary" : "text-primary"
+                    )}
+                  >
+                    {value}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </div>
+      {shown.pageCount > 1 ? (
+        <ArrowPagination
+          className="mt-4"
+          page={shown.page}
+          pageCount={shown.pageCount}
+          summary={t("Shared.homeWorkspace.holdingsRange", {
+            start: (shown.page - 1) * HOLDINGS_PAGE_SIZE + 1,
+            end: (shown.page - 1) * HOLDINGS_PAGE_SIZE + shown.rows.length,
+            total: rows.length,
+          })}
+          onPageChange={setPage}
+        />
+      ) : null}
+    </section>
   );
 }

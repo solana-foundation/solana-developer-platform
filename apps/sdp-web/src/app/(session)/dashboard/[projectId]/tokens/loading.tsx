@@ -1,12 +1,12 @@
-import { Card, CardContent } from "@sdp/ui/card";
+import { cn } from "@sdp/ui/cn";
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
+import { PAYMENTS_TABLE_CELL } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
 
-// Mirrors the holdings table: a count line, then four right-aligned columns.
-// Without this the route fell through to the dashboard skeleton, which draws the
-// home page — a balance hero, an allocation bar and an activity table — none of
-// which this page renders.
+// Mirrors the holdings table: a count line, then the token column and three right-aligned
+// columns at the widths it shows them. Without this the route fell through to the dashboard
+// skeleton, which draws the home page, none of which this page renders.
 const HOLDING_ROW_IDS = [
   "holdings-skeleton-1",
   "holdings-skeleton-2",
@@ -16,66 +16,57 @@ const HOLDING_ROW_IDS = [
   "holdings-skeleton-6",
 ];
 
+const RIGHT_COLUMNS = [
+  { id: "amount", className: "", width: "w-24" },
+  { id: "share", className: "hidden md:table-cell", width: "w-10" },
+  { id: "value", className: "hidden sm:table-cell", width: "w-16" },
+];
+
 export default function TokenHoldingsLoading() {
   return (
-    <div className="w-full space-y-4 py-2" data-loading-layout="token-holdings" aria-busy="true">
-      <SkeletonBlock className="h-4 w-24 rounded-[4px]" />
-
-      <Card className="min-w-0 overflow-hidden" data-loading-holdings>
-        <CardContent className="px-0" data-loading-table>
-          <Table className="min-w-0">
-            <TableHeader>
-              <TableRow>
-                <TableHead className="pl-6">
-                  <SkeletonBlock className="h-4 w-16" />
-                </TableHead>
-                <TableHead className="text-right">
+    <div
+      className="flex min-w-0 flex-1 flex-col"
+      data-loading-layout="token-holdings"
+      aria-busy="true"
+    >
+      <SkeletonBlock className="mb-2 h-4 w-20 rounded-[4px]" />
+      <div className="overflow-x-auto -mx-3" data-loading-table>
+        <Table className="rounded-none border-0 [&_table]:table-fixed">
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-[44%] md:w-[40%]">
+                <SkeletonBlock className="h-4 w-12" />
+              </TableHead>
+              {RIGHT_COLUMNS.map((column) => (
+                <TableHead key={column.id} className={column.className}>
                   <div className="flex justify-end">
-                    <SkeletonBlock className="h-4 w-20" />
+                    <SkeletonBlock className="h-4 w-14" />
                   </div>
                 </TableHead>
-                <TableHead className="hidden text-right sm:table-cell">
-                  <div className="flex justify-end">
-                    <SkeletonBlock className="h-4 w-12" />
-                  </div>
-                </TableHead>
-                <TableHead className="pr-6 text-right">
-                  <div className="flex justify-end">
-                    <SkeletonBlock className="h-4 w-16" />
-                  </div>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {HOLDING_ROW_IDS.map((id) => (
-                <TableRow key={id} data-loading-holdings-row>
-                  <TableCell className="pl-6">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <SkeletonBlock className="size-6 shrink-0 rounded-full" />
-                      <SkeletonBlock className="h-4 w-20 max-w-full rounded-[4px]" />
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex justify-end">
-                      <SkeletonBlock className="h-4 w-24 max-w-full rounded-[4px]" />
-                    </div>
-                  </TableCell>
-                  <TableCell className="hidden text-right sm:table-cell">
-                    <div className="flex justify-end">
-                      <SkeletonBlock className="h-4 w-10 max-w-full rounded-[4px]" />
-                    </div>
-                  </TableCell>
-                  <TableCell className="pr-6 text-right">
-                    <div className="flex justify-end">
-                      <SkeletonBlock className="h-4 w-20 max-w-full rounded-[4px]" />
-                    </div>
-                  </TableCell>
-                </TableRow>
               ))}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {HOLDING_ROW_IDS.map((id) => (
+              <TableRow key={id} data-loading-holdings-row>
+                <TableCell className={PAYMENTS_TABLE_CELL}>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <SkeletonBlock className="size-6 shrink-0 rounded-full" />
+                    <SkeletonBlock className="h-4 w-20 max-w-full rounded-[4px]" />
+                  </div>
+                </TableCell>
+                {RIGHT_COLUMNS.map((column) => (
+                  <TableCell key={column.id} className={cn(PAYMENTS_TABLE_CELL, column.className)}>
+                    <div className="flex justify-end">
+                      <SkeletonBlock className={cn("h-4 max-w-full rounded-[4px]", column.width)} />
+                    </div>
+                  </TableCell>
+                ))}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
     </div>
   );
 }

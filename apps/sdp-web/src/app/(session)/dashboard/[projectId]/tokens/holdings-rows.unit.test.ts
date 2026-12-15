@@ -1,6 +1,6 @@
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import { describe, expect, it } from "vitest";
-import { buildHoldingsRows } from "./holdings-rows";
+import { buildHoldingsRows, HOLDINGS_PAGE_SIZE, holdingsPage } from "./holdings-rows";
 
 function balance(overrides: Partial<CustodyWalletTokenBalance>): CustodyWalletTokenBalance {
   return {
@@ -108,5 +108,27 @@ describe("buildHoldingsRows", () => {
 
   it("returns nothing for an organization holding nothing", () => {
     expect(buildHoldingsRows([])).toEqual([]);
+  });
+});
+
+describe("holdingsPage", () => {
+  const rows = buildHoldingsRows(
+    Array.from({ length: HOLDINGS_PAGE_SIZE + 5 }, (_, index) =>
+      balance({ mint: `mint-${index}`, token: `TK${index}`, usdValue: 1000 - index })
+    )
+  );
+
+  it("holds a page of rows and counts every page", () => {
+    const first = holdingsPage(rows, 1);
+    const second = holdingsPage(rows, 2);
+
+    expect(first).toMatchObject({ page: 1, pageCount: 2 });
+    expect(first.rows).toHaveLength(HOLDINGS_PAGE_SIZE);
+    expect(second.rows.map((row) => row.token)).toEqual(["TK20", "TK21", "TK22", "TK23", "TK24"]);
+  });
+
+  it("clamps a page past the last, as after holdings shrink", () => {
+    expect(holdingsPage(rows, 9)).toMatchObject({ page: 2, pageCount: 2 });
+    expect(holdingsPage(rows.slice(0, 3), 2)).toMatchObject({ page: 1, pageCount: 1 });
   });
 });
