@@ -25,22 +25,23 @@ import {
   type Transfer,
   UnattributedCallError,
 } from "#/outcome";
-import type {
-  AsyncExecutionComparison,
-  CreateProposalRequest,
-  CreateTransferRequest,
-  CreateWalletRequest,
-  CustodyProviderDefinition,
-  DestinationState,
-  ProposalRef,
-  ProposalStatus,
-  ProviderAccount,
-  Send,
-  Sender,
-  SignRequest,
-  TransferAsset,
-  TransferExpectation,
-  WalletRef,
+import {
+  type AsyncExecutionComparison,
+  asyncExecutionComparisonSchema,
+  type CreateProposalRequest,
+  type CreateTransferRequest,
+  type CreateWalletRequest,
+  type CustodyProviderDefinition,
+  type DestinationState,
+  type ProposalRef,
+  type ProposalStatus,
+  type ProviderAccount,
+  type Send,
+  type Sender,
+  type SignRequest,
+  type TransferAsset,
+  type TransferExpectation,
+  type WalletRef,
 } from "#/provider";
 import { fireblocksProvider } from "#/providers/fireblocks/definition";
 import { localProvider } from "#/providers/local/definition";
@@ -595,5 +596,7 @@ export function verifyAsyncTransactionExecution(
   if (!hasCustodyDefinition(provider)) throw new UnattributedCallError({ kind: "rejected" }, null);
   const definition: CustodyProviderDefinition = CUSTODY_PROVIDER_DEFINITIONS[provider];
   if (!definition.asyncTransaction) throw new UnattributedCallError({ kind: "rejected" }, null);
-  return definition.asyncTransaction.verifyExecution(requested, executed);
+  return asyncExecutionComparisonSchema.parse(
+    definition.asyncTransaction.verifyExecution(requested, executed)
+  );
 }
