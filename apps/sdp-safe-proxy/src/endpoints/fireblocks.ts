@@ -1,8 +1,15 @@
+import { isAddress } from "@solana/addresses";
 import { z } from "zod";
 import { type AllowedEndpoint, digits, type ProviderDeclaration, token } from "./endpoint";
 
 const ASSET = z.enum(["SOL", "SOL_TEST"]);
 const VAULT_SOURCE = z.looseObject({ type: z.literal("VAULT_ACCOUNT"), id: digits });
+
+// Safe Proxy deploys before the API. Accept all positive decimal spellings the API validates.
+const DECIMAL_AMOUNT = z
+  .string()
+  .regex(/^0*(?:[1-9][0-9]{0,99})?(?:\.[0-9]{0,100})?$/)
+  .regex(/[1-9]/);
 
 const readVaultAddresses: AllowedEndpoint = {
   method: "GET",
@@ -131,7 +138,19 @@ const createTransfer: AllowedEndpoint = {
   callers: ["api"],
   requestHeaders: ["idempotency-key"],
   body: z
-    .looseObject({ operation: z.literal("TRANSFER"), source: VAULT_SOURCE })
+    .strictObject({
+      operation: z.literal("TRANSFER"),
+      externalTxId: token,
+      assetId: z.string().min(1).max(256),
+      source: z.strictObject(VAULT_SOURCE.shape),
+      destination: z.strictObject({
+        type: z.literal("ONE_TIME_ADDRESS"),
+        oneTimeAddress: z.strictObject({ address: z.string().refine(isAddress) }),
+      }),
+      amount: DECIMAL_AMOUNT,
+      treatAsGrossAmount: z.literal(false),
+      note: z.string(),
+    })
     .transform((body) => ({ vault: body.source.id })),
 };
 

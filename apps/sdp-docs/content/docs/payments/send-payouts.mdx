@@ -3,18 +3,18 @@ title: Payouts and disbursements
 description: Pay many recipients in one batch, retry without paying anyone twice, and reconcile a payout run with SDP.
 ---
 
-A payout run pays many recipients at once: marketplace sellers, payroll, affiliates, royalties. Use `POST /v1/payments/transfer-batches/execute` when every recipient is a saved counterparty account. To pay arbitrary Solana addresses, call `POST /v1/payments/transfers/execute` once per recipient and reconcile the transfer ids it returns.
+Pay up to 500 saved counterparty accounts in a single batch. For other
+Solana addresses, [send one transfer per recipient](#paying-recipients-one-transfer-at-a-time).
 
 ## Native transfer batches
 
-Batch estimates, execution and retries require a wallet that supports synchronous signing.
-An async-only source returns `400 BAD_REQUEST` with `details.reason` set to
-`async_custody_required`. For individual transfers from an async-only wallet,
-use a bring-your-own-key (BYOK) connection and send SOL or canonical USDC.
-For managed custody or any other token, choose a wallet that supports
-synchronous signing.
+Use a wallet that supports synchronous signing to estimate, send or retry
+a batch. Async-only wallets return `400 BAD_REQUEST` with `details.reason`
+set to `async_custody_required`. For individual transfers from an async-only
+wallet, use your own provider connection and send SOL or canonical USDC.
 
-One request creates a durable batch, chunks its recipients into Solana transactions, and returns the batch, recipient, and transfer records:
+Use `POST /v1/payments/transfer-batches/execute`. SDP splits the batch into
+transactions called chunks and returns the batch, recipients and transfers.
 
 ```bash
 curl -X POST https://sdp-api.solana.com/v1/payments/transfer-batches/execute \
@@ -36,28 +36,35 @@ curl -X POST https://sdp-api.solana.com/v1/payments/transfer-batches/execute \
   }'
 ```
 
-A token batch pays every recipient from the source wallet's [associated token account](/docs/payments/concepts#associated-token-accounts) for the mint. A source wallet with no associated token account for the mint is refused with `400 BAD_REQUEST` before the batch is stored, even if another of its token accounts holds the token.
+For token payouts, fund the source wallet's
+[associated token account](/docs/payments/concepts#associated-token-accounts).
+If it's missing, SDP returns `400 BAD_REQUEST` before saving the batch, even
+if the wallet holds the token in another account.
 
-Each recipient names a counterparty account (`cpacct_…`) that is an active `crypto_wallet` account in the project. `counterpartyId` is optional; if you pass it, it must be that account's counterparty. An unknown, archived or mismatched account returns `404`. An account whose address changes while the batch is being prepared returns `409 TRANSFER_BATCH_DESTINATION_CHANGED` naming it in `error.details.counterpartyAccountIds`; nothing is sent, so send the request again. A batch takes up to 500 recipients.
+Use an active `crypto_wallet` account in the project for each recipient.
+If you include `counterpartyId`, it must match the account. Unknown, archived
+or mismatched accounts return `404`. If an address changes during preparation,
+`409 TRANSFER_BATCH_DESTINATION_CHANGED` lists the affected accounts in
+`error.details.counterpartyAccountIds`. Verify the addresses and retry.
+Nothing was sent.
 
-The two ids do different jobs:
-
-- **`Idempotency-Key`** (required) identifies this one request. Reuse it to retry that exact request after a timeout; recipient order does not change the request. Any unique value works, such as a UUID.
-- **`externalId`** (required: a batch without one returns `400`) identifies the payout run. Derive it from your own data, such as the pay period, so every attempt at the run carries the same value. See [One batch per payout run](#one-batch-per-payout-run).
-
-Use `GET /v1/payments/transfer-batches/{batchId}` to inspect recipient and chunk outcomes.
-
-Batch execution does not add a priority fee. The estimate reports
-`priorityFeeLamports: "0"`.
+Batch execution adds no priority fee. The estimate reports `priorityFeeLamports: "0"`.
 
 ### One batch per payout run
 
-The batch `externalId` names the payout run, and it is unique per project and source wallet. Whatever `Idempotency-Key` it carries, a batch with an `externalId` already used on that wallet never pays anyone again:
+Send both identifiers. Omitting either returns `400`.
 
-- The same request, from the same API key, returns the existing batch as it stands. A worker that restarts with a fresh key gets the original run back.
-- Any other request (different recipients or amounts, or another API key) returns `409 TRANSFER_BATCH_RUN_EXISTS` with the existing batch in `error.details.batchId`. A replay only goes to the API key that sent the run, so after a key rotation the new key gets the 409: read the batch by its id instead of resending.
+- **`externalId`** identifies the run for this project and source wallet.
+  Derive it from a stable value like the pay period so a restarted worker
+  uses the same ID. A new run ID can pay the same recipients again.
+- **`Idempotency-Key`** identifies one request. Reuse it after a timeout.
+  Changing recipient order doesn't change the request.
 
-Derive the `externalId` from data you already have, so a worker that crashes and restarts computes the same value without storing anything: `payroll-2026-05`, `invoice-run-8812`. Never generate it at random: a random value is new on every attempt and protects nothing. New recipients go in a new run with a new `externalId`, never in a renamed copy of a run that was already sent.
+Even with a new `Idempotency-Key`, the same run ID can't pay twice.
+The same API key and request return the existing batch. A different API key
+or changed request under a new idempotency key returns
+`409 TRANSFER_BATCH_RUN_EXISTS`. Read the batch using `error.details.batchId`.
+This also applies after API key rotation.
 
 ```ts title="payroll-worker.ts"
 // Safe to run again after a crash: the run's id comes from the period, not from storage.
@@ -72,11 +79,8 @@ const response = await fetch("https://sdp-api.solana.com/v1/payments/transfer-ba
   body: JSON.stringify({ externalId, sourceCustodyWalletId, token, recipients }),
 });
 const body = await response.json();
-// 200: this run's batch, new or replayed. 409 TRANSFER_BATCH_RUN_EXISTS: the run was
-// already sent with a different body; read error.details.batchId instead of resending.
-// A 5xx may come after the run was sent: its outcome is unknown, so run again with the
-// same externalId, which returns the batch if it exists. A 4xx (a 409
-// AMOUNT_BELOW_RENT_MINIMUM, say) is refused before anything is sent: report it.
+// A 5xx can follow a successful payment. Recover with the same run ID.
+
 let batchId: string;
 if (response.ok) {
   batchId = body.data.batch.id;
@@ -91,7 +95,9 @@ if (response.ok) {
 
 ### Recovering from a partial failure
 
-A batch with `failed` recipients paid some recipients and not others. A `failed` recipient was not paid: its transaction never reached the network, or the network rejected it. Its `error` says why; when the source wallet could not cover the amount, it reads "The wallet used for this payment does not have enough funds", so fund the wallet before you retry. To finish the run, retry the batch:
+Read `GET /v1/payments/transfer-batches/{batchId}`. Check each `failed`
+recipient's `error` and fix the cause, such as a low wallet balance.
+Use `/retry` with a new `Idempotency-Key` to pay only those recipients.
 
 ```bash
 curl -X POST https://sdp-api.solana.com/v1/payments/transfer-batches/{batchId}/retry \
@@ -99,29 +105,44 @@ curl -X POST https://sdp-api.solana.com/v1/payments/transfer-batches/{batchId}/r
   -H "Idempotency-Key: 8b2e4f1c-7d3a-4e9b-a6c5-1f0d9e8c7b6a"
 ```
 
-The retry sends only the batch's `failed` recipients, to the addresses the batch recorded for them, from the same wallet, and returns the batch with those recipients `processing` again. Recipients still `pending` or `processing` may still land, so they are never sent again. Each resent recipient keeps its row in the batch and links to its new transfer.
+Any API key authorized to send from the source wallet can retry. Each
+failed row keeps its original address, links to a new transfer and returns
+to `processing`. SDP skips paid, `pending` and `processing` recipients.
 
-- Use a new `Idempotency-Key` for each retry you mean to send. The same key never sends again, including after a timeout or a server error, so resend a lost answer under the same key. It returns the saved response while that is stored, which can still show recipients `processing`: read the batch with `GET /v1/payments/transfer-batches/{batchId}` for its current state. If recipients fail again later, a retry under that old key sends nothing.
-- Any API key that may send from the batch's wallet can retry it, not only the one that created it.
-- A batch with nothing `failed` returns `409 TRANSFER_BATCH_NOTHING_TO_RETRY`, and a retry that loses to a concurrent one returns `409 TRANSFER_BATCH_RETRY_CLAIMED`. Nothing is sent. While a batch is `processing`, a recipient its request never sent becomes `failed` only once that request can no longer send it, so retry after the batch settles.
-- A failed recipient whose counterparty account changed its address since the batch was sent is not paid either address: the retry returns `409 TRANSFER_BATCH_DESTINATION_CHANGED` naming it in `error.details.recipientIds`, and nothing is sent. Send that recipient in a new batch.
-- A native SOL recipient paid less than the rent-exempt minimum at an address with no account fails again for the same reason, so the retry is refused with `409 AMOUNT_BELOW_RENT_MINIMUM` and that recipient stays `failed`. Send it in a new batch with a larger amount.
-- Only recipients that are still `failed` are ever sent, so a retry under a new key never pays anyone twice.
+If you lose the response, repeat `/retry` with the **same key**. A replay
+can show an old status, so read the batch again. If a recipient fails again,
+use a new key for the next retry. Never copy the whole run to a new
+`externalId`.
 
-Never resend the whole batch under a new `Idempotency-Key` to finish it: that pays the recipients who already succeeded again.
+| Retry returns `409` | What to do |
+| --- | --- |
+| `TRANSFER_BATCH_NOTHING_TO_RETRY` | Wait for the batch to settle. Unsent rows become `failed` once the original request can no longer send them. |
+| `TRANSFER_BATCH_RETRY_CLAIMED` | Another retry is in progress. Read the batch again. |
+| `TRANSFER_BATCH_DESTINATION_CHANGED` | Check `error.details.recipientIds`. Neither address was paid. Verify the new address and put only the affected recipients in a new batch. |
+| `AMOUNT_BELOW_RENT_MINIMUM` | Put the affected SOL recipient in a new batch with a larger amount. |
 
 ### The SOL rent-exempt minimum
 
-A Solana wallet holds either nothing or at least the rent-exempt minimum (about 0.00089 SOL), and the network refuses a native SOL transfer that would break that, along with every recipient in the same transaction. SDP checks before it sends:
+For native SOL, an invalid balance fails the entire transaction. Check both
+sides before sending.
 
-- A recipient whose address has no account must receive at least the minimum.
-- The source wallet must end with nothing or at least the minimum. Chunks land in any order, so a batch that sends the wallet's whole balance also needs every chunk to move at least the minimum.
+- A new account must receive at least the rent-exempt minimum (about 0.00089 SOL).
+- Leave the source wallet empty or with at least the minimum. When emptying the wallet, each chunk must move at least the minimum
+  because chunks can land in any order.
 
-`POST /v1/payments/transfer-batches/estimate` lists what would fail in `estimate.warnings` (`AMOUNT_BELOW_RENT_MINIMUM` per recipient, `SOURCE_BELOW_RENT_MINIMUM` for the source). `POST /v1/payments/transfer-batches/execute` refuses the batch with `409 AMOUNT_BELOW_RENT_MINIMUM`, naming `details.recipientIndexes` and `details.sourceRemainder`, before anything is written or sent. The 409 is not stored under the `Idempotency-Key`, so the same request runs again once it would clear. Token batches are unaffected: SDP funds a missing token account's rent (`tokenAccountRentLamports`).
+`POST /v1/payments/transfer-batches/estimate` lists `AMOUNT_BELOW_RENT_MINIMUM`
+and `SOURCE_BELOW_RENT_MINIMUM` in `estimate.warnings`. Execution returns
+`409 AMOUNT_BELOW_RENT_MINIMUM` with `details.recipientIndexes` and
+`details.sourceRemainder` before saving or sending anything. Retry the same
+request with the same key once the balances allow it.
 
 ### Token account rent per transaction
 
-SDP funds new recipient token accounts up to a per-transaction rent limit. A chunk includes only as many new accounts as that limit covers; existing accounts are packed by count and size. The estimate's `transactionCount` is the number of transactions create submits. If one account exceeds the limit, create is refused with `409 SPONSORED_RENT_OVER_CAP` (`details.recipientIndex`) before anything is written or sent. Create that token account first.
+SDP covers rent for new token accounts (`tokenAccountRentLamports`). The
+per-transaction limit can split a batch into more chunks. Check the estimate's
+`transactionCount`. If even one account exceeds the limit, execution returns
+`409 SPONSORED_RENT_OVER_CAP` before saving or sending anything. Create the
+account at `details.recipientIndex` first.
 
 ## Paying recipients one transfer at a time
 
@@ -139,12 +160,14 @@ To tie a single transfer to a saved counterparty account, pass `counterpartyAcco
 
 ### Dedup and retries for single transfers
 
-Two layers keep a worker that dies mid-run from paying anyone twice:
+1. Save one `Idempotency-Key` per recipient before sending the request.
+   A changed request under the same key returns `422 IDEMPOTENCY_KEY_REUSED`.
+   For `409 IDEMPOTENCY_KEY_IN_FLIGHT`, wait for `Retry-After`.
+2. Save the returned transfer `id` with that row. After a restart, skip rows
+   with a transfer ID. Retry the rest with their original keys.
 
-1. **Idempotency keys**: `POST /v1/payments/transfers/execute` requires an `Idempotency-Key`. Give each recipient row one stable key and reuse it for retries. A retry with the same key and request returns the original transfer. Reusing the key for a different request returns `422 IDEMPOTENCY_KEY_REUSED`, and a retry while the original is still running returns `409 IDEMPOTENCY_KEY_IN_FLIGHT`.
-2. **Application mapping**: store each row's transfer `id` before you move to the next row. On restart, retry with the row's same key, or skip rows that already have a transfer `id`.
-
-A new key is a new payment, even with an identical body. The `signature` is unique across SDP transfers once set: use it to cross-check another indexer, not to retry.
+A new key can pay the same address twice, even with an identical request.
+Use the unique `signature` to match transfers across indexers.
 
 <Tabs items={["curl", "TypeScript", "Java"]}>
 <Tab value="curl">
@@ -258,7 +281,9 @@ Handle these outcomes for each transfer:
 - **`failed`**: the transfer never reached the network, or the network rejected it (insufficient funds, frozen account, expired blockhash). `error` says why. The recipient was not paid; to retry, send a new transfer with a new `Idempotency-Key`.
 - **`processing` for longer than you expect**: the request stopped waiting before the chain settled the transfer. Read it with `GET /v1/payments/transfers/{transferId}` instead of sending it again, and send a new transfer only once `status` is `failed`.
 - **Mid-run worker crash**: resume with each row's original `Idempotency-Key`, and store the returned transfer `id` before you move on.
-- **Fee sponsor unavailable**: SDP pays the network fee on every transfer it signs, so the source wallet never needs SOL for fees. When the sponsor can't pay, SDP refuses the transfer without charging the source wallet.
+- **Sponsor unavailable.** A sponsored transfer fails without charging the
+  source wallet. Check [fee coverage](/docs/payments/concepts#fees-and-sponsorship)
+  for transfers submitted by the provider.
 
 ## Related
 

@@ -3,6 +3,7 @@ import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import {
   projectReceiptHoldingsFromPositions,
+  receiptDepositMintsFromStrategies,
   receiptHoldingsFromPositions,
   receiptHoldingValue,
   receiptTokensFromStrategies,
@@ -12,6 +13,20 @@ import {
 } from "./earn-receipt-tokens";
 
 const strategy = (name: string, shareMint?: string) => ({ name, shareMint });
+
+describe("receiptDepositMintsFromStrategies", () => {
+  it("maps each share mint to its strategy's one deposit mint, first strategy winning", () => {
+    const mints = receiptDepositMintsFromStrategies([
+      { shareMint: "ShareA", depositMints: ["Usdc"] },
+      { depositMints: ["Usdt"] },
+      { shareMint: "ShareB", depositMints: ["Usdc", "Usdt"] },
+      { shareMint: "ShareA", depositMints: ["Pyusd"] },
+      { shareMint: "ShareC", depositMints: [] },
+    ]);
+    // Several deposit mints, or none, leave no single token to stand for the shares.
+    expect([...mints]).toEqual([["ShareA", "Usdc"]]);
+  });
+});
 
 describe("receiptTokensFromStrategies", () => {
   it("maps each strategy's share mint to its name, first name winning", () => {

@@ -54,29 +54,42 @@ A key's wallet scope decides which custody wallets SDP may sign with on its beha
 
 SDP checks the scope each time it signs, together with the key's grants and whether it's still active. A narrowed scope or a revoked key stops the next signature, including one later in the same request. A signature outside the scope is refused with `403 FORBIDDEN` and `error.details.reason` set to `wallet_out_of_scope`; nothing is signed or sent.
 
-The scope narrows what a key may sign with, not what it may read. A `selected` key's wallet list (`GET /v1/wallets`) and wallet detail reads show only its wallets; every other read, such as transfers, batches, and recurring payments, covers the whole project. Give a separate project to an integration that must not see another's records.
+### What a selected key can access
 
-For recurring payments the scope also bounds writes that sign nothing. A `selected` key may create, change, cancel, activate, collect, or resume only a recurring payment whose source wallet it lists, and may move one only to another listed wallet, because whoever activates a pending payment signs the terms it was last given. Anything else is refused with `wallet_out_of_scope` before it is recorded. Reading and listing recurring payments still cover the whole project.
+- Wallet lists and detail reads show only the selected wallets. Other
+  records, including transfers, batches and schedules, remain visible
+  across the project. Separate projects when integrations need read
+  isolation.
+- Recurring payment writes require access to the source wallet, even
+  before signing. To change the source, include both wallets in scope.
+  Otherwise SDP returns `wallet_out_of_scope` before saving the change.
 
 For direct subscriptions the scope bounds the wallets that sign for them. A `selected` key may activate a subscription plan only when it lists both the plan's owner wallet and its collector wallet, and may collect or unpause a subscription only when it lists the plan's collector wallet. Anything else is refused with `wallet_out_of_scope` before anything is recorded or signed.
 
-The dashboard starts a key that holds any `execute` action on **Selected wallets**. Leave the selection empty when your app supplies owner-signed transactions: the key can request no SDP wallet signatures. Add specific wallets for provider signing, or choose **All wallets** to widen it.
+For a key with `execute`, the dashboard defaults to **Selected wallets**.
+Leave it empty for owner-signed transactions. Add the wallets your
+provider should sign with, or choose **All wallets** for the project.
 
 ## Recurring payments and subscriptions outlive the key
 
-A recurring payment is collected on schedule as its own mandate, not as the key or member that activated it. SDP checks that the payment is active, that it pays from its own source wallet, that its counterparty and account are active in the project, and that the organization may move money. Revoking or narrowing the key that activated it doesn't stop it, so rotating a key never interrupts a customer's schedule.
+Recurring payments continue after you rotate or restrict a key. When you
+[revoke a key](#revoke-a-key), you can also cancel its schedules. Each
+collection uses the schedule's source wallet. The organization must still
+be able to move money.
 
 A direct subscription works the same way: SDP collects it on schedule with its plan's collector wallet, whichever key activated the plan or last collected it. Revoking that key doesn't stop its collections; to stop one, cancel the subscription.
 
-Archiving the counterparty archives its active accounts too, and new transfers
-and batches can't use them. Archival that commits before a new collection is
-admitted prevents it from signing and pauses the recurring payment with
-`pausedReason: "destination_unavailable"`. A collection admitted earlier may
-still finish or recover, and earlier requests still replay their recorded
-outcomes.
+A schedule pays only the address it recorded at creation. If the account
+address changes, activation returns `409`. Archiving the counterparty
+archives its active accounts and blocks new transfers and batches.
 
-The dashboard shows the pause reason and offers Cancel. Paused schedules can't
-be edited, so cancel the schedule and create a new one with an active recipient.
+If the counterparty or account is unavailable or the address has changed,
+the next collection pauses the schedule with `pausedReason` set to
+`destination_unavailable` before signing. An earlier collection may still
+settle. Retrying an earlier request can still replay its result.
+
+You can't edit a paused schedule. Select **Cancel** in the dashboard and
+create a new schedule with an active recipient.
 
 ## Create a key
 
@@ -103,7 +116,10 @@ be edited, so cancel the schedule and create a new one with an active recipient.
 
    ![API keys list with one active key](/images/getting-started/api-keys-list.png)
 
-To change a key later, open its page. Click the pencil beside its name or its expiration, or **Edit** on **Access** (on the **Details** tab) or on **Wallets** or **Allowed IPs** (on the **Configuration** tab). The field or section turns into a form in place. Click **Save** to apply it, or **Cancel** to discard your changes. One thing is edited at a time.
+To edit a key, open its page and change one section at a time. Click the
+pencil for the name or expiry. Use **Edit** for **Access** under **Details**,
+or **Wallets** and **Allowed IPs** under **Configuration**. Click **Save**
+or **Cancel**.
 
 ## Rotate a key
 

@@ -1,6 +1,7 @@
 import {
   address,
   getCompiledTransactionMessageDecoder,
+  isSignerRole,
   isTransactionMessageWithDurableNonceLifetime,
   type Transaction,
   type TransactionMessage,
@@ -8,7 +9,7 @@ import {
   type TransactionMessageWithLifetime,
 } from "@solana/kit";
 import { UnattributedCallError } from "#/outcome";
-import type { WalletRef } from "#/provider";
+import type { AsyncExecutionComparison, WalletRef } from "#/provider";
 
 const COMPUTE_BUDGET_PROGRAM = address("ComputeBudget111111111111111111111111111111");
 type Message = TransactionMessage & TransactionMessageWithFeePayer & TransactionMessageWithLifetime;
@@ -46,12 +47,46 @@ function instructions(message: Message, skipNonce: boolean) {
     }));
 }
 
-/** Only nonce and compute-budget changes are admitted; every value-bearing instruction stays exact. */
-export function verifyFireblocksAsyncExecution(requested: Message, executed: Message): void {
+// Extra instructions can elevate transaction-wide account roles. Even a partial
+// overlap must keep the hold, but only exact roles and order qualify for accounting.
+function instructionIdentity({
+  programAddress,
+  data,
+  accounts,
+}: ReturnType<typeof instructions>[number]) {
+  return JSON.stringify([programAddress, data, accounts.map(({ address }) => address)]);
+}
+
+export function verifyFireblocksAsyncExecution(
+  requested: Message,
+  executed: Message
+): AsyncExecutionComparison {
+  const nonce = isTransactionMessageWithDurableNonceLifetime(executed);
+  const approved = instructions(requested, false);
+  const landed = instructions(executed, nonce);
+  if (JSON.stringify(approved) !== JSON.stringify(landed)) {
+    const identities = new Set(landed.map(instructionIdentity));
+    return {
+      kind: "instruction_mismatch",
+      hasRequestedInstruction: approved.some((ix) => identities.has(instructionIdentity(ix))),
+    };
+  }
+  const payer = executed.feePayer.address;
+  const changedPayer = payer !== requested.feePayer.address;
+  if (!changedPayer && nonce) return { kind: "matched" };
+  // A different payer cannot stand in for the approving wallet's signature.
   if (
-    requested.feePayer.address !== executed.feePayer.address ||
-    !isTransactionMessageWithDurableNonceLifetime(executed) ||
-    JSON.stringify(instructions(requested, false)) !== JSON.stringify(instructions(executed, true))
+    changedPayer &&
+    !landed.some((ix) =>
+      ix.accounts.some(
+        (account) => account.address === requested.feePayer.address && isSignerRole(account.role)
+      )
+    )
   )
-    throw new UnattributedCallError({ kind: "conflict", reason: "other_request" }, null);
+    return { kind: "instruction_mismatch", hasRequestedInstruction: true };
+  return {
+    kind: "envelope_mismatch",
+    feePayer: changedPayer ? payer : null,
+    lifetime: nonce ? null : "blockhash",
+  };
 }

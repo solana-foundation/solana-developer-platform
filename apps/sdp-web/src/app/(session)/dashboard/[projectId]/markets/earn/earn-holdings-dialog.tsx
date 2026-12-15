@@ -178,6 +178,7 @@ export function EarnHoldingsDialogs({
           onRecover={recovery ? () => onRecover(recovery, reviewing.id) : undefined}
           onUpdated={onUpdated}
           operation={reviewing}
+          position={holding?.position}
           provider={holding?.strategy?.provider ?? holding?.position?.provider}
           shareMint={holding?.position?.shareMint ?? holding?.strategy?.shareMint}
         />

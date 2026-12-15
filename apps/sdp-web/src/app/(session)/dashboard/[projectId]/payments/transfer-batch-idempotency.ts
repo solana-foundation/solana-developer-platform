@@ -44,23 +44,29 @@ const retryStore = createIdempotencyKeyStore("sdp:payments:transfer-batch-retry:
 /** @internal Test-only: clear the module-scope tiers so specs are order-independent. */
 export function resetTransferBatchIdempotencyStateForTests(): void {
   resetIdempotencyKeyStoresForTests();
+  unstoredDefaultReferences.clear();
+}
+
+/**
+ * Orders by UTF-16 code unit, as the API does, so every browser locale puts
+ * the same recipients in the same order and names the same run.
+ */
+function compareCodeUnits(left: string, right: string): number {
+  return Number(left > right) - Number(left < right);
 }
 
 /**
  * The request in canonical form: recipients ordered by account id.
  *
  * The client treats re-selecting the same recipients in a different order as
- * the SAME intent, but the API fingerprints resolved recipients IN ORDER. Left
- * to diverge, a retry that reorders the list (remove a recipient, add it back)
- * carries the same key with a differently-ordered body, which the API refuses
- * as a fingerprint conflict — and that refusal (422) is what retires the key,
- * so the next press mints a fresh one and sends a SECOND batch for a request
- * that may already be recorded.
- *
- * Sending this form closes that: one intent has one body, so a retry is
- * byte-identical and the API replays the recorded batch instead of conflicting.
- * Recipient order carries no meaning to a batch — the same accounts receive
- * the same amounts either way.
+ * the SAME intent. The API sorts recipients before it fingerprints them, so
+ * order never decides a replay there; here it decides which key and which run
+ * name a submission finds. Ordering by code unit, as the API does, gives one
+ * intent one body, one key and one run name in every browser locale, so a
+ * retry that reorders the list (remove a recipient, add it back) is
+ * byte-identical and the API replays the recorded batch. Recipient order
+ * carries no meaning to a batch — the same accounts receive the same amounts
+ * either way.
  *
  * Each amount is spelled canonically too, as the API fingerprints it: a retry
  * that re-enters `1` for `1.0` is the same batch under the same key.
@@ -72,19 +78,18 @@ export function canonicalTransferBatchRequest(
     ...request,
     recipients: request.recipients
       .map((recipient) => ({ ...recipient, amount: canonicalDecimalAmount(recipient.amount) }))
-      .sort((a, b) => a.counterpartyAccountId.localeCompare(b.counterpartyAccountId)),
+      .sort((a, b) => compareCodeUnits(a.counterpartyAccountId, b.counterpartyAccountId)),
   };
 }
 
 /**
  * What makes two submissions the SAME batch: the Project, the source wallet, the token,
  * every recipient with its amount (in canonical spelling), and the external reference. Change any one
- * and it is a different batch, not a retry. Recipients are read in canonical
- * order, which is also the order they are SENT in, so this key and the API's
- * own order-sensitive fingerprint agree on what one intent is.
+ * and it is a different batch, not a retry. Recipients are read in the order
+ * given: the canonical order, which is also the order they are SENT in, except
+ * when looking up what the previous release stored ({@link previousReleaseOrder}).
  */
-function transferBatchRequestFingerprint(request: DashboardTransferBatchRequest): string {
-  const canonical = canonicalTransferBatchRequest(request);
+function orderedRequestFingerprint(canonical: DashboardTransferBatchRequest): string {
   return JSON.stringify([
     canonical.projectId,
     canonical.externalId ?? null,
@@ -98,11 +103,30 @@ function transferBatchRequestFingerprint(request: DashboardTransferBatchRequest)
   ]);
 }
 
+/**
+ * The canonical request in the order the previous release put its recipients
+ * (`localeCompare`), which differs from code-unit order for some ids in some
+ * locales. A batch that release sent and never settled is stored under this
+ * order, so its key and run name are looked up here too.
+ */
+function previousReleaseOrder(
+  canonical: DashboardTransferBatchRequest
+): DashboardTransferBatchRequest {
+  return {
+    ...canonical,
+    recipients: [...canonical.recipients].sort((a, b) =>
+      a.counterpartyAccountId.localeCompare(b.counterpartyAccountId)
+    ),
+  };
+}
+
 /** Where a blank Reference's generated payout run name is kept, per batch content. */
 const DEFAULT_REFERENCE_STORE_PREFIX = "sdp:payments:transfer-batch:reference:v2:";
 /** How long a generated name outlives an unsettled send: past any recovery. */
 const DEFAULT_REFERENCE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const storedReferenceSchema = z.object({ reference: z.string(), savedAtMs: z.number().int() });
+/** Default references this page minted but could not store; a batch naming one is not sent. */
+const unstoredDefaultReferences = new Set<string>();
 
 /**
  * `localStorage`, not the key store's `sessionStorage`: the run's name has to
@@ -117,9 +141,10 @@ function referenceStorage(): Storage | null {
   }
 }
 
+/** @param unnamed - The request in the order its recipients are read in. */
 function referenceStoreName(unnamed: DashboardTransferBatchRequest): string {
   const { externalId: _ignored, ...rest } = unnamed;
-  return `${DEFAULT_REFERENCE_STORE_PREFIX}${storageFingerprint(transferBatchRequestFingerprint(rest))}`;
+  return `${DEFAULT_REFERENCE_STORE_PREFIX}${storageFingerprint(orderedRequestFingerprint(rest))}`;
 }
 
 /**
@@ -138,33 +163,39 @@ function defaultTransferBatchReference(
   day: string
 ): string {
   const { externalId: _ignored, ...rest } = request;
-  return `batch-${day}-${storageFingerprint(transferBatchRequestFingerprint(rest))}`;
+  return `batch-${day}-${storageFingerprint(orderedRequestFingerprint(rest))}`;
 }
 
 /**
  * The default reference for this batch, minted on its first send and kept
  * until that send is settled, so a send whose answer was lost and is tried
  * again after midnight, in another tab or after a reload still names the same
- * run. A storage that refuses falls back to the day's name.
+ * run. A name the storage refuses is remembered as unstored, and
+ * `sendTransferBatchUnderKey` refuses to send it: after a reload the retry
+ * could name a new run.
  */
 function claimDefaultTransferBatchReference(unnamed: DashboardTransferBatchRequest): string {
   const now = new Date();
   const storage = referenceStorage();
   const name = referenceStoreName(unnamed);
-  try {
-    const raw = storage?.getItem(name);
-    const stored = raw ? storedReferenceSchema.safeParse(JSON.parse(raw)) : null;
-    if (stored?.success && now.getTime() - stored.data.savedAtMs < DEFAULT_REFERENCE_TTL_MS) {
-      return stored.data.reference;
+  for (const kept of [name, referenceStoreName(previousReleaseOrder(unnamed))]) {
+    try {
+      const raw = storage?.getItem(kept);
+      const stored = raw ? storedReferenceSchema.safeParse(JSON.parse(raw)) : null;
+      if (stored?.success && now.getTime() - stored.data.savedAtMs < DEFAULT_REFERENCE_TTL_MS) {
+        return stored.data.reference;
+      }
+    } catch {
+      // An unreadable entry is replaced below.
     }
-  } catch {
-    // An unreadable entry is replaced below.
   }
   const reference = defaultTransferBatchReference(unnamed, now.toISOString().slice(0, 10));
   try {
-    storage?.setItem(name, JSON.stringify({ reference, savedAtMs: now.getTime() }));
+    if (storage === null) throw new Error("No reference storage");
+    storage.setItem(name, JSON.stringify({ reference, savedAtMs: now.getTime() }));
+    unstoredDefaultReferences.delete(reference);
   } catch {
-    // Kept for this send only; the day's name still dedupes it today.
+    unstoredDefaultReferences.add(reference);
   }
   return reference;
 }
@@ -206,17 +237,12 @@ function releaseDefaultReferenceNamed(reference: string): void {
   }
 }
 
-/** Forgets a settled send's default reference, so the next identical batch is a new run. */
+/**
+ * Forgets a settled send's default reference, so the next identical batch is a
+ * new run. Found by its name, whichever recipient order it was stored under.
+ */
 function releaseDefaultTransferBatchReference(sent: DashboardTransferBatchRequest): void {
-  const storage = referenceStorage();
-  const name = referenceStoreName(sent);
-  try {
-    const raw = storage?.getItem(name);
-    const stored = raw ? storedReferenceSchema.safeParse(JSON.parse(raw)) : null;
-    if (stored?.success && stored.data.reference === sent.externalId) storage?.removeItem(name);
-  } catch {
-    // Left to expire.
-  }
+  if (sent.externalId !== undefined) releaseDefaultReferenceNamed(sent.externalId);
 }
 
 /**
@@ -252,8 +278,8 @@ export function isTransferBatchSendOutcomeUnknown(error: unknown): boolean {
 
 /**
  * Sends one batch under the key that makes a retry a retry: claimed and pinned
- * before the request goes out (a batch whose key storage refused is not sent;
- * see `createTransferBatch`), and retired only on the dashboard-wide rule
+ * before the request goes out (a batch whose key or generated reference storage
+ * refused is not sent; see `createTransferBatch`), and retired only on the dashboard-wide rule
  * (`moneyAnswerRetiresKey`): a recorded batch no longer processing, a replay or a 422 retires it, and
  * anything else keeps it, since an earlier attempt may have paid every
  * recipient. A 409 `IDEMPOTENCY_KEY_OUTCOME_UNKNOWN` or a 422
@@ -268,7 +294,7 @@ export async function sendTransferBatchUnderKey(
   t: Translate
 ): Promise<CreateTransferBatchResult> {
   const canonical = nameTransferBatchRequest(request);
-  const fingerprint = transferBatchRequestFingerprint(canonical);
+  const fingerprint = keptTransferBatchFingerprint(canonical);
   // However old the kept key is, the API answers it from the batch's own row
   // (`IDEMPOTENCY_REQUIRED_ROUTES`), so it goes out: a new key could pay again.
   const { key, persisted } = store.claim(fingerprint);
@@ -278,7 +304,12 @@ export async function sendTransferBatchUnderKey(
   };
   let result: CreateTransferBatchResult;
   try {
-    result = await createTransferBatch(canonical, t, { value: key, persisted });
+    const referenceStored =
+      canonical.externalId === undefined || !unstoredDefaultReferences.has(canonical.externalId);
+    result = await createTransferBatch(canonical, t, {
+      value: key,
+      persisted: persisted && referenceStored,
+    });
   } catch (error) {
     if (error instanceof TransferBatchRequestError) {
       const answer = { status: error.status, replayed: error.replayed, code: error.code };
@@ -315,6 +346,20 @@ export async function sendTransferBatchUnderKey(
     if (!isPartiallyFailedTransferBatchStatus(status)) settleKey();
   });
   return result;
+}
+
+/**
+ * The fingerprint this batch's key is kept under: the previous release's
+ * recipient order when only that one holds a key, so a send it could not
+ * confirm is resent under its key. The API orders recipients itself, so the
+ * body's order does not change what it replays.
+ */
+function keptTransferBatchFingerprint(canonical: DashboardTransferBatchRequest): string {
+  const fingerprint = orderedRequestFingerprint(canonical);
+  const previous = orderedRequestFingerprint(previousReleaseOrder(canonical));
+  return previous !== fingerprint && !store.has(fingerprint) && store.has(previous)
+    ? previous
+    : fingerprint;
 }
 
 /** What makes two retry presses the SAME retry: the batch, and the recipients it found failed. */

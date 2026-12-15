@@ -33,6 +33,10 @@ const chain = vi.hoisted(() => ({
   /** The subscription's status the moment the signed bytes were saved, before broadcast. */
   statusAtSave: null as null | string,
   readStatusAtSave: null as null | (() => string),
+  /** The slot of the delegation account's latest transaction; null when it has none. */
+  lifecycleSlot: null as null | bigint,
+  /** What a read at or past that slot returns, when it differs from `delegation`. */
+  pastLifecycle: undefined as undefined | null | Record<string, unknown>,
 }));
 
 vi.mock("@sdp/rpc/factory", async (importOriginal) => ({
@@ -43,6 +47,10 @@ vi.mock("@sdp/rpc/solana", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@sdp/rpc/solana")>()),
   getChainHeight: async () => ({ blockHeight: 900n, absoluteSlot: 900n }),
   confirmTransaction: async () => ({ confirmationStatus: "confirmed", err: chain.confirmError }),
+  getSignaturesForAddress: async () =>
+    chain.lifecycleSlot === null ? [] : [{ slot: chain.lifecycleSlot }],
+  getSignatureStatuses: async (_rpc: unknown, signatures: readonly unknown[]) =>
+    signatures.map(() => (chain.lifecycleSlot === null ? null : { slot: chain.lifecycleSlot })),
 }));
 vi.mock("@/middleware/rate-limit", () => ({ enforceRateLimit: async () => {} }));
 vi.mock("@/db/client", () => ({ getDb: () => ({}) }));
@@ -81,8 +89,17 @@ vi.mock("@solana/subscriptions", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@solana/subscriptions")>();
   return {
     ...actual,
-    fetchMaybeSubscriptionDelegation: async () =>
-      chain.delegation === null ? { exists: false } : { exists: true, data: chain.delegation },
+    fetchMaybeSubscriptionDelegation: async (
+      _rpc: unknown,
+      _address: unknown,
+      config?: { minContextSlot?: bigint }
+    ) => {
+      const read =
+        config?.minContextSlot !== undefined && chain.pastLifecycle !== undefined
+          ? chain.pastLifecycle
+          : chain.delegation;
+      return read === null ? { exists: false } : { exists: true, data: read };
+    },
   };
 });
 vi.mock("@/services/payments/recurring-payments/shared", async (importOriginal) => {
@@ -235,7 +252,10 @@ describe("settleSubscriptionAuthorization", () => {
 
   beforeEach(() => {
     updates = [];
+    chain.lifecycleSlot = 100n;
+    chain.pastLifecycle = undefined;
     repo = {
+      getConfirmedPreparedTransactionSignature: async () => null,
       updateSubscription: async (input: Record<string, unknown>) => {
         updates.push(input);
         return {
@@ -336,6 +356,22 @@ describe("settleSubscriptionAuthorization", () => {
       canceledAt: new Date(1_770_002_000_000).toISOString(),
       nextCollectionDueAt: null,
     });
+  });
+
+  it("adopts a cancel only from a read past the delegation's latest transaction", async () => {
+    // A lagging node still shows a cancel the subscriber has since resumed.
+    chain.delegation = await delegation({ expiresAtTs: 1_770_002_000n });
+    chain.pastLifecycle = await delegation();
+    expect((await settle()).status).toBe("active");
+    expect(updates[0]).toMatchObject({ status: "active" });
+
+    // With no transaction to read past, no read is known to be recent: the subscription waits.
+    updates = [];
+    chain.lifecycleSlot = null;
+    chain.pastLifecycle = undefined;
+    expect((await settle()).status).toBe("pending_authorization");
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).not.toHaveProperty("status");
   });
 
   it("reads the landed authorization's signature when the caller has none", async () => {

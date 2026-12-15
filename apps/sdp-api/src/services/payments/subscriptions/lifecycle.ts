@@ -1,12 +1,12 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
-import { getSignatureStatuses, getSignaturesForAddress, type SolanaRpc } from "@sdp/rpc/solana";
+import type { SolanaRpc } from "@sdp/rpc/solana";
 import { assertValidAddress } from "@sdp/solana/address";
 import {
   isAwaitingDelegationPaymentSubscriptionStatus,
   isPaymentSubscriptionPreparedOperationAllowed,
   isRunningPaymentSubscriptionStatus,
 } from "@sdp/types/payments";
-import { type Address, createNoopSigner, type MaybeAccount, signature } from "@solana/kit";
+import { type Address, createNoopSigner, type MaybeAccount } from "@solana/kit";
 import {
   fetchMaybeSubscriptionDelegation,
   findSubscriptionDelegationPda,
@@ -29,6 +29,7 @@ import type { Env } from "@/types/env";
 import {
   answerLiveBuild,
   type PreparedSubscriptionOperation,
+  readDelegationPastLifecycle,
   settleSubscriptionAuthorization,
   sponsorFeePayer,
   storeBuild,
@@ -198,48 +199,6 @@ export function statusFromDelegation(
   const endsAt = expiresAtTs === 0n ? null : expiresAtTs;
   if (current === "paused") return { status: "paused", endsAt };
   return { status: endsAt === null ? "active" : "canceling", endsAt };
-}
-
-/**
- * Re-reads a delegation from a node at least as far as the latest lifecycle transaction known for
- * it: the authorization and any confirmed cancel or resume SDP saw land, and the latest
- * transaction touching the delegation account itself, which covers a build the subscriber
- * broadcast from their own wallet and a cancel or resume made outside SDP. A lagging node can
- * answer "no account" for a live delegation, or an old `expiresAtTs` after a resume. Null when
- * there is no such transaction, or one SDP saw has no status on the node asked, so no read can be
- * shown to be recent; a node behind the slot throws, and the caller retries on its next run.
- */
-async function readDelegationPastLifecycle(
-  rpc: SolanaRpc,
-  repo: PaymentSubscriptionsRepository,
-  subscription: PaymentSubscriptionRow,
-  subscriptionPda: Address
-): Promise<MaybeAccount<SubscriptionDelegation> | null> {
-  const key = { ...tenantOf(subscription), subscriptionId: subscription.id };
-  const builds = await Promise.all(
-    (["cancel", "resume"] as const).map((operation) =>
-      repo.getConfirmedPreparedTransactionSignature({ ...key, operation })
-    )
-  );
-  const signatures = [subscription.authorization_signature, ...builds].filter(
-    (sent): sent is string => sent !== null
-  );
-  const [landed, [latest]] = await Promise.all([
-    signatures.length === 0
-      ? Promise.resolve([])
-      : getSignatureStatuses(rpc, signatures.map(signature), { searchTransactionHistory: true }),
-    getSignaturesForAddress(rpc, subscriptionPda, { limit: 1 }),
-  ]);
-  let floor = latest?.slot ?? null;
-  for (const status of landed) {
-    if (status === null) return null;
-    if (floor === null || status.slot > floor) floor = status.slot;
-  }
-  if (floor === null) return null;
-  return fetchMaybeSubscriptionDelegation(rpc, subscriptionPda, {
-    commitment: "confirmed",
-    minContextSlot: floor,
-  });
 }
 
 /** Records that the reconciler read the subscription, leaving its status as it was. */

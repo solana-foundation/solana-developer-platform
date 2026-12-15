@@ -150,6 +150,25 @@ describe("admittedTransferProposer", () => {
     });
   });
 
+  it.each([
+    [".5", "0.5"],
+    ["5.", "5"],
+    [`${"0".repeat(120)}27.1250`, "27.125"],
+    ["18446744073.709551615", "18446744073.709551615"],
+  ])("sends the exact Fireblocks amount %s as %s", async (amount, expected) => {
+    const fetch = fireblocks(detail);
+    const proposer = admittedTransferProposer(
+      { prepare: async () => access, propose: async () => access },
+      async () => admitted,
+      context
+    );
+    const prepared = await proposer.prepare({ token: "SOL", amount, native: true });
+    await proposer.propose({ ...request, intent: prepared.intent, amount });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const init = required(required(fetch.mock.calls[0])[1]);
+    expect(JSON.parse(String(init.body))).toMatchObject({ amount: expected });
+  });
+
   it("prepares without deciding admission or sending anything", async () => {
     const fetch = fireblocks(detail);
     const decide = vi.fn(async () => admitted);

@@ -1,3 +1,4 @@
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { type Address, address, createNoopSigner } from "@solana/kit";
 import { PlanStatus, ZERO_ADDRESS } from "@solana/subscriptions";
@@ -149,7 +150,7 @@ function repoFor(initial: PaymentSubscriptionPlanRow) {
       const staleClaim =
         row.status === "activating" &&
         row.activation_claimed_at !== null &&
-        row.activation_claimed_at < input.staleBefore;
+        parseStoredTimestamp(row.activation_claimed_at) < parseStoredTimestamp(input.staleBefore);
       if (row.status !== "draft" && !staleClaim) return null;
       row = {
         ...row,
