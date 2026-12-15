@@ -44,6 +44,11 @@ function custodyFailure(row: CustodyAsyncTransactionRow): NonNullable<Operation[
   switch (row.error) {
     case "approval_expired":
       return APPROVAL_EXPIRED;
+    case "not_sent":
+      return {
+        code: "CUSTODY_NOT_SENT",
+        message: "The transaction was not sent to the custody provider",
+      };
     case "policy":
       return {
         code: "CUSTODY_POLICY_REFUSED",

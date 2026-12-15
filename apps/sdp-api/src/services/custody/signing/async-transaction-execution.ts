@@ -131,7 +131,7 @@ export async function advanceAsyncCustodyTransaction(input: {
       return requireRow(repo, input.externalId);
     }
     if (!input.allowCreate || input.cancelRequested) {
-      await repo.refused(row, "Execution was stopped before provider submission");
+      await repo.refused(row, "not_sent");
       return requireRow(repo, input.externalId);
     }
     const claimed = await repo.claim(row);

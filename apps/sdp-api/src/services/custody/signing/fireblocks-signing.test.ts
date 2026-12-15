@@ -371,6 +371,7 @@ describe("Fireblocks executes asynchronously", () => {
     "lease expiry",
     "cancel during preflight",
     "cancel during POST",
+    "failed preflight",
   ] as const)(
     "orders %s at the committed dispatch fence without locking over HTTP",
     async (stop) => {
@@ -421,6 +422,8 @@ describe("Fireblocks executes asynchronously", () => {
       providerFetch.mockImplementation(async (...args) => {
         const request = new Request(...args);
         const path = safeProxyRequest(request)?.path;
+        if (stop === "failed preflight" && path?.includes("addresses_paginated"))
+          return fromProvider({}, { status: 503 });
         if (
           (stop === "cancel during preflight" && path?.includes("addresses_paginated")) ||
           (stop === "cancel during POST" &&
@@ -468,7 +471,17 @@ describe("Fireblocks executes asynchronously", () => {
         });
         expect(await input.repository.get(claim.attempt.id)).toMatchObject({ status: "pending" });
         return;
-      } else await advancing;
+      } else if (stop === "failed preflight")
+        await expect(advancing).resolves.toMatchObject({
+          status: "failed",
+          error: { code: "CUSTODY_NOT_SENT" },
+        });
+      else
+        await expect(advancing).resolves.toMatchObject({
+          status: "cancelled",
+          error: null,
+          nextAction: null,
+        });
       expect(await input.repository.get(claim.attempt.id)).toMatchObject({
         status: "failed",
         error: "not_sent",

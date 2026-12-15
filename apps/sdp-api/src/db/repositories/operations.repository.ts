@@ -317,6 +317,22 @@ async function readProjectedPartnerDepositVolume(
   return projectedVolume.parse(row).projected;
 }
 
+// A cancel can arrive during preflight, after the worker loaded its claim. Only a
+// proven unsent execution may honor that request without a provider cancellation.
+function updateAfterCancellation(
+  change: OperationUpdate,
+  cancelRequestedAt: string | null
+): OperationUpdate {
+  if (
+    cancelRequestedAt !== null &&
+    change.status === "failed" &&
+    change.resourceRef?.kind === "custody.async_transaction" &&
+    change.error?.code === "CUSTODY_NOT_SENT"
+  )
+    return { ...change, status: "cancelled", error: null };
+  return change;
+}
+
 function actionAfterCancellation(
   action: OperationNextAction | null,
   cancelRequestedAt: string | null
@@ -1192,12 +1208,13 @@ export function createOperationsRepository(db: DatabaseClient) {
     async transition(
       scope: OperationScope,
       claim: OperationClaim,
-      update: OperationUpdate,
+      change: OperationUpdate,
       onTerminalWithin?: (tx: DatabaseExecutor) => Promise<void>
     ): Promise<Operation> {
       return db.transaction(async (tx) => {
         const row = await requireClaim(tx, scope, claim);
         const before = row.operation;
+        const update = updateAfterCancellation(change, before.cancelRequestedAt);
         const legal: readonly string[] = OPERATION_TRANSITIONS[before.status];
         if (before.status !== update.status && !legal.includes(update.status))
           throw conflict("Operation cannot make this status transition");
