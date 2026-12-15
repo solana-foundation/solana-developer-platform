@@ -176,6 +176,11 @@ describe("TransactionsResults", () => {
     expect(window.location.search).toBe("?cursor=cursor_2&cursors=cursor_2");
   });
 
+  it("shows the confirmed status without a subtitle", () => {
+    const { container } = renderDetail({ ...PAYMENT, signature: null });
+    expect(required(container.querySelector("[data-state-band]")).textContent).toBe("Confirmed");
+  });
+
   it("gives a payment's page its explorer link and another module's page the way to it", () => {
     renderDetail(PAYMENT);
     expect(required(screen.getByText("View on explorer").closest("a")).getAttribute("href")).toBe(

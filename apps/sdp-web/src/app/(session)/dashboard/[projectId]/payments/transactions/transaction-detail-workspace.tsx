@@ -81,8 +81,7 @@ function paymentDirection(
 }
 
 /**
- * Why a payment is in its state, in the design's words, or nothing once it finalized; a ramp reads
- * from its phase instead. A failure carries the API's own reason when it gave one.
+ * A ramp uses its phase description. A failed payment shows the API's reason when available.
  */
 function paymentWhy(
   status: PaymentTransferStatus,
@@ -90,7 +89,7 @@ function paymentWhy(
   t: Translate
 ): string | undefined {
   switch (status) {
-    // The badge already says Finalized; there is nothing to add under it.
+    case "confirmed":
     case "finalized":
       return undefined;
     case "processing":
