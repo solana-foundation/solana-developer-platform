@@ -19,6 +19,7 @@ import {
   EarnOperationReviewModal,
   EarnWithdrawalRecoveryModal,
 } from "./earn-operation-review";
+import * as reviewRules from "./earn-review-rules";
 import * as depositConsent from "./use-earn-deposit-consent";
 
 const mocks = vi.hoisted(() => ({
@@ -157,7 +158,30 @@ afterEach(() => {
 });
 
 describe("Earn operation review", () => {
+  it("keeps quote details hidden on a reopened withdrawal", () => {
+    const withdrawal = operation({
+      kind: "earn.withdraw",
+      intent: {
+        kind: "earn.withdraw",
+        positionId: "position",
+        amount: { kind: "shares", value: "9.999" },
+      },
+    });
+    withdrawal.terms.inputAmount = { mint: "shares", value: "9.999" };
+    withdrawal.terms.minimumRemainingShares = { mint: "shares", value: "0.002" };
+    withdrawal.terms.providerFee = { mint: "usdc", value: "0" };
+    const position = { ...escrowedPosition, shares: "10", withdrawableShares: "10" };
+    render(
+      <EarnOperationReview operation={withdrawal} position={position} shareMint="shares" canAct />
+    );
+    expect(screen.getByText("networkFee")).toBeDefined();
+    expect(screen.queryByText("providerFee")).toBeNull();
+    expect(screen.queryByText("noFee")).toBeNull();
+    expect(screen.queryByText(/smallRemainder/)).toBeNull();
+  });
+
   it("never describes a malformed fee as zero", () => {
+    vi.spyOn(reviewRules, "SHOW_EARN_QUOTE_DETAILS", "get").mockReturnValue(true);
     const deposit = operation();
     deposit.terms.providerFee = { mint: "usdc", value: "bad-data" };
     render(<EarnOperationReview operation={deposit} canAct />);

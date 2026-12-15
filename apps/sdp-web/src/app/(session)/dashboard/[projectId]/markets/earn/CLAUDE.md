@@ -556,12 +556,17 @@ An amount in the strategy's own share mint reads as shares
 Keep every significant digit in token and share amounts, including balances,
 reviews, Activity and confirmations. Only aggregate USD valuations and USD
 fields use cents. A withdrawal's token input sizes the redemption. Review
-shows shares and estimated proceeds. Only an explicit zero in the current
-action's `terms.providerFee` reads as No fee. A missing fee reads as
-Unavailable. A positive estimate already factors into shares or proceeds.
-Keep network fees, rent and queue discounts separate.
-Warn when a partial exit leaves a positive share balance below
-`terms.minimumRemainingShares` for the selected route. Never resize it.
+shows shares and estimated proceeds. Keep network fees, rent and queue
+discounts separate.
+
+`SHOW_EARN_QUOTE_DETAILS` in `earn-review-rules.ts` hides the provider fee
+row and small-remainder warning. Keep requesting both fields. When enabled,
+only an explicit zero in the current action's `terms.providerFee` reads as
+No fee. A missing fee reads as Unavailable. A positive estimate already
+factors into shares or proceeds. Warn when a partial exit leaves a positive
+share balance below `terms.minimumRemainingShares` for the selected route.
+Never resize the withdrawal.
+
 Only statuses `isSdpProgressOperationStatus` (`@sdp/types/operations`) names
 pulse; provider settlement can take days and stays still.
 

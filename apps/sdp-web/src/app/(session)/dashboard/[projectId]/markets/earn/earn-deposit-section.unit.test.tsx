@@ -23,6 +23,7 @@ import {
 } from "@/test/earn-funding-wallets";
 import { stubResizeObserver } from "@/test/resize-observer";
 import { EarnDepositSection } from "./earn-deposit-section";
+import * as reviewRules from "./earn-review-rules";
 import * as depositConsent from "./use-earn-deposit-consent";
 
 const mocks = vi.hoisted(() => ({
@@ -442,7 +443,7 @@ describe("Earn deposit section", () => {
     expect(mocks.deposit.mock.calls[0]?.[0]).toMatchObject({ slippageBps: 50 });
   });
 
-  it("waits for prepared terms to show the provider and network fees", async () => {
+  it("keeps fees out of the input step before and after a funding change", async () => {
     const user = userEvent.setup();
     renderDeposit();
     expect(screen.queryByText("Provider fee")).toBeNull();
@@ -452,21 +453,26 @@ describe("Earn deposit section", () => {
     expect(screen.queryByText("Solana network fee")).toBeNull();
   });
 
-  it("states a zero provider charge separately from the sponsored network fee", async () => {
-    const user = userEvent.setup();
-    const operation = directDeposit();
-    operation.terms.providerFee = { mint: USDC, value: "0" };
-    mocks.deposit.mockResolvedValue(operation);
-    renderDeposit();
-    await user.type(screen.getByLabelText("Amount"), "10");
-    await user.click(review());
-    expect(await screen.findByText("No fee")).toBeDefined();
-    expect(screen.getByText("Paid by SDP")).toBeDefined();
-    expect(screen.getByText("0.000005 SOL")).toBeDefined();
-    expect(screen.queryByText("Included in deposit")).toBeNull();
-    await user.type(screen.getByLabelText("Amount"), "0");
-    expect(screen.queryByText("No fee")).toBeNull();
-  });
+  it.each(["0", "0.000004"])(
+    "keeps a quoted provider fee of %s hidden beside sponsored network fees",
+    async (fee) => {
+      const user = userEvent.setup();
+      const operation = directDeposit();
+      operation.terms.providerFee = { mint: USDC, value: fee };
+      mocks.deposit.mockResolvedValue(operation);
+      renderDeposit();
+      await user.type(screen.getByLabelText("Amount"), "10");
+      await user.click(review());
+      expect(await screen.findByText("Paid by SDP")).toBeDefined();
+      expect(screen.queryByText("Provider fee")).toBeNull();
+      expect(screen.queryByText("No fee")).toBeNull();
+      expect(screen.queryByText("Est. 0.000004 USDC")).toBeNull();
+      expect(screen.getByText("0.000005 SOL")).toBeDefined();
+      expect(screen.queryByText("Included in deposit")).toBeNull();
+      await user.type(screen.getByLabelText("Amount"), "0");
+      expect(screen.queryByText("No fee")).toBeNull();
+    }
+  );
 
   it("falls back to the strategy's token and tolerance when the next wallet holds no swap source", async () => {
     const user = userEvent.setup();
@@ -914,7 +920,8 @@ describe("Earn deposit review", () => {
     return view;
   }
 
-  it("itemizes a quoted charge in the deposit token even when funded by a swap", async () => {
+  it("itemizes a swap-funded deposit charge when quote details are visible", async () => {
+    vi.spyOn(reviewRules, "SHOW_EARN_QUOTE_DETAILS", "get").mockReturnValue(true);
     const user = userEvent.setup();
     const operation = swapDeposit();
     operation.terms.providerFee = { mint: USDC, value: "0.000004" };
@@ -940,12 +947,11 @@ describe("Earn deposit review", () => {
       "Estimated shares",
       "Slippage tolerance",
       "Minimum shares received",
-      "Provider fee",
       "Solana network fee",
       "Account rent",
       "Withdrawal",
     ]);
-    expect(screen.getByText("Unavailable")).toBeDefined();
+    expect(screen.queryByText("Unavailable")).toBeNull();
     expect(screen.queryByText("No fee")).toBeNull();
     const route = [...document.querySelectorAll("ol > li")].map((step) => step.textContent);
     expect(route).toEqual([

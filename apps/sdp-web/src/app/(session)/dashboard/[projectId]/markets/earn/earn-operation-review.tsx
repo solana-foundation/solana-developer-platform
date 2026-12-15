@@ -43,7 +43,12 @@ import {
   returnedShares,
 } from "./earn-movement-status";
 import { durableKey, operationKeys } from "./earn-operation-keys";
-import { type EarnReviewRenewal, reviewButtonState, reviewDescription } from "./earn-review-rules";
+import {
+  type EarnReviewRenewal,
+  reviewButtonState,
+  reviewDescription,
+  SHOW_EARN_QUOTE_DETAILS,
+} from "./earn-review-rules";
 import { EarnSummaryLabel } from "./earn-transaction-fields";
 import { earnWithdrawalRecoveryRequest } from "./earn-withdraw-request";
 import { withdrawSubmitLabel } from "./earn-withdraw-terms";
@@ -818,6 +823,7 @@ export function EarnWithdrawalRemainder({
 }) {
   const locale = useLocale();
   const t = useTranslations();
+  if (!SHOW_EARN_QUOTE_DETAILS) return null;
   const { inputAmount, minimumRemainingShares: minimum } = operation.terms;
   const { shares, shareMint, withdrawableShares } = position;
   if (
@@ -883,17 +889,19 @@ export function EarnOperationCosts({ operation }: { operation: Operation }) {
   if (operation.nextAction?.type === "select_option") return null;
   return (
     <>
-      <DetailRow
-        fit="figure"
-        label={
-          <EarnSummaryLabel
-            label={t("DashboardEarn.core.providerFee")}
-            hint={t("DashboardEarn.core.providerFeeHelp")}
-          />
-        }
-      >
-        <ProviderFeeValue operation={operation} />
-      </DetailRow>
+      {SHOW_EARN_QUOTE_DETAILS ? (
+        <DetailRow
+          fit="figure"
+          label={
+            <EarnSummaryLabel
+              label={t("DashboardEarn.core.providerFee")}
+              hint={t("DashboardEarn.core.providerFeeHelp")}
+            />
+          }
+        >
+          <ProviderFeeValue operation={operation} />
+        </DetailRow>
+      ) : null}
       <EarnNetworkFee fees={operation.terms.fees} />
       {operation.status === "prepared" ? (
         <DetailRow label={t("DashboardEarn.core.accountRent")} fit="wrap">

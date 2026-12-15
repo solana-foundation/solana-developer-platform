@@ -19,6 +19,7 @@ import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import * as earnOperations from "@/lib/earn-operations";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
 import { stubResizeObserver } from "@/test/resize-observer";
+import * as reviewRules from "./earn-review-rules";
 import { EarnWithdrawSection } from "./earn-withdraw-section";
 import type { EarnWithdrawStrategy } from "./earn-withdraw-summary";
 
@@ -961,7 +962,6 @@ describe("Earn withdraw review", () => {
       "Minimum received",
       "Paid to",
       "Paid out",
-      "Provider fee",
       "Solana network fee",
       "Account rent",
     ]);
@@ -970,7 +970,7 @@ describe("Earn withdraw review", () => {
     expect(row("Minimum received")).toBe("9.94 USDC");
     expect(row("Paid to")).toBe("Treasury");
     expect(row("Paid out")).toBe("In the same transaction");
-    expect(row("Provider fee")).toBe("Unavailable");
+    expect(row("Provider fee")).toBeNull();
     expect(screen.getByText("0.000005 SOL")).toBeDefined();
     expect(screen.getByText("Paid by the source wallet")).toBeDefined();
     expect(row("Account rent")).toBe("May apply if this transaction creates accounts");
@@ -986,7 +986,26 @@ describe("Earn withdraw review", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
+  it("keeps exact proceeds visible while hiding the fee and a below-minimum remainder", async () => {
+    const prepared = withdrawal();
+    prepared.terms.inputAmount = { mint: SHARES, value: "9.999065" };
+    prepared.terms.minimumRemainingShares = { mint: SHARES, value: "0.00187" };
+    prepared.terms.providerFee = { mint: USDC, value: "0.001" };
+    prepared.terms.estimate = { mint: USDC, value: "9.990001" };
+    await reviewTen(userEvent.setup(), prepared);
+    await screen.findByRole("button", { name: "Confirm withdrawal" });
+    expect(row("Estimated proceeds")).toBe("9.990001 USDC");
+    expect(row("Provider fee")).toBeNull();
+    expect(screen.queryByText("Est. 0.001 USDC")).toBeNull();
+    expect(screen.queryByText("Already deducted")).toBeNull();
+    expect(screen.queryByText(/below the current minimum/)).toBeNull();
+    expect(screen.getByText("0.000005 SOL")).toBeDefined();
+    expect(row("Account rent")).toBe("May apply if this transaction creates accounts");
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
   it("separates the share input, estimated net proceeds and included fee on Max", async () => {
+    vi.spyOn(reviewRules, "SHOW_EARN_QUOTE_DETAILS", "get").mockReturnValue(true);
     const user = userEvent.setup();
     const held = position({ shares: "6.538246", withdrawableShares: "6.538246", tokenValue: "7" });
     mocks.withdraw.mockResolvedValue(
@@ -1023,6 +1042,7 @@ describe("Earn withdraw review", () => {
   ] as const)(
     "checks the remainder after redeeming %s shares against the route minimum",
     async (shares, warn) => {
+      vi.spyOn(reviewRules, "SHOW_EARN_QUOTE_DETAILS", "get").mockReturnValue(true);
       const user = userEvent.setup();
       await reviewTen(
         user,
@@ -1052,7 +1072,7 @@ describe("Earn withdraw review", () => {
     await screen.findByRole("button", { name: "Confirm withdrawal" });
     expect(row("Estimated proceeds")).toBe("Quote unavailable");
     expect(row("Minimum received")).toBeNull();
-    expect(row("Provider fee")).toBe("Unavailable");
+    expect(row("Provider fee")).toBeNull();
     expect(screen.queryByText("No fee")).toBeNull();
   });
 
@@ -1066,7 +1086,7 @@ describe("Earn withdraw review", () => {
     await user.click(screen.getByRole("button", { name: "Other ways to withdraw" }));
     expect(screen.getByText("Est. 9.969999 USDC")).toBeDefined();
     expect(screen.queryByText("Est. 9.97 USDC")).toBeNull();
-    expect(row("Provider fee")).toBe("Unavailable");
+    expect(row("Provider fee")).toBeNull();
   });
 
   it("states a small withdrawal's proceeds and minimum in token units, to the last digit", async () => {
@@ -1149,6 +1169,7 @@ describe("Earn withdraw review", () => {
     vi.setSystemTime(NOW);
     const user = userEvent.setup();
     mocks.refresh.mockResolvedValue(queuedWithdrawal({ actionId: "queued", version: 2 }));
+    vi.spyOn(reviewRules, "SHOW_EARN_QUOTE_DETAILS", "get").mockReturnValue(true);
     const direct = withdrawal();
     direct.terms.providerFee = { mint: USDC, value: "0.000000" };
     await reviewTen(user, direct);
