@@ -81,6 +81,9 @@ overrides:
 packageExtensionsChecksum: sha256-qD6aAfbLWlXsx1x5qYoKNzFShW6rz5xTTxooPQKmYsw=
 
 patchedDependencies:
+  '@solana/codecs-core@7.1.1':
+    hash: f073ade7db6ce9c97f19562ca028a134c40771c8ca1931136e0aa36f4b201643
+    path: patches/@solana__codecs-core@7.1.1.patch
   brace-expansion@5.0.12:
     hash: e690b52aead08731a7349e44e5814fe2404d328124a725ff71ada448cadbbc7b
     path: patches/brace-expansion@5.0.12.patch
@@ -11464,7 +11467,7 @@ snapshots:
   '@solana/accounts@7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)':
     dependencies:
       '@solana/addresses': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
-      '@solana/codecs-core': 7.1.1(typescript@6.0.3)
+      '@solana/codecs-core': 7.1.1(patch_hash=f073ade7db6ce9c97f19562ca028a134c40771c8ca1931136e0aa36f4b201643)(typescript@6.0.3)
       '@solana/codecs-strings': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/errors': 7.1.1(typescript@6.0.3)
       '@solana/rpc-spec': 7.1.1(typescript@6.0.3)
@@ -11512,7 +11515,7 @@ snapshots:
   '@solana/addresses@7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)':
     dependencies:
       '@solana/assertions': 7.1.1(typescript@6.0.3)
-      '@solana/codecs-core': 7.1.1(typescript@6.0.3)
+      '@solana/codecs-core': 7.1.1(patch_hash=f073ade7db6ce9c97f19562ca028a134c40771c8ca1931136e0aa36f4b201643)(typescript@6.0.3)
       '@solana/codecs-strings': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/errors': 7.1.1(typescript@6.0.3)
       '@solana/nominal-types': 7.1.1(typescript@6.0.3)
@@ -11600,7 +11603,7 @@ snapshots:
     optionalDependencies:
       typescript: 6.0.3
 
-  '@solana/codecs-core@7.1.1(typescript@6.0.3)':
+  '@solana/codecs-core@7.1.1(patch_hash=f073ade7db6ce9c97f19562ca028a134c40771c8ca1931136e0aa36f4b201643)(typescript@6.0.3)':
     dependencies:
       '@solana/errors': 7.1.1(typescript@6.0.3)
     optionalDependencies:
@@ -11644,7 +11647,7 @@ snapshots:
 
   '@solana/codecs-data-structures@7.1.1(typescript@6.0.3)':
     dependencies:
-      '@solana/codecs-core': 7.1.1(typescript@6.0.3)
+      '@solana/codecs-core': 7.1.1(patch_hash=f073ade7db6ce9c97f19562ca028a134c40771c8ca1931136e0aa36f4b201643)(typescript@6.0.3)
       '@solana/codecs-numbers': 7.1.1(typescript@6.0.3)
       '@solana/errors': 7.1.1(typescript@6.0.3)
     optionalDependencies:
@@ -11685,7 +11688,7 @@ snapshots:
 
   '@solana/codecs-numbers@7.1.1(typescript@6.0.3)':
     dependencies:
-      '@solana/codecs-core': 7.1.1(typescript@6.0.3)
+      '@solana/codecs-core': 7.1.1(patch_hash=f073ade7db6ce9c97f19562ca028a134c40771c8ca1931136e0aa36f4b201643)(typescript@6.0.3)
       '@solana/errors': 7.1.1(typescript@6.0.3)
     optionalDependencies:
       typescript: 6.0.3
@@ -11733,7 +11736,7 @@ snapshots:
 
   '@solana/codecs-strings@7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)':
     dependencies:
-      '@solana/codecs-core': 7.1.1(typescript@6.0.3)
+      '@solana/codecs-core': 7.1.1(patch_hash=f073ade7db6ce9c97f19562ca028a134c40771c8ca1931136e0aa36f4b201643)(typescript@6.0.3)
       '@solana/codecs-numbers': 7.1.1(typescript@6.0.3)
       '@solana/errors': 7.1.1(typescript@6.0.3)
     optionalDependencies:
@@ -11799,7 +11802,7 @@ snapshots:
 
   '@solana/codecs@7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)':
     dependencies:
-      '@solana/codecs-core': 7.1.1(typescript@6.0.3)
+      '@solana/codecs-core': 7.1.1(patch_hash=f073ade7db6ce9c97f19562ca028a134c40771c8ca1931136e0aa36f4b201643)(typescript@6.0.3)
       '@solana/codecs-data-structures': 7.1.1(typescript@6.0.3)
       '@solana/codecs-numbers': 7.1.1(typescript@6.0.3)
       '@solana/codecs-strings': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
@@ -11914,7 +11917,7 @@ snapshots:
 
   '@solana/fixed-points@7.1.1(typescript@6.0.3)':
     dependencies:
-      '@solana/codecs-core': 7.1.1(typescript@6.0.3)
+      '@solana/codecs-core': 7.1.1(patch_hash=f073ade7db6ce9c97f19562ca028a134c40771c8ca1931136e0aa36f4b201643)(typescript@6.0.3)
       '@solana/errors': 7.1.1(typescript@6.0.3)
     optionalDependencies:
       typescript: 6.0.3
@@ -11996,7 +11999,7 @@ snapshots:
 
   '@solana/instructions@7.1.1(typescript@6.0.3)':
     dependencies:
-      '@solana/codecs-core': 7.1.1(typescript@6.0.3)
+      '@solana/codecs-core': 7.1.1(patch_hash=f073ade7db6ce9c97f19562ca028a134c40771c8ca1931136e0aa36f4b201643)(typescript@6.0.3)
       '@solana/errors': 7.1.1(typescript@6.0.3)
     optionalDependencies:
       typescript: 6.0.3
@@ -12095,7 +12098,7 @@ snapshots:
   '@solana/keys@7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)':
     dependencies:
       '@solana/assertions': 7.1.1(typescript@6.0.3)
-      '@solana/codecs-core': 7.1.1(typescript@6.0.3)
+      '@solana/codecs-core': 7.1.1(patch_hash=f073ade7db6ce9c97f19562ca028a134c40771c8ca1931136e0aa36f4b201643)(typescript@6.0.3)
       '@solana/codecs-strings': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/errors': 7.1.1(typescript@6.0.3)
       '@solana/nominal-types': 7.1.1(typescript@6.0.3)
@@ -12323,7 +12326,7 @@ snapshots:
   '@solana/offchain-messages@7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)':
     dependencies:
       '@solana/addresses': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
-      '@solana/codecs-core': 7.1.1(typescript@6.0.3)
+      '@solana/codecs-core': 7.1.1(patch_hash=f073ade7db6ce9c97f19562ca028a134c40771c8ca1931136e0aa36f4b201643)(typescript@6.0.3)
       '@solana/codecs-data-structures': 7.1.1(typescript@6.0.3)
       '@solana/codecs-numbers': 7.1.1(typescript@6.0.3)
       '@solana/codecs-strings': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
@@ -12383,7 +12386,7 @@ snapshots:
 
   '@solana/options@7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)':
     dependencies:
-      '@solana/codecs-core': 7.1.1(typescript@6.0.3)
+      '@solana/codecs-core': 7.1.1(patch_hash=f073ade7db6ce9c97f19562ca028a134c40771c8ca1931136e0aa36f4b201643)(typescript@6.0.3)
       '@solana/codecs-data-structures': 7.1.1(typescript@6.0.3)
       '@solana/codecs-numbers': 7.1.1(typescript@6.0.3)
       '@solana/codecs-strings': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
@@ -12500,7 +12503,7 @@ snapshots:
     dependencies:
       '@solana/accounts': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/addresses': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
-      '@solana/codecs-core': 7.1.1(typescript@6.0.3)
+      '@solana/codecs-core': 7.1.1(patch_hash=f073ade7db6ce9c97f19562ca028a134c40771c8ca1931136e0aa36f4b201643)(typescript@6.0.3)
       '@solana/errors': 7.1.1(typescript@6.0.3)
       '@solana/instruction-plans': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/instructions': 7.1.1(typescript@6.0.3)
@@ -12623,7 +12626,7 @@ snapshots:
   '@solana/rpc-api@7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)':
     dependencies:
       '@solana/addresses': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
-      '@solana/codecs-core': 7.1.1(typescript@6.0.3)
+      '@solana/codecs-core': 7.1.1(patch_hash=f073ade7db6ce9c97f19562ca028a134c40771c8ca1931136e0aa36f4b201643)(typescript@6.0.3)
       '@solana/codecs-strings': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/errors': 7.1.1(typescript@6.0.3)
       '@solana/keys': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
@@ -13045,7 +13048,7 @@ snapshots:
   '@solana/rpc-types@7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)':
     dependencies:
       '@solana/addresses': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
-      '@solana/codecs-core': 7.1.1(typescript@6.0.3)
+      '@solana/codecs-core': 7.1.1(patch_hash=f073ade7db6ce9c97f19562ca028a134c40771c8ca1931136e0aa36f4b201643)(typescript@6.0.3)
       '@solana/codecs-numbers': 7.1.1(typescript@6.0.3)
       '@solana/codecs-strings': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/errors': 7.1.1(typescript@6.0.3)
@@ -13168,7 +13171,7 @@ snapshots:
   '@solana/signers@7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)':
     dependencies:
       '@solana/addresses': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
-      '@solana/codecs-core': 7.1.1(typescript@6.0.3)
+      '@solana/codecs-core': 7.1.1(patch_hash=f073ade7db6ce9c97f19562ca028a134c40771c8ca1931136e0aa36f4b201643)(typescript@6.0.3)
       '@solana/errors': 7.1.1(typescript@6.0.3)
       '@solana/instructions': 7.1.1(typescript@6.0.3)
       '@solana/keys': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
@@ -13338,7 +13341,7 @@ snapshots:
   '@solana/sysvars@7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)':
     dependencies:
       '@solana/accounts': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
-      '@solana/codecs-core': 7.1.1(typescript@6.0.3)
+      '@solana/codecs-core': 7.1.1(patch_hash=f073ade7db6ce9c97f19562ca028a134c40771c8ca1931136e0aa36f4b201643)(typescript@6.0.3)
       '@solana/codecs-data-structures': 7.1.1(typescript@6.0.3)
       '@solana/codecs-numbers': 7.1.1(typescript@6.0.3)
       '@solana/errors': 7.1.1(typescript@6.0.3)
@@ -13473,7 +13476,7 @@ snapshots:
   '@solana/transaction-introspection@7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)':
     dependencies:
       '@solana/addresses': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
-      '@solana/codecs-core': 7.1.1(typescript@6.0.3)
+      '@solana/codecs-core': 7.1.1(patch_hash=f073ade7db6ce9c97f19562ca028a134c40771c8ca1931136e0aa36f4b201643)(typescript@6.0.3)
       '@solana/codecs-strings': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/errors': 7.1.1(typescript@6.0.3)
       '@solana/instructions': 7.1.1(typescript@6.0.3)
@@ -13535,7 +13538,7 @@ snapshots:
   '@solana/transaction-messages@7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)':
     dependencies:
       '@solana/addresses': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
-      '@solana/codecs-core': 7.1.1(typescript@6.0.3)
+      '@solana/codecs-core': 7.1.1(patch_hash=f073ade7db6ce9c97f19562ca028a134c40771c8ca1931136e0aa36f4b201643)(typescript@6.0.3)
       '@solana/codecs-data-structures': 7.1.1(typescript@6.0.3)
       '@solana/codecs-numbers': 7.1.1(typescript@6.0.3)
       '@solana/errors': 7.1.1(typescript@6.0.3)
@@ -13607,7 +13610,7 @@ snapshots:
   '@solana/transactions@7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)':
     dependencies:
       '@solana/addresses': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
-      '@solana/codecs-core': 7.1.1(typescript@6.0.3)
+      '@solana/codecs-core': 7.1.1(patch_hash=f073ade7db6ce9c97f19562ca028a134c40771c8ca1931136e0aa36f4b201643)(typescript@6.0.3)
       '@solana/codecs-data-structures': 7.1.1(typescript@6.0.3)
       '@solana/codecs-numbers': 7.1.1(typescript@6.0.3)
       '@solana/codecs-strings': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)

@@ -6,14 +6,20 @@ import {
   blockhash,
   compileTransaction,
   createNoopSigner,
+  generateKeyPairSigner,
   getCompiledTransactionMessageDecoder,
+  getTransactionDecoder,
+  getTransactionEncoder,
   getTransactionSize,
   getTransactionSizeLimit,
   type Instruction,
+  signTransactionMessageWithSigners,
+  verifySignature,
 } from "@solana/kit";
 import {
   buildMeasuredTransactionMessage,
   buildTransactionMessage,
+  buildTransactionMessageWithFeePayerSigner,
   computeBudgetFromSimulation,
   declareSignerTransactionVersion,
   transactionVersionForSigners,
@@ -200,6 +206,34 @@ describe("measured limits", () => {
     assert.equal(
       (message as { config?: Record<string, unknown> }).config?.computeUnitLimit,
       200_000
+    );
+  });
+});
+
+describe("decoded v1 transactions", () => {
+  // Kit 7.1.1 handed signBytes and verifySignature the whole backing buffer for a view at byte
+  // offset zero. A decoded v1 transaction's messageBytes is one (the message comes first), so its
+  // signatures were checked over the message plus the signatures. patches/@solana__codecs-core
+  // backports the fix (anza-xyz/kit#1957) until SDP moves to Kit 8.
+  it("verifies a signature over a v1 message decoded from its own buffer", async () => {
+    const signer = await generateKeyPairSigner();
+    const signed = await signTransactionMessageWithSigners(
+      buildTransactionMessageWithFeePayerSigner({
+        feePayer: signer,
+        lifetime: LIFETIME,
+        instructions: [{ programAddress: MEMO, data: new TextEncoder().encode("sdp") }],
+        version: 1,
+      })
+    );
+    const wire = new Uint8Array(getTransactionEncoder().encode(signed));
+    const decoded = getTransactionDecoder().decode(new Uint8Array(wire));
+    assert.equal(decoded.messageBytes.byteOffset, 0);
+    assert.ok(decoded.messageBytes.byteLength < decoded.messageBytes.buffer.byteLength);
+    const signature = decoded.signatures[signer.address];
+    assert.ok(signature);
+    assert.equal(
+      await verifySignature(signer.keyPair.publicKey, signature, decoded.messageBytes),
+      true
     );
   });
 });
