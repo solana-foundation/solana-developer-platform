@@ -586,7 +586,7 @@ describe("asynchronous operation execution", () => {
     expect(mocks.sponsor).not.toHaveBeenCalled();
   });
 
-  it.each(["standard", "swap", "terms"] as const)(
+  it.each(["standard", "swap"] as const)(
     "closes the %s approval window before the provider sees a stale queued operation",
     async (policy) => {
       const now = Date.now();
@@ -597,7 +597,6 @@ describe("asynchronous operation execution", () => {
           quotedOutput: { mint: "mint", value: "11" },
           depositAmount: { mint: "mint", value: "10" },
         };
-      if (policy === "terms") claim.operation.terms.expiresAt = new Date(now).toISOString();
       const handle = asyncProvider(null);
       vi.spyOn(Date, "now").mockReturnValue(now);
       expect(await advance()).toMatchObject({
@@ -764,7 +763,7 @@ describe("asynchronous operation execution", () => {
       expect(mocks.recordSigned).toHaveBeenCalledExactlyOnceWith(scope, claim, {
         signedTransaction: signed,
         signature: transactionSignature,
-        lastValidBlockHeight: "40",
+        lastValidBlockHeight: target.last_valid_block_height,
       });
       expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(signed, false, claim.attempt.id);
       expect(mocks.sign).not.toHaveBeenCalled();

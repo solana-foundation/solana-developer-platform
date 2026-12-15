@@ -38,10 +38,7 @@ function earnApprovalDeadline({ operation, attempt }: OperationClaim): Date {
   const accepted = parseStoredTimestamp(attempt.executionRequestedAt);
   if (!Number.isFinite(accepted)) throw internalError("Unreadable async operation acceptance time");
   const window = operation.terms.swap ? SWAP_APPROVAL_WINDOW_MS : EARN_APPROVAL_WINDOW_MS;
-  if (operation.terms.expiresAt === null) return new Date(accepted + window);
-  const termsEnd = parseStoredTimestamp(operation.terms.expiresAt);
-  if (!Number.isFinite(termsEnd)) throw internalError("Unreadable async operation terms deadline");
-  return new Date(Math.min(accepted + window, termsEnd));
+  return new Date(accepted + window);
 }
 
 export async function advanceAsyncEarnOperation(input: {
@@ -120,6 +117,7 @@ async function completedOutcome(
     env: Env;
     scope: OperationScope;
     claim: OperationClaim;
+    built: PreparedStrategySigningTarget;
     currentRelease: boolean;
     submitObserved: (
       transaction: string,
@@ -144,7 +142,7 @@ async function completedOutcome(
       await service.recordSignedAttempt(scope, claim, {
         signedTransaction: receipt.transaction,
         signature: getSignatureFromTransaction(decoded),
-        lastValidBlockHeight: receipt.blockHeight,
+        lastValidBlockHeight: input.built.last_valid_block_height,
       });
     }
     const resourceRef = await input.submitObserved(receipt.transaction, row.external_id);
@@ -162,21 +160,19 @@ async function completedOutcome(
       nextAction: { type: "wait", reason: "Reconciling custody transaction settlement" },
     });
   } catch (error) {
-    if (error instanceof AppError && error.code === "CUSTODY_EXECUTION_REFUSED") {
+    if (
+      !(error instanceof AppError) ||
+      (error.code !== "CUSTODY_EXECUTION_REFUSED" && error.code !== "TRANSACTION_FAILED")
+    )
+      throw error;
+    if (error.code === "CUSTODY_EXECUTION_REFUSED") {
       getLogger().fatal({
         event: "sdp_api_custody_async_operation_refused",
         provider: handle.provider,
         execution_id: row.id,
         operation_id: claim.operation.id,
       });
-      return update({
-        status: "failed",
-        resourceRef: { kind: "custody.async_transaction", id: row.id },
-        error: { code: error.code, message: error.message },
-        nextAction: null,
-      });
     }
-    if (!(error instanceof AppError && error.code === "TRANSACTION_FAILED")) throw error;
     return update({
       status: "failed",
       resourceRef: { kind: "custody.async_transaction", id: row.id },
