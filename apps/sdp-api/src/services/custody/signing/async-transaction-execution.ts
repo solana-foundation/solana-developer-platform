@@ -30,6 +30,13 @@ import { conflict, internalError } from "@/lib/errors";
 import { currentMoneyPrincipal } from "@/lib/money-principal";
 import { getLogger } from "@/runtime/logger";
 
+// A claim covers read-only provider preflight. No provider mutation is possible until dispatch.
+const PREFLIGHT_LEASE_MS = 60_000;
+
+function preflightExpired(row: CustodyAsyncTransactionRow): boolean {
+  return Date.now() >= row.updated_at.getTime() + PREFLIGHT_LEASE_MS;
+}
+
 /** The custody waist refused before the create could reach a provider. */
 export class AsyncTransactionNotSentError extends AsyncCreateNotSentError {
   constructor(cause: unknown) {
@@ -133,13 +140,18 @@ export async function advanceAsyncCustodyTransaction(input: {
     row = await requireRow(repo, input.externalId);
   }
   switch (row.status) {
-    case "claimed":
+    case "claimed": {
       // A stopped preflight loses its dispatch CAS if recovery closes the claim first.
-      if (input.cancelRequested || isStoredDeadlineReached(row.approval_deadline, Date.now())) {
-        await repo.refused(row, input.cancelRequested ? "not_sent" : "approval_expired");
+      const expired = isStoredDeadlineReached(row.approval_deadline, Date.now());
+      if (input.cancelRequested || expired || preflightExpired(row)) {
+        await repo.refused(
+          row,
+          expired && !input.cancelRequested ? "approval_expired" : "not_sent"
+        );
         return requireRow(repo, input.externalId);
       }
       return row;
+    }
     case "dispatching":
     case "pending":
     case "executing":
@@ -173,7 +185,10 @@ async function submitClaimedTransaction(
       decode(row),
       row.approval_deadline,
       async () => {
-        const dispatching = await repository.beginCreate(row, authorizeWithin);
+        const dispatching = await repository.beginCreate(row, async (tx) => {
+          await authorizeWithin(tx);
+          if (preflightExpired(row)) throw conflict("Custody preflight lease expired");
+        });
         if (dispatching === null)
           throw new AsyncTransactionNotSentError(conflict("Custody dispatch claim changed"));
         owned = dispatching;

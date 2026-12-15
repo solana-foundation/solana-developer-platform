@@ -657,7 +657,7 @@ describe("Fireblocks executes asynchronously", () => {
     }
   );
 
-  it.each(["cancel", "expiry"] as const)(
+  it.each(["cancel", "expiry", "abandoned preflight"] as const)(
     "ends a claim that crashed before entering create on %s, without guessing about a sent request",
     async (stop) => {
       const input = await setup(BYOK_WALLET);
@@ -670,6 +670,11 @@ describe("Fireblocks executes asynchronously", () => {
       expect(providerFetch).not.toHaveBeenCalled();
       if (stop === "expiry")
         vi.spyOn(Date, "now").mockReturnValue(input.approvalDeadline.getTime());
+      if (stop === "abandoned preflight")
+        await getDb(env).execute(
+          "UPDATE custody_async_transactions SET updated_at = now() - interval '2 minutes' WHERE id = ?",
+          [claimed.id]
+        );
       expect(
         await advanceAsyncCustodyTransaction({
           ...input,
@@ -677,7 +682,7 @@ describe("Fireblocks executes asynchronously", () => {
         })
       ).toMatchObject({
         status: "failed",
-        error: stop === "cancel" ? "not_sent" : "approval_expired",
+        error: stop === "expiry" ? "approval_expired" : "not_sent",
       });
       // A suspended original dispatcher loses its CAS and cannot enter create after recovery ends it.
       expect(await input.repository.beginCreate(claimed, input.authorizeWithin)).toBeNull();
@@ -754,6 +759,20 @@ describe("Fireblocks executes asynchronously", () => {
     expect(await advanceAsyncCustodyTransaction(input)).toMatchObject({
       status: "failed",
       error: "approval_expired",
+    });
+    expect(providerFetch.mock.calls.map((args) => new Request(...args).method)).toEqual(["GET"]);
+  });
+
+  it("stops a suspended preflight before POST even if recovery has not run", async () => {
+    const input = await setup(BYOK_WALLET);
+    input.approvalDeadline = new Date(Date.now() + 3_600_000);
+    providerFetch.mockImplementationOnce(async () => {
+      vi.spyOn(Date, "now").mockReturnValue(Date.now() + 120_000);
+      return fromProvider({ addresses: [{ address: WALLET.address }] });
+    });
+    expect(await advanceAsyncCustodyTransaction(input)).toMatchObject({
+      status: "failed",
+      error: "not_sent",
     });
     expect(providerFetch.mock.calls.map((args) => new Request(...args).method)).toEqual(["GET"]);
   });
