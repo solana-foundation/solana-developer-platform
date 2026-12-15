@@ -322,7 +322,7 @@ function EarnActivityRowView({
           "text-primary tabular-nums"
         )}
       >
-        <span className="block whitespace-normal [overflow-wrap:anywhere]">{row.amount}</span>
+        <span className="block whitespace-normal wrap-anywhere">{row.amount}</span>
         {/* On a phone the status column drops out, so its word and reason read here. The
               reason reads whole: a phone has no pointer to hover its title. */}
         <span className="block @2xl:hidden">

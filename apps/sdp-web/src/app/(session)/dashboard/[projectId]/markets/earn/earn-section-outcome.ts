@@ -154,13 +154,28 @@ function requestedHolding(operation: Operation, { locale, t }: EarnOutcomeContex
  */
 function requestedNote(operation: Operation, context: EarnOutcomeContext) {
   const { locale, t } = context;
-  switch (operation.result?.withdrawalRequest?.status) {
+  const status = operation.result?.withdrawalRequest?.status;
+  switch (status) {
     case "closed_or_unknown":
       return t("DashboardEarn.queuedWithdraw.closedOrUnknownBody");
     case "expired_cancelable":
       return t("DashboardEarn.queuedWithdraw.recoveryReady");
     case "cancelling":
       return t("DashboardEarn.queuedWithdraw.statusCancelling");
+    case "fulfilled":
+    case "cancelled":
+    case "failed":
+      // Only a terminal operation establishes the outcome of the request.
+      return t("DashboardEarn.queuedWithdraw.statusChecking");
+    case undefined:
+    case "creating":
+    case "pending":
+    case "fulfillable":
+      break;
+    default: {
+      const exhaustive: never = status;
+      throw new Error(`Unhandled withdrawal request status: ${String(exhaustive)}`);
+    }
   }
   const setAside = requestedHolding(operation, context);
   const option = preparedWithdrawalOption(operation);

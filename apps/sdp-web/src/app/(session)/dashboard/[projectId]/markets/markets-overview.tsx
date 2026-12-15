@@ -191,7 +191,7 @@ function HeldStrategyRow({ row }: { row: MarketsHeldStrategy }) {
         </span>
         <span className="block truncate text-body text-secondary">{detail}</span>
       </span>
-      <span className="max-w-[55%] shrink-0 text-right text-field text-primary tabular-nums [overflow-wrap:anywhere]">
+      <span className="max-w-11/20 shrink-0 text-right text-field text-primary tabular-nums wrap-anywhere">
         {formatTokenValue(row.value, row.tokenMint, locale)}
       </span>
     </>
@@ -388,7 +388,7 @@ function RecentMovementRow({
         className={cn(
           PAYMENTS_TABLE_CELL,
           MARKETS_MOVEMENT_COLUMNS.amount,
-          "whitespace-normal text-primary tabular-nums [overflow-wrap:anywhere]"
+          "whitespace-normal text-primary tabular-nums wrap-anywhere"
         )}
       >
         {amount}

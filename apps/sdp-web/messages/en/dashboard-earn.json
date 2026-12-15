@@ -1369,7 +1369,7 @@
       "noFee": "No fee",
       "feeInDeposit": "Included in deposit",
       "feeInProceeds": "Already deducted",
-      "smallRemainder": "This leaves {remaining}, below the current minimum of {minimum} for this route.",
+      "smallRemainder": "This leaves {remaining}. You may need at least {minimum} to withdraw again.",
       "remainderMax": "Use Max to withdraw all shares, or withdraw less.",
       "remainderPartial": "Withdraw less to leave a larger balance.",
       "estimatedAmount": "Est. {amount}",

@@ -495,7 +495,7 @@ export interface EarnVaultWithdrawQuoteInput {
 export interface EarnVaultWithdrawQuote {
   /** Charge already deducted from assetsOut, in deposit tokens. Use "0" only for a known zero. */
   providerFee?: string;
-  /** Smallest share balance redeemable on this route at the quoted rate. */
+  /** Share balance that clears the route minimum across the quoted rate range. */
   minimumRemainingShares?: string;
   /** Deposit-token amount at the live rate, decimal string at token scale. */
   assetsOut: string;

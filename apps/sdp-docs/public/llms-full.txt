@@ -1997,9 +1997,11 @@ withdrawal limits affect what you can take out now.
   fees, before final rounding. Idle funds and the first reserve count
   together. If a withdrawal spans several reserves, each redemption must
   exceed the minimum.
-- Jupiter Lend requires a payout of at least 0.00001 USDC or USDT. Its
-  quoted rate is rounded, so the actual payout can be higher. SDP checks
-  that available funds cover the highest payout the quoted rates allow.
+- Jupiter Lend requires a payout of at least 0.00001 USDC or USDT. It rounds
+  the quoted rates, so the actual payout can be higher or lower. SDP checks
+  that available funds cover the highest possible payout. For
+  `terms.minimumRemainingShares`, SDP uses the lowest price consistent with
+  those rates. A smaller balance may still qualify at execution.
 - A queue can require a minimum number of shares. A request that would pay
   zero after the discount can't proceed.
 
@@ -37045,7 +37047,7 @@ For direct custody withdrawals, the position's feeSponsored indicates whether SD
 
 A token amount sizes the shares to redeem. Show terms.estimate as estimated proceeds, already net of any quoted terms.providerFee or queue discount. Only an explicit zero in terms.providerFee.value means no provider fee. An omitted fee is unknown. Only result.settledAmount with settlementOutcome delivered reports a verified payout. Use all to exit the whole position. A positive remainder below terms.minimumRemainingShares may be too small to withdraw on this route.
 
-Withdrawal limits vary by route. Kamino checks each redemption after fees against the vault's current minimum. Idle funds and the first reserve count together. Jupiter Lend requires a payout of at least 0.00001 USDC or USDT. SDP checks that available funds cover the highest payout Jupiter Lend's rounded rates allow. A queue can require a minimum number of shares. If every route refuses the amount, preparation returns 400 BAD_REQUEST with the reasons.
+Withdrawal limits vary by route. Kamino checks each redemption after fees against the vault's current minimum. Idle funds and the first reserve count together. Jupiter Lend requires a payout of at least 0.00001 USDC or USDT. SDP checks that available funds cover the highest payout Jupiter Lend's rounded rates allow. For terms.minimumRemainingShares, SDP uses the lowest price consistent with those rates. A smaller balance may still qualify at execution. A queue can require a minimum number of shares. If every route refuses the amount, preparation returns 400 BAD_REQUEST with the reasons.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 

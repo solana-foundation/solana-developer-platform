@@ -298,18 +298,37 @@ describe("JupiterLendVaultDirectClient", () => {
       });
     });
 
-    it("allows fewer than ten share atoms when the live payment could reach ten", async () => {
-      // The SDK rounds both 1.1111112 and 1.1111114 to 1.111111. Nine shares
-      // in base units can pay ten even though the displayed rate predicts nine.
+    it("allows a possible exit but warns when the same remainder could pay too little", async () => {
+      // Both 1.1111110 and 1.1111112 yield these rates. Nine share atoms
+      // pay nine underlying atoms at the first price and ten at the second.
       mockRates(1_111_111, 900_000);
       const quote = (shares: string) =>
         client().quoteVaultWithdrawal(runtime, { providerReference: market.assetMint, shares });
       await expect(quote("0.000008")).rejects.toMatchObject({ code: "INVALID_AMOUNT" });
       await expect(quote("0.000009")).resolves.toMatchObject({
-        minimumRemainingShares: "0.000009",
+        assetsOut: "0.000009",
+        minimumRemainingShares: "0.00001",
         blockingIssues: [],
       });
     });
+
+    it.each([
+      // At the displayed 1.25, eight atoms appear sufficient. The live
+      // price could be 1.2499995, where the program pays only nine.
+      [1_250_000, 800_000, "0.000009"],
+      [1_250_001, 799_999, "0.000008"],
+    ] as const)(
+      "sizes the remainder at the lowest compatible price for %i and %i",
+      async (assets, shares, minimum) => {
+        mockRates(assets, shares);
+        await expect(
+          client().quoteVaultWithdrawal(runtime, {
+            providerReference: market.assetMint,
+            shares: "1",
+          })
+        ).resolves.toMatchObject({ minimumRemainingShares: minimum, blockingIssues: [] });
+      }
+    );
 
     it("fits a floored payout at the liquidity limit and rejects one atom more", async () => {
       mockJupiterLiquidity("10");

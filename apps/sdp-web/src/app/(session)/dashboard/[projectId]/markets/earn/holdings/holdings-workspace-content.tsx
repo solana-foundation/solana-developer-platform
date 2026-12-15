@@ -284,10 +284,7 @@ function HoldingsPositionBalanceCell({
         data-earn-vault-balance={balanceReadState(syncing, lastVerifiedAt)}
         title={syncing ? syncingLabel : undefined}
       >
-        <div
-          className="min-w-0 whitespace-normal [overflow-wrap:anywhere]"
-          data-earn-vault-balance-value
-        >
+        <div className="min-w-0 whitespace-normal wrap-anywhere" data-earn-vault-balance-value>
           {syncing ? (
             <>
               <span className="sr-only">{syncingLabel}</span>

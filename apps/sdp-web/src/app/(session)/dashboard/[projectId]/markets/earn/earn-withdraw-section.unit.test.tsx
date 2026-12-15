@@ -998,7 +998,7 @@ describe("Earn withdraw review", () => {
     expect(row("Provider fee")).toBeNull();
     expect(screen.queryByText("Est. 0.001 USDC")).toBeNull();
     expect(screen.queryByText("Already deducted")).toBeNull();
-    expect(screen.queryByText(/below the current minimum/)).toBeNull();
+    expect(screen.queryByText(/You may need at least/)).toBeNull();
     expect(screen.getByText("0.000005 SOL")).toBeDefined();
     expect(row("Account rent")).toBe("May apply if this transaction creates accounts");
     expect(mocks.submit).not.toHaveBeenCalled();
@@ -1055,7 +1055,7 @@ describe("Earn withdraw review", () => {
         })
       );
       await screen.findByRole("button", { name: "Confirm withdrawal" });
-      const warning = screen.queryByText(/below the current minimum of 0.00187 shares/);
+      const warning = screen.queryByText(/You may need at least 0\.00187 shares/);
       expect(Boolean(warning)).toBe(warn);
       if (shares === "9.999065") expect(warning?.textContent).toContain("0.000935 shares");
       expect(mocks.submit).not.toHaveBeenCalled();

@@ -40,9 +40,11 @@ withdrawal limits affect what you can take out now.
   fees, before final rounding. Idle funds and the first reserve count
   together. If a withdrawal spans several reserves, each redemption must
   exceed the minimum.
-- Jupiter Lend requires a payout of at least 0.00001 USDC or USDT. Its
-  quoted rate is rounded, so the actual payout can be higher. SDP checks
-  that available funds cover the highest payout the quoted rates allow.
+- Jupiter Lend requires a payout of at least 0.00001 USDC or USDT. It rounds
+  the quoted rates, so the actual payout can be higher or lower. SDP checks
+  that available funds cover the highest possible payout. For
+  `terms.minimumRemainingShares`, SDP uses the lowest price consistent with
+  those rates. A smaller balance may still qualify at execution.
 - A queue can require a minimum number of shares. A request that would pay
   zero after the discount can't proceed.
 

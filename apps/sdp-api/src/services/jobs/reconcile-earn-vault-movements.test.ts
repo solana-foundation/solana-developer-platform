@@ -228,7 +228,7 @@ async function ledgerRow(movementId: string) {
  * that rides this service, via the detail read's read-through. Same ledger
  * table, `owner_address` instead of a custody wallet, and a consumed build row.
  */
-async function seedWalletMovement(environment: SdpEnvironment) {
+async function seedWalletMovement(environment: SdpEnvironment, amountRequested = "1") {
   const projectId = environment === "sandbox" ? PROJECT : `${PROJECT}_production`;
   const repository = createPostgresEarnMovementsRepository(getDb(env));
   const transactionId = `earn_ewt_${crypto.randomUUID()}`;
@@ -245,7 +245,7 @@ async function seedWalletMovement(environment: SdpEnvironment) {
     shareMint: "So11111111111111111111111111111111111111112",
     label: "USDC Vault",
     denomination: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-    amountRequested: "1",
+    amountRequested,
     createsShareAccount: false,
     unsignedTransaction: Buffer.from([7, 8, 9]).toString("base64"),
     lastValidBlockHeight: "100",
@@ -283,10 +283,11 @@ const SHARE = "So11111111111111111111111111111111111111112";
  * A finalized wallet deposit followed by a SUBMITTED exit of some of
  * its shares: the row whose settlement carries the two 0103 observations.
  */
-async function seedWalletWithdrawal(shares = "1") {
+async function seedWalletWithdrawal(shares = "1", depositAmount = "1") {
   const repository = createPostgresEarnMovementsRepository(getDb(env));
-  const deposit = await seedWalletMovement("sandbox");
-  const settledAt = new Date().toISOString();
+  const deposit = await seedWalletMovement("sandbox", depositAmount);
+  // The vault cap only offsets deposits settled strictly before the exit.
+  const settledAt = new Date(Date.now() - 1_000).toISOString();
   await repository.advanceVaultMovement({
     movementId: deposit.movement.id,
     organizationId: ORG,
@@ -546,11 +547,19 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
   });
 
   it("never books the wallet's starting balance while finalizing or repairing a payout", async () => {
-    const seeded = await seedWalletWithdrawal();
+    const seeded = await seedWalletWithdrawal("6.538246", "7");
+    const ledger = createPostgresEarnMovementsRepository(getDb(env));
+    const exposure = () =>
+      ledger.sumVaultDepositExposure({
+        environment: "sandbox",
+        provider: "kamino",
+        vaultAddress: required(seeded.position.vault_address),
+      });
     getSignatureStatuses.mockResolvedValue([
       { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
     ]);
     const receipt = landedPayout(seeded.movement, OWNER_ADDRESS, "6999000");
+    required(receipt.preTokenBalances[1]).amount = "6538246";
     const before = required(receipt.preTokenBalances[0]);
     before.amount = "192883585";
     required(receipt.postTokenBalances[0]).amount = "199882585";
@@ -569,10 +578,12 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
       unobserved: 1,
     });
     expect(await ledgerRow(seeded.movement.id)).toMatchObject({ token_amount_settled: null });
+    expect(await exposure()).toBe("7");
     expect(
       await inSandbox(() => repairUnvaluedWithdrawalPayouts(env, { now: Date.now() + 16 * 60_000 }))
     ).toMatchObject({ claimed: 1, repaired: 1 });
     expect(await ledgerRow(seeded.movement.id)).toMatchObject({ token_amount_settled: "6.999" });
+    expect(await exposure()).toBe("0.001");
   });
 
   it.each([

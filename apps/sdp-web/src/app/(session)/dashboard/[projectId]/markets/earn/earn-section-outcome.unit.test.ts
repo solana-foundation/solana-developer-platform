@@ -1,4 +1,4 @@
-import type { Operation, OperationOption } from "@sdp/types/operations";
+import type { Operation, OperationOption, OperationWithdrawalRequest } from "@sdp/types/operations";
 import { describe, expect, it } from "vitest";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
@@ -772,6 +772,28 @@ describe("earnWithdrawOutcome", () => {
     },
   ])("$name", ({ operation, expected, context: given = context }) => {
     expect(earnWithdrawOutcome(operation, given)).toEqual(expected);
+  });
+
+  it.each<[OperationWithdrawalRequest["status"], string]>([
+    ["fulfillable", `${setAside} ${paymentCanStart(STORED_START)}`],
+    ["closed_or_unknown", t("DashboardEarn.queuedWithdraw.closedOrUnknownBody")],
+    ["expired_cancelable", t("DashboardEarn.queuedWithdraw.recoveryReady")],
+    ["cancelling", t("DashboardEarn.queuedWithdraw.statusCancelling")],
+    ["fulfilled", t("DashboardEarn.queuedWithdraw.statusChecking")],
+    ["cancelled", t("DashboardEarn.queuedWithdraw.statusChecking")],
+    ["failed", t("DashboardEarn.queuedWithdraw.statusChecking")],
+  ])("shows the %s request note while the operation is settling", (status, note) => {
+    const operation = withdrawal(routed(QUEUE), {
+      status: "settling",
+      result: result({
+        withdrawalRequest: {
+          status,
+          paymentCanStartAt: STORED_START,
+          sharesRecoverableAfter: null,
+        },
+      }),
+    });
+    expect(earnWithdrawOutcome(operation, context)).toEqual(requested(note));
   });
 
   it("states a recorded payment date in UTC", () => {

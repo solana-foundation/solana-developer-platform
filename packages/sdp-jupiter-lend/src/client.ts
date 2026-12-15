@@ -215,28 +215,32 @@ function redemptionShares(value: string, market: AdmittedMarket): BN {
   return shares;
 }
 
-// getLendingTokenDetails rounds both rates from one 12-decimal exchange
-// price. The asset rate excludes its upper half-atom. The reciprocal includes
-// its lower half-atom. Use the tighter upper bound in program price units.
-function highestRedemptionPrice(assetsPerShare: BN, sharesPerAsset: BN, scale: BN) {
+function ceilDiv(numerator: BN, denominator: BN) {
+  return numerator.add(denominator).subn(1).div(denominator);
+}
+
+// The SDK rounds both rates from one 12-decimal price, including the
+// lower half-atom and excluding the upper. Inverting the reciprocal
+// reverses both inequalities. Intersect the two integer price ranges.
+function redemptionPriceBounds(assetsPerShare: BN, sharesPerAsset: BN, scale: BN) {
   const twiceScale = scale.muln(2);
-  const fromAssets = assetsPerShare
-    .muln(2)
-    .addn(1)
-    .mul(EXCHANGE_PRICE_PRECISION)
-    .subn(1)
-    .div(twiceScale);
-  const fromShares = twiceScale.mul(EXCHANGE_PRICE_PRECISION).div(sharesPerAsset.muln(2).subn(1));
-  const price = BN.min(fromAssets, fromShares);
-  if (
-    !price.mul(scale).divRound(EXCHANGE_PRICE_PRECISION).eq(assetsPerShare) ||
-    !scale.mul(EXCHANGE_PRICE_PRECISION).divRound(price).eq(sharesPerAsset)
-  )
+  const twiceAssets = assetsPerShare.muln(2);
+  const twiceShares = sharesPerAsset.muln(2);
+  const reciprocal = twiceScale.mul(EXCHANGE_PRICE_PRECISION);
+  const lowest = BN.max(
+    ceilDiv(twiceAssets.subn(1).mul(EXCHANGE_PRICE_PRECISION), twiceScale),
+    reciprocal.div(twiceShares.addn(1)).addn(1)
+  );
+  const highest = BN.min(
+    twiceAssets.addn(1).mul(EXCHANGE_PRICE_PRECISION).subn(1).div(twiceScale),
+    reciprocal.div(twiceShares.subn(1))
+  );
+  if (lowest.gt(highest))
     throw new SdpJupiterLendError(
       "PROGRAM_MISMATCH",
       "Jupiter Lend returned inconsistent exchange rates."
     );
-  return price;
+  return { lowest, highest };
 }
 
 export class JupiterLendVaultDirectClient
@@ -324,16 +328,22 @@ export class JupiterLendVaultDirectClient
       withdrawableAssetsRaw
     );
     const scale = new BN(10).pow(new BN(details.decimals));
-    const price = highestRedemptionPrice(details.convertToAssets, details.convertToShares, scale);
-    const highestPayout = (shares: BN) => shares.mul(price).div(EXCHANGE_PRICE_PRECISION);
+    const price = redemptionPriceBounds(details.convertToAssets, details.convertToShares, scale);
+    const highestPayout = (shares: BN) => shares.mul(price.highest).div(EXCHANGE_PRICE_PRECISION);
     const estimate = (shares: BN) =>
       BN.min(shares.mul(details.convertToAssets).div(scale), highestPayout(shares));
     // Max inverts the same floored payout the quote checks against liquidity.
     const capacity = BN.min(withdrawableAssets, MAX_OPERATE_AMOUNT);
     const withdrawableShares = capacity.lt(MIN_OPERATE_AMOUNT)
       ? new BN(0)
-      : capacity.addn(1).mul(EXCHANGE_PRICE_PRECISION).subn(1).div(price);
-    return { estimate, highestPayout, price, withdrawableAssets, withdrawableShares };
+      : capacity.addn(1).mul(EXCHANGE_PRICE_PRECISION).subn(1).div(price.highest);
+    return {
+      estimate,
+      highestPayout,
+      lowestPrice: price.lowest,
+      withdrawableAssets,
+      withdrawableShares,
+    };
   }
 
   /**
@@ -606,7 +616,7 @@ export class JupiterLendVaultDirectClient
         ctx,
         "Quoting the Jupiter Lend withdrawal",
         async (connection) => {
-          const { estimate, highestPayout, price, withdrawableAssets } =
+          const { estimate, highestPayout, lowestPrice, withdrawableAssets } =
             await this.withdrawalAccounting(connection, market);
           const payout = highestPayout(shares);
           const display = (amount: BN) => `${fromAtoms(amount, market.decimals)} ${market.symbol}`;
@@ -641,12 +651,12 @@ export class JupiterLendVaultDirectClient
               blockingIssues: [{ code: "INSUFFICIENT_WITHDRAWAL_LIQUIDITY", message }],
             };
           }
-          // Invert the same floored payout used for admission. The SDK's
-          // rounded display rate can exclude a redeemable share balance.
-          const minimumShares = MIN_OPERATE_AMOUNT.mul(EXCHANGE_PRICE_PRECISION)
-            .add(price)
-            .subn(1)
-            .div(price);
+          // Allow a possible exit, but only call a remainder large enough
+          // when even the lowest compatible price clears Jupiter's minimum.
+          const minimumShares = ceilDiv(
+            MIN_OPERATE_AMOUNT.mul(EXCHANGE_PRICE_PRECISION),
+            lowestPrice
+          );
           return {
             ...quote,
             // The direct redemption pays the converted assets in full.
