@@ -124,7 +124,7 @@ The workflow:
 Verify the dev deployment before approving a release:
 
 ```bash
-curl --fail-with-body https://api-dev.solana.com/health
+curl --fail-with-body https://sdp-api-dev.solana.com/health
 ```
 
 Also exercise the affected authenticated, webhook, or provider flow; `/health` only proves that the HTTP process is reachable.
@@ -439,7 +439,7 @@ This repository no longer contains a Cloudflare runtime or deployment path. The 
 After this change is merged, a maintainer with access to every historical Cloudflare account and environment must complete the teardown:
 
 1. Open a tracked change with an owner, rollback window, and approvals. Inventory every account and environment, including any legacy QA account. Resolve whether the Workers named `sdp-api`, `sdp-api-dev`, or `sdp-api-production` still exist and enumerate their scheduled triggers, custom-domain routes, `workers.dev` exposure, Hyperdrive configurations, API-key/rate-limit/cache/session KV namespaces, and credentials. Mark every dependency as dedicated or shared before changing it.
-2. Verify both Cloud Run environments, migrations, cron services, certificates, `https://sdp-api.solana.com/health/ready`, `https://api-dev.solana.com/health/ready`, and representative authenticated flows. Confirm the API DNS records resolve to the current GCP ingress, and document any Worker route still associated with those hostnames without changing the DNS records. Record the current production SHA and immutable service/cron digest.
+2. Verify both Cloud Run environments, migrations, cron services, certificates, `https://sdp-api.solana.com/health/ready`, `https://sdp-api-dev.solana.com/health/ready`, and representative authenticated flows. Confirm the API DNS records resolve to the current GCP ingress, and document any Worker route still associated with those hostnames without changing the DNS records. Record the current production SHA and immutable service/cron digest.
 3. Exercise the production rollback before the old platform is removed: deploy a known schema-compatible image from a successful, trusted production release, verify it, then redeploy the recorded current SHA. Do not continue until the API service and cron service are healthy and restored to the recorded current digest.
 4. Observe the legacy Worker routes and direct `workers.dev` endpoints for the agreed rollback window. That window must cover the longest relevant DNS/client cache TTL plus the team's monitoring period. Confirm that no application traffic reaches the Workers; do not delete them before this observation completes.
 5. Remove only the SDP API Worker triggers, custom-domain routes, and `workers.dev` exposure, then delete the inventoried API Workers. Preserve the shared DNS zone, nameservers, API DNS records, and unrelated Cloudflare resources.

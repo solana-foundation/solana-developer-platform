@@ -8,7 +8,7 @@ import {
   formatCurrencyAmount,
   resolveTotalBalance,
 } from "../../src/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
-import { getE2EEnv } from "../env";
+import { GCP_EXTERNAL_API_URLS, getE2EEnv } from "../env";
 import { CLERK_ORGANIZATION_ACTIVATION_TIMEOUT_MS } from "../support/clerk-activation";
 import { createLocalApiClient, type LocalApiClient } from "../support/local-api-client";
 import { gotoProjectPage, provisionWithAdminSession } from "../support/local-dashboard-bootstrap";
@@ -114,11 +114,7 @@ test.describe("GCP dev dashboard read-only smoke", () => {
     if (!env.useExternalApi) {
       throw new Error("GCP smoke must run in explicit external mode");
     }
-    expect([
-      "https://api-dev.solana.com",
-      "https://api-stage.solana.com",
-      "https://api-preview.solana.com",
-    ]).toContain(env.sdpApiBaseUrl);
+    expect(GCP_EXTERNAL_API_URLS).toContain(env.sdpApiBaseUrl);
 
     // Issuance answers 403 outside its release channel (stage on `beta`), so it is
     // read and required only where the API serves it.
