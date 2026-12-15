@@ -2,6 +2,7 @@ import { verifyAsyncTransactionExecution } from "@sdp/custody/client";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
+import type { CustodyFinalizedContext } from "@sdp/types/custody-async-transactions";
 import {
   type Address,
   type AddressesByLookupTableAddress,
@@ -47,7 +48,7 @@ export async function verifiedAsyncTransactionReceipt(
   if (row.verification_status === "refused") throw custodyExecutionRefused();
   if (row.verification_status === "failed")
     throw transactionFailed("The custody transaction failed on chain");
-  const complete = (context: NonNullable<CustodyAsyncTransactionRow["finalized_context"]>) =>
+  const complete = (context: CustodyFinalizedContext) =>
     (evidence === "receipt" || context.blockTime !== null) &&
     (evidence !== "events" || context.logs !== undefined);
   if (
@@ -129,12 +130,12 @@ export async function verifiedAsyncTransactionReceipt(
   // Preserve the actual inclusion height as chain evidence. Legacy build validation retains
   // its original cutoff; this observed height never becomes the request's approval deadline.
   const blockHeight = block.blockHeight.toString();
-  const logs = evidence === "events" ? (receipt.meta.logMessages ?? undefined) : undefined;
-  const context = {
+  const context: CustodyFinalizedContext = {
     slot: receipt.slot.toString(),
     blockTime: (receipt.blockTime ?? block.blockTime)?.toString() ?? null,
-    ...(logs === undefined ? {} : { logs: [...logs] }),
   };
+  const logs = receipt.meta.logMessages;
+  if (evidence === "events" && logs) context.logs = [...logs];
   // A missing timestamp or event list is inconclusive. Never freeze it into a receipt
   // which would prevent the next observation from completing settlement.
   if (!complete(context)) throw serviceUnavailable("Waiting for finalized custody evidence");
