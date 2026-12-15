@@ -1,3 +1,4 @@
+import { buildTransactionMessage } from "@sdp/solana/transaction-message";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 /** Moving one side of a trade into escrow, with Kora sponsoring the custody wallet's transfer. */
 
@@ -14,14 +15,9 @@ import { formatDecimalAmount } from "@sdp/solana/amount";
 import { DVP_LEG_REFUSAL, type DvpTradeSide, type DvpTradeStatus } from "@sdp/types/dvp";
 import {
   type Address,
-  appendTransactionMessageInstructions,
-  createTransactionMessage,
   getBase58Decoder,
   getTransactionEncoder,
-  pipe,
   type Signature,
-  setTransactionMessageFeePayer,
-  setTransactionMessageLifetimeUsingBlockhash,
   signature,
 } from "@solana/kit";
 import { partiallySignTransactionMessageWithSigners } from "@solana/signers";
@@ -389,12 +385,11 @@ async function executeDvpFunding(
     { programAddress: tokenProgram }
   );
   const { blockhash, lastValidBlockHeight } = await getRecentBlockhash(rpc, "confirmed");
-  const message = pipe(
-    createTransactionMessage({ version: 0 }),
-    (m) => setTransactionMessageFeePayer(sponsor, m),
-    (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash, lastValidBlockHeight }, m),
-    (m) => appendTransactionMessageInstructions([instruction], m)
-  );
+  const message = buildTransactionMessage({
+    feePayer: sponsor,
+    lifetime: { blockhash, lastValidBlockHeight },
+    instructions: [instruction],
+  });
   const partiallySigned = await partiallySignTransactionMessageWithSigners(message);
   const walletSignatureBytes = partiallySigned.signatures[signer.address];
   if (walletSignatureBytes === null || walletSignatureBytes === undefined) {

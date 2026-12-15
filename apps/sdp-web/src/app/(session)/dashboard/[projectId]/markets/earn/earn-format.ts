@@ -157,8 +157,8 @@ export function formatUsd(value: string | undefined, locale: string): string {
 }
 
 /**
- * A net return as a viewer reads it: the API signs a loss with a leading minus, and each surface
- * names the loss in its label ("loss", "lost to date") and shows the size alone.
+ * Separate the sign from the amount so each surface can use a minus sign
+ * or name a loss in its label.
  *
  * @param value - The signed net return as a decimal string, or undefined while it is unknown.
  * @returns Whether it is a loss, and its unsigned size (undefined while unknown).

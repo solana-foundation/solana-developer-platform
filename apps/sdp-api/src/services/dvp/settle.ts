@@ -1,3 +1,4 @@
+import { buildTransactionMessage } from "@sdp/solana/transaction-message";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 /**
  * Settling and cancelling a DvP trade.
@@ -10,15 +11,10 @@ import { createClusterRpc } from "@sdp/rpc/factory";
 import { confirmTransaction, getRecentBlockhash, type SolanaRpc } from "@sdp/rpc/solana";
 import { DVP_CLOSE_REFUSAL, type DvpTradeStatus } from "@sdp/types/dvp";
 import {
-  appendTransactionMessageInstructions,
   createNoopSigner,
-  createTransactionMessage,
   getBase58Decoder,
   getTransactionEncoder,
-  pipe,
   type Signature,
-  setTransactionMessageFeePayer,
-  setTransactionMessageLifetimeUsingBlockhash,
   signature,
 } from "@solana/kit";
 import { partiallySignTransactionMessageWithSigners } from "@solana/signers";
@@ -210,12 +206,11 @@ export async function closeDvpTrade(
   ];
 
   const { blockhash, lastValidBlockHeight } = await getRecentBlockhash(rpc, "confirmed");
-  const message = pipe(
-    createTransactionMessage({ version: 0 }),
-    (m) => setTransactionMessageFeePayer(sponsor, m),
-    (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash, lastValidBlockHeight }, m),
-    (m) => appendTransactionMessageInstructions(instructions, m)
-  );
+  const message = buildTransactionMessage({
+    feePayer: sponsor,
+    lifetime: { blockhash, lastValidBlockHeight },
+    instructions,
+  });
   const partiallySigned = await partiallySignTransactionMessageWithSigners(message);
   const authoritySignatureBytes = partiallySigned.signatures[signer.address];
   if (authoritySignatureBytes === null || authoritySignatureBytes === undefined) {

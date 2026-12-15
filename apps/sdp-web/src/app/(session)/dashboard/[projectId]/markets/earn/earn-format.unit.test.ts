@@ -102,6 +102,13 @@ describe("Earn display formatting", () => {
     expect(formatProviderAmount("1.9999999", "en-US", undefined, 6)).toBe("1.999999");
   });
 
+  it("keeps every token unit on records, including amounts beyond six decimals", () => {
+    expect(formatTickerAmount("10.999999999", SOL_MINT, "en-US")).toBe("10.999999999 SOL");
+    expect(formatTickerAmount("1000.0000", USDC_MINT, "en-US", true)).toBe("1,000.00");
+    expect(formatTickerAmount("0.000000001", SOL_MINT, "de-DE")).toBe("0,000000001 SOL");
+    expect(formatTickerAmount("0", USDC_MINT, "en-US")).toBe("0.00 USDC");
+  });
+
   it("groups digits per the caller's locale", () => {
     expect(formatUsd("1234567.89", "de-DE")).toBe("$1.234.567,89");
   });

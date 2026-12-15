@@ -172,9 +172,13 @@ or a dash; Earned and Deposited, which the API withholds while a movement
 settles, read Waiting for settlement while one waits on its provider
 (`settlingStrategyKeys`). While a targeted read withholds the summary, Deposited
 sums the strategy's open positions' own `costBasis` (`withheldCostBasis`), which
-the summary's total equals, so it shows as soon as a deposit lands. Earned waits
-for the next full read: the summary counts a holding two positions claim at its
-value once, and the API holds `earned` back for 30 s after a movement anyway.
+the summary's total equals, so it shows as soon as a deposit lands. Once Position
+and Deposited are visible, Earned says Updating until a full read states it.
+The summary counts a shared holding only once, even if two positions claim it.
+Position amounts keep every significant digit (`formatTickerAmount`), so a
+balance of 1.999999 beside a deposit of 2.00 shows the exact difference.
+A negative return reads as Net change with its minus sign. Its hint explains
+how fees, rounding and changes in value affect the figure.
 
 Withdrawal requests lists the strategy's custody requests only
 (`strategyRecordRequests`), each in the state the API last recorded
@@ -444,15 +448,16 @@ movement reference. Pass `afterMovementIds` into positions and retain the
 returned minimum-slot read context until both snapshots succeed. Coalesce
 completions and refresh only affected positions and wallets. That targeted read
 cannot certify the portfolio summary, so `useEarnVaultPositions` withholds it
-until the next poll (15 s once any position exists) and carries the last
-certified one as `lastCertifiedSummary`; it never adds a read (the record
-states its strategy's Deposited from the positions meanwhile, see Strategy
-record). The API also
-withholds `earned` for 30 s after a movement settles, and only then does a
-token total keep its `costBasis` and `tokenValue`. `holdingsEarnedPending`
-reads both waits, and a null `costBasis` in the carried summary as one too (it
-predates the movement behind the targeted read), so earned alone shows
-refreshing. The ledger states no `costBasis` while a movement is unsettled, so
+until the next poll and carries the last certified one as `lastCertifiedSummary`.
+The API withholds `earned` for 30 s after settlement (`LIVE_READ_LEDGER_MARGIN_MS`).
+When a full read has the principal and live value but lacks earnings, the
+matching completed operation's `updatedAt` helps time the next one or two
+polls (11–15 s instead of the usual 15 s). The timestamp only schedules the
+read. Never compute earnings from the two figures on screen.
+
+`holdingsEarnedPending` also treats a missing `costBasis` in the carried summary
+as pending because that summary predates the movement. The ledger states no
+`costBasis` while a movement is unsettled, so
 a strategy with a custody movement SDP is moving (queued, signing or
 confirming, per `earnCustodyStrategiesInFlight`) waits too. `useHoldingsSummary`
 keeps it waiting until the next read lands, because the feed can report the

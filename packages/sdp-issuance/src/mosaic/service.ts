@@ -22,20 +22,20 @@ import {
 import { parseDecimalAmount } from "@sdp/solana/amount";
 import type { SponsoredSubmitter } from "@sdp/solana/token-2022";
 import {
+  buildTransactionMessageWithFeePayerSigner,
+  SDP_TRANSACTION_SIZE_LIMIT_BYTES,
+} from "@sdp/solana/transaction-message";
+import {
   type Address,
   appendTransactionMessageInstructions,
   type Commitment,
   compileTransaction,
   createNoopSigner,
-  createTransactionMessage,
   fetchEncodedAccount,
   generateKeyPairSigner,
   getBase64EncodedWireTransaction,
   getTransactionEncoder,
-  pipe,
   type Signature,
-  setTransactionMessageFeePayerSigner,
-  setTransactionMessageLifetimeUsingBlockhash,
   signTransactionMessageWithSigners,
   type TransactionSigner,
 } from "@solana/kit";
@@ -123,14 +123,6 @@ export interface MosaicServiceOptions {
   transactionFailedError?: (message: string) => Error;
   invalidArgumentError?: (message: string) => Error;
 }
-
-/**
- * Solana's maximum raw (unencoded) transaction size. A Token-2022 create tx
- * stores the metadata name/symbol/uri inline; the heaviest templates plus a
- * long SDP-hosted metadata uri can push the single create tx over this limit,
- * so we measure and, when needed, set the uri in a follow-up tx instead.
- */
-export const PACKET_DATA_SIZE = 1232;
 
 /**
  * Resolve the mint authority's address from create options, which accepts
@@ -319,7 +311,9 @@ export class MosaicService {
    */
   private async exceedsPacketSize(fullTx: FullTransaction): Promise<boolean> {
     const partiallySigned = await partiallySignTransactionMessageWithSigners(fullTx);
-    return getTransactionEncoder().encode(partiallySigned).length > PACKET_DATA_SIZE;
+    return (
+      getTransactionEncoder().encode(partiallySigned).length > SDP_TRANSACTION_SIZE_LIMIT_BYTES
+    );
   }
 
   /**
@@ -1107,12 +1101,11 @@ export class MosaicService {
     ];
 
     const { value: latestBlockhash } = await this.rpc.getLatestBlockhash().send();
-    return pipe(
-      createTransactionMessage({ version: 0 }),
-      (tx) => setTransactionMessageFeePayerSigner(feePayer, tx),
-      (tx) => setTransactionMessageLifetimeUsingBlockhash(latestBlockhash, tx),
-      (tx) => appendTransactionMessageInstructions(instructions, tx)
-    );
+    return buildTransactionMessageWithFeePayerSigner({
+      feePayer,
+      lifetime: latestBlockhash,
+      instructions,
+    });
   }
 
   async preparePauseToken(options: {
