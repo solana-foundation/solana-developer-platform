@@ -16,8 +16,9 @@ the provider host. The tests accept no override for either host or network.
 | `walk --send-devnet RUN_ID` | Preflight, review, SOL payment, USDC payment, direct Earn deposit and instant withdrawal, in order | Four real devnet movements. Stops at the first failure. |
 
 [Fireblocks Developer Sandbox](https://developers.fireblocks.com/docs/workspace-environments)
-auto-approves transactions. It cannot prove a real quorum, deliberate delay beyond a
-blockhash lifetime, rejection, or cancellation during signing. A fast transaction may
+auto-approves requests that pass workspace policy. It can still block a request
+before signing. It cannot prove a real quorum, deliberate delay beyond a
+blockhash lifetime, human rejection, or cancellation during signing. A fast transaction may
 never expose an approval prompt. The [original quorum suite](fireblocks-quorum.md)
 remains available by separate explicit opt-in. **That live suite spends real mainnet SOL.**
 The launcher clears its configuration and never selects it.
@@ -103,6 +104,14 @@ devnet USDC. Use the devnet USDC mint
 `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`.
 
 ## Click through a funded test
+
+Check the workspace's rules for one-time addresses before testing. If a transfer
+or Solana program call is blocked, open its **Status explanation** in Fireblocks.
+If it says one-time transactions are disabled, review **Settings → General →
+One-time address transactions** with the sandbox administrator. Allowing them
+permits non-whitelisted destinations across the workspace. The harness never
+changes this setting. Confirm the earlier request failed without landing before
+retrying it.
 
 Create a QA contact in the same SDP project with a Solana address you control.
 Use distinct contact, account and wallet labels. Use a funded destination with
