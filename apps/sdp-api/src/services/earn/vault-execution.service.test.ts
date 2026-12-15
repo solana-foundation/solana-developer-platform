@@ -610,6 +610,29 @@ describe("vault lookup-table reads", () => {
       expect(simulateSend).toHaveBeenCalledTimes(2);
     });
 
+    it("checks a v1 swap's inner programs against its static accounts", async () => {
+      simulateSend.mockResolvedValue({
+        value: {
+          err: null,
+          innerInstructions: [
+            { index: 0, instructions: [{ programId: venue }] },
+            { index: 1, instructions: [{ programId: liquidity }] },
+          ],
+        },
+      });
+      const result = await simulateVaultPlan({
+        deadline: createVaultDeadline(),
+        expectedAssetIdentity: plan.assetIdentity,
+        plan: swapped,
+        owner: ownerAddress,
+        fee: depositFee("sponsored", feePayerAddress),
+        sponsoredSwapPrograms: programs,
+        allowedVersion: 1,
+      });
+      expect(result).toMatchObject({ ok: true, prepared: { version: 1, lookupTables: {} } });
+      expect(lookupTableSend).not.toHaveBeenCalled();
+    });
+
     it.each([{ programId: liquidity }, { programIdIndex: 5 }])(
       "refuses an extra swap CPI even alongside an approved venue (%o)",
       async (unapproved) => {

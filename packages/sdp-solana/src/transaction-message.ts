@@ -14,12 +14,12 @@
 
 import {
   type Address,
-  address,
   appendTransactionMessageInstructions,
   compileTransaction,
   createTransactionMessage,
   getBase64EncodedWireTransaction,
   type Instruction,
+  isInstructionWithData,
   pipe,
   setTransactionMessageComputeUnitLimit,
   setTransactionMessageFeePayer,
@@ -28,8 +28,18 @@ import {
   setTransactionMessageLifetimeUsingBlockhash,
   setTransactionMessageLoadedAccountsDataSizeLimit,
   setTransactionMessagePriorityFeeLamports,
+  type TransactionMessage,
   type TransactionSigner,
 } from "@solana/kit";
+import {
+  COMPUTE_BUDGET_PROGRAM_ADDRESS,
+  ComputeBudgetInstruction,
+  identifyComputeBudgetInstruction,
+  parseRequestHeapFrameInstruction,
+  parseSetComputeUnitLimitInstruction,
+  parseSetComputeUnitPriceInstruction,
+  parseSetLoadedAccountsDataSizeLimitInstruction,
+} from "@solana-program/compute-budget";
 
 /** The transaction versions SDP builds. */
 export type SdpTransactionVersion = 0 | 1;
@@ -37,9 +47,9 @@ export type SdpTransactionVersion = 0 | 1;
 /** A recent blockhash and the last block height at which it is valid. */
 export type BlockhashLifetime = Parameters<typeof setTransactionMessageLifetimeUsingBlockhash>[0];
 
-interface TransactionMessageInput<TInstructions extends readonly Instruction[]> {
+interface TransactionMessageInput {
   lifetime: BlockhashLifetime;
-  instructions: TInstructions;
+  instructions: readonly Instruction[];
   /** Defaults to 0. Pass {@link transactionVersionForSigners} of the message's signers. */
   version?: SdpTransactionVersion;
   /**
@@ -57,9 +67,7 @@ export interface ComputeBudgetLimits {
 }
 
 /** Build a message whose fee payer signs elsewhere (custody, a sponsor or the caller). */
-export function buildTransactionMessage<const TInstructions extends readonly Instruction[]>(
-  input: TransactionMessageInput<TInstructions> & { feePayer: Address }
-) {
+export function buildTransactionMessage(input: TransactionMessageInput & { feePayer: Address }) {
   return pipe(
     emptyMessage(input.version),
     (m) => setTransactionMessageFeePayer(input.feePayer, m),
@@ -69,9 +77,9 @@ export function buildTransactionMessage<const TInstructions extends readonly Ins
 }
 
 /** Build a message whose fee payer is a signer attached to the message. */
-export function buildTransactionMessageWithFeePayerSigner<
-  const TInstructions extends readonly Instruction[],
->(input: TransactionMessageInput<TInstructions> & { feePayer: TransactionSigner }) {
+export function buildTransactionMessageWithFeePayerSigner(
+  input: TransactionMessageInput & { feePayer: TransactionSigner }
+) {
   return pipe(
     emptyMessage(input.version),
     (m) => setTransactionMessageFeePayerSigner(input.feePayer, m),
@@ -84,11 +92,32 @@ export function buildTransactionMessageWithFeePayerSigner<
  * Kit 7 builds, signs and sizes v1 at runtime but leaves version 1 out of
  * `createTransactionMessage`'s types, so a v1 message is typed as v0 here.
  * Read the version from the message (`message.version`), never its type.
- * Kit 8 removes the cast.
  */
 function emptyMessage(version: SdpTransactionVersion = 0) {
+  // SAFETY: Kit 7's runtime creates the version it is given, 1 included; only its types stop at
+  // 0, so a v1 message is typed as v0. Kit 8 types version 1 and removes this assertion.
   return createTransactionMessage({ version: version as 0 });
 }
+
+/**
+ * Set a v1 message's total priority fee. Kit 7 types the setter for version-1 messages only, and
+ * a message from {@link emptyMessage} is typed as v0 whatever its version.
+ */
+function setV1PriorityFeeLamports<TMessage extends TransactionMessage>(
+  lamports: bigint,
+  message: TMessage
+): TMessage {
+  // SAFETY: only appendInstructions calls this, for a message emptyMessage created at version 1
+  // with no lookup tables (v1 has none), which is the message type this setter accepts.
+  const v1Message = message as V1TransactionMessage;
+  const withFee = setTransactionMessagePriorityFeeLamports(lamports, v1Message);
+  // SAFETY: the setter writes only `config.priorityFeeLamports` and returns `message` otherwise
+  // unchanged, so it is still the caller's TMessage.
+  return withFee as TMessage;
+}
+
+/** The v1 message Kit 7's priority-fee setter accepts. */
+type V1TransactionMessage = Parameters<typeof setTransactionMessagePriorityFeeLamports>[1];
 
 /**
  * v0 carries the instructions as given. v1 ignores Compute Budget
@@ -97,38 +126,34 @@ function emptyMessage(version: SdpTransactionVersion = 0) {
  * defaults where the caller set none, and the priority fee becomes the same
  * total in lamports.
  */
-function appendInstructions<
-  TMessage extends Parameters<typeof appendTransactionMessageInstructions>[1],
-  const TInstructions extends readonly Instruction[],
->(
-  instructions: TInstructions,
+function appendInstructions<TMessage extends TransactionMessage>(
+  instructions: readonly Instruction[],
   message: TMessage,
   version: SdpTransactionVersion = 0,
   measured?: ComputeBudgetLimits
 ) {
   if (version === 0) return appendTransactionMessageInstructions(instructions, message);
   const budget = { ...readComputeBudget(instructions), ...measured };
-  const rest = instructions.filter(
+  const rest: Instruction[] = instructions.filter(
     (instruction) => instruction.programAddress !== COMPUTE_BUDGET_PROGRAM_ADDRESS
-  ) as unknown as TInstructions;
+  );
   const computeUnitLimit =
     budget.computeUnitLimit ??
     Math.min(MAX_COMPUTE_UNIT_LIMIT, DEFAULT_INSTRUCTION_COMPUTE_UNIT_LIMIT * rest.length);
-  // biome-ignore lint/suspicious/noExplicitAny: the v1 config setters want a version-1 message, which Kit 7 cannot type.
-  let built: any = appendTransactionMessageInstructions(rest, message);
-  built = setTransactionMessageComputeUnitLimit(computeUnitLimit, built);
-  built = setTransactionMessageLoadedAccountsDataSizeLimit(
-    budget.loadedAccountsDataSizeLimit ?? MAX_LOADED_ACCOUNTS_DATA_SIZE_BYTES,
-    built
+  const limited = pipe(
+    appendTransactionMessageInstructions(rest, message),
+    (m) => setTransactionMessageComputeUnitLimit(computeUnitLimit, m),
+    (m) =>
+      setTransactionMessageLoadedAccountsDataSizeLimit(
+        budget.loadedAccountsDataSizeLimit ?? MAX_LOADED_ACCOUNTS_DATA_SIZE_BYTES,
+        m
+      ),
+    (m) => (budget.heapSize === undefined ? m : setTransactionMessageHeapSize(budget.heapSize, m))
   );
-  if (budget.heapSize !== undefined) built = setTransactionMessageHeapSize(budget.heapSize, built);
-  if (budget.microLamportsPerComputeUnit !== undefined && budget.microLamportsPerComputeUnit > 0n) {
-    built = setTransactionMessagePriorityFeeLamports(
-      priorityFeeLamports(budget.microLamportsPerComputeUnit, computeUnitLimit),
-      built
-    );
-  }
-  return built as ReturnType<typeof appendTransactionMessageInstructions<TMessage, TInstructions>>;
+  const price = budget.microLamportsPerComputeUnit;
+  return price === undefined || price === 0n
+    ? limited
+    : setV1PriorityFeeLamports(priorityFeeLamports(price, computeUnitLimit), limited);
 }
 
 /** The runtime's per-instruction default when a v0 transaction sets no limit. */
@@ -144,39 +169,36 @@ interface ComputeBudget {
   heapSize?: number;
 }
 
-const COMPUTE_BUDGET_PROGRAM_ADDRESS = address("ComputeBudget111111111111111111111111111111");
-
-/** Compute Budget instruction tags, each followed by one little-endian integer. */
-const REQUEST_HEAP_FRAME = 1;
-const SET_COMPUTE_UNIT_LIMIT = 2;
-const SET_COMPUTE_UNIT_PRICE = 3;
-const SET_LOADED_ACCOUNTS_DATA_SIZE_LIMIT = 4;
-
+/** Read the limits and price a message's Compute Budget instructions set, with the program's own decoders. */
 function readComputeBudget(instructions: readonly Instruction[]): ComputeBudget {
   const budget: ComputeBudget = {};
   for (const instruction of instructions) {
     if (instruction.programAddress !== COMPUTE_BUDGET_PROGRAM_ADDRESS) continue;
-    const data = instruction.data;
-    const view =
-      data === undefined ? undefined : new DataView(data.buffer, data.byteOffset, data.byteLength);
-    switch (view?.byteLength && view.getUint8(0)) {
-      case REQUEST_HEAP_FRAME:
-        budget.heapSize = view?.getUint32(1, true);
+    if (!isInstructionWithData(instruction)) throw unreadableComputeBudget();
+    switch (identifyComputeBudgetInstruction(instruction)) {
+      case ComputeBudgetInstruction.RequestHeapFrame:
+        budget.heapSize = parseRequestHeapFrameInstruction(instruction).data.bytes;
         break;
-      case SET_COMPUTE_UNIT_LIMIT:
-        budget.computeUnitLimit = view?.getUint32(1, true);
+      case ComputeBudgetInstruction.SetComputeUnitLimit:
+        budget.computeUnitLimit = parseSetComputeUnitLimitInstruction(instruction).data.units;
         break;
-      case SET_COMPUTE_UNIT_PRICE:
-        budget.microLamportsPerComputeUnit = view?.getBigUint64(1, true);
+      case ComputeBudgetInstruction.SetComputeUnitPrice:
+        budget.microLamportsPerComputeUnit =
+          parseSetComputeUnitPriceInstruction(instruction).data.microLamports;
         break;
-      case SET_LOADED_ACCOUNTS_DATA_SIZE_LIMIT:
-        budget.loadedAccountsDataSizeLimit = view?.getUint32(1, true);
+      case ComputeBudgetInstruction.SetLoadedAccountsDataSizeLimit:
+        budget.loadedAccountsDataSizeLimit =
+          parseSetLoadedAccountsDataSizeLimitInstruction(instruction).data.accountDataSizeLimit;
         break;
       default:
-        throw new Error("A Compute Budget instruction SDP cannot read cannot move into v1 config");
+        throw unreadableComputeBudget();
     }
   }
   return budget;
+}
+
+function unreadableComputeBudget(): Error {
+  return new Error("A Compute Budget instruction SDP cannot read cannot move into v1 config");
 }
 
 /** v0 charges price × limit micro-lamports; v1 takes the same total, rounded up, in lamports. */
@@ -272,9 +294,10 @@ async function measureComputeBudget(
  * {@link buildTransactionMessage}, with a v1 message's limits measured by simulation. v0 is
  * built as given, with no RPC.
  */
-export async function buildMeasuredTransactionMessage<
-  const TInstructions extends readonly Instruction[],
->(rpc: SimulationRpc, input: TransactionMessageInput<TInstructions> & { feePayer: Address }) {
+export async function buildMeasuredTransactionMessage(
+  rpc: SimulationRpc,
+  input: TransactionMessageInput & { feePayer: Address }
+) {
   if (input.version !== 1) return buildTransactionMessage(input);
   const computeBudget = await measureComputeBudget(
     rpc,
@@ -284,11 +307,9 @@ export async function buildMeasuredTransactionMessage<
 }
 
 /** {@link buildTransactionMessageWithFeePayerSigner}, measured as {@link buildMeasuredTransactionMessage} is. */
-export async function buildMeasuredTransactionMessageWithFeePayerSigner<
-  const TInstructions extends readonly Instruction[],
->(
+export async function buildMeasuredTransactionMessageWithFeePayerSigner(
   rpc: SimulationRpc,
-  input: TransactionMessageInput<TInstructions> & { feePayer: TransactionSigner }
+  input: TransactionMessageInput & { feePayer: TransactionSigner }
 ) {
   if (input.version !== 1) return buildTransactionMessageWithFeePayerSigner(input);
   const computeBudget = await measureComputeBudget(
@@ -298,13 +319,13 @@ export async function buildMeasuredTransactionMessageWithFeePayerSigner<
   return buildTransactionMessageWithFeePayerSigner({ ...input, computeBudget });
 }
 
-const signerVersions = new WeakMap<object, SdpTransactionVersion>();
+const signerVersions = new WeakMap<TransactionSigner, SdpTransactionVersion>();
 
 /**
  * Record the highest version `signer` can sign. The custody signing waist
  * calls this from its provider's declared capability.
  */
-export function declareSignerTransactionVersion<TSigner extends object>(
+export function declareSignerTransactionVersion<TSigner extends TransactionSigner>(
   signer: TSigner,
   version: SdpTransactionVersion
 ): TSigner {
@@ -322,7 +343,7 @@ export function declareSignerTransactionVersion<TSigner extends object>(
  * said).
  */
 export function transactionVersionForSigners(
-  signers: readonly (object | Address)[],
+  signers: readonly (TransactionSigner | Address)[],
   options: { callerWalletVersion?: SdpTransactionVersion } = {}
 ): SdpTransactionVersion {
   const callerWalletVersion = options.callerWalletVersion ?? 0;

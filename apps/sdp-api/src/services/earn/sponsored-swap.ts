@@ -30,8 +30,20 @@ function incompleteTrace(): never {
   throw serviceUnavailable("Could not verify the sponsored swap simulation. Retry preparation.");
 }
 
+/**
+ * Each outer instruction's program, by static account index, and every account key in the order
+ * inner-instruction indexes count them. v1 carries no lookup tables, so its keys are its static
+ * accounts; v0 appends the keys loaded from the very tables used to compile it.
+ */
 function resolveMessage(transaction: Transaction, lookupTables: AddressesByLookupTableAddress) {
   const message = getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
+  if (message.version === 1) {
+    return {
+      staticAccounts: message.staticAccounts,
+      programIndexes: message.instructionHeaders.map((header) => header.programAccountIndex),
+      keys: [...message.staticAccounts],
+    };
+  }
   if (message.version !== 0) incompleteTrace();
 
   // Solana orders all loaded writable keys before all loaded read-only
@@ -47,7 +59,11 @@ function resolveMessage(transaction: Transaction, lookupTables: AddressesByLooku
     }
   }
 
-  return { message, keys };
+  return {
+    staticAccounts: message.staticAccounts,
+    programIndexes: message.instructions.map((instruction) => instruction.programAddressIndex),
+    keys,
+  };
 }
 
 function isSharedProgram(parent: string, program: string): boolean {
@@ -59,7 +75,7 @@ function isSharedProgram(parent: string, program: string): boolean {
 }
 
 /**
- * Check the final v0 transaction before asking custody to sign. Jupiter's
+ * Check the final transaction (v0 or v1) before asking custody to sign. Jupiter's
  * routing filter is a request, not proof. In particular, a program allowed
  * on the vault leg must not become an approved swap venue.
  */
@@ -72,12 +88,15 @@ export function assertSponsoredSwapPrograms(input: {
 }): void {
   const parsed = trace.safeParse(input.innerInstructions);
   if (!parsed.success) incompleteTrace();
-  const { message, keys } = resolveMessage(input.transaction, input.lookupTables);
+  const { staticAccounts, programIndexes, keys } = resolveMessage(
+    input.transaction,
+    input.lookupTables
+  );
   let observedVenue = false;
   for (const group of parsed.data) {
-    const outer = message.instructions[group.index];
-    if (!outer) incompleteTrace();
-    const parent = message.staticAccounts[outer.programAddressIndex];
+    const programIndex = programIndexes[group.index];
+    if (programIndex === undefined) incompleteTrace();
+    const parent = staticAccounts[programIndex];
     if (!parent) incompleteTrace();
     const swap = parent === JUPITER_AGGREGATOR_PROGRAM_ID;
     for (const instruction of group.instructions) {

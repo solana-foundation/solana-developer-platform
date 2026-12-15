@@ -684,16 +684,13 @@ export async function simulateVaultPlan(
     });
   }
   const unitsConsumed = result.value.unitsConsumed;
+  const reads = { plan: input.plan, lookupTables, blockhash, lastValidBlockHeight, version };
+  // v1 carries the limits this simulation measured; v0 carries none.
+  const prepared: PreparedVaultPlanExecution =
+    version === 1 ? { ...reads, computeBudget: computeBudgetFromSimulation(result.value) } : reads;
   return {
     ok: true,
-    prepared: {
-      plan: input.plan,
-      lookupTables,
-      blockhash,
-      lastValidBlockHeight,
-      version,
-      ...(version === 1 ? { computeBudget: computeBudgetFromSimulation(result.value) } : {}),
-    },
+    prepared,
     ...(unitsConsumed === undefined ? {} : { unitsConsumed: BigInt(unitsConsumed) }),
   };
 }
