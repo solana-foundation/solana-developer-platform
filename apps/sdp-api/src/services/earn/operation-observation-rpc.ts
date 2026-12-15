@@ -1,8 +1,4 @@
-import {
-  createClusterRpc,
-  type EveryEndpointSignatureStatus,
-  getSignatureStatusesFromEveryEndpoint,
-} from "@sdp/rpc/factory";
+import { createClusterRpc, getSignatureStatusesFromEveryEndpoint } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { type ChainHeight, getChainHeight, VERDICT_HISTORY_HORIZON_BLOCKS } from "@sdp/rpc/solana";
 import { canonicalJson } from "@sdp/types/idempotency";
@@ -137,13 +133,13 @@ export function createOperationObservationRpc(): OperationObservationRpc {
       // The height comes first: once finalized is past the expiry, nothing lands after the
       // status read, and every read below is floored at that slot.
       const finalized = await finalizedHeight(state(scope));
-      const [verdict] = await unsentVerdictsAtFinalized(
+      const [proof] = await unsentVerdictsAtFinalized(
         scope.environment,
         [{ signature: sent, lastValidBlockHeight }],
         finalized
       );
-      if (verdict === undefined) throw internalError("Operation signature history is incomplete");
-      return verdict;
+      if (proof === undefined) throw internalError("Operation signature history is incomplete");
+      return proof.verdict;
     },
     async hasSignature(scope, value) {
       signature(value);
@@ -163,6 +159,17 @@ export function createOperationObservationRpc(): OperationObservationRpc {
   };
 }
 
+/** One signature's floored read across every pool endpoint. */
+type EveryEndpointSignatureStatus = Awaited<
+  ReturnType<typeof getSignatureStatusesFromEveryEndpoint>
+>[number];
+
+/** One candidate's verdict, and whether an endpoint failed to answer for it. */
+export interface UnsentProof {
+  verdict: UnsentTransactionVerdict;
+  unresolved: boolean;
+}
+
 /** A signature a cheaper read missed, and the last block height its blockhash is valid for. */
 export interface UnsentCandidate {
   signature: Signature;
@@ -174,20 +181,21 @@ export interface UnsentCandidate {
  * the caller already read. Every pool endpoint is read once, at `finalized.absoluteSlot`, for all
  * the candidates whose blockhash that height shows expired; the rest stay `pending` unread. Each
  * `expired` needs every endpoint to miss it inside the history horizon, with at least two distinct
- * endpoints answering. Anything less is `pending`.
+ * endpoints answering. Anything less is `pending`; `unresolved` marks a `pending` that came from an
+ * endpoint that failed or could not reach the floor, so a sweep can report the failed read.
  *
  * @param environment - The environment the signatures belong to, for the evidence events.
  * @param candidates - The signatures, at most `getSignatureStatuses`' batch limit.
  * @param finalized - A finalized height read and the slot it was read at.
- * @returns Each candidate's verdict, in order.
+ * @returns Each candidate's verdict, in order, and whether an endpoint failed to answer for it.
  * @throws When the history read does not return one row per signature.
  */
 export async function unsentVerdictsAtFinalized(
   environment: OperationScope["environment"],
   candidates: readonly UnsentCandidate[],
   finalized: ChainHeight
-): Promise<UnsentTransactionVerdict[]> {
-  const verdicts: UnsentTransactionVerdict[] = candidates.map(() => "pending");
+): Promise<UnsentProof[]> {
+  const verdicts: UnsentProof[] = candidates.map(() => ({ verdict: "pending", unresolved: false }));
   const expired = candidates.flatMap((candidate, index) =>
     finalized.blockHeight > candidate.lastValidBlockHeight ? [{ ...candidate, index }] : []
   );
@@ -202,13 +210,16 @@ export async function unsentVerdictsAtFinalized(
   for (const [position, candidate] of expired.entries()) {
     const read = reads[position];
     if (read === undefined) throw internalError("Operation signature history is incomplete");
-    verdicts[candidate.index] = unsentVerdictFromRead(
-      environment,
-      candidate.signature,
-      candidate.lastValidBlockHeight,
-      finalized,
-      read
-    );
+    verdicts[candidate.index] = {
+      verdict: unsentVerdictFromRead(
+        environment,
+        candidate.signature,
+        candidate.lastValidBlockHeight,
+        finalized,
+        read
+      ),
+      unresolved: read.kind === "unresolved",
+    };
   }
   return verdicts;
 }

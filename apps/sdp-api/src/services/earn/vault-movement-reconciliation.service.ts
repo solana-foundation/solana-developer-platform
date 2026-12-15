@@ -462,7 +462,7 @@ function proveExpiredMovements(
  * @param expiry - The re-read statuses and the rows whose re-read failed.
  * @param finalized - The finalized height read and the slot it was read at.
  * @returns Each row's verdict by index (`undefined` for rows not proven), and whether the read
- * failed, which leaves every candidate unproven this tick.
+ * failed or any endpoint could not answer, either of which leaves the affected rows pending.
  */
 async function proveUnsentMovements(
   environment: SdpEnvironment,
@@ -487,8 +487,15 @@ async function proveUnsentMovements(
   if (candidates.length === 0) return { verdicts, unreadable: false };
   try {
     const proven = await unsentVerdictsAtFinalized(environment, candidates, finalized);
-    for (const [position, { index }] of candidates.entries()) verdicts[index] = proven[position];
-    return { verdicts, unreadable: false };
+    let unreadable = false;
+    for (const [position, { index }] of candidates.entries()) {
+      const proof = proven[position];
+      verdicts[index] = proof?.verdict;
+      // An endpoint that failed or could not reach the floor leaves the row
+      // pending, but the sweep still reports the failed history read.
+      if (proof?.unresolved) unreadable = true;
+    }
+    return { verdicts, unreadable };
   } catch (error) {
     logEvent("error", {
       event: "sdp_api_earn_vault_reconciliation_status_read_failed",

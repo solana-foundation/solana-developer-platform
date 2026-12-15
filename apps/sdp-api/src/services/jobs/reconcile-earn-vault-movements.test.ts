@@ -1,3 +1,4 @@
+import * as rpcFactory from "@sdp/rpc/factory";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { readFloor, readStamp } from "@sdp/rpc/read-context";
 import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
@@ -32,19 +33,12 @@ const readVaultPositions = vi.hoisted(() => vi.fn());
 const broadcastVaultTransaction = vi.hoisted(() => vi.fn());
 const reconcileEarnVaultQueuedWithdrawals = vi.hoisted(() => vi.fn());
 const logEvent = vi.hoisted(() => vi.fn());
-const getSignatureStatusesFromEveryEndpoint = vi.hoisted(() => vi.fn());
-const actualFactory = vi.hoisted(() => ({
-  getSignatureStatusesFromEveryEndpoint: undefined as
-    | undefined
-    | typeof import("@sdp/rpc/factory").getSignatureStatusesFromEveryEndpoint,
-}));
-
-vi.mock("@sdp/rpc/factory", async (importOriginal) => {
-  const original = await importOriginal<typeof import("@sdp/rpc/factory")>();
-  actualFactory.getSignatureStatusesFromEveryEndpoint =
-    original.getSignatureStatusesFromEveryEndpoint;
-  return { ...original, getSignatureStatusesFromEveryEndpoint };
-});
+const actualGetSignatureStatusesFromEveryEndpoint =
+  rpcFactory.getSignatureStatusesFromEveryEndpoint;
+const getSignatureStatusesFromEveryEndpoint = vi.spyOn(
+  rpcFactory,
+  "getSignatureStatusesFromEveryEndpoint"
+);
 
 vi.mock("@sdp/kamino/deposit-receipt", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@sdp/kamino/deposit-receipt")>()),
@@ -172,13 +166,13 @@ beforeEach(async () => {
   reconcileEarnVaultQueuedWithdrawals.mockResolvedValue(undefined);
   // The every-endpoint absence proof reads the one test endpoint unless a test corroborates it.
   getSignatureStatusesFromEveryEndpoint.mockImplementation(
-    required(actualFactory.getSignatureStatusesFromEveryEndpoint)
+    actualGetSignatureStatusesFromEveryEndpoint
   );
 });
 
 /** Every endpoint of the pool answers at the floor, and none holds the signature. */
 function everyEndpointMisses(answeringEndpointCount = 2): void {
-  getSignatureStatusesFromEveryEndpoint.mockImplementation(async (signatures: string[]) =>
+  getSignatureStatusesFromEveryEndpoint.mockImplementation(async (signatures) =>
     signatures.map(() => ({ kind: "absent", answeringEndpointCount }))
   );
 }
@@ -1587,12 +1581,20 @@ describe("reconcileEarnVaultMovements", () => {
           kind: "found",
           status: { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
         },
+        false,
       ],
       [
         "an endpoint cannot answer at the floor",
         { kind: "unresolved", failures: [{ reason: "node_behind_floor", contextSlot: 4_999n }] },
+        true,
       ],
-    ])("leaves a parked row unresolved when %s", async (_case, read) => {
+    ] satisfies Array<
+      [
+        string,
+        Awaited<ReturnType<typeof actualGetSignatureStatusesFromEveryEndpoint>>[number],
+        boolean,
+      ]
+    >)("leaves a parked row unresolved when %s", async (_case, read, readFailed) => {
       const seeded = await seedSubmitted("100");
       getSignatureStatuses.mockResolvedValue([null]);
       finalizedHeightIs(101);
@@ -1600,7 +1602,10 @@ describe("reconcileEarnVaultMovements", () => {
       getSignatureStatusesFromEveryEndpoint.mockResolvedValue([read]);
 
       await sweep("sandbox");
-      await sweep("sandbox");
+      // An endpoint that could not answer is a failed history read: the tick
+      // reports it, and the row stays pending either way.
+      if (readFailed) await expect(sweep("sandbox")).rejects.toThrow();
+      else await sweep("sandbox");
 
       await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
         status: "submitted",
