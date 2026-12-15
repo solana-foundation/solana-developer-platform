@@ -2,17 +2,20 @@ import { expect, type Page } from "@playwright/test";
 import type { PaymentsDashboardWallet, PaymentTransferSummary } from "@sdp/types/payments";
 import type { ListProjectsResponse, Project, ProjectEnvironment } from "@sdp/types/projects";
 import type { TokenTransactionListItem } from "@sdp/types/tokens";
-import { parseDashboardPathname, projectHref } from "@/lib/dashboard-project-path";
-import { test } from "@/playwright/support/vercel-bypass";
 import {
   formatCurrencyAmount,
   resolveTotalBalance,
-} from "../../src/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
-import { GCP_EXTERNAL_API_URLS, getE2EEnv } from "../env";
-import { CLERK_ORGANIZATION_ACTIVATION_TIMEOUT_MS } from "../support/clerk-activation";
-import { createLocalApiClient, type LocalApiClient } from "../support/local-api-client";
-import { gotoProjectPage, provisionWithAdminSession } from "../support/local-dashboard-bootstrap";
-import { fetchApiReleaseChannel, isModuleServed } from "../support/release-channel";
+} from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
+import { parseDashboardPathname, projectHref } from "@/lib/dashboard-project-path";
+import { GCP_EXTERNAL_API_URLS, getE2EEnv } from "@/playwright/env";
+import { CLERK_ORGANIZATION_ACTIVATION_TIMEOUT_MS } from "@/playwright/support/clerk-activation";
+import { createLocalApiClient, type LocalApiClient } from "@/playwright/support/local-api-client";
+import {
+  gotoProjectPage,
+  provisionWithAdminSession,
+} from "@/playwright/support/local-dashboard-bootstrap";
+import { fetchApiReleaseChannel, isModuleServed } from "@/playwright/support/release-channel";
+import { test } from "@/playwright/support/vercel-bypass";
 
 interface ReadOnlyFixture {
   issuanceTransactions: TokenTransactionListItem[];
