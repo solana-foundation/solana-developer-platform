@@ -1,12 +1,12 @@
+import fs from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-// Ignore local Clerk credentials in .env.local and .env.preview.
-vi.mock("node:fs", () => ({ default: { existsSync: () => false } }));
 
 describe("external Playwright API hosts", () => {
   beforeEach(() => {
     // getE2EEnv caches the first successful configuration.
     vi.resetModules();
+    // Ignore local Clerk credentials in .env.local and .env.preview.
+    vi.spyOn(fs, "existsSync").mockReturnValue(false);
     vi.stubEnv("NODE_ENV", "production");
     vi.stubEnv("PLAYWRIGHT_USE_EXTERNAL_API", "1");
     vi.stubEnv("PLAYWRIGHT_USE_NEXT_START", "1");
@@ -14,6 +14,7 @@ describe("external Playwright API hosts", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllEnvs();
   });
 
