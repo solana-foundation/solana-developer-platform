@@ -191,12 +191,27 @@ async function completedOutcome(
     )
       throw error;
     if (error.code === "CUSTODY_EXECUTION_REFUSED") {
+      if (input.currentRelease && claim.operation.error?.code === error.code)
+        return claim.operation;
       getLogger().fatal({
         event: "sdp_api_custody_async_operation_refused",
         provider: handle.provider,
         execution_id: row.id,
         operation_id: claim.operation.id,
       });
+      // Previous revisions fence the historical request only while this release
+      // is open. A disputed receipt cannot prove the PDA is safe to reuse.
+      if (input.currentRelease) {
+        return update({
+          status: "settling",
+          resourceRef: null,
+          error: { code: error.code, message: error.message },
+          nextAction: {
+            type: "wait",
+            reason: "Contact support to reconcile the disputed redemption release.",
+          },
+        });
+      }
     }
     return update({
       status: "failed",

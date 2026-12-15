@@ -626,6 +626,18 @@ describe("Fireblocks executes asynchronously", () => {
       safeProxyRequest(new Request(...args)) === null ? rpcFetch(...args) : answer("CANCELLED")
     );
     const cancelled = await advanceAsyncCustodyTransaction(stopping);
+    // Restart between the provider rejection and the custody transition. A
+    // rollback worker would terminate without running the lease cleanup hook.
+    for (const resourceRef of [null, { kind: "custody.async_transaction", id: "wrong" }]) {
+      await expect(
+        operations.transition(operationScope, claim, {
+          status: "failed",
+          resourceRef,
+          nextAction: null,
+          error: null,
+        })
+      ).rejects.toThrow("Async custody execution still requires observation");
+    }
     await operations.transition(
       operationScope,
       claim,

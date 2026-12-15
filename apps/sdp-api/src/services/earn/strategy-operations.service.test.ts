@@ -867,6 +867,37 @@ describe("asynchronous operation execution", () => {
     }
   );
 
+  it("keeps the historical request fenced pending review of a disputed release", async () => {
+    const fatal = vi.spyOn(getLogger(), "fatal").mockImplementation(() => {});
+    target.movement = "earn.queued_withdraw_cancel";
+    target.mechanism = "operator_redemption";
+    claim.operation.kind = "earn.withdraw";
+    claim.operation.intent = {
+      kind: "earn.withdraw",
+      positionId: "position",
+      amount: { kind: "all" },
+    };
+    mocks.build.mockImplementation(async () => custodyBuild(true));
+    asyncProvider({
+      ...pendingAsyncRow(),
+      status: "completed",
+      signature: transactionSignature,
+      verification_status: "refused",
+      verified_transaction: null,
+      executed_block_height: null,
+    });
+    claim.operation = await advance();
+    expect(claim.operation).toMatchObject({
+      status: "settling",
+      resourceRef: null,
+      error: { code: "CUSTODY_EXECUTION_REFUSED" },
+      nextAction: { type: "wait", reason: expect.stringContaining("Contact support") },
+    });
+    expect(await advance()).toEqual(claim.operation);
+    expect(mocks.submit).not.toHaveBeenCalled();
+    expect(fatal).toHaveBeenCalledTimes(1);
+  });
+
   it("alerts when a refused execution lands after cancellation was requested", async () => {
     const fatal = vi.spyOn(getLogger(), "fatal").mockImplementation(() => {});
     claim.operation.error = { code: "SIGNING_REJECTED", message: "Access withdrawn" };
