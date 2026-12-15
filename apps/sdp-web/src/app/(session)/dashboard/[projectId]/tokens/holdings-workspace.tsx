@@ -14,6 +14,7 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import { PAYMENTS_TABLE_CELL } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
 import { PaymentsTableHeader } from "@/app/(session)/dashboard/[projectId]/payments/payments-table-header";
+import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import { TokenMark } from "@/components/token-mark";
 import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import { useLocale, useTranslations } from "@/i18n/provider";
@@ -53,7 +54,11 @@ export function HoldingsWorkspace({
   );
 
   if (rows.length === 0) {
-    return <ListEmptyState message={t("Shared.homeWorkspace.holdingsEmpty")} />;
+    return (
+      <DashboardWorkspaceOverviewPanel>
+        <ListEmptyState message={t("Shared.homeWorkspace.holdingsEmpty")} />
+      </DashboardWorkspaceOverviewPanel>
+    );
   }
 
   const shown = holdingsPage(rows, page);
@@ -73,7 +78,7 @@ export function HoldingsWorkspace({
   ];
 
   return (
-    <section className="flex min-w-0 flex-1 flex-col" data-holdings>
+    <DashboardWorkspaceOverviewPanel className="flex flex-col" data-holdings>
       <p className="mb-2 text-meta text-tertiary">
         {rows.length === 1
           ? t("Shared.homeWorkspace.holdingsCountSingle")
@@ -157,6 +162,6 @@ export function HoldingsWorkspace({
           onPageChange={setPage}
         />
       ) : null}
-    </section>
+    </DashboardWorkspaceOverviewPanel>
   );
 }

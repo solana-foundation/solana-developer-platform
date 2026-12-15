@@ -3,6 +3,7 @@ import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import { PAYMENTS_TABLE_CELL } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
+import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 
 // Mirrors the holdings table: a count line, then the token column and three right-aligned
 // columns at the widths it shows them. Without this the route fell through to the dashboard
@@ -24,8 +25,8 @@ const RIGHT_COLUMNS = [
 
 export default function TokenHoldingsLoading() {
   return (
-    <div
-      className="flex min-w-0 flex-1 flex-col"
+    <DashboardWorkspaceOverviewPanel
+      className="flex flex-col"
       data-loading-layout="token-holdings"
       aria-busy="true"
     >
@@ -67,6 +68,6 @@ export default function TokenHoldingsLoading() {
           </TableBody>
         </Table>
       </div>
-    </div>
+    </DashboardWorkspaceOverviewPanel>
   );
 }
