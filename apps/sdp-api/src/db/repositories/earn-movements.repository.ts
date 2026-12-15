@@ -1,5 +1,6 @@
 import { compareDecimalAmounts, isDecimalString } from "@sdp/solana/amount";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import { CUSTODY_ASYNC_OPEN_STATUSES } from "@sdp/types/custody-async-transactions";
 import type {
   EarnExecutionModel,
   EarnMovementDirection,
@@ -616,7 +617,7 @@ function earnVaultDepositWriteLockKey(key: {
   return `earn:vault-deposit-write:${key.environment}:${key.provider}:${key.vaultAddress}`;
 }
 
-async function lockVaultDepositWrites(
+export async function lockVaultDepositWrites(
   transaction: AppDb,
   key: { environment: SdpEnvironment; provider: string; vaultAddress: string }
 ): Promise<void> {
@@ -1417,6 +1418,59 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                     WHERE persisted.id =
                       '${QUEUED_FULFILLMENT_MOVEMENT_PREFIX}' || request.id
                  )
+               UNION ALL
+               -- An execution the custody provider owns is a movement in
+               -- flight: while it is open the provider may still settle it,
+               -- and a completed one whose ledger row is not yet recorded
+               -- already raises the live position value. Either way the
+               -- ledger withholds it, so an in-flight deposit never counts
+               -- as yield. Failed and cancelled executions settle nothing.
+               SELECT COALESCE(direct.position_id, queued.position_id, pending_position.id),
+                      0::numeric,
+                      0,
+                      0::numeric,
+                      0,
+                      0,
+                      CASE WHEN execution.status IN (${sqlLiteralList(CUSTODY_ASYNC_OPEN_STATUSES)})
+                                OR (execution.status = 'completed' AND execution.verification_status <> 'failed'
+                                    AND (CASE WHEN queued.consumed_attempt_id IS NOT NULL
+                                              THEN queued.release_finalized_at IS NULL
+                                              WHEN queued.id IS NOT NULL
+                                              THEN queued.consumed_action_id IS NULL
+                                              ELSE direct.movement_id IS NULL END))
+                           THEN 1 ELSE 0 END,
+                      0,
+                      CASE WHEN execution.updated_at >= ? THEN 1 ELSE 0 END
+                 FROM custody_async_transactions execution
+                 JOIN operation_attempts attempt
+                       ON attempt.id = execution.external_id
+                      AND attempt.organization_id = execution.organization_id
+                      AND attempt.project_id = execution.project_id
+                      AND attempt.environment = execution.environment
+                 LEFT JOIN earn_wallet_transactions direct
+                       ON attempt.build_ref ->> 'kind' = 'earn.strategy_transaction'
+                      AND attempt.build_ref ->> 'id' = direct.id
+                      AND direct.organization_id = attempt.organization_id
+                      AND direct.project_id = attempt.project_id
+                      AND direct.environment = attempt.environment
+                 LEFT JOIN earn_wallet_withdrawal_request_transactions queued
+                       ON attempt.build_ref ->> 'kind' = 'earn.queued_transaction'
+                      AND attempt.build_ref ->> 'id' = queued.id
+                      AND queued.organization_id = attempt.organization_id
+                      AND queued.project_id = attempt.project_id
+                      AND queued.environment = attempt.environment
+                 LEFT JOIN earn_positions pending_position
+                       ON direct.position_id IS NULL AND direct.direction = 'deposit'
+                      AND pending_position.kind = 'vault_direct'
+                      AND pending_position.organization_id = execution.organization_id
+                      -- The position key is wallet-scoped, including historical rows with no project.
+                      AND pending_position.environment = execution.environment
+                      AND pending_position.provider = direct.provider
+                      AND pending_position.vault_address = direct.vault_address
+                      AND pending_position.custody_wallet_id = execution.custody_wallet_id
+                WHERE execution.organization_id = ?
+                  AND execution.environment = ?
+                  AND COALESCE(direct.position_id, queued.position_id, pending_position.id) = ANY(?::text[])
             )
            SELECT position_id,
                   COALESCE(SUM(finalized_deposits), 0)::text AS finalized_deposits,
@@ -1432,6 +1486,10 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
             GROUP BY position_id`
         )
         .bind(
+          params.changedSince,
+          params.organizationId,
+          params.environment,
+          params.positionIds,
           params.changedSince,
           params.organizationId,
           params.environment,

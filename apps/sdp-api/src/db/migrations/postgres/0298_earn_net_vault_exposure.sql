@@ -1,5 +1,5 @@
 -- ADR 0004, PRO-1939. Both deposit checks keep the signature and scoped
--- identity switch from 0101, including inside the locked ledger write.
+-- identity switch from 0101 and the custody reservations from 0282.
 -- Existing payouts count immediately. No movement history is rewritten.
 CREATE OR REPLACE FUNCTION earn_vault_deposit_exposure(
     p_environment TEXT,
@@ -17,7 +17,7 @@ BEGIN
     PERFORM set_config('app.tenant_isolation_identity', 'system', true);
     PERFORM set_config('app.tenant_isolation_actor', 'earn:vault-exposure-cap', true);
 
-    -- Inline both reads so each can use its own partial index (0100, 0280).
+    -- Inline both reads so each can use its own partial index (0100, 0297).
     WITH vault AS NOT MATERIALIZED (
         SELECT *
           FROM earn_movements
@@ -50,7 +50,20 @@ BEGIN
                    COALESCE(
                        sdp_try_parse_timestamp(COALESCE(q.created_at, m.created_at)),
                        '-infinity'
-                   )
+                   ),
+                   -- For provider execution, the movement or queue request
+                   -- arrives only after approval. Use the earlier start,
+                   -- matching the request signature, never the solver's.
+                   CASE WHEN m.custody_wallet_id IS NOT NULL THEN (
+                       SELECT MIN(execution.created_at)
+                         FROM custody_async_transactions execution
+                        WHERE execution.organization_id = m.organization_id
+                          AND execution.environment = m.environment
+                          AND execution.custody_wallet_id = m.custody_wallet_id
+                          AND execution.signature = CASE WHEN q.id IS NULL
+                              THEN m.signature ELSE q.creation_signature END
+                          AND execution.verification_status = 'verified'
+                   ) END
                ),
                -m.token_amount_settled::numeric
           FROM vault m
@@ -89,6 +102,15 @@ BEGIN
          GROUP BY position_id, mint
     )
     SELECT COALESCE(SUM(exposure), 0) INTO v_total FROM positions;
+
+    -- Add reservations after netting. Recording a movement retires its
+    -- reservation in the same transaction, so it counts exactly once.
+    SELECT v_total + COALESCE(SUM(reservation.amount), 0) INTO v_total
+      FROM earn_async_deposit_reservations reservation
+      JOIN custody_async_transactions execution ON execution.id = reservation.execution_id
+     WHERE reservation.environment = p_environment AND reservation.provider = p_provider
+       AND reservation.vault_address = p_vault_address AND reservation.status = 'active'
+       AND execution.status NOT IN ('failed','cancelled') AND execution.verification_status <> 'failed';
 
     PERFORM set_config('app.tenant_isolation_identity', v_prior_identity, true);
     PERFORM set_config('app.tenant_isolation_actor', v_prior_actor, true);

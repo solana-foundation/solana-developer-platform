@@ -73,16 +73,22 @@ position or a later deposit on the same position.
   out. Use the settled amount when known, including a Kamino receipt in
   place of the requested maximum. Both checks use the minimum swap output
   for a swap-funded deposit.
+- For asynchronous custody, reserve the full amount before requesting
+  execution. A disputed receipt keeps the reservation. Recording the
+  deposit replaces its reservation in the same transaction. A confirmed
+  failure or cancellation releases it.
 - Each finalized withdrawal reduces only that position's deposits in the
   same mint that settled before the withdrawal request. Count the observed
   `token_amount_settled` once. For a queued exit, verify it against the
   fulfilled request's own payout, since a solver can pay several requests
-  in one transaction. Quotes, shares and escrow recoveries release nothing.
+  in one transaction. For asynchronous custody, use the start of the
+  execution request even if approval came later. Quotes, shares and escrow
+  recoveries release nothing.
 - If the exit starts before SDP sees the deposit settle, the deposit stays
   counted even after both finalize. The same applies if their times tie or
   either timestamp is unreadable. This can overstate exposure after a fast
   exit, but an older withdrawal can never clear a pending deposit.
-- **Cutover (PRO-1939).** Migration 0281 applies the rule to existing ledger
+- **Cutover (PRO-1939).** Migration 0298 applies the rule to existing ledger
   rows immediately, including for the previous API revision. An unknown
   payout releases nothing, however old it is. A later verified repair counts
   at the original exit, so it cannot consume a new deposit. No backfill runs.
@@ -94,9 +100,9 @@ catalogue's USD TVL at a dollar per token. The default uses the lower of the
 TVL share and the absolute ceiling when TVL is available.
 
 The builder checks before building vault instructions. The worker checks
-again before recording a new deposit for broadcast. Under a transaction
-advisory lock for that vault it checks for a replay, then reads committed
-exposure on the same connection. Both checks call
+again before recording a new deposit for broadcast or reserving it for
+provider execution. It reads committed exposure under a transaction
+advisory lock for that vault on the same connection. Both checks call
 `earn_vault_deposit_exposure`. The function restores the caller's tenant
 identity after the aggregate. A refusal never prevents SDP from recording a
 transaction it already observed on chain.

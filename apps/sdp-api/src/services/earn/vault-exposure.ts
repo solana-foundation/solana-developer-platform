@@ -41,15 +41,10 @@ import type { Env } from "@/types/env";
  *
  * 1. **Admission** (`assertVaultExposureWithinCap`), after sizing any funding
  *    swap and before building the vault instructions. Reads the ledger.
- * 2. **Ledger write** (`ledgerVaultExposureGate`), inside the transaction that
- *    records the deposit's `requested` row, under the ledger's per-vault
- *    transaction advisory lock (`earnVaultDepositWriteLockKey`). Two deposits
- *    admitted a moment apart each read the same headroom at step 1; only a
- *    check serialized at the write, on committed rows, can refuse the second.
- *    The lock is transaction-scoped, so it is held for the write and released
- *    with it, and the aggregate runs on the same connection
- *    (`earn_vault_deposit_exposure`) so nothing waits on a
- *    second pooled connection while holding the lock.
+ * 2. **Ledger write** (`ledgerVaultExposureGate`), under the per-vault
+ *    lock before recording a movement or reserving provider execution.
+ *    Two deposits can see the same capacity at step 1. This check serializes
+ *    their writes so the second sees the first deposit.
  *
  * Both halves emit the same event with a `stage`, so shadow data can tell an
  * early refusal from a race caught at the write.
@@ -311,12 +306,9 @@ export async function assertVaultExposureWithinCap(
 }
 
 /**
- * The LATE half: the `admit` hook the ledger runs inside the transaction that
- * records a deposit's `requested` row (`LedgerAdmissionHook`,
- * earn-movements.repository.ts). The operation worker passes it before a new
- * deposit broadcast. Recording signed bytes already observed on chain bypasses
- * admission: a cap refusal or unreadable exposure cannot erase economic activity.
- * Unsigned builds have no ledger transaction.
+ * Check before recording a deposit for broadcast or reserving its amount
+ * in `reserveAsyncEarnDeposit`. An observed transaction bypasses admission.
+ * Recording a provider receipt replaces its reservation atomically.
  *
  * Order, and why each step is where it is:
  *
@@ -336,11 +328,8 @@ export async function assertVaultExposureWithinCap(
  *    preserves the row. If the row or its TVL is missing, only the absolute
  *    ceiling applies, which can be looser than the share limit.
  * 4. Emit with `stage: "ledger_write"`, and refuse or admit by the same rule as
- *    admission. A refusal throws out of the ledger transaction with nothing
- *    recorded and nothing broadcast: the custody path signed but did not send,
- *    the wallet path verified the customer's signature but did not
- *    send. Failing closed there is the ADR's direction; the alternative is a
- *    deposit that lands over the cap.
+ *    admission. A refusal rolls back the write before SDP can broadcast or
+ *    request provider execution.
  *
  * Both checks use the amount recorded in the ledger, in the deposit token.
  * For swap-funded deposits, that amount is the swap's guaranteed output.

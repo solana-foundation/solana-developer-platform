@@ -67,12 +67,13 @@ deposits: a figure counts for 15 minutes on the five-minute metrics refresh
 and 2 hours otherwise. Refusals carry `details.catalogueReason` (`stale_tvl`
 for an out-of-date figure); see
 [minimum mainnet vault size](/docs/earn/strategies#minimum-mainnet-vault-size).
-Preparation, submit and pre-broadcast worker admission recheck this policy.
+SDP checks this policy at preparation, submit and before broadcasting or
+requesting provider execution.
 
 Preparation and submit refuse with `400 BAD_REQUEST` and
-`details.reason: "catalogue_only"`. An accepted deposit that later loses
-eligibility records `DEPOSIT_REFUSED`; SDP will not broadcast it and keeps
-observing any exposed signed transaction until its outcome is known.
+`details.reason: "catalogue_only"`. A refusal at the worker check records
+`DEPOSIT_REFUSED`. SDP stops new sends and keeps observing any exposed
+transaction until its outcome is known.
 Devnet test vaults are exempt, and existing positions can still withdraw.
 See [minimum mainnet vault size](/docs/earn/strategies#minimum-mainnet-vault-size)
 for refresh timing.
@@ -103,8 +104,8 @@ zero. Recovering shares frees no room.
 
 If your deposit would exceed an enforced vault cap, preparation returns
 `409 VAULT_EXPOSURE_CAP`. Try a smaller amount or wait for capacity.
-SDP [checks again before broadcast](/docs/earn/integration-details#retries-and-idempotency).
-You can still withdraw.
+SDP [checks again](/docs/earn/integration-details#retries-and-idempotency)
+before broadcasting or requesting provider execution. You can still withdraw.
 
 ## Review
 

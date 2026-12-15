@@ -103,6 +103,8 @@ async function undoFrom(title: string): Promise<void> {
     (await screen.findByText(title)).closest<HTMLElement>("[data-sonner-toast]")
   );
   fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+  // Sonner removes the toast after its exit animation. Keep jsdom alive until then.
+  await waitFor(() => expect(toast.isConnected).toBe(false));
 }
 
 function walletLinks(): HTMLElement[] {

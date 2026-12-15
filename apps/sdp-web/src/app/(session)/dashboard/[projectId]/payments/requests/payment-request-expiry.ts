@@ -46,6 +46,11 @@ export function expiresAtForAction(
   return { expiresAt };
 }
 
+/** Whether an earlier send of this input kept its expiry: it is still unsettled. */
+export function hasExpiryForAction(input: string): boolean {
+  return frozenExpiries.has(input);
+}
+
 /**
  * Record the create's answer, forgetting the expiry on the rule that retires its key.
  *
