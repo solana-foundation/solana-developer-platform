@@ -28,6 +28,7 @@ await startSafeProxy(async () => {
   const listensOn = { hostname: "127.0.0.1", port };
   await prepareLocalFileStore(CREDENTIALS_FILE);
   return {
+    loadCallerKeys: null,
     caller: localCaller(listensOn),
     listensOn,
     build: { revision: "local", commit: "local" },
