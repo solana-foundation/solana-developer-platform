@@ -9,6 +9,11 @@
       "import": "./src/actions.ts",
       "default": "./src/actions.ts"
     },
+    "./action-grants": {
+      "types": "./src/action-grants.ts",
+      "import": "./src/action-grants.ts",
+      "default": "./src/action-grants.ts"
+    },
     "./advanced-settings": {
       "types": "./src/advanced-settings.ts",
       "import": "./src/advanced-settings.ts",

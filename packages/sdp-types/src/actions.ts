@@ -26,6 +26,16 @@
  * as that list when the key is created.
  */
 
+import {
+  type ActionAliasEntry,
+  apiKeyMayPerformCore,
+  expandGrantsCore,
+  grantsCoverCore,
+  isForbiddenAction,
+  normalizeGrantsCore,
+  parseActionModule,
+  parseActionVerb,
+} from "./action-grants";
 import type { SdpModule } from "./release-channels";
 import type { OrganizationRole } from "./roles";
 
@@ -135,13 +145,15 @@ export function isAction(value: string): value is Action {
 }
 
 export function actionModuleOf(action: Action): ActionModule {
-  // SAFETY: every action is `${module}.${verb}` for a registry module.
-  return action.slice(0, action.indexOf(".")) as ActionModule;
+  // SAFETY: every action is `${module}.${verb}` for a registry module. The
+  // verified round-trip (`parseJoinRoundTrip` in ./action-grants) shows a
+  // registry action parses back to the module that joined it.
+  return parseActionModule(action) as ActionModule;
 }
 
 export function actionVerbOf(action: Action): ActionVerb {
   // SAFETY: every action is `${module}.${verb}` for a verb in ACTION_VERBS.
-  return action.slice(action.indexOf(".") + 1) as ActionVerb;
+  return parseActionVerb(action) as ActionVerb;
 }
 
 /**
@@ -172,16 +184,21 @@ export function actionsInModule(module: ActionModule): Action[] {
   return actionsOfModule(module);
 }
 
+/**
+ * The action modules an API key may never act in, as data for the verified
+ * kernel (`isForbiddenAction` in ./action-grants): key, member, organization
+ * and project administration, and dashboard feedback (a person, never a key).
+ */
+const API_KEY_FORBIDDEN_MODULES = [
+  "api_keys",
+  "members",
+  "feedback",
+  "organizations",
+  "projects",
+] as const satisfies readonly ActionModule[];
+
 function isApiKeyForbiddenAction(action: Action): boolean {
-  const module = actionModuleOf(action);
-  return (
-    module === "api_keys" ||
-    module === "members" ||
-    module === "feedback" ||
-    module === "organizations" ||
-    module === "projects" ||
-    actionVerbOf(action) === "configure"
-  );
+  return isForbiddenAction(action, API_KEY_FORBIDDEN_MODULES);
 }
 
 /**
@@ -226,31 +243,32 @@ export function isApiKeyGrantableAction(action: Action): boolean {
 export const ACTION_ALIASES: Readonly<Record<string, readonly Action[]>> = {};
 
 /**
+ * The alias table as plain data for the verified kernel. `Object.keys`
+ * enumerates own enumerable keys only, so a stored `"constructor"` or
+ * `"__proto__"` matches no entry — the same guarantee the previous
+ * `Object.hasOwn` lookup gave, moved to table load.
+ */
+const ACTION_ALIAS_ENTRIES: readonly ActionAliasEntry[] = Object.keys(ACTION_ALIASES).map(
+  (name) => ({ name, pieces: ACTION_ALIASES[name] })
+);
+
+/**
  * The grants a key holds, from its stored column: aliases expanded, unknown
  * strings dropped (they grant nothing: fail closed), deduped, in registry
  * order.
  */
 export function expandStoredGrants(stored: readonly string[]): Action[] {
-  const held = new Set<Action>();
-  for (const value of stored) {
-    if (isAction(value)) {
-      held.add(value);
-      continue;
-    }
-    // Own keys only: a stored "constructor" or "__proto__" must grant nothing,
-    // not reach Object.prototype.
-    const pieces = Object.hasOwn(ACTION_ALIASES, value) ? ACTION_ALIASES[value] : undefined;
-    for (const piece of pieces ?? []) {
-      held.add(piece);
-    }
-  }
-  return ACTIONS.filter((action) => held.has(action));
+  // SAFETY: the kernel's verified postcondition (`expandGrantsCore` in
+  // ./action-grants) keeps every result element in `actions` — here always
+  // ACTIONS — so the cast only narrows strings the proof already bounds.
+  return expandGrantsCore(ACTIONS, ACTION_ALIAS_ENTRIES, stored) as Action[];
 }
 
 /** Stable storage form of a grant list: unique, in registry order. */
 export function normalizeGrants(grants: readonly Action[]): Action[] {
-  const held = new Set(grants);
-  return ACTIONS.filter((action) => held.has(action));
+  // SAFETY: the kernel's verified postcondition (`normalizeGrantsCore` in
+  // ./action-grants) makes the result's element set exactly `grants ∩ ACTIONS`.
+  return normalizeGrantsCore(ACTIONS, grants) as Action[];
 }
 
 /**
@@ -258,18 +276,7 @@ export function normalizeGrants(grants: readonly Action[]): Action[] {
  * `read`, the same module's `manage` or `execute`.
  */
 export function grantsCoverAction(grants: readonly Action[], action: Action): boolean {
-  if (grants.includes(action)) {
-    return true;
-  }
-  if (actionVerbOf(action) !== "read") {
-    return false;
-  }
-  const module = actionModuleOf(action);
-  return grants.some(
-    (grant) =>
-      actionModuleOf(grant) === module &&
-      (actionVerbOf(grant) === "manage" || actionVerbOf(grant) === "execute")
-  );
+  return grantsCoverCore(grants, action);
 }
 
 /**
@@ -277,7 +284,7 @@ export function grantsCoverAction(grants: readonly Action[], action: Action): bo
  * action is refused even when a stored row names it.
  */
 export function apiKeyMayPerform(grants: readonly Action[], action: Action): boolean {
-  return isApiKeyGrantableAction(action) && grantsCoverAction(grants, action);
+  return apiKeyMayPerformCore(grants, action, API_KEY_FORBIDDEN_MODULES);
 }
 
 /**

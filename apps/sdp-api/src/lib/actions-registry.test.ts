@@ -1,3 +1,4 @@
+import { joinAction } from "@sdp/types/action-grants";
 import {
   ACTION_ALIASES,
   ACTION_MODULES,
@@ -125,6 +126,16 @@ describe("action registry", () => {
     for (const action of ACTIONS) {
       const verbs: readonly string[] = ACTION_MODULES[actionModuleOf(action)].verbs;
       expect(verbs.includes(actionVerbOf(action)), action).toBe(true);
+    }
+  });
+
+  it("has no duplicate actions (the verified ledger proofs require this)", () => {
+    expect(new Set(ACTIONS).size).toBe(ACTIONS.length);
+  });
+
+  it("parses every action back into the module and verb that joined it", () => {
+    for (const action of ACTIONS) {
+      expect(joinAction(actionModuleOf(action), actionVerbOf(action)), action).toBe(action);
     }
   });
 });
