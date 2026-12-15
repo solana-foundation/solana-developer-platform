@@ -19,11 +19,7 @@ not product-specific HTTP routes.
 - Show, hide or add one strategy: edit its line in the Earn shelf (`EARN_SHELF`
   in `packages/sdp-types/src/earn-shelf.ts`), the one list that decides
   discovery and new-deposit admission together. Rows off it appear only through
-  `includeCatalogueOnly=true`, as `catalogue_only`. The dashboard's strategy
-  marks (`apps/sdp-web/src/lib/earn-strategy-logos.ts`) list only shelf
-  strategies: delete a hidden strategy's entry there too, and give a new one
-  the image its provider publishes for the share token, bundled under
-  `apps/sdp-web/public/token-logos/earn/`.
+  `includeCatalogueOnly=true`, as `catalogue_only`.
 - Hide an entire provider and refuse new deposits: follow
   [Hide and restore an offering](#hide-and-restore-an-offering).
 - A stored strategy's `paused` or operator-owned `deprecated` status stops new

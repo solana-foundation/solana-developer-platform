@@ -164,8 +164,6 @@ describe("heldStrategies", () => {
       { name: "Steakhouse USDC", rate: undefined, strategyId: "strategy-steak", value: "1203.92" },
     ]);
     expect(held.more).toBeUndefined();
-    // The shelf's share mint names the row's logo.
-    expect(held.rows.map(({ shareMint }) => shareMint)).toEqual(["share-kamino", "share-kamino"]);
   });
 
   it("sums one strategy across wallets, counting a par intermediate, and leaves closed ones out", () => {

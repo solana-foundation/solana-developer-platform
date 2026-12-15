@@ -4,7 +4,7 @@ import { WELL_KNOWN_TOKEN_BY_MINT, type WellKnownTokenSymbol } from "@sdp/types/
 import { cn } from "@sdp/ui/cn";
 import Image from "next/image";
 import { useState } from "react";
-import { earnStrategyLogo } from "@/lib/earn-strategy-logos";
+import { useEarnReceiptDepositMints } from "@/lib/earn-receipt-tokens";
 import { isRenderableLogoUrl } from "@/lib/token-logo-url";
 
 /**
@@ -50,7 +50,10 @@ const SIZE_STYLES = {
 type TokenMarkSize = keyof typeof SIZE_STYLES;
 
 interface TokenMarkProps {
-  /** Mint address; resolves a well-known token when it matches one. */
+  /**
+   * Mint address; resolves a well-known token when it matches one. An Earn receipt token wears
+   * its strategy's deposit token, as Earn's own pages show a position.
+   */
   mint?: string | null;
   /** Display symbol, used for the monogram when no logo is bundled. */
   symbol?: string | null;
@@ -69,10 +72,9 @@ function toMonogram(symbol: string): string {
 
 /**
  * Resolves a mint to its display symbol and bundled logo. Logos only resolve
- * through mints verified against the well-known registry or an Earn shelf
- * strategy's share mint (`earn-strategy-logos.ts`) — a symbol alone must never
- * resolve one, since token names are self-reported and an issued token named
- * "USDC" would otherwise wear Circle's mark.
+ * through mints verified against the well-known registry — a symbol alone
+ * must never resolve one, since token names are self-reported and an issued
+ * token named "USDC" would otherwise wear Circle's mark.
  *
  * @param mint - Mint address; resolves a well-known token when it matches one.
  * @param symbol - Display symbol fallback for mints outside the registry.
@@ -86,12 +88,15 @@ function resolveMark(
   const displaySymbol = wellKnown?.symbol ?? symbol?.trim() ?? "";
   const logo = wellKnown
     ? TOKEN_LOGOS[wellKnown.symbol.toUpperCase() as WellKnownTokenSymbol]
-    : earnStrategyLogo(mint);
+    : undefined;
   return { displaySymbol, logo };
 }
 
 export function TokenMark({ mint, symbol, logoUrl, size = "sm", className }: TokenMarkProps) {
-  const { displaySymbol, logo } = resolveMark(mint, symbol);
+  const depositMint = useEarnReceiptDepositMints().get(mint?.trim() ?? "");
+  const { displaySymbol, logo } = resolveMark(depositMint ?? mint, symbol);
+  // A receipt token's own metadata image describes the receipt, not its deposit token.
+  const issuerLogoUrl = depositMint ? undefined : logoUrl;
   const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null);
 
   const { box, text, px } = SIZE_STYLES[size];
@@ -111,7 +116,7 @@ export function TokenMark({ mint, symbol, logoUrl, size = "sm", className }: Tok
     );
   }
 
-  if (logoUrl && isRenderableLogoUrl(logoUrl) && failedLogoUrl !== logoUrl) {
+  if (issuerLogoUrl && isRenderableLogoUrl(issuerLogoUrl) && failedLogoUrl !== issuerLogoUrl) {
     return (
       <span
         className={cn(
@@ -123,10 +128,10 @@ export function TokenMark({ mint, symbol, logoUrl, size = "sm", className }: Tok
       >
         {/* biome-ignore lint/performance/noImgElement: issuer-supplied external logo URL; next/image can't be configured for arbitrary hosts. */}
         <img
-          src={logoUrl}
+          src={issuerLogoUrl}
           alt=""
           className="h-full w-full object-cover"
-          onError={() => setFailedLogoUrl(logoUrl)}
+          onError={() => setFailedLogoUrl(issuerLogoUrl)}
         />
       </span>
     );

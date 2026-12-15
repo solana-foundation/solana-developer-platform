@@ -56,8 +56,47 @@ export function receiptTokensFromStrategies(
   return tokens;
 }
 
-async function readReceiptTokens(): Promise<ReadonlyMap<string, string>> {
-  return receiptTokensFromStrategies(await fetchEarnStrategies());
+/**
+ * The deposit token behind each receipt token, keyed by share mint: the strategy's one deposit
+ * mint. A strategy that takes several has no single token to stand for its shares and is
+ * skipped, as is one without a share mint; the first strategy for a mint wins.
+ *
+ * @param strategies - Discovery's strategies, in order.
+ * @returns Each share mint mapped to its strategy's deposit mint.
+ */
+export function receiptDepositMintsFromStrategies(
+  strategies: readonly { shareMint?: string; depositMints: readonly string[] }[]
+): ReadonlyMap<string, string> {
+  const mints = new Map<string, string>();
+  const seen = new Set<string>();
+  for (const strategy of strategies) {
+    if (!strategy.shareMint || seen.has(strategy.shareMint)) continue;
+    seen.add(strategy.shareMint);
+    const [depositMint, ...others] = strategy.depositMints;
+    if (depositMint && others.length === 0) mints.set(strategy.shareMint, depositMint);
+  }
+  return mints;
+}
+
+type ReceiptStrategy = { name: string; shareMint?: string; depositMints: string[] };
+
+// SWR keeps plain data (see `readWalletPositions`): the hooks below build their maps from it.
+async function readReceiptStrategies(): Promise<ReceiptStrategy[]> {
+  return (await fetchEarnStrategies()).map(({ name, shareMint, depositMints }) =>
+    shareMint === undefined ? { name, depositMints } : { name, shareMint, depositMints }
+  );
+}
+
+/** Discovery's strategies for the current project, read once for every receipt-token hook. */
+function useReceiptStrategies(): readonly ReceiptStrategy[] | undefined {
+  const projectId = useEarnOpenProjectId();
+  const key = projectId ? earnQueryKeys.receiptTokens(projectId) : null;
+  const { data } = useSWR(key, readReceiptStrategies, {
+    revalidateOnFocus: false,
+    dedupingInterval: 10 * 60_000,
+    shouldRetryOnError: false,
+  });
+  return data;
 }
 
 /**
@@ -73,14 +112,26 @@ async function readReceiptTokens(): Promise<ReadonlyMap<string, string>> {
  * @returns Receipt-token mints mapped to their strategy's name.
  */
 export function useEarnReceiptTokens(): ReadonlyMap<string, string> {
-  const projectId = useEarnOpenProjectId();
-  const key = projectId ? earnQueryKeys.receiptTokens(projectId) : null;
-  const { data } = useSWR(key, readReceiptTokens, {
-    revalidateOnFocus: false,
-    dedupingInterval: 10 * 60_000,
-    shouldRetryOnError: false,
-  });
-  return data ?? EMPTY;
+  const strategies = useReceiptStrategies();
+  return useMemo(
+    () => (strategies ? receiptTokensFromStrategies(strategies) : EMPTY),
+    [strategies]
+  );
+}
+
+/**
+ * The deposit token behind each of SDP's Earn receipt tokens, so a receipt token wears its
+ * deposit token's mark as Earn's own pages show a position. Read and emptied as
+ * {@link useEarnReceiptTokens} is.
+ *
+ * @returns Receipt-token mints mapped to their strategy's deposit mint.
+ */
+export function useEarnReceiptDepositMints(): ReadonlyMap<string, string> {
+  const strategies = useReceiptStrategies();
+  return useMemo(
+    () => (strategies ? receiptDepositMintsFromStrategies(strategies) : EMPTY),
+    [strategies]
+  );
 }
 
 /**

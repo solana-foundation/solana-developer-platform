@@ -48,7 +48,6 @@ import {
   useLatestEarnMovementHistory,
 } from "@/lib/earn-operations";
 import { earnMovementHref, earnStrategyHref, earnTabHref } from "@/lib/earn-routes";
-import { earnStrategyLogo } from "@/lib/earn-strategy-logos";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import {
   earnDetailLine,
@@ -180,12 +179,7 @@ function HeldStrategyRow({ row }: { row: MarketsHeldStrategy }) {
   ]);
   const content = (
     <>
-      {/* The strategy's own mark where one is bundled, else its deposit token's. */}
-      {earnStrategyLogo(row.shareMint, row.provider) ? (
-        <TokenMark mint={row.shareMint} size="lg" symbol={row.name} />
-      ) : (
-        <TokenMark mint={row.tokenMint} size="lg" symbol={tokenSymbol(row.tokenMint)} />
-      )}
+      <TokenMark mint={row.tokenMint} size="lg" symbol={tokenSymbol(row.tokenMint)} />
       <span className="min-w-0 flex-1">
         <span
           className="block truncate text-field text-primary group-hover/held:underline"

@@ -1,23 +1,28 @@
 // @vitest-environment jsdom
 import { cleanup, render } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { requiredWellKnownMint } from "@/test/well-known-mints";
 import { TokenMark } from "./token-mark";
 
-const ROCKAWAYX_SHARES = "DgHN3q3dSYAchNX7V3D4aYiTWMx8RHTgHbfPiwiqBkE9";
+const USDC = requiredWellKnownMint("USDC", "mainnet-beta");
+
+vi.mock("@/lib/earn-receipt-tokens", () => ({
+  useEarnReceiptDepositMints: () => new Map([["ShareMint", USDC]]),
+}));
 
 afterEach(cleanup);
 
 describe("TokenMark", () => {
-  it("wears an Earn strategy's mark on its receipt token", () => {
-    const { container } = render(<TokenMark mint={ROCKAWAYX_SHARES} symbol="RockawayX RWA USDC" />);
-    expect(container.querySelector("img")?.getAttribute("src")).toContain(
-      "/token-logos/earn/kamino-kvault.svg"
+  it("wears an Earn receipt token's deposit token, over the receipt's own image", () => {
+    const { container } = render(
+      <TokenMark mint="ShareMint" symbol="KV-USDC" logoUrl="https://example.com/receipt.svg" />
     );
+    expect(container.querySelector("img")?.getAttribute("src")).toContain("/token-logos/usdc.svg");
   });
 
-  it("never resolves a strategy's mark from its name alone", () => {
-    const { container } = render(<TokenMark mint="SomeOtherMint" symbol="RockawayX RWA USDC" />);
+  it("keeps a monogram for a mint that is neither well-known nor a receipt token", () => {
+    const { container } = render(<TokenMark mint="OtherMint" symbol="KV-USDC" />);
     expect(container.querySelector("img")).toBeNull();
-    expect(container.textContent).toBe("ROC");
+    expect(container.textContent).toBe("KV-");
   });
 });

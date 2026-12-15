@@ -7,7 +7,12 @@ import { SWRConfig } from "swr";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { FreshSWRCache } from "@/test/swr";
-import { useProjectEarnHoldings, useWalletEarnHoldings } from "./earn-receipt-tokens";
+import {
+  useEarnReceiptDepositMints,
+  useEarnReceiptTokens,
+  useProjectEarnHoldings,
+  useWalletEarnHoldings,
+} from "./earn-receipt-tokens";
 
 vi.mock("next/navigation", () => ({ useParams: () => ({ projectId: "prj_one" }) }));
 vi.mock("@/contexts/dashboard-workspace-context", () => ({
@@ -228,5 +233,25 @@ describe("useProjectEarnHoldings", () => {
     });
     await waitFor(() => expect(result.current.get("ShareMint")?.tokenValue).toBe("15"));
     expect(positions).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("useEarnReceiptDepositMints", () => {
+  it("shares one discovery read with the receipt-token names", async () => {
+    const discovery = vi.spyOn(earnDashboardClient, "discovery").mockResolvedValue({
+      strategies: [
+        { name: "Steakhouse USDC", shareMint: "ShareMint", depositMints: ["UsdcMint"] },
+      ] as Awaited<ReturnType<typeof earnDashboardClient.discovery>>["strategies"],
+      total: 1,
+      page: 1,
+      pageSize: 100,
+    });
+    const { result } = renderHook(
+      () => ({ mints: useEarnReceiptDepositMints(), names: useEarnReceiptTokens() }),
+      { wrapper: FreshSWRCache }
+    );
+    await waitFor(() => expect(result.current.mints.get("ShareMint")).toBe("UsdcMint"));
+    expect(result.current.names.get("ShareMint")).toBe("Steakhouse USDC");
+    expect(discovery).toHaveBeenCalledOnce();
   });
 });
