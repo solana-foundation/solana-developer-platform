@@ -114,16 +114,18 @@ export class SdpQaTransfers {
   ) {}
 
   private async request(uri: string, submit?: { body: string; key: string }) {
+    const headers: Record<string, string> = { Authorization: `Bearer ${this.apiKey}` };
+    if (submit) {
+      headers["Content-Type"] = "application/json";
+      headers["Idempotency-Key"] = submit.key;
+    }
     let response: Response;
     try {
       response = await fetch(`${this.config.apiOrigin}${uri}`, {
         method: submit ? "POST" : "GET",
         redirect: "error",
         signal: AbortSignal.timeout(30_000),
-        headers: {
-          Authorization: `Bearer ${this.apiKey}`,
-          ...(submit ? { "Content-Type": "application/json", "Idempotency-Key": submit.key } : {}),
-        },
+        headers,
         body: submit?.body,
       });
     } catch {
