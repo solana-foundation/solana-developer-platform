@@ -80,6 +80,13 @@ async function isSourceFencedByCurrentRedemptionRelease(
          AND operation.project_id = attempt.project_id AND operation.environment = attempt.environment
        WHERE request.id = ? AND request.organization_id = ? AND request.environment = ?
          AND (release.release_finalized_at IS NOT NULL
+           OR EXISTS (
+             SELECT 1 FROM custody_async_transactions execution
+             WHERE execution.external_id = attempt.id
+               AND execution.organization_id = attempt.organization_id
+               AND execution.project_id = attempt.project_id AND execution.environment = attempt.environment
+               AND execution.status = 'completed' AND execution.verification_status = 'refused'
+           )
            OR operation.status NOT IN (${sqlLiteralList(TERMINAL_OPERATION_STATUSES)}))
      ) AS fenced`,
     [input.id, input.organizationId, input.environment]
