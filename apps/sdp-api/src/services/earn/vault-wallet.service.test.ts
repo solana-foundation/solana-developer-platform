@@ -7,6 +7,7 @@ import { SdpVedaError } from "@sdp/veda/errors";
 import type { Blockhash } from "@solana/kit";
 import {
   AccountRole,
+  decompileTransactionMessage,
   generateKeyPair,
   getAddressDecoder,
   getAddressFromPublicKey,
@@ -15,6 +16,8 @@ import {
   getSignatureFromTransaction,
   getTransactionDecoder,
   getTransactionEncoder,
+  getTransactionMessageComputeUnitLimit,
+  getTransactionMessageLoadedAccountsDataSizeLimit,
   partiallySignTransaction,
   SOLANA_ERROR__JSON_RPC__INTERNAL_ERROR,
   SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE,
@@ -1003,6 +1006,33 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     expect(datas[0]).toBe("swap-leg");
     expect(datas[1]).toBe("provider-instruction");
     expect(datas[2]).toMatch(/^sdp:earn:strategy-deposit:/);
+  });
+
+  it("signs a v1 swap deposit with the limits its one probe simulation measured", async () => {
+    fetchJupiterSwapLeg.mockResolvedValue(swapLeg());
+    buildVaultDeposit.mockResolvedValue(depositPlan({ accepted: { amount: "24.8" } }));
+    const computeBudget = { computeUnitLimit: 61_000, loadedAccountsDataSizeLimit: 256_384 };
+    simulateVaultPlan.mockImplementation(async ({ plan }) => {
+      const simulated = simulatedPlan(plan, 50_000n);
+      return { ...simulated, prepared: { ...simulated.prepared, version: 1, computeBudget } };
+    });
+
+    const result = await buildWalletDepositTransaction(
+      env,
+      swapDepositInput({ allowedTransactionVersion: 1 })
+    );
+
+    expect(simulateVaultPlan).toHaveBeenCalledOnce();
+    expect(simulateVaultPlan.mock.calls[0]?.[0]).toMatchObject({ allowedVersion: 1 });
+    const unsigned = getTransactionDecoder().decode(
+      getBase64Encoder().encode(result.built.unsigned_transaction)
+    );
+    const message = decompileTransactionMessage(
+      getCompiledTransactionMessageDecoder().decode(unsigned.messageBytes)
+    );
+    expect(message.version).toBe(1);
+    expect(getTransactionMessageComputeUnitLimit(message)).toBe(61_000);
+    expect(getTransactionMessageLoadedAccountsDataSizeLimit(message)).toBe(256_384);
   });
 
   const swapTable = getAddressDecoder().decode(new Uint8Array(32).fill(13));

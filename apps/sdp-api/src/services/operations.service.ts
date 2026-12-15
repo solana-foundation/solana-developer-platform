@@ -41,11 +41,13 @@ export type PreparedOperationResult =
   | { kind: "replayed"; record: OperationRecord };
 
 const requestKeySchema = z.string().trim().min(1).max(256);
+/** Base64 of the largest transaction any version allows: v1's 4,096 bytes. */
+const MAX_SIGNED_TRANSACTION_BASE64_LENGTH = Math.ceil(4096 / 3) * 4;
 const signedAttemptSchema = z.strictObject({
   signedTransaction: z
     .string()
     .min(1)
-    .max(1700)
+    .max(MAX_SIGNED_TRANSACTION_BASE64_LENGTH)
     .regex(/^[A-Za-z0-9+/]+={0,2}$/),
   signature: z.string().min(1).max(128),
   lastValidBlockHeight: z.string().regex(/^\d+$/),

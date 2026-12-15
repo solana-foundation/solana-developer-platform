@@ -53,6 +53,7 @@ import {
   appendVaultRequestMemo,
   bindDirectDeposit,
   compileUnsignedVaultTransaction,
+  type PreparedVaultPlanExecution,
   simulateVaultPlan,
   type UnsignedVaultTransaction,
   type VaultSimulationFailure,
@@ -538,7 +539,10 @@ export async function buildWalletDepositTransaction(
     // then pin the buffered, capped consumption as the plan's first
     // instruction. Without it, a high-CU route under the 1.4M ceiling would
     // die on Solana's per-instruction default budget despite being valid.
+    const sponsoredSwapPrograms =
+      swapLeg && sponsored ? client.sponsoredPrograms(cluster) : undefined;
     let swapProbe: VaultSimulationReads | undefined;
+    let measuredV1: PreparedVaultPlanExecution | undefined;
     if (swapLeg) {
       const probe = await probeSwapComputeUnits({
         deadline,
@@ -547,10 +551,16 @@ export async function buildWalletDepositTransaction(
         ownerAddress: input.ownerAddress,
         fee,
         allowedVersion: input.allowedTransactionVersion,
+        // A v1 probe is the final simulation, so it runs the sponsored swap check too.
+        sponsoredSwapPrograms:
+          input.allowedTransactionVersion === 1 ? sponsoredSwapPrograms : undefined,
       });
       const { lookupTables, blockhash, lastValidBlockHeight, version } = probe.prepared;
       swapProbe = { lookupTables, blockhash, lastValidBlockHeight, version };
       plan = withComputeUnitLimit(plan, bufferedComputeUnitLimit(probe.unitsConsumed));
+      // v1 ignores ComputeBudget instructions: the probe already simulated this
+      // message at the maximum and measured the limits it will be signed with.
+      if (version === 1) measuredV1 = { ...probe.prepared, plan };
     }
 
     // Simulate with the resolved fee payer, using the exact shape that will be
@@ -561,23 +571,25 @@ export async function buildWalletDepositTransaction(
     // On a swap-funded build the swap leg executes inside this simulation, so
     // "the owner holds enough of the SOURCE token" is checked by the chain
     // itself rather than re-derived here.
-    const simulation = await simulateVaultPlan({
-      deadline,
-      expectedAssetIdentity,
-      plan,
-      owner: address(input.ownerAddress),
-      fee,
-      swapProbe,
-      allowedVersion: input.allowedTransactionVersion,
-      sponsoredSwapPrograms: swapLeg && sponsored ? client.sponsoredPrograms(cluster) : undefined,
-    }).catch((error: unknown) => {
-      // A provider can require the same table even with a full memo. Only
-      // skip the rebuild if local sizing already tried the compact binding.
-      if (compactedLocally && error instanceof VaultTransactionTooLargeError) {
-        throw directDepositTooLarge(fee);
-      }
-      throw error;
-    });
+    const simulation = measuredV1
+      ? { ok: true as const, prepared: measuredV1 }
+      : await simulateVaultPlan({
+          deadline,
+          expectedAssetIdentity,
+          plan,
+          owner: address(input.ownerAddress),
+          fee,
+          swapProbe,
+          allowedVersion: input.allowedTransactionVersion,
+          sponsoredSwapPrograms,
+        }).catch((error: unknown) => {
+          // A provider can require the same table even with a full memo. Only
+          // skip the rebuild if local sizing already tried the compact binding.
+          if (compactedLocally && error instanceof VaultTransactionTooLargeError) {
+            throw directDepositTooLarge(fee);
+          }
+          throw error;
+        });
     if (!simulation.ok) throwDepositSimulationRefusal(simulation, swapLeg !== undefined, "final");
 
     const unsigned = compileUnsignedVaultTransaction({
@@ -655,6 +667,7 @@ async function probeSwapComputeUnits(input: {
   ownerAddress: string;
   fee: VaultFeeMode;
   allowedVersion: SdpTransactionVersion | undefined;
+  sponsoredSwapPrograms: readonly string[] | undefined;
 }) {
   const probe = await simulateVaultPlan({
     deadline: input.deadline,
@@ -663,6 +676,7 @@ async function probeSwapComputeUnits(input: {
     owner: address(input.ownerAddress),
     fee: input.fee,
     allowedVersion: input.allowedVersion,
+    sponsoredSwapPrograms: input.sponsoredSwapPrograms,
   });
   if (!probe.ok) throwDepositSimulationRefusal(probe, true, "probe");
   return probe;

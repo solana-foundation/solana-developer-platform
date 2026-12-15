@@ -86,10 +86,15 @@ export async function custodyWalletExecutionMode(
   return (await custodyWalletExecutionProfile(env, scope)).mode;
 }
 
-export async function assertSynchronousCustodyWallet(env: Env, scope: WalletScope): Promise<void> {
+/** Refuses a wallet whose provider cannot sign synchronously, and returns its provider. */
+export async function assertSynchronousCustodyWallet(
+  env: Env,
+  scope: WalletScope
+): Promise<CustodyProvider> {
   const provider = await walletProvider(env, scope);
   if (!custodyProviderCanUseSponsorship(provider))
     throw badRequest("This custody provider requires async transaction execution", {
       reason: "async_custody_required",
     });
+  return provider;
 }
