@@ -180,7 +180,7 @@
       "summaryLineApy": "est. APY",
       "summaryCashUnavailable": "A wallet balance could not be read",
       "summaryLineDepositCash": "stablecoins to deposit",
-      "summaryDepositCashCaption": "USD stablecoins that can fund a strategy directly or through a Mainnet swap.",
+      "summaryDepositCashCaption": "USD stablecoins you can deposit into a strategy.",
       "summaryDepositCashPending": "Shows once strategies load",
       "summaryLineEarned": "earned to date",
       "summaryLineLost": "lost to date",

@@ -55,6 +55,11 @@ An outbound transfer starts at `processing`, and a successful `POST` usually ans
 
 ## Recurring payments
 
+Choose a wallet that supports synchronous signing when you create a schedule or
+change its source wallet. An async-only source returns `400 BAD_REQUEST` with
+`details.reason` set to `async_custody_required`. SDP leaves an existing schedule
+unchanged, even if it still awaits activation.
+
 Unless you set `firstCollectionAt`, the first collection is due one billing
 period after activation. When you edit an active schedule in place, sending
 back the same `nextCollectionDueAt` keeps the failure count and retry delay,

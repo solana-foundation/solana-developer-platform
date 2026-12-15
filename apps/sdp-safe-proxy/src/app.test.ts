@@ -10,7 +10,11 @@ import { importSPKI, jwtVerify } from "jose";
 import { localCaller } from "@/middleware";
 import type { ProviderCredentials } from "@/provider-auth";
 import { SERVED_CLUSTER, servedHost } from "@/test/helpers/clusters";
-import { SIGN_ONLY_BODY, TRANSFER_BODY } from "@/test/helpers/fireblocks-bodies";
+import {
+  DURABLE_NONCE_BODY,
+  SIGN_ONLY_BODY,
+  TRANSFER_BODY,
+} from "@/test/helpers/fireblocks-bodies";
 import {
   createForwardApp,
   FIREBLOCKS_PUBLIC_KEY_PEM,
@@ -227,9 +231,9 @@ it("signs the Fireblocks target and body exactly as sent", async (t) => {
   );
 });
 
-it("sends Fireblocks the idempotency key of a sign-only program call and of a transfer", async (t) => {
+it("sends Fireblocks the idempotency key of a program call and of a transfer", async (t) => {
   const forwardApp = createForwardApp(t);
-  for (const body of [SIGN_ONLY_BODY, TRANSFER_BODY]) {
+  for (const body of [SIGN_ONLY_BODY, DURABLE_NONCE_BODY, TRANSFER_BODY]) {
     const headers = { "idempotency-key": "idem-3c8" };
     await forwardApp.send(`${FIREBLOCKS_BASE}/v1/transactions`, { method: "POST", body, headers });
   }
@@ -238,6 +242,7 @@ it("sends Fireblocks the idempotency key of a sign-only program call and of a tr
   assert.deepEqual(
     forwardApp.calls.map(({ headers: { authorization, ...headers } }) => headers),
     [
+      { ...sent, "idempotency-key": "idem-3c8" },
       { ...sent, "idempotency-key": "idem-3c8" },
       { ...sent, "idempotency-key": "idem-3c8" },
     ]

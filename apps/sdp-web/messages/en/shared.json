@@ -118,7 +118,7 @@
     "intro": "Choose which alerts you get by email. These settings apply only to you.",
     "alwaysSent": {
       "label": "Security and money alerts",
-      "hint": "Member changes, money movement, mainnet access, custody connections and IP allowlist changes."
+      "hint": "Member changes, payments, mainnet access, custody connections and IP allowlist changes."
     },
     "alwaysOn": "Always on",
     "topics": {

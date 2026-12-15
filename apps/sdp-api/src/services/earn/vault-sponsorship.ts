@@ -1,15 +1,38 @@
 import type { FeePaymentPort } from "@sdp/fee-payment/port";
 import { currentClusterScope } from "@sdp/rpc/scope";
+import type { CustodyProvider } from "@sdp/types/custody";
 import type { MovementOf } from "@sdp/types/movements";
 import type { EarnProviderId } from "@sdp/types/provider-access";
-import type { Address } from "@solana/kit";
+import { findEarnProviderId } from "@sdp/types/provider-access";
+import { type Address, isAddress } from "@solana/kit";
+import { z } from "zod";
 import { isEarnVaultSponsorshipEnabled } from "@/lib/feature-flags";
+import {
+  custodyProviderCanUseSponsorship,
+  custodyWalletExecutionProfile,
+} from "@/services/custody/execution-mode";
 import {
   createSponsorshipFeePayment,
   resolveProjectSponsorshipScope,
 } from "@/services/sponsorship.service";
 import type { Env } from "@/types/env";
 import type { VaultDeadline } from "./vault-deadline";
+
+const feeAddress = z.custom<Address>((value) => typeof value === "string" && isAddress(value));
+const feePaymentPort = z.custom<FeePaymentPort>(
+  (value) =>
+    typeof value === "object" &&
+    value !== null &&
+    "providerId" in value &&
+    typeof value.providerId === "string" &&
+    "getFeePayer" in value &&
+    typeof value.getFeePayer === "function" &&
+    // biome-ignore lint/security/noSecrets: FeePaymentPort method name
+    "signAsFeePayer" in value &&
+    typeof value.signAsFeePayer === "function" &&
+    "getSponsorshipConfiguration" in value &&
+    typeof value.getSponsorshipConfiguration === "function"
+);
 
 /**
  * Who pays for an Earn vault movement, decided once per request.
@@ -43,8 +66,8 @@ import type { VaultDeadline } from "./vault-deadline";
  * trip. A sponsor rent payer WITHOUT a sponsor fee payer would instead need a
  * second real signature that SDP cannot produce, which is why these never split.
  */
-export type VaultFeeMode =
-  | { kind: "sponsored"; feePayment: FeePaymentPort; sponsor: Address }
+export const vaultFeeModeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("sponsored"), feePayment: feePaymentPort, sponsor: feeAddress }),
   /**
    * A fee payer the API CALLER named and will co-sign itself (the partner
    * fee payer on the wallet builds, PRO-1722). SDP holds no signer
@@ -53,8 +76,14 @@ export type VaultFeeMode =
    * as sponsorship applies — this address is also the rent payer, or rent
    * stays with the owner.
    */
-  | { kind: "caller-provided"; feePayer: Address }
-  | { kind: "wallet-pays" };
+  z.object({ kind: z.literal("caller-provided"), feePayer: feeAddress }),
+  z.object({ kind: z.literal("wallet-pays") }),
+  z.object({
+    kind: z.literal("provider-executed"),
+    additionalTransactionBytes: z.number().int().nonnegative(),
+  }),
+]);
+export type VaultFeeMode = z.infer<typeof vaultFeeModeSchema>;
 
 export interface ResolveVaultSponsorshipInput {
   /** The movement the sponsored transaction serves (HOO-1955). */
@@ -66,6 +95,23 @@ export interface ResolveVaultSponsorshipInput {
   /** Custody wallet id, used as the sponsorship quota actor. */
   walletId: string;
   deadline: VaultDeadline;
+}
+
+/** Position projections use the same wallet capability as fee preparation and the sponsor waist. */
+export function isEarnPositionFeeSponsored(
+  env: Env,
+  provider: string,
+  custodyWallet: { provider: CustodyProvider } | undefined
+): boolean {
+  return (
+    custodyWallet !== undefined &&
+    custodyProviderCanUseSponsorship(custodyWallet.provider) &&
+    isEarnVaultSponsorshipEnabled(env, {
+      cluster: currentClusterScope().cluster,
+      provider: findEarnProviderId(provider),
+      movement: "earn.withdraw",
+    })
+  );
 }
 
 /**
@@ -87,6 +133,17 @@ export async function resolveVaultSponsorship(
   input: ResolveVaultSponsorshipInput
 ): Promise<VaultFeeMode> {
   const { cluster } = currentClusterScope();
+  const execution = await custodyWalletExecutionProfile(env, {
+    organizationId: input.organizationId,
+    projectId: input.projectId,
+    custodyWalletId: input.walletId,
+    movement: input.movement,
+  });
+  if (execution.mode === "async")
+    return {
+      kind: "provider-executed",
+      additionalTransactionBytes: execution.additionalTransactionBytes,
+    };
   if (
     !isEarnVaultSponsorshipEnabled(env, {
       cluster,
@@ -97,7 +154,6 @@ export async function resolveVaultSponsorship(
   ) {
     return { kind: "wallet-pays" };
   }
-
   const feePayment = createSponsorshipFeePayment<"earn">(
     env,
     await resolveProjectSponsorshipScope(env, {
@@ -131,6 +187,7 @@ export function vaultRentPayer(fee: VaultFeeMode): string | undefined {
       return fee.sponsor;
     case "caller-provided":
       return fee.feePayer;
+    case "provider-executed":
     case "wallet-pays":
       return undefined;
   }

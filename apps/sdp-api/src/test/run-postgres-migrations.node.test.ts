@@ -163,6 +163,18 @@ describe("Postgres migration numbering", () => {
     ]);
     expect(invalidSharedMigrationNumbers([expiry, other])).toEqual([[other, expiry]]);
   });
+
+  it("allows only the exact merged 0276 pair", () => {
+    const credential = "0276_credential_storage_backend_default.sql";
+    const positions = "0276_earn_positions_created_at_utc.sql";
+    const other = "0276_another_migration.sql";
+
+    expect(invalidSharedMigrationNumbers([positions, credential])).toEqual([]);
+    expect(invalidSharedMigrationNumbers([positions, credential, other])).toEqual([
+      [other, credential, positions],
+    ]);
+    expect(invalidSharedMigrationNumbers([credential, other])).toEqual([[other, credential]]);
+  });
 });
 
 describe("Postgres migration runner", () => {
