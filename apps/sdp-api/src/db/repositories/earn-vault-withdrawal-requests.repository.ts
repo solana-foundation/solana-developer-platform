@@ -1381,6 +1381,11 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
           .first<Record<string, unknown>>();
         if (!locked) throw new Error(`Missing queued withdrawal ${input.withdrawalRequestId}`);
         const request = mapRequest(locked);
+        if (
+          locked.async_cancel_build_id != null &&
+          locked.async_cancel_build_id !== input.walletTransactionId
+        )
+          throw conflict("Another custody operation owns this withdrawal recovery");
         const finalizedRecovery =
           input.recoverFinalizedWalletBuild === true &&
           request.status === "cancelled" &&
@@ -1452,6 +1457,13 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
           )
           .first<Record<string, unknown>>();
         if (!actionRow) throw new Error("Failed to record queued withdrawal cancellation");
+        if (locked.async_cancel_build_id != null)
+          await tx
+            .prepare(
+              "UPDATE earn_vault_withdrawal_requests SET async_cancel_build_id = NULL WHERE id = ? AND async_cancel_build_id = ?"
+            )
+            .bind(input.withdrawalRequestId, input.walletTransactionId)
+            .run();
         if (finalizedRecovery) {
           const recovered = await tx
             .prepare(

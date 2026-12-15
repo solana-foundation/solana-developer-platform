@@ -21,6 +21,7 @@ import {
   finishAsyncEarnExecution,
   holdQueuedWithdrawalPdaLease,
   reserveAsyncEarnDeposit,
+  reserveAsyncEscrowRecovery,
 } from "./async-custody";
 import type { PreparedStrategySigningTarget } from "./strategy-transactions.service";
 
@@ -76,8 +77,10 @@ export async function advanceAsyncEarnOperation(input: {
         case "earn.queued_withdraw_request":
           return holdQueuedWithdrawalPdaLease(built.id)(transaction);
         case "earn.withdraw":
-        case "earn.queued_withdraw_cancel":
           return;
+        case "earn.queued_withdraw_cancel":
+          if (input.currentRelease) return;
+          return reserveAsyncEscrowRecovery(transaction, scope, built.id);
         default: {
           const exhaustive: never = built.movement;
           throw internalError(`Unknown async Earn movement ${exhaustive}`);

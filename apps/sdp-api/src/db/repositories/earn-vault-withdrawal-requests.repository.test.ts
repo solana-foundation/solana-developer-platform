@@ -7,7 +7,10 @@ import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.
 import { createPostgresEarnMovementsRepository } from "@/db/repositories/earn-movements.repository";
 import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositories/earn-wallet-transactions.repository";
 import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
-import { holdQueuedWithdrawalPdaLease } from "@/services/earn/async-custody";
+import {
+  holdQueuedWithdrawalPdaLease,
+  reserveAsyncEscrowRecovery,
+} from "@/services/earn/async-custody";
 import { recordSignedWalletQueuedRequest } from "@/services/earn/vault-queued-withdraw.service";
 import { reconcileEarnVaultQueuedWithdrawals } from "@/services/earn/vault-queued-withdrawal-reconciliation.service";
 import { ENVIRONMENT_CLUSTER_CASES, installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
@@ -1823,6 +1826,40 @@ describe("Earn queued withdrawal repository", () => {
         },
       };
     }
+
+    it("reserves one escrow for only one provider request before approval", async () => {
+      const { request, input } = await recoveryBuild();
+      const db = getDb(env);
+      const second = await repository.createWalletTransaction({
+        id: "competing_recovery",
+        organizationId: ORG,
+        projectId: PROJECT,
+        environment: "sandbox",
+        provider: "veda",
+        custodyWalletId: WALLET,
+        positionId: POSITION,
+        withdrawalRequestId: request.id,
+        action: "cancel",
+        mechanism: "solver_queue",
+        operationOnly: true,
+        ownerAddress: OWNER,
+        vaultAddress: VAULT,
+        tokenMint: TOKEN_MINT,
+        shareMint: SHARE_MINT,
+        requestAddress: request.request_address,
+        unsignedTransaction: "Ag==",
+        lastValidBlockHeight: "20001",
+      });
+      const outcomes = await Promise.allSettled(
+        [input.walletTransactionId, second.id].map((buildId) =>
+          db.transaction((tx) => reserveAsyncEscrowRecovery(tx, input, buildId))
+        )
+      );
+      expect(outcomes.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      expect(outcomes.find((result) => result.status === "rejected")).toMatchObject({
+        reason: { details: { reason: "queued_withdrawal_lease_unavailable" } },
+      });
+    });
 
     it("records the exact already-finalized body without reopening the request", async () => {
       const { request, input } = await recoveryBuild();
