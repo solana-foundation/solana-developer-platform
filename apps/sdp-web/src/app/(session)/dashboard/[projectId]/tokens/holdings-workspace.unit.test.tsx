@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
+import { wellKnownMint } from "@sdp/types/well-known-tokens";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getMessages } from "@/i18n/messages";
@@ -33,7 +34,7 @@ function balance(index: number): CustodyWalletTokenBalance {
 function renderHoldings(balances: CustodyWalletTokenBalance[]) {
   return render(
     <I18nProvider locale="en" messages={getMessages("en")}>
-      <HoldingsWorkspace balances={balances} issuedMints={[]} />
+      <HoldingsWorkspace balances={balances} wallets={[]} issuedMints={[]} />
     </I18nProvider>
   );
 }
@@ -46,6 +47,7 @@ function rowTokens(): string[] {
 
 beforeEach(() => {
   vi.spyOn(earnReceiptTokens, "useEarnReceiptTokens").mockReturnValue(new Map());
+  vi.spyOn(earnReceiptTokens, "useProjectEarnHoldings").mockReturnValue(new Map());
 });
 
 afterEach(() => {
@@ -73,6 +75,31 @@ describe("HoldingsWorkspace", () => {
 
     expect(screen.getByText("2 tokens")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
+  });
+
+  it("values an Earn receipt token as the Overview does", () => {
+    const usdc = wellKnownMint("USDC", "mainnet-beta") ?? "";
+    vi.spyOn(earnReceiptTokens, "useProjectEarnHoldings").mockReturnValue(
+      new Map([
+        ["mint-receipt", { label: "Vault", tokenMint: usdc, shares: "4.77", tokenValue: "5.02" }],
+      ])
+    );
+    renderHoldings([
+      {
+        token: "USDC",
+        mint: usdc,
+        amount: "15000000",
+        uiAmount: "15",
+        decimals: 6,
+        usdPrice: 1,
+        usdValue: 15,
+      },
+      { token: "ROC", mint: "mint-receipt", amount: "4770000", uiAmount: "4.77", decimals: 6 },
+    ]);
+
+    expect(screen.queryByText("Not priced")).toBeNull();
+    expect(screen.getAllByText("$5.02").length).toBeGreaterThan(0);
+    expect(screen.getByText("25%")).toBeTruthy();
   });
 
   it("says so when nothing is held", () => {

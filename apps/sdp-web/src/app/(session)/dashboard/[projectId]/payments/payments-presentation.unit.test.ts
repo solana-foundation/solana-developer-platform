@@ -25,14 +25,21 @@ describe("activityKind", () => {
 
 describe("formatSignedAmount", () => {
   it("signs by direction with a typographic minus, cut to two places", () => {
-    expect(formatSignedAmount("2400", "outbound", "USDC", "en-US")).toBe("−2,400.00 USDC");
-    expect(formatSignedAmount("-18.4", "inbound", "SOL", "en-US")).toBe("+18.40 SOL");
-    expect(formatSignedAmount("12.349999", "inbound", "USDC", "en-US")).toBe("+12.34 USDC");
-    expect(formatSignedAmount("0.000125", undefined, undefined, "en-US")).toBe("<0.01");
+    expect(formatSignedAmount("2400", "outbound", "USDC", "token", "en-US")).toBe("−2,400.00 USDC");
+    expect(formatSignedAmount("-18.4", "inbound", "SOL", "token", "en-US")).toBe("+18.40 SOL");
+    expect(formatSignedAmount("12.349999", "inbound", "USDC", "token", "en-US")).toBe(
+      "+12.34 USDC"
+    );
+    expect(formatSignedAmount("0.000125", undefined, undefined, "token", "en-US")).toBe("<0.01");
+  });
+
+  it("keeps every digit of a fiat amount", () => {
+    expect(formatSignedAmount("12.349", "inbound", "KWD", "fiat", "en-US")).toBe("+12.349 KWD");
+    expect(formatSignedAmount("1200", "inbound", "USD", "fiat", "en-US")).toBe("+1,200.00 USD");
   });
 
   it("returns null without an amount", () => {
-    expect(formatSignedAmount(undefined, "outbound", "USDC")).toBeNull();
+    expect(formatSignedAmount(undefined, "outbound", "USDC", "token")).toBeNull();
   });
 });
 

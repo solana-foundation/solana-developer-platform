@@ -474,9 +474,12 @@ function transferRow(
         amount: transfer.amount,
         unit: resolveTransferTokenLabel(transfer.token, issuedTokenSymbolsByMint),
         direction: isRamp ? rampDirection : direction,
+        kind: "token" as const,
       }
-    : rampFiat && { ...rampFiat, direction: rampDirection };
-  const amount = lead ? formatSignedAmount(lead.amount, lead.direction, lead.unit, locale) : null;
+    : rampFiat && { ...rampFiat, direction: rampDirection, kind: "fiat" as const };
+  const amount = lead
+    ? formatSignedAmount(lead.amount, lead.direction, lead.unit, lead.kind, locale)
+    : null;
   const fiat = rampFiat ? `${formatDecimalAmount(rampFiat.amount, locale)} ${rampFiat.unit}` : null;
   const wallet = walletName(walletsById, transfer.custodyWalletId);
   const kind = t(ACTIVITY_KIND_MESSAGE_KEYS[activityKind(transfer)]);
@@ -528,6 +531,7 @@ function batchRow(
       batch.totalAmount ?? undefined,
       "outbound",
       resolveTransferTokenLabel(batch.token, issuedTokenSymbolsByMint),
+      "token",
       locale
     ),
     mint:

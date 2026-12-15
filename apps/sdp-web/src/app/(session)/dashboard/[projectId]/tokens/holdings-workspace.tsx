@@ -1,6 +1,7 @@
 "use client";
 
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
+import type { PaymentsDashboardWallet } from "@sdp/types/payments";
 import { ArrowPagination } from "@sdp/ui/arrow-pagination";
 import { cn } from "@sdp/ui/cn";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
@@ -17,7 +18,12 @@ import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspac
 import { TokenMark } from "@/components/token-mark";
 import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import { useLocale, useTranslations } from "@/i18n/provider";
-import { useEarnReceiptTokens, withReceiptTokenNames } from "@/lib/earn-receipt-tokens";
+import {
+  useEarnReceiptTokens,
+  useProjectEarnHoldings,
+  withReceiptHoldingValues,
+  withReceiptTokenNames,
+} from "@/lib/earn-receipt-tokens";
 import { formatListTokenAmount } from "@/lib/token-amount-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { usePagedRows } from "@/lib/use-paged-rows";
@@ -33,16 +39,24 @@ import { buildHoldingsRows, HOLDINGS_PAGE_SIZE } from "./holdings-rows";
  */
 export function HoldingsWorkspace({
   balances,
+  wallets,
   issuedMints,
 }: {
   balances: CustodyWalletTokenBalance[];
+  /** The project's custody wallets, whose addresses tell its Earn positions apart. */
+  wallets: readonly Pick<PaymentsDashboardWallet, "id" | "publicKey">[];
   /** Mints of the tokens this project issued. */
   issuedMints: readonly string[];
 }) {
   const t = useTranslations();
   const locale = useLocale();
   const href = useProjectHref();
-  const rows = buildHoldingsRows(balances);
+  // Earn receipt tokens take their deposit-token value as on the Overview, so a holding priced
+  // there is priced here, and shares and totals agree.
+  const receiptHoldings = useProjectEarnHoldings(balances, wallets);
+  const rows = buildHoldingsRows(
+    receiptHoldings.size === 0 ? balances : withReceiptHoldingValues(balances, receiptHoldings)
+  );
   const shown = usePagedRows(rows, HOLDINGS_PAGE_SIZE);
   const issued = new Set(issuedMints);
 
