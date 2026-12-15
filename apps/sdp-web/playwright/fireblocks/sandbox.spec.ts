@@ -4,6 +4,7 @@ import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
 import { type Operation, operationResponseSchema } from "@sdp/types/operations";
 import { z } from "zod";
 import { parseDashboardPathname, projectHref } from "@/lib/dashboard-project-path";
@@ -282,7 +283,7 @@ async function send(
           {
             encoding: "jsonParsed",
             commitment: "finalized",
-            maxSupportedTransactionVersion: 0,
+            maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
           },
         ]);
         return finalized !== null;

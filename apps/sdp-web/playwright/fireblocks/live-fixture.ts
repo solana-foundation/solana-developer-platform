@@ -1,6 +1,7 @@
 import { createPrivateKey, randomUUID } from "node:crypto";
 import { open, readFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
+import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import {
@@ -241,7 +242,11 @@ export class SdpQaTransfers {
   async settledOnChain(signature: string) {
     const result = await this.rpc("getTransaction", [
       signature,
-      { encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 0 },
+      {
+        encoding: "jsonParsed",
+        commitment: "confirmed",
+        maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
+      },
     ]);
     if (result === null) return false;
     const transaction = z
