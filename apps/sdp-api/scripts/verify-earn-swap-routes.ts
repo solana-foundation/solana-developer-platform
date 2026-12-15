@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { earnSwapSourceTokens } from "@sdp/types/earn";
 import { earnShelfEntries } from "@sdp/types/earn-shelf";
+import { assertNever } from "@sdp/types/payments";
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
 import { checkDepositSwapRoutes, EARN_SWAP_PROBE_OWNER } from "@/services/earn/deposit-swap-routes";
@@ -8,6 +9,19 @@ import { resolveVaultDirectClient } from "@/services/earn/execution-registry";
 import { earnRuntime } from "@/services/earn/runtime";
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import type { Env } from "@/types/env";
+
+function routeLabel(fits: boolean | undefined) {
+  switch (fits) {
+    case true:
+      return "fits";
+    case false:
+      return "no route";
+    case undefined:
+      return "unavailable";
+    default:
+      return assertNever(fits);
+  }
+}
 
 // Read the shelf and the same eligibility check as the dashboard. No signing,
 // persistence, fee reservation, simulation or submission.
@@ -47,16 +61,14 @@ await runInEnvironmentClusterScope("production", async () => {
       requested: sources.map(({ mint }) => mint),
       deadline,
     });
+    const routable = new Set(swapMints);
+    const unchecked = new Set(unavailable);
     for (const { mint, symbol } of sources) {
       if (mint === depositMint) continue;
-      const result = unavailable.includes(mint)
-        ? "unavailable"
-        : swapMints.includes(mint)
-          ? "fits"
-          : "no route";
+      const result = routeLabel(unchecked.has(mint) ? undefined : routable.has(mint));
       process.stdout.write(`${provider} ${providerReference} ${symbol}/${token} ${result}\n`);
     }
-    if (unavailable.length) process.exitCode = 1;
+    if (unchecked.size) process.exitCode = 1;
     await delay(1100);
   }
 });

@@ -40,9 +40,8 @@ export function depositPayment(
   chosen: string | null,
   held: boolean
 ): { payableMints: readonly string[]; tokenMint: string | undefined } {
-  const payableMints = fundingMints.filter(
-    (mint, index) => index === 0 || swapMints.includes(mint)
-  );
+  const routable = new Set(swapMints);
+  const payableMints = fundingMints.filter((mint, index) => index === 0 || routable.has(mint));
   if (held && chosen !== null && !payableMints.includes(chosen)) payableMints.push(chosen);
   return {
     payableMints,
