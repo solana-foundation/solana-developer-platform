@@ -5,7 +5,7 @@ import { it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { IDENTITY_TOKEN_REFETCH_AFTER_SECONDS } from "@sdp/metadata-server/caller";
 import type { SafeProxyProvider } from "@sdp/types/safe-proxy";
-import { exportJWK, generateKeyPair } from "jose";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { channelOfferingOne, EVERY_PROVIDER_CHANNEL } from "./test/helpers/release-channels";
 
 const APP_DIR = fileURLToPath(new URL("..", import.meta.url));
@@ -82,7 +82,6 @@ const CREDENTIAL_SETTINGS = {
   privy: "invalid settings: PRIVY_APP_ID, PRIVY_APP_SECRET",
 } as const satisfies Record<SafeProxyProvider, string>;
 
-// Through the local entry: the deployed one loads Google's identity keys before it reads these.
 it("requires the credential settings of the providers in its release channel, and only theirs", async () => {
   const { releaseChannel, offered } = channelOfferingOne();
   assert.equal(
@@ -95,67 +94,94 @@ it("requires the credential settings of the providers in its release channel, an
   );
 });
 
-function startupWithKeyFailures(failures: number) {
-  return spawn(
-    process.execPath,
-    ["--import", "tsx", "src/test/helpers/cloud-run-key-fetch.ts", String(failures)],
-    {
-      cwd: APP_DIR,
-      env: {
-        PATH: process.env.PATH,
-        ...SETTINGS,
-        SDP_RELEASE_CHANNEL: "stable",
-        SAFE_PROXY_MAX_TOKEN_AGE_SECONDS: String(IDENTITY_TOKEN_REFETCH_AFTER_SECONDS + 1),
-        PRIVY_APP_ID: "test",
-        PRIVY_APP_SECRET: "test",
-      },
-      stdio: ["ignore", "ignore", "pipe", "ipc"],
-    }
-  );
+function startWithMockGoogle() {
+  return spawn(process.execPath, ["--import", "tsx", "src/test/helpers/cloud-run-key-fetch.ts"], {
+    cwd: APP_DIR,
+    env: {
+      PATH: process.env.PATH,
+      ...SETTINGS,
+      SDP_RELEASE_CHANNEL: "stable",
+      SAFE_PROXY_MAX_TOKEN_AGE_SECONDS: String(IDENTITY_TOKEN_REFETCH_AFTER_SECONDS + 1),
+      PRIVY_APP_ID: "test",
+      PRIVY_APP_SECRET: "test",
+    },
+    stdio: ["ignore", "ignore", "pipe", "ipc"],
+  });
 }
 
-it("retries the Google key fetch and stays unready until the keys load", {
+it("stays live but refuses traffic through a 150s Google key outage, then verifies callers", {
   timeout: 10_000,
 }, async (t) => {
-  const child = startupWithKeyFailures(1);
+  const child = startWithMockGoogle();
   t.after(() => {
     child.kill();
   });
   const messages = on(child, "message", { signal: t.signal, close: ["exit"] });
+  const get = (path: string, token?: string) =>
+    fetch(`http://127.0.0.1:${SETTINGS.PORT}${path}`, {
+      signal: t.signal,
+      headers: token ? { authorization: `Bearer ${token}` } : {},
+    });
+  const wallets = "/privy/devnet/v1/wallets";
+  const credentials = "/credentials/test/versions";
+  const assertPending = async () => {
+    assert.equal((await get("/health")).status, 200);
+    for (const path of ["/health/ready", wallets, credentials]) {
+      const response = await get(path);
+      assert.equal(response.status, 503);
+      assert.deepEqual(await response.json(), { error: "sdp_safe_proxy_caller_check_unavailable" });
+    }
+  };
+
   assert.equal((await messages.next()).value?.[0], 0);
-  assert.equal((await messages.next()).value?.[0], 2_000);
+  await assertPending();
+  for (const time of [
+    2_000, 6_000, 14_000, 30_000, 46_000, 62_000, 78_000, 94_000, 110_000, 126_000, 142_000,
+    158_000,
+  ]) {
+    child.send("fail");
+    assert.equal((await messages.next()).value?.[0], time);
+  }
+  await assertPending();
 
-  const readinessUrl = `http://127.0.0.1:${SETTINGS.PORT}/health/ready`;
-  await assert.rejects(fetch(readinessUrl, { signal: t.signal }), (error: unknown) => {
-    assert.ok(error instanceof TypeError);
-    assert.match(String(error.cause), /ECONNREFUSED/);
-    return true;
-  });
-
-  const { publicKey } = await generateKeyPair("RS256");
+  const { publicKey, privateKey } = await generateKeyPair("RS256");
   child.send({ keys: [await exportJWK(publicKey)] });
-  assert.equal((await messages.next()).value?.[0], "started");
-  const ready = await fetch(readinessUrl, { signal: t.signal });
+  assert.equal((await messages.next()).value?.[0], "ready");
+  const ready = await get("/health/ready");
   assert.equal(ready.status, 200);
   assert.deepEqual(await ready.json(), {
     status: "ok",
     revision: SETTINGS.K_REVISION,
     commit: SETTINGS.SDP_BUILD_SHA,
   });
+  assert.equal((await get(wallets)).status, 401);
+  assert.equal((await get(credentials)).status, 401);
+
+  // A valid caller reaches the endpoint allowlist without contacting a provider.
+  const token = await new SignJWT({ email: API_CALLER, email_verified: true })
+    .setProtectedHeader({ alg: "RS256" })
+    .setIssuer("https://accounts.google.com")
+    .setAudience(SETTINGS.SAFE_PROXY_AUDIENCE)
+    .setIssuedAt(158)
+    .setExpirationTime(3758)
+    .sign(privateKey);
+  const response = await get("/privy/devnet/v1/undeclared", token);
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), { error: "sdp_safe_proxy_endpoint_not_allowed" });
 });
 
-it("backs off between key fetches and exits after five failures", {
-  timeout: 10_000,
-}, async (t) => {
-  const child = startupWithKeyFailures(5);
+it("shuts down cleanly during the key retry delay", { timeout: 10_000 }, async (t) => {
+  const child = startWithMockGoogle();
   t.after(() => {
-    child.kill();
+    child.kill("SIGKILL");
   });
-  const fetchTimes: unknown[] = [];
-  child.on("message", (message) => fetchTimes.push(message));
-  const [code] = await once(child, "close", { signal: t.signal });
-  assert.equal(code, 1);
-  assert.deepEqual(fetchTimes, [0, 2_000, 6_000, 14_000, 30_000]);
+  const messages = on(child, "message", { signal: t.signal, close: ["exit"] });
+  assert.equal((await messages.next()).value?.[0], 0);
+  child.send("pause");
+  assert.equal((await messages.next()).value?.[0], "sleeping");
+  const closed = once(child, "close", { signal: t.signal });
+  child.kill("SIGTERM");
+  assert.deepEqual(await closed, [0, null]);
 });
 
 it("the deployed entry does not start off Cloud Run, and the local entry does not start on it", async () => {
