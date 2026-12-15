@@ -37,6 +37,7 @@ export async function refreshEarnCustomerRoutes(env: Env) {
     {
       sourceType: "address",
       rowsReadAt: markVaultPositionRowsRead(),
+      commitment: "finalized",
       minimumSlotByPositionId: new Map(
         routes.map((route) => [route.build_id, Number(height.absoluteSlot)])
       ),

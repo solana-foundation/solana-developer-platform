@@ -27,6 +27,7 @@ export async function watchEarnCustomerRoute(tx: DatabaseExecutor, record: Opera
                   provider, vault_address, token_mint, share_mint)
      DO UPDATE SET build_id = EXCLUDED.build_id, strategy_id = EXCLUDED.strategy_id,
        last_valid_block_height = GREATEST(route.last_valid_block_height, EXCLUDED.last_valid_block_height),
+       status = CASE WHEN route.status = 'archived' THEN 'pending' ELSE route.status END,
        next_check_at = now()`,
     [
       operation.buildRef.id,
@@ -52,7 +53,7 @@ export function listActiveCustomerRoutes(db: DatabaseExecutor, scope: OperationS
   return db.queryMany<CustomerRoute>(
     `SELECT owner_address, strategy_id, provider, vault_address, token_mint, share_mint
        FROM earn_customer_routes
-      WHERE organization_id = ? AND project_id = ? AND environment = ? AND active`,
+      WHERE organization_id = ? AND project_id = ? AND environment = ? AND status = 'active'`,
     [scope.organizationId, scope.projectId, scope.environment]
   );
 }
@@ -71,7 +72,7 @@ export function claimCustomerRoutes(db: DatabaseExecutor, environment: SdpEnviro
        UPDATE earn_customer_routes AS route SET next_check_at = now() + interval '1 minute'
         WHERE build_id IN (
           SELECT build_id FROM earn_customer_routes
-           WHERE environment = ? AND next_check_at <= now()
+           WHERE environment = ? AND status <> 'archived' AND next_check_at <= now()
            ORDER BY next_check_at, build_id LIMIT 128 FOR UPDATE SKIP LOCKED
         )
         RETURNING route.build_id, route.owner_address, route.strategy_id, route.provider,
@@ -92,7 +93,7 @@ export async function reconcileCustomerRoutes(
     `MERGE INTO earn_customer_routes r
      USING jsonb_to_recordset(?::jsonb)
        AS o(build_id text, lease timestamptz, held boolean, expired boolean)
-        ON r.build_id = o.build_id AND r.next_check_at = o.lease
+        ON r.build_id = o.build_id AND r.next_check_at = o.lease AND r.status <> 'archived'
      WHEN MATCHED AND o.expired AND (NOT o.held OR EXISTS (
        SELECT 1 FROM earn_positions p
         WHERE p.organization_id = r.organization_id AND p.project_id = r.project_id
@@ -104,8 +105,9 @@ export async function reconcileCustomerRoutes(
             SELECT 1 FROM earn_movements m WHERE m.position_id = p.id
               AND m.direction = 'deposit' AND m.status = 'finalized'
           ))
-     )) THEN DELETE
-     WHEN MATCHED AND r.active <> o.held THEN UPDATE SET active = o.held`,
+     )) THEN UPDATE SET status = 'archived'
+     WHEN MATCHED AND (r.status = 'active') <> o.held
+       THEN UPDATE SET status = CASE WHEN o.held THEN 'active' ELSE 'pending' END`,
     [JSON.stringify(observations)]
   );
 }

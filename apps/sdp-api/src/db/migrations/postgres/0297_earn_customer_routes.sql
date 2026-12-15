@@ -12,13 +12,14 @@ CREATE TABLE earn_customer_routes (
   token_mint TEXT NOT NULL,
   share_mint TEXT NOT NULL,
   last_valid_block_height NUMERIC NOT NULL,
-  active BOOLEAN NOT NULL DEFAULT FALSE,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'archived')),
   next_check_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (organization_id, project_id, environment, owner_address,
           provider, vault_address, token_mint, share_mint)
 );
 CREATE INDEX earn_customer_routes_due
-  ON earn_customer_routes (environment, next_check_at, build_id);
+  ON earn_customer_routes (environment, next_check_at, build_id)
+  WHERE status <> 'archived';
 
 ALTER TABLE earn_customer_routes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE earn_customer_routes FORCE ROW LEVEL SECURITY;

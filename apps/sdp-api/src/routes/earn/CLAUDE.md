@@ -320,9 +320,10 @@ Queue escrow and intermediate holdings cannot disappear as zero positions.
 
 The dashboard's `includeCustomerRoutes=true` adds observed owner deposits to
 the project-wide address summary only. Each new preparation watches that
-wallet and instrument, even if unsigned. The cluster cron maintains membership
-in `earn_customer_routes` and the dashboard reads amounts live. A tracked
-holding wins over a watch. A read failure never proves an exit.
+wallet and instrument, even if unsigned. The cluster cron uses finalized
+balances to update `earn_customer_routes`. A finalized zero after blockhash
+expiry archives the watch until a new preparation. The dashboard reads
+amounts live. A tracked holding wins over a watch.
 
 Summary totals cover the whole selected scope, not just a position page.
 Unavailable values remain absent; a partial total cannot appear complete.

@@ -1,6 +1,6 @@
 import { SigningError } from "@sdp/custody/signing";
 import { RpcUnavailableError } from "@sdp/rpc/errors";
-import { observeRpcRead } from "@sdp/rpc/read-context";
+import { currentMinimumRpcSlot, observeRpcRead, prepareRpcRead } from "@sdp/rpc/read-context";
 import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { EARN_LIVE_VAULT_WITHDRAWAL_REQUEST_STATUSES } from "@sdp/types/earn";
@@ -698,7 +698,7 @@ describe("Earn customer balances", () => {
   const dashboard = (path = customers, auth = tenant) =>
     app.request(`/v1/${path}`, { headers: clerkHeaders(auth.token, auth.project.id) }, requestEnv);
   const routes = () =>
-    getDb(env).queryMany("SELECT owner_address, strategy_id, active FROM earn_customer_routes");
+    getDb(env).queryMany("SELECT owner_address, strategy_id, status FROM earn_customer_routes");
   let balance = "1100";
   let slot = 150;
   beforeEach(() => {
@@ -708,7 +708,15 @@ describe("Earn customer balances", () => {
       partial: true,
     }).mockReturnValue({ readVaultPositions: mocks.readPositions });
     mocks.readPositions.mockImplementation(async () => {
-      observeRpcRead({ method: "getMultipleAccounts" }, { result: { context: { slot } } });
+      const read = prepareRpcRead({
+        method: "getMultipleAccounts",
+        params: [[owner], { commitment: "confirmed" }],
+      });
+      if (currentMinimumRpcSlot() !== undefined)
+        expect(read).toMatchObject({
+          params: [[owner], { commitment: "finalized", minContextSlot: 150 }],
+        });
+      observeRpcRead(read, { result: { context: { slot } } });
       return [
         {
           owner,
@@ -736,7 +744,7 @@ describe("Earn customer balances", () => {
     await prepare();
     expect((await request("earn/deposit", "POST", depositBody("100"), "another")).status).toBe(202);
     expect(await routes()).toEqual([
-      { owner_address: owner, strategy_id: strategyId, active: false },
+      { owner_address: owner, strategy_id: strategyId, status: "pending" },
     ]);
     expect(await (await dashboard()).json()).toMatchObject({
       data: { summary: { positionCount: 0 } },
@@ -821,20 +829,29 @@ describe("Earn customer balances", () => {
     await expect(refresh()).rejects.toThrow("Could not read");
     mocks.readPositions.mockResolvedValueOnce([]);
     await expect(refresh()).rejects.toThrow("Could not read");
-    expect(await routes()).toEqual([expect.objectContaining({ active: true })]);
+    expect(await routes()).toEqual([expect.objectContaining({ status: "active" })]);
     mocks.readPositions.mockRejectedValueOnce(new Error("provider unavailable"));
     expect(await (await dashboard()).json()).toMatchObject({
       data: { summary: { positionCount: 1, unavailablePositionCount: 1 } },
     });
     slot = 150;
     await refresh();
-    expect(await routes()).toEqual([]);
+    expect(await routes()).toEqual([expect.objectContaining({ status: "archived" })]);
     balance = "500";
+    mocks.readPositions.mockClear();
+    await refresh();
+    expect(mocks.readPositions).not.toHaveBeenCalled();
     await prepare(); // Replaying the same idempotency key cannot restart the retired watch.
     expect(await (await dashboard()).json()).toMatchObject({
       data: { summary: { walletCount: 0 } },
     });
-    expect(await routes()).toEqual([]);
+    expect(await routes()).toEqual([expect.objectContaining({ status: "archived" })]);
+    expect((await request("earn/deposit", "POST", depositBody("10"), "restart")).status).toBe(202);
+    expect(await routes()).toEqual([expect.objectContaining({ status: "pending" })]);
+    await refresh();
+    expect(await (await dashboard()).json()).toMatchObject({
+      data: { summary: { totalsByToken: [{ tokenValue: "500" }] } },
+    });
   });
 
   it("lets /submit take over the same balance without double counting or another broadcast", async () => {
@@ -867,7 +884,7 @@ describe("Earn customer balances", () => {
       [finalizedAt, finalizedAt, finalizedAt, owner]
     );
     await refresh();
-    expect(await routes()).toEqual([]);
+    expect(await routes()).toEqual([expect.objectContaining({ status: "archived" })]);
     expect(await (await dashboard()).json()).toMatchObject({
       data: { summary: { positionCount: 1 } },
     });
@@ -888,7 +905,7 @@ describe("Earn customer balances", () => {
     expect(await routes()).toHaveLength(1);
     balance = "0";
     await refresh();
-    expect(await routes()).toEqual([]);
+    expect(await routes()).toEqual([expect.objectContaining({ status: "archived" })]);
   });
 });
 
