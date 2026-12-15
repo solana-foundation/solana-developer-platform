@@ -2018,7 +2018,7 @@ async function admitCollectionDestination(input: {
       counterpartyId: input.recurringPayment.counterparty_id,
       counterpartyAccountId: input.recurringPayment.counterparty_account_id,
     });
-    // An account whose address changed since activation is unavailable to
+    // An account whose address changed since the schedule recorded it is unavailable to
     // this schedule: its plan pays only the address it recorded.
     if (resolved.destinationAddress === input.recurringPayment.destination_address) return;
   } catch (error) {

@@ -293,7 +293,7 @@ export function registerCounterpartyPaths(registry: OpenAPIRegistry) {
     summary: "Update counterparty account",
     operationId: "updateCounterpartyAccount",
     description:
-      "Updates a counterparty payment account. At least one field must be provided. Changing details to an address already on another of the counterparty's active accounts answers 409 `CONFLICT`. A recurring payment keeps paying the address it recorded at activation, so changing the address of an account a recurring payment pays pauses that schedule at its next collection with `pausedReason` `destination_unavailable`; cancel it and create a new one for the new address.",
+      "Updates a counterparty payment account. At least one field must be provided. Changing details to an address already on another of the counterparty's active accounts answers 409 `CONFLICT`. A recurring payment pays only the address it recorded when it was created. After you change the address of an account a recurring payment pays, activating that schedule answers `409`, and an active one pauses at its next collection with `pausedReason` `destination_unavailable`; cancel it and create a new one for the new address.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,

@@ -1401,6 +1401,44 @@ describe("Payments routes — recurring", () => {
     expect(recurringExecutionCallCounts()).toEqual(calls);
   });
 
+  it("refuses to activate a schedule whose account address changed after it was created", async () => {
+    const created = await createRecurringPaymentFixture({
+      ...DEFAULT_RECURRING_FIXTURE,
+      headers: RECURRING_HEADERS,
+    });
+    const edited = await app.request(
+      `/v1/counterparties/${created.counterpartyId}/accounts/${created.counterpartyAccountId}`,
+      {
+        method: "PATCH",
+        headers: RECURRING_HEADERS,
+        body: JSON.stringify({
+          details: { network: "solana", address: TEST_SOLANA_ADDRESSES.wallet3 },
+        }),
+      },
+      env
+    );
+    expect(edited.status).toBe(200);
+    const before = await recurringExecutionSnapshot(created.id);
+    const calls = recurringExecutionCallCounts();
+
+    const activateRes = await app.request(
+      `/v1/payments/recurring-payments/${created.id}/activate`,
+      { method: "POST", headers: RECURRING_HEADERS, body: "{}" },
+      env
+    );
+
+    expect(activateRes.status).toBe(409);
+    expect(await activateRes.json()).toMatchObject({
+      error: {
+        code: "CONFLICT",
+        message:
+          "Recurring payment recipient is unavailable; cancel this schedule and create a new one",
+      },
+    });
+    expect(await recurringExecutionSnapshot(created.id)).toEqual(before);
+    expect(recurringExecutionCallCounts()).toEqual(calls);
+  });
+
   it("activates recurring payments through SDP API routes", async () => {
     const signAsFeePayerMock = recurringExecution.signAsFeePayerMock();
     const activationHeaders = {

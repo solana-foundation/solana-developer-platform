@@ -71,8 +71,9 @@ admitted prevents it from signing and pauses the recurring payment with
 still finish or recover, and earlier requests still replay their recorded
 outcomes.
 
-A schedule pays only the address it recorded at activation. Changing the address
-of an account a schedule pays pauses it the same way at its next collection.
+A schedule pays only the address it recorded when it was created. After you
+change the address of an account a schedule pays, activating the schedule answers
+`409`, and an active schedule pauses the same way at its next collection.
 
 The dashboard shows the pause reason and offers Cancel. Paused schedules can't
 be edited, so cancel the schedule and create a new one with an active recipient.
