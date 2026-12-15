@@ -94,10 +94,10 @@ Set both `SDP_API_BASE_URL` (server) and `NEXT_PUBLIC_SDP_API_BASE_URL` (browser
 in the Solana Foundation `sdp-web` Vercel project. Preview and the custom
 `dev` environment share the server setting. Check the browser setting in each.
 
-| Vercel environment | API origin | Expected release channel |
-| --- | --- | --- |
-| Preview and dev | `https://sdp-api-dev.solana.com` | `experimental` |
-| Stage (`app-preview.solana.com`) | `https://sdp-api-preview.solana.com` | `stable` |
+| Vercel environment               | API origin                           | Expected release channel |
+| -------------------------------- | ------------------------------------ | ------------------------ |
+| Preview and dev                  | `https://sdp-api-dev.solana.com`     | `experimental`           |
+| Stage (`app-preview.solana.com`) | `https://sdp-api-preview.solana.com` | `stable`                 |
 
 Before switching an environment, verify HTTPS on `/health/ready` returns
 `status: ready` and the expected `releaseChannel`. Rebuild the affected
