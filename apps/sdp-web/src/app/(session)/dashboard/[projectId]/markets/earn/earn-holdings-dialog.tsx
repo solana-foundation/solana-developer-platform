@@ -14,10 +14,7 @@ import { positionDisplayName } from "./earn-format";
 import { EARN_TRANSACTION_MODAL_FRAME } from "./earn-modal";
 import { earnMovementHolding } from "./earn-movement-status";
 import { earnQueryKeys } from "./earn-query-key";
-import {
-  type EarnWithdrawalRecovery,
-  recoverableWithdrawalPosition,
-} from "./earn-withdrawal-recovery";
+import { type EarnWithdrawalRecovery, reviewRecoveryPosition } from "./earn-withdrawal-recovery";
 import { isOpenVaultPosition } from "./holdings/holdings-allocation";
 
 /**
@@ -172,7 +169,7 @@ export function EarnHoldingsDialogs({
       const reviewing =
         operations?.find(({ id }) => id === dialog.operation.id) ?? dialog.operation;
       const holding = earnMovementHolding(reviewing, strategies, positions);
-      const recovery = recoverableWithdrawalPosition(reviewing, withdrawalRecovery);
+      const recovery = reviewRecoveryPosition(reviewing, withdrawalRecovery, positions);
       return (
         <EarnOperationReviewModal
           canAct={canWrite}

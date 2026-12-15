@@ -8,7 +8,14 @@ import {
   type Operation,
 } from "@sdp/types/operations";
 import type { StatusTone } from "@sdp/ui/status-text";
-import { EARN_OPERATION_STATUS_TONE, positionDisplayName } from "./earn-format";
+import type { MessageKey } from "@/i18n/messages";
+import type { TranslationValues } from "@/i18n/translate";
+import {
+  EARN_OPERATION_STATUS_TONE,
+  formatIntentAmount,
+  formatTickerAmount,
+  positionDisplayName,
+} from "./earn-format";
 import { earnStrategyReferenceKey } from "./earn-strategy";
 import { earnWithdrawalPositionIds, isWithdrawalPosition } from "./earn-withdrawal-recovery";
 
@@ -37,6 +44,18 @@ export type EarnMovementWord = (typeof EARN_MOVEMENT_WORDS)[number];
  * its blockhash expired: nothing moved, so it reads Expired rather than failed.
  */
 const TRANSACTION_EXPIRED = "TRANSACTION_EXPIRED";
+
+/**
+ * Whether an operation failed because its signed transaction never ran before its blockhash
+ * expired (`TRANSACTION_EXPIRED`): nothing moved, so Activity reads it Expired and Needs action
+ * Deposit expired, never as a failure.
+ *
+ * @param operation - An operation from the shared feed.
+ * @returns Whether it failed by expiring.
+ */
+export function failedByExpiry(operation: Pick<Operation, "status" | "error">): boolean {
+  return operation.status === "failed" && operation.error?.code === TRANSACTION_EXPIRED;
+}
 
 /** A movement's word and the tone it reads in, for its `StatusText`. */
 interface EarnMovementStatusText {
@@ -293,7 +312,7 @@ export function earnMovementStatus(
       }
       break;
     case "failed":
-      if (operation.error?.code === TRANSACTION_EXPIRED) word = "expired";
+      if (failedByExpiry(operation)) word = "expired";
       else word = deposit ? "depositFailed" : "withdrawalFailed";
       break;
     case "cancelled":
@@ -330,6 +349,26 @@ export function movementTokenAmount(
   return intent.amount.kind === "token" || intent.amount.kind === "intermediate"
     ? intent.amount
     : undefined;
+}
+
+/**
+ * A movement's amount with its ticker ("200.00 USDC"): the token amount it moved or asked
+ * (`movementTokenAmount`), else what it asked in shares or as everything (`formatIntentAmount`).
+ *
+ * @param operation - The operation behind the movement.
+ * @param locale - The viewer's locale.
+ * @param t - The translator, for a withdrawal asked as everything.
+ * @returns The amount as a list states it.
+ */
+export function formatMovementTickerAmount(
+  operation: Pick<Operation, "intent" | "result">,
+  locale: string,
+  t: (key: MessageKey, values?: TranslationValues) => string
+): string {
+  const token = movementTokenAmount(operation);
+  return token
+    ? formatTickerAmount(token.value, token.mint, locale)
+    : formatIntentAmount(operation.intent, locale, t);
 }
 
 /**

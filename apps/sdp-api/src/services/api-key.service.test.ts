@@ -246,6 +246,19 @@ describe("ApiKeyService.updateApiKey", () => {
     expect(db.runs[0].values).toEqual(["renamed", "key_1", "org_1", "prj_1"]);
   });
 
+  it("normalizes the expiry before writing an update", async () => {
+    const db = new RecordingDb();
+    const service = new ApiKeyService(db, TEST_SCOPE);
+
+    await service.updateApiKey({
+      ...base,
+      actorRole: "admin",
+      expiresAt: "2099-01-01T04:30:00+05:30",
+    });
+
+    expect(db.runs[0].values).toEqual(["2098-12-31T23:00:00.000Z", "key_1", "org_1", "prj_1"]);
+  });
+
   it("stores replaced grants in registry order, deduplicated", async () => {
     const db = new RecordingDb();
     const service = new ApiKeyService(db, TEST_SCOPE);

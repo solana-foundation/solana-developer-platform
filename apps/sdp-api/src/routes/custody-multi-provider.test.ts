@@ -140,7 +140,6 @@ async function seedActivePrivyConnection(suffix: string) {
       connectionId,
       credentialId,
       createdBy: TEST_USER.id,
-      stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "ciphertext" },
       providerAccountFingerprint: `sha256:${credentialId}`,
       lastCheckStatus: "success",
       wallets: [

@@ -6,6 +6,8 @@ const NOW = Date.parse("2026-12-09T12:00:00.000Z");
 describe("apiKeyExpiry", () => {
   it.each([
     ["no expiry", null, { kind: "none" }],
+    ["unreadable expiry", "2026-02-31T12:00:00.000Z", { kind: "expired", at: null }],
+    ["legacy UTC expiry", "2026-12-09 12:00:00", { kind: "expired", at: "2026-12-09 12:00:00" }],
     [
       "a millisecond past now",
       "2026-12-09T11:59:59.999Z",
@@ -14,7 +16,7 @@ describe("apiKeyExpiry", () => {
     [
       "at exactly now",
       "2026-12-09T12:00:00.000Z",
-      { kind: "soon", at: "2026-12-09T12:00:00.000Z", remainingMs: 0 },
+      { kind: "expired", at: "2026-12-09T12:00:00.000Z" },
     ],
     [
       "a millisecond ahead",

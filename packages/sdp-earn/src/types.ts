@@ -38,6 +38,8 @@ export interface EarnRuntimeEnvironment {
    */
   WISDOMTREE_API_KEY?: string;
   WISDOMTREE_SANDBOX_API_KEY?: string;
+  /** Read-only WisdomTree Fund Data key, independent of Connect OAuth. */
+  WISDOMTREE_DATASPAN_API_KEY?: string;
 }
 
 export interface EarnRuntimeContext {
@@ -362,6 +364,8 @@ export interface EarnVaultTransactionPlan {
   instructions: EarnVaultInstruction[];
   /** Address lookup tables the caller should apply when compiling. */
   lookupTables: string[];
+  /** Use only when a plan without required tables exceeds the packet limit. */
+  lookupTableIfOversized?: string;
   /**
    * Asset addresses observed from the live vault state used to build this plan.
    *
@@ -926,6 +930,8 @@ export interface EarnVaultDirectProvider extends EarnVaultProvider {
    * Live positions. Read from chain per call and never persisted — positions are
    * provider truth (ADR 0002), and for a vault-direct provider "the provider" is
    * the chain itself.
+   * A partial multi-vault read can reject with `PartialEarnVaultPositionReadError`
+   * to carry verified snapshots without treating failed reads as absent holdings.
    */
   readVaultPositions(
     ctx: EarnRuntimeContext,
@@ -993,6 +999,8 @@ export interface EarnProviderRedemptionModesProvider extends EarnVaultWithdrawPr
 }
 
 export interface EarnDepositEligibilityInput {
+  /** Only immediately before buildVaultDeposit, which checks its own destination. */
+  phase?: "before_build";
   /** API-resolved customer identity, never supplied directly by an API caller. */
   customer?: { moderatorReference: string; customerReference: string };
   /** The strategy's `providerReference` (for WisdomTree, the fund's mint). */

@@ -151,6 +151,7 @@ export function forwardRoutes(options: {
     requestLogEntry.provider = match.provider;
     requestLogEntry.cluster = match.cluster;
     requestLogEntry.endpoint = `${endpoint.method} ${endpoint.path}`;
+    requestLogEntry.resource = match.resource;
 
     const source = credentialSource(
       c.req.header(SAFE_PROXY_CREDENTIAL_REF_HEADER),
@@ -158,6 +159,13 @@ export function forwardRoutes(options: {
       endpoint
     );
     requestLogEntry.custody_mode = source.mode;
+    if (source.mode === "byok") {
+      const version = options.credentialStore.versionOf(source.ref);
+      if (version !== null) {
+        requestLogEntry.credential_id = version.credentialId;
+        requestLogEntry.credential_version = version.version;
+      }
+    }
     if (!inReleaseChannel(match.provider, source.mode)) {
       throw forbidden("provider_not_in_release_channel");
     }

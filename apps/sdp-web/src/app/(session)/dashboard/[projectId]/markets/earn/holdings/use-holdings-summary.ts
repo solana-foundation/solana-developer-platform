@@ -182,7 +182,8 @@ function useStrategiesMovedSinceRead(
 export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
   const cluster = useSolanaCluster();
   const shelf = useEarnStrategies({ refreshIntervalMs: HOLDINGS_SHELF_REFRESH_MS });
-  const balances = useHoldingsBalances(EMPTY_HOLDINGS_ACTIVITIES);
+  const { operations } = useEarnOperations();
+  const balances = useHoldingsBalances(EMPTY_HOLDINGS_ACTIVITIES, operations);
   const {
     lastCertifiedPositionSummary,
     positions,
@@ -222,8 +223,6 @@ export function useHoldingsSummary({ includePortfolioApy = false } = {}) {
       positionsError ? undefined : holdingsEarnedUsd(positionSummary, shelfScope.strategyKeys),
     [positionSummary, positionsError, shelfScope]
   );
-  // The feed every Earn surface reads (one shared key, no request of its own here).
-  const { operations } = useEarnOperations();
   const inFlight = useMemo(
     () => earnCustodyStrategiesInFlight(operations, strategies, positions),
     [operations, positions, strategies]

@@ -1,6 +1,10 @@
 "use client";
 
 import type { EarnStrategyWithCapabilities } from "@sdp/types/earn-core";
+import {
+  isEarnDepositEligibilityRetryAllowed,
+  isEarnDepositOnboardingOffered,
+} from "@sdp/types/earn-deposit-eligibility";
 import type { Operation } from "@sdp/types/operations";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
@@ -18,11 +22,9 @@ import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useZodForm } from "@/lib/use-zod-form";
 import { EarnActionSection } from "./earn-action-section";
+import { earnAmountError, earnAmountSchema } from "./earn-amount";
 import { isPositiveDecimal } from "./earn-decimal";
-import {
-  earnDepositFundingMints,
-  earnVaultDepositOnlyEnvironment,
-} from "./earn-deposit-availability";
+import { earnDepositFundingMints } from "./earn-deposit-availability";
 import {
   depositPayment,
   exceedsSpendable,
@@ -54,8 +56,13 @@ import {
   EarnSwapRouteRow,
   useEarnDepositConsentLine,
 } from "./earn-operation-review";
+import { EarnProviderOnboardingLink } from "./earn-provider-onboarding-link";
 import { earnDepositOutcome } from "./earn-section-outcome";
-import { EARN_SLIPPAGE_PRESETS_BPS, EARN_SLIPPAGE_RANGE_BPS } from "./earn-slippage";
+import {
+  EARN_SLIPPAGE_PRESETS_BPS,
+  EARN_SLIPPAGE_RANGE_BPS,
+  earnSlippageOf,
+} from "./earn-slippage";
 import {
   EarnAmountField,
   EarnFormField,
@@ -149,13 +156,7 @@ export function EarnDepositSection({
             }
           />
         }
-        fields={
-          <EarnDepositFields
-            canImportFireblocks={canImportFireblocks}
-            form={form}
-            strategy={strategy}
-          />
-        }
+        fields={<EarnDepositFields canImportFireblocks={canImportFireblocks} form={form} />}
         headingRef={headingRef}
         kind="deposit"
         note={depositNote(section, t)}
@@ -198,29 +199,21 @@ function depositNote(section: EarnSectionOperation, t: ReturnType<typeof useTran
   return undefined;
 }
 
-const POSITIVE_AMOUNT = "DashboardEarn.core.positiveAmount" satisfies MessageKey;
-
 /**
  * The deposit's details step as entered. The amount must be a positive decimal; the tolerance
  * is its control's, checked as it changes.
  */
-const depositFormSchema = z
-  .object({
-    /** The funding wallet; null until chosen, meaning the first eligible one. */
-    walletId: z.string().nullable(),
-    /** The token it pays with; null, or one the wallet cannot pay in, means the deposit mint. */
-    mint: z.string().nullable(),
-    amount: z.string(),
-    /** The token the amount was entered in; null until one is. */
-    amountMint: z.string().nullable(),
-    /** The tolerance as chosen; null takes the default for how the deposit funds. */
-    slippage: earnDepositSlippageChoiceSchema.nullable(),
-  })
-  .superRefine((values, ctx) => {
-    if (!isPositiveDecimal(values.amount)) {
-      ctx.addIssue({ code: "custom", path: ["amount"], message: POSITIVE_AMOUNT });
-    }
-  });
+const depositFormSchema = z.object({
+  /** The funding wallet; null until chosen, meaning the first eligible one. */
+  walletId: z.string().nullable(),
+  /** The token it pays with; null, or one the wallet cannot pay in, means the deposit mint. */
+  mint: z.string().nullable(),
+  amount: earnAmountSchema,
+  /** The token the amount was entered in; null until one is. */
+  amountMint: z.string().nullable(),
+  /** The tolerance as chosen; null takes the default for how the deposit funds. */
+  slippage: earnDepositSlippageChoiceSchema.nullable(),
+});
 
 type DepositFormValues = z.input<typeof depositFormSchema>;
 
@@ -266,11 +259,13 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
   const workspace = useOptionalDashboardWorkspace();
   const { wallets } = useEarnFundingWallets();
   const amountId = useId();
-  const form = useZodForm(
-    depositFormSchema,
-    { walletId: null, mint: null, amount: "", amountMint: null, slippage: null },
-    (message) => (message === POSITIVE_AMOUNT ? t(POSITIVE_AMOUNT) : message)
-  );
+  const form = useZodForm(depositFormSchema, {
+    walletId: null,
+    mint: null,
+    amount: "",
+    amountMint: null,
+    slippage: null,
+  });
   const { values } = form;
   const [slippageOpen, setSlippageOpen] = useState(false);
   const { eligibleWallets, selectedWallet, selectedWalletRow } = useDepositWallet(
@@ -298,16 +293,25 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
   // terms go: they say what Submit sends, and a submission whose answer was lost has spent the
   // token yet retries under them.
   if (values.amountMint !== null && values.amountMint !== tokenMint) {
-    form.setFields({ amount: "", amountMint: null });
+    edit({ amount: "", amountMint: null });
   }
   const swapOutputMint =
     tokenMint !== undefined && tokenMint !== depositMint ? depositMint : undefined;
   const swap = swapOutputMint !== undefined;
-  const tolerance = depositSlippageOf(strategy, values.slippage, swap);
+  const tolerance =
+    section.operation?.intent.kind === "earn.deposit"
+      ? earnSlippageOf(section.operation.intent.slippageBps, undefined)
+      : depositSlippageOf(strategy, values.slippage, swap);
   // What the chosen wallet holds of the chosen token, from the read the hint shows.
   const spendable =
     tokenMint === undefined ? undefined : walletSpendable(selectedWalletRow, tokenMint);
   const overBalance = exceedsSpendable(values.amount, spendable);
+  const amountError = earnAmountError(
+    values.amount,
+    form.errors.amount,
+    tokenMint === undefined ? undefined : fundingMintDecimals(selectedWalletRow, tokenMint),
+    t
+  );
 
   function edit(patch: Partial<DepositFormValues>) {
     // Nobody edits a locked field: a change then is a select settling after a read took its
@@ -322,7 +326,7 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
     // Enter in a field prepares only while nothing is: the quoted terms never re-prepare on it.
     if (section.step !== "details" || section.pending) return;
     const parsed = form.validate();
-    if (!parsed.ok) {
+    if (!parsed.ok || amountError !== undefined) {
       document.getElementById(amountId)?.focus();
       return;
     }
@@ -336,13 +340,13 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
       amount: { mint: tokenMint, value: parsed.data.amount },
       slippageBps: tolerance.bps,
     });
-    void section.run(fingerprint, intent);
+    void section.run(fingerprint, intent, eligibility.recheckOnRefusal);
   }
 
   return {
     amountId,
     amount: values.amount,
-    amountError: form.errors.amount,
+    amountError,
     eligibleWallets,
     eligibility,
     // Read, and the project has none: nothing to choose, so the section says where to make one.
@@ -361,6 +365,7 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
       selectedWallet === undefined ||
       tokenMint === undefined ||
       !eligibility.reviewAllowed ||
+      amountError !== undefined ||
       overBalance ||
       tolerance.invalid,
     chooseWallet: (id: string) => edit({ walletId: id }),
@@ -381,32 +386,16 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
 
 type EarnDepositForm = ReturnType<typeof useEarnDepositForm>;
 
-/**
- * What a deposit takes: a note when no sandbox runs the strategy, since its first deposit is a
- * real one; From; Pay with; then the amount.
- */
 function EarnDepositFields({
   canImportFireblocks,
   form,
-  strategy,
 }: {
   canImportFireblocks: boolean;
   form: EarnDepositForm;
-  strategy: EarnStrategyWithCapabilities;
 }) {
-  const t = useTranslations();
-  const workspace = useOptionalDashboardWorkspace();
   const walletActions = useFundingWalletActions(canImportFireblocks);
-  const noRehearsal =
-    workspace?.sdpEnvironment === "production" &&
-    earnVaultDepositOnlyEnvironment(strategy.provider) === "production";
   return (
     <>
-      {noRehearsal ? (
-        <Callout title={t("DashboardEarn.core.noRehearsalTitle")} variant="info">
-          {t("DashboardEarn.core.noRehearsal", { name: strategy.name })}
-        </Callout>
-      ) : null}
       {form.noWallets ? (
         <EarnNoFundingWallets walletActions={walletActions} />
       ) : (
@@ -561,6 +550,8 @@ function EarnDepositAmountField({ form }: { form: EarnDepositForm }) {
   let hint: string | undefined;
   if (amountError !== undefined) {
     hint = amountError;
+  } else if (overBalance && spendable !== undefined && !isPositiveDecimal(spendable)) {
+    hint = t("DashboardEarn.core.noDepositBalance", { symbol });
   } else if (available !== undefined) {
     hint = t(
       overBalance ? "DashboardEarn.core.amountOverBalance" : "DashboardEarn.core.amountAvailable",
@@ -576,9 +567,6 @@ function EarnDepositAmountField({ form }: { form: EarnDepositForm }) {
       id={form.amountId}
       invalid={amountError !== undefined || overBalance}
       label={t("DashboardEarn.core.amount")}
-      maxDecimals={
-        tokenMint === undefined ? undefined : fundingMintDecimals(selectedWalletRow, tokenMint)
-      }
       onChange={form.changeAmount}
       onMax={
         spendable !== undefined && isPositiveDecimal(spendable)
@@ -592,10 +580,8 @@ function EarnDepositAmountField({ form }: { form: EarnDepositForm }) {
 }
 
 /**
- * What the deposit comes to. Before Review: the tolerance, where the strategy takes one, who pays
- * the network fee and how a withdrawal pays. Once quoted: the swap's route, the shares it gets,
- * the tolerance, the fewest shares it accepts and the fees, from the terms under review. SDP pays
- * the network fee only where the strategy says so (`feeSponsored`) and the deposit swaps nothing.
+ * The deposit tolerance and withdrawal terms, plus the route, shares, minimum
+ * and costs from the prepared operation.
  */
 function EarnDepositSummary({
   form,
@@ -646,17 +632,7 @@ function EarnDepositSummary({
           {formatReviewAmount(operation.terms.minimum, strategy.shareMint, locale, t)}
         </DetailRow>
       ) : null}
-      {operation ? (
-        <EarnOperationCosts operation={operation} />
-      ) : (
-        <DetailRow fit="wrap" label={t("DashboardEarn.core.networkFee")}>
-          {t(
-            strategy.feeSponsored && form.swapOutputMint === undefined
-              ? "DashboardEarn.core.sdpPaysNetworkFee"
-              : "DashboardEarn.core.walletPaysNetworkFee"
-          )}
-        </DetailRow>
-      )}
+      {operation ? <EarnOperationCosts operation={operation} /> : null}
       {liquidity === undefined ? null : (
         <DetailRow fit="wrap" label={t("DashboardEarn.core.withdrawal")}>
           {liquidity}
@@ -696,12 +672,17 @@ function EarnDepositSlippageRow({
   }
   const { choice } = form.tolerance;
   if (choice === undefined) return null;
-  const help = t(
-    form.swapOutputMint === undefined
-      ? "DashboardEarn.core.slippageHelp"
-      : "DashboardEarn.core.slippageSwapHelp",
-    { provider: earnProviderLabel(strategy.provider) }
-  );
+  const depositProtected =
+    section.operation === undefined
+      ? strategy.depositSlippage !== null
+      : section.operation.terms.minimum !== null;
+  const swap = form.swapOutputMint !== undefined;
+  if (!depositProtected && !swap) return null;
+  const help = depositProtected
+    ? t(swap ? "DashboardEarn.core.slippageSwapHelp" : "DashboardEarn.core.slippageHelp", {
+        provider: earnProviderLabel(strategy.provider),
+      })
+    : t("DashboardEarn.core.slippageSwapOnlyHelp");
   return (
     <DetailRow
       fit="wrap"
@@ -730,9 +711,8 @@ function EarnDepositSlippageRow({
 }
 
 /**
- * Whether the issuer has cleared the chosen wallet, where the strategy gates deposits on it:
- * checking, not cleared (with the issuer's onboarding link) or unverifiable, each with Check again.
- * Nothing while no gate applies or the wallet is cleared.
+ * Shows where to onboard before selecting a wallet, then surfaces the live
+ * wallet verdict and the actions available to resolve it.
  */
 function EarnDepositEligibilityNotice({
   form,
@@ -746,17 +726,23 @@ function EarnDepositEligibilityNotice({
   // The issuer's own onboarding destination, published on the strategy's capability row: the
   // dashboard never names a gated provider itself.
   const onboarding = strategy.capabilities.depositEligibilityOnboarding;
+  if (!onboarding) return null;
   let message: MessageKey;
   switch (status) {
     case "not_required":
-    case "select_wallet":
     case "approved":
       return null;
+    case "select_wallet":
+      message = "DashboardEarn.core.eligibilityRequired";
+      break;
     case "checking":
       message = "DashboardEarn.core.eligibilityChecking";
       break;
     case "unavailable":
       message = "DashboardEarn.core.eligibilityUnavailable";
+      break;
+    case "fund_frozen":
+      message = "DashboardEarn.core.eligibilityFundFrozen";
       break;
     case "not_approved":
       message = "DashboardEarn.core.eligibilityNotApproved";
@@ -766,31 +752,27 @@ function EarnDepositEligibilityNotice({
       throw new Error(`Unexpected deposit eligibility state: ${exhaustive}`);
     }
   }
+  const canOnboard = isEarnDepositOnboardingOffered(status);
+  const canRetry = isEarnDepositEligibilityRetryAllowed(status);
   return (
     <Callout variant="info">
-      <p role="status">{t(message)}</p>
-      {status === "not_approved" && onboarding != null ? (
-        <a
-          className="mt-3 block underline"
-          href={onboarding.url}
-          rel="noopener noreferrer"
-          target="_blank"
-        >
-          {t("DashboardEarn.core.eligibilityOnboarding", { issuer: onboarding.label })}
-        </a>
+      <p role="status">{t(message, { issuer: onboarding.label })}</p>
+      {canOnboard || canRetry ? (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {canOnboard ? <EarnProviderOnboardingLink onboarding={onboarding} /> : null}
+          {canRetry ? (
+            <Button
+              disabled={form.locked}
+              onClick={() => void refresh()}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              {t("DashboardEarn.core.eligibilityRetry")}
+            </Button>
+          ) : null}
+        </div>
       ) : null}
-      {status === "checking" ? null : (
-        <Button
-          className="mt-3"
-          disabled={form.locked}
-          onClick={() => void refresh()}
-          size="sm"
-          type="button"
-          variant="outline"
-        >
-          {t("DashboardEarn.core.eligibilityRetry")}
-        </Button>
-      )}
     </Callout>
   );
 }

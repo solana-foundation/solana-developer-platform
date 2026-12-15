@@ -14,6 +14,13 @@ import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 
+// Seeded rows stand in for confirmed figures: the metrics refresh coverage
+// policy is swapped out so a covered row is not inserted awaiting_metrics.
+vi.mock("@/services/earn/strategy-figure-freshness", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/earn/strategy-figure-freshness")>()),
+  isCoveredByMetricsRefresh: vi.fn(() => false),
+}));
+
 const logEvent = vi.hoisted(() => vi.fn());
 
 vi.mock("@/runtime/money-path-events", async (importOriginal) => ({
@@ -123,6 +130,7 @@ describe("vault exposure cap: the ledger write gate", () => {
       });
     }
     await createPostgresEarnRepository(db).upsertStrategy({
+      observedAt: new Date().toISOString(),
       provider: "kamino",
       providerReference: VAULT,
       name: "Gate Vault",

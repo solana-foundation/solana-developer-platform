@@ -1,16 +1,18 @@
 import type { DatabaseClient as AppDb } from "@/db/client";
+import { appendStoredTimestampRange } from "@/db/postgres-utils";
 import type {
   RecordSecretRetirementInput,
   SecretRetirementRow,
   SecretRetirementsRepository,
 } from "./secret-retirement.repository";
 
+const RETIREMENT_DUE = "sdp_try_parse_timestamp(next_attempt_at) <= ?::timestamptz";
+
 function mapRow(row: Record<string, unknown>): SecretRetirementRow {
   return {
     id: row.id as string,
     organization_id: row.organization_id as string,
     source_id: (row.source_id as string | null) ?? null,
-    storage_backend: row.storage_backend as string,
     secret_ref: (row.secret_ref as string | null) ?? null,
     secret_version_ref: row.secret_version_ref as string,
     attempt_count: Number(row.attempt_count),
@@ -41,9 +43,9 @@ export async function insertSecretRetirement(
   await exec
     .prepare(
       `INSERT INTO secret_retirements
-         (id, organization_id, source_id, storage_backend, secret_ref, secret_version_ref,
+         (id, organization_id, source_id, secret_ref, secret_version_ref,
           last_error, next_attempt_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, sdp_iso_now()))
+       VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, sdp_iso_now()))
        ON CONFLICT (secret_version_ref) DO UPDATE
          SET last_error = EXCLUDED.last_error,
              next_attempt_at = COALESCE(?, secret_retirements.next_attempt_at),
@@ -53,7 +55,6 @@ export async function insertSecretRetirement(
       `wf_secret_retirement_${crypto.randomUUID()}`,
       input.organizationId,
       input.sourceId,
-      input.storageBackend,
       input.secretRef,
       input.secretVersionRef,
       input.error,
@@ -101,14 +102,24 @@ export function createPostgresSecretRetirementsRepository(db: AppDb): SecretReti
     },
 
     async listDueRetirements(params) {
+      const clauses: string[] = [];
+      const values: unknown[] = [];
+      appendStoredTimestampRange(
+        "next_attempt_at",
+        { from: undefined, to: params.dueBefore },
+        clauses,
+        values
+      );
       const result = await db
         .prepare(
-          `SELECT * FROM secret_retirements
-             WHERE next_attempt_at <= ?
-             ORDER BY next_attempt_at ASC
+          `SELECT id, organization_id, source_id, secret_ref, secret_version_ref,
+                  attempt_count, last_error, next_attempt_at, created_at, updated_at
+             FROM secret_retirements
+             WHERE ${clauses.join(" AND ")}
+             ORDER BY sdp_try_parse_timestamp(next_attempt_at), id
              LIMIT ?`
         )
-        .bind(params.dueBefore, params.limit)
+        .bind(...values, params.limit)
         .all<Record<string, unknown>>();
       return result.results.map(mapRow);
     },
@@ -127,10 +138,10 @@ export function createPostgresSecretRetirementsRepository(db: AppDb): SecretReti
              SET attempt_count = attempt_count + 1,
                  next_attempt_at = ?,
                  updated_at = sdp_iso_now()
-           WHERE id = ? AND attempt_count = ?
+           WHERE id = ? AND attempt_count = ? AND ${RETIREMENT_DUE}
            RETURNING id`
         )
-        .bind(params.nextAttemptAt, params.id, params.expectedAttemptCount)
+        .bind(params.nextAttemptAt, params.id, params.expectedAttemptCount, params.dueBefore)
         .first<{ id: string }>();
       return Boolean(row);
     },

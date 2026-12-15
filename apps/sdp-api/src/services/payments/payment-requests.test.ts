@@ -1667,9 +1667,12 @@ describe("closeLapsedPaymentRequest while a payment is indexing", () => {
         const logSpy = vi.spyOn(moneyPathEvents, "logEvent");
         mockSignatures(signatureInfo(SIGNATURE, { blockTime: null, err: null }));
         setup();
+        const stuckSince = isoAgo(HOUR_MS + 60_000)
+          .slice(0, -1)
+          .replace("T", " ");
         const request = await storeScanPosition(
           await createRequest({ token: SOL_MINT, expiresAt: PAST }),
-          { stuckSignature: SIGNATURE, stuckSince: isoAgo(HOUR_MS + 60_000) }
+          { stuckSignature: SIGNATURE, stuckSince }
         );
 
         const result = await onSandbox(() => closeLapsedPaymentRequest(env, request));
@@ -1695,7 +1698,9 @@ describe("closeLapsedPaymentRequest while a payment is indexing", () => {
       mockSignatures(signatureInfo(SIGNATURE, { blockTime: null, err: null }));
       mockStatus(FINALIZED);
       validateTransferSpy.mockRejectedValue(new ValidateTransferError("Transaction not found"));
-      const stuckSince = isoAgo(50 * 60_000);
+      const stuckSince = isoAgo(50 * 60_000)
+        .slice(0, -1)
+        .replace("T", " ");
       const request = await storeScanPosition(
         await createRequest({ token: SOL_MINT, expiresAt: PAST }),
         { stuckSignature: SIGNATURE, stuckSince }

@@ -87,6 +87,19 @@ describe("rollback availability", () => {
     });
   });
 
+  it.each(["2026-09-09 14:20:00", "2026-02-31T14:20:00.000Z"])(
+    "is withheld for a reached or malformed deadline (%s)",
+    (expiresAt) => {
+      const lifecycle = makeLifecycle({
+        rollback: {
+          providerCredential: makeCredential({ id: "pcred_previous", status: "retired" }),
+          expiresAt,
+        },
+      });
+      expect(canRollBack(lifecycle, NOW)).toEqual({ available: false, reason: "expired" });
+    }
+  );
+
   it("is withheld once the published deadline has passed", () => {
     const lifecycle = makeLifecycle({
       rollback: {

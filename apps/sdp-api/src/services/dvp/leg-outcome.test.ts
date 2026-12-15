@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DvpTradeRow } from "@/db/repositories/dvp-trade.repository";
 import { buildDvpTradeRow } from "@/test/fixtures/dvp";
-import { deriveDvpLegOutcome } from "./leg-outcome";
+import { deriveDvpLegOutcome, observedAfterClose } from "./leg-outcome";
 
 /** A persisted trade with every address the same, which outcome derivation never reads. */
 function trade(overrides: Partial<DvpTradeRow>): DvpTradeRow {
@@ -25,6 +25,15 @@ const CLOSED_UNOBSERVED = {
   closedAt: "2026-09-10T00:01:00.000Z",
   observedAt: "2026-09-10T00:00:00.000Z",
 } as const satisfies Partial<DvpTradeRow>;
+
+describe("observedAfterClose", () => {
+  it("compares the observation and close as UTC instants", () => {
+    const closedAt = "2026-09-10 00:01:00";
+    expect(observedAfterClose({ closedAt, observedAt: "2026-09-10T01:01:00+01:00" })).toBe(true);
+    expect(observedAfterClose({ closedAt, observedAt: "2026-09-10T00:00:59.999Z" })).toBe(false);
+    expect(observedAfterClose({ closedAt, observedAt: "unreadable" })).toBe(false);
+  });
+});
 
 describe("deriveDvpLegOutcome", () => {
   it.each([

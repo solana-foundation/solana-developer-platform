@@ -11,6 +11,7 @@ import {
   type Blockhash,
   createNoopSigner,
   generateKeyPairSigner,
+  getAddressDecoder,
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
   type Signature,
@@ -21,6 +22,7 @@ import { fetchFailedError, rpcHttpError } from "@/test/helpers/rpc-errors";
 import { createVaultDeadline } from "./vault-deadline";
 import * as execution from "./vault-execution.service";
 import { VaultTransactionTooLargeError } from "./vault-execution.service";
+import type { VaultFeeMode } from "./vault-sponsorship";
 
 /** Each stage in the cluster scope a Sandbox request opens, as every caller runs it. */
 function inSandbox<TArgs extends unknown[], TResult>(
@@ -84,6 +86,21 @@ function feePayment(overrides: Partial<FeePaymentPort> = {}): FeePaymentPort {
     getSponsorshipConfiguration: vi.fn(),
     ...overrides,
   } as FeePaymentPort;
+}
+
+function depositFee(kind: VaultFeeMode["kind"], payer: Address): VaultFeeMode {
+  switch (kind) {
+    case "wallet-pays":
+      return { kind };
+    case "caller-provided":
+      return { kind, feePayer: payer };
+    case "sponsored":
+      return { kind, feePayment: feePayment(), sponsor: payer };
+    default: {
+      const exhaustive: never = kind;
+      throw new Error(`Unknown vault fee mode: ${String(exhaustive)}`);
+    }
+  }
 }
 
 function planForOwner(owner: Address): EarnVaultTransactionPlan {
@@ -402,6 +419,31 @@ describe("vault execution validation", () => {
     expect(result.fault).toBe("caller");
   });
 
+  it("preserves a standalone amount refusal and its raw program error", async () => {
+    const err = { InstructionError: [1, { Custom: 7026 }] };
+    const logs = [
+      "Program log: AnchorError occurred. Error Code: DepositAmountBelowMinimum. Error Number: 7026. Error Message: Amount below minimum.",
+    ];
+    simulateSend.mockResolvedValueOnce({ value: { err, logs } });
+
+    await expect(
+      simulateVaultPlan({
+        deadline: createVaultDeadline(),
+        expectedAssetIdentity: plan.assetIdentity,
+        plan,
+        owner: ownerAddress,
+        fee: { kind: "wallet-pays" },
+      })
+    ).resolves.toEqual({
+      ok: false,
+      fault: "caller",
+      standalone: true,
+      error: "This deposit is below the vault minimum.",
+      raw: JSON.stringify(err),
+      logs,
+    });
+  });
+
   it("translates a fee-payer simulation failure into a readable verdict", async () => {
     simulateSend.mockResolvedValueOnce({ value: { err: "AccountNotFound", logs: [] } });
 
@@ -464,6 +506,97 @@ describe("vault lookup-table reads", () => {
     });
   }
 
+  function tableResponse(addresses: readonly string[]) {
+    return {
+      context: { slot: 1n },
+      value: [
+        {
+          owner: "AddressLookupTab1e1111111111111111111111111",
+          executable: false,
+          lamports: 1n,
+          data: {
+            program: "address-lookup-table",
+            parsed: {
+              type: "lookupTable",
+              info: { addresses },
+            },
+            space: BigInt(56 + 32 * addresses.length),
+          },
+        },
+      ],
+    };
+  }
+
+  describe.each(["wallet-pays", "caller-provided", "sponsored"] as const)(
+    "%s direct deposits",
+    (kind) => {
+      // With the fixture's accounts and memo, these payloads reach 1,232
+      // bytes exactly. A second fee payer costs 32 key and 64 signature bytes.
+      const extra = kind === "wallet-pays" ? 0 : 96;
+      const payer = kind === "wallet-pays" ? ownerAddress : feePayerAddress;
+      it.each([
+        { dataBytes: 608 - extra, compact: false, reads: 0 },
+        { dataBytes: 609 - extra, compact: true, reads: 0 },
+        { dataBytes: 663 - extra, compact: true, reads: 0 },
+        { dataBytes: 664 - extra, compact: true, reads: 1 },
+      ])(
+        "uses only the compression needed for $dataBytes data bytes",
+        async ({ dataBytes, compact, reads }) => {
+          const accounts = Array.from({ length: 10 }, (_, index) =>
+            getAddressDecoder().decode(new Uint8Array(32).fill(index + 1))
+          );
+          const deposit: EarnVaultTransactionPlan = {
+            ...plan,
+            lookupTableIfOversized: lookupTable,
+            instructions: [
+              {
+                programAddress: "11111111111111111111111111111111",
+                accounts: [
+                  { address: ownerAddress, role: AccountRole.READONLY_SIGNER },
+                  ...accounts.map((key) => ({ address: key, role: AccountRole.READONLY })),
+                ],
+                data: Buffer.alloc(dataBytes).toString("base64"),
+              },
+            ],
+          };
+          const id = "earn_wallet_transaction_00000000-0000-4000-8000-000000000001";
+          const { plan: bound, compact: usedCompactMemo } = execution.bindDirectDeposit(
+            deposit,
+            id,
+            payer
+          );
+          expect(usedCompactMemo).toBe(compact);
+          expect(bound.instructions).toEqual(
+            execution.appendVaultRequestMemo(deposit, "strategy-deposit", id, { compact })
+              .instructions
+          );
+          lookupTableSend.mockResolvedValue(tableResponse(accounts));
+          const input = {
+            deadline: createVaultDeadline(),
+            expectedAssetIdentity: deposit.assetIdentity,
+            plan: bound,
+            owner: ownerAddress,
+          };
+          const fee = depositFee(kind, payer);
+          const simulation = await simulateVaultPlan({ ...input, fee });
+          if (!simulation.ok) throw new Error(simulation.error);
+          const unsigned = compileUnsignedVaultTransaction({
+            ...input,
+            feePayer: kind === "wallet-pays" ? undefined : payer,
+            prepared: simulation.prepared,
+          });
+          expect(lookupTableSend).toHaveBeenCalledTimes(reads);
+          expect(simulatedWire).toEqual([Buffer.from(unsigned.bytes).toString("base64")]);
+          if (dataBytes + extra === 608 || dataBytes + extra === 663)
+            expect(unsigned.bytes.length).toBe(1232);
+          expect(Object.keys(getTransactionDecoder().decode(unsigned.bytes).signatures)).toEqual(
+            kind === "wallet-pays" ? [ownerAddress] : [payer, ownerAddress]
+          );
+        }
+      );
+    }
+  );
+
   it("rethrows an exhausted transport failure without simulating an unprepared plan", async () => {
     vi.useFakeTimers();
     const failure = rpcHttpError(503);
@@ -490,24 +623,9 @@ describe("vault lookup-table reads", () => {
 
   it("recovers a transient read and uses the fetched table in the simulated transaction", async () => {
     vi.useFakeTimers();
-    lookupTableSend.mockRejectedValueOnce(fetchFailedError()).mockResolvedValue({
-      context: { slot: 1n },
-      value: [
-        {
-          owner: "AddressLookupTab1e1111111111111111111111111",
-          executable: false,
-          lamports: 1n,
-          data: {
-            program: "address-lookup-table",
-            parsed: {
-              type: "lookupTable",
-              info: { addresses: [plan.assetIdentity.depositTokenMint] },
-            },
-            space: 88n,
-          },
-        },
-      ],
-    });
+    lookupTableSend
+      .mockRejectedValueOnce(fetchFailedError())
+      .mockResolvedValue(tableResponse([plan.assetIdentity.depositTokenMint]));
 
     const result = expect(simulate()).resolves.toMatchObject({
       ok: true,

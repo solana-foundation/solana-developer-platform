@@ -52,9 +52,11 @@ export function ApiKeyExpiryText({
             aria-hidden="true"
             className="size-1.5 shrink-0 rounded-full border border-current"
           />
-          {t("DashboardCustody.apiKeysPage.expiredOn", {
-            date: formatKeyDate(locale, timeZone, expiry.at),
-          })}
+          {expiry.at === null
+            ? t("DashboardCustody.apiKeysPage.expiryExpired")
+            : t("DashboardCustody.apiKeysPage.expiredOn", {
+                date: formatKeyDate(locale, timeZone, expiry.at),
+              })}
         </StatusText>
       );
     default: {

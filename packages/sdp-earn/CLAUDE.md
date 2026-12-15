@@ -80,16 +80,16 @@ DATABASE_URL=postgresql://sdp:sdp@127.0.0.1:5433/sdp pnpm db:seed:local
   unless named in `DOPPLER_PRESERVE_ENV`.
 - **Environment** comes from the credential's project: an API key's, or the
   dashboard session's selected project.
-- **Sponsored vault movements** (`EARN_VAULT_FEE_SPONSORSHIP_ENABLED=true`, API
-  only) additionally need a Kora to sign against: `pnpm kora:local:up`, which
+- **Sponsored vault movements** use `EARN_VAULT_FEE_SPONSORSHIP_ENABLED=true`
+  on the API and operation worker. For local devnet, run `pnpm kora:local:up`, which
   hands the API `KORA_DEVNET_URL` via `.secrets/kora-local/api.env`. `infra/kora/kora.toml` already carries the Kamino program
   ids, every devnet Earn deposit mint in `allowed_tokens` (wSOL first) and
   `allow_create_account = true`, so the harness needs no edit (deployed devnet
   Kora carries the same allowlist and token set since sdp-infra#64 and
   PRO-1962, asserted by the `Kora / Live Smoke` shard on secret-bearing CI
-  runs). The harness image (e9bc391) has no `transfer_hook_policy`; the
-  deployed f0377c0 configs set it to `allow_all` so sign-only PYUSD/USDG
-  movements pass, see the comment in the toml before bumping the image. Its
+  runs). The harness runs the deployed image (f0377c0) and, like the deployed
+  configs, sets `transfer_hook_policy = "allow_all"` so sign-only PYUSD/USDG
+  movements pass. Its
   `SIGNER_PRIVATE_KEY` does need devnet SOL, because it pays the fee AND the
   share-ATA rent for real. The flag fails CLOSED, so a value
   the wrapper drops looks like "sponsorship silently did nothing" rather than an
@@ -222,7 +222,7 @@ dashboard follows discovery's answer. Its header has the rules, and
 | No Ondo rows in discovery                                                                                       | Ondo is off the Earn shelf (`EARN_SHELF`). Sync still stores its mainnet row and sandbox mirror; held positions and exits remain available. See the Ondo section below                                                                                                                                                                                                                                                                                                |
 | The Ondo pass fails with `Ondo assets API listed no usdy entry` or `Ondo USDY apy is not a non-negative number` | `ondo.finance/api/v1/assets` changed shape (the `usdy` entry or its numeric `apy` percent). Check the live body; the row keeps its last figures until fixed                                                                                                                                                                                                                                                                                                           |
 | No Ondo row in the sandbox MIRROR either, on a deployment with no mainnet RPC                                   | the production pass needs a mainnet RPC: the catalogue sync hands every on-chain read the preferred endpoint of the requested cluster's managed pool (`ctx.catalogueRpcUrl`, read by `resolveCatalogueRpcUrl`), with no process-default fallback. With no `SOLANA_RPC_<PROVIDER>_MAINNET_API_KEY_URL` the pass is a steady-state skip and the mirror converges to empty. A devnet-only beta mirrors only the keyless Kamino and Jupiter Lend; a local stack sets one. |
-| Deposit fails: "cannot pay the network fee" (raw `InvalidAccountForFee` or `AccountNotFound`)                   | the fee payer holds no SOL. SDP sponsors only custody-wallet movements, only where `EARN_VAULT_FEE_SPONSORSHIP_ENABLED` is set and the cluster has a Kora (ADR 0002, exit safety), and never a swap-funded deposit. Unsponsored, the caller's `feePayer` pays when named, else the source wallet. solana-core 4.5 (devnet) reports an unfunded payer as `InvalidAccountForFee`                                                                                        |
+| Deposit fails: "cannot pay the network fee" (raw `InvalidAccountForFee` or `AccountNotFound`)                   | the fee payer holds no SOL. Check the prepared operation's `terms.fees` for the payer. See ADR 0002 for the custody sponsorship scope and the mainnet activation window. The caller's `feePayer` or source wallet pays when wallet-funded. solana-core 4.5 (devnet) reports an unfunded payer as `InvalidAccountForFee`.                                                                                                                                              |
 
 ## Ondo — a TOKEN-HOLDING strategy, no vault program at all
 
@@ -465,7 +465,7 @@ wrongly. So the volatile figures have a second pass —
 `cron/earn-metrics-refresh.ts`, every 5 minutes — driven by the optional
 `EarnLiveMetricsProvider` capability (`supportsLiveMetrics`).
 
-Two properties keep it from fighting the sync, and both are load-bearing:
+Three properties keep it from fighting the sync, and all are load-bearing:
 
 - **It can only UPDATE.** The normal path sends one atomic
   `updateStrategyMetricsBatch` per provider/environment; it matches on
@@ -477,7 +477,13 @@ Two properties keep it from fighting the sync, and both are load-bearing:
   only catalogued rows land.
 - **It cannot change what a strategy IS.** `UpdateEarnStrategyMetricsInput`
   carries rate observations and volatile risk metadata only. Metadata is
-  merged so `curator` (which the sync derives) survives.
+  merged so `curator` (which the sync derives) survives, and only the figure
+  keys (`EARN_STRATEGY_FIGURE_KEYS`) are written.
+- **Neither pass can move figures backwards.** Both stamp their writes with
+  when the provider read STARTED, and the repository applies a write only if
+  the row holds no figures read later (`metrics_observed_at`, migration 0278).
+  A slow catalogue read that finishes after a refresh keeps the refresh's
+  figures and still applies its catalogue-owned fields.
 
 `ProviderStrategySnapshot.rateObservedAt` records when SDP observed the
 provider-reported APY. The catalogue pass stamps a rate when its snapshot has
@@ -560,8 +566,8 @@ the five-minute pass would re-pay the whole catalogue cost for the rate alone.
   preparation and again before broadcast after async signing, using the recorded
   owner and instrument. Refusals retain exposed signed bytes for observation;
   provider outages retry without sending. Approval polling and settlement reads
-  do not repeat eligibility checks. WisdomTree implements this over its Connect
-  wallet registry. Kamino has live metrics,
+  do not repeat eligibility checks. See [WisdomTree eligibility](../../docs/architecture/wisdomtree-onboarding.md#deposit-boundary-and-request-budget)
+  for its Connect and Solana checks. Kamino has live metrics,
   vault-direct, vault-withdraw (PRO-1702), and both quotes (`@sdp/kamino`);
   Veda implements both instant and queued vault exits (see
   `docs/decisions/0003-veda-vault-withdrawals.md`). Hastra defaults to the

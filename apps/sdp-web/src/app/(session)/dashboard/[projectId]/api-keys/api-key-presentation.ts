@@ -1,8 +1,10 @@
 import { type Action, actionVerbOf } from "@sdp/types/actions";
 import type { ApiKeyStatus } from "@sdp/types/api-keys";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import type { useTranslations } from "@/i18n/provider";
 import { formatDate, formatDateTime } from "@/lib/date-format";
+import type { ApiKeyExpiryResolution } from "./api-key-authoring";
 import { grantSummaryLines, grantsSummaryLabel } from "./api-key-grant-labels";
 import type { ApiKeyListItem } from "./api-keys.data";
 
@@ -17,7 +19,7 @@ const EXPIRES_SOON_MS = 7 * DAY_MS;
 
 export type ApiKeyExpiry =
   | { kind: "none" }
-  | { kind: "expired"; at: string }
+  | { kind: "expired"; at: string | null }
   | { kind: "soon"; at: string; remainingMs: number }
   | { kind: "later"; at: string };
 
@@ -32,8 +34,9 @@ export const API_KEY_EXPIRY_KINDS = [
 
 export function apiKeyExpiry(expiresAt: string | null, now: number): ApiKeyExpiry {
   if (expiresAt === null) return { kind: "none" };
-  const remainingMs = new Date(expiresAt).getTime() - now;
-  if (remainingMs < 0) return { kind: "expired", at: expiresAt };
+  const remainingMs = parseStoredTimestamp(expiresAt) - now;
+  if (!Number.isFinite(remainingMs)) return { kind: "expired", at: null };
+  if (remainingMs <= 0) return { kind: "expired", at: expiresAt };
   if (remainingMs <= EXPIRES_SOON_MS) return { kind: "soon", at: expiresAt, remainingMs };
   return { kind: "later", at: expiresAt };
 }
@@ -188,6 +191,27 @@ export function apiKeyWalletScopeSummary(
     default: {
       const unknownScope: never = key.walletScope;
       throw new Error(`Unknown wallet scope: ${String(unknownScope)}`);
+    }
+  }
+}
+
+export function apiKeyExpiryError(
+  expiry: ApiKeyExpiryResolution | null,
+  t: Translate
+): string | null {
+  if (expiry === null) return null;
+  switch (expiry.kind) {
+    case "invalid":
+      return t("DashboardCustody.invalidExpirationDate");
+    case "notInFuture":
+      return t("DashboardCustody.apiKeyExpiryNotInFuture");
+    case "at":
+    case "never":
+    case "unset":
+      return null;
+    default: {
+      const unknownExpiry: never = expiry;
+      throw new Error(`Unknown API key expiry: ${JSON.stringify(unknownExpiry)}`);
     }
   }
 }

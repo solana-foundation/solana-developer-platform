@@ -262,6 +262,11 @@ export const createOrganizationRequestSchema = createOrganizationSchemaBase
       description: "The new organization's name.",
       example: "Example Org",
     }),
+    organizationId: withOpenApi(createOrganizationSchemaBase.shape.organizationId, {
+      description:
+        "Reopens this organization, which the caller created, instead of creating one: from `details.organizationId` on the 409 that refuses a second organization. Refused with 404 once the caller no longer holds it.",
+      example: "org_example",
+    }),
   })
   .openapi({ description: "Create organization request body." });
 

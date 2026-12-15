@@ -1,3 +1,4 @@
+import { invitationHasExpired } from "@sdp/types/organizations";
 import type { Context } from "hono";
 import { getDb } from "@/db/client";
 import { createOrganizationRepository } from "@/db/repositories/repository-factory";
@@ -43,7 +44,7 @@ export async function authorizeOnboardingSession(c: Context<{ Bindings: Env }>) 
         email: session.email,
       });
     }
-    if (new Date(invitation.expiresAt) <= new Date()) {
+    if (invitationHasExpired({ status: "pending", expiresAt: invitation.expiresAt }, new Date())) {
       throw invitationExpired();
     }
   }

@@ -10,6 +10,7 @@ import {
 } from "@sdp/rpc/solana";
 import { formatDecimalAmount, parseDecimalAmount } from "@sdp/solana/amount";
 import type { RampDeliveryMismatch, RampDeliveryMismatchReason } from "@sdp/types/payments";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { SOL_DECIMALS, SOL_MINT, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { assertIsSignature, type Signature } from "@solana/kit";
 import type { PaymentsRepository, PaymentTransferRow } from "@/db/repositories/payments.repository";
@@ -114,7 +115,7 @@ function landedAfterTransfer(
   transaction: ParsedTransaction
 ): boolean | null {
   const blockTime = transaction.blockTime ?? null;
-  const createdAtMs = Date.parse(transfer.created_at);
+  const createdAtMs = parseStoredTimestamp(transfer.created_at);
   if (blockTime === null || !Number.isFinite(createdAtMs)) return null;
   return blockTime + DELIVERY_CLOCK_SKEW_SECONDS >= BigInt(Math.floor(createdAtMs / 1000));
 }
@@ -222,7 +223,7 @@ async function holdDelivery(
 
 /** Whether the provider reported this settlement long enough ago that its transaction should exist. */
 function reportedLongAgo(transfer: PaymentTransferRow): boolean {
-  const reportedAtMs = Date.parse(transfer.updated_at);
+  const reportedAtMs = parseStoredTimestamp(transfer.updated_at);
   return (
     Number.isFinite(reportedAtMs) && Date.now() - reportedAtMs > TRANSACTION_NOT_FOUND_AFTER_MS
   );

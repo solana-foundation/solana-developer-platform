@@ -27,25 +27,25 @@ export class VaultDeadlineExceededError extends Error {
  */
 export class VaultDeadline {
   readonly timeoutMs: number;
-  private readonly expiresAt: number;
+  private readonly expiresAtMs: number;
 
   constructor(timeoutMs = VAULT_EXTERNAL_CALL_TIMEOUT_MS) {
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
       throw new Error("Vault deadline must be a positive number of milliseconds");
     }
     this.timeoutMs = timeoutMs;
-    this.expiresAt = Date.now() + timeoutMs;
+    this.expiresAtMs = Date.now() + timeoutMs;
   }
 
   /** Refuse to start another external boundary after this budget expired. */
   assertActive(label: string): void {
-    if (this.expiresAt - Date.now() <= 0) throw this.timeoutError(label);
+    if (this.expiresAtMs - Date.now() <= 0) throw this.timeoutError(label);
   }
 
   /** Run one external stage inside the workflow's remaining absolute budget. */
   async run<T>(label: string, operation: () => Promise<T>): Promise<T> {
     this.assertActive(label);
-    const remainingMs = this.expiresAt - Date.now();
+    const remainingMs = this.expiresAtMs - Date.now();
 
     // Invoke only after the expiry check. A synchronous throw remains the
     // operation's own error and never gets relabelled as a timeout.

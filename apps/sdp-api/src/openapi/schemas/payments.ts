@@ -458,7 +458,10 @@ export const transferSchema = z
       example: "2025-01-02T00:00:00.000Z",
     }),
   })
-  .openapi({ description: "Transfer transaction record." });
+  .openapi({
+    description:
+      "Transfer transaction record. Fresh responses use UTC with milliseconds for timestamps.",
+  });
 
 const paymentTransferBatchStatusSchema = withOpenApi(transferBatchStatusSchemaBase, {
   description: "Transfer batch status.",
@@ -584,7 +587,10 @@ const transferBatchRecipientSchema = z
     createdAt: isoDateTimeSchema,
     updatedAt: isoDateTimeSchema,
   })
-  .openapi({ description: "Recipient-level line within a transfer batch." });
+  .openapi({
+    description:
+      "Recipient-level line within a transfer batch. Fresh responses use UTC with milliseconds for timestamps.",
+  });
 
 export const transferBatchSchema = z
   .object({
@@ -626,7 +632,10 @@ export const transferBatchSchema = z
     createdAt: isoDateTimeSchema,
     updatedAt: isoDateTimeSchema,
   })
-  .openapi({ description: "Transfer batch summary." });
+  .openapi({
+    description:
+      "Transfer batch summary. Fresh responses use UTC with milliseconds for timestamps.",
+  });
 
 const transferBatchEstimateSchema = z
   .object({
@@ -763,7 +772,8 @@ export const paymentRequestSchema = z
     updatedAt: isoDateTimeSchema,
   })
   .openapi({
-    description: "A payment request. Reads never carry its link token.",
+    description:
+      "A payment request. Fresh responses use UTC with milliseconds for timestamps. Reads never carry its link token.",
   });
 
 const USDC_MAINNET_MINT = wellKnownMint("USDC", "mainnet-beta");
@@ -785,7 +795,7 @@ export const createPaymentRequestRequestSchema = createPaymentRequestSchemaBase
     }),
     expiresAt: withOpenApi(createPaymentRequestSchemaBase.shape.expiresAt, {
       description:
-        "When the request stops accepting payment. Send a timestamp with Z or an explicit UTC offset. SDP returns it in UTC with milliseconds. Null or omitted means the request never expires.",
+        "When the link stops returning sponsored transactions, even if signing began earlier. A transaction already issued can still land after expiry. Send a timestamp with Z or an explicit UTC offset. SDP returns it in UTC with milliseconds. Null or omitted means the request never expires.",
       example: "2026-12-01T00:00:00.000Z",
     }),
   })
@@ -892,7 +902,8 @@ export const createRecurringPaymentRequestSchema = createRecurringPaymentSchemaB
       example: 720,
     }),
     firstCollectionAt: withOpenApi(createRecurringPaymentSchemaBase.shape.firstCollectionAt, {
-      description: "Optional first collection timestamp. Defaults to activation time when omitted.",
+      description:
+        "Optional first collection timestamp. Defaults to one billing period after activation.",
       example: "2099-01-01T00:00:00.000Z",
     }),
     metadataUri: withOpenApi(createRecurringPaymentSchemaBase.shape.metadataUri, {
@@ -955,7 +966,7 @@ export const updateRecurringPaymentRequestSchema = updateRecurringPaymentSchemaB
     }),
     nextCollectionDueAt: withOpenApi(updateRecurringPaymentSchemaBase.shape.nextCollectionDueAt, {
       description:
-        "Active-only next due timestamp. Use null to reset to the earliest eligible collection time.",
+        "Active-only next due timestamp. Use null to reset to the earliest eligible collection time. An in-place edit that keeps the same due time preserves the failure count and retry delay, even if the UTC offset changes.",
       example: "2099-02-01T00:00:00.000Z",
     }),
     metadataUri: withOpenApi(updateRecurringPaymentSchemaBase.shape.metadataUri, {
@@ -1050,10 +1061,18 @@ const paymentRecurringPaymentSchema = z
       }),
     metadataUri: z.string().nullable().openapi({ description: "Optional plan metadata URI." }),
     createdBy: z.string().nullable().openapi({ description: "Creator user ID or API key ID." }),
-    createdAt: isoDateTimeSchema,
-    updatedAt: isoDateTimeSchema,
+    createdAt: isoDateTimeSchema.openapi({
+      description: "Creation time in UTC with milliseconds.",
+    }),
+    updatedAt: isoDateTimeSchema.openapi({
+      description:
+        "Last update timestamp. Echo the exact string as `expectedUpdatedAt` when editing this version.",
+    }),
   })
-  .openapi({ description: "Outbound recurring payment record." });
+  .openapi({
+    description:
+      "Outbound recurring payment record. Fresh responses use UTC with milliseconds for collection times.",
+  });
 
 const paymentRecurringPaymentTokenApprovalSchema = z
   .object({
@@ -1213,7 +1232,10 @@ const paymentSubscriptionPlanSchema = z
     createdAt: isoDateTimeSchema,
     updatedAt: isoDateTimeSchema,
   })
-  .openapi({ description: "Recurring payment subscription plan record." });
+  .openapi({
+    description:
+      "Recurring payment subscription plan record. Fresh responses use UTC with milliseconds for creation and update times.",
+  });
 
 export const paymentSubscriptionPlanResponseSchema = z
   .object({
@@ -1298,6 +1320,9 @@ export const createSubscriptionRequestSchema = createSubscriptionSchemaBase
 export const paymentListSubscriptionsQuerySchema = listSubscriptionsQuerySchemaBase
   .extend({
     status: paymentSubscriptionStatusSchema.optional(),
+    dueBefore: listSubscriptionsQuerySchemaBase.shape.dueBefore.describe(
+      "Inclusive upper bound for the next collection due time. Include `Z` or a UTC offset."
+    ),
   })
   .openapi({ description: "Subscription list filters." });
 
@@ -1331,7 +1356,10 @@ const paymentSubscriptionSchema = z
     createdAt: isoDateTimeSchema,
     updatedAt: isoDateTimeSchema,
   })
-  .openapi({ description: "Recurring payment subscription record." });
+  .openapi({
+    description:
+      "Recurring payment subscription record. Fresh responses use UTC with milliseconds for timestamps.",
+  });
 
 export const paymentSubscriptionResponseSchema = z
   .object({
@@ -1437,12 +1465,15 @@ const paymentSubscriptionCollectionAttemptSchema = z
         "The wallet used for this payment does not have enough funds. Add funds and try again.",
     }),
     metadata: paymentSubscriptionCollectionAttemptMetadataSchema.describe(
-      "Provider/job metadata for the attempt."
+      "Provider and job metadata for the attempt. When present, `retryAfterAt` uses UTC with milliseconds in fresh responses."
     ),
     createdAt: isoDateTimeSchema,
     updatedAt: isoDateTimeSchema,
   })
-  .openapi({ description: "Recurring payment collection attempt record." });
+  .openapi({
+    description:
+      "Recurring payment collection attempt record. Fresh responses use UTC with milliseconds for timestamps.",
+  });
 
 export const prepareSubscriptionCollectionRequestSchema = prepareSubscriptionCollectionSchemaBase
   .extend({

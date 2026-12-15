@@ -34,7 +34,6 @@ import {
 import { getLogger } from "@/runtime/logger";
 import { logEvent } from "@/runtime/money-path-events";
 import { AuditService } from "@/services/audit.service";
-import type { CredentialSecretStorageBackend } from "@/services/credential-secret-store";
 import { byokCredentialRef } from "@/services/custody/byok-credential";
 import { trackFireblocksProposals } from "@/services/custody/fireblocks-proposal-tracking";
 import { managedSignerFactory } from "@/services/custody/managed-custody";
@@ -271,7 +270,6 @@ interface ConnectionCredentialRow {
   provider_account_fingerprint: string | null;
   request_delay_ms: number | null;
   credential_version: number;
-  storage_backend: CredentialSecretStorageBackend;
   secret_version_ref: string | null;
 }
 
@@ -1288,8 +1286,7 @@ export class CustodyRuntimeTargets {
               c.provider_account_fingerprint, c.request_delay_ms,
               pc.id AS provider_credential_id,
               pc.status AS credential_status,
-              pc.credential_version, pc.storage_backend,
-              pc.secret_version_ref
+              pc.credential_version, pc.secret_version_ref
        FROM custody_connections c
        JOIN provider_credentials pc
          ON pc.id = c.provider_credential_id
@@ -1774,8 +1771,5 @@ function byokAccess(
 }
 
 function storedCredential(row: ConnectionCredentialRow): CustodyCredential {
-  return byokCredentialRef({
-    storageBackend: row.storage_backend,
-    secretVersionRef: row.secret_version_ref,
-  });
+  return byokCredentialRef({ secretVersionRef: row.secret_version_ref });
 }

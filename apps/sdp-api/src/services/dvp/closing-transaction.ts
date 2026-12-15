@@ -11,6 +11,7 @@ import {
   type SignatureInfo,
   type SolanaRpc,
 } from "@sdp/rpc/solana";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { type Address, getBase58Encoder, type Signature } from "@solana/kit";
 import { internalError } from "@/lib/errors";
 
@@ -168,7 +169,8 @@ export async function resolveDvpClose(
   createSignature: Signature | null,
   createdAt: string
 ): Promise<DvpCloseLookup> {
-  const createdAtFloor = Math.floor(Date.parse(createdAt) / 1000) - CREATE_TIME_SKEW_SECONDS;
+  const createdAtFloor =
+    Math.floor(parseStoredTimestamp(createdAt) / 1000) - CREATE_TIME_SKEW_SECONDS;
   let before: Signature | undefined;
   for (let page = 0; page < HISTORY_PAGE_CAP; page += 1) {
     const history = await getSignaturesForAddress(rpc, swapDvp, {

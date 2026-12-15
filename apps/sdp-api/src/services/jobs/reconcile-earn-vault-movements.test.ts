@@ -4,7 +4,7 @@ import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { SOLANA_ERROR__JSON_RPC__INTERNAL_ERROR } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getDb } from "@/db/client";
+import { asTransactionalClient, getDb } from "@/db/client";
 import { createPostgresEarnMovementsRepository } from "@/db/repositories/earn-movements.repository";
 import { readEarnRecoveryHealth } from "@/db/repositories/earn-recovery-health.repository";
 import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositories/earn-wallet-transactions.repository";
@@ -21,6 +21,7 @@ import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
+import { required } from "@/test/helpers/required";
 import { seedTestDatabase } from "@/test/mocks/db";
 
 const getSignatureStatuses = vi.hoisted(() => vi.fn());
@@ -2050,6 +2051,8 @@ describe("reconcileEarnVaultMovements: sweep telemetry", () => {
 });
 
 describe("Earn durable recovery health", () => {
+  const dstTestZone = "America/Los_Angeles";
+
   async function health(environment: SdpEnvironment = "sandbox") {
     return Object.fromEntries(
       (await readEarnRecoveryHealth(getDb(env), environment)).map((row) => [
@@ -2098,7 +2101,7 @@ describe("Earn durable recovery health", () => {
     const { movement } = await seedMovement("100", "plume");
     const db = getDb(env);
     await db.execute(
-      "UPDATE earn_movements SET status = 'confirmed', confirmed_at = sdp_iso_now(), chain_finalized_at = (now() - interval '2 days')::text, reconciliation_attempted_at = sdp_iso_now() WHERE id = ?",
+      "UPDATE earn_movements SET status = 'confirmed', confirmed_at = sdp_iso_now(), chain_finalized_at = sdp_format_timestamp(now() - interval '48 hours'), reconciliation_attempted_at = sdp_iso_now() WHERE id = ?",
       [movement.id]
     );
     const stats = await health();
@@ -2106,18 +2109,115 @@ describe("Earn durable recovery health", () => {
     expect(stats.provider_poll).toBe(0);
     expect(stats.provider_delivery).toBeGreaterThan(86_300);
     await db.execute(
-      "UPDATE earn_movements SET chain_finalized_at = sdp_iso_now(), reconciliation_attempted_at = (now() - interval '5 minutes')::text WHERE id = ?",
+      "UPDATE earn_movements SET chain_finalized_at = sdp_iso_now(), reconciliation_attempted_at = sdp_format_timestamp(now() - interval '5 minutes') WHERE id = ?",
       [movement.id]
     );
     expect((await health()).provider_delivery).toBe(0);
     expect((await health()).provider_poll).toBeGreaterThan(230);
   });
 
+  it.each([
+    {
+      transition: "spring forward",
+      finalizedAt: "2026-03-07T12:00:00Z",
+      attemptedAt: "2026-03-07 12:00:00",
+      pollDue: "2026-03-07T12:01:00Z",
+      deliveryDue: "2026-03-08T12:00:00Z",
+    },
+    {
+      transition: "fall back",
+      finalizedAt: "2026-10-31T12:00:00Z",
+      attemptedAt: "2026-10-31 12:00:00",
+      pollDue: "2026-10-31T12:01:00Z",
+      deliveryDue: "2026-11-01T12:00:00Z",
+    },
+  ])("keeps provider deadlines consistent across $transition", async (fixture) => {
+    const { movement } = await seedMovement("100", "plume");
+
+    await getDb(env).transaction(async (tx) => {
+      await tx.queryOne("SELECT set_config('TimeZone', ?, true)", [dstTestZone]);
+      await tx.execute(
+        `UPDATE earn_movements SET status = 'confirmed', confirmed_at = sdp_iso_now(),
+           chain_finalized_at = ?, reconciliation_attempted_at = ? WHERE id = ?`,
+        [fixture.finalizedAt, fixture.attemptedAt, movement.id]
+      );
+      const expected = required(
+        await tx.queryOne<{ poll: string; delivery: string }>(
+          `SELECT EXTRACT(EPOCH FROM (now() - ?::timestamptz)) AS poll,
+                  EXTRACT(EPOCH FROM (now() - ?::timestamptz)) AS delivery`,
+          [fixture.pollDue, fixture.deliveryDue]
+        )
+      );
+      const rows = await readEarnRecoveryHealth(asTransactionalClient(tx), "sandbox");
+
+      expect(rows.find((row) => row.queue === "provider_poll")?.overdue_seconds).toBe(
+        Number(expected.poll)
+      );
+      expect(rows.find((row) => row.queue === "provider_delivery")?.overdue_seconds).toBe(
+        Number(expected.delivery)
+      );
+    });
+  });
+
+  it("reports unreadable provider deadlines without losing other queue health", async () => {
+    const { movement } = await seedMovement("100", "plume");
+    const db = getDb(env);
+    await db.execute(
+      `UPDATE earn_movements SET status = 'confirmed', confirmed_at = sdp_iso_now(),
+         chain_finalized_at = 'unreadable' WHERE id = ?`,
+      [movement.id]
+    );
+
+    const rows = await readEarnRecoveryHealth(db, "sandbox");
+    for (const queue of ["provider_poll", "provider_delivery"]) {
+      expect(rows.find((row) => row.queue === queue)).toMatchObject({
+        overdue_seconds: null,
+        unreadable_timestamp_count: 1,
+      });
+    }
+
+    // Keep the provider poll in its backoff window while testing the sweep.
+    await db.execute(
+      "UPDATE earn_movements SET reconciliation_attempted_at = sdp_iso_now() WHERE id = ?",
+      [movement.id]
+    );
+    await expect(sweep("sandbox")).rejects.toThrow("1 health-snapshot failures");
+    expect(reconcileEarnVaultQueuedWithdrawals).toHaveBeenCalled();
+    expect(logEvent).toHaveBeenCalledWith(
+      "error",
+      expect.objectContaining({
+        event: "sdp_api_earn_recovery_health_failed",
+        environment: "sandbox",
+        queue: "provider_delivery",
+        unreadable_timestamp_count: 1,
+      })
+    );
+    expect(logEvent).not.toHaveBeenCalledWith(
+      "info",
+      expect.objectContaining({ event: "sdp_api_earn_recovery_health", queue: "provider_delivery" })
+    );
+    expect(logEvent).toHaveBeenCalledWith(
+      "info",
+      expect.objectContaining({
+        event: "sdp_api_earn_recovery_health",
+        queue: "provider_poll",
+        overdue_seconds: 0,
+      })
+    );
+    expect(logEvent).toHaveBeenCalledWith(
+      "error",
+      expect.objectContaining({
+        event: "sdp_api_earn_vault_reconciliation_tick",
+        health_snapshot_errors: 1,
+      })
+    );
+  });
+
   it("counts durable holds independently from polling and delivery lag", async () => {
     const { movement } = await seedMovement("100", "plume");
     const db = getDb(env);
     await db.execute(
-      "UPDATE earn_movements SET status = 'confirmed', confirmed_at = sdp_iso_now(), chain_finalized_at = (now() - interval '2 days')::text, reconciliation_attempted_at = (now() - interval '1 day')::text WHERE id = ?",
+      "UPDATE earn_movements SET status = 'confirmed', confirmed_at = sdp_iso_now(), chain_finalized_at = sdp_format_timestamp(now() - interval '48 hours'), reconciliation_attempted_at = sdp_format_timestamp(now() - interval '24 hours') WHERE id = ?",
       [movement.id]
     );
     const ledger = createPostgresEarnMovementsRepository(db);
@@ -2148,7 +2248,7 @@ describe("Earn durable recovery health", () => {
     const { movement } = await seedMovement();
     const db = getDb(env);
     await db.execute(
-      "UPDATE earn_movements SET status = 'finalized', confirmed_at = sdp_iso_now(), settled_at = (now() - interval '2 hours')::text WHERE id = ?",
+      "UPDATE earn_movements SET status = 'finalized', confirmed_at = sdp_iso_now(), settled_at = sdp_format_timestamp(now() - interval '2 hours') WHERE id = ?",
       [movement.id]
     );
     expect((await health()).valuation).toBeGreaterThan(3_590);

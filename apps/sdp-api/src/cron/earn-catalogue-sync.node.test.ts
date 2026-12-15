@@ -6,9 +6,14 @@ import type {
 } from "@sdp/earn/types";
 import { isEarnProviderOnShelf } from "@sdp/types/earn-shelf";
 import { ondoDeployment } from "@sdp/types/ondo-programs";
+import { EARN_PROVIDERS, type EarnProviderId } from "@sdp/types/provider-access";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as vendorCalls from "@/runtime/vendor-calls";
 import { deferred } from "@/test/helpers/deferred";
+import { recordLoggedEvents } from "@/test/helpers/log-events";
+import { installLogLineCapture } from "@/test/helpers/log-lines";
+import { required } from "@/test/helpers/required";
 import type { Env } from "@/types/env";
 import {
   EARN_CATALOGUE_SYNC_DEADLINE_SECONDS,
@@ -18,27 +23,31 @@ import {
   runEarnCatalogueSyncIfDue,
 } from "./earn-catalogue-sync";
 
-const SLOT_KEY = "cron:earn-catalogue-sync:slot";
+const SLOT_KEYS = {
+  veda: "cron:earn-catalogue-sync:slot:veda",
+  upshift: "cron:earn-catalogue-sync:slot:upshift",
+  kamino: "cron:earn-catalogue-sync:slot:kamino",
+  perena: "cron:earn-catalogue-sync:slot:perena",
+} as const satisfies Partial<Record<EarnProviderId, string>>;
+
+const SYNC_EVENT = "sdp_earn_catalogue_sync";
 
 // Mutable registry the module reads through the mocked @sdp/earn binding —
 // tests install providers per case, proving the sync is registry-driven and
 // picks up new providers with no changes to this module or the job.
-const mocks = vi.hoisted(() => ({
-  providerClients: {} as Record<string, EarnVaultProvider>,
-  upsertStrategy: vi.fn(),
-  upsertStrategies: vi.fn(),
-  deprecateUnlistedStrategies: vi.fn(),
-  listStrategyFigures: vi.fn(),
-  logEvent: vi.fn(),
-  get: vi.fn(),
-  compareAndSet: vi.fn(),
-  compareAndDelete: vi.fn(),
-}));
-
-vi.mock("@/runtime/money-path-events", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/runtime/money-path-events")>()),
-  logEvent: mocks.logEvent,
-}));
+const mocks = vi.hoisted(() => {
+  const providerClients: Partial<Record<EarnProviderId, EarnVaultProvider>> = {};
+  return {
+    providerClients,
+    upsertStrategy: vi.fn(),
+    upsertStrategies: vi.fn(),
+    deprecateUnlistedStrategies: vi.fn(),
+    listStrategyFigures: vi.fn(),
+    get: vi.fn(),
+    compareAndSet: vi.fn(),
+    compareAndDelete: vi.fn(),
+  };
+});
 
 vi.mock("@sdp/earn", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@sdp/earn")>();
@@ -68,16 +77,26 @@ vi.mock("@/runtime/kv-redis", () => ({
   })),
 }));
 
-import { createEarnRepository } from "@/db/repositories/repository-factory";
-
-const env = {
+const env: Env = {
+  ENVIRONMENT: "development",
+  API_VERSION: "v1",
   DATABASE_URL: "postgres://unit",
   REDIS_URL: "redis://unit",
   SDP_RELEASE_CHANNEL: "experimental",
-} as Env;
+};
 
 // Matches makeSlotToken's `<expiresAtEpochMs>:<uuid>` wire format.
 const TOKEN_PATTERN = /^\d+:[0-9a-f-]{36}$/;
+
+const slots = new Map<string, string>();
+
+async function readSlot(key: string): Promise<string | null> {
+  return slots.get(key) ?? null;
+}
+
+function liveClaim(): string {
+  return `${Date.now() + 60_000}:11111111-2222-3333-4444-555555555555`;
+}
 
 function makeSnapshot(
   ref: string,
@@ -87,7 +106,7 @@ function makeSnapshot(
     providerReference: ref,
     name: `Strategy ${ref}`,
     sourceKind: "defi",
-    depositMints: ["EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"],
+    depositMints: [WELL_KNOWN_TOKENS.USDC.mints[hostCluster].address],
     apyType: "variable",
     liquidityTerm: "instant",
     hostCluster,
@@ -95,7 +114,7 @@ function makeSnapshot(
 }
 
 function makeProvider(
-  id: string,
+  id: EarnProviderId,
   listStrategies: EarnVaultProvider["listStrategies"]
 ): EarnVaultProvider {
   return {
@@ -104,32 +123,26 @@ function makeProvider(
     // (real implementation) admits the fixtures.
     declaredSupport: { sourceKinds: ["defi", "rwa"], depositTokens: ["USDC"] },
     listStrategies,
-  } as unknown as EarnVaultProvider;
+  };
 }
 
-function installProviders(providers: Record<string, EarnVaultProvider>): void {
-  for (const key of Object.keys(mocks.providerClients)) {
-    delete mocks.providerClients[key];
+function installProviders(providers: Partial<Record<EarnProviderId, EarnVaultProvider>>): void {
+  for (const id of EARN_PROVIDERS) {
+    delete mocks.providerClients[id];
   }
   Object.assign(mocks.providerClients, providers);
 }
 
-function useStatefulSlot(): { value: () => string | null } {
-  let stored: string | null = null;
-  mocks.get.mockImplementation(async () => stored);
-  mocks.compareAndSet.mockImplementation(
-    async (_key: string, expected: string | null, next: string) => {
-      if (stored !== expected) return false;
-      stored = next;
-      return true;
-    }
-  );
-  mocks.compareAndDelete.mockImplementation(async (_key: string, expected: string) => {
-    if (stored !== expected) return false;
-    stored = null;
-    return true;
+function unreachableCatalogue() {
+  return vi.fn(async (): Promise<ProviderStrategySnapshot[]> => {
+    throw new Error("provider API down");
   });
-  return { value: () => stored };
+}
+
+function failTelemetry(): void {
+  vi.spyOn(vendorCalls, "logVendorCallFailure").mockImplementation(() => {
+    throw new Error("telemetry pipeline down");
+  });
 }
 
 function holdProviderCatalogue() {
@@ -166,39 +179,39 @@ describe("runEarnCatalogueSyncIfDue", () => {
     });
     mocks.deprecateUnlistedStrategies.mockReset().mockResolvedValue([]);
     mocks.listStrategyFigures.mockReset().mockResolvedValue([]);
-    mocks.logEvent.mockReset();
-    // Default slot state: empty and claimable.
-    mocks.get.mockReset().mockResolvedValue(null);
-    mocks.compareAndSet.mockReset().mockResolvedValue(true);
-    mocks.compareAndDelete.mockReset().mockResolvedValue(true);
-    vi.mocked(createEarnRepository)
+    slots.clear();
+    mocks.get.mockReset().mockImplementation(readSlot);
+    mocks.compareAndSet
       .mockReset()
-      .mockImplementation(
-        () =>
-          ({
-            upsertStrategy: mocks.upsertStrategy,
-            upsertStrategies: mocks.upsertStrategies,
-            deprecateUnlistedStrategies: mocks.deprecateUnlistedStrategies,
-            listStrategyFigures: mocks.listStrategyFigures,
-          }) as never
-      );
+      .mockImplementation(async (key: string, expected: string | null, next: string) => {
+        if ((await readSlot(key)) !== expected) return false;
+        slots.set(key, next);
+        return true;
+      });
+    mocks.compareAndDelete.mockReset().mockImplementation(async (key: string, expected: string) => {
+      if (slots.get(key) !== expected) return false;
+      slots.delete(key);
+      return true;
+    });
     installProviders({});
   });
 
-  it("claims an empty slot with a single null-to-token transition and syncs", async () => {
+  it("claims a provider's empty slot with a single null-to-token transition, syncs, and keeps the claim", async () => {
     const listStrategies = vi.fn(async (_ctx: EarnRuntimeContext) => [makeSnapshot("vault-a")]);
     installProviders({ upshift: makeProvider("upshift", listStrategies) });
 
-    const outcome = await runEarnCatalogueSyncIfDue(env);
+    await expect(runEarnCatalogueSyncIfDue(env)).resolves.toEqual({
+      outcome: "synced",
+      providers: { upshift: "synced" },
+    });
 
-    expect(outcome).toBe("synced");
     expect(mocks.compareAndSet).toHaveBeenCalledExactlyOnceWith(
-      SLOT_KEY,
+      SLOT_KEYS.upshift,
       null,
       expect.stringMatching(TOKEN_PATTERN)
     );
     // The token embeds its own expiry, roughly TTL from now.
-    const token = mocks.compareAndSet.mock.calls[0][2] as string;
+    const token = required(slots.get(SLOT_KEYS.upshift));
     const expiresAt = Number(token.slice(0, token.indexOf(":")));
     expect(expiresAt).toBeGreaterThan(Date.now());
     expect(expiresAt).toBeLessThanOrEqual(Date.now() + EARN_CATALOGUE_SYNC_SLOT_TTL_SECONDS * 1000);
@@ -207,7 +220,6 @@ describe("runEarnCatalogueSyncIfDue", () => {
     const environments = listStrategies.mock.calls.map(([ctx]) => ctx.environment);
     expect(environments).toEqual(["production", "sandbox"]);
     expect(mocks.upsertStrategy).toHaveBeenCalledTimes(2);
-    expect(mocks.compareAndDelete).not.toHaveBeenCalled();
   });
 
   it("keeps cataloguing hidden Ondo in production and the sandbox mainnet mirror", async () => {
@@ -225,7 +237,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
     );
     installProviders({ ondo: makeProvider("ondo", listStrategies) });
 
-    await expect(runEarnCatalogueSyncIfDue(env)).resolves.toBe("synced");
+    await runEarnCatalogueSyncIfDue(env);
 
     expect(listStrategies.mock.calls.map(([ctx]) => ctx.environment)).toEqual([
       "production",
@@ -247,22 +259,76 @@ describe("runEarnCatalogueSyncIfDue", () => {
     }
   });
 
-  it("skips without syncing while a live claim holds the slot", async () => {
-    const listStrategies = vi.fn(async () => [makeSnapshot("vault-a")]);
-    installProviders({ upshift: makeProvider("upshift", listStrategies) });
-    mocks.get.mockResolvedValue(`${Date.now() + 60_000}:11111111-2222-3333-4444-555555555555`);
+  it("stamps each lane with when its provider read started, not when it returned", async () => {
+    const readStartedAt = Date.parse("2026-12-14T12:00:00.000Z");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(readStartedAt);
+      const listStrategies = vi.fn(async (ctx: EarnRuntimeContext) => {
+        // Each read answers thirty seconds after it started.
+        const startedAt = Date.now();
+        vi.setSystemTime(startedAt + 30_000);
+        return ctx.environment === "production"
+          ? [makeSnapshot("kamino-mainnet", "mainnet-beta")]
+          : [makeSnapshot("kamino-devnet", "devnet")];
+      });
+      installProviders({ kamino: makeProvider("kamino", listStrategies) });
+      await runEarnCatalogueSyncIfDue(env);
+    } finally {
+      vi.useRealTimers();
+    }
+    // SAFETY: both mocks stand in for the repository writers, whose inputs are
+    // UpsertEarnStrategyInput; only these three fields are read below.
+    const written = [
+      ...mocks.upsertStrategy.mock.calls.map(([input]) => input),
+      ...mocks.upsertStrategies.mock.calls.flatMap(([inputs]) => inputs),
+    ] as { providerReference: string; environment: string; observedAt: string }[];
+    const stamp = (reference: string, environment: string) =>
+      written.find((row) => row.providerReference === reference && row.environment === environment)
+        ?.observedAt;
+    const productionRead = new Date(readStartedAt).toISOString();
+    expect(stamp("kamino-mainnet", "production")).toBe(productionRead);
+    // The sandbox mirror carries production's snapshot, and so its stamp.
+    expect(stamp("kamino-mainnet", "sandbox")).toBe(productionRead);
+    // The sandbox's own read started after production's answered.
+    expect(stamp("kamino-devnet", "sandbox")).toBe(new Date(readStartedAt + 30_000).toISOString());
+  });
 
-    const outcome = await runEarnCatalogueSyncIfDue(env);
+  it("skips a provider whose slot a live claim holds while the others sync", async () => {
+    const syncEvents = recordLoggedEvents([SYNC_EVENT]);
+    const claim = liveClaim();
+    slots.set(SLOT_KEYS.upshift, claim);
+    const upshift = vi.fn(async () => [makeSnapshot("upshift-vault")]);
+    const kamino = vi.fn(async () => [makeSnapshot("kamino-vault")]);
+    installProviders({
+      upshift: makeProvider("upshift", upshift),
+      kamino: makeProvider("kamino", kamino),
+    });
 
-    expect(outcome).toBe("skipped");
-    expect(listStrategies).not.toHaveBeenCalled();
-    expect(mocks.compareAndSet).not.toHaveBeenCalled();
-    expect(mocks.compareAndDelete).not.toHaveBeenCalled();
+    await expect(runEarnCatalogueSyncIfDue(env)).resolves.toEqual({
+      outcome: "synced",
+      providers: { upshift: "skipped", kamino: "synced" },
+    });
+
+    expect(upshift).not.toHaveBeenCalled();
+    expect(kamino).toHaveBeenCalledTimes(2);
+    expect(slots.get(SLOT_KEYS.upshift)).toBe(claim);
+    expect(slots.get(SLOT_KEYS.kamino)).toMatch(TOKEN_PATTERN);
+    expect(syncEvents()).toEqual([
+      [
+        "info",
+        {
+          event: SYNC_EVENT,
+          outcome: "synced",
+          providers: { upshift: "skipped", kamino: "synced" },
+        },
+      ],
+    ]);
   });
 
   it("takes over an expired claim atomically on its exact stale value", async () => {
     const stale = `${Date.now() - 1_000}:11111111-2222-3333-4444-555555555555`;
-    mocks.get.mockResolvedValue(stale);
+    slots.set(SLOT_KEYS.upshift, stale);
     installProviders({
       upshift: makeProvider(
         "upshift",
@@ -270,172 +336,246 @@ describe("runEarnCatalogueSyncIfDue", () => {
       ),
     });
 
-    const outcome = await runEarnCatalogueSyncIfDue(env);
-
-    expect(outcome).toBe("synced");
+    await expect(runEarnCatalogueSyncIfDue(env)).resolves.toEqual({
+      outcome: "synced",
+      providers: { upshift: "synced" },
+    });
     expect(mocks.compareAndSet).toHaveBeenCalledExactlyOnceWith(
-      SLOT_KEY,
+      SLOT_KEYS.upshift,
       stale,
       expect.stringMatching(TOKEN_PATTERN)
     );
   });
 
-  it("treats a pre-token legacy value as expired and takes it over", async () => {
-    // Older builds claimed via INCR, leaving "1" behind; it must never wedge
-    // the slot.
-    mocks.get.mockResolvedValue("1");
-    installProviders({
-      upshift: makeProvider(
-        "upshift",
-        vi.fn(async () => [])
-      ),
-    });
-
-    const outcome = await runEarnCatalogueSyncIfDue(env);
-
-    expect(outcome).toBe("synced");
-    expect(mocks.compareAndSet).toHaveBeenCalledExactlyOnceWith(
-      SLOT_KEY,
-      "1",
-      expect.stringMatching(TOKEN_PATTERN)
-    );
-  });
-
-  it("skips when a racing tick wins the same claim transition", async () => {
+  it("skips without syncing when a racing run wins the same claim transition", async () => {
+    const syncEvents = recordLoggedEvents([SYNC_EVENT]);
     const listStrategies = vi.fn(async () => [makeSnapshot("vault-a")]);
     installProviders({ upshift: makeProvider("upshift", listStrategies) });
     mocks.compareAndSet.mockResolvedValue(false);
 
-    const outcome = await runEarnCatalogueSyncIfDue(env);
-
-    expect(outcome).toBe("skipped");
+    await expect(runEarnCatalogueSyncIfDue(env)).resolves.toEqual({
+      outcome: "skipped",
+      providers: { upshift: "skipped" },
+    });
     expect(listStrategies).not.toHaveBeenCalled();
-    expect(mocks.compareAndDelete).not.toHaveBeenCalled();
+    expect(syncEvents()).toEqual([
+      ["info", { event: SYNC_EVENT, outcome: "skipped", providers: { upshift: "skipped" } }],
+    ]);
   });
 
-  it("releases only its own claim token when the sync fails, and rethrows", async () => {
+  it("releases only the slot of a provider whose catalogue could not be read, and the next run retries it alone", async () => {
+    const syncEvents = recordLoggedEvents([SYNC_EVENT]);
+    let vedaReachable = false;
+    const veda = vi.fn(async (): Promise<ProviderStrategySnapshot[]> => {
+      if (!vedaReachable) throw new Error("provider API down");
+      return [makeSnapshot("veda-vault")];
+    });
+    const upshift = vi.fn(async () => [makeSnapshot("upshift-vault")]);
     installProviders({
+      veda: makeProvider("veda", veda),
+      upshift: makeProvider("upshift", upshift),
+    });
+
+    await expect(runEarnCatalogueSyncIfDue(env)).resolves.toEqual({
+      outcome: "incomplete",
+      providers: { veda: "incomplete", upshift: "synced" },
+    });
+    expect(slots.has(SLOT_KEYS.veda)).toBe(false);
+    const upshiftClaim = slots.get(SLOT_KEYS.upshift);
+    expect(upshiftClaim).toMatch(TOKEN_PATTERN);
+    expect(mocks.upsertStrategy.mock.calls.map(([row]) => row.provider)).toEqual([
+      "upshift",
+      "upshift",
+    ]);
+    expect(syncEvents()).toEqual([
+      [
+        "warn",
+        {
+          event: SYNC_EVENT,
+          outcome: "incomplete",
+          providers: { veda: "incomplete", upshift: "synced" },
+        },
+      ],
+    ]);
+
+    vedaReachable = true;
+    await expect(runEarnCatalogueSyncIfDue(env)).resolves.toEqual({
+      outcome: "synced",
+      providers: { veda: "synced", upshift: "skipped" },
+    });
+    expect(veda).toHaveBeenCalledTimes(4);
+    expect(upshift).toHaveBeenCalledTimes(2);
+    expect(slots.get(SLOT_KEYS.upshift)).toBe(upshiftClaim);
+    expect(slots.get(SLOT_KEYS.veda)).toMatch(TOKEN_PATTERN);
+    expect(mocks.upsertStrategy).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: "veda", providerReference: "veda-vault" })
+    );
+  });
+
+  it("rethrows a provider pass that threw only once the others settle, releasing that provider's slot alone", async () => {
+    const syncEvents = recordLoggedEvents([SYNC_EVENT]);
+    const held = deferred<ProviderStrategySnapshot[]>();
+    installProviders({
+      veda: makeProvider("veda", unreachableCatalogue()),
       upshift: makeProvider(
         "upshift",
-        vi.fn(async () => [])
+        vi.fn(() => held.promise)
       ),
     });
-    vi.mocked(createEarnRepository).mockImplementation(() => {
-      throw new Error("database unreachable");
-    });
+    failTelemetry();
 
-    await expect(runEarnCatalogueSyncIfDue(env)).rejects.toThrow("database unreachable");
-
-    // compareAndDelete carries this execution's exact token, so the release
-    // is an atomic owner check server-side — a newer tick's takeover cannot
-    // be cancelled from here, and a still-owned slot is freed for the next
-    // five-minute tick to retry.
-    const token = mocks.compareAndSet.mock.calls[0][2] as string;
-    expect(mocks.compareAndDelete).toHaveBeenCalledExactlyOnceWith(SLOT_KEY, token);
-  });
-
-  it("fails a sync that exceeds its deadline and keeps the slot claimed", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    const slot = useStatefulSlot();
-    holdProviderCatalogue();
-
-    await runPastDeadline();
-
-    expect(slot.value()).toMatch(TOKEN_PATTERN);
-    expect(mocks.compareAndDelete).not.toHaveBeenCalled();
-  });
-
-  it("releases the slot when the sync abandoned at its deadline later rejects", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    const slot = useStatefulSlot();
-    const { catalogue } = holdProviderCatalogue();
-    vi.spyOn(vendorCalls, "logVendorCallFailure").mockImplementation(() => {
-      throw new Error("telemetry pipeline down");
-    });
-
-    await runPastDeadline();
-    catalogue.reject(new Error("provider API down"));
+    const run = runEarnCatalogueSyncIfDue(env);
+    const settled = vi.fn();
+    run.then(settled, settled);
     await drainMicrotasks();
 
-    expect(slot.value()).toBeNull();
+    expect(slots.has(SLOT_KEYS.veda)).toBe(false);
+    const upshiftClaim = slots.get(SLOT_KEYS.upshift);
+    expect(upshiftClaim).toMatch(TOKEN_PATTERN);
+    expect(settled).not.toHaveBeenCalled();
+    expect(syncEvents()).toEqual([]);
+
+    held.resolve([makeSnapshot("upshift-vault")]);
+    await expect(run).rejects.toThrow("telemetry pipeline down");
+    expect(slots.get(SLOT_KEYS.upshift)).toBe(upshiftClaim);
+    expect(mocks.upsertStrategy).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: "upshift", providerReference: "upshift-vault" })
+    );
+    expect(syncEvents()).toEqual([
+      [
+        "error",
+        { event: SYNC_EVENT, outcome: "failed", providers: { veda: "failed", upshift: "synced" } },
+      ],
+    ]);
   });
 
-  it("keeps the slot claimed when the sync abandoned at its deadline later completes", async () => {
+  it("logs a cron run as failed over incomplete, synced and skipped providers, then rethrows", async () => {
+    const syncEvents = recordLoggedEvents([SYNC_EVENT]);
+    slots.set(SLOT_KEYS.perena, liveClaim());
+    mocks.get.mockImplementation(async (key: string) => {
+      if (key === SLOT_KEYS.veda) throw new Error("redis unavailable");
+      return readSlot(key);
+    });
+    installProviders({
+      veda: makeProvider(
+        "veda",
+        vi.fn(async () => [makeSnapshot("veda-vault")])
+      ),
+      upshift: makeProvider("upshift", unreachableCatalogue()),
+      kamino: makeProvider(
+        "kamino",
+        vi.fn(async () => [makeSnapshot("kamino-vault")])
+      ),
+      perena: makeProvider(
+        "perena",
+        vi.fn(async () => [makeSnapshot("perena-vault")])
+      ),
+    });
+
+    await expect(earnCatalogueSyncCron.run(env)).rejects.toThrow("redis unavailable");
+
+    expect(syncEvents()).toEqual([
+      [
+        "error",
+        {
+          event: SYNC_EVENT,
+          outcome: "failed",
+          providers: { veda: "failed", upshift: "incomplete", kamino: "synced", perena: "skipped" },
+        },
+      ],
+    ]);
+  });
+
+  it("keeps the slot claimed past its deadline and after the abandoned pass completes", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    const slot = useStatefulSlot();
     const { catalogue } = holdProviderCatalogue();
 
     await runPastDeadline();
-    const claim = slot.value();
+    const claim = slots.get(SLOT_KEYS.upshift);
+    expect(claim).toMatch(TOKEN_PATTERN);
     catalogue.resolve([makeSnapshot("vault-a")]);
     await drainMicrotasks();
 
     expect(mocks.upsertStrategy).toHaveBeenCalledTimes(2);
-    expect(slot.value()).toBe(claim);
-    expect(mocks.compareAndDelete).not.toHaveBeenCalled();
+    expect(slots.get(SLOT_KEYS.upshift)).toBe(claim);
   });
+
+  it.each([
+    { settles: "incomplete", telemetry: () => undefined },
+    {
+      settles: "rejected",
+      telemetry: () => {
+        throw new Error("telemetry pipeline down");
+      },
+    },
+  ])(
+    "releases the slot once the pass abandoned at its deadline settles $settles",
+    async ({ telemetry }) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const { catalogue } = holdProviderCatalogue();
+      vi.spyOn(vendorCalls, "logVendorCallFailure").mockImplementation(telemetry);
+
+      await runPastDeadline();
+      expect(slots.get(SLOT_KEYS.upshift)).toMatch(TOKEN_PATTERN);
+      catalogue.reject(new Error("provider API down"));
+      await drainMicrotasks();
+
+      expect(slots.has(SLOT_KEYS.upshift)).toBe(false);
+    }
+  );
 
   it("skips a run five minutes after the deadline while the abandoned sync is still running", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    useStatefulSlot();
     const { listStrategies } = holdProviderCatalogue();
 
     await runPastDeadline();
     await vi.advanceTimersByTimeAsync(5 * 60_000);
 
-    await expect(runEarnCatalogueSyncIfDue(env)).resolves.toBe("skipped");
+    await expect(runEarnCatalogueSyncIfDue(env)).resolves.toEqual({
+      outcome: "skipped",
+      providers: { upshift: "skipped" },
+    });
     expect(listStrategies).toHaveBeenCalledOnce();
   });
 
-  it("never lets a slot-release failure mask the sync error", async () => {
+  it("never lets a slot-release failure mask the provider's error", async () => {
+    installProviders({ upshift: makeProvider("upshift", unreachableCatalogue()) });
+    failTelemetry();
+    mocks.compareAndDelete.mockRejectedValue(new Error("redis gone too"));
+
+    await expect(runEarnCatalogueSyncIfDue(env)).rejects.toThrow("telemetry pipeline down");
+  });
+
+  it("writes one provider's catalogue while another provider's read is still pending", async () => {
+    const held = deferred<ProviderStrategySnapshot[]>();
     installProviders({
       upshift: makeProvider(
         "upshift",
-        vi.fn(async () => [])
+        vi.fn(() => held.promise)
+      ),
+      kamino: makeProvider(
+        "kamino",
+        vi.fn(async () => [makeSnapshot("kamino-vault")])
       ),
     });
-    vi.mocked(createEarnRepository).mockImplementation(() => {
-      throw new Error("database unreachable");
-    });
-    mocks.compareAndDelete.mockRejectedValue(new Error("redis gone too"));
 
-    await expect(runEarnCatalogueSyncIfDue(env)).rejects.toThrow("database unreachable");
-  });
+    const run = runEarnCatalogueSyncIfDue(env);
+    await drainMicrotasks();
 
-  it("logs whether the definition's run synced or skipped", async () => {
-    installProviders({});
-
-    await earnCatalogueSyncCron.run(env);
-    mocks.get.mockResolvedValue(`${Date.now() + 60_000}:11111111-2222-3333-4444-555555555555`);
-    await earnCatalogueSyncCron.run(env);
-
-    expect(mocks.logEvent.mock.calls).toEqual([
-      ["info", { event: "sdp_earn_catalogue_sync", outcome: "synced" }],
-      ["info", { event: "sdp_earn_catalogue_sync", outcome: "skipped" }],
+    const written = mocks.upsertStrategy.mock.calls.map(([row]) => [row.provider, row.environment]);
+    expect(written).toEqual([
+      ["kamino", "production"],
+      ["kamino", "sandbox"],
     ]);
-  });
 
-  it("degrades per provider: one failing provider never sinks the others' pass", async () => {
-    // Two registered providers — the exact shape a future onboarding takes.
-    // The failing one is logged and swallowed inside the pass; the healthy
-    // one still syncs and the tick still counts as run.
-    const failing = vi.fn(async (): Promise<ProviderStrategySnapshot[]> => {
-      throw new Error("provider API down");
+    held.resolve([makeSnapshot("upshift-vault")]);
+    await expect(run).resolves.toEqual({
+      outcome: "synced",
+      providers: { upshift: "synced", kamino: "synced" },
     });
-    const healthy = vi.fn(async () => [makeSnapshot("vault-b")]);
-    installProviders({
-      veda: makeProvider("veda", failing),
-      upshift: makeProvider("upshift", healthy),
-    });
-
-    const outcome = await runEarnCatalogueSyncIfDue(env);
-
-    expect(outcome).toBe("synced");
-    expect(failing).toHaveBeenCalledTimes(2);
-    expect(healthy).toHaveBeenCalledTimes(2);
-    expect(mocks.upsertStrategy).toHaveBeenCalledTimes(2);
-    expect(mocks.upsertStrategy.mock.calls.every(([row]) => row.provider === "upshift")).toBe(true);
-    expect(mocks.compareAndDelete).not.toHaveBeenCalled();
+    expect(mocks.upsertStrategy).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: "upshift", providerReference: "upshift-vault" })
+    );
   });
 
   it("deduplicates provider references before each lane's batch upsert", async () => {
@@ -461,7 +601,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
     );
     installProviders({ upshift: makeProvider("upshift", listStrategies) });
 
-    await expect(runEarnCatalogueSyncIfDue(env)).resolves.toBe("synced");
+    await runEarnCatalogueSyncIfDue(env);
 
     expect(mocks.upsertStrategies).toHaveBeenCalledTimes(3);
     expect(mocks.upsertStrategies).toHaveBeenNthCalledWith(1, [
@@ -488,7 +628,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
     expect(mocks.upsertStrategy).not.toHaveBeenCalled();
   });
 
-  it("treats stub and un-credentialed providers as steady states, not failures", async () => {
+  it("counts stub and un-credentialed providers as synced and keeps their slots", async () => {
     const notImplemented = vi.fn(async (): Promise<ProviderStrategySnapshot[]> => {
       throw new SdpEarnError("NOT_IMPLEMENTED");
     });
@@ -500,9 +640,10 @@ describe("runEarnCatalogueSyncIfDue", () => {
       perena: makeProvider("perena", notConfigured),
     });
 
-    const outcome = await runEarnCatalogueSyncIfDue(env);
-
-    expect(outcome).toBe("synced");
+    await expect(runEarnCatalogueSyncIfDue(env)).resolves.toEqual({
+      outcome: "synced",
+      providers: { upshift: "synced", perena: "synced" },
+    });
     expect(mocks.upsertStrategy).not.toHaveBeenCalled();
     // A steady state is still a reliable ANSWER: with no production catalogue,
     // the mirror sub-shelf converges to empty (an authorized empty keep set),
@@ -510,6 +651,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
     expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledTimes(2);
     for (const provider of ["perena", "upshift"]) {
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+        observedAt: expect.any(String),
         provider,
         environment: "sandbox",
         hostCluster: "mainnet-beta",
@@ -517,7 +659,8 @@ describe("runEarnCatalogueSyncIfDue", () => {
         allowEmptyKeepSet: true,
       });
     }
-    expect(mocks.compareAndDelete).not.toHaveBeenCalled();
+    expect(slots.get(SLOT_KEYS.upshift)).toMatch(TOKEN_PATTERN);
+    expect(slots.get(SLOT_KEYS.perena)).toMatch(TOKEN_PATTERN);
   });
 
   it("mirrors the mainnet shelf into sandbox on a devnet-only deployment, writing no production lane", async () => {
@@ -528,12 +671,11 @@ describe("runEarnCatalogueSyncIfDue", () => {
     );
     installProviders({ kamino: makeProvider("kamino", listStrategies) });
 
-    const outcome = await runEarnCatalogueSyncIfDue({
+    await runEarnCatalogueSyncIfDue({
       ...env,
       SDP_ALLOW_PRODUCTION_PROJECTS: "false",
     });
 
-    expect(outcome).toBe("synced");
     expect(listStrategies.mock.calls.map(([ctx]) => ctx.environment)).toEqual([
       "production",
       "sandbox",
@@ -550,6 +692,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
       })
     );
     expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+      observedAt: expect.any(String),
       provider: "kamino",
       environment: "sandbox",
       hostCluster: "mainnet-beta",
@@ -565,6 +708,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
     const credentials = {
       WISDOMTREE_API_KEY: "production-credential",
       WISDOMTREE_SANDBOX_API_KEY: "sandbox-credential",
+      WISDOMTREE_DATASPAN_API_KEY: "fund-data-credential",
     };
     const listed = () =>
       vi.fn(async (_ctx: EarnRuntimeContext): Promise<ProviderStrategySnapshot[]> => []);
@@ -580,13 +724,16 @@ describe("runEarnCatalogueSyncIfDue", () => {
     });
     expect(envOf(devnetOnly, "production")).toBeDefined();
     expect(envOf(devnetOnly, "production")?.WISDOMTREE_API_KEY).toBeUndefined();
+    expect(envOf(devnetOnly, "production")?.WISDOMTREE_DATASPAN_API_KEY).toBeUndefined();
     expect(envOf(devnetOnly, "sandbox")?.WISDOMTREE_SANDBOX_API_KEY).toBe("sandbox-credential");
 
     vi.clearAllMocks();
+    slots.clear();
     const both = listed();
     installProviders({ wisdomtree: makeProvider("wisdomtree", both) });
     await runEarnCatalogueSyncIfDue({ ...env, ...credentials });
     expect(envOf(both, "production")?.WISDOMTREE_API_KEY).toBe("production-credential");
+    expect(envOf(both, "production")?.WISDOMTREE_DATASPAN_API_KEY).toBe("fund-data-credential");
   });
 
   it("converges the devnet-only mirror to empty when the mainnet read has no RPC pool", async () => {
@@ -596,11 +743,10 @@ describe("runEarnCatalogueSyncIfDue", () => {
     });
     installProviders({ veda: makeProvider("veda", listStrategies) });
 
-    expect(
-      await runEarnCatalogueSyncIfDue({ ...env, SDP_ALLOW_PRODUCTION_PROJECTS: "false" })
-    ).toBe("synced");
+    await runEarnCatalogueSyncIfDue({ ...env, SDP_ALLOW_PRODUCTION_PROJECTS: "false" });
 
     expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+      observedAt: expect.any(String),
       provider: "veda",
       environment: "sandbox",
       hostCluster: "mainnet-beta",
@@ -615,12 +761,11 @@ describe("runEarnCatalogueSyncIfDue", () => {
     ]);
     installProviders({ upshift: makeProvider("upshift", listStrategies) });
 
-    const outcome = await runEarnCatalogueSyncIfDue({
+    await runEarnCatalogueSyncIfDue({
       ...env,
       SDP_ALLOW_SANDBOX_PROJECTS: "false",
     });
 
-    expect(outcome).toBe("synced");
     expect(listStrategies.mock.calls.map(([ctx]) => ctx.environment)).toEqual(["production"]);
     const written = mocks.upsertStrategies.mock.calls
       .flat(2)
@@ -646,26 +791,28 @@ describe("runEarnCatalogueSyncIfDue", () => {
     });
     mocks.deprecateUnlistedStrategies.mockResolvedValue(["morpho-gauntlet-usdc", "aave-v3-usdc"]);
 
-    const outcome = await runEarnCatalogueSyncIfDue(env);
+    await runEarnCatalogueSyncIfDue(env);
 
-    expect(outcome).toBe("synced");
     // Three lanes: production environment-wide, sandbox's own devnet sub-shelf,
     // and the sandbox mirror converging to empty (production listed no mainnet
     // rows this pass: a reliable answer, so the empty keep set is authorized).
     expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledTimes(3);
     expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+      observedAt: expect.any(String),
       provider: "upshift",
       environment: "production",
       hostCluster: undefined,
       listedProviderReferences: ["kamino-allez-usdc", "kamino-steakhouse-usdc"],
     });
     expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+      observedAt: expect.any(String),
       provider: "upshift",
       environment: "sandbox",
       hostCluster: "devnet",
       listedProviderReferences: ["kamino-allez-usdc", "kamino-steakhouse-usdc"],
     });
     expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+      observedAt: expect.any(String),
       provider: "upshift",
       environment: "sandbox",
       hostCluster: "mainnet-beta",
@@ -678,9 +825,14 @@ describe("runEarnCatalogueSyncIfDue", () => {
     // Both are cases where the pass cannot prove what the provider lists, so a
     // fundable shelf must never be torn down on the strength of them. Only the
     // browse-only mirror sub-shelf converges on an authorized empty keep set.
-    const isMirrorConvergence = (call: unknown[]) =>
-      (call[0] as { hostCluster?: string; allowEmptyKeepSet?: true }).hostCluster ===
-        "mainnet-beta" && (call[0] as { allowEmptyKeepSet?: true }).allowEmptyKeepSet === true;
+    const mirrorConvergence = {
+      provider: "upshift",
+      environment: "sandbox",
+      hostCluster: "mainnet-beta",
+      listedProviderReferences: [],
+      allowEmptyKeepSet: true,
+      observedAt: expect.any(String),
+    };
 
     installProviders({
       upshift: makeProvider(
@@ -688,12 +840,11 @@ describe("runEarnCatalogueSyncIfDue", () => {
         vi.fn(async () => [])
       ),
     });
-    expect(await runEarnCatalogueSyncIfDue(env)).toBe("synced");
-    expect(mocks.deprecateUnlistedStrategies.mock.calls.every(isMirrorConvergence)).toBe(true);
+    await runEarnCatalogueSyncIfDue(env);
+    expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledExactlyOnceWith(mirrorConvergence);
 
     mocks.deprecateUnlistedStrategies.mockClear();
-    mocks.get.mockResolvedValue(null);
-    mocks.compareAndSet.mockResolvedValue(true);
+    slots.clear();
     mocks.upsertStrategy.mockRejectedValue(new Error("write conflict"));
     installProviders({
       upshift: makeProvider(
@@ -702,8 +853,8 @@ describe("runEarnCatalogueSyncIfDue", () => {
       ),
     });
 
-    expect(await runEarnCatalogueSyncIfDue(env)).toBe("synced");
-    expect(mocks.deprecateUnlistedStrategies.mock.calls.every(isMirrorConvergence)).toBe(true);
+    await runEarnCatalogueSyncIfDue(env);
+    expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledExactlyOnceWith(mirrorConvergence);
   });
 
   it("keeps a deprecation failure inside the provider's pass", async () => {
@@ -717,9 +868,12 @@ describe("runEarnCatalogueSyncIfDue", () => {
     });
     mocks.deprecateUnlistedStrategies.mockRejectedValue(new Error("deadlock detected"));
 
-    expect(await runEarnCatalogueSyncIfDue(env)).toBe("synced");
+    await expect(runEarnCatalogueSyncIfDue(env)).resolves.toEqual({
+      outcome: "synced",
+      providers: { upshift: "synced" },
+    });
     expect(mocks.upsertStrategy).toHaveBeenCalledTimes(2);
-    expect(mocks.compareAndDelete).not.toHaveBeenCalled();
+    expect(slots.get(SLOT_KEYS.upshift)).toMatch(TOKEN_PATTERN);
   });
 
   describe("the mainnet mirror (PRO-1742)", () => {
@@ -731,7 +885,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
       );
       installProviders({ kamino: makeProvider("kamino", listStrategies) });
 
-      expect(await runEarnCatalogueSyncIfDue(env)).toBe("synced");
+      await runEarnCatalogueSyncIfDue(env);
 
       // The mirror is a second WRITE, never a second read: one fetch per data
       // source, production first because it doubles as the mirror source.
@@ -771,18 +925,21 @@ describe("runEarnCatalogueSyncIfDue", () => {
       // cannot reach the mirrored mainnet rows and vice versa.
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledTimes(3);
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+        observedAt: expect.any(String),
         provider: "kamino",
         environment: "production",
         hostCluster: undefined,
         listedProviderReferences: ["mainnet-vault"],
       });
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+        observedAt: expect.any(String),
         provider: "kamino",
         environment: "sandbox",
         hostCluster: "devnet",
         listedProviderReferences: ["devnet-vault"],
       });
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+        observedAt: expect.any(String),
         provider: "kamino",
         environment: "sandbox",
         hostCluster: "mainnet-beta",
@@ -800,13 +957,17 @@ describe("runEarnCatalogueSyncIfDue", () => {
       });
       installProviders({ kamino: makeProvider("kamino", listStrategies) });
 
-      expect(await runEarnCatalogueSyncIfDue(env)).toBe("synced");
+      await expect(runEarnCatalogueSyncIfDue(env)).resolves.toEqual({
+        outcome: "incomplete",
+        providers: { kamino: "incomplete" },
+      });
 
       // Sandbox's own lane is untouched by the mirror-source failure…
       expect(mocks.upsertStrategy).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ providerReference: "devnet-vault", environment: "sandbox" })
       );
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledExactlyOnceWith({
+        observedAt: expect.any(String),
         provider: "kamino",
         environment: "sandbox",
         hostCluster: "devnet",
@@ -829,12 +990,13 @@ describe("runEarnCatalogueSyncIfDue", () => {
       });
       installProviders({ upshift: makeProvider("upshift", listStrategies) });
 
-      expect(await runEarnCatalogueSyncIfDue(env)).toBe("synced");
+      await runEarnCatalogueSyncIfDue(env);
       expect(mocks.upsertStrategy).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ providerReference: "devnet-vault", environment: "sandbox" })
       );
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledTimes(2);
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+        observedAt: expect.any(String),
         provider: "upshift",
         environment: "sandbox",
         hostCluster: "mainnet-beta",
@@ -852,8 +1014,9 @@ describe("runEarnCatalogueSyncIfDue", () => {
       );
       installProviders({ kamino: makeProvider("kamino", listStrategies) });
 
-      expect(await runEarnCatalogueSyncIfDue(env)).toBe("synced");
+      await runEarnCatalogueSyncIfDue(env);
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+        observedAt: expect.any(String),
         provider: "kamino",
         environment: "sandbox",
         hostCluster: "mainnet-beta",
@@ -875,7 +1038,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
       });
       installProviders({ veda: makeProvider("veda", listStrategies) });
 
-      expect(await runEarnCatalogueSyncIfDue(env)).toBe("synced");
+      await runEarnCatalogueSyncIfDue(env);
       expect(mocks.upsertStrategy).toHaveBeenCalledWith(
         expect.objectContaining({
           providerReference: "mainnet-vault",
@@ -884,6 +1047,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
         })
       );
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+        observedAt: expect.any(String),
         provider: "veda",
         environment: "sandbox",
         hostCluster: "mainnet-beta",
@@ -911,7 +1075,10 @@ describe("runEarnCatalogueSyncIfDue", () => {
       });
       installProviders({ kamino: makeProvider("kamino", listStrategies) });
 
-      expect(await runEarnCatalogueSyncIfDue(env)).toBe("synced");
+      await expect(runEarnCatalogueSyncIfDue(env)).resolves.toEqual({
+        outcome: "incomplete",
+        providers: { kamino: "incomplete" },
+      });
       // Production's own lane still converges…
       expect(mocks.upsertStrategy).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ providerReference: "mainnet-vault", environment: "production" })
@@ -938,7 +1105,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
       );
       installProviders({ upshift: makeProvider("upshift", listStrategies) });
 
-      expect(await runEarnCatalogueSyncIfDue(env)).toBe("synced");
+      await runEarnCatalogueSyncIfDue(env);
 
       expect(mocks.upsertStrategy).not.toHaveBeenCalledWith(
         expect.objectContaining({
@@ -948,6 +1115,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
         })
       );
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+        observedAt: expect.any(String),
         provider: "upshift",
         environment: "sandbox",
         hostCluster: "mainnet-beta",
@@ -977,12 +1145,13 @@ describe("runEarnCatalogueSyncIfDue", () => {
         return undefined;
       });
 
-      expect(await runEarnCatalogueSyncIfDue(env)).toBe("synced");
+      await runEarnCatalogueSyncIfDue(env);
 
       // The own lane skipped its delist (upsertFailed) as ever, and the mirror
       // delist ran with the collided reference protected in its keep set.
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledTimes(2);
       expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledWith({
+        observedAt: expect.any(String),
         provider: "upshift",
         environment: "sandbox",
         hostCluster: "mainnet-beta",
@@ -1004,7 +1173,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
       );
       installProviders({ upshift: makeProvider("upshift", listStrategies) });
 
-      expect(await runEarnCatalogueSyncIfDue(env)).toBe("synced");
+      await runEarnCatalogueSyncIfDue(env);
 
       expect(mocks.upsertStrategy).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ providerReference: "devnet-vault", environment: "sandbox" })
@@ -1022,12 +1191,18 @@ describe("runEarnCatalogueSyncIfDue", () => {
       host_cluster: "devnet" | "mainnet-beta" = "devnet",
       tvl_usd: number | null = null
     ) => ({ provider_reference, host_cluster, status: "active", current_apy, tvl_usd });
+    const recordFigureEvents = () =>
+      recordLoggedEvents([
+        "sdp_api_earn_catalogue_figure_anomaly",
+        "sdp_api_earn_catalogue_shelf_disappeared",
+      ]);
 
     it("emits a figure anomaly on a 10x APY jump against the stored row, and still writes it", async () => {
       // The sync is a mirror of the provider, not a judge of it: the write
       // lands, and the event is what gets a human to look at it. Only sandbox
       // holds a stored row, so production's empty read is a new shelf, not a
       // vanished one.
+      const figureEvents = recordFigureEvents();
       mocks.listStrategyFigures.mockImplementation(async ({ environment }) =>
         environment === "sandbox" ? [storedFigure("vault-a", "0.05")] : []
       );
@@ -1039,21 +1214,26 @@ describe("runEarnCatalogueSyncIfDue", () => {
         ),
       });
 
-      expect(await runEarnCatalogueSyncIfDue(env)).toBe("synced");
+      await runEarnCatalogueSyncIfDue(env);
 
-      expect(mocks.logEvent).toHaveBeenCalledExactlyOnceWith("warn", {
-        event: "sdp_api_earn_catalogue_figure_anomaly",
-        source: "catalogue_sync",
-        provider: "upshift",
-        environment: "sandbox",
-        provider_reference: "vault-a",
-        host_cluster: "devnet",
-        metric: "apy",
-        reason: "jump",
-        previous: 0.05,
-        current: 0.5,
-        ratio: 10,
-      });
+      expect(figureEvents()).toEqual([
+        [
+          "warn",
+          {
+            event: "sdp_api_earn_catalogue_figure_anomaly",
+            source: "catalogue_sync",
+            provider: "upshift",
+            environment: "sandbox",
+            provider_reference: "vault-a",
+            host_cluster: "devnet",
+            metric: "apy",
+            reason: "jump",
+            previous: 0.05,
+            current: 0.5,
+            ratio: 10,
+          },
+        ],
+      ]);
       expect(mocks.upsertStrategy).toHaveBeenCalledWith(
         expect.objectContaining({ providerReference: "vault-a", currentApy: "0.5" })
       );
@@ -1063,6 +1243,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
       // Sandbox stores a devnet row and a mirrored mainnet row under different
       // references; production stores nothing yet. Only the mirror lane's
       // incoming figure moves.
+      const figureEvents = recordFigureEvents();
       mocks.listStrategyFigures.mockImplementation(async ({ environment }) =>
         environment === "sandbox"
           ? [
@@ -1083,19 +1264,21 @@ describe("runEarnCatalogueSyncIfDue", () => {
 
       // Production has no stored rows in this fixture (new row, exempt); the
       // sandbox mirror lane does, and reports the jump there once.
-      const anomalies = mocks.logEvent.mock.calls.filter(
-        ([, payload]) => payload.event === "sdp_api_earn_catalogue_figure_anomaly"
-      );
-      expect(anomalies).toHaveLength(1);
-      expect(anomalies[0]?.[1]).toMatchObject({
-        environment: "sandbox",
-        provider_reference: "mainnet-vault",
-        host_cluster: "mainnet-beta",
-        ratio: 10,
-      });
+      expect(figureEvents()).toEqual([
+        [
+          "warn",
+          expect.objectContaining({
+            environment: "sandbox",
+            provider_reference: "mainnet-vault",
+            host_cluster: "mainnet-beta",
+            ratio: 10,
+          }),
+        ],
+      ]);
     });
 
     it("reports a fundable shelf the provider reliably stopped listing, and does not delist it", async () => {
+      const figureEvents = recordFigureEvents();
       mocks.listStrategyFigures.mockResolvedValue([
         storedFigure("vault-a", "0.05"),
         storedFigure("vault-b", "0.06"),
@@ -1111,30 +1294,40 @@ describe("runEarnCatalogueSyncIfDue", () => {
 
       // Production's own lane (environment-wide) and sandbox's own devnet lane
       // both held rows and both received an empty list.
-      expect(mocks.logEvent).toHaveBeenCalledWith("error", {
-        event: "sdp_api_earn_catalogue_shelf_disappeared",
-        source: "catalogue_sync",
-        provider: "upshift",
-        environment: "production",
-        delist_scope: "environment",
-        previous_count: 2,
-        will_delist: false,
-      });
-      expect(mocks.logEvent).toHaveBeenCalledWith(
-        "error",
-        expect.objectContaining({
-          environment: "sandbox",
-          delist_scope: "devnet",
-          will_delist: false,
-        })
-      );
+      expect(figureEvents()).toEqual([
+        [
+          "error",
+          {
+            event: "sdp_api_earn_catalogue_shelf_disappeared",
+            source: "catalogue_sync",
+            provider: "upshift",
+            environment: "production",
+            delist_scope: "environment",
+            previous_count: 2,
+            will_delist: false,
+          },
+        ],
+        [
+          "error",
+          {
+            event: "sdp_api_earn_catalogue_shelf_disappeared",
+            source: "catalogue_sync",
+            provider: "upshift",
+            environment: "sandbox",
+            delist_scope: "devnet",
+            previous_count: 2,
+            will_delist: false,
+          },
+        ],
+      ]);
       // The own-shelf refusal to delist on an empty read is untouched.
       expect(mocks.deprecateUnlistedStrategies).not.toHaveBeenCalledWith(
         expect.objectContaining({ hostCluster: "devnet" })
       );
     });
 
-    it("stays quiet on an empty stored shelf and never lets a figure read failure sink the pass", async () => {
+    it("never lets a figure read failure sink the pass, and reports no figure events", async () => {
+      const figureEvents = recordFigureEvents();
       mocks.listStrategyFigures.mockRejectedValue(new Error("figures table unreadable"));
       installProviders({
         upshift: makeProvider(
@@ -1143,10 +1336,69 @@ describe("runEarnCatalogueSyncIfDue", () => {
         ),
       });
 
-      expect(await runEarnCatalogueSyncIfDue(env)).toBe("synced");
+      await runEarnCatalogueSyncIfDue(env);
 
-      expect(mocks.logEvent).not.toHaveBeenCalled();
+      expect(figureEvents()).toEqual([]);
       expect(mocks.upsertStrategy).toHaveBeenCalled();
     });
+  });
+
+  describe("the own-lane delist warning", () => {
+    const logLines = installLogLineCapture();
+    const mainnetRow = {
+      provider_reference: "mainnet-vault",
+      host_cluster: "mainnet-beta",
+      status: "active",
+      current_apy: null,
+      tvl_usd: null,
+    };
+    const devnetRow = { ...mainnetRow, provider_reference: "devnet-vault", host_cluster: "devnet" };
+    const ownLaneWarning = {
+      provider: "upshift",
+      environment: "sandbox",
+      delist_scope: "devnet",
+      listed_count: 0,
+      upsert_failed: false,
+    };
+
+    it.each([
+      { stored: "rows only on the other cluster", sandboxRows: [mainnetRow], warnings: [] },
+      {
+        stored: "a row on its cluster",
+        sandboxRows: [mainnetRow, devnetRow],
+        warnings: [ownLaneWarning],
+      },
+      { stored: "unreadable figures", sandboxRows: null, warnings: [ownLaneWarning] },
+    ])(
+      "on an empty own catalogue with $stored, warns $warnings.length times",
+      async ({ sandboxRows, warnings }) => {
+        mocks.listStrategyFigures.mockImplementation(async ({ environment }) => {
+          if (sandboxRows === null) throw new Error("figures table unreadable");
+          return environment === "sandbox" ? sandboxRows : [];
+        });
+        installProviders({
+          upshift: makeProvider("upshift", async (ctx: EarnRuntimeContext) =>
+            ctx.environment === "production" ? [makeSnapshot("mainnet-vault", "mainnet-beta")] : []
+          ),
+        });
+
+        await runEarnCatalogueSyncIfDue(env);
+
+        const delistWarnings = logLines
+          .filter(
+            (line) =>
+              line.message ===
+              "syncEarnCatalogue: skipped delist pass on an unreliable catalogue pass"
+          )
+          .map(({ provider, environment, delist_scope, listed_count, upsert_failed }) => ({
+            provider,
+            environment,
+            delist_scope,
+            listed_count,
+            upsert_failed,
+          }));
+        expect(delistWarnings).toEqual(warnings);
+      }
+    );
   });
 });

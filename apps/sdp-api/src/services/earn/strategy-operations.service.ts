@@ -1,6 +1,7 @@
 import { isStructuredProviderRejection } from "@sdp/fee-payment/port";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { EarnMovementStatus, EarnVaultWithdrawalRequestStatus } from "@sdp/types/earn";
+import { EARN_DEPOSIT_INELIGIBLE } from "@sdp/types/earn-deposit-eligibility";
 import { providerSettlementHoldFromData } from "@sdp/types/earn-provider-orders";
 import type {
   Operation,
@@ -514,10 +515,15 @@ async function admitOperationEffect(
     }
     return null;
   } catch (error) {
-    if (
-      !(error instanceof MoneyMovementRefusedError) &&
-      !(error instanceof AppError && (error.code === "BAD_REQUEST" || error.code === "FORBIDDEN"))
-    ) {
+    const refused =
+      error instanceof MoneyMovementRefusedError ||
+      (error instanceof AppError &&
+        (error.code === "BAD_REQUEST" ||
+          error.code === "FORBIDDEN" ||
+          (stage === "deposit" &&
+            error.code === "CONFLICT" &&
+            error.details?.reason === EARN_DEPOSIT_INELIGIBLE)));
+    if (!refused) {
       throw error;
     }
     // A strategy that stopped admitting the deposit refused it; the caller kept permission.

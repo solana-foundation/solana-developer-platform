@@ -42,7 +42,8 @@ export async function retireOrphanedSecrets(
   const result: RetireSecretsResult = { retired: 0, failed: 0 };
   const repo = createSecretRetirementsRepository(env);
 
-  const due = await repo.listDueRetirements({ dueBefore: now.toISOString(), limit: BATCH_SIZE });
+  const dueBefore = now.toISOString();
+  const due = await repo.listDueRetirements({ dueBefore, limit: BATCH_SIZE });
   if (due.length === 0) {
     return result;
   }
@@ -57,6 +58,7 @@ export async function retireOrphanedSecrets(
     const claimed = await repo.claimRetirement({
       id: row.id,
       expectedAttemptCount: row.attempt_count,
+      dueBefore,
       nextAttemptAt: nextAttemptIso(now, row.attempt_count + 1),
     });
     if (!claimed) {
@@ -64,9 +66,6 @@ export async function retireOrphanedSecrets(
     }
 
     try {
-      if (row.storage_backend !== "gcp_secret_manager") {
-        throw new Error(`Unknown credential storage backend: ${row.storage_backend}`);
-      }
       await destroyCredentialVersion(env, row.secret_version_ref);
       await repo.deleteRetirement(row.id);
       result.retired += 1;

@@ -97,21 +97,22 @@ it sets the fee payer at compile time and signs post-compile via
 `signAsFeePayer(bytes)`. The field is `rentPayer` here to keep the two apart, and
 it defaults to the owner.
 
-**The sponsor may be named here on devnet, and PRO-1736 does exactly that.** This
-section used to forbid it; the reversal is deliberate, so the reasoning is
-recorded rather than dropped. The objection was that a sponsor would be billed for
-rent its `FeePayerPolicy` might refuse and that `sponsorship-budget.service.ts`
-did not account for. Both were verified against the deployed configuration:
+Eligible custody movements can use Kora as both fee payer and `rentPayer`.
+On mainnet this requires the deployment's sponsorship flag and Kora endpoint.
+See [ADR 0002](../../docs/decisions/0002-earn-provider-pluggability.md#sponsorship-scope-and-exit-safety).
 
 - Kora gates fee-payer-funded ATA creation on one flag,
-  `fee_payer_policy.system.allow_create_account` (its
-  `validate_ata_create_instructions` returns early when true). devnet sets it
-  true; mainnet keeps it false and sdp-infra's `validate-policy.py` fails CI on
-  any `true` there.
-- The budget prices it, because that same flag is one of the authorities that
-  makes the per-transaction reservation `networkFee + max_allowed_lamports`
-  instead of the fee alone. devnet reserves ~9.9M lamports against ~2.04M of real
-  ATA rent, so it over-reserves.
+  `fee_payer_policy.system.allow_create_account`. Both managed cluster policies
+  allow it. The mainnet policy limits fee payer authority to account creation.
+- The budget reserves `networkFee + max_allowed_lamports` and reconciles actual
+  lamports after execution.
+
+The deposit builder returns the configured `lookupTableIfOversized` from
+vault state. A direct deposit can exceed 1,232 bytes even with one signer.
+`bindDirectDeposit` sizes both memo formats with the actual fee payer and
+selects the table only when both are too large. The build remains two reads
+in two rounds. When needed, the API loads the table alongside the blockhash
+once for both simulation and compilation.
 
 Rent stays in the share ATA after an exit. A pre-build read and a
 recorded creation claim cannot prove who paid for its current instance:
@@ -149,14 +150,15 @@ and `quoteVaultWithdrawal` (`quoteKaminoDeposit` / `quoteKaminoWithdraw` in
 nothing and return blocking conditions as `issues` (`DEPOSIT_CAP_EXCEEDED`,
 `DEPOSIT_BELOW_MINIMUM`, `ZERO_SHARES_OUT`,
 `INSUFFICIENT_WITHDRAWAL_LIQUIDITY`, `ZERO_ASSETS_OUT`,
-`BELOW_MINIMUM_WITHDRAWAL`) rather than throwing. The deposit minimum compares
-the amount remaining after crank funds with the vault's live
-`minDepositAmount`; its message reports the minimum request inclusive of those
-crank funds.
+`BELOW_MINIMUM_WITHDRAWAL`) rather than throwing. The deposit minimum applies to
+the rounded token debit. `depositLimits` uses the SDK's share estimate,
+unrounded net assets and live supply to include crank funds, rounding and
+remaining capacity in the displayed limits. If the estimate disagrees or
+rewards tick during pricing, withhold the computed limits.
 
-- The vault's published lookup table is loaded best-effort (`lookup-table.ts`,
-  via kit's `fetchAddressesForLookupTables`). When used, its address travels on
-  `lookupTables` so the API compiles the final message with compression.
+- Withdrawal builds read the configured table in the reserve batch. A
+  missing or unreadable table leaves the plan uncompressed. The API resolves
+  any table the plan actually names when compiling the final message.
 - The API appends the request memo, compiles and signs the final transaction,
   then rejects signed bytes above Solana's 1232-byte limit.
 - **The total share quantity is decoded from the instruction bytes**
@@ -173,28 +175,16 @@ crank funds.
   It does not use the wallet's net balance, which can include swap proceeds.
   Missing or unfamiliar metadata stays unvalued. API migration 0121 adds receipt
   provenance; reads ignore historical guesses and repair retries durably.
-- **Exit quotes are conservative, and exits still carry no on-chain floor.**
-  `quoteKaminoWithdraw` prices an exit through the SDK's `ShareExitLiquidityPlan`
-  with the effective penalties (`max(vault, global config)` per field). The SDK
-  charges the penalty once on the aggregate, while the program charges
-  `max(bps x gross, flat)` **per withdraw instruction**, so for an exit split
-  across N reserves the quote subtracts a further `(N - 1) x (flat + 1)` base
-  units and can only understate what lands (`conservativeExitNetBaseUnits`).
-  `min_withdraw_amount` is a per-instruction guard on the NET amount, so the
-  quote checks every planned leg (the idle-liquidity leg plus one per reserve)
-  and reports `BELOW_MINIMUM_WITHDRAWAL` when any leg is at or below it, not
-  only when the aggregate is.
-  The kvault withdraw instruction takes only a share amount, so `assetsOut`
-  informs the caller and nothing enforces it on chain; the Kamino slippage
-  policy leaves the exit floor-less. `buildVaultWithdrawal` explicitly refuses
-  a supplied `minAmountOut` with `WITHDRAW_REFUSED` before any RPC or build.
-  It must never silently drop a requested protection.
-- **The deposit cap clamp is detected, not read.** klend-sdk's
-  `estimateSharesFromTokens` silently clamps to the remaining cap the way the
-  program does. `observeDepositPricing` replicates its AUM inputs and
-  `detectDepositCapClamp` reports `DEPOSIT_CAP_EXCEEDED` only when the SDK's
-  estimate matches the clamped prediction and differs from the uncapped one, so
-  a replica that drifts can withhold the issue but never invent it.
+- **Exit quotes are estimates.** The pinned SDK's `buildReserveExitIxs`
+  allocates shares by rounding cumulative amounts down. The first redemption
+  combines idle liquidity and one reserve. Each further nonzero share amount
+  creates a redemption. For each one, the [program][withdraw] subtracts the
+  larger of the flat fee and the percentage fee rounded up, then requires
+  more than `minWithdrawAmount` before final collateral rounding. The fee
+  stays in the vault, so the quote updates assets and supply between burns.
+  Interest, rewards and rounding can change the payout. Simulation checks
+  the built transaction. There is no on-chain payout floor, and
+  `buildVaultWithdrawal` refuses an explicit `minAmountOut` before RPC.
 - **`minSharesOut` stays optional at the package boundary.** Computing a real
   floor needs the live exchange rate. Passing `"0"` would be the appearance of
   slippage protection without the substance, so the builder never invents it.
@@ -316,8 +306,8 @@ on `createKaminoRpc`.
 Builds and quotes carry what they need in their reserve read: the share ATA
 (deposit build, `createsShareAccount` from its decoded owner and mint), the
 global config (withdraw quote and build) and the lookup table (withdraw build,
-`jsonParsed` so the table comes back parsed while accounts without an RPC
-parser fall back to base64). A withdraw that needs no consolidation hands
+base64 for every account so RPC-specific parsers cannot replace reserve
+bytes). A withdraw that needs no consolidation hands
 klend-sdk the ATA balance the share-account read returned instead of letting
 it read the ATA again. Devnet, 2026-10-02: two owners in one farm vault went
 from 12 requests to 6 and a withdraw build from 7 to 4, values identical.
@@ -351,3 +341,5 @@ lookup-table compilation and transaction size. Mainnet and devnet fork runs
 use synthetic funds; provider program code and vault data are not patched by
 cheatcodes. Upstream RPC failures while Surfpool fetches accounts can still
 prevent a run from completing.
+
+[withdraw]: https://github.com/Kamino-Finance/kvault/blob/3b53fa0b9bd2f8ce52b9b7eeaa3025155edc7b1c/programs/kvault/src/operations/vault_operations.rs#L180-L355

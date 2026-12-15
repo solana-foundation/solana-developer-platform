@@ -59,6 +59,9 @@ const LogLine = z.strictObject({
   cluster: z.enum(SOLANA_CLUSTERS).nullable(),
   endpoint: z.string().nullable(),
   custody_mode: z.enum(CUSTODY_MODES).nullable(),
+  resource: z.record(z.string(), z.string()).nullable(),
+  credential_id: z.string().nullable(),
+  credential_version: z.number().nullable(),
   error: z.string().nullable(),
   store_cause: z.string().nullable(),
   status: z.number(),
@@ -102,6 +105,7 @@ const NO_CREDENTIAL_STORE: CredentialStore = {
   addVersion: unusedStore,
   listVersions: unusedStore,
   read: unusedStore,
+  versionOf: unusedStore,
   readFirst: unusedStore,
   changeVersionState: unusedStore,
 };

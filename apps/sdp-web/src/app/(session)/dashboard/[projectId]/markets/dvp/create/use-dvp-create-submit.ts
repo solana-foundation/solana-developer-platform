@@ -21,6 +21,7 @@ import { dvpErrorEnvelopeSchema } from "@/app/(session)/dashboard/[projectId]/ma
 import { useTranslations } from "@/i18n/provider";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
 import { DASHBOARD_MARKETS_SUBNAV_HREFS } from "@/lib/dashboard-navigation-loading";
+import { parseBrowserDateTimePickerValue } from "@/lib/date-format";
 import { IDEMPOTENCY_KEY_HEADER } from "@/lib/idempotency";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { TOKEN_2022_PROGRAM } from "./dvp-create.data";
@@ -85,6 +86,12 @@ export function useDvpCreateSubmit(cluster: SolanaCluster): DvpCreateSubmit {
   }
 
   async function submit(request: DvpCreateRequest) {
+    const expiry = parseBrowserDateTimePickerValue(request.expiry);
+    if (expiry === null) {
+      setError(t("DashboardCustody.invalidExpirationDate"));
+      return;
+    }
+
     setSubmitting(true);
     setError(null);
     try {
@@ -107,9 +114,8 @@ export function useDvpCreateSubmit(cluster: SolanaCluster): DvpCreateSubmit {
           tokenProgramB: request.tokenProgramB ?? TOKEN_2022_PROGRAM,
           amountA: request.amountA,
           amountB: request.amountB,
-          // Local wall clock, deliberately: the person picked a time off
-          // their own clock, so the deadline lands at that local moment.
-          expiryTimestamp: String(Math.floor(new Date(`${request.expiry}:59`).getTime() / 1000)),
+          // The program takes Unix seconds. The selected minute is valid through its last second.
+          expiryTimestamp: String(Date.parse(expiry) / 1000 + 59),
           ...(request.refString ? { refString: request.refString } : {}),
           // Omitted rather than sent empty. The API reads absent as "the
           // party's own address"; an empty string would fail the address

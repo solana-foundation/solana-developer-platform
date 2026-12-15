@@ -31,6 +31,7 @@ describe("Earn composition database cache", () => {
 
   async function seed(overrides: Partial<UpsertEarnStrategyInput> = {}) {
     const row = await strategies.upsertStrategy({
+      observedAt: new Date().toISOString(),
       provider: "kamino",
       providerReference: "vault-a",
       name: "Vault A",

@@ -2,6 +2,7 @@
 
 import type { EarnStrategy } from "@sdp/types/earn";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
+import { EARN_DEPOSIT_INELIGIBLE } from "@sdp/types/earn-deposit-eligibility";
 import { OPERATION_NETWORK_FEE_KIND, type Operation } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
@@ -10,6 +11,7 @@ import userEvent from "@testing-library/user-event";
 import { SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
+import { EarnApiError } from "@/lib/earn-client";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import * as earnOperations from "@/lib/earn-operations";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
@@ -20,7 +22,6 @@ import {
   testTokenBalance,
 } from "@/test/earn-funding-wallets";
 import { stubResizeObserver } from "@/test/resize-observer";
-import { earnVaultDepositOnlyEnvironment } from "./earn-deposit-availability";
 import { EarnDepositSection } from "./earn-deposit-section";
 import * as depositConsent from "./use-earn-deposit-consent";
 
@@ -282,7 +283,7 @@ describe("Earn deposit section", () => {
     await user.click(screen.getByRole("button", { name: "Max" }));
     expect(amount.value).toBe("1234.5");
     await choose(user, "Pay with", "PYUSD");
-    expect(amountHint()).toBe("More than the 250 PYUSD in this wallet.");
+    expect(amountHint()).toBe("Enter 250 PYUSD or less.");
     expect(review().hasAttribute("disabled")).toBe(true);
     await user.click(screen.getByRole("button", { name: "Max" }));
     expect(amount.value).toBe("250");
@@ -295,7 +296,7 @@ describe("Earn deposit section", () => {
     renderDeposit();
     const amount = screen.getByLabelText("Amount");
     await user.type(amount, "1234.51");
-    expect(amountHint()).toBe("More than the 1,234.5 USDC in this wallet.");
+    expect(amountHint()).toBe("Enter 1,234.5 USDC or less.");
     expect(amount.getAttribute("aria-invalid")).toBe("true");
     expect(review().hasAttribute("disabled")).toBe(true);
     await user.keyboard("{Backspace}");
@@ -303,19 +304,85 @@ describe("Earn deposit section", () => {
     expect(review().hasAttribute("disabled")).toBe(false);
   });
 
+  it("does not recommend a zero amount for an empty balance", () => {
+    stubFundingWallets(testFundingWallet("wallet", "Treasury", []));
+    renderDeposit();
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "1" } });
+    expect(amountHint()).toBe("No USDC available in this wallet.");
+    expect(review().hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Max" })).toBeNull();
+  });
+
+  it("checks the wallet balance even with a long string of trailing zeros", async () => {
+    renderDeposit();
+    const amount = screen.getByLabelText("Amount");
+    fireEvent.change(amount, { target: { value: `1234.51${"0".repeat(80)}` } });
+    expect(review().hasAttribute("disabled")).toBe(true);
+    await act(async () => fireEvent.submit(depositForm()));
+    expect(mocks.deposit).not.toHaveBeenCalled();
+
+    fireEvent.change(amount, { target: { value: `1234.5${"0".repeat(80)}` } });
+    expect(review().hasAttribute("disabled")).toBe(false);
+  });
+
   it("gates nothing on a balance that didn't load", async () => {
     const user = userEvent.setup();
     stubFundingWallets(testFundingWallet("wallet", "Treasury", undefined));
     renderDeposit();
-    expect(amountHint()).toBe(
-      "This wallet's balance didn't load. SDP checks it when it prepares the deposit."
-    );
+    expect(amountHint()).toBe("Balance unavailable. We’ll check it at review.");
     expect(screen.queryByRole("button", { name: "Max" })).toBeNull();
     await user.type(screen.getByLabelText("Amount"), "5000");
     expect(review().hasAttribute("disabled")).toBe(false);
     await user.click(screen.getByRole("combobox", { name: "Pay with" }));
     const options = await screen.findAllByRole("option");
     expect(options.map((option) => option.textContent)).toEqual(["USDC", "USDG", "PYUSD", "USDT"]);
+  });
+
+  it("explains excess digits on paste and accepts extra trailing zeros", async () => {
+    const user = userEvent.setup();
+    mocks.deposit.mockRejectedValue(new Error("Try again."));
+    renderDeposit();
+    const input = screen.getByLabelText<HTMLInputElement>("Amount");
+    await user.type(input, "10");
+    input.select();
+    await user.paste("0.1234567");
+    expect(input.value).toBe("0.1234567");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(amountHint()).toBe("Use up to 6 decimal places.");
+    expect(review().hasAttribute("disabled")).toBe(true);
+    await act(async () => fireEvent.submit(depositForm()));
+    expect(mocks.deposit).not.toHaveBeenCalled();
+    await user.keyboard("{Backspace}0");
+    expect(input.value).toBe("0.1234560");
+    expect(review().hasAttribute("disabled")).toBe(false);
+    await user.click(review());
+    expect(mocks.deposit.mock.calls[0]?.[0]).toMatchObject({ amount: { value: "0.123456" } });
+  });
+
+  it("uses the same amount and retry key for equivalent decimal inputs", async () => {
+    const user = userEvent.setup();
+    mocks.deposit.mockRejectedValue(new Error("Try again."));
+    renderDeposit();
+    const amount = screen.getByLabelText("Amount");
+    await user.type(amount, " 2. ");
+    await user.click(review());
+    expect(mocks.deposit.mock.calls[0]?.[0]).toMatchObject({ amount: { value: "2" } });
+    await user.clear(amount);
+    await user.type(amount, "2.00");
+    await user.click(review());
+    expect(mocks.deposit.mock.calls[1]).toEqual(mocks.deposit.mock.calls[0]);
+  });
+
+  it.each([
+    ["0", "Enter a number greater than zero."],
+    ["1e2", "Enter a number greater than zero."],
+    ["9".repeat(90), "Enter a smaller amount or use fewer decimal places."],
+  ])("rejects %s at the field before storing a request", async (amount, message) => {
+    renderDeposit();
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: amount } });
+    await act(async () => fireEvent.submit(depositForm()));
+    expect(amountHint()).toBe(message);
+    expect(mocks.deposit).not.toHaveBeenCalled();
   });
 
   it("names an amount left empty instead of preparing it", async () => {
@@ -375,17 +442,12 @@ describe("Earn deposit section", () => {
     expect(mocks.deposit.mock.calls[0]?.[0]).toMatchObject({ slippageBps: 50 });
   });
 
-  it("says SDP pays the network fee only for a sponsored deposit that swaps nothing", async () => {
+  it("waits for prepared terms to show the network fee payer", async () => {
     const user = userEvent.setup();
-    const view = renderDeposit();
-    expect(screen.getByText("Paid by SDP")).toBeDefined();
+    renderDeposit();
+    expect(screen.queryByText("Solana network fee")).toBeNull();
     await choose(user, "Pay with", "PYUSD");
-    expect(screen.queryByText("Paid by SDP")).toBeNull();
-    expect(screen.getByText("Paid by the source wallet")).toBeDefined();
-    view.unmount();
-    renderDeposit({ ...steakhouse, feeSponsored: false });
-    expect(screen.queryByText("Paid by SDP")).toBeNull();
-    expect(screen.getByText("Paid by the source wallet")).toBeDefined();
+    expect(screen.queryByText("Solana network fee")).toBeNull();
   });
 
   it("falls back to the strategy's token and tolerance when the next wallet holds no swap source", async () => {
@@ -515,6 +577,24 @@ describe("Earn deposit section", () => {
     );
   });
 
+  it("keeps swap protection separate when the vault can't enforce a share minimum", async () => {
+    const user = userEvent.setup();
+    const swap = swapDeposit();
+    mocks.deposit.mockResolvedValue({ ...swap, terms: { ...swap.terms, minimum: null } });
+    renderDeposit({ ...steakhouse, depositSlippage: null });
+    expect(screen.queryByText("Slippage tolerance")).toBeNull();
+    await choose(user, "Pay with", "PYUSD");
+    expect(tolerance().textContent).toBe("0.02%");
+    const help = { name: /This only protects the Jupiter swap/ };
+    expect(screen.getByRole("button", help)).toBeDefined();
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    expect(mocks.deposit.mock.calls[0]?.[0]).toMatchObject({ slippageBps: 2 });
+    expect(await screen.findByRole("button", { name: "Deposit 10 PYUSD" })).toBeDefined();
+    expect(screen.queryByText("Minimum shares received")).toBeNull();
+    expect(screen.getByRole("button", help)).toBeDefined();
+  });
+
   it("prepares a Mainnet deposit in the chosen stablecoin and reviews the swap before signing", async () => {
     const user = userEvent.setup();
     mocks.deposit.mockResolvedValue(swapDeposit());
@@ -634,22 +714,114 @@ describe("Earn deposit section", () => {
     expect(screen.getByText(/Enable browser storage/)).toBeDefined();
   });
 
-  it("warns before a mainnet-only strategy's first deposit in production", () => {
-    expect(earnVaultDepositOnlyEnvironment("jupiter_lend")).toBe("production");
+  it("shows the funding wallet without a Sandbox notice for mainnet-only strategies", () => {
     workspace.sdpEnvironment = "production";
-    const view = renderDeposit({ ...steakhouse, provider: "jupiter_lend", name: "Jupiter USDC" });
-    expect(screen.getByText("No Sandbox rehearsal for this one")).toBeDefined();
-    expect(
-      screen.getByText("Jupiter USDC runs on mainnet only. Start with a small amount.")
-    ).toBeDefined();
-    view.unmount();
-    // Kamino runs on both clusters, so Sandbox could rehearse it.
-    renderDeposit();
-    expect(screen.queryByText("No Sandbox rehearsal for this one")).toBeNull();
+    renderDeposit({ ...steakhouse, provider: "jupiter_lend", name: "Jupiter Lend USDC" });
+    expect(screen.getByRole("combobox", { name: "From" }).textContent).toBe("Treasury");
+    expect(depositForm().textContent).not.toMatch(/Sandbox rehearsal|runs on mainnet only/i);
   });
 });
 
 describe("Earn deposit eligibility", () => {
+  const frozenMessage =
+    "This wallet can’t receive shares because its account for this fund is frozen. Contact WisdomTree Connect for help.";
+  const unavailable =
+    "We couldn't verify this wallet's approval. Deposits are paused until verification succeeds.";
+
+  function depositConflict(reason: string) {
+    return new EarnApiError(409, "CONFLICT", "Deposit refused", undefined, { reason });
+  }
+
+  async function prepareWithFailure(error: Error) {
+    mocks.deposit.mockRejectedValueOnce(error);
+    renderWithFreshCache(wisdomTree);
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "10" } });
+    await act(async () => {});
+    await act(async () => fireEvent.submit(depositForm()));
+  }
+
+  it("explains a freeze for this wallet and fund, and offers a recheck without onboarding", async () => {
+    mocks.depositEligibility.mockResolvedValueOnce({ eligible: false, restriction: "fund_frozen" });
+    renderWithFreshCache(wisdomTree);
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "10" } });
+    await act(async () => {});
+
+    expect(eligibility()).toBe(frozenMessage);
+    expect(screen.queryByRole("link", { name: /Start onboarding/ })).toBeNull();
+    expect(review().hasAttribute("disabled")).toBe(true);
+    await act(async () => fireEvent.submit(depositForm()));
+    expect(mocks.deposit).not.toHaveBeenCalled();
+
+    mocks.depositEligibility.mockResolvedValueOnce({ eligible: true });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Check again" })));
+    expect(screen.queryByText(frozenMessage)).toBeNull();
+    expect(review().hasAttribute("disabled")).toBe(false);
+  });
+
+  it("rechecks a stale approval on a deposit eligibility refusal before allowing another Review", async () => {
+    const pending = Promise.withResolvers<{ eligible: false; restriction: "fund_frozen" }>();
+    mocks.depositEligibility
+      .mockResolvedValueOnce({ eligible: true })
+      .mockReturnValueOnce(pending.promise);
+    await prepareWithFailure(depositConflict(EARN_DEPOSIT_INELIGIBLE));
+
+    expect(mocks.depositEligibility).toHaveBeenCalledTimes(2);
+    expect(mocks.depositEligibility.mock.calls[1]).toEqual(mocks.depositEligibility.mock.calls[0]);
+    expect(screen.getByText("Checking this wallet's approval with the issuer…")).toBeDefined();
+    await act(async () => fireEvent.submit(depositForm()));
+    expect(mocks.deposit).toHaveBeenCalledOnce();
+    await act(async () => pending.resolve({ eligible: false, restriction: "fund_frozen" }));
+
+    expect(eligibility()).toBe(frozenMessage);
+    expect(screen.queryByText("Deposit refused")).toBeNull();
+    expect(review().hasAttribute("disabled")).toBe(true);
+  });
+
+  it("blocks Review without guessing a restriction when the recheck fails", async () => {
+    mocks.depositEligibility
+      .mockResolvedValueOnce({ eligible: true })
+      .mockRejectedValueOnce(new Error("Unavailable"));
+    await prepareWithFailure(depositConflict(EARN_DEPOSIT_INELIGIBLE));
+
+    expect(eligibility()).toBe(unavailable);
+    expect(screen.queryByText("Deposit refused")).toBeNull();
+    expect(review().hasAttribute("disabled")).toBe(true);
+  });
+
+  it.each([
+    ["an unrelated conflict", depositConflict("limit")],
+    [
+      "a non-API error with matching fields",
+      Object.assign(new Error("Local failure"), {
+        status: 409,
+        code: "CONFLICT",
+        details: { reason: EARN_DEPOSIT_INELIGIBLE },
+      }),
+    ],
+  ] as const)("keeps %s without rechecking eligibility", async (_, error) => {
+    mocks.depositEligibility.mockResolvedValueOnce({ eligible: true });
+    await prepareWithFailure(error);
+
+    expect(mocks.depositEligibility).toHaveBeenCalledOnce();
+    expect(screen.getByText(error.message)).toBeDefined();
+  });
+
+  it("offers issuer onboarding before a funding wallet is available", () => {
+    stubFundingWallets();
+    renderWithFreshCache(wisdomTree);
+
+    expect(eligibility()).toBe(
+      "Deposits require an approved account and funding wallet with WisdomTree Connect."
+    );
+    expect(
+      screen
+        .getByRole("link", { name: "Start onboarding with WisdomTree Connect" })
+        .getAttribute("href")
+    ).toBe("https://www.wisdomtreeconnect.com");
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+    expect(mocks.depositEligibility).not.toHaveBeenCalled();
+  });
+
   it("blocks preparation while checking and when unapproved, and allows an explicit recheck", async () => {
     const pending = Promise.withResolvers<{ eligible: boolean }>();
     mocks.depositEligibility.mockReturnValueOnce(pending.promise);
@@ -661,12 +833,15 @@ describe("Earn deposit eligibility", () => {
     expect(mocks.deposit).not.toHaveBeenCalled();
     await act(async () => pending.resolve({ eligible: false }));
     expect(eligibility()).toBe(
-      "This wallet is not cleared for deposits into this fund. Complete KYC/KYB and wallet whitelisting with the issuer before depositing."
+      "Complete onboarding with WisdomTree Connect, then contact SDP to link your approved wallet. Check again once it’s linked."
     );
     expect(review().hasAttribute("disabled")).toBe(true);
     mocks.depositEligibility.mockResolvedValueOnce({ eligible: true });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Check again" })));
     expect(review().hasAttribute("disabled")).toBe(false);
+    expect(
+      screen.queryByRole("link", { name: "Start onboarding with WisdomTree Connect" })
+    ).toBeNull();
     mocks.deposit.mockResolvedValueOnce(directDeposit());
     await act(async () => fireEvent.submit(depositForm()));
     expect(mocks.deposit).toHaveBeenCalledOnce();
@@ -677,7 +852,7 @@ describe("Earn deposit eligibility", () => {
     renderWithFreshCache(wisdomTree);
     await act(async () => {});
     expect(eligibility()).toBe(
-      "This wallet is not cleared for deposits into this fund. Complete KYC/KYB and wallet whitelisting with the issuer before depositing."
+      "Complete onboarding with WisdomTree Connect, then contact SDP to link your approved wallet. Check again once it’s linked."
     );
     const link = screen.getByRole("link", { name: "Start onboarding with WisdomTree Connect" });
     expect(link.getAttribute("href")).toBe("https://www.wisdomtreeconnect.com");
@@ -698,8 +873,6 @@ describe("Earn deposit eligibility", () => {
       walletId: "reserve",
     });
     await act(async () => pending.reject(new Error("RPC unavailable")));
-    const unavailable =
-      "We couldn't verify this wallet's approval. Deposits are paused until verification succeeds.";
     expect(eligibility()).toBe(unavailable);
     expect(review().hasAttribute("disabled")).toBe(true);
     mocks.depositEligibility.mockRejectedValueOnce(new Error("Still unavailable"));

@@ -25,6 +25,7 @@ export interface CronRunContext {
  * One named piece of recurring background work, run by the Worker (ADR 0011).
  *
  * - `name` is the stable identity Loki and the sdp-infra alerts match on.
+ * - `schedule` is a cron expression evaluated in UTC.
  * - `scope: "cluster"` registers the definition once per Environment, each registration inside
  *   its own cluster scope, so `run` selects only that Environment's rows and reads the chain
  *   through `createClusterRpc()` (ADR 0007). `scope: "global"` registers it once, outside any

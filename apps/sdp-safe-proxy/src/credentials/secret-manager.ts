@@ -31,6 +31,7 @@ const PROJECT_NUMBER_URL = `${METADATA_ORIGIN}/project/numeric-project-id`;
 const HOP_TIMEOUT_MS = 10_000;
 const ACCESS_TOKEN_REFRESH_MARGIN_MS = 60_000;
 const VERSION_PAGE_SIZE = 25;
+const VERSION_DESTROY_DELAY_SECONDS = 86_400;
 
 const GCP_STATE = {
   ENABLED: "enabled",
@@ -49,7 +50,11 @@ const STATE_ACTION = {
 } as const satisfies Record<CredentialVersionTarget, string>;
 
 const gcpStateSchema = z.enum(["ENABLED", "DISABLED", "DESTROYED"]);
-const versionSchema = z.object({ name: z.string(), state: gcpStateSchema });
+const versionSchema = z.object({
+  name: z.string(),
+  state: gcpStateSchema,
+  scheduledDestroyTime: z.string().min(1).optional(),
+});
 const versionPageSchema = z.object({
   // Google's JSON omits an empty repeated field: an empty page is `{}`.
   versions: z.array(versionSchema).max(VERSION_PAGE_SIZE).default([]),
@@ -109,6 +114,13 @@ async function json<Schema extends z.ZodType>(
   const parsed = schema.safeParse(body);
   if (!parsed.success) throw storeUnavailable(`${source} ${response.status} malformed`);
   return parsed.data;
+}
+
+function versionState(answered: z.infer<typeof versionSchema>): CredentialSecretVersionState {
+  if (answered.state === "DISABLED" && answered.scheduledDestroyTime !== undefined) {
+    return "destroy_scheduled";
+  }
+  return GCP_STATE[answered.state];
 }
 
 function versionFilter(listing: CredentialVersionListing): string | null {
@@ -230,7 +242,7 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
     return {
       ref: versionName(location, id),
       version: id.version,
-      state: GCP_STATE[answered.state],
+      state: versionState(answered),
     };
   }
 
@@ -281,8 +293,9 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
       // Only a first page can say the secret is absent; a later one going missing is a failure.
       if (response.status === 404 && pageToken === undefined) throw storeRefusal("not_found");
       const page = await json("secret manager", response, versionPageSchema);
-      for (const version of page.versions) {
-        versions.push(issuedVersion(version, credentialId));
+      for (const answered of page.versions) {
+        const version = issuedVersion(answered, credentialId);
+        if (filter === null || isCredentialSecretVersionLive(version.state)) versions.push(version);
       }
       pageToken = page.nextPageToken;
     } while (pageToken !== undefined);
@@ -306,7 +319,7 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
         case "unchanged":
           return current;
         case "refused":
-          // Only a destroyed version refuses being disabled or destroyed.
+          // Only a version destroyed or scheduled for it refuses being disabled.
           throw storeRefusal("version_destroyed");
         case "apply": {
           const response = await call(
@@ -361,6 +374,7 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
         {
           labels: { sdp_purpose: "provider_credentials", sdp_provider: provider },
           replication: { automatic: {} },
+          versionDestroyTtl: `${VERSION_DESTROY_DELAY_SECONDS}s`,
         },
         signal
       );
@@ -397,6 +411,10 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
           return unreachable;
         }
       }
+    },
+
+    versionOf(ref) {
+      return parseVersionRef(ref, location, projectSpellings);
     },
 
     readFirst(credentialId, signal) {

@@ -28,6 +28,11 @@ export function parseStoredTimestamp(value: string): number {
   return parsed.success ? Date.parse(parsed.data) : Number.NaN;
 }
 
+/** Checks a stored deadline at an instant. Null allows access and malformed storage fails closed. */
+export function isStoredDeadlineReached(value: string | null, nowMs: number): boolean {
+  return value !== null && !(parseStoredTimestamp(value) > nowMs);
+}
+
 /** Serializes a stored SDP instant in UTC. Throws for malformed data. */
 export function normalizeStoredTimestamp(value: string): string {
   return new Date(parseStoredTimestamp(value)).toISOString();

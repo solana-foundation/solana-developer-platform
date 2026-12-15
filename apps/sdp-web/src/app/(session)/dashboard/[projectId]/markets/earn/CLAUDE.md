@@ -171,9 +171,13 @@ or a dash; Earned and Deposited, which the API withholds while a movement
 settles, read Waiting for settlement while one waits on its provider
 (`settlingStrategyKeys`). While a targeted read withholds the summary, Deposited
 sums the strategy's open positions' own `costBasis` (`withheldCostBasis`), which
-the summary's total equals, so it shows as soon as a deposit lands. Earned waits
-for the next full read: the summary counts a holding two positions claim at its
-value once, and the API holds `earned` back for 30 s after a movement anyway.
+the summary's total equals, so it shows as soon as a deposit lands. Once Position
+and Deposited are visible, Earned says Updating until a full read states it.
+The summary counts a shared holding only once, even if two positions claim it.
+Position amounts show up to six decimal places (`formatPositionAmount`) so a
+balance of 1.999999 beside a deposit of 2.00 doesn't suggest a full cent lost.
+A negative return reads as Net change with its minus sign. Its hint explains
+how fees, rounding and changes in value affect the figure.
 
 Withdrawal requests lists the strategy's custody requests only
 (`strategyRecordRequests`), each in the state the API last recorded
@@ -182,9 +186,9 @@ ready (`expired_cancelable`, with `sharesRecoverableAfter`), Waiting for payment
 (from `paymentCanStartAt`), Checking the outcome (`closed_or_unknown`, which
 promises neither payment nor return), Returning shares (`cancelling`), then
 Shares returned. A ready request offers a member who can write Get shares back,
-which opens the withdraw section in place: it adopts the route choice Needs
-action already names for its position, else prepares All as it opens
-(`earnWithdrawalRecoveryRequest`). A recovery is never requested up front, so
+which opens the withdraw section in place: it adopts the route choice already
+waiting on its position (`earnRouteChoicesByPosition`), else prepares All as it
+opens (`earnWithdrawalRecoveryRequest`). A recovery is never requested up front, so
 SDP answers `select_option` with the recovery beside any open exit, even for a
 position still holding shares; a lone recovery is prepared for review, since the
 member asked for it, and nothing moves until they submit it. Only a row with the
@@ -243,8 +247,11 @@ Questions promises a swap.
   its way out. Redeem counts wYLDS, named by the copy since the token list
   doesn't, and has no All: Max sends the free amount. The summary
   (`earn-withdraw-summary.tsx`) draws the prepared route's rows: an instant
-  exit's proceeds, tolerance and minimum received; a queued exit's dates in
-  UTC, a missing one read as unknown.
+  exit's estimated proceeds and, only when enforced, its tolerance and
+  minimum. Use discovery's `withdrawalSlippage` for current strategies and
+  the provider policy for older positions. Show gross token balances before
+  fees. Invalidate an unprepared Max when its share quantity or unit changes.
+  A queued exit shows dates in UTC and labels missing dates as unknown.
 - A deposit's tolerance follows how it funds (`defaultDepositSlippageBps`):
   Jupiter's default for a swap, else `depositSlippage.defaultToleranceBps`,
   else none sent. A choice holds only while the deposit funds the same way.
@@ -258,13 +265,14 @@ Questions promises a swap.
   whose digits would otherwise count in the token that replaces it.
 - The consent line (`useEarnDepositConsent`) names Clerk's organization and
   the country its mainnet access request recorded, read once per organization.
-  It holds Deposit while it reads and falls back to general words. Paid by SDP
-  shows only for `feeSponsored` with no swap.
-- `useEarnDepositEligibility` checks the selected custody wallet when discovery
-  declares a deposit eligibility gate,
-  before Review, with separate checking, unapproved and unavailable states.
-  Never carry another wallet's verdict or treat the read as transfer authority;
-  the API rechecks preparation and broadcast. Exits do not read eligibility.
+  It holds Deposit while it reads and falls back to general words.
+- `useEarnDepositEligibility` checks the selected custody wallet before Review
+  when discovery declares an eligibility gate. A confirmed freeze applies to
+  that wallet and fund. Offer Check again and issuer contact guidance, keeping
+  onboarding for wallets that still need approval. A `deposit_ineligible`
+  refusal clears stale approval and triggers a fresh wallet check. Failed
+  checks block Review. The API rechecks at preparation and broadcast.
+  Exits do not read eligibility.
 - `earn-movements.tsx` shows the amount asked until SDP verifies what was
   delivered, and its Status word says which. Queue acceptance or Solana
   submission never means payout.
@@ -363,32 +371,52 @@ table while the request stays open, expired included, and its operation stays
 so the settling movement's review offers Recovery options beside Close, which
 replaces the review with the recovery dialog (`EarnWithdrawalRecoveryModal`): it
 prepares All as it opens, and its answer offers any recovery route or the API's
-refusal. It stays a dialog because the position can be off the shelf, with no
-record page, and a hidden provider never traps an exit. A viewer gets none. Active
+refusal. A request that ended unpaid offers it too while its position still
+holds shares (`reviewRecoveryPosition`): off the shelf, no record offers Get
+shares back. It stays a dialog because the position can be off the shelf, with
+no record page, and a hidden provider never traps an exit. A viewer gets none. Active
 positions on Strategies, which no longer lists the position, links to that
 movement's Activity row by the same rule (`firstRecoverableWithdrawal`), unless
-Needs action already lists a recovery its owner opened for that position.
+Needs action already shows a row for that position: its unpaid request, or a
+recovery its owner opened.
 
 Needs action (`earn-needs-you.ts`, read through `useEarnNeedsYouItems`, which
 lists nothing for a member who cannot write, and drawn by `EarnNeedsYouBlock`
-under the Strategies summary and on the Markets overview)
-lists what waits on a person,
-derived from the operations feed with no store of its own, where only the latest
-attempt counts: the latest deposit from a wallet into a strategy failed (one its
-owner cancelled does not count), or the latest withdrawal from a position waits
-on a recovery route (`select_option`). An item leaves on the read that resolves
-it or brings a newer attempt. A preparation closed unsigned is not listed:
-closing its section or review leaves it `prepared`, and nothing moved. A failed deposit
-links to its strategy's record, where Deposit is, while a shelf lists the
-strategy, else to its Activity row; a route to choose links to Activity, which
-opens its review. The Strategies tab label counts the items (`useHeaderTabCount`) while the holdings workspace
-is mounted, so on Strategies and Activity;
-Customers and Integration never read the feed and show none. The feed holds the
-newest page of history and any older page a reader loaded, so an older failure
-appears only once Activity loads its page. PRO-2711 adds one row per expired
-`resourceRef.id` from `result.withdrawalRequest`, with the wait measured from
-`sharesRecoverableAfter`. Only the label says Needs action. Files, components
-and message keys keep `needsYou`.
+under the Strategies summary and on the Markets overview) lists what waits on a
+person, derived from the operations feed with no store of its own:
+
+- Each custody withdrawal whose provider request ended unpaid
+  (`expiredWithdrawalRequest`: `expired_cancelable`, the record's Shares ready),
+  one row per request whatever came after it on its position, waiting since
+  `sharesRecoverableAfter`, which the API sets before a request can expire. It
+  leaves once its shares are returning or back; an owner wallet's request is its
+  owner's.
+- The latest deposit from a wallet into a strategy failed, or expired
+  unconfirmed (one its owner cancelled does not count).
+- The latest withdrawal from a position waits on a recovery route
+  (`select_option`), unless an unpaid request lists the position: that row
+  stands for it and carries the choice (`routeChoice`), which Get shares back
+  takes up (`earnRouteChoicesByPosition`).
+
+An item leaves on the read that resolves it or brings a newer attempt. A
+preparation closed unsigned is not listed: closing its section or review leaves
+it `prepared`, and nothing moved. A row opens its strategy's record, where
+Deposit and Get shares back are, while a shelf lists the strategy, else its
+Activity row, or for an unpaid request the route choice it carries; a route to
+choose opens Activity, which opens its review.
+Strategies heads the block with its count ("2 actions required") and names each
+row's kind (Withdrawal not paid, Deposit failed, Deposit expired, Route needed)
+beside a chevron; the Markets overview keeps "Needs action" and its count over
+plain rows. Past five rows the footer reads Show all activity, never a count:
+Activity has no Needs action filter. Amounts carry their ticker
+(`formatMovementTickerAmount`), and lines name their wallet
+(`earnMovementWallet`), so the block waits for the wallet list. Waits round to
+the minute or hour (90 minutes reads 2h). The Strategies tab label counts the
+items (`useHeaderTabCount`) while the holdings workspace
+is mounted, so on Strategies and Activity; Customers and Integration never read
+the feed and show none. The feed holds the newest page of history and any older
+page a reader loaded, so an older failure appears only once Activity loads its
+page. Files, components and message keys keep `needsYou`.
 
 The read stamp in the tab row (`TabRowReadStamp`: the Wallets row's `ReadStamp`,
 worded as the read's age) shows when positions last read and is the one refresh
@@ -419,15 +447,16 @@ movement reference. Pass `afterMovementIds` into positions and retain the
 returned minimum-slot read context until both snapshots succeed. Coalesce
 completions and refresh only affected positions and wallets. That targeted read
 cannot certify the portfolio summary, so `useEarnVaultPositions` withholds it
-until the next poll (15 s once any position exists) and carries the last
-certified one as `lastCertifiedSummary`; it never adds a read (the record
-states its strategy's Deposited from the positions meanwhile, see Strategy
-record). The API also
-withholds `earned` for 30 s after a movement settles, and only then does a
-token total keep its `costBasis` and `tokenValue`. `holdingsEarnedPending`
-reads both waits, and a null `costBasis` in the carried summary as one too (it
-predates the movement behind the targeted read), so earned alone shows
-refreshing. The ledger states no `costBasis` while a movement is unsettled, so
+until the next poll and carries the last certified one as `lastCertifiedSummary`.
+The API withholds `earned` for 30 s after settlement (`LIVE_READ_LEDGER_MARGIN_MS`).
+When a full read has the principal and live value but lacks earnings, the
+matching completed operation's `updatedAt` helps time the next one or two
+polls (11–15 s instead of the usual 15 s). The timestamp only schedules the
+read. Never compute earnings from the two figures on screen.
+
+`holdingsEarnedPending` also treats a missing `costBasis` in the carried summary
+as pending because that summary predates the movement. The ledger states no
+`costBasis` while a movement is unsettled, so
 a strategy with a custody movement SDP is moving (queued, signing or
 confirming, per `earnCustodyStrategiesInFlight`) waits too. `useHoldingsSummary`
 keeps it waiting until the next read lands, because the feed can report the

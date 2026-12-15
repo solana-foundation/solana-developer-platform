@@ -111,6 +111,7 @@ The other `409` reasons:
 | `stale_operation_action` | The `actionId` and `version` aren't the current pair, for example after a refresh. |
 | `operation_in_progress` | SDP is working on the operation at that moment, such as sending an accepted submit. Poll it, or retry shortly. |
 | `operation_not_cancellable` | A `/cancel` while `canCancel` is `false`. |
+| `deposit_ineligible` | The custody wallet failed the [issuer's eligibility check](#provider-eligibility) on refresh. Retry only after eligibility changes. |
 
 ## Recover expired withdrawal escrow
 
@@ -182,7 +183,7 @@ before you send it. After an uncertain response, such as a timeout or a `5xx`,
 resend the same body with the same key, including the same signed transaction.
 Don't rebuild a retry from a newer quote or balance.
 
-For 24 hours SDP returns the original response. While the original is still
+SDP replays stored responses for 24 hours. While the original request is still
 running, the retry gets `409 IDEMPOTENCY_KEY_IN_FLIGHT`, so resend after
 `Retry-After`. If a retry returns the same `5xx`, read the operation instead.
 
@@ -238,6 +239,13 @@ ran. If the deposit does land on chain, SDP still records it, even when current
 caps or an unreadable exposure figure block new deposits.
 
 ## Fees and rates
+
+SDP automatically pays the network fee and eligible account rent for supported
+Earn custody transactions submitted through SDP. The custody wallet pays on
+other routes. Sponsorship is subject to spend limits at signing.
+
+`feeSponsored` is a discovery hint for a direct custody deposit or withdrawal.
+Show the payer from the prepared operation's `terms.fees[].kind` when quoted.
 
 For a funding swap, compare `terms.inputAmount` with
 `terms.swap.quotedOutput` to show the quoted conversion. Show
@@ -295,16 +303,27 @@ conditional. These fields do not approve a customer, enforce geography or
 record agreement acceptance. The terms link is a starting point; additional
 product agreements can apply.
 
-Where a provider supports an eligibility check, Earn runs it before building the
-deposit and checks again before broadcasting, including after delayed custody
-signing. A refusal stops new broadcasts while Earn keeps observing any exposed
-signed transaction. Provider outages leave the operation retryable.
+Where a provider supports an eligibility check, Earn runs it when you prepare
+or refresh a deposit and again before the first broadcast, including after
+delayed custody signing.
 
-Where the issuer requires an on-chain wallet credential, off-chain approval
-alone is insufficient: the sender must also hold its active credential for the
-selected fund. Missing, burned or frozen credentials block
-new deposits. Unreadable credential state blocks sending until verification
-succeeds. Eligibility can still change before issuer delivery.
+If the wallet is ineligible, preparation or refresh returns `409 CONFLICT`.
+`details.reason` is `deposit_ineligible`. `details.owner` and `details.provider`
+identify the wallet and provider. The response keeps the underlying
+restriction private. Check with the issuer before retrying.
+
+If the wallet fails the last check before broadcast, Earn reports
+`DEPOSIT_REFUSED` and stops the broadcast. Earn keeps watching any signed
+transaction the owner could still send. If Earn can't verify eligibility,
+preparation or refresh returns `503`. Earn retries verification before sending
+a pending transaction.
+
+If the issuer requires an on-chain credential, the sender must hold an active
+one. Missing, burned or frozen credentials block new deposits. Even with an
+active credential, Earn refuses a deposit if the issuer reports a freeze on
+the selected fund for that wallet or the wallet's fund token account is
+frozen on-chain. Eligibility can still change before the issuer delivers the
+shares.
 
 Where a provider has no eligibility check, screen customers yourself and confirm
 the issuer's terms before you offer a strategy. Earn adds no eligibility check

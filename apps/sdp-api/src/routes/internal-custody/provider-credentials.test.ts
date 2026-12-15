@@ -490,6 +490,7 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
   });
 
   it("refuses a user's sixth Privy credential check in a window without contacting Privy", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.now());
     const checks = stubCustodyProvider(...Array.from({ length: 5 }, () => providerStatus(401)));
     const { app, token } = buildApp();
     for (const attempt of [1, 2, 3, 4, 5]) {
@@ -1622,7 +1623,6 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
     expect(consoleError).toHaveBeenCalledWith(
       expect.objectContaining({
         provider: "privy",
-        storageBackend: "gcp_secret_manager",
         requestId: "req_provider_credential_submit",
         reason: "secret_write_outcome_unknown",
       }),

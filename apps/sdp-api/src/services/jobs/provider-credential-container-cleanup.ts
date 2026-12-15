@@ -1,3 +1,4 @@
+import { isCredentialSecretVersionLive } from "@sdp/types/custody";
 import { getDb } from "@/db/client";
 import { getLogger } from "@/runtime/logger";
 import { CredentialSecretStoreError } from "@/services/credential-secret-store";
@@ -44,10 +45,7 @@ export async function scanGcpCredentialContainers(
   ): void {
     if (
       rows.some(
-        (row) =>
-          row.organization_id !== owner.organization_id ||
-          row.provider !== owner.provider ||
-          row.storage_backend !== "gcp_secret_manager"
+        (row) => row.organization_id !== owner.organization_id || row.provider !== owner.provider
       )
     ) {
       throw new Error("Managed container has inconsistent Credential ownership");
@@ -66,7 +64,6 @@ export async function scanGcpCredentialContainers(
         secretRef: owner.secret_ref,
         secretVersionRef: versionRef,
         provider: owner.provider,
-        storageBackend: "gcp_secret_manager",
         reason: "secret_cleanup_failed",
         errorName: error instanceof Error ? error.name : "UnknownError",
       },
@@ -199,7 +196,7 @@ export async function scanGcpCredentialContainers(
     assertContainerOwnership(owner, credentials);
     for (const version of versions) {
       checkDeadline();
-      if (version.state === "destroyed" || handled.has(version.ref)) continue;
+      if (!isCredentialSecretVersionLive(version.state) || handled.has(version.ref)) continue;
       handled.add(version.ref);
       try {
         await cleanupListedVersion(owner, version.ref, credentials);
@@ -237,7 +234,6 @@ export async function scanGcpCredentialContainers(
             organizationId: owner.organization_id,
             containerOwnerCredentialId: owner.id,
             provider: owner.provider,
-            storageBackend: "gcp_secret_manager",
             reason: "cleanup_deadline_reached",
             outcome: "scan_incomplete",
           },

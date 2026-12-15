@@ -14,6 +14,7 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { getSignatureStatuses, type SolanaRpc } from "@sdp/rpc/solana";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { assertIsSignature } from "@solana/kit";
 import { getDb } from "@/db/client";
 import {
@@ -210,7 +211,7 @@ async function syncTradeTransfers(
         changed ||
         scan === null ||
         scan.scannedAt === null ||
-        Date.parse(scan.scannedAt) <= now - TRANSFER_RESCAN_MS;
+        parseStoredTimestamp(scan.scannedAt) <= now - TRANSFER_RESCAN_MS;
       if (!due || ledger.budget.remaining <= 0) {
         continue;
       }
@@ -343,7 +344,7 @@ async function reconcileTrade(
   if (
     !observation.tradeAccountExists &&
     !closeIsKnown(trade) &&
-    (trade.closeResolutionAfter === null || Date.parse(trade.closeResolutionAfter) <= now)
+    (trade.closeResolutionAfter === null || parseStoredTimestamp(trade.closeResolutionAfter) <= now)
   ) {
     const lookup = await resolveDvpClose(
       rpc,

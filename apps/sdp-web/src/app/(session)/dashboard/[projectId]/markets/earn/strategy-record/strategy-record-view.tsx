@@ -2,6 +2,7 @@
 
 import type { EarnVaultPosition } from "@sdp/types/earn";
 import { isEarnVaultHoldingEmpty } from "@sdp/types/earn";
+import { LIVE_READ_LEDGER_MARGIN_MS } from "@sdp/types/earn-core";
 import type { Operation } from "@sdp/types/operations";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
@@ -26,25 +27,24 @@ import {
   EARN_DEPOSIT_AVAILABILITY_HINTS,
   earnDepositAvailabilityLabel,
   earnProviderLabel,
-  formatIntentAmount,
+  formatPositionAmount,
   formatProviderApy,
   formatShareAmount,
   formatTickerAmount,
   netReturnReading,
-  shortenMarketAddress,
   tokenSymbol,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import {
+  custodyWalletName,
   type EarnFundingWallet,
-  walletDisplayName,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets";
 import { useEarnOperationUpdates } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-holdings-dialog";
 import {
   LazyEarnDepositSection,
   LazyEarnWithdrawSection,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-lazy-sections";
-import { movementTokenAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
-import { useEarnNeedsYouItems } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-needs-you-block";
+import { formatMovementTickerAmount } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-movement-status";
+import { earnRouteChoicesByPosition } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-needs-you";
 import { BalanceRefreshing } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
 import { focusEarnSectionHeading } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-focus";
 import {
@@ -54,7 +54,6 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-preload";
 import { earnStrategyAsset } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import type { EarnVaultParRedemptionSource } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
-import { earnWithdrawalPositionIds } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdrawal-recovery";
 import { isOpenVaultPosition } from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/holdings-allocation";
 import {
   HOLDINGS_AVAILABILITY_LABELS,
@@ -352,10 +351,7 @@ function recordWalletName(
   walletById: ReadonlyMap<string, EarnFundingWallet>,
   t: Translate
 ): string {
-  const wallet = walletById.get(walletId);
-  return wallet === undefined
-    ? t("DashboardMarkets.treasury.unnamedWallet")
-    : walletDisplayName(wallet, shortenMarketAddress(wallet.publicKey));
+  return custodyWalletName(walletId, walletById, t("DashboardMarkets.treasury.unnamedWallet"));
 }
 
 /** The deposit verdict: Strategies' rule, with a Sandbox project's Mainnet preview view-only. */
@@ -583,8 +579,8 @@ function useRecordActionLink({
 
 /**
  * What each request's Get shares back does: it answers the route choice already waiting on the
- * position (one Needs action names), else prepares the recovery's withdrawal, whose answer offers
- * the recovery route; either opens in place. A member who cannot write gets neither.
+ * position (`earnRouteChoicesByPosition`), else prepares the recovery's withdrawal, whose answer
+ * offers the recovery route; either opens in place. A member who cannot write gets neither.
  */
 function useSharesBack({
   canWrite,
@@ -599,15 +595,7 @@ function useSharesBack({
   positionsRead: boolean;
   strategyPositions: readonly EarnVaultPosition[];
 }) {
-  const needsYou = useEarnNeedsYouItems(operations);
-  const routeChoices = useMemo(() => {
-    const byPosition = new Map<string, Operation>();
-    for (const { operation, reason } of needsYou) {
-      if (reason !== "choose_route") continue;
-      for (const id of earnWithdrawalPositionIds(operation)) byPosition.set(id, operation);
-    }
-    return byPosition;
-  }, [needsYou]);
+  const routeChoices = useMemo(() => earnRouteChoicesByPosition(operations ?? []), [operations]);
   return (request: StrategyRecordRequest): SharesBack | undefined => {
     if (!canWrite || request.state !== "ready") return undefined;
     // The feed can answer before positions do; the button's place is held meanwhile, so the
@@ -907,7 +895,12 @@ function RecordActionSection({
     onPendingChange,
     onUpdated,
     operations,
-    strategy: { name: strategy.name, provider: strategy.provider, shareMint: strategy.shareMint },
+    strategy: {
+      name: strategy.name,
+      provider: strategy.provider,
+      shareMint: strategy.shareMint,
+      withdrawalSlippage: strategy.withdrawalSlippage,
+    },
     walletName,
   };
   if (section.kind === "recover") {
@@ -1237,18 +1230,19 @@ function ApyFact({
  */
 function signedTickerAmount(value: string, mint: string, locale: string): string {
   const { loss, amount = value } = netReturnReading(value);
-  const formatted = formatTickerAmount(amount, mint, locale);
+  const formatted = formatPositionAmount(amount, mint, locale);
   return loss ? `−${formatted}` : formatted;
 }
 
-/** A signed earned figure: a gain with its plus sign, a loss unsigned under "Lost". */
+/** Wallet copy names a loss directly. The position shows its minus sign. */
 function earnedReading(value: string, mint: string, locale: string) {
   const { loss, amount = value } = netReturnReading(value);
-  const formatted = formatTickerAmount(amount, mint, locale);
+  const formatted = formatPositionAmount(amount, mint, locale);
   return { loss, text: loss || !isPositiveDecimal(amount) ? formatted : `+${formatted}` };
 }
 
-const HERO_FIGURE = "flex h-11 items-center text-amount font-medium text-primary tabular-nums";
+const HERO_FIGURE =
+  "flex min-h-11 flex-wrap items-center gap-x-2 text-amount font-medium text-primary tabular-nums";
 
 /** Why an amount reads no figure: a value with no mint to name it cannot be read. */
 function mintlessFigure(
@@ -1303,30 +1297,52 @@ function PositionValueFigure({
   }
   return (
     <p className={HERO_FIGURE}>
-      {formatTickerAmount(figure.value, mint, locale, true)}
-      <span className="ms-2 text-quote font-normal text-tertiary">{tokenSymbol(mint)}</span>
+      {formatPositionAmount(figure.value, mint, locale, true)}
+      <span className="text-quote font-normal text-tertiary">{tokenSymbol(mint)}</span>
     </p>
   );
 }
 
-/** Earned to date with its plus sign, or under Lost when the position is down. */
-function EarnedFact({ figure, mint }: { figure: RecordFigure<string>; mint: string | undefined }) {
+/** Show a signed net change when the API confirms a negative return. */
+function EarnedFact({
+  position,
+  mint,
+}: {
+  position: StrategyRecordPosition;
+  mint: string | undefined;
+}) {
   const t = useTranslations();
   const locale = useLocale();
+  const { earned: figure, deposited, value } = position;
+  if (figure.kind === "pending" && deposited.kind === "value" && value.kind === "value") {
+    return (
+      <RecordFact
+        label={t("DashboardMarkets.strategyRecord.earned")}
+        hint={t("DashboardMarkets.strategyRecord.earnedUpdatingHint", {
+          seconds: LIVE_READ_LEDGER_MARGIN_MS / 1_000,
+        })}
+      >
+        <span className={QUIET_FIGURE} role="status">
+          {t("DashboardMarkets.strategyRecord.earnedUpdating")}
+        </span>
+      </RecordFact>
+    );
+  }
   const earned =
     figure.kind === "value" && mint !== undefined
       ? earnedReading(figure.value, mint, locale)
       : undefined;
   return (
     <RecordFact
+      hint={earned?.loss ? t("DashboardMarkets.overview.earnedCaption") : undefined}
       label={t(
         earned?.loss
-          ? "DashboardMarkets.strategyRecord.lost"
+          ? "DashboardMarkets.strategyRecord.netChange"
           : "DashboardMarkets.strategyRecord.earned"
       )}
     >
       {earned ? (
-        <span className="tabular-nums">{earned.text}</span>
+        <span className="tabular-nums">{earned.loss ? `−${earned.text}` : earned.text}</span>
       ) : (
         <MissingFigure figure={mintlessFigure(figure)} />
       )}
@@ -1374,7 +1390,7 @@ function StrategyRecordPositionBlock({
         <PositionValueFigure figure={position.value} mint={mint} />
         <div className="mt-4">
           <RecordFactGrid columns={4}>
-            <EarnedFact figure={position.earned} mint={mint} />
+            <EarnedFact position={position} mint={mint} />
             <ApyFact apy={apy} strategy={strategy} />
             <DepositedFact figure={position.deposited} mint={mint} />
             <RecordFact label={t("DashboardMarkets.strategyRecord.sharesHeld")}>
@@ -1500,7 +1516,7 @@ function StrategyRecordWallets({
                 </Link>
                 <span className="shrink-0 tabular-nums">
                   {wallet.value.kind === "value" && mint !== undefined ? (
-                    formatTickerAmount(wallet.value.value, mint, locale)
+                    formatPositionAmount(wallet.value.value, mint, locale)
                   ) : (
                     <MissingFigure
                       figure={wallet.value.kind === "value" ? { kind: "unread" } : wallet.value}
@@ -1517,14 +1533,6 @@ function StrategyRecordWallets({
       </ul>
     </RecordBlock>
   );
-}
-
-/** A request's amount: the token amount asked, with its ticker, else shares or everything. */
-function requestAmount(operation: Operation, locale: string, t: Translate): string {
-  const token = movementTokenAmount(operation);
-  return token
-    ? formatTickerAmount(token.value, token.mint, locale)
-    : formatIntentAmount(operation.intent, locale, t);
 }
 
 const REQUEST_STATE_TONES = {
@@ -1626,7 +1634,7 @@ function StrategyRecordRequests({
               key={operation.id}
             >
               <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-body text-primary tabular-nums @2xl:col-start-1">
-                {requestAmount(operation, locale, t)}
+                {formatMovementTickerAmount(operation, locale, t)}
                 <StatusText className="text-meta" tone={REQUEST_STATE_TONES[state]}>
                   {t(REQUEST_STATE_WORDS[state])}
                 </StatusText>

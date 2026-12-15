@@ -275,9 +275,9 @@ export async function releaseCurrentRedemptionReleaseWithin(
      SET lease_token = COALESCE(request.id, lease.lease_token),
        occupied = request.id IS NOT NULL,
        expires_at = CASE WHEN request.id IS NOT NULL THEN '9999-12-31T23:59:59.999Z'
-         ELSE to_char(timezone('UTC', now() + INTERVAL '5 minutes'), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END,
+         ELSE sdp_format_timestamp(now() + INTERVAL '5 minutes') END,
        reuse_not_before = CASE WHEN request.id IS NOT NULL THEN lease.reuse_not_before
-         ELSE to_char(timezone('UTC', now() + INTERVAL '5 minutes'), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END,
+         ELSE sdp_format_timestamp(now() + INTERVAL '5 minutes') END,
        last_valid_block_height = NULL
      FROM (SELECT (SELECT request.id FROM earn_vault_withdrawal_requests request
        WHERE request.organization_id = ? AND request.project_id = ? AND request.environment = ?

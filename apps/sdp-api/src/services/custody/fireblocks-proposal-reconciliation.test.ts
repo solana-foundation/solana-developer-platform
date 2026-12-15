@@ -11,7 +11,10 @@ import { spyOnCustodyProposalObserver } from "@/test/helpers/custody-runtime-tar
 import { fireblocksProposalAccess } from "@/test/helpers/fireblocks-transfers";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import type { Env } from "@/types/env";
-import { cancelFireblocksSigningProposal } from "./fireblocks-proposal-reconciliation";
+import {
+  cancelFireblocksSigningProposal,
+  readFireblocksSigningProposal,
+} from "./fireblocks-proposal-reconciliation";
 
 const env: Env = { ENVIRONMENT: "development", API_VERSION: "v1" };
 const NOW = "2026-11-12T00:00:00.000Z";
@@ -169,4 +172,35 @@ describe("cancelFireblocksSigningProposal", () => {
     expect(repo.claimCancellation).not.toHaveBeenCalled();
     expect(repo.recordCancellation).not.toHaveBeenCalled();
   });
+});
+
+describe("readFireblocksSigningProposal", () => {
+  it.each([
+    ["2026-11-11 00:00:00", true],
+    ["2026-11-11 00:00:00.001", false],
+    ["0000-02-31 00:00:00", false],
+  ])(
+    "closes authenticated absence only after a readable day-old instant (%s)",
+    async (clock, due) => {
+      vi.spyOn(dbClient, "getDb").mockReturnValue(unusedDb);
+      spyOnCustodyProposalObserver().mockResolvedValue({
+        status: vi.fn(async () => null),
+        prepare: vi.fn().mockResolvedValue(access),
+        cancel: vi.fn().mockResolvedValue(true),
+      });
+      const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse(NOW));
+      try {
+        const repo = new FireblocksProposalsRepository(unusedDb, scope);
+        const failUnaccepted = vi.spyOn(repo, "failUnaccepted").mockResolvedValue(true);
+        const row = {
+          ...signingRow({ providerPhase: "submitting", providerTransactionId: null }),
+          created_at: clock,
+        };
+        expect(await readFireblocksSigningProposal(env, repo, row)).toBeNull();
+        expect(failUnaccepted).toHaveBeenCalledTimes(due ? 1 : 0);
+      } finally {
+        now.mockRestore();
+      }
+    }
+  );
 });

@@ -776,18 +776,32 @@ export const FIREBLOCKS_CSR_OPEN_STATUSES = [
 ] as const satisfies readonly FireblocksCsrStatus[];
 
 /** State of one stored version of a provider credential's secret, the same in every credential store. */
-export const CREDENTIAL_SECRET_VERSION_STATES = ["enabled", "disabled", "destroyed"] as const;
+export const CREDENTIAL_SECRET_VERSION_STATES = [
+  "enabled",
+  "disabled",
+  "destroy_scheduled",
+  "destroyed",
+] as const;
 export type CredentialSecretVersionState = (typeof CREDENTIAL_SECRET_VERSION_STATES)[number];
 
 /**
  * Each state names the states it may be reached from. A version is born enabled; disabling is
- * one-way (no account holds the permission to re-enable), and `destroyed` is terminal.
+ * one-way (no account holds the permission to re-enable), and `destroyed` is terminal. A store that
+ * delays destruction answers a destroy with `destroy_scheduled`: unreadable at once, and moved to
+ * `destroyed` by the store itself when its delay ends.
  */
 export const CREDENTIAL_SECRET_VERSION_TRANSITIONS = {
   enabled: [],
   disabled: ["enabled"],
-  destroyed: ["enabled", "disabled"],
+  destroy_scheduled: ["enabled", "disabled"],
+  destroyed: ["enabled", "disabled", "destroy_scheduled"],
 } as const satisfies Record<CredentialSecretVersionState, readonly CredentialSecretVersionState[]>;
+
+/** The states a caller may ask a store to move a version to. */
+export type CredentialSecretVersionTarget = Exclude<
+  CredentialSecretVersionState,
+  "enabled" | "destroy_scheduled"
+>;
 
 /** Only an enabled version can be read. */
 export function isCredentialSecretVersionReadable(state: CredentialSecretVersionState): boolean {
@@ -795,17 +809,32 @@ export function isCredentialSecretVersionReadable(state: CredentialSecretVersion
 }
 
 export function isCredentialSecretVersionLive(state: CredentialSecretVersionState): boolean {
-  return state !== "destroyed";
+  switch (state) {
+    case "enabled":
+    case "disabled":
+      return true;
+    case "destroy_scheduled":
+    case "destroyed":
+      return false;
+    default: {
+      const unreachable: never = state;
+      return unreachable;
+    }
+  }
 }
 
 export type CredentialSecretVersionChange = "apply" | "unchanged" | "refused";
 
-/** What a store does when asked to move a version from `from` to `to`. Repeating a change is `unchanged`. */
+/**
+ * What a store does when asked to move a version from `from` to `to`. Repeating a change is
+ * `unchanged`, and so is destroying a version already scheduled for it.
+ */
 export function credentialSecretVersionChange(
   from: CredentialSecretVersionState,
-  to: CredentialSecretVersionState
+  to: CredentialSecretVersionTarget
 ): CredentialSecretVersionChange {
   if (from === to) return "unchanged";
+  if (from === "destroy_scheduled" && to === "destroyed") return "unchanged";
   const sources: readonly CredentialSecretVersionState[] =
     CREDENTIAL_SECRET_VERSION_TRANSITIONS[to];
   return sources.includes(from) ? "apply" : "refused";

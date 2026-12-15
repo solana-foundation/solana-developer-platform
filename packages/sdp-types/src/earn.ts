@@ -95,6 +95,22 @@ export const EARN_STRATEGY_STATUSES = ["active", "paused", "deprecated"] as cons
 export type EarnStrategyStatus = (typeof EARN_STRATEGY_STATUSES)[number];
 
 /**
+ * Whether a stored strategy's figures (rate, TVL, holders) can be admitted on.
+ *
+ * - `awaiting_metrics`: inserted by the catalogue for a row the metrics refresh
+ *   covers. Its figures are the catalogue's and take no mainnet deposits.
+ * - `observed`: figures from a stamped read, admitted while recent.
+ *
+ * Transitions: a catalogue insert enters `awaiting_metrics` (covered row) or
+ * `observed`; `awaiting_metrics` moves to `observed` only through a metrics
+ * write whose read started after the row entered `awaiting_metrics`. A
+ * catalogue rewrite never confirms a row; a write from another cluster lane
+ * replaces the row and its state.
+ */
+export const EARN_STRATEGY_FIGURE_STATUSES = ["awaiting_metrics", "observed"] as const;
+export type EarnStrategyFigureStatus = (typeof EARN_STRATEGY_FIGURE_STATUSES)[number];
+
+/**
  * Curator/risk metadata surfaced on the strategy catalogue. Curators publish
  * heterogeneous risk frameworks, so this stays an open shape with a few
  * well-known fields the dashboard can render consistently.
@@ -183,17 +199,10 @@ export interface EarnStrategy extends EarnStrategyParticipation {
    */
   fundable: boolean;
   /**
-   * Whether SDP's treasury vault flow would pay the network fee (and any
-   * share-ATA rent) for a movement on this strategy from **the caller's
-   * environment**, derived per request and never stored, like `fundable`.
-   *
-   * This is the SAME gate execution applies (`resolveVaultSponsorship`), so it
-   * is the field a client reads for honest fee copy. It deliberately does not
-   * ride on the deposit quote: providers with no quote-derived floor (Kamino)
-   * never fetch a quote, and a flag that only travels with one is unreadable
-   * exactly for them. Always `false` when not `fundable`. A swap-funded deposit
-   * is wallet-pays regardless; the swap choice is the client's, so the client
-   * applies that override.
+   * Whether SDP can sponsor a custody-wallet deposit into this strategy in
+   * the caller's project. Applies to a deposit funded in the strategy's own
+   * token and is always false when the strategy is not fundable. The prepared
+   * operation gives the actual fee payer in `terms.fees` when available.
    */
   feeSponsored: boolean;
   createdAt: string;
@@ -248,10 +257,9 @@ export interface EarnVaultPosition {
   createdAt: string;
   closedAt: string | null;
   /**
-   * Whether SDP would pay the network fee for a withdrawal from this position:
-   * the execution gate (`resolveVaultSponsorship`) answered per request for the
-   * caller's environment, so the exit copy never depends on a quote the
-   * provider may not offer. See `EarnStrategy.feeSponsored`.
+   * Whether SDP can sponsor a custody-wallet withdrawal from this position
+   * for the caller's project. The prepared operation gives the actual fee
+   * payer in `terms.fees` when available.
    */
   feeSponsored: boolean;
   /** Absent when the provider read failed; never coerce an unavailable value to zero. */

@@ -17,7 +17,7 @@ const FINALIZED_SIGNATURE_STATUS_CAPACITY = 1_024;
  * cluster and signature, and filled only with a status read from the RPC that
  * passed every check below; a confirmed-only status is always read again.
  */
-const finalizedStatuses = new Map<string, { status: SignatureStatusInfo; expiresAt: number }>();
+const finalizedStatuses = new Map<string, { status: SignatureStatusInfo; expiresAtMs: number }>();
 
 /** Test seam: forget the memoised finalized statuses. */
 export function resetFinalizedSignatureStatuses(): void {
@@ -28,7 +28,7 @@ function finalizedStatus(key: string): SignatureStatusInfo | undefined {
   const entry = finalizedStatuses.get(key);
   if (!entry) return undefined;
   finalizedStatuses.delete(key);
-  if (entry.expiresAt <= Date.now()) return undefined;
+  if (entry.expiresAtMs <= Date.now()) return undefined;
   finalizedStatuses.set(key, entry);
   return entry.status;
 }
@@ -37,7 +37,7 @@ function rememberFinalizedStatus(key: string, status: SignatureStatusInfo): void
   finalizedStatuses.delete(key);
   finalizedStatuses.set(key, {
     status,
-    expiresAt: Date.now() + FINALIZED_SIGNATURE_STATUS_TTL_MS,
+    expiresAtMs: Date.now() + FINALIZED_SIGNATURE_STATUS_TTL_MS,
   });
   while (finalizedStatuses.size > FINALIZED_SIGNATURE_STATUS_CAPACITY) {
     const oldest = finalizedStatuses.keys().next().value;

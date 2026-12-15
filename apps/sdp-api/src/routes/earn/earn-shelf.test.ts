@@ -8,9 +8,11 @@ import {
 import { HASTRA_DEPLOYMENTS } from "@sdp/types/hastra-programs";
 import { JUPITER_LEND_MARKETS } from "@sdp/types/jupiter-lend-programs";
 import { ONDO_DEPLOYMENTS } from "@sdp/types/ondo-programs";
+import { PLUME_VAULTS } from "@sdp/types/plume-programs";
 import { EARN_PROVIDER_DEPLOYED_CLUSTERS, type EarnProviderId } from "@sdp/types/provider-access";
 import { VEDA_DEPLOYMENTS } from "@sdp/types/veda-programs";
 import { SOLANA_CLUSTERS, type SolanaCluster } from "@sdp/types/well-known-tokens";
+import { wisdomTreeFundsForCluster } from "@sdp/types/wisdomtree-programs";
 import { describe, expect, it } from "vitest";
 
 const BASE58_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -39,12 +41,16 @@ function indexableReferences(
       const mint = HASTRA_DEPLOYMENTS[cluster]?.primeMint;
       return mint ? [mint] : [];
     }
+    case "wisdomtree":
+      return wisdomTreeFundsForCluster(cluster).map((fund) => fund.mint);
+    case "plume":
+      return PLUME_VAULTS.filter((vault) => vault.cluster === cluster).map(
+        (vault) => vault.shareMint
+      );
     case "kamino":
       return undefined;
     case "upshift":
     case "perena":
-    case "wisdomtree":
-    case "plume":
       // No deployment table names their strategies yet, so none may be listed.
       return [];
     default: {

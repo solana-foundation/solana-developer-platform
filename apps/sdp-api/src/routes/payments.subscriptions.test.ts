@@ -409,6 +409,19 @@ describe("Payments routes — subscriptions", () => {
     expect(await listedIds("status=active")).toEqual([active.id]);
   });
 
+  it("returns UTC milliseconds for legacy subscription plan timestamps", async () => {
+    const plan = await createPlan();
+    await getDb(env).execute(
+      "UPDATE payment_subscription_plans SET created_at = ?, updated_at = ? WHERE id = ?",
+      ["2026-10-19 23:01:00", "2026-10-20T04:37:00+05:30", plan.id]
+    );
+
+    expect(await getPlan(plan.id)).toMatchObject({
+      createdAt: "2026-10-19T23:01:00.000Z",
+      updatedAt: "2026-10-19T23:07:00.000Z",
+    });
+  });
+
   it("rejects archived counterparties when creating subscriptions", async () => {
     const plan = await createPlan();
     const counterpartyId = await seedCounterparty();
@@ -583,6 +596,49 @@ describe("Payments routes — subscriptions", () => {
       await (await get(`${SUBSCRIPTIONS}?planId=${plan.id}&status=pending_authorization`)).json()
     );
     expect(listed.data.subscriptions.map(({ id }) => id)).toEqual([created.id]);
+  });
+
+  it("returns UTC timestamps and includes subscriptions due at the cutoff instant", async () => {
+    const plan = await createPlan();
+    const due = await subscribe(plan.id);
+    const future = await subscribe(plan.id);
+    await getDb(env).execute(
+      `UPDATE payment_subscriptions SET
+         current_period_start_at = ?, next_collection_due_at = ?, cancel_at = ?,
+         canceled_at = ?, created_at = ?, updated_at = ? WHERE id = ?`,
+      [
+        "2026-03-08 10:00:00",
+        "2026-03-09T00:30:00+14:00",
+        "2026-03-08T11:00:00Z",
+        "2026-03-08T06:00:00.125-05:00",
+        "2026-03-07T08:30:15Z",
+        "2026-03-08 11:00:00.126456",
+        due.id,
+      ]
+    );
+    await getDb(env).execute(
+      "UPDATE payment_subscriptions SET next_collection_due_at = ? WHERE id = ?",
+      ["2026-03-08T05:30:00.001-05:00", future.id]
+    );
+
+    const expected = {
+      id: due.id,
+      currentPeriodStartAt: "2026-03-08T10:00:00.000Z",
+      nextCollectionDueAt: "2026-03-08T10:30:00.000Z",
+      cancelAt: "2026-03-08T11:00:00.000Z",
+      canceledAt: "2026-03-08T11:00:00.125Z",
+      createdAt: "2026-03-07T08:30:15.000Z",
+      updatedAt: "2026-03-08T11:00:00.126Z",
+    };
+    expect(await getSubscription(due.id)).toMatchObject(expected);
+
+    const query = new URLSearchParams({ planId: plan.id, dueBefore: "2026-03-08T16:15:00+05:45" });
+    const res = await get(`${SUBSCRIPTIONS}?${query}`);
+    expect(res.status).toBe(200);
+    const { data } = successResponseSchema(paymentSubscriptionListResponseSchema).parse(
+      await res.json()
+    );
+    expect(data).toMatchObject({ subscriptions: [expected], total: 1 });
   });
 
   it("prepares an authorization only for an active plan and a subscription awaiting authorization", async () => {

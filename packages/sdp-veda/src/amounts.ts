@@ -1,5 +1,10 @@
-import { type AcceptedTokenAmount, acceptTokenAmount, TokenAmountError } from "@sdp/solana/amount";
-import { amountOutOfRange, amountTooPrecise, invalidAmount } from "./errors";
+import {
+  type AcceptedTokenAmount,
+  acceptTokenAmount,
+  TokenAmountError,
+  tokenAmountRefusalMessage,
+} from "@sdp/solana/amount";
+import { SdpVedaError } from "./errors";
 
 /**
  * Amount conversion at the MINT's precision.
@@ -64,9 +69,10 @@ function acceptVedaAmount(
     return acceptTokenAmount(value, decimals, { positive });
   } catch (error) {
     if (!(error instanceof TokenAmountError)) throw error;
-    if (error.reason === "too_precise") throw amountTooPrecise(field, value, decimals);
-    if (error.reason === "out_of_range") throw amountOutOfRange(field, value);
-    throw invalidAmount(field, value);
+    throw new SdpVedaError(
+      "INVALID_AMOUNT",
+      tokenAmountRefusalMessage(field, error.reason, decimals)
+    );
   }
 }
 

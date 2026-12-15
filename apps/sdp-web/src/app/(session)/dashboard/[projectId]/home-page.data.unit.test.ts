@@ -119,6 +119,31 @@ describe("home issuance activity", () => {
     expect(row?.status).toBe("pending");
   });
 
+  it("orders legacy UTC transfer times alongside explicit instants", () => {
+    const transfers = [
+      { id: "legacy-earlier", createdAt: "2026-07-17 14:59:59" },
+      { id: "unreadable", createdAt: "invalid" },
+      { id: "legacy-later", createdAt: "2026-07-17 15:00:01" },
+    ].map(
+      ({ id, createdAt }): PaymentTransferSummary => ({
+        id,
+        createdAt,
+        status: "confirmed",
+        custodyWalletId: "wallet_1",
+        providerWalletId: "provider_wallet_1",
+        signature: null,
+        rampsMemo: {},
+      })
+    );
+
+    expect(buildHomeActivityRows(transfers, [issuanceItem], t).map((row) => row.id)).toEqual([
+      "payment-legacy-later",
+      "issuance-ttx_1",
+      "payment-legacy-earlier",
+      "payment-unreadable",
+    ]);
+  });
+
   it("removes issuance rows when the Issuance module is disabled", () => {
     const transfer = {
       id: "xfr_visible",
@@ -261,6 +286,23 @@ describe("today's volume", () => {
     expect(volume).toEqual({
       transferCount: 4,
       amountByMint: { [SOL_MINT]: "0.3", [USDC_MINT]: "15" },
+      complete: true,
+      coversDay: true,
+    });
+  });
+
+  it("uses midnight UTC for legacy transfer timestamps", () => {
+    const volume = computeTodaysVolume(
+      [
+        sent(USDC_MINT, "5", "finalized", "2026-10-23 00:00:00"),
+        sent(USDC_MINT, "100", "finalized", "2026-10-22 23:59:59.999"),
+      ],
+      2
+    );
+
+    expect(volume).toEqual({
+      transferCount: 1,
+      amountByMint: { [USDC_MINT]: "5" },
       complete: true,
       coversDay: true,
     });

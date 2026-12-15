@@ -155,7 +155,13 @@ describe("resolveDvpClose", () => {
     expect(getSignaturesForAddress).toHaveBeenCalledWith(RPC, SWAP, { limit: 100 });
   });
 
-  it("stops before reading a transaction older than the created-at floor", async () => {
+  it("stops before reading a transaction older than the legacy UTC created-at floor", async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv("TZ", "Asia/Tokyo");
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
     getSignaturesForAddress.mockResolvedValue([
       {
         signature: SIGNATURE,
@@ -164,7 +170,7 @@ describe("resolveDvpClose", () => {
         err: null,
       },
     ]);
-    await expect(resolveDvpClose(RPC, SWAP, null, CREATED_AT)).resolves.toEqual({
+    await expect(resolveDvpClose(RPC, SWAP, null, "2026-09-11 00:00:00")).resolves.toEqual({
       kind: "absent",
     });
     expect(getTransaction).not.toHaveBeenCalled();

@@ -519,10 +519,13 @@ function MarketsActivity({
   operations,
   positions,
   strategies,
-}: Pick<ComponentProps<typeof RecentMovements>, "positions" | "strategies"> & {
-  historyExpanded: boolean;
-  operations: readonly Operation[] | undefined;
-}) {
+  wallets,
+  walletsFailed,
+}: Pick<ComponentProps<typeof RecentMovements>, "positions" | "strategies"> &
+  Pick<ComponentProps<typeof EarnNeedsYouBlock>, "wallets" | "walletsFailed"> & {
+    historyExpanded: boolean;
+    operations: readonly Operation[] | undefined;
+  }) {
   const { operations: latest, isLoading } = useLatestEarnMovementHistory(historyExpanded);
   const activity = useMemo(
     () => (latest ? mergeOperations(operations ?? [], latest) : operations),
@@ -537,7 +540,14 @@ function MarketsActivity({
   return (
     <>
       {needsYou.length > 0 ? (
-        <EarnNeedsYouBlock items={needsYou} positions={positions} strategies={strategies} />
+        <EarnNeedsYouBlock
+          items={needsYou}
+          positions={positions}
+          strategies={strategies}
+          variant="overview"
+          wallets={wallets}
+          walletsFailed={walletsFailed}
+        />
       ) : null}
       {recent?.length === 0 ? null : (
         <RecentMovements movements={recent} positions={positions} strategies={strategies} />
@@ -563,7 +573,7 @@ function EarnMarketsOverview({
   const t = useTranslations();
   const { allocation, balances, earnedPending, earnedUsd, readStage, shelf, retryFailedReads } =
     useHoldingsSummary();
-  const { balancesRefreshing, positions } = balances;
+  const { balancesRefreshing, positions, wallets, walletsError } = balances;
   const {
     error: feedError,
     historyExpanded,
@@ -618,6 +628,8 @@ function EarnMarketsOverview({
             operations={operations}
             positions={positions}
             strategies={shelf.strategies}
+            wallets={wallets}
+            walletsFailed={Boolean(walletsError)}
           />
         ) : null}
       </RecordStack>

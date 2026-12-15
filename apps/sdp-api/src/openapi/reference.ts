@@ -37,6 +37,7 @@ import {
 } from "@/openapi/document-reader";
 import { DOCS_GROUP } from "@/openapi/paths/helpers";
 import routeActionsJson from "@/openapi/route-actions.generated.json";
+import { errorResponseSchema } from "@/openapi/schemas/base";
 import { routeActionKey } from "@/routes/route-actions";
 import { routeOwnerOf } from "@/routes/route-modules";
 
@@ -482,8 +483,13 @@ function errorExample(
 ): Json {
   const codes = envelopeCodes(schema, document);
   if (codes === null) return jsonValueSchema.parse(sampleFromSchema(schema, document));
-  const code = exampleErrorCode(status, takesIdempotencyKey, where);
-  const error = status === "403" && action !== null ? missingAction(action) : new AppError(code);
+  const explicit =
+    schema.example === undefined ? undefined : errorResponseSchema.parse(schema.example).error;
+  const code = explicit?.code ?? exampleErrorCode(status, takesIdempotencyKey, where);
+  const error =
+    explicit === undefined && status === "403" && action !== null
+      ? missingAction(action)
+      : new AppError(code, explicit?.message, explicit?.details);
   if (String(error.statusCode) !== status || !codes.has(error.code)) {
     throw new Error(`${where}: ${error.code} is not an answer the document allows for a ${status}`);
   }

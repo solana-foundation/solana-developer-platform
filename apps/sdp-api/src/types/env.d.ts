@@ -96,10 +96,6 @@ export interface Env extends ManagedRpcEnv {
   SAFE_PROXY_CLOUD_RUN_AUDIENCE?: string;
   SDP_SAFE_PROXY_PORT?: string;
 
-  // Credential secret store selection for BYO custody credentials.
-  // Managed SDP should use GCP Secret Manager. Local deployments default to
-  // encrypted DB storage.
-  CREDENTIAL_SECRET_STORE_BACKEND?: "gcp_secret_manager" | "encrypted_db";
   GCP_SECRET_MANAGER_PROJECT_ID?: string;
   GCP_SECRET_MANAGER_SECRET_PREFIX?: string;
   GCP_SECRET_MANAGER_API_BASE_URL?: string;
@@ -266,9 +262,7 @@ export interface Env extends ManagedRpcEnv {
   // the parties can only unwind. It cannot be either party or an executable
   // account. Where it ultimately lives is still an open decision (PRO-1796).
   DVP_SETTLEMENT_AUTHORITY?: string;
-  // Whether Kora pays fees AND share-ATA rent for Earn vault movements.
-  // Narrowed to devnet by `isEarnVaultSponsorshipEnabled`, never global: one
-  // process serves both clusters and withdrawals are not environment-gated.
+  // Enable Kora for eligible Earn vault fees and rent in the movement's cluster.
   EARN_VAULT_FEE_SPONSORSHIP_ENABLED?: string;
   // Whether the Earn volume caps (ADR 0004) refuse deposits. Unset or false is
   // shadow mode: evaluate and emit `sdp_api_earn_volume_cap_evaluated`, refuse
@@ -288,6 +282,8 @@ export interface Env extends ManagedRpcEnv {
   // environment; format documented on EarnRuntimeEnvironment in @sdp/earn.
   WISDOMTREE_API_KEY?: string;
   WISDOMTREE_SANDBOX_API_KEY?: string;
+  // Read-only Fund Data API key, separate from the Connect OAuth credentials.
+  WISDOMTREE_DATASPAN_API_KEY?: string;
 }
 
 // Extend Hono's context with our bindings

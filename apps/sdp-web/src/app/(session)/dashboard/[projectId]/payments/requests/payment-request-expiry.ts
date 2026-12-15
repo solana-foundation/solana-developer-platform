@@ -1,5 +1,6 @@
 "use client";
 
+import { isStoredDeadlineReached } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { fetchResultAnswer } from "@/lib/idempotency";
 import { createActionMemo } from "@/lib/idempotency-key-store";
@@ -38,7 +39,7 @@ export function expiresAtForAction(
   resolve: () => Date | null
 ): SentExpiry | undefined {
   const expiresAt = frozenExpiries.valueFor(input, () => resolve()?.toISOString() ?? null);
-  if (expiresAt !== null && Date.parse(expiresAt) <= Date.now()) {
+  if (isStoredDeadlineReached(expiresAt, Date.now())) {
     frozenExpiries.settle(input, expiresAt, { status: 200, replayed: false, code: null });
     return undefined;
   }

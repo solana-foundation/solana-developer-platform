@@ -113,11 +113,16 @@ export async function readPlumeComposition(
   ) {
     throw internalError("Plume composition differs from its approved deployment");
   }
-  const defaultVaults = info.nestVaults.filter((entry) => entry.asset === "USDC" && entry.default);
+  // Only Plume-chain vaults redeem through the window read below. The vault can
+  // list a default USDC vault per chain group (one on Monad and Avalanche since
+  // 2026-12-11), so uniqueness is checked among Plume-chain entries alone.
+  const plumeAsset = (entry: (typeof info.nestVaults)[number]) =>
+    entry.chainAssets.find((asset) => asset.chainId === PLUME_CHAIN_ID)?.assetAddress;
+  const defaultVaults = info.nestVaults.filter(
+    (entry) => entry.asset === "USDC" && entry.default && plumeAsset(entry) !== undefined
+  );
   const defaultVault = defaultVaults[0];
-  const redemptionAsset = defaultVault?.chainAssets.find(
-    (entry) => entry.chainId === PLUME_CHAIN_ID
-  )?.assetAddress;
+  const redemptionAsset = defaultVault && plumeAsset(defaultVault);
   if (defaultVaults.length !== 1 || !defaultVault || !redemptionAsset) {
     throw internalError("Plume default redemption window is unavailable");
   }

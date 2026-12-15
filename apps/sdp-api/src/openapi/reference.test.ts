@@ -160,6 +160,14 @@ describe("buildApiReference", () => {
         if (response.body.kind !== "json") continue;
         const { error } = errorExampleSchema.parse(response.body.example);
         expect(String(new AppError(error.code).statusCode)).toBe(response.status);
+        if (response.status === "409") {
+          const deposit = ["prepareEarnDeposit", "refreshOperation"].includes(
+            operation.operationId
+          );
+          const expected = expect.objectContaining({ reason: "deposit_ineligible" });
+          if (deposit) expect(response.body.example).toHaveProperty("error.details", expected);
+          else expect(response.body.example).not.toHaveProperty("error.details", expected);
+        }
         if (response.status === "501") {
           expect(response.body.example).toMatchObject(new AppError("NOT_IMPLEMENTED").toResponse());
           missingCapabilityExamples += 1;

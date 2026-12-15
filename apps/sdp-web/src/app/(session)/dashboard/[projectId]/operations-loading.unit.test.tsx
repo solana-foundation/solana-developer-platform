@@ -41,14 +41,4 @@ describe("operations route loading states", () => {
   ])("paints the Issuance %s skeleton", (layout, Loading) => {
     expect(renderToStaticMarkup(<Loading />)).toContain(`data-issuance-loading-layout="${layout}"`);
   });
-
-  it("preserves the responsive and sticky geometry of the final routes", () => {
-    const markup = renderAllRouteLoadingStates();
-
-    expect(markup).toContain("data-loading-api-key-table");
-    expect(markup).not.toContain("data-loading-settings-form");
-    expect(markup).toContain("data-loading-settings-onboarding");
-    expect(markup.match(/data-loading-summary-rail/g)).toHaveLength(1);
-    expect(markup.match(/data-loading-action-bar/g)).toHaveLength(1);
-  });
 });

@@ -1,5 +1,6 @@
 import { apiKeyMayPerform, isAction } from "@sdp/types/actions";
 import { API_KEY_STATUSES } from "@sdp/types/api-keys";
+import { isStoredDeadlineReached } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { createSdpApiClient } from "@/lib/sdp-api";
 import { findPublicSdpApiBaseUrl } from "@/lib/sdp-api-base-url";
@@ -31,7 +32,7 @@ async function hasActiveEarnApiKey(): Promise<boolean | null> {
         status === "active" &&
         // Execute already covers Read under the API action policy.
         apiKeyMayPerform(grants.filter(isAction), "earn.execute") &&
-        (expiresAt === null || Date.parse(expiresAt) > now)
+        !isStoredDeadlineReached(expiresAt, now)
     );
   } catch {
     // A failed read cannot establish that the project needs a key.

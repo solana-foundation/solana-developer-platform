@@ -213,6 +213,8 @@ export interface GetPaymentSubscriptionCollectionAttemptByDueInput {
   subscriptionId: string;
   dueAt: string;
   statuses?: readonly PaymentSubscriptionCollectionAttemptStatus[];
+  /** Exclude attempts with a readable update time at or before this cutoff. */
+  updatedAfterOrUnreadable?: string;
 }
 
 export interface ListPaymentSubscriptionPlansResult {

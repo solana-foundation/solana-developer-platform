@@ -12,6 +12,7 @@ import {
   type EarnVaultWithdrawalRequestStatus,
   isClosedVaultWithdrawalRequestStatus,
 } from "@sdp/types/earn";
+import { timestampInputSchema } from "@sdp/types/timestamps";
 import {
   type DatabaseClient as AppDb,
   asTransactionalClient,
@@ -636,14 +637,8 @@ async function releaseTerminalRequestAddressLease(
       .prepare(
         `UPDATE earn_vault_withdrawal_request_pda_leases
                   SET occupied = FALSE,
-                      expires_at = to_char(
-                        timezone('UTC', now() + INTERVAL '5 minutes'),
-                        'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
-                      ),
-                      reuse_not_before = to_char(
-                        timezone('UTC', now() + INTERVAL '5 minutes'),
-                        'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
-                      ),
+                      expires_at = sdp_format_timestamp(now() + INTERVAL '5 minutes'),
+                      reuse_not_before = sdp_format_timestamp(now() + INTERVAL '5 minutes'),
                       last_valid_block_height = NULL
                 WHERE environment = ? AND request_address = ?
                   AND lease_token = ? AND occupied`
@@ -786,6 +781,7 @@ async function promoteRequestAddressLease(
     if (recovered?.lease_token !== request.id) throw new QueuedWithdrawalLeaseConflictError();
     return;
   }
+  // Unreadable lease expiries cannot prove that the builder still holds the lease.
   const promoted = await db
     .prepare(
       `UPDATE earn_vault_withdrawal_request_pda_leases
@@ -793,7 +789,7 @@ async function promoteRequestAddressLease(
               last_valid_block_height = NULL, occupied = TRUE
         WHERE environment = ? AND request_address = ?
           AND lease_token = ? AND NOT occupied
-          AND expires_at > sdp_iso_now()
+          AND sdp_try_parse_timestamp(expires_at) > now()
         RETURNING lease_token`
     )
     .bind(request.id, request.environment, request.requestAddress, request.expectedLeaseToken)
@@ -948,11 +944,12 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
       await db.transaction(async (executor) => {
         const tx = asTransactionalClient(executor);
         const mechanism = input.mechanism ?? "solver_queue";
+        const expiresAt = timestampInputSchema.parse(input.expiresAt);
         await tx
           .prepare(
             `DELETE FROM earn_vault_withdrawal_request_reservations
               WHERE environment = ? AND request_address = ?
-                AND expires_at <= sdp_iso_now()`
+                AND sdp_try_parse_timestamp(expires_at) <= now()`
           )
           .bind(input.environment, input.requestAddress)
           .run();
@@ -975,15 +972,15 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
                expires_at = EXCLUDED.expires_at,
                last_valid_block_height = EXCLUDED.last_valid_block_height
              WHERE NOT earn_vault_withdrawal_request_pda_leases.occupied
-               AND earn_vault_withdrawal_request_pda_leases.reuse_not_before <= sdp_iso_now()
-               AND earn_vault_withdrawal_request_pda_leases.expires_at <= sdp_iso_now()
+               AND sdp_try_parse_timestamp(earn_vault_withdrawal_request_pda_leases.reuse_not_before) <= now()
+               AND sdp_try_parse_timestamp(earn_vault_withdrawal_request_pda_leases.expires_at) <= now()
              RETURNING lease_token`
           )
           .bind(
             input.environment,
             input.requestAddress,
             input.id,
-            input.expiresAt,
+            expiresAt,
             input.lastValidBlockHeight ?? null
           )
           .first<{ lease_token: string }>();
@@ -1014,7 +1011,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
             input.requestAddress,
             input.clientRequestId,
             input.idempotencyFingerprint,
-            input.expiresAt,
+            expiresAt,
             input.lastValidBlockHeight ?? null
           )
           .first<{ id: string }>();
@@ -1882,13 +1879,14 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
     },
 
     async cleanupExpiredReservations({ environment }) {
+      // An unreadable deadline never proves that a reservation can be removed.
       return db.transaction(async (executor) => {
         const tx = asTransactionalClient(executor);
         const result = await tx
           .prepare(
             `DELETE FROM earn_vault_withdrawal_request_reservations
               WHERE environment = ?
-                AND last_valid_block_height IS NULL AND expires_at <= sdp_iso_now()`
+                AND last_valid_block_height IS NULL AND sdp_try_parse_timestamp(expires_at) <= now()`
           )
           .bind(environment)
           .run();
@@ -1897,8 +1895,8 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
             `DELETE FROM earn_vault_withdrawal_request_pda_leases
               WHERE environment = ?
                 AND NOT occupied
-                AND reuse_not_before <= sdp_iso_now()
-                AND last_valid_block_height IS NULL AND expires_at <= sdp_iso_now()`
+                AND sdp_try_parse_timestamp(reuse_not_before) <= now()
+                AND last_valid_block_height IS NULL AND sdp_try_parse_timestamp(expires_at) <= now()`
           )
           .bind(environment)
           .run();
@@ -1971,7 +1969,9 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
             );
           }
           const leaseExpiresAt =
-            input.reservationExpiresAt ?? new Date(Date.now() + 86_400_000).toISOString();
+            input.reservationExpiresAt === undefined
+              ? new Date(Date.now() + 86_400_000).toISOString()
+              : timestampInputSchema.parse(input.reservationExpiresAt);
           const lease = await tx
             .prepare(
               `INSERT INTO earn_vault_withdrawal_request_pda_leases (
@@ -1983,9 +1983,9 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
                  expires_at = EXCLUDED.expires_at,
                  last_valid_block_height = EXCLUDED.last_valid_block_height
                WHERE NOT earn_vault_withdrawal_request_pda_leases.occupied
-                 AND earn_vault_withdrawal_request_pda_leases.reuse_not_before <= sdp_iso_now()
+                 AND sdp_try_parse_timestamp(earn_vault_withdrawal_request_pda_leases.reuse_not_before) <= now()
                  AND (
-                   earn_vault_withdrawal_request_pda_leases.expires_at <= sdp_iso_now()
+                   sdp_try_parse_timestamp(earn_vault_withdrawal_request_pda_leases.expires_at) <= now()
                    OR earn_vault_withdrawal_request_pda_leases.last_valid_block_height < ?
                  )
                RETURNING lease_token`

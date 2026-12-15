@@ -669,9 +669,8 @@ cancel POST and a retained-credential resolution per eligible attempt; ordinary 
 and terminal reads add none. The worker caps the combined batch at 100 GETs, five in flight.
 The post-run aggregate and per-row lookup, claim and status
 writes stay scoped to the recorded environment and organization/project. Native wallet resolution
-currently uses two owner queries plus one credential query; encrypted DB credentials
-need no external fetch, while Secret Manager-backed credentials retain their existing
-secret read.
+currently uses two owner queries plus one credential query; credentials keep their
+existing Secret Manager read.
 
 Native transfers persist their initiating principal. A separate one-minute
 authority-recovery worker rechecks that principal and requests cancellation after

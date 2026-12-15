@@ -1,5 +1,6 @@
 "use client";
 
+import { isStoredDeadlineReached, parseStoredTimestamp } from "@sdp/types/timestamps";
 import { Button } from "@sdp/ui/button";
 import { DownloadIcon, ExternalLinkIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -50,7 +51,8 @@ function useRegistration({ onReadyChange, onPendingChange }: RegistrationProps) 
   const [error, setError] = useState<string | null>(null);
   const [readFailureCleared, setReadFailureCleared] = useState(false);
   const requestKey = useRef<string | null>(null);
-  const expired = csr !== null && csr.id === expiredCsrId;
+  const expiresAtMs = csr === null ? null : parseStoredTimestamp(csr.expiresAt);
+  const expired = csr !== null && (csr.id === expiredCsrId || Number.isNaN(expiresAtMs));
   const ready = csr !== null && !expired && !loading && !generating;
   useEffect(() => {
     onReadyChange?.(false);
@@ -61,8 +63,8 @@ function useRegistration({ onReadyChange, onPendingChange }: RegistrationProps) 
     return () => onPendingChange?.(false);
   }, [loading, onPendingChange]);
   useEffect(() => {
-    if (!csr) return;
-    const remaining = Date.parse(csr.expiresAt) - Date.now();
+    if (!csr || expiresAtMs === null || !Number.isFinite(expiresAtMs)) return;
+    const remaining = expiresAtMs - Date.now();
     const timeout = setTimeout(
       () => {
         setExpiredCsrId(csr.id);
@@ -71,7 +73,7 @@ function useRegistration({ onReadyChange, onPendingChange }: RegistrationProps) 
       Math.max(0, remaining)
     );
     return () => clearTimeout(timeout);
-  }, [csr, onReadyChange]);
+  }, [csr, expiresAtMs, onReadyChange]);
   const vaultPendingChanged = useCallback(
     (pending: boolean) => {
       setVaultsPending(pending);
@@ -81,7 +83,9 @@ function useRegistration({ onReadyChange, onPendingChange }: RegistrationProps) 
   );
   const vaultReadyChanged = useCallback(
     (vaultsReady: boolean) => {
-      onReadyChange?.(vaultsReady && csr !== null && Date.parse(csr.expiresAt) > Date.now());
+      onReadyChange?.(
+        vaultsReady && csr !== null && !isStoredDeadlineReached(csr.expiresAt, Date.now())
+      );
     },
     [csr, onReadyChange]
   );

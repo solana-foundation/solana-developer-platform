@@ -7,6 +7,7 @@ import {
   PROVIDER_POLICY_REASONS,
   PROVIDER_POLICY_STATUSES,
 } from "@sdp/types/custody";
+import { isStoredDeadlineReached, parseStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
 import type { SdpApiClient } from "@/lib/sdp-api";
 import { type CustodyConnectionListItem, connectionsPageEnvelopeSchema } from "./connections.data";
@@ -206,7 +207,7 @@ export function isCredentialManagedHere(credential: LifecycleCredential): boolea
  * expired window is not a window, and the control is withdrawn at that point.
  */
 export function rollbackHoursRemaining(expiresAt: string, now: number = Date.now()): number {
-  const deadline = Date.parse(expiresAt);
+  const deadline = parseStoredTimestamp(expiresAt);
   if (Number.isNaN(deadline)) return 0;
   return Math.max(0, Math.floor((deadline - now) / (60 * 60 * 1000)));
 }
@@ -223,7 +224,7 @@ export function canRollBack(lifecycle: CustodyCredentialLifecycle, now: number =
   if (lifecycle.rotationCandidate) {
     return { available: false as const, reason: "rotation_pending" as const };
   }
-  if (Date.parse(lifecycle.rollback.expiresAt) <= now) {
+  if (isStoredDeadlineReached(lifecycle.rollback.expiresAt, now)) {
     return { available: false as const, reason: "expired" as const };
   }
   return { available: true as const };

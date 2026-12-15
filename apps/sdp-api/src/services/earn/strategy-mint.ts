@@ -5,7 +5,7 @@ import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { fetchMaybeMint, TOKEN_2022_PROGRAM_ADDRESS } from "@solana-program/token-2022";
 import { badRequest } from "@/lib/errors";
 
-const facts = new Map<string, { decimals: number; expiresAt: number }>();
+const facts = new Map<string, { decimals: number; expiresAtMs: number }>();
 const reads = new Map<string, Promise<number>>();
 const TTL_MS = 15 * 60_000;
 const MAX_ENTRIES = 1_000;
@@ -14,7 +14,7 @@ const MAX_ENTRIES = 1_000;
 export async function strategyShareDecimals(mint: string): Promise<number> {
   const key = `${currentClusterScope().cluster}:${mint}`;
   const cached = facts.get(key);
-  if (cached !== undefined && cached.expiresAt > Date.now()) return cached.decimals;
+  if (cached !== undefined && cached.expiresAtMs > Date.now()) return cached.decimals;
   const pending = reads.get(key);
   if (pending !== undefined) return pending;
   const read = (async () => {
@@ -31,7 +31,7 @@ export async function strategyShareDecimals(mint: string): Promise<number> {
       const oldest = facts.keys().next().value;
       if (oldest !== undefined) facts.delete(oldest);
     }
-    facts.set(key, { decimals: account.data.decimals, expiresAt: Date.now() + TTL_MS });
+    facts.set(key, { decimals: account.data.decimals, expiresAtMs: Date.now() + TTL_MS });
     return account.data.decimals;
   })();
   reads.set(key, read);

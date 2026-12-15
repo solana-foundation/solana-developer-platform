@@ -16,6 +16,7 @@ import {
 } from "@/db/repositories/earn-movements.repository";
 import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositories/earn-wallet-transactions.repository";
 import { app } from "@/index";
+import { encodeKeysetCursor } from "@/lib/keyset-cursor";
 import {
   earnDiscoveryResponseSchema,
   earnPositionsResponseSchema,
@@ -47,6 +48,13 @@ import {
   earnDiscoveryQuerySchema,
   earnPositionsQuerySchema,
 } from "./read-schemas";
+
+// Seeded rows stand in for confirmed figures: the metrics refresh coverage
+// policy is swapped out so a covered row is not inserted awaiting_metrics.
+vi.mock("@/services/earn/strategy-figure-freshness", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/earn/strategy-figure-freshness")>()),
+  isCoveredByMetricsRefresh: vi.fn(() => false),
+}));
 
 const { readVaultPositions } = vi.hoisted(() => ({ readVaultPositions: vi.fn() }));
 vi.mock("@/services/earn/execution-registry", async (original) => ({
@@ -219,6 +227,7 @@ async function seedWallet(scope = { organizationId: tenant.org.id, projectId: te
 
 async function seedStrategy(reference: string, overrides: Partial<UpsertEarnStrategyInput> = {}) {
   const row = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
+    observedAt: new Date().toISOString(),
     provider: "veda",
     providerReference: reference,
     name: "Indexed strategy",
@@ -297,6 +306,7 @@ describe("Earn core read contracts", () => {
 
   it("returns stable strategy IDs, narrowed filters and actual rate provenance", async () => {
     const row = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
+      observedAt: new Date().toISOString(),
       provider: "veda",
       providerReference: "core-strategy",
       name: "Core strategy",
@@ -344,6 +354,7 @@ describe("Earn core read contracts", () => {
     const ids = new Map<string, string>();
     for (const reference of ["shelf-kamino-vault", "off-shelf-kamino-vault"]) {
       const row = await repo.upsertStrategy({
+        observedAt: new Date().toISOString(),
         provider: "kamino",
         providerReference: reference,
         name: reference,
@@ -400,6 +411,8 @@ describe("Earn core read contracts", () => {
       riskMetadata: { participation },
     });
     await createPostgresEarnRepository(getDb(env)).updateStrategyMetrics({
+      observedAt: new Date().toISOString(),
+      confirmableStrategyId: null,
       provider: "veda",
       providerReference: row.provider_reference,
       environment: "sandbox",
@@ -418,6 +431,7 @@ describe("Earn core read contracts", () => {
     const repo = createPostgresEarnRepository(getDb(env));
     const seed = async (reference: string, hostCluster: "devnet" | "mainnet-beta") => {
       const row = await repo.upsertStrategy({
+        observedAt: new Date().toISOString(),
         provider: "kamino",
         providerReference: reference,
         name: reference,
@@ -461,6 +475,7 @@ describe("Earn core read contracts", () => {
     const repo = createPostgresEarnRepository(getDb(env));
     const seed = async (reference: string, tvlUsd: number) => {
       const row = await repo.upsertStrategy({
+        observedAt: new Date().toISOString(),
         provider: "kamino",
         providerReference: reference,
         name: reference,
@@ -539,6 +554,50 @@ describe("Earn core read contracts", () => {
     ).json()) as { data: EarnPositionsResponse };
     expect(next.data.positions.map((position) => position.id)).toEqual([second.id]);
     expect(next.data.hasMore).toBe(false);
+  });
+
+  it.each([false, true])(
+    "pages tied custody and address holdings exactly once with includeSummary=%s",
+    async (includeSummary) => {
+      const walletId = await seedWallet();
+      const createdAt = "2026-11-18T10:00:00.123Z";
+      const custody = await seedPosition({ reference: "custody-tie", walletId, createdAt });
+      const address = await seedPosition({ reference: "address-tie", createdAt });
+      const [first, second] = [custody.id, address.id].sort().reverse();
+      const query = includeSummary ? "positions?limit=1&includeSummary=true" : "positions?limit=1";
+      const page = earnPositionsResponseSchema.parse(await (await get(query)).json()).data;
+      expect(page.positions).toMatchObject([{ id: first, createdAt }]);
+      expect(page.nextCursor).toBe(encodeKeysetCursor(createdAt, first));
+
+      const next = await get(`${query}&before=${page.nextCursor}`);
+      const tail = earnPositionsResponseSchema.parse(await next.json()).data;
+      expect(tail.positions).toMatchObject([{ id: second, createdAt }]);
+      expect(tail.nextCursor).toBeNull();
+      if (includeSummary) expect(tail.summary?.positionCount).toBe(2);
+    }
+  );
+
+  it("uses the UTC catalogue instant to page discovered holdings without inventing dates", async () => {
+    const strategy = await seedStrategy("discovered-newest");
+    await getDb(env).execute("UPDATE earn_strategies SET created_at = ? WHERE id = ?", [
+      "2026-11-18T05:30:00-05:00",
+      strategy.id,
+    ]);
+    await seedStrategy("tracked-older");
+    const tracked = await seedPosition({
+      reference: "tracked-older",
+      createdAt: "2026-11-18T10:00:00.000Z",
+    });
+    const query = `positions?ownerAddress=${OWNER}&discover=true&limit=1`;
+    const page = earnPositionsResponseSchema.parse(await (await get(query)).json()).data;
+    expect(page.positions).toMatchObject([{ strategyId: strategy.id, createdAt: null }]);
+    const id = page.positions[0].id;
+    expect(page.nextCursor).toBe(encodeKeysetCursor("2026-11-18T10:30:00.000Z", id));
+    const next = await get(`${query}&before=${page.nextCursor}`);
+    const tail = earnPositionsResponseSchema.parse(await next.json()).data;
+    expect(tail.positions).toMatchObject([{ id: tracked.id }]);
+    expect(tail.nextCursor).toBeNull();
+    expect((await get(`${query}&before=${encodeKeysetCursor("zzzz", id)}`)).status).toBe(400);
   });
 
   it.each([
@@ -1548,7 +1607,7 @@ describe("Earn position detail", () => {
       });
       if (alreadyClosed)
         await getDb(env).execute("UPDATE earn_positions SET closed_at = ? WHERE id = ?", [
-          "2026-11-24T00:00:00.000Z",
+          "2026-11-24 00:00:00",
           position.id,
         ]);
       await getDb(env).execute("UPDATE earn_movements SET signature = ? WHERE id = ?", [
@@ -1589,7 +1648,9 @@ describe("Earn position detail", () => {
           id: position.id,
           shares: "0",
           tokenValue: "0",
-          closedAt: expect.any(String),
+          closedAt: alreadyClosed
+            ? "2026-11-24T00:00:00.000Z"
+            : expect.stringMatching(/T.*[.]\d{3}Z$/),
           balanceReadContext: { afterMovementIds: [position.movementId], minimumSlot: 105 },
         },
       });

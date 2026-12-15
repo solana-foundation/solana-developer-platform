@@ -1,4 +1,8 @@
-import { supportsProviderRedemptionModes, supportsVaultDepositQuote } from "@sdp/earn/capabilities";
+import {
+  supportsDepositEligibility,
+  supportsProviderRedemptionModes,
+  supportsVaultDepositQuote,
+} from "@sdp/earn/capabilities";
 import { notImplemented } from "@sdp/earn/errors";
 import type { EarnVaultDepositQuote, EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
@@ -26,7 +30,7 @@ import {
 import { AppError, badRequest, internalError } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
-import { assertVaultDepositEligible } from "./deposit-eligibility";
+import { assertVaultDepositEligible, depositIneligible } from "./deposit-eligibility";
 import { resolveVaultDirectClient, resolveVaultWithdrawClient } from "./execution-registry";
 import {
   bufferedComputeUnitLimit,
@@ -44,14 +48,20 @@ import { strategyOutputFloor } from "./strategy-terms";
 import { createVaultDeadline } from "./vault-deadline";
 import {
   appendVaultRequestMemo,
+  bindDirectDeposit,
   compileUnsignedVaultTransaction,
   simulateVaultPlan,
   type UnsignedVaultTransaction,
+  type VaultSimulationFailure,
   VaultTransactionTooLargeError,
 } from "./vault-execution.service";
 import { assertVaultExposureWithinCap } from "./vault-exposure";
 import { isSlippageSimulationFailure } from "./vault-intent-execution.service";
-import { rethrowVaultProviderFailure, withdrawalTooLargeRefusal } from "./vault-refusals";
+import {
+  rethrowVaultProviderFailure,
+  vaultProviderErrorCode,
+  withdrawalTooLargeRefusal,
+} from "./vault-refusals";
 import { ranTokenAccountShort, rawSimulationDetails } from "./vault-simulation-error";
 import { type VaultFeeMode, vaultRentPayer } from "./vault-sponsorship";
 
@@ -77,9 +87,8 @@ async function quotePreparedStrategyDeposit(
   } catch (cause) {
     rethrowVaultProviderFailure(cause);
   }
-  if (quote.blockingIssues.length > 0) {
-    throw badRequest(quote.blockingIssues.map((issue) => issue.message).join("; "));
-  }
+  const issue = quote.blockingIssues[0];
+  if (issue) throw badRequest(issue.message);
   return {
     quote,
     minSharesOut:
@@ -238,8 +247,6 @@ function rethrowProviderBuildFailure(error: unknown, operation: string): never {
   rethrowVaultProviderFailure(error);
 }
 
-type VaultSimulationFailure = Extract<Awaited<ReturnType<typeof simulateVaultPlan>>, { ok: false }>;
-
 /**
  * Map a failed simulation verdict to HTTP, shared by every build simulation
  * on this surface: a caller fault (broke owner or fee payer, program refusal)
@@ -255,12 +262,11 @@ function throwSimulationRefusal(
 ): never {
   const slippage =
     simulation.fault === "caller" && isSlippageSimulationFailure(simulation.error, simulation.logs);
-  let message = `${prefix}: ${simulation.error}`;
+  let message = simulation.standalone ? simulation.error : `${prefix}: ${simulation.error}`;
   if (slippage) {
-    const explanation = swapFunded
+    message = swapFunded
       ? "The swap or deposit would return less than your minimum. Request a fresh quote and try again."
-      : "The vault would return less than the request's slippage floor allows. Raise the slippage tolerance (or lower the floor) and try again.";
-    message = `${prefix}. ${explanation}`;
+      : "You’d receive less than your minimum. Refresh the quote.";
   }
   if (swapFunded) {
     const punctuation = message.endsWith(".") ? "" : ".";
@@ -306,6 +312,15 @@ interface WalletDepositAttempt {
   quote?: EarnVaultDepositQuote;
 }
 
+function directDepositTooLarge(fee: VaultFeeMode) {
+  return badRequest(
+    fee.kind === "caller-provided"
+      ? "This vault deposit cannot fit in one Solana transaction with a separate fee payer. Retry without feePayer so the owner pays the network fee."
+      : "This vault deposit cannot fit in one Solana transaction, even with a compact request binding.",
+    { reason: "transaction_too_large" }
+  );
+}
+
 async function buildDepositWithCompactRetry(
   attemptBuild: (compact?: boolean) => Promise<WalletDepositAttempt>,
   fee: VaultFeeMode,
@@ -339,12 +354,7 @@ async function buildDepositWithCompactRetry(
         { reason: "atomic_swap_deposit_too_large", depositTokenMint: swapDepositMint }
       );
     }
-    throw badRequest(
-      fee.kind === "caller-provided"
-        ? "This vault deposit cannot fit in one Solana transaction with a separate fee payer. Retry without feePayer so the owner pays the network fee."
-        : "This vault deposit cannot fit in one Solana transaction, even with a compact request binding.",
-      { reason: "transaction_too_large" }
-    );
+    throw directDepositTooLarge(fee);
   }
 }
 
@@ -394,6 +404,7 @@ export async function buildWalletDepositTransaction(
     client,
     runtime,
     {
+      phase: "before_build",
       providerReference: input.providerReference,
       owner: input.ownerAddress,
     },
@@ -452,6 +463,7 @@ export async function buildWalletDepositTransaction(
       depositAmount
     );
     let plan: EarnVaultTransactionPlan;
+    let compactedLocally = false;
     try {
       const built = await client.buildVaultDeposit(runtime, {
         providerReference: input.providerReference,
@@ -464,13 +476,33 @@ export async function buildWalletDepositTransaction(
         // for caller-signed movements stays PRO-1744, a separate decision.
         ...(rentPayer === undefined ? {} : { rentPayer }),
       });
-      plan = appendVaultRequestMemo(
-        swapLeg ? prependSwapLegToVaultPlan(built, swapLeg) : built,
-        "strategy-deposit",
-        transactionId,
-        { compact }
-      );
+      if (swapLeg === undefined && !compact) {
+        const binding = bindDirectDeposit(
+          built,
+          transactionId,
+          preparedFeePayer(fee) ?? address(input.ownerAddress)
+        );
+        plan = binding.plan;
+        compactedLocally = binding.compact;
+      } else {
+        plan = appendVaultRequestMemo(
+          swapLeg ? prependSwapLegToVaultPlan(built, swapLeg) : built,
+          "strategy-deposit",
+          transactionId,
+          { compact }
+        );
+      }
     } catch (error) {
+      if (
+        vaultProviderErrorCode(error) === "COMPLIANCE_APPROVAL_REQUIRED" &&
+        supportsDepositEligibility(client)
+      ) {
+        throw depositIneligible(
+          client.provider,
+          input.ownerAddress,
+          client.depositEligibilityCustomerScope?.ineligibleReason
+        );
+      }
       rethrowProviderBuildFailure(error, "wallet deposit");
     }
 
@@ -510,6 +542,13 @@ export async function buildWalletDepositTransaction(
       plan,
       owner: address(input.ownerAddress),
       fee,
+    }).catch((error: unknown) => {
+      // A provider can require the same table even with a full memo. Only
+      // skip the rebuild if local sizing already tried the compact binding.
+      if (compactedLocally && error instanceof VaultTransactionTooLargeError) {
+        throw directDepositTooLarge(fee);
+      }
+      throw error;
     });
     if (!simulation.ok) throwDepositSimulationRefusal(simulation, swapLeg !== undefined, "final");
 

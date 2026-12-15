@@ -80,6 +80,25 @@ describe("useDvpCreateSubmit wire shape", () => {
     vi.clearAllMocks();
   });
 
+  it("keeps the existing Unix-second deadline at the final second of the selected minute", async () => {
+    const expiry = "2027-01-01T23:59";
+    const { body } = await requestFor({ expiry });
+    expect(body.expiryTimestamp).toBe(String(Date.parse(`${expiry}:59`) / 1000));
+  });
+
+  it("rejects an invalid wall-clock expiry before sending anything", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { result } = renderHook(() => useDvpCreateSubmit("devnet"), { wrapper: withI18n });
+    await act(async () => {
+      await result.current.submit(request({ expiry: "2026-02-31T12:00" }));
+    });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(result.current.error).toBe("Invalid expiration date.");
+  });
+
   it("sends the party slots as their wire refs, exactly", async () => {
     const { body } = await requestFor();
 

@@ -1,6 +1,5 @@
 import { HELIUS_RINGS_SETTLED_OPERATION_STATUSES } from "@sdp/types/helius-rings";
 import type { DatabaseExecutor } from "@/db/client";
-import type { StoredCredentialSecret } from "@/services/credential-secret-store";
 
 const SETTLED_OPERATION_STATUSES = `(${HELIUS_RINGS_SETTLED_OPERATION_STATUSES.map((status) => `'${status}'`).join(", ")})`;
 
@@ -28,10 +27,8 @@ export interface HeliusRingsConnectionRow {
 }
 
 export interface ResolvableHeliusRingsConnectionRow extends HeliusRingsConnectionRow {
-  credential_storage_backend: StoredCredentialSecret["storageBackend"];
   credential_secret_ref: string | null;
   credential_secret_version_ref: string | null;
-  credential_encrypted_secret_payload: string | null;
 }
 
 const SELECT_COLUMNS = `
@@ -77,10 +74,8 @@ export class HeliusRingsConnectionStore {
   ): Promise<ResolvableHeliusRingsConnectionRow | null> {
     return this.db.queryOne<ResolvableHeliusRingsConnectionRow>(
       `SELECT ${SELECT_COLUMNS},
-              pc.storage_backend AS credential_storage_backend,
               pc.secret_ref AS credential_secret_ref,
-              pc.secret_version_ref AS credential_secret_version_ref,
-              pc.encrypted_secret_payload AS credential_encrypted_secret_payload
+              pc.secret_version_ref AS credential_secret_version_ref
          FROM helius_rings_connections c
          JOIN provider_credentials pc ON pc.id = c.provider_credential_id
         WHERE c.organization_id = ?

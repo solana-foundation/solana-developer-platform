@@ -11,7 +11,6 @@ import {
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
   type TestStoredProviderCredential,
-  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import { privyWalletCreated, stubCustodyProvider } from "@/test/helpers/custody-provider";
 import { env } from "@/test/helpers/env";
@@ -94,7 +93,6 @@ async function seedPendingPrivyConnection(): Promise<void> {
     projectId: PROJECT_ID,
     provider: "privy",
     label: "Stored Privy",
-    stored: testSecretManagerCredential("pcred_privy_byok_admission"),
     credentialFingerprint: "sha256:privy_byok_admission_app",
     displayMetadata: {},
     status: "pending",

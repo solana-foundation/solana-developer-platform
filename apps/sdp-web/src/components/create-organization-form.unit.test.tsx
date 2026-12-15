@@ -90,7 +90,7 @@ describe("CreateOrganizationForm", () => {
     );
   });
 
-  it("shows the organization the person already created and opens it under its own name", async () => {
+  it("shows the organization the person already created and reopens it by id", async () => {
     const user = userEvent.setup();
     const error = vi.spyOn(toast, "error");
     const create = vi
@@ -98,7 +98,7 @@ describe("CreateOrganizationForm", () => {
       .mockResolvedValueOnce({
         ok: false,
         error: "You have already created an organization",
-        alreadyCreated: { organizationName: "Acme Labs" },
+        alreadyCreated: { organizationId: "org_sdp_acme", organizationName: "Acme Labs" },
       })
       .mockResolvedValueOnce({ ok: true, clerkOrganizationId: "org_acme_labs" });
     renderForm();
@@ -117,8 +117,29 @@ describe("CreateOrganizationForm", () => {
     await user.click(screen.getByRole("button", { name: "Open Acme Labs" }));
 
     await waitFor(() => expect(dashboardRouter.refresh).toHaveBeenCalledOnce());
-    expect(create.mock.calls).toEqual([["Second Labs"], ["Acme Labs"]]);
+    expect(create.mock.calls).toEqual([["Second Labs"], ["Acme Labs", "org_sdp_acme"]]);
     expect(mocks.setActive).toHaveBeenCalledWith({ organization: "org_acme_labs" });
+  });
+
+  it("goes back to naming an organization when the one it reopens is gone", async () => {
+    const user = userEvent.setup();
+    const error = vi.spyOn(toast, "error");
+    vi.spyOn(createOrganizationActions, "createOrganization")
+      .mockResolvedValueOnce({
+        ok: false,
+        error: "You have already created an organization",
+        alreadyCreated: { organizationId: "org_sdp_acme", organizationName: "Acme Labs" },
+      })
+      .mockResolvedValueOnce({ ok: false, error: "Organization not found" });
+    renderForm();
+
+    await user.type(screen.getByRole("textbox", { name: "Organization name" }), "Second Labs");
+    await user.click(screen.getByRole("button", { name: "Create organization" }));
+    await user.click(await screen.findByRole("button", { name: "Open Acme Labs" }));
+
+    expect(await screen.findByRole("button", { name: "Create organization" })).toBeTruthy();
+    expect(error).toHaveBeenCalledOnce();
+    expect(mocks.setActive).not.toHaveBeenCalledWith({ organization: expect.any(String) });
   });
 
   it("clears Clerk's active organization before creating one", async () => {

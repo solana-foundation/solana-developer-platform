@@ -17,15 +17,15 @@ interface EnvironmentConsumer {
   generation: number;
   working: number;
   tasks: Set<Promise<void>>;
-  observations?: { expiresAt: number; rpc: ReturnType<typeof createOperationObservationRpc> };
+  observations?: { expiresAtMs: number; rpc: ReturnType<typeof createOperationObservationRpc> };
 }
 
 /** Batch concurrent claims without retaining a continuous worker's old height snapshots. */
 function observationBatch(consumer: EnvironmentConsumer) {
   const now = Date.now();
-  if (consumer.observations === undefined || consumer.observations.expiresAt <= now) {
+  if (consumer.observations === undefined || consumer.observations.expiresAtMs <= now) {
     consumer.observations = {
-      expiresAt: now + OBSERVATION_WINDOW_MS,
+      expiresAtMs: now + OBSERVATION_WINDOW_MS,
       rpc: createOperationObservationRpc(),
     };
   }

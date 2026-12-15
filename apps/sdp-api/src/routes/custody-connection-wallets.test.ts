@@ -47,7 +47,7 @@ const CREATED_PUBLIC_KEY = TEST_SOLANA_ADDRESSES.wallet3;
 /** The Connection's credential, named by the secret version Safe Proxy reads it under. */
 const CONNECTION_ACCESS = {
   provider: "privy",
-  credential: { mode: "byok", ref: `projects/sdp-test/secrets/${CREDENTIAL_ID}/versions/1` },
+  credential: { mode: "byok", ref: testSecretManagerCredential(CREDENTIAL_ID).secretVersionRef },
 } as const;
 const UNKEYED_PRIVY_CREATE = { method: "POST", path: "/wallets", body: { chain_type: "solana" } };
 const API_KEY = testApiKey("key_custody_connection_wallets");
@@ -103,7 +103,6 @@ async function seedFixture(): Promise<void> {
       connectionId: CONNECTION_ID,
       credentialId: CREDENTIAL_ID,
       createdBy: USER_ID,
-      stored: testSecretManagerCredential(CREDENTIAL_ID),
       providerAccountFingerprint: `sha256:${CREDENTIAL_ID}`,
       lastCheckStatus: "success",
       wallets: [
@@ -324,7 +323,6 @@ describe("Connection-owned wallet control plane", () => {
           projectId: PROJECT_ID,
           provider: "privy",
           label: "Rotated Privy",
-          stored: testSecretManagerCredential(rotatedCredentialId),
           credentialFingerprint: `sha256:${CREDENTIAL_ID}`,
           displayMetadata: {},
           status: "active",

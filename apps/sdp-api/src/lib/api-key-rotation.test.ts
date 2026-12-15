@@ -13,6 +13,12 @@ describe("apiKeyRowRefusal", () => {
     ["a deactivated key", { ...LIVE, status: "deactivated" }, "revoked"],
     ["an expired status", { ...LIVE, status: "expired" }, "expired"],
     ["a past expiry", { ...LIVE, expires_at: "2026-10-09T11:59:59.000Z" }, "expired"],
+    [
+      "an expiry at the current instant",
+      { ...LIVE, expires_at: "2026-10-09T14:00:00+02:00" },
+      "expired",
+    ],
+    ["a malformed rotation deadline", { ...LIVE, rotation_deadline: "" }, "expired"],
     ["a future expiry", { ...LIVE, expires_at: "2026-10-10T00:00:00.000Z" }, null],
     ["a malformed expiry", { ...LIVE, expires_at: "not-a-date" }, "expired"],
     [
