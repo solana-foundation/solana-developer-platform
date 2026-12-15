@@ -94,7 +94,8 @@ function useReceiptStrategies(): readonly EarnCoreStrategy[] | undefined {
     keepPreviousData: true,
     revalidateOnFocus: false,
   });
-  return data;
+  // `keepPreviousData` would keep the last catalogue after Earn turns off; drop it with the key.
+  return key === null ? undefined : data;
 }
 
 /**

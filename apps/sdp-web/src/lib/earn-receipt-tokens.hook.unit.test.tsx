@@ -19,8 +19,9 @@ import {
 } from "./earn-receipt-tokens";
 
 vi.mock("next/navigation", () => ({ useParams: () => ({ projectId: "prj_one" }) }));
+const workspace = vi.hoisted(() => ({ earn: true }));
 vi.mock("@/contexts/dashboard-workspace-context", () => ({
-  useOptionalDashboardWorkspace: () => ({ flags: { markets: true, earn: true } }),
+  useOptionalDashboardWorkspace: () => ({ flags: { markets: true, earn: workspace.earn } }),
 }));
 
 const shares = (uiAmount: string): CustodyWalletTokenBalance => ({
@@ -65,6 +66,7 @@ function servePositions(...shareCounts: string[]) {
 }
 
 afterEach(() => {
+  workspace.earn = true;
   cleanup();
   vi.restoreAllMocks();
 });
@@ -297,5 +299,29 @@ describe("useEarnReceiptDepositMints", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("drops the receipt tokens when Earn turns off while the view stays mounted", async () => {
+    vi.spyOn(earnDashboardClient, "discovery").mockResolvedValue({
+      strategies: [testEarnStrategy({ shareMint: "ShareMint", depositMints: ["UsdcMint"] })],
+      total: 1,
+      page: 1,
+      pageSize: 100,
+    });
+    const { result, rerender } = renderHook(
+      () => ({ mints: useEarnReceiptDepositMints(), names: useEarnReceiptTokens() }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => new Map() }}>
+            {children}
+          </SWRConfig>
+        ),
+      }
+    );
+    await waitFor(() => expect(result.current.mints.get("ShareMint")).toBe("UsdcMint"));
+    workspace.earn = false;
+    rerender();
+    expect(result.current.mints.size).toBe(0);
+    expect(result.current.names.size).toBe(0);
   });
 });
