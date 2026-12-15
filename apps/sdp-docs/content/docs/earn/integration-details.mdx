@@ -148,13 +148,13 @@ SDP custody wallet, both work on any preparation until it's submitted:
 - **Refresh** prepares new terms, or the route you name as `optionId`. It
   doesn't sign, send or cancel anything. Without `optionId` the withdrawal
   keeps its route, and refresh returns `400` if that route has closed.
-- **Cancel** stops the operation while `canCancel` is `true`, and needs the
-  `earn.manage` grant. Check `canCancel` instead of inferring it from `status`
-  or time.
+- **Cancel** discards a preparation or requests best-effort cancellation of an
+  accepted operation. It requires `canCancel: true` and the `earn.manage` grant.
+  Check `canCancel` instead of inferring it from `status` or time.
 
 After SDP accepts a `/submit`, refresh returns `409 CONFLICT` with
-`details.reason` `operation_already_submitted`. An open async custody execution
-can still accept a best-effort cancellation while `canCancel` is true.
+`details.reason` `operation_already_submitted`. For async custody, cancellation
+is available only before dispatch or while the custodian awaits approval.
 For other accepted submissions, cancellation returns `409`. Track the original
 operation to the end.
 

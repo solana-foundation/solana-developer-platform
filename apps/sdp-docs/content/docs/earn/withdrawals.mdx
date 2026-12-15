@@ -193,8 +193,9 @@ Then poll the [operation](/docs/earn/api-overview#operation):
   zero.
 
 After submission you can't refresh. While `canCancel` is true, you can request
-best-effort cancellation of open async custody execution. This cannot cancel a
-withdrawal request that already landed. Keep tracking the original operation
+best-effort cancellation before dispatch or while the custodian awaits approval.
+You cannot cancel during an uncertain dispatch, once execution starts or after
+the withdrawal request lands. Keep tracking the original operation
 until you know the outcome.
 
 If the operation is `settling` with `CUSTODY_EXECUTION_REFUSED`, contact support

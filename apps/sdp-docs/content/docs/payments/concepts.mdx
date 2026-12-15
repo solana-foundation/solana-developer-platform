@@ -23,7 +23,15 @@ Payments reads and sends SPL tokens only through a wallet's associated token acc
 
 ## Transfer execution
 
-`POST /v1/payments/transfers/execute` runs the whole transfer on the server. SDP builds the transaction, has the source wallet's custody provider sign it, submits it to your project's cluster, and waits for the cluster to finalize it before it answers.
+For a wallet that supports synchronous signing, `POST /v1/payments/transfers/execute`
+builds the transaction, asks the custody provider to sign it and submits it to
+your project's cluster.
+
+The synchronous path refuses an async-only wallet with `400 BAD_REQUEST` and
+`details.reason` set to `async_custody_required`. A bring-your-own-key (BYOK)
+connection that supports provider-submitted transfers can send direct SOL and
+canonical USDC payments. The provider submits the transaction. Track the same
+transfer while approval is pending.
 
 ## Fees and sponsorship
 
@@ -55,10 +63,12 @@ An outbound transfer starts at `processing`, and a successful `POST` usually ans
 
 ## Recurring payments
 
-Choose a wallet that supports synchronous signing when you create a schedule or
-change its source wallet. An async-only source returns `400 BAD_REQUEST` with
-`details.reason` set to `async_custody_required`. SDP leaves an existing schedule
-unchanged, even if it still awaits activation.
+Creating a schedule, changing its source, activating it, collecting a payment,
+resuming collections and cancelling an on-chain subscription all require a
+wallet that supports synchronous signing. An async-only source returns
+`400 BAD_REQUEST` with `details.reason` set to `async_custody_required`.
+If an existing schedule still awaits activation, you can change its source to
+a wallet that supports synchronous signing or cancel it without a signature.
 
 Unless you set `firstCollectionAt`, the first collection is due one billing
 period after activation. When you edit an active schedule in place, sending

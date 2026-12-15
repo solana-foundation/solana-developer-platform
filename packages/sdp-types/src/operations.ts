@@ -411,7 +411,7 @@ export const operationSchema = z.strictObject({
   canCancel: z
     .boolean()
     .describe(
-      "Whether the caller can cancel the preparation or request best-effort cancellation of an open async custody execution. Requires the operation's management grant. A pending request can still execute."
+      "Whether the caller can cancel the preparation or request best-effort cancellation before dispatch or while the custodian awaits approval. Requires the operation's management grant. A pending request can still execute."
     ),
   cancelRequestedAt: z.string().datetime().nullable(),
   error: z.strictObject({ code: identifier, message: z.string().min(1).max(2000) }).nullable(),

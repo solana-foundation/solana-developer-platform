@@ -55,6 +55,7 @@ import { currentMandateActivator } from "@/lib/money-principal";
 import { createTenantScope } from "@/lib/tenant-scope";
 import { getLogger } from "@/runtime/logger";
 import { logEvent } from "@/runtime/money-path-events";
+import { assertSynchronousCustodyWallet } from "@/services/custody/execution-mode";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
 import { isDefiniteSubmissionError } from "@/services/sponsorship-submission";
@@ -1086,11 +1087,14 @@ export async function resumeRecurringPayment(input: {
     projectId: input.projectId,
     env: input.env,
   });
-  await new CustodyRuntimeTargets(getDb(input.env), input.env).admitRuntimeExecution({
+  // Resume signs nothing itself, but re-enables collections that require a synchronous signer.
+  const wallet = {
     organizationId: input.organizationId,
     projectId: input.projectId,
     custodyWalletId: input.sourceWallet.id,
-  });
+  };
+  await assertSynchronousCustodyWallet(input.env, wallet);
+  await new CustodyRuntimeTargets(getDb(input.env), input.env).admitRuntimeExecution(wallet);
   await input.admitStart();
 
   const activatedBy = currentMandateActivator();
