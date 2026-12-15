@@ -89,14 +89,23 @@ all API keys in the project share the allowance. Each successful preparation
 counts in `amount.mint` units, including swap-funded and unsigned deposits.
 Replaying a preparation with the same `Idempotency-Key` adds no volume.
 
-The vault exposure cap measures the amount going into the vault, in its
-deposit token. For a swap-funded deposit, that's `terms.swap.depositAmount`.
-
 A deposit that would exceed an enforced partner limit returns
 `409 PARTNER_DEPOSIT_LIMIT` before you receive a transaction to sign.
 Retry with the same `Idempotency-Key` and body once capacity is available.
 A usage lookup failure returns `503` when SDP enforces the limit. Preparation
 continues if the limit runs in shadow mode. Withdrawals bypass the limit.
+
+The vault exposure cap counts deposits across all organizations in the vault's
+deposit token. For a swap-funded deposit, that's `terms.swap.depositAmount`.
+Pending deposits count in full. Once SDP verifies a finalized withdrawal
+payout in that token, it subtracts the payout from the same position's
+deposits that settled before the withdrawal request. The result stops at
+zero. Recovering shares frees no room.
+
+If your deposit would exceed an enforced vault cap, preparation returns
+`409 VAULT_EXPOSURE_CAP`. Try a smaller amount or wait for capacity.
+SDP [checks again](/docs/earn/integration-details#retries-and-idempotency)
+before broadcasting or requesting provider execution. You can still withdraw.
 
 ## Review
 
