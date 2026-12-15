@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { addDecimalAmounts, subtractDecimalAmounts } from "@sdp/payments/decimal";
 import type {
   EarnCorePosition,
@@ -10,7 +11,8 @@ import {
   refreshOperationSchema,
   submitOperationSchema,
 } from "@sdp/types/operations";
-import { describe, expect, it } from "vitest";
+import { type DeeplyAllowMatchers, describe, expect, it } from "vitest";
+import { z } from "zod";
 import { prepareEarnDepositSchema, prepareEarnWithdrawalSchema } from "@/routes/earn/core/schemas";
 import { emptyOperationBodySchema } from "@/routes/operations/schemas";
 import {
@@ -22,9 +24,11 @@ import {
   EARN_DISCOVERY_EXAMPLE,
   EARN_OWNER_ADDRESS_EXAMPLE,
   EARN_POSITION_DETAIL_EXAMPLE,
+  EARN_POSITION_EXAMPLE,
   EARN_POSITIONS_EXAMPLE,
   EARN_STRATEGY_EXAMPLE,
 } from "./schemas/earn-examples";
+import { EARN_OPERATION_EXAMPLES } from "./schemas/earn-operation-examples";
 import { createOpenApiDocument } from "./spec";
 
 const meta = { requestId: "req_example", timestamp: "2026-11-06T18:00:00.000Z" };
@@ -45,6 +49,11 @@ describe("Earn core contract examples", () => {
     if (published === undefined || "$ref" in published || published.example === undefined)
       throw new Error(`Missing request example for ${path}`);
     expect(schema.safeParse(published.example)).toMatchObject({ success: true });
+    if (path === "/v1/earn/withdraw") {
+      expect(EARN_OPERATION_EXAMPLES.withdraw.intent).toMatchObject(
+        prepareEarnWithdrawalSchema.parse(published.example)
+      );
+    }
   });
 
   it("keeps unknown observation times explicit in discovery", () => {
@@ -249,5 +258,65 @@ describe("Earn position examples", () => {
     const context = detail.balanceReadContext;
     if (context === undefined) throw new Error("The detail example needs a balance read context");
     expect(context.afterMovementIds).toContain(context.minimumSlotMovementId);
+  });
+});
+
+describe("Earn guide examples", () => {
+  // A trimmed response can omit fields but must agree with the API example
+  // on every value it shows. Only the guide's placeholders hide values.
+  const jsonField = z.json();
+
+  type ExampleField = z.infer<typeof jsonField>;
+  function matchPlaceholders(value: ExampleField): DeeplyAllowMatchers<ExampleField> {
+    if (Array.isArray(value)) return value.map(matchPlaceholders);
+    if (value !== null && typeof value === "object") {
+      return Object.fromEntries(
+        Object.entries(value).map(([key, field]) => [key, matchPlaceholders(field)] as const)
+      );
+    }
+    return typeof value === "string" && /^(?:<[^>]+>|op_…|opa_…)$/.test(value)
+      ? expect.any(String)
+      : value;
+  }
+
+  const exampleSchema = z.record(z.string(), jsonField.transform(matchPlaceholders));
+  const example = (page: string, title: string): z.output<typeof exampleSchema> => {
+    const source = readFileSync(
+      new URL(`../../../sdp-docs/content/docs/earn/${page}.mdx`, import.meta.url),
+      "utf8"
+    );
+    const block = source.split(`\`\`\`json title="${title}"`)[1]?.split("```")[0];
+    if (!block) throw new Error(`Missing ${title} in Earn ${page}`);
+    const parsed: unknown = JSON.parse(block);
+    return exampleSchema.parse(parsed);
+  };
+
+  it("uses the published strategy, position and deposit in the overview and quickstart", () => {
+    expect(EARN_DISCOVERY_EXAMPLE.strategies[0]).toMatchObject(
+      example("api-overview", "Strategy (trimmed)")
+    );
+    expect(EARN_POSITION_EXAMPLE).toMatchObject(example("api-overview", "Position (trimmed)"));
+    expect(EARN_OPERATION_EXAMPLES.deposit).toMatchObject(
+      example("api-overview", "Operation (trimmed)")
+    );
+    expect({ data: { operation: EARN_OPERATION_EXAMPLES.deposit } }).toMatchObject(
+      example("quickstart", "202 response (trimmed)")
+    );
+  });
+
+  it("quotes the available shares and direct exit of the requested Kamino position", () => {
+    const { intent, terms } = EARN_OPERATION_EXAMPLES.withdraw;
+    expect(intent).toMatchObject({ positionId: EARN_POSITION_EXAMPLE.id, amount: { kind: "all" } });
+    expect(terms.inputAmount).toEqual({
+      mint: EARN_POSITION_EXAMPLE.shareMint,
+      value: EARN_POSITION_EXAMPLE.withdrawableShares,
+    });
+    expect(terms.options.map((option) => option.id)).toEqual(["direct"]);
+  });
+
+  it("shows the refreshed Veda quote with the selected queue first", () => {
+    expect(EARN_OPERATION_EXAMPLES.refresh.terms).toMatchObject(
+      example("withdrawals", "Withdrawal terms after refresh (trimmed)")
+    );
   });
 });

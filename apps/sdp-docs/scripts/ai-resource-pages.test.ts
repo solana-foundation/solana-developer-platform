@@ -135,13 +135,10 @@ describe("AI discovery page selection", () => {
     const source = "<ModuleTable />\n\n<ModuleCapabilities />\n";
 
     const hidden = expandDocsBlocks(source, "overview.mdx", { surface: held });
-    assert.doesNotMatch(
-      hidden,
-      /\*\*Earn\*\*|DeFi and RWA strategies, customer-signed transactions/
-    );
+    assert.doesNotMatch(hidden, /\*\*Earn\*\*|DeFi and RWA strategies, deposits, withdrawals/);
 
     const visible = expandDocsBlocks(source, "overview.mdx", { surface: published });
     assert.match(visible, /\*\*Earn\*\*/);
-    assert.match(visible, /DeFi and RWA strategies, customer-signed transactions, and positions/);
+    assert.match(visible, /DeFi and RWA strategies, deposits, withdrawals and positions/);
   });
 });

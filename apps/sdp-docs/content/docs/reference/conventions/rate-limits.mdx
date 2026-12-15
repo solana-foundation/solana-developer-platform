@@ -1,15 +1,17 @@
 ---
 title: Rate limits
-description: Each API key gets a set number of requests per minute, by its tier, and responses usually say how many are left.
+description: Check your request limits and when to retry a 429.
 ---
 
 Requests count against a limit per minute. Under `/v1`, a request with an API key counts against that key's tier (keys start on `standard`), and one without a key counts against its IP address. Outside `/v1`, every request counts against its IP address, even one that sends a key. The health checks and a few other public routes aren't limited.
 
 <RateLimitTable />
 
-Some operations also have a tighter quota of their own, counted per key (or signed-in member) and per organization. They can return `429` before the key reaches its tier's limit. While SDP's counter store is unavailable, those operations refuse with `503` rather than run uncounted.
+Some operations also limit requests per key or signed-in member and per
+organization. They can return `429` before you reach the tier limit.
 
-Responses usually say where you stand. The headers are left off while the counter store is unavailable, so don't depend on them:
+If SDP can't read its counters, these operations return `503`. Other
+responses can omit the rate limit headers.
 
 | Header | Means |
 | --- | --- |
