@@ -167,8 +167,17 @@ The client passes only the reviewed action ID and version to Earn submit. SDP
 leaves nonce management, signing and broadcast to Fireblocks. The runner checks
 the local `async` attempt's provider ID, approval deadline, source, connection,
 verification status, signature and finalized slot against the operation and a
-separate finalized devnet RPC read. It records the observed nonce account and
-fee in lamports. A successful ordinary run does not cover swap-funded deposits,
+separate finalized devnet RPC read. The Playwright worker uses the shared
+sandbox RPC pool, independently of SDP's receipt. The launcher supplies the
+public devnet endpoint for the default slot when no default is configured.
+The pool verifies genesis before reading the vault balance. On a cold endpoint,
+preflight and payment or Earn steps still use two reads before submission,
+one genesis probe and one balance read. CSR and connection setup now use
+two reads instead of one so they can warn about an unfunded vault. Each
+receipt poll still reads one transaction. Failover can add a genesis probe.
+
+The receipt records the nonce account and fee in lamports.
+A successful ordinary run does not cover swap-funded deposits,
 queued redemptions, or every fee case. See the [rollout evidence still needed](../ops/fireblocks-byok.md#sandbox-evidence-still-required).
 
 Each real send claims `~/.config/sdp-fireblocks-qa/RUN_ID-STEP.jsonl` before

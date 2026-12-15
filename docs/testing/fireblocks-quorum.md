@@ -150,7 +150,13 @@ address directly on the transaction. Keys with IP allowlisting need the local
 runner's egress IP in Fireblocks.
 
 Run the read-only check first. It verifies workspace identity, endpoint access,
-enabled approval keys, the SDP wallet, and the RPC cluster.
+enabled approval keys, the SDP wallet, and the RPC cluster. The worker uses
+the shared production RPC client with only the fixture's `rpcUrl` for this
+check and the independent receipt read. The pool verifies mainnet genesis
+before reading the vault balance. This adds one balance read to the previous
+genesis check on a cold endpoint. Each receipt poll still reads one transaction.
+The low balance warning compares the SOL balance with the transfer amount
+and excludes network fees.
 
 ```sh
 FIREBLOCKS_LEGACY_QUORUM=1 FIREBLOCKS_QA_CONFIG=/private/qa/fireblocks.json pnpm --filter sdp-web exec playwright test --config=playwright.fireblocks.config.ts --project=fireblocks-live --grep @preflight
