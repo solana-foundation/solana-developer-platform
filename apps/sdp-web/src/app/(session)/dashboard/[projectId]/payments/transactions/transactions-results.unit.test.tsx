@@ -34,7 +34,8 @@ const ISSUED_TOKENS: Record<string, PaymentsIssuedTokenSymbol> = {
   [ISSUED_TOKEN_MINT]: ISSUED_TOKEN,
 };
 
-const PAYMENT: UnifiedTransaction = {
+/** A payment row as the route sends it: a plain JSON object. */
+const PAYMENT_WIRE = {
   id: "xfr_pay",
   module: "payments",
   kind: "pay",
@@ -50,7 +51,8 @@ const PAYMENT: UnifiedTransaction = {
   counterpartyId: "cpty_test",
   signature: "sig_pay",
   createdAt: "2026-09-15T10:00:00.000Z",
-};
+} as const;
+const PAYMENT: UnifiedTransaction = PAYMENT_WIRE;
 
 const DVP_LEG: UnifiedTransaction = {
   id: "dvp_trade:fund:a",
@@ -193,8 +195,7 @@ describe("TransactionsResults", () => {
   it("says activity is updating instead of empty, then reads the first page again", async () => {
     const fetchMock = stubDashboardFetch(() =>
       dashboardDataResponse(200, {
-        // A plain JSON copy, as the route sends it.
-        transactions: [JSON.parse(JSON.stringify(PAYMENT))],
+        transactions: [PAYMENT_WIRE],
         nextCursor: null,
         depositSync: { status: "current", syncedAt: "2026-12-15T10:00:00.000Z" },
       })

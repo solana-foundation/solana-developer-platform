@@ -426,15 +426,7 @@ function RecentActivity({
 }) {
   const t = useTranslations();
   const href = useProjectHref();
-  const refresh = useDepositSyncRefresh(RECENT_TRANSACTIONS_REFRESH_MS);
-  const { data, error } = useSWR<TransactionsPageResult, Error>(
-    enabled ? paymentsQueryKeys.transactions({ query: RECENT_TRANSACTIONS_QUERY }) : null,
-    ([, query]: readonly [string, string]) => fetchTransactionsPageFromDashboard(query),
-    {
-      refreshInterval: (latest) => refresh(latest),
-      dedupingInterval: DEPOSIT_SYNC_DEDUPING_MS,
-    }
-  );
+  const { data, error } = useRecentTransactions(enabled);
   const updating = isUpdatingDeposits(data);
   const rows = data?.transactions ?? [];
   return (
@@ -460,19 +452,7 @@ function RecentActivity({
           {t("DashboardPayments.transactions.updatingActivity")}
         </p>
       ) : null}
-      {error !== undefined && data === undefined ? (
-        <p className="mt-4 text-body text-error">
-          {readApiErrorMessage(error) || t("Shared.homeWorkspace.activityUnavailable")}
-        </p>
-      ) : rows.length === 0 ? (
-        <p className="mt-4 text-body text-tertiary" role={updating ? "status" : undefined}>
-          {data === undefined
-            ? t("Shared.homeWorkspace.loadingRecentActivity")
-            : updating
-              ? t("DashboardPayments.transactions.updatingActivity")
-              : emptyMessage}
-        </p>
-      ) : (
+      {rows.length > 0 ? (
         <div className="mt-3">
           <TransactionsTable
             transactions={rows}
@@ -480,8 +460,65 @@ function RecentActivity({
             counterpartyNames={counterpartyNames}
           />
         </div>
+      ) : (
+        <RecentActivityNotice
+          data={data}
+          error={error}
+          updating={updating}
+          emptyMessage={emptyMessage}
+        />
       )}
     </section>
+  );
+}
+
+/**
+ * The first rows of the ledger, read every minute, and every few seconds while SDP is still
+ * recording a wallet's deposits.
+ */
+function useRecentTransactions(enabled: boolean) {
+  const refresh = useDepositSyncRefresh(RECENT_TRANSACTIONS_REFRESH_MS);
+  return useSWR<TransactionsPageResult, Error>(
+    enabled ? paymentsQueryKeys.transactions({ query: RECENT_TRANSACTIONS_QUERY }) : null,
+    ([, query]: readonly [string, string]) => fetchTransactionsPageFromDashboard(query),
+    {
+      refreshInterval: (latest) => refresh(latest),
+      dedupingInterval: DEPOSIT_SYNC_DEDUPING_MS,
+    }
+  );
+}
+
+/** What Recent activity says when it has no rows to show: failed, loading, updating or empty. */
+function RecentActivityNotice({
+  data,
+  error,
+  updating,
+  emptyMessage,
+}: {
+  data: TransactionsPageResult | undefined;
+  error: Error | undefined;
+  updating: boolean;
+  emptyMessage: string;
+}) {
+  const t = useTranslations();
+  if (error !== undefined && data === undefined) {
+    return (
+      <p className="mt-4 text-body text-error">
+        {readApiErrorMessage(error) || t("Shared.homeWorkspace.activityUnavailable")}
+      </p>
+    );
+  }
+  if (updating) {
+    return (
+      <p className="mt-4 text-body text-tertiary" role="status">
+        {t("DashboardPayments.transactions.updatingActivity")}
+      </p>
+    );
+  }
+  return (
+    <p className="mt-4 text-body text-tertiary">
+      {data === undefined ? t("Shared.homeWorkspace.loadingRecentActivity") : emptyMessage}
+    </p>
   );
 }
 
