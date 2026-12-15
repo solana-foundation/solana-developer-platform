@@ -59,7 +59,9 @@ const mocks = vi.hoisted<{ role: OrganizationRole; releaseChannel: SdpReleaseCha
   releaseChannel: "beta",
 }));
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
-vi.mock("@/contexts/dashboard-workspace-context", () => ({
+// The real module's other exports stay, so a token mark's optional workspace read finds none.
+vi.mock("@/contexts/dashboard-workspace-context", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/contexts/dashboard-workspace-context")>()),
   useDashboardWorkspace: () => ({
     sdpEnvironment: "sandbox",
     flags: { releaseChannel: mocks.releaseChannel },
