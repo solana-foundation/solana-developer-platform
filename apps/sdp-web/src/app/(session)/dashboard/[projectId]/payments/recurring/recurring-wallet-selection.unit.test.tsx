@@ -429,7 +429,7 @@ describe("Recurring Payment lifecycle actions", () => {
     "Privy blocked signing due to a wallet policy. Review the policy in Privy or adjust the request.";
   const pausedCopy = {
     destination_unavailable:
-      "SDP paused this schedule because its recipient or account is no longer available. Cancel it and create a new schedule with an active recipient.",
+      "SDP paused this schedule because its recipient or account is no longer available or the account's address changed. Cancel it and create a new schedule with an active recipient.",
     failed_attempts: `SDP paused this schedule because its runs kept failing: one run failed ${RECURRING_PAYMENT_COLLECTION_CONFIG.maxFailedAttemptsBeforePause} times. Nothing runs while it is paused. Fix the cause, then resume it, or cancel it.`,
     custody_policy_refused:
       "SDP paused this schedule because the custody provider's policy refused it. Nothing runs while it is paused. Review the wallet's policy and payment details, then resume or cancel it.",
