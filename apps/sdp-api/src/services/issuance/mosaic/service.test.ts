@@ -13,11 +13,13 @@ import { MosaicService } from "@sdp/issuance/mosaic/service";
 import type { CreateTokenOptions } from "@sdp/issuance/mosaic/types";
 import * as RpcModule from "@sdp/rpc/solana";
 import type { SponsoredSubmitter } from "@sdp/solana/token-2022";
+import { declareSignerTransactionVersion } from "@sdp/solana/transaction-message";
 import type { Address, Signature, TransactionSigner } from "@solana/kit";
 import * as Kit from "@solana/kit";
 import * as MosaicSdk from "@solana/mosaic-sdk";
 import * as Signers from "@solana/signers";
 import { findMintConfigPda, parseSetAuthorityInstruction } from "@solana/token-acl-sdk";
+import { AuthorityType } from "@solana-program/token-2022";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppError, transactionFailed } from "@/lib/errors";
 import { env } from "@/test/helpers/env";
@@ -691,5 +693,59 @@ describe("MosaicService mint and transfer — fee payer", () => {
     const [args] = transferSpy.mock.calls[0] as [{ feePayer: unknown }];
     expect(feePayerAddress(args.feePayer)).toBe(koraAddress);
     expect(submitSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("MosaicService — sponsored transaction version", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("builds a Kora-sponsored ACL authority update as v1 when the authority signs v1", async () => {
+    const authority = declareSignerTransactionVersion(await Kit.generateKeyPairSigner(), 1);
+    const mint = (await Kit.generateKeyPairSigner()).address;
+    const fee = makeSponsor((await Kit.generateKeyPairSigner()).address);
+    const rpc = {
+      getLatestBlockhash: () => ({
+        send: async () => ({
+          value: {
+            blockhash: Kit.blockhash("11111111111111111111111111111111"),
+            lastValidBlockHeight: 100n,
+          },
+        }),
+      }),
+      simulateTransaction: () => ({
+        send: async () => {
+          throw new Error("no simulation in this test");
+        },
+      }),
+    };
+    vi.spyOn(MosaicSdk, "getMintDetails").mockResolvedValue({ usesTokenAcl: true } as Awaited<
+      ReturnType<typeof MosaicSdk.getMintDetails>
+    >);
+    const submit = vi
+      .spyOn(
+        MosaicService.prototype as unknown as {
+          signAndSubmit: (fullTx: unknown) => Promise<{ signature: string; slot: bigint }>;
+        },
+        "signAndSubmit"
+      )
+      .mockResolvedValue({ signature: "sig", slot: 1n });
+    const service = new MosaicService(
+      env as ConstructorParameters<typeof MosaicService>[0],
+      rpc as unknown as ConstructorParameters<typeof MosaicService>[1],
+      authority,
+      fee.submitter
+    );
+
+    await service.updateAuthority({
+      mint,
+      role: AuthorityType.FreezeAccount,
+      currentAuthority: authority,
+      newAuthority: (await Kit.generateKeyPairSigner()).address,
+      feePayer: authority,
+    });
+
+    expect(submit.mock.calls[0]?.[0]).toMatchObject({ version: 1 });
   });
 });

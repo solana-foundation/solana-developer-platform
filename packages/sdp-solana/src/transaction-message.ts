@@ -133,13 +133,16 @@ function appendInstructions<TMessage extends TransactionMessage>(
   measured?: ComputeBudgetLimits
 ) {
   if (version === 0) return appendTransactionMessageInstructions(instructions, message);
-  const budget = { ...readComputeBudget(instructions), ...measured };
+  const requested = readComputeBudget(instructions);
+  const budget = { ...requested, ...measured };
   const rest: Instruction[] = instructions.filter(
     (instruction) => instruction.programAddress !== COMPUTE_BUDGET_PROGRAM_ADDRESS
   );
-  const computeUnitLimit =
-    budget.computeUnitLimit ??
+  // The limit the same message carries as v0: what its instructions set, or the runtime default.
+  const v0ComputeUnitLimit =
+    requested.computeUnitLimit ??
     Math.min(MAX_COMPUTE_UNIT_LIMIT, DEFAULT_INSTRUCTION_COMPUTE_UNIT_LIMIT * rest.length);
+  const computeUnitLimit = budget.computeUnitLimit ?? v0ComputeUnitLimit;
   const limited = pipe(
     appendTransactionMessageInstructions(rest, message),
     (m) => setTransactionMessageComputeUnitLimit(computeUnitLimit, m),
@@ -150,10 +153,12 @@ function appendInstructions<TMessage extends TransactionMessage>(
       ),
     (m) => (budget.heapSize === undefined ? m : setTransactionMessageHeapSize(budget.heapSize, m))
   );
+  // Priced at the v0 limit, never a simulated or measured one: the fee the caller set stays the
+  // fee it pays, whatever limit simulation runs at.
   const price = budget.microLamportsPerComputeUnit;
   return price === undefined || price === 0n
     ? limited
-    : setV1PriorityFeeLamports(priorityFeeLamports(price, computeUnitLimit), limited);
+    : setV1PriorityFeeLamports(priorityFeeLamports(price, v0ComputeUnitLimit), limited);
 }
 
 /** The runtime's per-instruction default when a v0 transaction sets no limit. */

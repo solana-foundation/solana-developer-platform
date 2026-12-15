@@ -26,6 +26,20 @@ import type { RecentBlockhash, ResolvedRecipient, TokenContext } from "./types";
 
 export const MAX_RECIPIENTS_PER_TRANSACTION = 20;
 
+/**
+ * The runtime's instruction trace limit: top-level instructions and every CPI they make. v1's
+ * larger size lets a chunk reach it before the size limit does.
+ */
+const MAX_INSTRUCTION_TRACE_LENGTH = 64;
+/** The chunk's distinguishing memo. */
+const CHUNK_MEMO_TRACE = 1;
+/**
+ * An idempotent create-ATA that creates the account: the ATA program, then getAccountDataSize,
+ * the System Program's create (transfer, allocate and assign for a prefunded address),
+ * InitializeImmutableOwner and InitializeAccount3.
+ */
+const CREATE_TOKEN_ACCOUNT_TRACE = 7;
+
 export interface RecipientInstructionGroup extends ResolvedRecipient {
   instructions: Instruction[];
   destinationTokenAccount?: Address;
@@ -262,9 +276,31 @@ function sponsoredRentOf(
 }
 
 /**
+ * The most instructions a chunk of these groups executes, CPIs included. A SOL or token transfer
+ * is one; a create-ATA is one when its account exists and {@link CREATE_TOKEN_ACCOUNT_TRACE} when
+ * it creates it (an account the sponsor funds rent for).
+ */
+function instructionTraceOf(
+  groups: readonly RecipientInstructionGroup[],
+  limit: SponsoredRentLimit
+): number {
+  let trace = CHUNK_MEMO_TRACE;
+  for (const group of groups) {
+    trace += group.instructions.length;
+    if (
+      group.destinationTokenAccount !== undefined &&
+      limit.rentByTokenAccount.has(group.destinationTokenAccount)
+    ) {
+      trace += CREATE_TOKEN_ACCOUNT_TRACE - 1;
+    }
+  }
+  return trace;
+}
+
+/**
  * Packs instruction groups into transaction chunks, greedily filling each chunk up to
- * {@link MAX_RECIPIENTS_PER_TRANSACTION}, the Solana transaction size limit and the sponsor's
- * per-transaction rent cap.
+ * {@link MAX_RECIPIENTS_PER_TRANSACTION}, the Solana transaction size limit, the instruction trace
+ * limit and the sponsor's per-transaction rent cap.
  * A recipient whose own token account rent exceeds the cap is refused before any chunk is built,
  * so nothing is stored or sent.
  *
@@ -321,7 +357,10 @@ export function chunkInstructionGroups(params: {
     }
 
     const candidateGroups = [...pending, group];
-    if (capLamports !== null && sponsoredRentOf(candidateGroups, sponsoredRent) > capLamports) {
+    if (
+      (capLamports !== null && sponsoredRentOf(candidateGroups, sponsoredRent) > capLamports) ||
+      instructionTraceOf(candidateGroups, sponsoredRent) > MAX_INSTRUCTION_TRACE_LENGTH
+    ) {
       flush();
       pending = [group];
       continue;

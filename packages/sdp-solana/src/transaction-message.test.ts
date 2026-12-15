@@ -25,6 +25,7 @@ import {
   buildTransactionMessageWithFeePayerSigner,
   computeBudgetFromSimulation,
   declareSignerTransactionVersion,
+  MAX_COMPUTE_BUDGET,
   transactionVersionForSigners,
 } from "./transaction-message";
 
@@ -182,6 +183,28 @@ describe("measured limits", () => {
     assert.equal(calls.length, 1);
     assert.equal(getTransactionMessageComputeUnitLimit(message), 13_000);
     assert.equal(getTransactionMessageLoadedAccountsDataSizeLimit(message), 136_384);
+  });
+
+  it("keeps the requested priority fee through simulation and measurement", async () => {
+    // 200,000 units at one lamport each, as a v0 transaction requests them.
+    const instructions = [computeBudget(2, 200_000, 4), computeBudget(3, 1_000_000n, 8), memo];
+    const simulated = buildTransactionMessage({
+      feePayer: FEE_PAYER,
+      lifetime: LIFETIME,
+      instructions,
+      version: 1,
+      computeBudget: MAX_COMPUTE_BUDGET,
+    });
+    assert.equal(priorityFeeLamports(simulated), 200_000n);
+    const { rpc } = simulatingRpc({ err: null, unitsConsumed: 190_000n });
+    const measured = await buildMeasuredTransactionMessage(rpc, {
+      feePayer: FEE_PAYER,
+      lifetime: LIFETIME,
+      instructions,
+      version: 1,
+    });
+    assert.equal(getTransactionMessageComputeUnitLimit(measured), 229_000);
+    assert.equal(priorityFeeLamports(measured), 200_000n);
   });
 
   it("keeps the defaults when the simulation fails, and never simulates v0", async () => {
