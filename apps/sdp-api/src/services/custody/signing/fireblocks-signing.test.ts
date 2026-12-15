@@ -739,7 +739,7 @@ describe("Fireblocks executes asynchronously", () => {
     const claimed = await input.repository.claim(prepared);
     assert.isNotNull(claimed);
     assert.isNotNull(await input.repository.beginCreate(claimed, input.authorizeWithin));
-    vi.spyOn(Date, "now").mockReturnValue(input.approvalDeadline.getTime());
+    vi.spyOn(Date, "now").mockReturnValue(input.approvalDeadline.getTime() + 86_400_000);
     expect(await advanceAsyncCustodyTransaction({ ...input, cancelRequested: true })).toMatchObject(
       {
         status: "dispatching",

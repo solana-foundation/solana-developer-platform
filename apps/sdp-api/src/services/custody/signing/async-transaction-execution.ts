@@ -216,6 +216,17 @@ async function requireRow(repository: CustodyAsyncTransactionsRepository, extern
   return row;
 }
 
+// Escalate an unknown create after a reconciliation interval. Time alone cannot
+// establish nonexecution for a provider-managed durable transaction.
+const DISPATCH_REVIEW_GRACE_MS = 5 * 60_000;
+
+export function needsDispatchReview(row: CustodyAsyncTransactionRow): boolean {
+  return (
+    row.status === "dispatching" &&
+    Date.now() >= row.approval_deadline.getTime() + DISPATCH_REVIEW_GRACE_MS
+  );
+}
+
 async function observeAsyncTransaction(
   repository: CustodyAsyncTransactionsRepository,
   handle: CustodyAsyncTransactionHandle,
@@ -232,6 +243,7 @@ async function observeAsyncTransaction(
         provider: handle.provider,
         status: row.status,
         provider_missing: true,
+        investigation_required: needsDispatchReview(row),
       });
     return row;
   }

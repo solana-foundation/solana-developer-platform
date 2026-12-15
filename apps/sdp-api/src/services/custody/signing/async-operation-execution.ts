@@ -20,6 +20,7 @@ import { custodyApprovalInstructions } from "./approval-instructions";
 import {
   advanceAsyncCustodyTransaction,
   type CustodyAsyncTransactionHandle,
+  needsDispatchReview,
 } from "./async-transaction-execution";
 import { resolveRequestedLookupTables } from "./async-transaction-receipt";
 
@@ -63,6 +64,12 @@ function pendingAction(
   row: CustodyAsyncTransactionRow,
   canApprove: boolean
 ): NonNullable<Operation["nextAction"]> {
+  if (needsDispatchReview(row))
+    return {
+      type: "wait",
+      reason:
+        "The custody provider has not confirmed the request. Contact support and keep tracking this operation.",
+    };
   if (!canApprove || row.status !== "pending" || row.provider_transaction_id === null)
     return { type: "wait", reason: "Waiting for custody provider execution" };
   return {

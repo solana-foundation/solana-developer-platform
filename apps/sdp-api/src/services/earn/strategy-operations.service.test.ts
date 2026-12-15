@@ -643,6 +643,29 @@ describe("asynchronous operation execution", () => {
     expect(mocks.eligibility).not.toHaveBeenCalled();
   });
 
+  it.each([1, 300_000])("keeps a missing dispatch open %d ms after the cutoff", async (elapsed) => {
+    const row = pendingAsyncRow();
+    row.status = "dispatching";
+    row.provider_transaction_id = null;
+    row.approval_deadline = new Date(Date.now() - elapsed);
+    const handle = asyncProvider(row);
+    vi.mocked(handle.read).mockResolvedValue(null);
+    expect(await advance()).toMatchObject({
+      status: "awaiting_signature",
+      error: { code: "CUSTODY_APPROVAL_EXPIRED" },
+      nextAction: {
+        type: "wait",
+        reason:
+          elapsed < 300_000
+            ? "Waiting for custody provider execution"
+            : expect.stringContaining("support"),
+      },
+    });
+    expect(handle.create).not.toHaveBeenCalled();
+    expect(handle.cancel).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
   it("withdraws the approval prompt at the stored deadline, even if eligibility is unavailable", async () => {
     claim.operation.error = { code: "SERVICE_UNAVAILABLE", message: "Recovery read timed out" };
     const row = pendingAsyncRow();
