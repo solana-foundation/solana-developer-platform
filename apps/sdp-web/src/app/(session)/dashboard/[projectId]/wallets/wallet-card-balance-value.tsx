@@ -58,20 +58,29 @@ export function useCrossWalletQuotes(enabled: boolean): {
   return { quotes, pending: enabled && data === undefined && error === undefined };
 }
 
+interface WalletCardRead {
+  /** This wallet's rows: the shared read's, else its own, else the server's. */
+  read: CustodyWalletTokenBalance[];
+  /** Market prices from the shared read, only when it succeeded. */
+  quotes: ReadonlyMap<string, number>;
+  /** Neither read is current: the rows shown are the last known. */
+  stale: boolean;
+  /** A cold visit with no read landed yet (and not both failed). */
+  firstReadPending: boolean;
+}
+
 /**
- * A wallet card's total, with its Earn receipt tokens valued as the wallet's own Overview values
- * them, so the cards add up to the Overview's total. It holds while that valuation reads, then
- * counts up whole.
+ * A card's balance rows: the shared read of every wallet, falling back to the wallet's own read
+ * when the shared one fails or leaves it out.
  */
-export function WalletCardBalanceValue({
-  walletId,
-  custodyWalletId,
-  initialBalances,
-}: WalletCardBalanceValueProps) {
-  const t = useTranslations();
+function useWalletCardRead(
+  walletId: string,
+  initialBalances: CustodyWalletTokenBalance[] | undefined
+): WalletCardRead {
   const { data: batchBalances, error: batchError } = useWalletCardBalances(Boolean(walletId));
+  const batchRows = batchBalances?.[walletId];
   const batchFailed =
-    Boolean(batchError) || (batchBalances !== undefined && batchBalances[walletId] === undefined);
+    Boolean(batchError) || (batchBalances !== undefined && batchRows === undefined);
   const { data: fallbackBalances, error: fallbackError } = useSWR<CustodyWalletTokenBalance[]>(
     batchFailed && walletId ? custodyQueryKeys.walletCardBalanceFallback({ walletId }) : null,
     () => fetchWalletBalance(walletId),
@@ -83,10 +92,6 @@ export function WalletCardBalanceValue({
       keepPreviousData: true,
     }
   );
-
-  const read = batchFailed
-    ? (fallbackBalances ?? batchBalances?.[walletId] ?? initialBalances ?? [])
-    : (batchBalances?.[walletId] ?? initialBalances ?? []);
   // Quotes from every wallet's rows, so a wallet that deposited all its USDC still values its
   // receipt tokens, and the cards add up to the Overview's total. Only from a batch read that
   // succeeded: SWR keeps a failed refresh's old data, whose prices are not this read's.
@@ -94,25 +99,45 @@ export function WalletCardBalanceValue({
     () => (batchFailed ? NO_QUOTES : marketQuotes(batchBalances)),
     [batchFailed, batchBalances]
   );
+  const ownRows = batchFailed ? fallbackBalances : undefined;
+  const landed = ownRows ?? batchRows;
+  const bothFailed = batchFailed && Boolean(fallbackError);
+  return {
+    read: landed ?? initialBalances ?? [],
+    quotes,
+    stale: batchFailed && (fallbackBalances === undefined || Boolean(fallbackError)),
+    // A cold visit renders without balances: hold the total until a first read lands (or both
+    // reads fail), so it counts up once rather than mounting on a dash.
+    firstReadPending:
+      initialBalances === undefined &&
+      landed === undefined &&
+      fallbackBalances === undefined &&
+      !bothFailed,
+  };
+}
+
+/**
+ * A wallet card's total, with its Earn receipt tokens valued as the wallet's own Overview values
+ * them, so the cards add up to the Overview's total. It holds while that valuation reads, then
+ * counts up whole.
+ */
+export function WalletCardBalanceValue({
+  walletId,
+  custodyWalletId,
+  initialBalances,
+}: WalletCardBalanceValueProps) {
+  const t = useTranslations();
+  const { read, quotes, stale, firstReadPending } = useWalletCardRead(walletId, initialBalances);
   const { balances, valuing } = useWalletValuedBalances(custodyWalletId, read, quotes);
-  const hasError = batchFailed && (fallbackBalances === undefined || Boolean(fallbackError));
-  // A cold visit renders without balances: hold the total until a first read lands (or both
-  // reads fail), so it counts up once rather than mounting on a dash.
-  const firstReadPending =
-    initialBalances === undefined &&
-    batchBalances?.[walletId] === undefined &&
-    fallbackBalances === undefined &&
-    !(batchFailed && fallbackError);
-  const totalBalance = resolveTotalBalance(balances);
 
   return (
-    <span className={`font-medium ${hasError ? "text-muted" : "text-primary"}`}>
+    <span className={`font-medium ${stale ? "text-muted" : "text-primary"}`}>
       <UsdTotal
-        value={totalBalance}
+        value={resolveTotalBalance(balances)}
         pending={valuing || firstReadPending}
         pendingLabel={t("Shared.SharedComponents.loading")}
       />
-      {hasError ? <span className="sr-only"> {t("DashboardCustody.stale")}</span> : null}
+      {stale ? <span className="sr-only"> {t("DashboardCustody.stale")}</span> : null}
     </span>
   );
 }
