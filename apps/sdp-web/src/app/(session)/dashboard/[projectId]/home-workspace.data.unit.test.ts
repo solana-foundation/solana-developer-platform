@@ -161,7 +161,7 @@ describe("useHomeBalances", () => {
 
     await vi.advanceTimersByTimeAsync(0);
     expect(reads(fetchMock)).toBe(0);
-    expect(result.current).toBe(SERVER);
+    expect(result.current).toEqual({ ...SERVER, stale: false });
 
     await vi.advanceTimersByTimeAsync(30_000);
     expect(reads(fetchMock)).toBe(1);
@@ -191,9 +191,11 @@ describe("useHomeBalances", () => {
     await vi.advanceTimersByTimeAsync(30_000);
     expect(result.current.totalBalance).toBe(199.884508);
 
+    expect(result.current.stale).toBe(false);
+
     respond(503, { error: { message: "unavailable" } });
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(result.current.totalBalance).toBe(199.884508);
+    expect(result.current).toMatchObject({ totalBalance: 199.884508, stale: true });
   });
 
   it("keeps reading every 30 s through an outage and recovers", async () => {
@@ -202,12 +204,12 @@ describe("useHomeBalances", () => {
     const { result } = renderHook(() => useHomeBalances(SERVER, 1), { wrapper });
     await vi.advanceTimersByTimeAsync(5 * 30_000);
     expect(reads(fetchMock)).toBeGreaterThanOrEqual(4);
-    expect(result.current).toBe(SERVER);
+    expect(result.current).toEqual({ ...SERVER, stale: true });
 
     fetchMock = respond(200, { data: { aggregate: FUNDED } });
     await vi.advanceTimersByTimeAsync(30_000);
     expect(reads(fetchMock)).toBe(1);
-    expect(result.current.totalBalance).toBe(199.884508);
+    expect(result.current).toMatchObject({ totalBalance: 199.884508, stale: false });
   });
 
   it("reads once per 30 s after focus returns during an outage, however often", async () => {
@@ -261,7 +263,7 @@ describe("useHomeBalances", () => {
 
     const refreshed: HomeBalances = { ...SERVER, totalBalance: 250 };
     rerender({ server: refreshed, readAtMs: 2 });
-    expect(result.current).toBe(refreshed);
+    expect(result.current).toEqual({ ...refreshed, stale: false });
     // The new server read is fresh: the next read waits for the interval.
     const readsAfterRefresh = reads(fetchMock);
     await vi.advanceTimersByTimeAsync(1);
@@ -277,6 +279,6 @@ describe("useHomeBalances", () => {
 
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(reads(fetchMock)).toBe(0);
-    expect(result.current).toBe(SERVER);
+    expect(result.current).toEqual({ ...SERVER, stale: false });
   });
 });

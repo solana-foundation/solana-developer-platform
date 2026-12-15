@@ -231,6 +231,7 @@ function volumeCensusEntry(
 function BalanceSummary({
   totalBalance,
   totalBalanceError,
+  stale,
   hasPricedValue,
   balances,
   walletCount,
@@ -240,6 +241,8 @@ function BalanceSummary({
 }: {
   totalBalance: number | null;
   totalBalanceError: string | null;
+  /** The last re-read failed: the figures are the last good read, dimmed as on wallet cards. */
+  stale: boolean;
   hasPricedValue: boolean;
   balances: CustodyWalletTokenBalance[];
   walletCount: number;
@@ -304,8 +307,11 @@ function BalanceSummary({
           <p className="mt-2 text-body text-error">{totalBalanceError}</p>
         </>
       ) : hasPricedValue ? (
-        <p className="mt-1 flex items-center gap-2 text-amount font-medium text-primary tabular-nums">
+        <p
+          className={`mt-1 flex items-center gap-2 text-amount font-medium tabular-nums ${stale ? "text-muted" : "text-primary"}`}
+        >
           {formatCurrencyAmount(totalBalance, locale)}
+          {stale ? <span className="sr-only"> {t("DashboardCustody.stale")}</span> : null}
           <UnpricedHoldingsHint balances={balances} />
         </p>
       ) : (
@@ -682,7 +688,7 @@ function useOverviewBalances(
   server: HomeBalances,
   readAtMs: number | null,
   wallets: PaymentsDashboardWallet[]
-): HomeBalances {
+): HomeBalances & { stale: boolean } {
   // A failed server read leaves the count unknown; keep reading until one lands.
   const keepCurrent = server.walletCount > 0 || server.totalBalanceError !== null;
   const read = useHomeBalances(server, keepCurrent ? readAtMs : null);
@@ -704,7 +710,7 @@ export function HomeWorkspace({
   balancesReadAtMs,
   ...serverBalances
 }: HomeWorkspaceProps) {
-  const { totalBalance, totalBalanceError, balances, walletCount } = useOverviewBalances(
+  const { totalBalance, totalBalanceError, balances, walletCount, stale } = useOverviewBalances(
     serverBalances,
     balancesReadAtMs,
     wallets
@@ -792,6 +798,7 @@ export function HomeWorkspace({
           <BalanceSummary
             totalBalance={totalBalance}
             totalBalanceError={totalBalanceError}
+            stale={stale}
             hasPricedValue={heroState.kind === "populated" ? heroState.hasPricedValue : true}
             balances={balances}
             walletCount={walletCount}
