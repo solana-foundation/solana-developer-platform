@@ -5,6 +5,7 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { SWRConfig } from "swr";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { FreshSWRCache } from "@/test/swr";
 import {
@@ -45,6 +46,13 @@ function position(shareMint: string, count: string) {
     costBasis: count,
     earned: "0",
   };
+}
+
+/** A fresh cache under the dashboard's own SWR config (`keepPreviousData` and its dedupe). */
+function DashboardSWR({ children }: { children: ReactNode }) {
+  return (
+    <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => new Map() }}>{children}</SWRConfig>
+  );
 }
 
 function servePositions(...shareCounts: string[]) {
@@ -286,6 +294,62 @@ describe("valued balances", () => {
     );
     await waitFor(() => expect(result.current.valuing).toBe(false));
     expect(result.current.balances[0]?.usdValue).toBeCloseTo(14.985);
+  });
+
+  describe("a new set of receipt tokens, under the dashboard's SWR config", () => {
+    const otherShares: CustodyWalletTokenBalance = {
+      token: "Other",
+      mint: "OtherShareMint",
+      amount: "8000000",
+      uiAmount: "8",
+      decimals: 6,
+    };
+    const bothPositions = {
+      positions: [position("ShareMint", "15"), position("OtherShareMint", "8")],
+      hasMore: false,
+      nextCursor: null,
+      coverage: "sdp_tracked_positions" as const,
+    };
+
+    /** Serves the first read now and holds the second until the returned release is called. */
+    function deferSecondRead() {
+      let release: () => void = () => undefined;
+      const second = new Promise<typeof bothPositions>((resolve) => {
+        release = () => resolve(bothPositions);
+      });
+      servePositions("15").mockReturnValueOnce(second);
+      return () => act(release);
+    }
+
+    it("holds the project's total until the new mints are valued", async () => {
+      const release = deferSecondRead();
+      const { result, rerender } = renderHook(
+        ({ balances }) => useProjectValuedBalances(balances, WALLETS),
+        { wrapper: DashboardSWR, initialProps: { balances: [usdc, shares("15")] } }
+      );
+      await waitFor(() => expect(result.current.valuing).toBe(false));
+
+      rerender({ balances: [usdc, shares("15"), otherShares] });
+      expect(result.current.valuing).toBe(true);
+      await release();
+      await waitFor(() => expect(result.current.valuing).toBe(false));
+      expect(result.current.balances[2]?.usdValue).toBe(8);
+    });
+
+    it("holds a wallet's total until its new mint is valued", async () => {
+      const release = deferSecondRead();
+      const { result, rerender } = renderHook(
+        ({ balances }) => useWalletValuedBalances("cwlt_one", balances),
+        { wrapper: DashboardSWR, initialProps: { balances: [usdc, shares("15")] } }
+      );
+      await waitFor(() => expect(result.current.valuing).toBe(false));
+
+      rerender({ balances: [usdc, shares("15"), otherShares] });
+      await waitFor(() => expect(result.current.valuing).toBe(true));
+      await release();
+      await waitFor(() => expect(result.current.valuing).toBe(false));
+      expect(result.current.balances[2]?.usdValue).toBe(8);
+    });
   });
 
   it("reads the wallet's positions again when a new unpriced token appears", async () => {

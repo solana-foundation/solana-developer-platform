@@ -520,6 +520,19 @@ export function marketQuotes(
   return quotes;
 }
 
+/** Whether a held token with no price has no holding to value it by. */
+function valuesShortOf(
+  balances: readonly CustodyWalletTokenBalance[] | undefined,
+  holdings: ReadonlyMap<string, EarnReceiptHolding>
+): boolean {
+  return (balances ?? []).some(
+    (balance) =>
+      isHeldBalance(balance) &&
+      resolveUsdBalanceValue(balance) === null &&
+      !holdings.has(balance.mint)
+  );
+}
+
 /** Whether anything held has no price, so a valuation (receipt tokens) may still add to it. */
 export function hasUnpricedHoldings(balances: readonly CustodyWalletTokenBalance[]): boolean {
   return unpricedMintsSignature(balances) !== "";
@@ -565,11 +578,14 @@ function useEarnHoldingsRead(
   balances: readonly CustodyWalletTokenBalance[] | undefined
 ): EarnHoldingsRead {
   const [failed, setFailed] = useState(false);
-  const { data, error, mutate } = useSWR(key, read, {
+  const { data, error, isValidating, mutate } = useSWR(key, read, {
     // Off while reads succeed: a share change reads again instead. After a failed read,
     // coming back to the tab tries again, so a value lost to an outage returns.
     revalidateOnFocus: failed,
     shouldRetryOnError: false,
+    // The dashboard keeps the last key's data while a new key reads; here that is another set
+    // of mints' valuation, which would let a short total show while the new set reads.
+    keepPreviousData: false,
   });
   // Kept in step during render, so the next render passes SWR the focus option for this state.
   if (failed !== (error !== undefined)) setFailed(error !== undefined);
@@ -598,7 +614,12 @@ function useEarnHoldingsRead(
   }, [stale, mutate]);
   return {
     holdings,
-    pending: key !== null && data === undefined && error === undefined,
+    // Also while a read is on its way for a token the holdings do not value yet (a first deposit
+    // into another strategy keeps the wallet's key), so the total never shows short of it.
+    pending:
+      key !== null &&
+      error === undefined &&
+      (data === undefined || (isValidating && valuesShortOf(balances, cachedHoldings))),
     revalidate: mutate,
   };
 }
