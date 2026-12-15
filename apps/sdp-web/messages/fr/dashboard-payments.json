@@ -9,6 +9,8 @@
     },
     "workspace": {
       "walletListRequestFailed": "Échec de la demande de liste des Wallets ({status}).",
+      "walletAggregateRequestFailed": "Échec de la demande d’agrégation des Wallets ({status}).",
+      "walletAggregateMissing": "La réponse d’agrégation des Wallets ne contient aucun détail.",
       "walletPolicyRequestFailed": "Échec de la demande de politique du Wallet ({status}).",
       "transferListRequestFailed": "Échec de la demande de liste des transferts ({status}).",
       "transferListMissing": "La réponse ne contient aucune donnée de transfert.",
