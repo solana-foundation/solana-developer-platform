@@ -59,17 +59,14 @@ function compareCodeUnits(left: string, right: string): number {
  * The request in canonical form: recipients ordered by account id.
  *
  * The client treats re-selecting the same recipients in a different order as
- * the SAME intent, but the API fingerprints resolved recipients IN ORDER. Left
- * to diverge, a retry that reorders the list (remove a recipient, add it back)
- * carries the same key with a differently-ordered body, which the API refuses
- * as a fingerprint conflict — and that refusal (422) is what retires the key,
- * so the next press mints a fresh one and sends a SECOND batch for a request
- * that may already be recorded.
- *
- * Sending this form closes that: one intent has one body, so a retry is
- * byte-identical and the API replays the recorded batch instead of conflicting.
- * Recipient order carries no meaning to a batch — the same accounts receive
- * the same amounts either way.
+ * the SAME intent. The API sorts recipients before it fingerprints them, so
+ * order never decides a replay there; here it decides which key and which run
+ * name a submission finds. Ordering by code unit, as the API does, gives one
+ * intent one body, one key and one run name in every browser locale, so a
+ * retry that reorders the list (remove a recipient, add it back) is
+ * byte-identical and the API replays the recorded batch. Recipient order
+ * carries no meaning to a batch — the same accounts receive the same amounts
+ * either way.
  *
  * Each amount is spelled canonically too, as the API fingerprints it: a retry
  * that re-enters `1` for `1.0` is the same batch under the same key.
