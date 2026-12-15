@@ -96,6 +96,7 @@ export async function assertFireblocksPacketRefusal(
 /** Only fixtures with independently required co-signers belong in this assertion. */
 export async function assertFireblocksPlanSignerRefusal(plan: ProposalPlan, owner: string) {
   const { wallet, transaction } = await compileFireblocksFixture(plan, owner, {});
+  assertIsTransactionWithinSizeLimit(transaction);
   await assertFireblocksSignerRefusal(transaction, wallet, plan.cluster);
 }
 
