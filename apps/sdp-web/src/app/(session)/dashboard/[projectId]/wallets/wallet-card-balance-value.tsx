@@ -94,10 +94,11 @@ function useWalletCardRead(
   );
   // Quotes from every wallet's rows, so a wallet that deposited all its USDC still values its
   // receipt tokens, and the cards add up to the Overview's total. Only from a batch read that
-  // succeeded: SWR keeps a failed refresh's old data, whose prices are not this read's.
+  // succeeded: SWR keeps a failed refresh's old data, whose prices are not this read's. A
+  // read that left out only this wallet still prices the others.
   const quotes = useMemo(
-    () => (batchFailed ? NO_QUOTES : marketQuotes(batchBalances)),
-    [batchFailed, batchBalances]
+    () => (batchError ? NO_QUOTES : marketQuotes(batchBalances)),
+    [batchError, batchBalances]
   );
   const ownRows = batchFailed ? fallbackBalances : undefined;
   const landed = ownRows ?? batchRows;
