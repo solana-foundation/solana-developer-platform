@@ -6,14 +6,14 @@ the provider host. The tests accept no override for either host or network.
 
 ## Pick the evidence you need
 
-| Command | What it proves | Network effects |
-| --- | --- | --- |
-| `offline` | Approval controller, browser send guards, real dashboard components, Safe Proxy, adapter and API recovery tests | Local test databases and mocked providers. No Fireblocks credentials. |
-| `login`, `csr`, `connect` | Real dashboard login, CSR generation and resume, vault discovery and BYOK import | Creates a local registration, connection and wallet. You register the Editor in Fireblocks. |
-| `preflight` | Correct project, devnet genesis, active BYOK wallet, vault ID, public key, SOL warning and disabled ownership check | Read-only checks |
-| `review` | A real 1 USDC Earn preparation using the selected wallet | Creates an unsubmitted operation. No signature or broadcast. |
-| `rehearse` | Dashboard responses to approval waiting, deadline expiry, policy refusal and cancellation | Prepares real reviews. Playwright intercepts the submit click and supplies synthetic outcomes. No requests go to the provider for signing. |
-| `walk --send-devnet RUN_ID` | Preflight, review, SOL payment, USDC payment, direct Earn deposit and instant withdrawal, in order | Four real devnet movements. Stops at the first failure. |
+| Command                     | What it proves                                                                                                      | Network effects                                                                                                                            |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `offline`                   | Approval controller, browser send guards, real dashboard components, Safe Proxy, adapter and API recovery tests     | Local test databases and mocked providers. No Fireblocks credentials.                                                                      |
+| `login`, `csr`, `connect`   | Real dashboard login, CSR generation and resume, vault discovery and BYOK import                                    | Creates a local registration, connection and wallet. You register the Editor in Fireblocks.                                                |
+| `preflight`                 | Correct project, devnet genesis, active BYOK wallet, vault ID, public key, SOL warning and disabled ownership check | Read-only checks                                                                                                                           |
+| `review`                    | A real 1 USDC Earn preparation using the selected wallet                                                            | Creates an unsubmitted operation. No signature or broadcast.                                                                               |
+| `rehearse`                  | Dashboard responses to approval waiting, deadline expiry, policy refusal and cancellation                           | Prepares real reviews. Playwright intercepts the submit click and supplies synthetic outcomes. No requests go to the provider for signing. |
+| `walk --send-devnet RUN_ID` | Preflight, review, SOL payment, USDC payment, direct Earn deposit and instant withdrawal, in order                  | Four real devnet movements. Stops at the first failure.                                                                                    |
 
 [Fireblocks Developer Sandbox](https://developers.fireblocks.com/docs/workspace-environments)
 auto-approves requests that pass workspace policy. It can still block a request
@@ -154,12 +154,12 @@ For a single movement, replace `walk` with one of the commands below. Each
 command opens Chromium and reviews the actual form. Avoid interacting while
 the test runs. Keep the app terminal open throughout.
 
-| Step | Fixed intent | Success evidence |
-| --- | --- | --- |
-| `sol` | 0.001 SOL to the configured contact | Transfer detail shows the Fireblocks ID and COMPLETED. Finalized system transfer matches both addresses and lamports. |
-| `usdc` | 0.01 devnet USDC to the same contact | Same status checks and exact finalized token deltas for both owners. |
-| `deposit` | 1 USDC from the vault | Reviewed intent, async worker evidence, delivered outcome, correct vault fee payer, nonce advance, configured program and USDC debit. |
-| `withdraw` | 0.1 USDC requested from the bound position | Same execution checks and positive USDC proceeds. Queued or recovery routes require separate tests. |
+| Step       | Fixed intent                               | Success evidence                                                                                                                      |
+| ---------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `sol`      | 0.001 SOL to the configured contact        | Transfer detail shows the Fireblocks ID and COMPLETED. Finalized system transfer matches both addresses and lamports.                 |
+| `usdc`     | 0.01 devnet USDC to the same contact       | Same status checks and exact finalized token deltas for both owners.                                                                  |
+| `deposit`  | 1 USDC from the vault                      | Reviewed intent, async worker evidence, delivered outcome, correct vault fee payer, nonce advance, configured program and USDC debit. |
+| `withdraw` | 0.1 USDC requested from the bound position | Same execution checks and positive USDC proceeds. Queued or recovery routes require separate tests.                                   |
 
 ## Evidence and recovery
 
