@@ -1,10 +1,11 @@
 /**
  * Transaction message construction shared by every SDP build path.
  *
- * Every message SDP builds starts here, so the transaction version and the
- * size limit that goes with it are decided in one place. Lookup-table
- * compression and compute-budget instructions stay with the callers that need
- * them.
+ * Every message SDP assembles itself starts here, so its transaction version
+ * is decided in one place. Messages an SDK builds for us (issuance's Mosaic
+ * templates) do not pass through it. Size checks use Kit's version-aware
+ * helpers at each caller. Lookup-table compression and compute-budget
+ * instructions stay with the callers that need them.
  */
 
 import {
@@ -16,12 +17,11 @@ import {
   setTransactionMessageFeePayer,
   setTransactionMessageFeePayerSigner,
   setTransactionMessageLifetimeUsingBlockhash,
-  TRANSACTION_SIZE_LIMIT,
   type TransactionSigner,
 } from "@solana/kit";
 
 /** The version of every transaction message SDP builds. */
-export const SDP_TRANSACTION_VERSION = 0 as const;
+const SDP_TRANSACTION_VERSION = 0 as const;
 
 /** A recent blockhash and the last block height at which it is valid. */
 export type BlockhashLifetime = Parameters<typeof setTransactionMessageLifetimeUsingBlockhash>[0];
@@ -54,10 +54,3 @@ export function buildTransactionMessageWithFeePayerSigner<
     (m) => appendTransactionMessageInstructions(input.instructions, m)
   );
 }
-
-/**
- * The most bytes a serialized transaction may hold, signatures included, for
- * the version SDP builds (legacy and v0 share one limit). Kit 8 removes this
- * constant: replace it with `getTransactionSizeLimit` when moving off v0.
- */
-export const SDP_TRANSACTION_SIZE_LIMIT_BYTES: number = TRANSACTION_SIZE_LIMIT;

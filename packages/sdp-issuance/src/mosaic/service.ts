@@ -21,10 +21,7 @@ import {
 } from "@sdp/rpc/solana";
 import { parseDecimalAmount } from "@sdp/solana/amount";
 import type { SponsoredSubmitter } from "@sdp/solana/token-2022";
-import {
-  buildTransactionMessageWithFeePayerSigner,
-  SDP_TRANSACTION_SIZE_LIMIT_BYTES,
-} from "@sdp/solana/transaction-message";
+import { buildTransactionMessageWithFeePayerSigner } from "@sdp/solana/transaction-message";
 import {
   type Address,
   appendTransactionMessageInstructions,
@@ -35,6 +32,7 @@ import {
   generateKeyPairSigner,
   getBase64EncodedWireTransaction,
   getTransactionEncoder,
+  isTransactionWithinSizeLimit,
   type Signature,
   signTransactionMessageWithSigners,
   type TransactionSigner,
@@ -311,9 +309,7 @@ export class MosaicService {
    */
   private async exceedsPacketSize(fullTx: FullTransaction): Promise<boolean> {
     const partiallySigned = await partiallySignTransactionMessageWithSigners(fullTx);
-    return (
-      getTransactionEncoder().encode(partiallySigned).length > SDP_TRANSACTION_SIZE_LIMIT_BYTES
-    );
+    return !isTransactionWithinSizeLimit(partiallySigned);
   }
 
   /**
@@ -1188,6 +1184,7 @@ export class MosaicService {
       lastValidBlockHeight,
       mint,
       requiredSigners: [],
+      withinSizeLimit: isTransactionWithinSizeLimit(compiled),
     };
   }
 

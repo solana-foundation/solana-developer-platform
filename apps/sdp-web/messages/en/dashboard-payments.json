@@ -11,8 +11,6 @@
     },
     "workspace": {
       "walletListRequestFailed": "Wallet list request failed ({status}).",
-      "walletAggregateRequestFailed": "Wallet aggregate request failed ({status}).",
-      "walletAggregateMissing": "Wallet aggregate response is missing aggregate details.",
       "transferListRequestFailed": "Transfer list request failed ({status}).",
       "transferListMissing": "Transfer list response is missing transfer data.",
       "transferLookupFailed": "Transfer lookup failed ({status}).",

@@ -64,6 +64,8 @@ export interface MosaicTransaction {
   listAddress?: Address;
   /** Required signers */
   requiredSigners: Address[];
+  /** Whether the wire transaction fits Kit's size limit for its version */
+  withinSizeLimit: boolean;
 }
 
 /**

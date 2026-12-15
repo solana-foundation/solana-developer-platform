@@ -1,7 +1,19 @@
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
+import { z } from "zod";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
 
 export const BALANCE_REFRESH_INTERVAL_MS = 30_000;
+
+/** One token a wallet holds, as every balances route answers it. */
+export const custodyWalletTokenBalanceSchema = z.object({
+  token: z.string(),
+  mint: z.string(),
+  amount: z.string(),
+  uiAmount: z.string(),
+  decimals: z.number(),
+  usdPrice: z.number().optional(),
+  usdValue: z.number().optional(),
+}) satisfies z.ZodType<CustodyWalletTokenBalance>;
 
 interface ApiErrorEnvelope {
   error?: {
