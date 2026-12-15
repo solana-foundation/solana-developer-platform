@@ -9,8 +9,6 @@
     },
     "workspace": {
       "walletListRequestFailed": "Yêu cầu danh sách Wallet thất bại ({status}).",
-      "walletAggregateRequestFailed": "Yêu cầu tổng hợp Wallet thất bại ({status}).",
-      "walletAggregateMissing": "Phản hồi tổng hợp Wallet thiếu chi tiết.",
       "transferListRequestFailed": "Yêu cầu danh sách chuyển thất bại ({status}).",
       "transferListMissing": "Phản hồi danh sách chuyển thiếu dữ liệu.",
       "transferLookupFailed": "Tra cứu chuyển thất bại ({status}).",

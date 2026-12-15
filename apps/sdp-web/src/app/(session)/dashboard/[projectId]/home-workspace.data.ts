@@ -7,7 +7,10 @@ import { dashboardRequest } from "@/lib/dashboard-fetch";
 import { homeActivityRowSchema, todaysVolumeSchema } from "./home-page.data";
 import { homeQueryKeys } from "./home-query-key";
 import { resolveTotalBalance } from "./payments/payments-overview.utils";
-import { BALANCE_REFRESH_INTERVAL_MS } from "./wallets/wallet-balances.data";
+import {
+  BALANCE_REFRESH_INTERVAL_MS,
+  custodyWalletTokenBalanceSchema,
+} from "./wallets/wallet-balances.data";
 
 const homeActivityResponseSchema = z.object({
   data: z.object({
@@ -59,17 +62,7 @@ export function useHomeActivitySnapshot(enabled: boolean) {
 
 const homeAggregateSchema = z.object({
   walletCount: z.number(),
-  balances: z.array(
-    z.object({
-      token: z.string(),
-      mint: z.string(),
-      amount: z.string(),
-      uiAmount: z.string(),
-      decimals: z.number(),
-      usdPrice: z.number().optional(),
-      usdValue: z.number().optional(),
-    })
-  ),
+  balances: z.array(custodyWalletTokenBalanceSchema),
 });
 
 const homeBalancesResponseSchema = z.object({
