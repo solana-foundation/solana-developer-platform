@@ -14,9 +14,12 @@ const UNSENT_ALERT_STATUSES_SQL = ADMIN_ALERT_UNSENT_STATUSES.map((status) => `'
   ", "
 );
 const DAY_MS = 86_400_000;
-const RETENTION_BATCH_SIZE = 1000;
-const RETENTION_MAX_BATCHES = 20;
-const RETENTION_MAX_ROWS = RETENTION_BATCH_SIZE * RETENTION_MAX_BATCHES;
+/** Rows scrubbed per transaction, and transactions per run: a run touches at most their product. */
+export interface RetentionLimits {
+  batchSize: number;
+  maxBatches: number;
+}
+const RETENTION_LIMITS: RetentionLimits = { batchSize: 1000, maxBatches: 20 };
 const countsSchema = z.object({
   invitations: z.number(),
   alerts: z.number(),
@@ -24,8 +27,13 @@ const countsSchema = z.object({
 });
 
 /** Report proposed retention candidates; enforce only after policy approval. */
-export async function pruneAccountPii(env: Env, now: Date = new Date()) {
+export async function pruneAccountPii(
+  env: Env,
+  now: Date = new Date(),
+  { batchSize, maxBatches }: RetentionLimits = RETENTION_LIMITS
+) {
   const db = getDb(env);
+  const maxRows = batchSize * maxBatches;
   const cutoff = new Date(now.getTime() - ACCOUNT_PII_RETENTION_DAYS * DAY_MS).toISOString();
   const expiryClauses: string[] = [];
   const expiryValues: unknown[] = [];
@@ -72,15 +80,15 @@ export async function pruneAccountPii(env: Env, now: Date = new Date()) {
          ) candidates) AS deliveries`,
         [
           ...invitationValues,
-          RETENTION_MAX_ROWS,
+          maxRows,
           ...createdValues,
-          RETENTION_MAX_ROWS,
+          maxRows,
           ...createdValues,
-          RETENTION_MAX_ROWS,
+          maxRows,
         ]
       )
     );
-    const capped = Object.values(counts).some((count) => count === RETENTION_MAX_ROWS);
+    const capped = Object.values(counts).some((count) => count === maxRows);
     getLogger().info(
       { event: "sdp_account_pii_pruned", mode: "dry-run", ...counts, capped },
       "proposed account PII retention candidates"
@@ -95,7 +103,7 @@ export async function pruneAccountPii(env: Env, now: Date = new Date()) {
     mode: "enforce",
     capped: false,
   };
-  for (let batch = 0; batch < RETENTION_MAX_BATCHES; batch++) {
+  for (let batch = 0; batch < maxBatches; batch++) {
     const changed = await db.transaction(async (tx) => {
       const invitations = await tx.execute(
         `UPDATE invitations SET
@@ -106,7 +114,7 @@ export async function pruneAccountPii(env: Env, now: Date = new Date()) {
            SELECT id FROM invitations WHERE ${invitationEligible}
            ORDER BY sdp_try_parse_timestamp(expires_at), id LIMIT ? FOR UPDATE SKIP LOCKED
          )`,
-        [...invitationValues, RETENTION_BATCH_SIZE]
+        [...invitationValues, batchSize]
       );
       const alerts = await tx.execute(
         `UPDATE admin_alerts SET details = details || '{"actor":null,"subject":null}'::jsonb
@@ -114,7 +122,7 @@ export async function pruneAccountPii(env: Env, now: Date = new Date()) {
             SELECT id FROM admin_alerts WHERE ${alertEligible}
             ORDER BY sdp_try_parse_timestamp(created_at), id LIMIT ? FOR UPDATE SKIP LOCKED
           )`,
-        [...createdValues, RETENTION_BATCH_SIZE]
+        [...createdValues, batchSize]
       );
       const deliveries = await tx.execute(
         `UPDATE admin_alert_deliveries SET
@@ -127,14 +135,14 @@ export async function pruneAccountPii(env: Env, now: Date = new Date()) {
             ORDER BY sdp_try_parse_timestamp(created_at), alert_id, user_id
             LIMIT ? FOR UPDATE SKIP LOCKED
          )`,
-        [...createdValues, RETENTION_BATCH_SIZE]
+        [...createdValues, batchSize]
       );
       return { invitations, alerts, deliveries };
     });
     for (const key of ["invitations", "alerts", "deliveries"] as const) {
       counts[key] += changed[key];
     }
-    counts.capped = Object.values(changed).some((count) => count === RETENTION_BATCH_SIZE);
+    counts.capped = Object.values(changed).some((count) => count === batchSize);
     if (!counts.capped) break;
   }
   getLogger().info(

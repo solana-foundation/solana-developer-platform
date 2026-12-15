@@ -230,32 +230,40 @@ describe("account PII retention", () => {
   });
 
   it("caps dry-run counts and enforcement batches on a large backlog", async () => {
+    // The production cap is 20 batches of 1,000; scaled down, the same rows prove the same cap.
+    const limits = { batchSize: 10, maxBatches: 2 };
     const db = getDb(env);
     await db.execute(
       `INSERT INTO invitations (id, organization_id, email, role, invited_by, expires_at, created_at)
        SELECT 'inv_backlog_' || n, ?, 'backlog-' || n || '@example.test', 'member', ?,
               '2020-01-02T00:00:00.000Z', '2020-01-01 00:00:00'
-         FROM generate_series(1, 20001) n`,
+         FROM generate_series(1, 21) n`,
       [ORG.id, OWNER.userId]
     );
-    expect(await pruneAccountPii(env)).toMatchObject({
+    expect(await pruneAccountPii(env, undefined, limits)).toMatchObject({
       mode: "dry-run",
-      invitations: 20000,
+      invitations: 20,
       capped: true,
     });
     expect(
       await db.queryOne(
         "SELECT COUNT(*)::int AS count FROM invitations WHERE pii_pseudonymized_at IS NULL"
       )
-    ).toEqual({ count: 20001 });
+    ).toEqual({ count: 21 });
     policy.enforce = true;
-    expect(await pruneAccountPii(env)).toMatchObject({ invitations: 20000, capped: true });
+    expect(await pruneAccountPii(env, undefined, limits)).toMatchObject({
+      invitations: 20,
+      capped: true,
+    });
     expect(
       await db.queryOne(
         "SELECT COUNT(*)::int AS count FROM invitations WHERE pii_pseudonymized_at IS NULL"
       )
     ).toEqual({ count: 1 });
-    expect(await pruneAccountPii(env)).toMatchObject({ invitations: 1, capped: false });
+    expect(await pruneAccountPii(env, undefined, limits)).toMatchObject({
+      invitations: 1,
+      capped: false,
+    });
   });
 
   it("retains invitations with recent acceptance, creation, or expiry in either UTC timestamp format", async () => {
