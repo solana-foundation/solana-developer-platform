@@ -29,6 +29,12 @@ and six WisdomTree onboarding operations:
 Shared `/v1/operations` supplies list, detail, submit, refresh and cancellation.
 There are no other Earn catalogue, preview, build, submit, movement or program
 HTTP wrappers. Only current operation history and async recovery belong in operations.
+
+Dashboard sessions opt into `terms.providerFee` and `terms.minimumRemainingShares`
+with `sdp-operation-features: quote-details` on every operation response, including
+deposit and withdrawal preparation. Reads can also request `custody-deadline` in
+the comma-separated list. API keys receive available quote details by default.
+Keep negotiation outside idempotency so a replay uses the current tab's features.
 Protocol-specific builders and ledger repositories remain shared domain code.
 
 Every route declares an action. Reads use `earn.read`; preparation and execution

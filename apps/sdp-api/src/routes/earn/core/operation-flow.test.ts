@@ -15,7 +15,9 @@ import {
   type Operation,
   type OperationWithdrawalRequest,
   operationResponseSchema,
+  operationSchema,
   operationsPageSchema,
+  operationTermsSchema,
 } from "@sdp/types/operations";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
@@ -1962,7 +1964,7 @@ describe("Earn core operation HTTP flow", () => {
     }
   );
 
-  it("keeps the vault fee without pricing the custodian's network fee", async () => {
+  async function fireblocksDepositBody() {
     const walletId = "cwlt_provider_execution";
     await seedManagedCustodyWallet(getDb(env), {
       organizationId: tenant.org.id,
@@ -1972,13 +1974,12 @@ describe("Earn core operation HTTP flow", () => {
       walletId: "fb_7",
       publicKey: owner,
     });
+    return { strategyId, source: { walletId }, amount: { mint: TOKEN, value: "10" } };
+  }
+
+  it("keeps the vault fee without pricing the custodian's network fee", async () => {
     const operation = await readOperation(
-      await request(
-        "earn/deposit",
-        "POST",
-        { strategyId, source: { walletId }, amount: { mint: TOKEN, value: "10" } },
-        "async-fees"
-      )
+      await request("earn/deposit", "POST", await fireblocksDepositBody(), "async-fees")
     );
     expect(operation).toMatchObject({
       nextAction: { type: "submit" },
@@ -2395,9 +2396,9 @@ describe("Earn core operation HTTP flow", () => {
     expect(mocks.withdrawBuild).not.toHaveBeenCalled();
   });
 
-  it("prepares an existing legacy custody position withdrawal and queues it without any inline signer", async () => {
+  async function seedQuotedCustodyWithdrawal() {
     mocks.withdrawalEnabled = true;
-    mocks.quoteWithdrawal.mockResolvedValueOnce({
+    mocks.quoteWithdrawal.mockResolvedValue({
       assetsOut: "9.9",
       providerFee: "0.001",
       minimumRemainingShares: "0.000936",
@@ -2413,6 +2414,145 @@ describe("Earn core operation HTTP flow", () => {
       VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Existing holding', sdp_iso_now())`,
       [positionId, tenant.org.id, tenant.project.id, walletId, VAULT, SHARE, TOKEN]
     );
+    return { positionId, walletId };
+  }
+
+  describe("dashboard quote details during rollout", () => {
+    // The previous dashboard rejects an entire operation or list on unknown terms.
+    const previousOperation = operationSchema.extend({
+      terms: operationTermsSchema.omit({ providerFee: true, minimumRemainingShares: true }),
+    });
+    const previousResponse = operationResponseSchema.extend({ operation: previousOperation });
+    const previousPage = operationsPageSchema.extend({ operations: previousOperation.array() });
+    const features = "custody-deadline, quote-details";
+    const quote = {
+      providerFee: { mint: TOKEN, value: "0.001" },
+      minimumRemainingShares: { mint: SHARE, value: "0.000936" },
+    };
+
+    async function dashboard(
+      path: string,
+      featureHeader: string | undefined,
+      write?: { key: string; body: Record<string, unknown> }
+    ) {
+      const headers = clerkHeaders(tenant.token, tenant.project.id);
+      if (featureHeader) headers["sdp-operation-features"] = featureHeader;
+      if (write) headers["Idempotency-Key"] = write.key;
+      const response = await app.request(
+        `/v1/${path}`,
+        { method: write ? "POST" : "GET", headers, body: JSON.stringify(write?.body) },
+        requestEnv
+      );
+      expect(response.ok, await response.clone().text()).toBe(true);
+      expect(response.headers.get("Vary")?.toLowerCase()).toContain("sdp-operation-features");
+      expect(await response.clone().json()).not.toHaveProperty("meta.quoteDetails");
+      return response;
+    }
+
+    async function readPrevious(response: Response) {
+      return z.object({ data: previousResponse }).parse(await response.json()).data.operation;
+    }
+
+    it("replays the original deposit quote to a newer tab without rebuilding", async () => {
+      const write = { key: "dashboard-deposit", body: await fireblocksDepositBody() };
+      const prepared = await readPrevious(await dashboard("earn/deposit", undefined, write));
+      const replay = await dashboard("earn/deposit", "quote-details", write);
+      expect(replay.headers.get("Idempotent-Replayed")).toBe("true");
+      expect(await readOperation(replay)).toEqual({
+        ...prepared,
+        terms: { ...prepared.terms, providerFee: { mint: TOKEN, value: "0.000004" } },
+      });
+      expect(mocks.build).toHaveBeenCalledOnce();
+    });
+
+    it("keeps the previous reader working on prepare, replay, detail and history", async () => {
+      const { positionId } = await seedQuotedCustodyWithdrawal();
+      const write = {
+        key: "dashboard-prepare",
+        body: { positionId, amount: { kind: "shares", value: "10" } },
+      };
+      const prepared = await readPrevious(await dashboard("earn/withdraw", undefined, write));
+      expect(prepared.terms.estimate).toEqual({ mint: TOKEN, value: "9.9" });
+      const detailed = { ...prepared, terms: { ...prepared.terms, ...quote } };
+      const replay = await dashboard("earn/withdraw", features, write);
+      expect(replay.headers.get("Idempotent-Replayed")).toBe("true");
+      expect(await readOperation(replay)).toEqual(detailed);
+      const detail = `operations/${prepared.id}`;
+      const list = `operations?operationIds=${prepared.id}`;
+      expect(await readPrevious(await dashboard(detail, "custody-deadline"))).toEqual(prepared);
+      const unknown = await dashboard(detail, "custody-deadline, quote-details-preview");
+      expect(await readPrevious(unknown)).toEqual(prepared);
+      expect(await readOperation(await dashboard(detail, features))).toEqual(detailed);
+      const oldPage = await dashboard(list, "custody-deadline");
+      const currentPage = await dashboard(list, features);
+      expect(z.object({ data: previousPage }).parse(await oldPage.json()).data.operations).toEqual([
+        prepared,
+      ]);
+      expect(
+        z.object({ data: operationsPageSchema }).parse(await currentPage.json()).data.operations
+      ).toEqual([detailed]);
+      // An earlier preview stored the full response inline before negotiation.
+      await getDb(env).execute(
+        "UPDATE idempotency_keys SET response_body = ? WHERE idempotency_key = ?",
+        [JSON.stringify({ data: { operation: detailed }, meta: {} }), write.key]
+      );
+      expect(await readPrevious(await dashboard("earn/withdraw", undefined, write))).toEqual(
+        prepared
+      );
+      expect(await readOperation(await dashboard("earn/withdraw", features, write))).toEqual(
+        detailed
+      );
+      await expireIdempotencyKey(write.key);
+      const recovered = await dashboard("earn/withdraw", undefined, write);
+      expect(recovered.headers.get("Idempotent-Replayed")).toBe("true");
+      expect(await readPrevious(recovered)).toEqual(prepared);
+      expect(mocks.withdrawBuild).toHaveBeenCalledOnce();
+    });
+
+    it.each(["submit", "cancel"])(
+      "projects each replay for the requesting tab through %s",
+      async (action) => {
+        const { positionId } = await seedQuotedCustodyWithdrawal();
+        async function mutate(path: string, key: string, body: Record<string, unknown>) {
+          const write = { key, body };
+          const current = await readOperation(await dashboard(path, "quote-details", write));
+          expect(current.terms).toMatchObject(quote);
+          const legacy = path.startsWith("operations/") ? "custody-deadline" : undefined;
+          const replay = await dashboard(path, legacy, write);
+          expect(replay.headers.get("Idempotent-Replayed")).toBe("true");
+          const previous = await readPrevious(replay);
+          // The previous API replays the stored body directly during a rollback.
+          const stored = z
+            .object({ response_body: z.string() })
+            .parse(
+              await getDb(env).queryOne(
+                "SELECT response_body FROM idempotency_keys WHERE idempotency_key = ?",
+                [key]
+              )
+            );
+          expect(await readPrevious(new Response(stored.response_body))).toEqual(previous);
+          expect({ ...previous, terms: { ...previous.terms, ...quote } }).toEqual(current);
+          return current;
+        }
+
+        const prepared = await mutate("earn/withdraw", "prepare", {
+          positionId,
+          amount: { kind: "shares", value: "10" },
+        });
+        const path = `operations/${prepared.id}`;
+        const refreshed = await mutate(`${path}/refresh`, "refresh", {
+          actionId: prepared.actionId,
+          version: prepared.version,
+        });
+        const reviewed = { actionId: refreshed.actionId, version: refreshed.version };
+        await mutate(`${path}/${action}`, action, action === "submit" ? reviewed : {});
+        expect(mocks.withdrawBuild).toHaveBeenCalledTimes(2);
+      }
+    );
+  });
+
+  it("prepares an existing legacy custody position withdrawal and queues it without any inline signer", async () => {
+    const { positionId, walletId } = await seedQuotedCustodyWithdrawal();
     const prepared = await request(
       "earn/withdraw",
       "POST",

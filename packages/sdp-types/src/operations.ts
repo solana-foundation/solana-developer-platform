@@ -4,6 +4,19 @@ import { EARN_SWAP_MAX_SLIPPAGE_BPS, EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES } fr
 import { EARN_WITHDRAWAL_SETTLEMENTS } from "./earn-withdrawal-routes";
 import { normalizeDecimalString } from "./idempotency";
 
+/** A tab advertises the optional response fields its operation reader accepts. */
+export const OPERATION_FEATURES_HEADER = "sdp-operation-features";
+export const OPERATION_FEATURES = {
+  custodyDeadline: "custody-deadline",
+  quoteDetails: "quote-details",
+} as const;
+
+/** Keep only known, whole tokens in a stable order across the dashboard proxy. */
+export function operationFeatures(header: string | null | undefined) {
+  const requested = new Set(header?.split(",").map((token) => token.trim()));
+  return Object.values(OPERATION_FEATURES).filter((feature) => requested.has(feature));
+}
+
 /** Lifecycle states included in movement history. */
 export const MOVEMENT_OPERATION_STATUSES = [
   "queued",
@@ -249,6 +262,18 @@ export const operationQuoteDetailsSchema = z.strictObject({
       "Smallest share balance that clears the selected route's size check at the quoted rate. A smaller positive remainder may be too small to withdraw on this route. This does not guarantee future liquidity."
     ),
 });
+
+/** Keep optional quote details separate for older strict operation readers. */
+export function splitOperationQuote<T extends z.infer<typeof operationQuoteDetailsSchema>>(
+  input: T
+) {
+  const { providerFee, minimumRemainingShares, ...terms } = input;
+  const details =
+    providerFee === undefined && minimumRemainingShares === undefined
+      ? undefined
+      : { providerFee, minimumRemainingShares };
+  return { terms, details };
+}
 
 /** Quote observations are distinct from enforceable minimums and nullable unknown fees. */
 export const operationTermsSchema = z.strictObject({

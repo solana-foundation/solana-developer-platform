@@ -32,16 +32,18 @@ function jsonSafe<T>(value: T): T {
   ) as T;
 }
 
+/** Request metadata shared by success responses and stored operation answers. */
+export function successMeta(c: Context<{ Bindings: Env }>) {
+  return { requestId: c.get("requestId"), timestamp: new Date().toISOString() };
+}
+
 /**
  * Send a successful JSON response
  */
 export function success<T>(c: Context<{ Bindings: Env }>, data: T, status = 200) {
   const response: SuccessResponse<T> = {
     data,
-    meta: {
-      requestId: c.get("requestId"),
-      timestamp: new Date().toISOString(),
-    },
+    meta: successMeta(c),
   };
   return c.json(jsonSafe(response), status as 200);
 }

@@ -5,6 +5,8 @@ import type {
 } from "@sdp/types/earn-core";
 import { earnDepositEligibilitySchema } from "@sdp/types/earn-deposit-eligibility";
 import {
+  OPERATION_FEATURES,
+  OPERATION_FEATURES_HEADER,
   type Operation,
   type OperationIntent,
   type OperationStatusFilter,
@@ -23,6 +25,13 @@ import {
 
 /** Transport owns authentication and project scope; the client never sees credentials. */
 export type EarnTransport = (path: string, init?: RequestInit) => Promise<Response>;
+
+const OPERATION_READ_HEADERS = {
+  [OPERATION_FEATURES_HEADER]: [
+    OPERATION_FEATURES.custodyDeadline,
+    OPERATION_FEATURES.quoteDetails,
+  ].join(", "),
+};
 
 /** Filters refer to strategies, while admission remains a server decision. */
 export interface EarnDiscoveryQuery {
@@ -109,11 +118,6 @@ const errorEnvelopeSchema = z.object({
  */
 export function createEarnClient(transport: EarnTransport) {
   async function read(path: string, init?: RequestInit): Promise<unknown> {
-    if (path.startsWith("/v1/operations")) {
-      const headers = new Headers(init?.headers);
-      headers.set("sdp-operation-features", "custody-deadline");
-      init = { ...init, headers };
-    }
     const response = await transport(path, init);
     const body: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {
@@ -143,7 +147,11 @@ export function createEarnClient(transport: EarnTransport) {
     if (!idempotencyKey) throw new Error("An idempotency key is required");
     const data = await read(path, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": idempotencyKey,
+        [OPERATION_FEATURES_HEADER]: OPERATION_FEATURES.quoteDetails,
+      },
       body: JSON.stringify(body),
       signal,
     });
@@ -200,10 +208,14 @@ export function createEarnClient(transport: EarnTransport) {
       return mutate("/v1/earn/withdraw", intent, idempotencyKey, signal);
     },
     async operations(query: EarnOperationsQuery = {}, signal?: AbortSignal) {
-      return operationsPageSchema.parse(await read(queryPath("/v1/operations", query), { signal }));
+      return operationsPageSchema.parse(
+        await read(queryPath("/v1/operations", query), { signal, headers: OPERATION_READ_HEADERS })
+      );
     },
     async operation(id: string, signal?: AbortSignal): Promise<Operation> {
-      return operationResponseSchema.parse(await read(operationPath(id), { signal })).operation;
+      return operationResponseSchema.parse(
+        await read(operationPath(id), { signal, headers: OPERATION_READ_HEADERS })
+      ).operation;
     },
     submit(id: string, action: SubmitOperation, idempotencyKey: string, signal?: AbortSignal) {
       return mutate(operationPath(id, "/submit"), action, idempotencyKey, signal);

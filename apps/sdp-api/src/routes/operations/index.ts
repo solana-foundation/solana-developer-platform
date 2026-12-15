@@ -41,7 +41,11 @@ import {
   createOperationsService,
 } from "@/services/operations.service";
 import type { Env } from "@/types/env";
-import { approvalDeadlines } from "./approval-deadlines";
+import {
+  negotiateOperationResponse,
+  operationReadView,
+  operationWriteAnswer,
+} from "./response-features";
 import {
   emptyOperationBodySchema as emptyBody,
   operationIdParamsSchema as paramsSchema,
@@ -150,6 +154,7 @@ export const operations = new Hono<{ Bindings: Env }>();
 operations.use("*", unifiedAuthMiddleware());
 // Operations are Earn's; nothing below runs for an organization Earn is not open to.
 operations.use("*", requireModuleForOrganization("earn"));
+operations.use("*", negotiateOperationResponse);
 
 operations.get(
   "/",
@@ -168,14 +173,8 @@ operations.get(
       operationIds,
       allowedWalletIds: wallets.map((wallet) => wallet.id),
     });
-    return success(c, {
-      ...page,
-      operations: await approvalDeadlines(
-        c,
-        actor,
-        await projectEarnOperations(c.env, actor, page.operations)
-      ),
-    });
+    const projected = await projectEarnOperations(c.env, actor, page.operations);
+    return success(c, { ...page, operations: await operationReadView(c, actor, projected) });
   }
 );
 
@@ -188,7 +187,7 @@ operations.get(
   async (c) => {
     const { record } = getAuthorized<AuthorizedOperation>(c);
     const projected = await projectEarnOperation(c.env, record.scope, record.operation);
-    const [operation] = await approvalDeadlines(c, record.scope, [projected]);
+    const [operation] = await operationReadView(c, record.scope, [projected]);
     return success(c, { operation });
   }
 );
@@ -212,9 +211,9 @@ operations.post(
       );
       await assertRecordedStrategyDepositAdmitted(c.env, record.scope, strategy);
     }
-    return success(
+    return operationWriteAnswer(
       c,
-      { operation: await submitEarnOperation(c.env, record.scope, record.operation.id, body, c) },
+      await submitEarnOperation(c.env, record.scope, record.operation.id, body, c),
       202
     );
   }
@@ -272,7 +271,7 @@ operations.post(
       evidence
     );
     markIdempotencyCommitted(c);
-    return success(c, { operation }, 202);
+    return operationWriteAnswer(c, operation, 202);
   }
 );
 
@@ -289,6 +288,6 @@ operations.post(
     const service = createOperationsService(c.env);
     const operation = await service.cancelPreparation(record.scope, record.operation.id);
     markIdempotencyCommitted(c);
-    return success(c, { operation });
+    return operationWriteAnswer(c, operation);
   }
 );

@@ -326,6 +326,7 @@ never replace its missing value with zero.
 | Provider fee | `terms.providerFee` estimates the charge for this action in deposit tokens. The deposit includes it. A withdrawal estimate already deducts it. |
 | SDP pricing | Not part of the Earn response. Confirm SDP pricing separately, and don't read a missing field as zero. |
 
+API key requests receive available quote details without an extra header.
 Show “No fee” only when `terms.providerFee.value` is `"0"`. If the field
 is missing, show “Unavailable”. Use the current action's quote after a
 refresh or route change. A sponsored network fee or a zero queue discount

@@ -30,6 +30,7 @@ import {
   operationTermsSchema,
   operationTransitionRequiresResourceReference,
   SDP_PROGRESS_OPERATION_STATUSES,
+  splitOperationQuote,
   TERMINAL_OPERATION_STATUSES,
 } from "@sdp/types/operations";
 import {
@@ -176,12 +177,10 @@ const operationTermsForWriteSchema = operationTermsSchema.extend({
 
 // Separate optional fields from the strict terms JSON older revisions read.
 function reviewTermsForWrite(input: OperationTerms) {
-  const { swap, providerFee, minimumRemainingShares, ...terms } =
-    operationTermsForWriteSchema.parse(input);
-  const details =
-    providerFee === undefined && minimumRemainingShares === undefined
-      ? undefined
-      : { providerFee, minimumRemainingShares };
+  const { terms: withSwap, details } = splitOperationQuote(
+    operationTermsForWriteSchema.parse(input)
+  );
+  const { swap, ...terms } = withSwap;
   return { swap, details, terms };
 }
 

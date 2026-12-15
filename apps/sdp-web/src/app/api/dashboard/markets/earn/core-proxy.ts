@@ -1,5 +1,20 @@
+import {
+  OPERATION_FEATURES,
+  OPERATION_FEATURES_HEADER,
+  operationFeatures,
+} from "@sdp/types/operations";
 import { dashboardJson } from "@/lib/dashboard-response";
 import { proxyToSdpApi } from "@/lib/sdp-api";
+
+/** Only the calling tab knows which optional operation fields its reader accepts. */
+function operationHeaders(request: Request, path: string) {
+  const operations = path === "/v1/operations" || path.startsWith("/v1/operations/");
+  if (!operations && path !== "/v1/earn/deposit" && path !== "/v1/earn/withdraw") return undefined;
+  const features = operationFeatures(request.headers.get(OPERATION_FEATURES_HEADER)).filter(
+    (feature) => request.method === "GET" || feature === OPERATION_FEATURES.quoteDetails
+  );
+  return features.length ? { [OPERATION_FEATURES_HEADER]: features.join(", ") } : undefined;
+}
 
 /** Preserve typed filters exactly; unknown or repeated filters must never broaden a money read. */
 export function proxyEarnCore(request: Request, path: string, allowed: readonly string[] = []) {
@@ -20,11 +35,7 @@ export function proxyEarnCore(request: Request, path: string, allowed: readonly 
   return proxyToSdpApi({
     request,
     traceSource: "route.dashboard.earn.core",
-    upstreamHeaders:
-      path.startsWith("/v1/operations") &&
-      request.headers.get("sdp-operation-features") === "custody-deadline"
-        ? { "sdp-operation-features": "custody-deadline" }
-        : undefined,
+    upstreamHeaders: operationHeaders(request, path),
     path: `${path}${query.size > 0 ? `?${query}` : ""}`,
   });
 }

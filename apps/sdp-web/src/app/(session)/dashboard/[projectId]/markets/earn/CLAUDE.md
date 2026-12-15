@@ -438,8 +438,11 @@ is set, remove the approval prompt and keep polling the same operation until
 it ends. A request can still settle. Cancel does not revoke a landed transaction
 or cancel an onchain withdrawal request.
 
-Request `sdp-operation-features: custody-deadline` on operation reads. For
-`sign_in_provider`, show `nextAction.expiresAt` in the viewer's time zone. Earn
+The browser requests `quote-details` in `sdp-operation-features` on every
+operation read and write, including deposit and withdrawal preparation.
+List and detail reads also request `custody-deadline`. The proxy forwards
+only requested, supported features so older tabs can parse every response.
+For `sign_in_provider`, show `nextAction.expiresAt` in the viewer's time zone. Earn
 allows 24 hours from accepted submit, or five minutes for swap-funded deposits.
 After the deadline, stop prompting for approval. Keep polling through
 `CUSTODY_APPROVAL_EXPIRED` with `wait`. Never offer a replacement on timeout.

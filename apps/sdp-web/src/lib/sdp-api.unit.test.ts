@@ -353,12 +353,14 @@ describe("proxyToSdpApi", () => {
   it("relays the tab's project upstream with only the selected endpoint headers", async () => {
     const fetchMock = apiFetchMock(() => new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetchMock);
+    const request = browserCall(SANDBOX_PROJECT.id);
+    request.headers.set("Idempotency-Key", "deposit-key");
 
     const response = await proxyToSdpApi({
-      request: browserCall(SANDBOX_PROJECT.id),
+      request,
       traceSource: "test.proxy.headers",
       path: "/v1/earn/deposit",
-      upstreamHeaders: { "Idempotency-Key": "deposit-key" },
+      upstreamHeaders: { "sdp-operation-features": "quote-details" },
     });
 
     expect(response.status).toBe(204);
@@ -368,6 +370,7 @@ describe("proxyToSdpApi", () => {
     const headers = headersOfCall(fetchMock, "/v1/earn/deposit");
     expect(headers.get("x-project-id")).toBe(SANDBOX_PROJECT.id);
     expect(headers.get("Idempotency-Key")).toBe("deposit-key");
+    expect(headers.get("sdp-operation-features")).toBe("quote-details");
     expect(headers.get("Authorization")).toBe("Bearer token_test");
     expect(headers.has("X-Inbound-Only")).toBe(false);
     expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ amount: "1" }));

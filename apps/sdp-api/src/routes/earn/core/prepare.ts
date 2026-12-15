@@ -47,7 +47,6 @@ import {
   partnerDepositLimitExceeded,
 } from "@/lib/errors";
 import { assertCallerWalletInScope } from "@/lib/money-admission";
-import { success } from "@/lib/response";
 import { type AuthorizeInput, getAuthorized } from "@/middleware/authorize";
 import {
   getIdempotencyFingerprint,
@@ -63,6 +62,7 @@ import { type AppContext, requireEarnStrategyForCaller } from "@/routes/earn/con
 import { assertVaultDepositAdmissible } from "@/routes/earn/handlers/admission";
 import { resolveDepositSwapRequest } from "@/routes/earn/handlers/shared";
 import { resolveEarnCustodyWallet } from "@/routes/earn/wallet-scope";
+import { operationWriteAnswer } from "@/routes/operations/response-features";
 import { logVendorCallFailure } from "@/runtime/vendor-calls";
 import {
   CustodyRuntimeTargets,
@@ -794,7 +794,7 @@ function earnOperationAnswer(
   return {
     fingerprint: record.fingerprint,
     respond: async () =>
-      success(c, { operation: await projectEarnOperation(c.env, actor, record.operation) }),
+      operationWriteAnswer(c, await projectEarnOperation(c.env, actor, record.operation)),
   };
 }
 
@@ -848,7 +848,7 @@ async function recordPreparedOperation(
   switch (result.kind) {
     case "created":
       markIdempotencyCommitted(c);
-      return success(c, { operation: result.operation }, 202);
+      return operationWriteAnswer(c, result.operation, 202);
     // Lost the insert race to a same-key request.
     case "replayed":
       return answerFromRecord(c, earnOperationAnswer(c, resolved.actor, result.record));

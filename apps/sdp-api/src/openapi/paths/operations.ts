@@ -4,7 +4,6 @@ import {
   refreshOperationSchema,
   submitOperationSchema,
 } from "@sdp/types/operations";
-import { z } from "zod";
 import { successResponseSchema, withOpenApi } from "@/openapi/schemas/base";
 import {
   EARN_OPERATION_EXAMPLES,
@@ -17,7 +16,8 @@ import {
 } from "@/routes/operations/schemas";
 import { earnDepositConflictResponse, earnErrorResponses } from "./earn-errors";
 import { EARN_GROUPS } from "./earn-groups";
-import { DOCS_GROUP, declaredIdempotencyHeaders, jsonContent } from "./helpers";
+import { DOCS_GROUP, jsonContent } from "./helpers";
+import { operationReadHeaders, operationWriteHeaders } from "./operation-headers";
 
 /** Shared lifecycle contract; publication follows the owning module's release channel. */
 export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = false) {
@@ -25,14 +25,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     ? [{ apiKeyAuth: [] }]
     : [{ apiKeyAuth: [] }, { clerkBearerAuth: [] }];
   // Operations track Earn's actions, so the reference nests them under Earn as their own group.
-  const approvalHeaders = z.object({
-    "sdp-operation-features": z
-      .literal("custody-deadline")
-      .optional()
-      .describe(
-        "Include nextAction.expiresAt for pending async custody approvals. Omit for compatibility with older strict readers."
-      ),
-  });
+  const readHeaders = operationReadHeaders(publicOnly);
   const common = { tags: ["Earn"], [DOCS_GROUP]: EARN_GROUPS.operations, security };
   registry.registerPath({
     ...common,
@@ -42,7 +35,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     summary: "List operations",
     description:
       "Lists deposits and withdrawals in the authenticated project and environment, newest first. Pass ownerAddress to list one wallet's operations. Without a filter, the list holds only SDP custody wallet operations, and walletId narrows it to one wallet. status=active returns every operation not yet final, preparations included. status=movement excludes preparations before pagination. An exact status returns only that state, and no status returns full history. kind=earn.deposit or kind=earn.withdraw returns one type. operationIds takes up to 100 comma-separated IDs for a batched status read and doesn't widen which wallets you can see. Use limit=100 to read that whole set, or follow nextCursor. movementId returns the operation behind one Earn movement, such as an Earn transaction's moduleId. strategyId returns deposits into one strategy and withdrawals from its positions. Every filter applies before pagination. A returned operation can already show a newer final result than the status the filter matched. Solver-queue operations include the stored request state and dates in result.withdrawalRequest. Requires earn.read. Reading never starts execution.",
-    request: { headers: approvalHeaders, query: operationsListQuerySchema },
+    request: { headers: readHeaders, query: operationsListQuerySchema },
     responses: {
       200: {
         description: "One operation page",
@@ -63,7 +56,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     summary: "Get an operation",
     description:
       "Returns an operation's status, terms, current actionId and version, nextAction and settlement result. Poll it after you submit. nextAction says what to do next. sign_transaction means the owner signs, select_option means the position holds a recovery and you choose a route with refresh, and wait means keep polling the same attempt. queued, awaiting_signature, submitted and settling are in progress. For a queued withdrawal, submitted means its request is still confirming. A solver-queue withdrawal can stay settling after its payment window expires. Read result.withdrawalRequest for the stored request state, earliest payment time and end of the solver's payment window. Provider-order operations stay settling after opening-transfer finality until correlated finalized delivery is verified. A finalized receipt with a conflicting owner, token account or program, no credit despite complete token metadata, an observed non-positive owner credit, or a delivery slot at or before the finalized source slot holds the operation in settling with error PROVIDER_SETTLEMENT_MISMATCH; automatic provider settlement checks stop pending investigation. Conflicting mutable issuer reports, including reported output amounts, remain retryable and emit diagnostics. Do not resubmit the original transaction. Missing orders, delivery hashes, execution metadata, token-balance ownership or finalized source history remain unresolved; a provider refusal or refund alone never proves payout or nonexecution. completed means SDP verified delivery. For a selected recovery, result.settlementOutcome recovered means assets were released, not that withdrawal proceeds were paid. A release_current_redemption recovery reports settledAmount null, so read the position's parIntermediate for the intermediate token it left available. An earlier redemption operation covered by a finalized release ends failed with REDEMPTION_SUPERSEDED, with no settled amount or settlement outcome. That ends tracking, but it doesn't prove the redemption never ran or that it paid out, so never retry that original withdrawal automatically. cancelled means SDP verified the cancellation. For async custody, SDP either confirmed that the request was never sent or received a terminal cancellation from the provider. After the verified transaction opens an Earn withdrawal request, the operation follows that withdrawal's lifecycle. A later withdrawal cancellation or superseding redemption release can end it cancelled or failed with REDEMPTION_SUPERSEDED, respectively, while the custody transaction stays completed. SDP leaves nonce management to the provider. canCancel permits cancelling a preparation or requesting best-effort cancellation of open async custody execution, with earn.manage. Send sdp-operation-features: custody-deadline to include nextAction.expiresAt for an approval and omit the duplicate UTC cutoff from instructions. Requesting cancellation removes the approval prompt and wakes recovery. Acknowledged provider cancellation requests are only polled; declined or ambiguous requests retry at least five minutes apart. cancelRequestedAt on its own is only a pending request. Fields in result stay null until SDP knows their values. Show terms.estimate only as an estimate. A null result.settledAmount means no amount is verified. Never substitute the requested amount or quote. Requires earn.read and visibility of the operation's source.",
-    request: { headers: approvalHeaders, params: operationIdParamsSchema },
+    request: { headers: readHeaders, params: operationIdParamsSchema },
     responses: {
       200: {
         description: "Current operation",
@@ -104,7 +97,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
           : `${action[0]?.toUpperCase()}${action.slice(1)} an operation`,
       description: descriptions[action],
       request: {
-        headers: declaredIdempotencyHeaders({
+        headers: operationWriteHeaders(publicOnly, {
           key: "required",
           serverErrors: "rerun",
           committedServerErrors: "store",

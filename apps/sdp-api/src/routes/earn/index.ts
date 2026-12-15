@@ -9,6 +9,7 @@ import { projectContextMiddleware } from "@/middleware/project-context";
 import { requireAction } from "@/middleware/require-action";
 import { validateBody, validateParams } from "@/middleware/validate";
 import { createEarnOnboardingRoutes } from "@/routes/earn-onboarding";
+import { negotiateOperationResponse } from "@/routes/operations/response-features";
 import type { Env } from "@/types/env";
 import { getEarnDepositEligibility } from "./core/deposit-eligibility";
 import { getEarnPosition } from "./core/position-detail";
@@ -59,6 +60,7 @@ earn.get(
 earn.post(
   "/deposit",
   requireAction("earn.execute"),
+  negotiateOperationResponse,
   validateBody(prepareEarnDepositSchema),
   authorize(authorizeEarnDeposit),
   idempotent({
@@ -75,6 +77,7 @@ earn.post(
 earn.post(
   "/withdraw",
   requireAction("earn.execute"),
+  negotiateOperationResponse,
   validateBody(prepareEarnWithdrawalSchema),
   authorize(authorizeEarnWithdrawal),
   idempotent({

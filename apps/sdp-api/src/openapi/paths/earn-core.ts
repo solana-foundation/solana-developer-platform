@@ -25,7 +25,8 @@ import {
 import { prepareEarnDepositSchema, prepareEarnWithdrawalSchema } from "@/routes/earn/core/schemas";
 import { earnDepositConflictResponse, earnErrorResponses } from "./earn-errors";
 import { EARN_GROUPS } from "./earn-groups";
-import { DOCS_GROUP, declaredIdempotencyHeaders, jsonContent } from "./helpers";
+import { DOCS_GROUP, jsonContent } from "./helpers";
+import { operationWriteHeaders } from "./operation-headers";
 
 /** Shared core contract; publication follows Earn's release channel. */
 export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = false) {
@@ -119,7 +120,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
             "\n\nA token amount sizes the shares to redeem. Show terms.estimate as estimated proceeds, already net of any quoted terms.providerFee or queue discount. Only an explicit zero in terms.providerFee.value means no provider fee. An omitted fee is unknown. Only result.settledAmount with settlementOutcome delivered reports a verified payout. Use all to exit the whole position. A positive remainder below terms.minimumRemainingShares may be too small to withdraw on this route." +
             "\n\nWithdrawal limits vary by route. Kamino checks each redemption after fees against the vault's current minimum. Idle funds and the first reserve count together. Jupiter Lend requires a payout of at least 0.00001 USDC or USDT. SDP checks that available funds cover the highest payout Jupiter Lend's rounded rates allow. A queue can require a minimum number of shares. If every route refuses the amount, preparation returns 400 BAD_REQUEST with the reasons.",
       request: {
-        headers: declaredIdempotencyHeaders({
+        headers: operationWriteHeaders(publicOnly, {
           key: "required",
           serverErrors: "rerun",
           committedServerErrors: "store",
