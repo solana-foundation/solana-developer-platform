@@ -29,7 +29,7 @@ import type { Env } from "@/types/env";
  * a strategy taken off the shelf after preparation refuses at submit too.
  *
  * The public `reason` stays `catalogue_only`; `catalogueReason` says which
- * rule refused — `off_shelf`, `missing_tvl` or `low_tvl` — the way the
+ * rule refused — `off_shelf`, `missing_tvl`, `stale_tvl` or `low_tvl` — the way the
  * jurisdiction gate reports `jurisdictionReason` next to `region_unavailable`.
  * A maintainer deciding whether to edit `EARN_SHELF` reads this detail before
  * touching the list: a vault below the TVL floor stays catalogue-only even

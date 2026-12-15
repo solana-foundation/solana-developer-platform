@@ -51,7 +51,8 @@ files must not be edited manually. The consumer integration guide lives at
 Mainnet listing and deposit admission additionally apply the $10M provider USD
 TVL floor through `isStrategyRowOnShelf` and `hasEarnDepositTvl`. Default discovery
 filters before pagination; `includeCatalogueOnly=true` retains disqualified rows
-with deposits disabled. Devnet is exempt; mainnet previews are not. The provider
+with deposits disabled. Devnet is exempt; mainnet previews are not. A figure
+older than its refresh bound refuses as `stale_tvl` (`areEarnFiguresFresh`). The provider
 maintenance guide owns TVL sources, refresh timing and unavailable figures.
 
 Discovery publishes `requiresKyc`, `requiresKyb`, `geographicallyRestricted`

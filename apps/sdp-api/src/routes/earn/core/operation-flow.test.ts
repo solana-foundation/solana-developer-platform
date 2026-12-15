@@ -107,6 +107,13 @@ import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 import type { Env } from "@/types/env";
 
+// Seeded rows stand in for confirmed figures: the metrics refresh coverage
+// policy is swapped out so a covered row is not inserted awaiting_metrics.
+vi.mock("@/services/earn/strategy-figure-freshness", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/earn/strategy-figure-freshness")>()),
+  isCoveredByMetricsRefresh: vi.fn(() => false),
+}));
+
 /**
  * Rewrite a stored intent as only a later revision could have written it. The immutability
  * trigger is off only inside this one transaction, on this worker's own database.
@@ -382,6 +389,7 @@ async function seedOperationScope(environment: SdpEnvironment) {
     environment,
   });
   const strategy = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
+    observedAt: new Date().toISOString(),
     provider: "kamino",
     providerReference: VAULT,
     name: "Test strategy",
@@ -626,12 +634,54 @@ async function updateMainnetTvl(tvlUsd: number) {
   const strategy = await repo.getStrategyById(strategyId);
   if (strategy === null) throw new Error("Expected the mainnet strategy fixture");
   await repo.updateStrategyMetrics({
+    observedAt: new Date().toISOString(),
+    confirmableStrategyId: null,
     provider: "kamino",
     providerReference: strategy.provider_reference,
     environment: "production",
     currentApy: "0.04",
     riskMetadata: { tvlUsd },
   });
+}
+
+/**
+ * A catalogue pass whose provider read started at `observedAt` and whose write
+ * lands now: the slow-response case. It reports the strategy as it was when
+ * the read started.
+ */
+async function lateCatalogueWrite(observedAt: string, tvlUsd: number) {
+  const repo = createPostgresEarnRepository(getDb(env));
+  const strategy = await repo.getStrategyById(strategyId);
+  if (strategy === null) throw new Error("Expected the mainnet strategy fixture");
+  await repo.upsertStrategies([
+    {
+      provider: "kamino",
+      providerReference: strategy.provider_reference,
+      name: strategy.name,
+      sourceKind: strategy.source_kind,
+      underlyingSource: strategy.underlying_source,
+      depositMints: strategy.deposit_mints,
+      shareMint: strategy.share_mint,
+      apyType: strategy.apy_type,
+      currentApy: "0.05",
+      liquidityTerm: strategy.liquidity_term,
+      redemptionDelayDays: strategy.redemption_delay_days,
+      riskMetadata: { tvlUsd },
+      status: "active",
+      hostCluster: strategy.host_cluster,
+      environment: "production",
+      observedAt,
+    },
+  ]);
+}
+
+/** Catalogue read starts, metrics drop TVL below the floor, the catalogue write lands. */
+async function interleaveLateCatalogueAboveFloor() {
+  const catalogueReadStartedAt = new Date(Date.now() - 1_000).toISOString();
+  await updateMainnetTvl(9_999_999.99);
+  await lateCatalogueWrite(catalogueReadStartedAt, 50_000_000);
+  const row = await createPostgresEarnRepository(getDb(env)).getStrategyById(strategyId);
+  expect(row?.risk_metadata.tvlUsd).toBe(9_999_999.99);
 }
 
 describe("Earn core operation HTTP flow", () => {
@@ -992,6 +1042,81 @@ describe("Earn core operation HTTP flow", () => {
     expect(mocks.sign).not.toHaveBeenCalled();
   });
 
+  it("refuses a deposit when a slow catalogue write lands after a below-floor metrics write", async () => {
+    await seedMainnetTvl(10_000_000);
+    await interleaveLateCatalogueAboveFloor();
+    vi.mocked(catalogue.isStrategyRowOnShelf).mockRestore();
+    vi.mocked(admission.assertVaultDepositAdmissible).mockRestore();
+    const refused = await request("earn/deposit", "POST", depositBody("10"), "late-catalogue");
+    expect(refused.status, await refused.clone().text()).toBe(400);
+    expect(await refused.json()).toMatchObject({
+      error: { details: { reason: "catalogue_only", catalogueReason: "low_tvl" } },
+    });
+    expect(mocks.build).not.toHaveBeenCalled();
+  });
+
+  it("refuses submit when a slow catalogue write lands after a below-floor metrics write", async () => {
+    await seedMainnetTvl(10_000_000);
+    const operation = await prepare();
+    await interleaveLateCatalogueAboveFloor();
+    vi.mocked(catalogue.isStrategyRowOnShelf).mockRestore();
+    vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
+    const refused = await request(
+      `operations/${operation.id}/submit`,
+      "POST",
+      action(operation),
+      "late-catalogue-submit"
+    );
+    expect(refused.status, await refused.clone().text()).toBe(400);
+    expect(await refused.json()).toMatchObject({
+      error: { details: { reason: "catalogue_only", catalogueReason: "low_tvl" } },
+    });
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it("refuses worker broadcast when a slow catalogue write lands after a below-floor metrics write", async () => {
+    await seedMainnetTvl(10_000_000);
+    const operation = await prepare();
+    const accepted = await request(
+      `operations/${operation.id}/submit`,
+      "POST",
+      action(operation),
+      "accepted-before-late-catalogue"
+    );
+    expect(accepted.status, await accepted.clone().text()).toBe(202);
+    await interleaveLateCatalogueAboveFloor();
+    vi.mocked(catalogue.isStrategyRowOnShelf).mockRestore();
+    vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
+    await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
+      runInClusterScope({ projectId: null, environment: "production" }, () =>
+        reconcileOperations(env)
+      )
+    );
+    expect(await readOperation(await request(`operations/${operation.id}`))).toMatchObject({
+      error: { code: "DEPOSIT_REFUSED" },
+    });
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+    expect(mocks.sign).not.toHaveBeenCalled();
+  });
+
+  it("refuses a deposit on figures its source stopped refreshing", async () => {
+    await seedMainnetTvl(50_000_000);
+    await getDb(env).execute(
+      "UPDATE earn_strategies SET metrics_observed_at = now() - interval '1 hour' WHERE id = ?",
+      [strategyId]
+    );
+    vi.mocked(catalogue.isStrategyRowOnShelf).mockRestore();
+    vi.mocked(admission.assertVaultDepositAdmissible).mockRestore();
+    const discovery = await request("earn/discovery?provider=kamino");
+    expect(await discovery.json()).toMatchObject({ data: { strategies: [], total: 0 } });
+    const refused = await request("earn/deposit", "POST", depositBody("10"), "stale-figures");
+    expect(refused.status, await refused.clone().text()).toBe(400);
+    expect(await refused.json()).toMatchObject({
+      error: { details: { reason: "catalogue_only", catalogueReason: "stale_tvl" } },
+    });
+    expect(mocks.build).not.toHaveBeenCalled();
+  });
+
   it("hides Ondo and refuses deposits while a disabled, delisted holding can still withdraw", async () => {
     await seedOperationScope("production");
     expect(earnShelf.isEarnProviderOnShelf("ondo")).toBe(false);
@@ -1002,6 +1127,7 @@ describe("Earn core operation HTTP flow", () => {
     const usdy = wellKnownMint("USDY", "mainnet-beta");
     if (usdy === undefined) throw new Error("Expected the mainnet USDY deployment");
     const strategy = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
+      observedAt: new Date().toISOString(),
       provider: "ondo",
       providerReference: usdy,
       name: "Ondo USDY",
