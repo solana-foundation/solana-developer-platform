@@ -52,6 +52,7 @@ import * as moneyAdmission from "@/lib/money-admission";
 import * as idempotency from "@/middleware/idempotency";
 import * as depositAdmission from "@/routes/earn/handlers/admission";
 import * as catalogue from "@/routes/earn/strategy-catalogue";
+import { getLogger } from "@/runtime/logger";
 import type {
   CustodyTransactionProposer,
   TransactionProposalObservation,
@@ -805,6 +806,32 @@ describe("asynchronous operation execution", () => {
       expect(mocks.sponsor).not.toHaveBeenCalled();
     }
   );
+
+  it("alerts when a refused execution lands after cancellation was requested", async () => {
+    const fatal = vi.spyOn(getLogger(), "fatal").mockImplementation(() => {});
+    claim.operation.error = { code: "SIGNING_REJECTED", message: "Access withdrawn" };
+    claim.operation.cancelRequestedAt = claim.operation.updatedAt;
+    asyncProvider({
+      ...pendingAsyncRow(),
+      status: "completed",
+      signature: transactionSignature,
+      verification_status: "verified",
+      verified_transaction: signed,
+      executed_block_height: "40",
+      finalized_context: { slot: "50", blockTime: "1" },
+    });
+    mocks.submit.mockResolvedValue({ kind: "earn.movement", id: "movement" });
+    expect(await advance()).toMatchObject({
+      status: "submitted",
+      error: { code: "SIGNING_REJECTED" },
+    });
+    expect(fatal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: "sdp_api_custody_async_committed_after_refusal",
+        execution_id: "catx_test",
+      })
+    );
+  });
 
   it("acknowledges a custody action without resolving a signer, proposal or broadcast", async () => {
     expect(await submit(body())).toMatchObject({
