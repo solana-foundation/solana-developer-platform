@@ -94,10 +94,11 @@ The workflows update images only. Runtime environment variables, Secret Manager 
 
 Configure `PUBLIC_API_ORIGIN` directly on each API service before deployment:
 
-| Environment | Required value                   |
-| ----------- | -------------------------------- |
-| Dev         | `https://sdp-api-dev.solana.com` |
-| Production  | `https://sdp-api.solana.com`     |
+| Environment | Required value                       |
+| ----------- | ------------------------------------ |
+| Dev         | `https://sdp-api-dev.solana.com`     |
+| Stage       | `https://sdp-api-preview.solana.com` |
+| Production  | `https://sdp-api.solana.com`         |
 
 `https://api.solana.com` and beta's `api-devnet.solana.com`, the hosts before `sdp-api` and `sdp-api-devnet`, are retired. Issuance never ran on either, so no on-chain metadata names them.
 
