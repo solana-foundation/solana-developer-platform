@@ -595,6 +595,23 @@ describe("dashboardRequest Idempotency-Key per user action (HOO-1918)", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  // A payment request moves no money, but a reload and retry under a new key would create a
+  // second link a payer could pay.
+  it("refuses a payment-request create when storage refuses its key", async () => {
+    openTab(`/dashboard/${SANDBOX_PROJECT.id}/payments/requests/new`);
+    installSessionStorage(true);
+    const fetchMock = statusFetchMock(201);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await dashboardRequest("/api/dashboard/payments/requests", {
+      method: "POST",
+      body: "{}",
+    });
+
+    expect(response.status).toBe(428);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   // Editing an active schedule signs and broadcasts a replacement subscription.
   it("keys a recurring edit, and refuses it when storage refuses its key", async () => {
     openTab(`/dashboard/${SANDBOX_PROJECT.id}/payments/recurring`);

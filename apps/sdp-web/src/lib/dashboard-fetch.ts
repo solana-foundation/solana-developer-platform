@@ -108,10 +108,16 @@ function matchesRoute(pattern: string, method: string, path: string): boolean {
 }
 
 /** Whether this mutation moves money, so it must never send under a key that cannot be kept. */
+// The API accepts these without a key, but each one creates something a payer
+// can pay, so a retry after a reload must carry the first attempt's key.
+const PAYABLE_CREATE_ROUTES = ["POST /api/dashboard/payments/requests"] as const;
+
 function requiresPersistedKey(method: string, path: string): boolean {
-  return [...Object.values(DASHBOARD_REQUIRED_ROUTES), ...EARN_REQUIRED_ROUTES].some((pattern) =>
-    matchesRoute(pattern, method, path)
-  );
+  return [
+    ...Object.values(DASHBOARD_REQUIRED_ROUTES),
+    ...EARN_REQUIRED_ROUTES,
+    ...PAYABLE_CREATE_ROUTES,
+  ].some((pattern) => matchesRoute(pattern, method, path));
 }
 
 const KEYED_METHODS: ReadonlySet<string> = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -393,7 +399,7 @@ function keyNotPersistedResponse(): Response {
       error: {
         code: "IDEMPOTENCY_KEY_NOT_PERSISTED",
         message:
-          "This browser is not keeping the request's retry key (private browsing or storage full), so the payment was not sent. Allow site storage and try again.",
+          "This browser is not keeping the request's retry key (private browsing or storage full), so the request was not sent. Allow site storage and try again.",
       },
     }),
     { status: 428, headers: { "content-type": "application/json" } }

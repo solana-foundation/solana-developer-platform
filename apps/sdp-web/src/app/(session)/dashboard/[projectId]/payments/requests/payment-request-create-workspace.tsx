@@ -23,7 +23,7 @@ import { useTimeZone } from "@/i18n/time-zone";
 import { copyPendingText } from "@/lib/copy-pending-text";
 import { type DashboardFetchResult, dashboardFetch } from "@/lib/dashboard-fetch";
 import { formatDateTime } from "@/lib/date-format";
-import { fetchResultAnswer } from "@/lib/idempotency";
+import { canonicalDecimalAmount, fetchResultAnswer } from "@/lib/idempotency";
 import { PAYMENT_REQUESTS_HREF, paymentRequestHref } from "@/lib/payments-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useOutcomeUnknownNotice } from "@/lib/use-outcome-unknown";
@@ -311,7 +311,10 @@ function PaymentRequestCreateForm({ wallets, walletsError }: PaymentRequestCreat
     let created: CreatedPaymentRequest | undefined;
     let linkCopied: Promise<boolean> | null = null;
     try {
-      const input = JSON.stringify([wallet.walletId, token.mintAddress, amount.trim(), expiry]);
+      // One spelling for the key, the frozen expiry and the body: `1.0` and `1`
+      // are one request, so a retry after an unknown outcome reuses the first key.
+      const sentAmount = canonicalDecimalAmount(amount.trim());
+      const input = JSON.stringify([wallet.walletId, token.mintAddress, sentAmount, expiry]);
       // Read from the clock once per action, so a retry resends the same body
       // under the first attempt's key.
       const sentExpiry = expiresAtForAction(input, () => resolveExpiryDate(expiry));
@@ -328,7 +331,7 @@ function PaymentRequestCreateForm({ wallets, walletsError }: PaymentRequestCreat
           body: {
             walletId: wallet.walletId,
             token: token.mintAddress,
-            amount: amount.trim(),
+            amount: sentAmount,
             expiresAt: sentExpiry.expiresAt,
           },
         }

@@ -276,6 +276,23 @@ describe("New request page", () => {
     expect(sends[1]).toEqual(sends[0]);
   });
 
+  // `25.0` and `25` are one request to the API; re-spelled after a lost answer, the
+  // resend must carry the first key, or it creates a second link.
+  it("resends a re-spelled amount as the first request, under its key", async () => {
+    const sends = recordSends("lost", 201);
+    const user = userEvent.setup();
+    await fillRequest(user, "25.0");
+    const amount = () => screen.getByRole("textbox", { name: "Amount" });
+
+    await createLater(user, sends, 0);
+    await user.clear(amount());
+    await user.type(amount(), "25");
+    await createLater(user, sends, 1);
+
+    expect(sends.map((send) => send.body.amount)).toEqual(["25", "25"]);
+    expect(sends[1]).toEqual(sends[0]);
+  });
+
   // The earlier request may have created it: the user checks the list, and
   // pressing create again is a new request under a new key.
   it("after an unknown outcome, says to check the list and opens it, sending nothing more", async () => {

@@ -44,6 +44,15 @@ const retryStore = createIdempotencyKeyStore("sdp:payments:transfer-batch-retry:
 /** @internal Test-only: clear the module-scope tiers so specs are order-independent. */
 export function resetTransferBatchIdempotencyStateForTests(): void {
   resetIdempotencyKeyStoresForTests();
+  unstoredDefaultReferences.clear();
+}
+
+/**
+ * Orders by UTF-16 code unit, as the API does, so every browser locale puts
+ * the same recipients in the same order and names the same run.
+ */
+function compareCodeUnits(left: string, right: string): number {
+  return Number(left > right) - Number(left < right);
 }
 
 /**
@@ -72,7 +81,7 @@ export function canonicalTransferBatchRequest(
     ...request,
     recipients: request.recipients
       .map((recipient) => ({ ...recipient, amount: canonicalDecimalAmount(recipient.amount) }))
-      .sort((a, b) => a.counterpartyAccountId.localeCompare(b.counterpartyAccountId)),
+      .sort((a, b) => compareCodeUnits(a.counterpartyAccountId, b.counterpartyAccountId)),
   };
 }
 
@@ -103,6 +112,8 @@ const DEFAULT_REFERENCE_STORE_PREFIX = "sdp:payments:transfer-batch:reference:v2
 /** How long a generated name outlives an unsettled send: past any recovery. */
 const DEFAULT_REFERENCE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const storedReferenceSchema = z.object({ reference: z.string(), savedAtMs: z.number().int() });
+/** Default references this page minted but could not store; a batch naming one is not sent. */
+const unstoredDefaultReferences = new Set<string>();
 
 /**
  * `localStorage`, not the key store's `sessionStorage`: the run's name has to
@@ -145,7 +156,9 @@ function defaultTransferBatchReference(
  * The default reference for this batch, minted on its first send and kept
  * until that send is settled, so a send whose answer was lost and is tried
  * again after midnight, in another tab or after a reload still names the same
- * run. A storage that refuses falls back to the day's name.
+ * run. A name the storage refuses is remembered as unstored, and
+ * `sendTransferBatchUnderKey` refuses to send it: after a reload the retry
+ * could name a new run.
  */
 function claimDefaultTransferBatchReference(unnamed: DashboardTransferBatchRequest): string {
   const now = new Date();
@@ -162,9 +175,11 @@ function claimDefaultTransferBatchReference(unnamed: DashboardTransferBatchReque
   }
   const reference = defaultTransferBatchReference(unnamed, now.toISOString().slice(0, 10));
   try {
-    storage?.setItem(name, JSON.stringify({ reference, savedAtMs: now.getTime() }));
+    if (storage === null) throw new Error("No reference storage");
+    storage.setItem(name, JSON.stringify({ reference, savedAtMs: now.getTime() }));
+    unstoredDefaultReferences.delete(reference);
   } catch {
-    // Kept for this send only; the day's name still dedupes it today.
+    unstoredDefaultReferences.add(reference);
   }
   return reference;
 }
@@ -252,8 +267,8 @@ export function isTransferBatchSendOutcomeUnknown(error: unknown): boolean {
 
 /**
  * Sends one batch under the key that makes a retry a retry: claimed and pinned
- * before the request goes out (a batch whose key storage refused is not sent;
- * see `createTransferBatch`), and retired only on the dashboard-wide rule
+ * before the request goes out (a batch whose key or generated reference storage
+ * refused is not sent; see `createTransferBatch`), and retired only on the dashboard-wide rule
  * (`moneyAnswerRetiresKey`): a recorded batch no longer processing, a replay or a 422 retires it, and
  * anything else keeps it, since an earlier attempt may have paid every
  * recipient. A 409 `IDEMPOTENCY_KEY_OUTCOME_UNKNOWN` or a 422
@@ -278,7 +293,12 @@ export async function sendTransferBatchUnderKey(
   };
   let result: CreateTransferBatchResult;
   try {
-    result = await createTransferBatch(canonical, t, { value: key, persisted });
+    const referenceStored =
+      canonical.externalId === undefined || !unstoredDefaultReferences.has(canonical.externalId);
+    result = await createTransferBatch(canonical, t, {
+      value: key,
+      persisted: persisted && referenceStored,
+    });
   } catch (error) {
     if (error instanceof TransferBatchRequestError) {
       const answer = { status: error.status, replayed: error.replayed, code: error.code };

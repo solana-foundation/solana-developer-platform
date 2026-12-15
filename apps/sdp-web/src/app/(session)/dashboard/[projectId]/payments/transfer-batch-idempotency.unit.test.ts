@@ -375,7 +375,60 @@ describe("sendTransferBatchUnderKey", () => {
 
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  // A run name held in memory only is lost to a reload, and a retry the next day would name a
+  // new run and pay every recipient again.
+  it("sends nothing when the browser refuses to store a generated run name", async () => {
+    const fetchMock = stubDashboardFetch(() => answer("confirmed"));
+    const restore = refuseLocalStorageWrites();
+    try {
+      await expect(sendTransferBatchUnderKey(BATCH, t)).rejects.toMatchObject({
+        name: "TransferBatchRequestError",
+        status: 428,
+      });
+      await sendTransferBatchUnderKey({ ...BATCH, externalId: "payroll-11" }, t);
+    } finally {
+      restore();
+    }
+
+    expect(sentRunNames(fetchMock)).toEqual(["payroll-11"]);
+  });
+
+  // The API orders recipients by code unit; a locale-aware sort names the same batch a
+  // different run in a browser whose collation differs.
+  it("orders recipients by code unit, whatever the browser's locale", async () => {
+    const fetchMock = stubDashboardFetch(() => answer("confirmed"));
+    const upper = { ...RECIPIENT_1, counterpartyAccountId: "acct_B" };
+    const lower = { ...RECIPIENT_2, counterpartyAccountId: "acct_a" };
+
+    await sendTransferBatchUnderKey({ ...BATCH, recipients: [lower, upper] }, t);
+
+    const [sent] = sentSends(fetchMock);
+    expect(
+      z
+        .object({ recipients: z.array(z.object({ counterpartyAccountId: z.string() })) })
+        .parse(sent?.body)
+        .recipients.map((recipient) => recipient.counterpartyAccountId)
+    ).toEqual(["acct_B", "acct_a"]);
+  });
 });
+
+/** Makes `localStorage.setItem` throw, as a full or blocked storage does; returns the undo. */
+function refuseLocalStorageWrites(): () => void {
+  // SAFETY: This is the runtime prototype of the Storage instance under test.
+  // Spying on Storage.prototype misses this jsdom implementation's setItem.
+  const prototype = Object.getPrototypeOf(window.localStorage) as Storage;
+  const original = prototype.setItem;
+  const setItem = vi.spyOn(prototype, "setItem").mockImplementation(function (
+    this: Storage,
+    key: string,
+    value: string
+  ) {
+    if (this === window.localStorage) throw new DOMException("QuotaExceededError");
+    original.call(this, key, value);
+  });
+  return () => setItem.mockRestore();
+}
 
 describe("a partially failed batch (APE-462)", () => {
   // Sending it again must replay it, not pay the recipients who were paid.
