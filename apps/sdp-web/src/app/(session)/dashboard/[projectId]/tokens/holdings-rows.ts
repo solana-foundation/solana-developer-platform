@@ -1,6 +1,7 @@
 import { decimalStringFromNumber, sumDecimalAmounts } from "@sdp/payments/decimal";
 import { isDecimalString } from "@sdp/solana/amount";
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
+import { resolveUsdBalanceValue } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 
 export interface HoldingRow {
   /** Mint address — the stable identity, and the React key. */
@@ -74,6 +75,12 @@ function mergeHoldings(left: Holding, right: Holding): Holding {
   };
 }
 
+/**
+ * A balance's dollar value: the API's, else its quote times the amount, else the Overview's rule
+ * (`resolveUsdBalanceValue`), which counts a well-known USD stablecoin at a dollar by its mint.
+ * A mint that is not well known stays unpriced whatever its symbol, so a self-styled "USDC" is
+ * never counted.
+ */
 function usdValueOf(balance: CustodyWalletTokenBalance): number | null {
   if (typeof balance.usdValue === "number" && Number.isFinite(balance.usdValue)) {
     return balance.usdValue;
@@ -84,7 +91,7 @@ function usdValueOf(balance: CustodyWalletTokenBalance): number | null {
       return amount * balance.usdPrice;
     }
   }
-  return null;
+  return resolveUsdBalanceValue(balance);
 }
 
 /**

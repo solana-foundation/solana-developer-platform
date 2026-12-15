@@ -1,4 +1,5 @@
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
+import { wellKnownMint } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import { buildHoldingsRows } from "./holdings-rows";
 
@@ -104,6 +105,25 @@ describe("buildHoldingsRows", () => {
 
     expect(priced).toMatchObject([{ uiAmount: "3", usdValue: 3, sharePercent: 100 }]);
     expect(partial).toMatchObject([{ uiAmount: "3", usdValue: null, sharePercent: null }]);
+  });
+
+  it("counts a well-known stablecoin with no quote at a dollar, as the Overview does", () => {
+    const usdc = wellKnownMint("USDC", "devnet") ?? "";
+    const rows = buildHoldingsRows([
+      balance({ mint: usdc, token: "USDC", uiAmount: "10" }),
+      balance({ mint: "other", token: "OTHER", usdValue: 10 }),
+    ]);
+
+    expect(rows.map((row) => [row.token, row.usdValue, row.sharePercent])).toEqual([
+      ["USDC", 10, 50],
+      ["OTHER", 10, 50],
+    ]);
+  });
+
+  it("leaves a mint that only calls itself USDC unpriced", () => {
+    const rows = buildHoldingsRows([balance({ mint: "fake-usdc", token: "USDC", uiAmount: "10" })]);
+
+    expect(rows).toMatchObject([{ token: "USDC", usdValue: null, sharePercent: null }]);
   });
 
   it("returns nothing for an organization holding nothing", () => {
