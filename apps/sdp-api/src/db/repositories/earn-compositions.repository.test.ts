@@ -78,6 +78,32 @@ describe("Earn composition database cache", () => {
     expect((await repo.read([production])).get(production.id)).toEqual(snapshot);
   });
 
+  it("upserts overlapping catalogues in cache-key order and claims each vault once", async () => {
+    const shared = Array.from({ length: 50 }, (_, i) => `vault-${String(i).padStart(2, "0")}`);
+    for (const providerReference of shared) {
+      await seed({ providerReference });
+      await seed({ providerReference, environment: "sandbox" });
+    }
+    // The first eight keys are stale, so candidate selection puts them last.
+    await db.execute(
+      `INSERT INTO earn_vault_compositions (provider, provider_reference, host_cluster, last_attempt_slot)
+       SELECT provider, provider_reference, host_cluster, 0 FROM earn_strategies
+       WHERE environment = 'production' AND provider_reference < 'vault-08'`
+    );
+    await seed({ providerReference: "production-only" });
+    await seed({ providerReference: "sandbox-only", environment: "sandbox" });
+    // With realistic row estimates PostgreSQL can hash DISTINCT instead of sorting it.
+    await db.execute("ANALYZE earn_strategies");
+
+    const batches = await Promise.all([
+      repo.claim("kamino", "production", ["mainnet-beta"]),
+      repo.claim("kamino", "sandbox", ["mainnet-beta"]),
+    ]);
+    const keys = batches.map((batch) => batch.map((claim) => claim.provider_reference));
+    for (const batch of keys) expect(batch).toEqual([...batch].sort());
+    expect(keys.flat().sort()).toEqual(["production-only", "sandbox-only", ...shared]);
+  });
+
   it("limits claims to the requested environment, supported cluster and admitted strategies", async () => {
     await seed({ environment: "sandbox" });
     await seed({ providerReference: "devnet", hostCluster: "devnet" });

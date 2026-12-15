@@ -51,6 +51,9 @@ export function createEarnCompositionsRepository(db: DatabaseClient) {
             strategy.provider_reference, strategy.host_cluster
           LIMIT 100
         ) candidates
+        -- DISTINCT can reorder the batch. Lock shared vaults in primary-key
+        -- order across both environments, after the oldest-first limit.
+        ORDER BY provider, provider_reference, host_cluster
         ON CONFLICT (provider, provider_reference, host_cluster) DO UPDATE
           SET last_attempt_slot = EXCLUDED.last_attempt_slot
           WHERE cache.last_attempt_slot < EXCLUDED.last_attempt_slot
