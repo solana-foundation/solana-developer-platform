@@ -19,7 +19,7 @@ CREATE TABLE earn_customer_routes (
 );
 CREATE INDEX earn_customer_routes_due
   ON earn_customer_routes (environment, next_check_at, build_id)
-  WHERE status <> 'archived';
+  WHERE status IN ('pending', 'active');
 
 ALTER TABLE earn_customer_routes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE earn_customer_routes FORCE ROW LEVEL SECURITY;

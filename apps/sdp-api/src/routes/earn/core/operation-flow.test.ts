@@ -815,9 +815,11 @@ describe("Earn customer balances", () => {
 
   it("handles a late deposit, an external partial exit, unreadable balances and a full exit", async () => {
     await prepare();
+    await refresh(90);
+    expect(await routes()).toEqual([expect.objectContaining({ status: "active" })]);
     balance = "0";
     await refresh(100);
-    expect(await routes()).toHaveLength(1);
+    expect(await routes()).toEqual([expect.objectContaining({ status: "pending" })]);
     balance = "5";
     await refresh();
     balance = "2";

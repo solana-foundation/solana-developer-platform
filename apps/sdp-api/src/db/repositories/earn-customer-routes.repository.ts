@@ -1,5 +1,10 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import {
+  EARN_CUSTOMER_ROUTE_TRANSITIONS,
+  EARN_OPEN_CUSTOMER_ROUTE_STATUSES,
+} from "@sdp/types/earn";
 import type { DatabaseExecutor } from "@/db/client";
+import { sqlLiteralList } from "@/db/postgres-utils";
 import type { OperationRecord, OperationScope } from "./operations.repository";
 
 /** Only an admitted owner deposit can start a watch. Discarded builds and
@@ -72,7 +77,8 @@ export function claimCustomerRoutes(db: DatabaseExecutor, environment: SdpEnviro
        UPDATE earn_customer_routes AS route SET next_check_at = now() + interval '1 minute'
         WHERE build_id IN (
           SELECT build_id FROM earn_customer_routes
-           WHERE environment = ? AND status <> 'archived' AND next_check_at <= now()
+           WHERE environment = ? AND next_check_at <= now()
+             AND status IN (${sqlLiteralList(EARN_OPEN_CUSTOMER_ROUTE_STATUSES)})
            ORDER BY next_check_at, build_id LIMIT 128 FOR UPDATE SKIP LOCKED
         )
         RETURNING route.build_id, route.owner_address, route.strategy_id, route.provider,
@@ -83,7 +89,8 @@ export function claimCustomerRoutes(db: DatabaseExecutor, environment: SdpEnviro
   );
 }
 
-/** A tracked position takes over once no prepared deposit can still land. */
+/** Cron owns only open routes, the sources eligible for archival. A tracked
+ * position takes over once no prepared deposit can still land. */
 export async function reconcileCustomerRoutes(
   db: DatabaseExecutor,
   observations: readonly { build_id: string; lease: string; held: boolean; expired: boolean }[]
@@ -93,7 +100,8 @@ export async function reconcileCustomerRoutes(
     `MERGE INTO earn_customer_routes r
      USING jsonb_to_recordset(?::jsonb)
        AS o(build_id text, lease timestamptz, held boolean, expired boolean)
-        ON r.build_id = o.build_id AND r.next_check_at = o.lease AND r.status <> 'archived'
+        ON r.build_id = o.build_id AND r.next_check_at = o.lease
+       AND r.status IN (${sqlLiteralList(EARN_CUSTOMER_ROUTE_TRANSITIONS.archived)})
      WHEN MATCHED AND o.expired AND (NOT o.held OR EXISTS (
        SELECT 1 FROM earn_positions p
         WHERE p.organization_id = r.organization_id AND p.project_id = r.project_id
@@ -106,8 +114,12 @@ export async function reconcileCustomerRoutes(
               AND m.direction = 'deposit' AND m.status = 'finalized'
           ))
      )) THEN UPDATE SET status = 'archived'
-     WHEN MATCHED AND (r.status = 'active') <> o.held
-       THEN UPDATE SET status = CASE WHEN o.held THEN 'active' ELSE 'pending' END`,
+     WHEN MATCHED AND o.held
+       AND r.status IN (${sqlLiteralList(EARN_CUSTOMER_ROUTE_TRANSITIONS.active)})
+       THEN UPDATE SET status = 'active'
+     WHEN MATCHED AND NOT o.held
+       AND r.status IN (${sqlLiteralList(EARN_CUSTOMER_ROUTE_TRANSITIONS.pending)})
+       THEN UPDATE SET status = 'pending'`,
     [JSON.stringify(observations)]
   );
 }
