@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 
 import type { EarnVaultPosition } from "@sdp/types/earn";
-import type { Operation, OperationOption } from "@sdp/types/operations";
+import {
+  isTerminalOperationStatus,
+  type Operation,
+  type OperationOption,
+} from "@sdp/types/operations";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -37,8 +41,7 @@ vi.mock("@/contexts/dashboard-workspace-context", () => ({
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("@/lib/use-modal-focus", () => ({ useModalFocus: () => ({ current: null }) }));
 vi.mock("@/lib/earn-operations", () => ({
-  isEarnOperationTerminal: (operation: Operation) =>
-    ["completed", "failed", "cancelled"].includes(operation.status),
+  isEarnOperationTerminal: (operation: Operation) => isTerminalOperationStatus(operation.status),
   useEarnOperation: (
     _id: string,
     initial: Operation,
@@ -628,6 +631,9 @@ describe("Earn operation review", () => {
     expect(keys[1]).toBe(keys[0]);
     view.rerender(<EarnOperationReview operation={cancelled} canAct />);
     expect(screen.queryByRole("button", { name: "cancel" })).toBeNull();
+    expect(screen.queryByText("returned")).toBeNull();
+    expect(screen.queryByText("amountUnknown")).toBeNull();
+    expect(screen.queryByText("youGet")).toBeNull();
   });
 
   it.each(["queued", "awaiting_signature", "submitted", "settling", "prepared"] as const)(
@@ -816,6 +822,24 @@ describe("Earn movement review dialog", () => {
       ...overrides,
     });
   }
+
+  it("shows a provider cancellation in returned shares, never as a payout", () => {
+    const cancelled = escrowedWithdrawal({
+      status: "cancelled",
+      nextAction: null,
+      result: {
+        source: { walletId: "wallet" },
+        positionId: "position",
+        signature: null,
+        settlementOutcome: "cancelled",
+        settledAmount: { mint: "shares", value: "6.538246" },
+      },
+    });
+    render(<EarnOperationReview operation={cancelled} canAct />);
+    expect(screen.getByText("returned")).toBeDefined();
+    expect(screen.getByText("6.538246 shareUnit")).toBeDefined();
+    expect(screen.queryByText("delivered")).toBeNull();
+  });
 
   it("titles the review by its direction and names the holding it moves", () => {
     render(

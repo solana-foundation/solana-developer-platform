@@ -1,5 +1,6 @@
 import {
   isRedemptionReleaseOperatorRecoveryStatus,
+  isSettlementOperationStatus,
   OPERATION_STATUSES,
   type OperationStatus,
   operationTransitionRequiresResourceReference,
@@ -36,7 +37,8 @@ const authoritativeResourceRequired = {
   cancelled: true,
 } as const satisfies Record<OperationStatus, boolean>;
 
-it.each(OPERATION_STATUSES)("execution transition resource requirement for %s", (status) => {
+it.each(OPERATION_STATUSES)("settlement and execution evidence for %s", (status) => {
+  expect(isSettlementOperationStatus(status)).toBe(authoritativeResourceRequired[status]);
   expect(operationTransitionRequiresResourceReference(status)).toBe(
     authoritativeResourceRequired[status]
   );

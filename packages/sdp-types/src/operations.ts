@@ -75,19 +75,25 @@ export function isSdpProgressOperationStatus(status: OperationStatus): boolean {
   return SDP_PROGRESS_OPERATION_STATUS_SET.has(status);
 }
 
-/** The execution transition path requires a domain resource for these terminal outcomes. */
-export const RESOURCE_REQUIRED_OPERATION_TRANSITION_STATUSES = [
+/** Only these terminal states can carry a delivery, recovery or return of shares. */
+export const SETTLEMENT_OPERATION_STATUSES = [
   "completed",
   "cancelled",
 ] as const satisfies readonly OperationStatus[];
 
-const RESOURCE_REQUIRED_OPERATION_TRANSITION_STATUS_SET = new Set<OperationStatus>(
-  RESOURCE_REQUIRED_OPERATION_TRANSITION_STATUSES
-);
+const SETTLEMENT_OPERATION_STATUS_SET = new Set<OperationStatus>(SETTLEMENT_OPERATION_STATUSES);
+
+/** Whether settlement is possible. The result still has to prove what moved. */
+export function isSettlementOperationStatus(status: OperationStatus): boolean {
+  return SETTLEMENT_OPERATION_STATUS_SET.has(status);
+}
+
+/** The execution transition path requires a domain resource for settlement. */
+export const RESOURCE_REQUIRED_OPERATION_TRANSITION_STATUSES = SETTLEMENT_OPERATION_STATUSES;
 
 /** Whether an execution transition requires an authoritative domain resource reference. */
 export function operationTransitionRequiresResourceReference(status: OperationStatus): boolean {
-  return RESOURCE_REQUIRED_OPERATION_TRANSITION_STATUS_SET.has(status);
+  return isSettlementOperationStatus(status);
 }
 
 /** Operator recovery may finish a settling release or replay an existing completion. */

@@ -3,6 +3,7 @@ import { earnWithdrawalRouteOf } from "@sdp/types/earn-withdrawal-routes";
 import {
   isMovementOperationStatus,
   isSdpProgressOperationStatus,
+  isSettlementOperationStatus,
   isTerminalOperationStatus,
   type MovementOperationStatus,
   type Operation,
@@ -41,6 +42,11 @@ export const EARN_MOVEMENT_WORDS = [
 
 /** One of a movement's words (`EARN_MOVEMENT_WORDS`). */
 export type EarnMovementWord = (typeof EARN_MOVEMENT_WORDS)[number];
+
+const IN_FLIGHT_WORDS = {
+  "earn.deposit": "depositing",
+  "earn.withdraw": "withdrawing",
+} as const satisfies Record<Operation["kind"], EarnMovementWord>;
 
 /**
  * The code a failed operation carries when SDP proved its signed transaction never ran before
@@ -308,7 +314,7 @@ export function earnMovementStatus(
     case "awaiting_signature":
     case "submitted":
     case "settling":
-      word = deposit ? "depositing" : recovery ? "recovering" : "withdrawing";
+      word = recovery ? "recovering" : IN_FLIGHT_WORDS[kind];
       break;
     case "completed":
       switch (kind) {
@@ -345,6 +351,18 @@ export function earnMovementStatus(
   };
 }
 
+/** A cancelled preparation has no settlement. A provider cancellation returns shares. */
+export function movementSettlement(operation: Operation) {
+  const { status, result } = operation;
+  if (!isSettlementOperationStatus(status)) return null;
+  const outcome = result?.settlementOutcome;
+  if (status === "cancelled") return outcome === "cancelled" ? "returned" : null;
+  const recovery = movementRecoveryRoute(operation);
+  if (recovery === "release_current_redemption" && outcome === "recovered") return "released";
+  if (recovery || outcome === "recovered" || outcome === "cancelled") return "returned";
+  return operation.kind;
+}
+
 /** A delivered amount requires both a completed movement and evidence of the delivery. */
 export function deliveredAmount(operation: Pick<Operation, "status" | "result">) {
   const { result } = operation;
@@ -375,7 +393,7 @@ export function movementTokenAmount(
 ): { mint: string; value: string } | undefined {
   const { intent, status } = operation;
   if (intent.kind === "earn.withdraw" && movementRecoveryRoute(operation)) return undefined;
-  if (status === "completed" || status === "cancelled") return deliveredAmount(operation);
+  if (isSettlementOperationStatus(status)) return deliveredAmount(operation);
   if (intent.kind === "earn.deposit") return operation.terms.inputAmount ?? intent.amount;
   return intent.amount.kind === "token" || intent.amount.kind === "intermediate"
     ? intent.amount
@@ -399,14 +417,11 @@ export function formatMovementTickerAmount(
   locale: string,
   t: (key: MessageKey, values?: TranslationValues) => string
 ): string {
-  const { result, status, intent, terms } = operation;
+  const { status, intent, terms } = operation;
   if (intent.kind === "earn.withdraw") {
     const recovery = movementRecoveryRoute(operation);
     if (recovery === "release_current_redemption") return "—";
-    if (
-      (status === "completed" && (recovery || result?.settlementOutcome === "recovered")) ||
-      (status === "cancelled" && result?.settlementOutcome === "cancelled")
-    ) {
+    if (movementSettlement(operation) === "returned") {
       const shares = returnedShares(operation);
       return shares === undefined ? "—" : formatShareAmount(shares, locale, t);
     }

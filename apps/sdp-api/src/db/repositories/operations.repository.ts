@@ -322,6 +322,11 @@ async function readProjectedPartnerDepositVolume(
 
 function parseRecord(value: unknown): OperationRecord {
   const row = rowSchema.parse(value);
+  // A rollback image can refresh an action without writing the new column.
+  const terms =
+    row.quote_details?.actionId === row.action_id
+      ? { ...row.terms, ...row.quote_details.details }
+      : row.terms;
   const operation = operationSchema.parse({
     id: row.id,
     kind: row.kind,
@@ -332,9 +337,7 @@ function parseRecord(value: unknown): OperationRecord {
     version: row.action_version,
     nextAction: row.next_action,
     terms: {
-      ...row.terms,
-      // A rollback image can refresh an action without writing the new column.
-      ...(row.quote_details?.actionId === row.action_id ? row.quote_details.details : {}),
+      ...terms,
       swap: row.swap_terms?.actionId === row.action_id ? row.swap_terms.swap : undefined,
     },
     buildRef: row.build_ref,

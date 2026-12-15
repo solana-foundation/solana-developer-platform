@@ -862,14 +862,17 @@ async function observeWithdrawalPayout(
   const tokenMint = position.token_mint;
   if (!movement.signature || !receiver || !tokenMint) return null;
   try {
+    // SAFETY: the ledger stores the signed transaction's signature as text.
+    // Match the fetched receipt to that same signature before reading balances.
+    const signature = movement.signature as Signature;
     const transaction =
       receipt ??
       (await createVaultDeadline(observationTimeoutMs).run("Withdrawal payout observation", () =>
-        getTransaction(rpc, movement.signature as Signature, "finalized")
+        getTransaction(rpc, signature, "finalized")
       ));
     if (
       !transaction ||
-      transaction.signature !== movement.signature ||
+      transaction.signature !== signature ||
       !transaction.executionResultKnown ||
       transaction.err !== null
     )

@@ -151,14 +151,15 @@ function depositIssue(estimate: KaminoDepositEstimate): KaminoQuoteIssue | null 
 /** Report one reason, even when a full vault would also mint zero shares. */
 export function deriveKaminoDepositQuote(estimate: KaminoDepositEstimate): KaminoDepositQuote {
   const issue = depositIssue(estimate);
-  return {
+  const quote: KaminoDepositQuote = {
     sharesOut: formatDecimalAmount(estimate.sharesOutBaseUnits, estimate.shareDecimals),
     shareDecimals: estimate.shareDecimals,
-    ...(issue === null
-      ? { providerFee: formatDecimalAmount(estimate.crankFundsBaseUnits, estimate.tokenDecimals) }
-      : {}),
     issues: issue === null ? [] : [issue],
   };
+  if (issue === null) {
+    quote.providerFee = formatDecimalAmount(estimate.crankFundsBaseUnits, estimate.tokenDecimals);
+  }
+  return quote;
 }
 
 /** Net proceeds of each withdrawal instruction, or the liquidity shortfall. */
