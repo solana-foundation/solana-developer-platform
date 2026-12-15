@@ -113,11 +113,14 @@ export function depositPosition(lines: string, config: Settings, walletId: strin
   return positionId;
 }
 
+// A receipt keeps different JSON fields for intent, custody updates and chain proof.
+export type ReceiptFields = Record<string, unknown>;
+
 // Claim before forwarding the POST. An interrupted or ambiguous attempt stays claimed.
-export async function claim(directory: string, run: string, step: Movement, intent: object) {
+export async function claim(directory: string, run: string, step: Movement, intent: ReceiptFields) {
   const filename = path.join(directory, `${identifier.parse(run)}-${step}.jsonl`);
   const file = await open(filename, "wx", 0o600);
-  async function record(event: object) {
+  async function record(event: ReceiptFields) {
     await file.appendFile(`${JSON.stringify({ at: new Date().toISOString(), ...event })}\n`);
     await file.sync();
   }

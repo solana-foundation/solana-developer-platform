@@ -122,7 +122,7 @@ test("a finalized deposit needs the bound payer, nonce advance, strategy and suc
     slot: 42,
     nonceAccount,
   });
-  const verify = (message: object) =>
+  const verify = (message: Record<string, unknown>) =>
     verifyFinalized(config, "deposit", "sig", {
       ...landed,
       transaction: {

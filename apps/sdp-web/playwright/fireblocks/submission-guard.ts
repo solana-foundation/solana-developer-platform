@@ -32,7 +32,7 @@ export async function guardSubmissions(page: Page, project: string) {
     }
   );
   return {
-    async click(button: Locator, path: string, check: Check) {
+    async click(button: Locator, path: string, check: Check): Promise<unknown> {
       assert.deepEqual(blocked, []);
       const failure = new Promise<never>((_, fail) => {
         permit = { path, check, fail };
@@ -52,7 +52,7 @@ export async function guardSubmissions(page: Page, project: string) {
           response.ok(),
           `Submission returned HTTP ${response.status()}. Reconcile the receipt.`
         );
-        return (await response.json()) as unknown;
+        return await response.json();
       } finally {
         permit = undefined;
       }

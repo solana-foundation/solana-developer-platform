@@ -18,6 +18,7 @@ import {
   mint,
   origin,
   paymentGuard,
+  type ReceiptFields,
   requireAction,
   requireSandbox,
   rpcSuccess,
@@ -253,14 +254,14 @@ async function send(
   wallet: Wallet,
   step: Movement,
   action: (
-    record: (intent: object) => Promise<void>,
-    save: (event: object) => Promise<void>
+    record: (intent: ReceiptFields) => Promise<void>,
+    save: (event: ReceiptFields) => Promise<void>
   ) => Promise<{ signature: string; slot?: string }>
 ) {
   const run = requireAction(step, process.env);
   const { config } = sandbox;
   let receipt: Receipt | undefined;
-  const start = async (intent: object) => {
+  const start = async (intent: ReceiptFields) => {
     receipt = await claim(directory, run, step, {
       projectId: config.projectId,
       walletId: wallet.id,
@@ -269,7 +270,7 @@ async function send(
       ...intent,
     });
   };
-  const save = async (event: object) => {
+  const save = async (event: ReceiptFields) => {
     assert(receipt);
     await receipt.record(event);
   };
