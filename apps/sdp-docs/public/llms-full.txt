@@ -675,8 +675,12 @@ Each operation's page lists its statuses and shows a success example. The OpenAP
 
 An operation can report `CUSTODY_EXECUTION_REFUSED` when finalized custody execution
 fails SDP verification, including its instruction comparison or network fee ceiling.
-The operation ends failed and its deposit exposure stays reserved for investigation.
-Retain the operation ID and provider transaction ID when reporting the issue.
+While SDP investigates, the operation stays in `settling` and SDP keeps its
+reservations in place. Keep polling the same operation and contact support with
+the operation ID and provider transaction ID. Do not submit a replacement.
+
+Settlement can resume if SDP verifies the receipt. If review confirms that the
+transaction had no effect on the position, SDP marks the operation `failed`.
 
 ## Preconditions
 
@@ -1417,6 +1421,10 @@ and every call after that returns its new state:
 | `failed` | Final, without a verified result. `error` says why. |
 | `cancelled` | Ended without a payout: stopped before anything moved, or its queued request was cancelled unfilled. |
 
+If the status is `settling` and `error.code` is `CUSTODY_EXECUTION_REFUSED`,
+contact support and keep polling the same operation. SDP holds its reservations
+during review. Settlement can resume if SDP verifies the receipt. Do not retry.
+
 Once an operation is final, read its outcome before you act on it:
 
 | Outcome | What to do |
@@ -1424,7 +1432,7 @@ Once an operation is final, read its outcome before you act on it:
 | `completed` with `result.settlementOutcome: "delivered"` | SDP verified the deposit or payout. `result.settledAmount` is the verified amount, or `null` if none is proven. |
 | `completed` with `result.settlementOutcome: "recovered"` | A recovery finished. Don't show it as a withdrawal payout. |
 | `failed` | Read `error`. Prepare a new operation with a new key only after confirming that the original transaction never ran. |
-| `failed` with `error.code: "CUSTODY_EXECUTION_REFUSED"` | A landed transaction needs investigation. Do not retry it. |
+| `failed` with `error.code: "CUSTODY_EXECUTION_REFUSED"` | Review confirmed that the transaction had no effect on the position. Do not retry automatically. |
 | `failed` with `error.code: "REDEMPTION_SUPERSEDED"` | Tracking ended without proof either way. Never retry the original withdrawal automatically. |
 | `cancelled` | No payout happened, so you can prepare again. |
 
@@ -2129,9 +2137,13 @@ best-effort cancellation of open async custody execution. This cannot cancel a
 withdrawal request that already landed. Keep tracking the original operation
 until you know the outcome.
 
+If the operation is `settling` with `CUSTODY_EXECUTION_REFUSED`, contact support
+and keep polling the same operation. Settlement can resume after review.
+Do not submit a replacement while the review is open.
+
 If the operation fails, prepare a new withdrawal with a new `Idempotency-Key`
 only after confirming the original never ran. Investigate `REDEMPTION_SUPERSEDED`
-and `CUSTODY_EXECUTION_REFUSED` before taking any further action.
+before taking any further action.
 
 ### Track a queued request
 

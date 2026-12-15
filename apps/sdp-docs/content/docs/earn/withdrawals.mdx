@@ -197,9 +197,13 @@ best-effort cancellation of open async custody execution. This cannot cancel a
 withdrawal request that already landed. Keep tracking the original operation
 until you know the outcome.
 
+If the operation is `settling` with `CUSTODY_EXECUTION_REFUSED`, contact support
+and keep polling the same operation. Settlement can resume after review.
+Do not submit a replacement while the review is open.
+
 If the operation fails, prepare a new withdrawal with a new `Idempotency-Key`
 only after confirming the original never ran. Investigate `REDEMPTION_SUPERSEDED`
-and `CUSTODY_EXECUTION_REFUSED` before taking any further action.
+before taking any further action.
 
 ### Track a queued request
 
