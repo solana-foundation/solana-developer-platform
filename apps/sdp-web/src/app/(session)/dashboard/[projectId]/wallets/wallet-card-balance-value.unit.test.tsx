@@ -40,7 +40,11 @@ function renderBalance(cached: [string, State<unknown, unknown>][]): string {
   const { container } = render(
     <EnglishI18n>
       <SWRConfig value={{ provider: () => new Map(cached), revalidateOnMount: false }}>
-        <WalletCardBalanceValue walletId={WALLET_ID} initialBalances={[usdcBalance(1)]} />
+        <WalletCardBalanceValue
+          walletId={WALLET_ID}
+          custodyWalletId="cwlt_test"
+          initialBalances={[usdcBalance(1)]}
+        />
       </SWRConfig>
     </EnglishI18n>
   );
@@ -83,7 +87,11 @@ describe("WalletCardBalanceValue", () => {
     render(
       <EnglishI18n>
         <FreshSWRCache>
-          <WalletCardBalanceValue walletId={WALLET_ID} initialBalances={[usdcBalance(1)]} />
+          <WalletCardBalanceValue
+            walletId={WALLET_ID}
+            custodyWalletId="cwlt_test"
+            initialBalances={[usdcBalance(1)]}
+          />
         </FreshSWRCache>
       </EnglishI18n>
     );

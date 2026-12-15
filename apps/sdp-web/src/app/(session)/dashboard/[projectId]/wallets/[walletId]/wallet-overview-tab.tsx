@@ -12,7 +12,6 @@ import { Suspense, use, useState } from "react";
 import {
   formatCurrencyAmount,
   formatDisplayAmount,
-  formatTotalBalance,
   resolveTotalBalance,
   resolveUsdBalanceValue,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
@@ -38,6 +37,7 @@ import {
 } from "@/components/refresh-record";
 import { TokenMark } from "@/components/token-mark";
 import { UnknownMintBadge } from "@/components/unknown-mint-badge";
+import { UsdTotal } from "@/components/usd-count-up";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
@@ -46,7 +46,7 @@ import {
   receiptHoldingValue,
   useEarnReceiptTokens,
   useWalletEarnHoldings,
-  withReceiptHoldingValues,
+  useWalletValuedBalances,
 } from "@/lib/earn-receipt-tokens";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { FireblocksProposals } from "./fireblocks-proposals";
@@ -115,11 +115,9 @@ function BalanceFigure({
   const locale = useLocale();
   const t = useTranslations();
   const { balances: read, error } = use(balancesPromise);
-  // Earn receipt tokens count at their deposit-token value, as their rows below show it.
-  const balances = withReceiptHoldingValues(
-    read,
-    useWalletEarnHoldings(wallet.custodyWalletId, read)
-  );
+  // Earn receipt tokens count at their deposit-token value, as their rows below show it; the
+  // figure holds until they are valued, so it never shows a short total first.
+  const { balances, valuing } = useWalletValuedBalances(wallet.custodyWalletId, read);
   if (error) {
     return (
       <div className="flex flex-col gap-1">
@@ -144,8 +142,12 @@ function BalanceFigure({
         className="flex items-center gap-2 text-amount font-medium text-primary tabular-nums"
         data-wallet-balance
       >
-        {formatTotalBalance(resolveTotalBalance(balances), locale)}
-        <UnpricedHoldingsHint balances={balances} />
+        <UsdTotal
+          value={resolveTotalBalance(balances)}
+          pending={valuing}
+          pendingLabel={t("Shared.SharedComponents.loading")}
+        />
+        {valuing ? null : <UnpricedHoldingsHint balances={balances} />}
       </p>
       {lowFeeBalance ? (
         <p role="status" className="mt-1 text-body text-warning">

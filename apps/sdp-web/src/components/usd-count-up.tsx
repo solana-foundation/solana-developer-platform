@@ -3,12 +3,23 @@
 import { isDecimalString, scaleDecimalAmountByBps } from "@sdp/solana/amount";
 import { useReducedMotion } from "motion/react";
 import { useLayoutEffect, useState } from "react";
+import { formatUsd } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import { useLocale } from "@/i18n/provider";
 import { easeOutCubic } from "@/lib/easing";
-import { formatUsd } from "./earn/earn-format";
 
 /** How long the count runs. */
 const COUNT_UP_MS = 800;
+
+/**
+ * A dollar total as a decimal string. A display total (`resolveTotalBalance`) is a sum of
+ * numbers, rounded to the cent as `formatCurrencyAmount` rounds its rows, so the total and the
+ * rows under it agree; a missing one (null, or a non-finite sum) reads "—".
+ */
+function usdFigure(value: string | number | null | undefined): string | undefined {
+  if (typeof value === "string") return value;
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  return value.toFixed(2);
+}
 
 /**
  * A dollar figure that counts up from zero once, when it mounts with a figure to show, then
@@ -19,11 +30,16 @@ const COUNT_UP_MS = 800;
  * reduced motion the figure shows at once. Assistive tech reads the figure once; the moving
  * digits are hidden from it.
  *
+ * Every dollar total the dashboard shows (Overview, Payments, Wallets, Markets) is one of these,
+ * so they all enter the same way.
+ *
  * @param props - The figure's props.
- * @param props.value - The figure, a decimal string of dollars; undefined reads "—".
+ * @param props.value - The figure in dollars: a decimal string, or a display total; undefined or
+ * null reads "—".
  * @returns The figure.
  */
-export function UsdCountUp({ value }: { value: string | undefined }) {
+export function UsdCountUp({ value: figureValue }: { value: string | number | null | undefined }) {
+  const value = usdFigure(figureValue);
   const locale = useLocale();
   const reducedMotion = useReducedMotion();
   // How far through the count it has run (0 to 1), or null once the figure stands. Decided at
@@ -66,6 +82,40 @@ export function UsdCountUp({ value }: { value: string | undefined }) {
         {formatUsd(scaleDecimalAmountByBps(value, Math.floor(progress * 10_000)), locale)}
       </span>
       <span className="sr-only">{figure}</span>
+    </>
+  );
+}
+
+/**
+ * A dollar total that holds its place while a part of it is still reading, then counts up whole:
+ * a total shown before its last part lands would jump when that part arrives. The placeholder
+ * is a span sized in the figure's own font, so it sits in any line (a `<p>`, a table cell)
+ * without moving what follows when the figure replaces it.
+ *
+ * @param props - The total's props.
+ * @param props.value - As {@link UsdCountUp}'s.
+ * @param props.pending - A part of the total is still reading.
+ * @param props.pendingLabel - What assistive tech reads while it holds.
+ * @returns The placeholder, or the counting figure.
+ */
+export function UsdTotal({
+  value,
+  pending,
+  pendingLabel,
+}: {
+  value: string | number | null | undefined;
+  pending: boolean;
+  pendingLabel: string;
+}) {
+  if (!pending) return <UsdCountUp value={value} />;
+  return (
+    <>
+      <span
+        aria-hidden="true"
+        className="inline-block h-[0.9em] w-[4.5em] animate-pulse rounded-md bg-fill-strong align-[-0.1em] motion-reduce:animate-none"
+        data-usd-total="pending"
+      />
+      <span className="sr-only">{pendingLabel}</span>
     </>
   );
 }

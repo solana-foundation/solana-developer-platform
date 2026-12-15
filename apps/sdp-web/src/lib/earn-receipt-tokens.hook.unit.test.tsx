@@ -7,7 +7,12 @@ import { SWRConfig } from "swr";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { FreshSWRCache } from "@/test/swr";
-import { useProjectEarnHoldings, useWalletEarnHoldings } from "./earn-receipt-tokens";
+import {
+  useProjectEarnHoldings,
+  useProjectValuedBalances,
+  useWalletEarnHoldings,
+  useWalletValuedBalances,
+} from "./earn-receipt-tokens";
 
 vi.mock("next/navigation", () => ({ useParams: () => ({ projectId: "prj_one" }) }));
 vi.mock("@/contexts/dashboard-workspace-context", () => ({
@@ -228,5 +233,48 @@ describe("useProjectEarnHoldings", () => {
     });
     await waitFor(() => expect(result.current.get("ShareMint")?.tokenValue).toBe("15"));
     expect(positions).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("valued balances", () => {
+  const WALLETS = [{ id: "cwlt_one", publicKey: "AddressOne" }];
+  const usdc: CustodyWalletTokenBalance = {
+    token: "USDC",
+    mint: "UsdcMint",
+    amount: "10000000",
+    uiAmount: "10",
+    decimals: 6,
+    usdPrice: 1,
+    usdValue: 10,
+  };
+
+  it("values the project's receipt tokens, and says so while the first read is in flight", async () => {
+    servePositions("15");
+    const { result } = renderHook(() => useProjectValuedBalances([usdc, shares("15")], WALLETS), {
+      wrapper: FreshSWRCache,
+    });
+    expect(result.current.valuing).toBe(true);
+    await waitFor(() => expect(result.current.valuing).toBe(false));
+    expect(result.current.balances[1]?.usdValue).toBe(15);
+  });
+
+  it("reads nothing and holds nothing for a wallet whose every holding is priced", async () => {
+    const positions = servePositions("15");
+    const { result } = renderHook(() => useWalletValuedBalances("cwlt_one", [usdc]), {
+      wrapper: FreshSWRCache,
+    });
+    expect(result.current.valuing).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(positions).not.toHaveBeenCalled();
+  });
+
+  it("stops holding when the read fails, leaving the receipt token out", async () => {
+    vi.spyOn(earnDashboardClient, "positions").mockRejectedValueOnce(new Error("Earn is down"));
+    const { result } = renderHook(() => useWalletValuedBalances("cwlt_one", [usdc, shares("15")]), {
+      wrapper: FreshSWRCache,
+    });
+    expect(result.current.valuing).toBe(true);
+    await waitFor(() => expect(result.current.valuing).toBe(false));
+    expect(result.current.balances[1]?.usdValue).toBeUndefined();
   });
 });

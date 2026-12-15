@@ -2,11 +2,10 @@
 
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import useSWR from "swr";
-import {
-  formatTotalBalance,
-  resolveTotalBalance,
-} from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
+import { resolveTotalBalance } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
+import { UsdTotal } from "@/components/usd-count-up";
 import { useTranslations } from "@/i18n/provider";
+import { useWalletValuedBalances } from "@/lib/earn-receipt-tokens";
 import { custodyQueryKeys } from "./custody-query-key";
 import {
   BALANCE_REFRESH_INTERVAL_MS,
@@ -15,7 +14,10 @@ import {
 } from "./wallet-balances.data";
 
 interface WalletCardBalanceValueProps {
+  /** The provider's wallet id, which keys the balance reads. */
   walletId: string;
+  /** The custody wallet's id (`cwlt_…`), which its Earn positions name. */
+  custodyWalletId: string;
   initialBalances: CustodyWalletTokenBalance[];
 }
 
@@ -38,7 +40,16 @@ export function useWalletCardBalances(enabled = true) {
   );
 }
 
-export function WalletCardBalanceValue({ walletId, initialBalances }: WalletCardBalanceValueProps) {
+/**
+ * A wallet card's total, with its Earn receipt tokens valued as the wallet's own Overview values
+ * them, so the cards add up to the Overview's total. It holds while that valuation reads, then
+ * counts up whole.
+ */
+export function WalletCardBalanceValue({
+  walletId,
+  custodyWalletId,
+  initialBalances,
+}: WalletCardBalanceValueProps) {
   const t = useTranslations();
   const { data: batchBalances, error: batchError } = useWalletCardBalances(Boolean(walletId));
   const batchFailed =
@@ -55,15 +66,20 @@ export function WalletCardBalanceValue({ walletId, initialBalances }: WalletCard
     }
   );
 
-  const balances = batchFailed
+  const read = batchFailed
     ? (fallbackBalances ?? batchBalances?.[walletId] ?? initialBalances)
     : (batchBalances?.[walletId] ?? initialBalances);
+  const { balances, valuing } = useWalletValuedBalances(custodyWalletId, read);
   const hasError = batchFailed && (fallbackBalances === undefined || Boolean(fallbackError));
   const totalBalance = resolveTotalBalance(balances);
 
   return (
     <span className={`font-medium ${hasError ? "text-muted" : "text-primary"}`}>
-      {formatTotalBalance(totalBalance)}
+      <UsdTotal
+        value={totalBalance}
+        pending={valuing}
+        pendingLabel={t("Shared.SharedComponents.loading")}
+      />
       {hasError ? <span className="sr-only"> {t("DashboardCustody.stale")}</span> : null}
     </span>
   );

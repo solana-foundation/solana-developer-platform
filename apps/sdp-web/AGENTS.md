@@ -57,7 +57,11 @@ the web server resolves.
 Dollar totals come from `payments/payments-overview.utils.ts`:
 `resolveTotalBalance` sums held rows only and is null when nothing held has a
 price, `formatTotalBalance` shows that null as a dash, and
-`UnpricedHoldingsHint` sits beside a total that leaves holdings out. On
+`UnpricedHoldingsHint` sits beside a total that leaves holdings out. Earn receipt tokens count
+at their deposit-token value through `useProjectValuedBalances` or `useWalletValuedBalances`
+(`src/lib/earn-receipt-tokens.ts`), and every total renders through `UsdTotal`
+(`src/components/usd-count-up.tsx`), which holds its place while that valuation reads and then
+counts up whole, so Overview, Payments and Wallets show one figure and never a short one first. On
 devnet the API prices only well-known tokens, at their mainnet price (SOL is
 priced; a mint anyone created stays unpriced). Value a
 token by its market price or, for a well-known USD stablecoin, by its mint;

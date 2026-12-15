@@ -4,7 +4,6 @@ import type {
   PaymentTransferRecipient,
   PaymentTransferSummary,
 } from "@sdp/types/payments";
-import { Badge } from "@sdp/ui/badge";
 import { Button } from "@sdp/ui/button";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { StatusText, type StatusTone } from "@sdp/ui/status-text";
@@ -12,12 +11,10 @@ import { ArrowDownIcon, Link2Icon, ReceiptTextIcon, Repeat2Icon } from "lucide-r
 import Link from "next/link";
 import { Fragment, Suspense } from "react";
 import { loadOrganizationProviderAccess } from "@/app/(session)/dashboard/[projectId]/payments/payments-provider-access.server";
-import { BalanceTokenName } from "@/components/balance-token-name";
 import {
   dashboardOverviewColumnsClassName,
   dashboardOverviewTilesClassName,
 } from "@/components/dashboard-workspace-panel";
-import { TokenMark } from "@/components/token-mark";
 import { ActionTile } from "@/components/ui/action-tile";
 import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import { getEnabledRampProviders, isRampsEnabled } from "@/flags/ramps";
@@ -35,6 +32,7 @@ import {
   fetchIssuedTokensByMintWhenIssuanceEnabled,
 } from "./issued-tokens.server";
 import { PaymentsActivityPanels } from "./payments-activity-panels";
+import { PaymentsBalance } from "./payments-balance";
 import {
   PAYMENT_COMMAND_ACTION_DESTINATIONS,
   PAYMENT_COMMAND_ACTIVITY_DESTINATIONS,
@@ -52,15 +50,7 @@ import {
   PaymentsSummarySkeleton,
 } from "./payments-command-center-skeletons";
 import {
-  formatCurrencyAmount,
-  formatTokenAmount,
-  formatTotalBalance,
-  normalizeAggregateBalances,
-  resolveTokenByMint,
-  resolveTotalBalance,
   resolveTransferTokenLabel,
-  resolveUsdBalanceValue,
-  selectTopAggregateBalanceRows,
   shortenAddress,
   statusMessageKey,
 } from "./payments-overview.utils";
@@ -83,7 +73,6 @@ import {
 } from "./payments-presentation";
 import { fetchRecurringPayments } from "./recurring/recurring-payments.data";
 import { fetchPaymentRequests } from "./requests/payment-requests-page.data";
-import { UnpricedHoldingsHint } from "./unpriced-holdings-hint";
 
 type ApiClientPromise = Promise<{ request: SdpApiClient["request"] }>;
 type Translate = Awaited<ReturnType<typeof getTranslations>>;
@@ -136,26 +125,24 @@ async function MoveMoneyActions() {
 }
 
 async function AvailableBalance({ apiClientPromise }: { apiClientPromise: ApiClientPromise }) {
-  const [{ request }, t, locale] = await Promise.all([
-    apiClientPromise,
-    getTranslations(),
-    getRequestLocale(),
-  ]);
+  const [{ request }, t] = await Promise.all([apiClientPromise, getTranslations()]);
   const trace = createTimedTrace("dashboard.payments.overview.balance");
-  const [result, issuedTokensByMint] = await Promise.all([
+  const [result, wallets, issuedTokensByMint] = await Promise.all([
     trace.step("fetch_aggregate", () => fetchPaymentsAggregate(request)),
+    // Their addresses tell Earn positions apart, so receipt tokens can be valued in the total.
+    trace.step("fetch_wallet_summaries", () => fetchPaymentsWallets(request, { view: "summary" })),
     trace.step("fetch_issued_token_symbols", () =>
       fetchIssuedTokensByMintWhenIssuanceEnabled(request)
     ),
   ]);
   trace.log({
     ok: result.ok,
-    requestCount: 2,
+    requestCount: 3,
     responseBytes: new TextEncoder().encode(JSON.stringify(result.data ?? null)).byteLength,
   });
   const heading = (
     <h2 className="text-meta text-secondary">
-      {t("DashboardPayments.commandCenter.availableBalance")}
+      {t("DashboardPayments.commandCenter.totalBalance")}
     </h2>
   );
   if (!result.ok || !result.data) {
@@ -169,64 +156,14 @@ async function AvailableBalance({ apiClientPromise }: { apiClientPromise: ApiCli
     );
   }
 
-  const aggregateBalances = result.data.balances ?? [];
-  const balances = normalizeAggregateBalances(aggregateBalances);
-  const topBalances = selectTopAggregateBalanceRows(balances, {}).slice(0, 3);
-  // The aggregate answered, so no rows at all means nothing is held: $0.00, not a missing total.
-  const totalBalance = aggregateBalances.length === 0 ? 0 : resolveTotalBalance(aggregateBalances);
   return (
     <section className="min-w-0" data-payments-overview-section="balance">
       {heading}
-      <p className="mt-1.5 flex items-center gap-2 text-amount font-medium text-primary tabular-nums">
-        {formatTotalBalance(totalBalance, locale)}
-        <UnpricedHoldingsHint balances={aggregateBalances} />
-      </p>
-      {topBalances.length > 0 ? (
-        // 52px pitch: a 36px mark beside a 16px name over its 13px amount, 16px apart.
-        <ul className="mt-8 space-y-4">
-          {topBalances.map((balance) => {
-            const resolved = resolveTokenByMint(balance.mint, issuedTokensByMint, balance.token);
-            const usdValue = resolveUsdBalanceValue(balance);
-            return (
-              <li
-                key={`${balance.token}-${balance.mint}`}
-                className="flex min-w-0 items-center gap-4"
-              >
-                <TokenMark
-                  mint={resolved.mint}
-                  symbol={resolved.tokenName}
-                  logoUrl={resolved.metadataImageUrl}
-                  size="lg"
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <BalanceTokenName
-                      mint={resolved.mint}
-                      name={resolved.tokenName}
-                      named={resolved.isWellKnown || Boolean(resolved.tokenId)}
-                      className="truncate text-field leading-5 text-primary"
-                    />
-                    {resolved.tokenId ? (
-                      <Badge variant="outline" className="shrink-0">
-                        {t("Shared.SharedComponents.sdpMintedToken")}
-                      </Badge>
-                    ) : null}
-                    <UnknownMintBadge mint={balance.mint} issued={Boolean(resolved.tokenId)} />
-                  </span>
-                  <span className="block text-meta text-secondary tabular-nums">
-                    {formatTokenAmount(balance.uiAmount, locale)}
-                  </span>
-                </span>
-                {usdValue === null ? null : (
-                  <span className="shrink-0 text-body text-primary tabular-nums">
-                    {formatCurrencyAmount(usdValue, locale)}
-                  </span>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
+      <PaymentsBalance
+        aggregateBalances={result.data.balances ?? []}
+        wallets={wallets.data ?? []}
+        issuedTokensByMint={issuedTokensByMint}
+      />
     </section>
   );
 }
