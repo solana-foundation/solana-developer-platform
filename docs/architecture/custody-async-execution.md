@@ -95,6 +95,10 @@ cancel attempts preserve it. An unreadable acceptance time prevents execution.
 A worker skips new execution after the cutoff. The custody client also checks before
 dispatching the create, including after any read-only vault preflight.
 
+Cancellation is available on prepared and claimed work and while approval is
+pending. A transient read failure retains an open approval prompt only for
+the same pending provider identity before its cutoff.
+
 On the first reconciliation at or after the deadline, SDP asks the provider to cancel
 a known cancellable request. Pending, executing and uncertain submissions remain open
 until a terminal provider outcome. A cancellation request immediately replaces the approval
@@ -240,7 +244,11 @@ Old and new readers can overlap during deployment.
 
 A finalized execution that fails instruction, payer or fee verification records
 `refused` and emits `sdp_api_custody_async_verification_refused` at fatal severity.
-Its exposure and unresolved withdrawal lease stay held for investigation.
+Its operation stays in `settling` with any exposure and withdrawal lease held.
+An Earn trigger on the release build records its required completion reference
+and readiness on the attempt. The shared operation guard checks those fields
+without querying Earn tables. Older workers cannot end a dispute or finalize
+a verified current release without the matching finalized handoff.
 A finalized on-chain failure records `failed` and releases pending exposure.
 The same verification rule applies to fees outside the allowed range.
 
@@ -265,6 +273,14 @@ provider responses also affect latency. Open work past its deadline emits
 `sdp_api_custody_async_overdue`. If a dispatch still lacks a provider result
 five minutes after the approval deadline, the worker flags it for investigation,
 directs the caller to support and keeps reconciling the original reservation.
+
+Follow the [audited operator procedure](../ops/fireblocks-byok.md#resolve-a-held-earn-execution)
+to resolve a missing dispatch or a refused receipt. Missing dispatch review
+adds one external-ID lookup and zero chain reads. Receipt review adds one
+finalized transaction read and, for a matched effect, one block read. It never
+creates, signs or resubmits. Only a verified receipt returns to normal Earn
+accounting. A confirmed no-effect decision releases holds transactionally
+and retains the disputed signature and the reason for the decision.
 
 ## Legacy obligations at rollout
 

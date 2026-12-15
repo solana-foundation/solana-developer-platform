@@ -231,7 +231,9 @@ outage keeps observing; a stale recovery error cannot turn it into a cancellatio
 The wallet overview warns below 0.01 native SOL using the existing balance read
 (zero extra RPCs). This is an advisory fee and rent buffer. Position detail and list
 responses also report wallet-paid fees for async custodians, even for an otherwise
-sponsored strategy. Earn reserves provider-added packet space before its existing
+sponsored strategy. Async review returns `terms.fees: null`. The provider sets
+the final message and compute price, so each preparation skips one
+`getFeeForMessage` call (one to zero). Earn reserves provider-added packet space before its existing
 compact-route retry (204 bytes for Fireblocks nonce accounts, signature and encoding
 overhead); a base transaction fitting 1,232 bytes alone is insufficient.
 
@@ -277,6 +279,74 @@ workspace using the original external id. Keep the reservation and credential
 in place while the worker reconciles. Do not submit a replacement. See
 [the admission decision](../decisions/0007-money-admission.md) and
 [async custody architecture](../architecture/custody-async-execution.md).
+
+## Resolve a held Earn execution
+
+Use the API image for the affected environment with system database access,
+the audit checkpoint store, the configured RPC and Safe Proxy. This is an
+operator command. There is no HTTP endpoint. Never retry the create, alter a
+nonce, or clear the reservation by hand.
+
+1. Identify the original operation, its current attempt and the custody row
+   from the alert. Match the organization, project, environment, wallet,
+   vault and build. In `custody_async_transactions`, `id` is the Fireblocks
+   `externalTxId` (`catx_…`). The ledger's `external_id` is SDP's attempt ID
+   (`opat_…`). The Fireblocks transaction ID is a third identifier.
+2. Record the evidence and the operator's decision in the incident. Use an
+   access-controlled HTTPS link without credentials or signed query strings.
+   Keep the original holds if any effect is uncertain.
+3. Choose one attestation from the table. Use the original signature and
+   exact network fee in lamports from the finalized receipt for either
+   receipt decision. Account for any fee even if the intended action had no
+   effect on the position.
+
+| Attestation | Evidence and safeguards | Result |
+| --- | --- | --- |
+| `confirmed_never_sent` | For `dispatching`, wait until five minutes after the approval deadline. Independently confirm in the bound workspace by external ID that Fireblocks never accepted the request and the sender has stopped. A timeout, expired quote, or missing lookup alone is insufficient. The command repeats the lookup. Any provider record or read error stops it. | Marks the request unsent. The operation fails with `CUSTODY_NOT_SENT`, or ends cancelled for an existing owner cancellation. |
+| `confirmed_no_earn_effect` | For a refused receipt, inspect finalized instructions, inner instructions, balances, shares, request account and events. Independently confirm no deposit, withdrawal, escrow change or redemption release occurred. The command rejects a matching execution, including a fee-only dispute. | Keeps the original signature and provider completion, records `operator_confirmed_no_effect` and closes the operation as failed. |
+| `confirmed_landed_effect` | For a refused receipt, confirm the intended effect, including the actual fee. SDP repeats finalized signer, payer, nonce and instruction checks. An operator may acknowledge the exact fee above the automatic ceiling. Changed instructions or authority cannot be waived. | Records verified evidence and wakes the same observation-only attempt. The Earn worker must still record the movement, request or release and confirm domain settlement. |
+
+For a changed transaction with possible financial effects, escalate the incident
+and preserve the holds. Never use a no-effect attestation to make a disputed
+position available. Fireblocks retains control of nonce management throughout.
+
+Prepare a private JSON file using the real values from the incident. This example
+shows a fee-only dispute. Omit `signature` and `feeLamports` for a missing dispatch.
+
+```json
+{
+  "environment": "sandbox",
+  "organizationId": "org_example",
+  "projectId": "prj_example",
+  "operationId": "op_example",
+  "attemptId": "opat_example",
+  "executionId": "catx_example",
+  "operator": "on-call-handle",
+  "ticket": "INC-42",
+  "reason": "Verified the intended movement and the actual fee on the finalized receipt",
+  "evidence": "https://example.com/incidents/42",
+  "attestation": "confirmed_landed_effect",
+  "signature": "REPLACE_WITH_FINALIZED_SIGNATURE",
+  "feeLamports": "1000001"
+}
+```
+
+Run from the checkout with the configured environment. The bundled equivalent
+is `node dist/resolve-earn-custody.js < resolution.json` in the API image.
+
+```sh
+pnpm -C apps/sdp-api earn:custody:resolve < resolution.json
+```
+
+The command checks the attempt, lease and execution version after the external
+reads. If another worker wins, re-read the operation and review fresh evidence.
+The audit entry, ledger decision, operation update and applicable release of
+holds commit together. A closed dispute cannot be resolved twice. Check the
+`maintenance` audit record for the `earn_operation` and follow the original
+operation. Verify exposure and cost basis, queued request or escrow tracking,
+and PDA ownership where applicable. A verified transaction can still have
+outstanding settlement. If the original request appears in Fireblocks, let the
+worker reconcile it.
 
 ## Legacy obligation check before rollout
 
