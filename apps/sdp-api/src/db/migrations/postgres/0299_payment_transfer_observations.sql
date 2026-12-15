@@ -12,6 +12,8 @@ ALTER TABLE payment_transfers
         (observed_at IS NULL AND instruction_index IS NULL AND inner_instruction_index IS NULL)
         OR (
             observed_at IS NOT NULL
+            -- Explicit: a null index makes the comparison null, which a CHECK accepts.
+            AND instruction_index IS NOT NULL
             AND instruction_index >= 0
             AND (inner_instruction_index IS NULL OR inner_instruction_index >= 0)
             AND custody_wallet_id IS NOT NULL
