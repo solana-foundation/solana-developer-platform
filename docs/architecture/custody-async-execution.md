@@ -121,8 +121,9 @@ or require it.
 
 Provider `COMPLETED` is a provider observation. SDP also reads successful finalized
 chain evidence. The adapter checks the result against approved instructions.
-Fireblocks may add its first nonce instruction and alter compute-budget
-instructions; value-bearing instructions and fee payer must match. Extra required
+Automatic verification requires Fireblocks' leading nonce instruction and the
+approved fee payer. Compute-budget instructions may change. Value-bearing
+instructions, accounts and roles must match in order. Extra required
 signatures are refused before create because lifetime replacement invalidates them.
 
 Finalized bytes, execution height, slot and block time are cached for accounting only.
@@ -242,7 +243,7 @@ locale/time zone. Negotiated instruction text omits the duplicate UTC cutoff; le
 readers retain it in prose. Browser CORS permits the negotiation header.
 Old and new readers can overlap during deployment.
 
-A finalized execution that fails instruction, payer or fee verification records
+A finalized execution that fails instruction, payer, lifetime or fee verification records
 `refused` and emits `sdp_api_custody_async_verification_refused` at fatal severity.
 Its operation stays in `settling` with any exposure and withdrawal lease held.
 An Earn trigger on the release build records its required completion reference
@@ -277,10 +278,15 @@ directs the caller to support and keeps reconciling the original reservation.
 Follow the [audited operator procedure](../ops/fireblocks-byok.md#resolve-a-held-earn-execution)
 to resolve a missing dispatch or a refused receipt. Missing dispatch review
 adds one external-ID lookup and zero chain reads. Receipt review adds one
-finalized transaction read and, for a matched effect, one block read. It never
-creates, signs or resubmits. Only a verified receipt returns to normal Earn
-accounting. A confirmed no-effect decision releases holds transactionally
-and retains the disputed signature and the reason for the decision.
+finalized transaction read and, for a reviewed landed effect, one block read.
+It never creates, signs or resubmits. A changed payer or recent blockhash
+requires explicit acknowledgement alongside the actual fee. The approved
+instructions and authority must still match. Any overlap with the approved
+instructions blocks a no-effect decision, even if other instructions or
+privileges changed. An unreadable comparison leaves the holds in place.
+Only a verified receipt returns to normal Earn accounting. A confirmed
+no-effect decision releases holds transactionally and retains the disputed
+signature and the reason for the decision.
 
 ## Legacy obligations at rollout
 

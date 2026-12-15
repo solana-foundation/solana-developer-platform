@@ -3,14 +3,15 @@ import type {
   CustodyProvider,
   ProviderPolicyCheck,
 } from "@sdp/types/custody";
-import type {
-  Address,
-  Transaction,
-  TransactionMessage,
-  TransactionMessageWithFeePayer,
-  TransactionMessageWithLifetime,
+import {
+  type Address,
+  isAddress,
+  type Transaction,
+  type TransactionMessage,
+  type TransactionMessageWithFeePayer,
+  type TransactionMessageWithLifetime,
 } from "@solana/kit";
-import type { z } from "zod";
+import { z } from "zod";
 import type {
   AsyncTransaction,
   CustodySignOnlyPhase,
@@ -134,6 +135,29 @@ export interface CustodyVault {
   hasSolanaWallet: boolean;
 }
 
+const feePayerSchema: z.ZodType<Address, string> = z.string().refine(isAddress);
+
+/** Only a match permits automatic accounting. A review can acknowledge differences
+ * in how the provider submitted the same instructions, never a change of authority. */
+export const asyncExecutionComparisonSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("matched") }),
+  z
+    .strictObject({
+      kind: z.literal("envelope_mismatch"),
+      feePayer: feePayerSchema.nullable(),
+      lifetime: z.literal("blockhash").nullable(),
+    })
+    .refine(({ feePayer, lifetime }) => feePayer !== null || lifetime !== null, {
+      message: "An envelope mismatch must identify a changed fee payer or lifetime.",
+    }),
+  z.strictObject({
+    kind: z.literal("instruction_mismatch"),
+    hasRequestedInstruction: z.boolean(),
+  }),
+]);
+
+export type AsyncExecutionComparison = z.infer<typeof asyncExecutionComparisonSchema>;
+
 /**
  * One custody provider: stateless functions that build requests and read answers in that
  * provider's vocabulary. A provider that cannot do something has no handler for it.
@@ -171,7 +195,7 @@ export interface CustodyProviderDefinition {
         TransactionMessageWithFeePayer &
         TransactionMessageWithLifetime,
       executed: TransactionMessage & TransactionMessageWithFeePayer & TransactionMessageWithLifetime
-    ): void;
+    ): AsyncExecutionComparison;
     create(send: Send, request: CreateProposalRequest): Promise<AsyncTransaction>;
     read(send: Send, ref: ProposalRef, wallet: WalletRef): Promise<AsyncTransaction | null>;
     cancel(send: Send, providerId: string): Promise<boolean>;

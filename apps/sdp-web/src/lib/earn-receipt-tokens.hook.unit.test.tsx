@@ -5,10 +5,15 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { SWRConfig } from "swr";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
+import { HOLDINGS_SHELF_REFRESH_MS } from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/use-holdings-summary";
 import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
+import { testEarnStrategy } from "@/test/earn-strategies";
 import { FreshSWRCache } from "@/test/swr";
 import {
+  useEarnReceiptDepositMints,
+  useEarnReceiptTokens,
   useProjectEarnHoldings,
   useProjectValuedBalances,
   useWalletEarnHoldings,
@@ -16,8 +21,9 @@ import {
 } from "./earn-receipt-tokens";
 
 vi.mock("next/navigation", () => ({ useParams: () => ({ projectId: "prj_one" }) }));
+const workspace = vi.hoisted(() => ({ earn: true }));
 vi.mock("@/contexts/dashboard-workspace-context", () => ({
-  useOptionalDashboardWorkspace: () => ({ flags: { markets: true, earn: true } }),
+  useOptionalDashboardWorkspace: () => ({ flags: { markets: true, earn: workspace.earn } }),
 }));
 
 const shares = (uiAmount: string): CustodyWalletTokenBalance => ({
@@ -69,6 +75,7 @@ function servePositions(...shareCounts: string[]) {
 }
 
 afterEach(() => {
+  workspace.earn = true;
   cleanup();
   vi.restoreAllMocks();
 });
@@ -394,5 +401,89 @@ describe("valued balances", () => {
       ],
     });
     await waitFor(() => expect(positions).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe("useEarnReceiptDepositMints", () => {
+  it("shares one discovery read with the receipt-token names", async () => {
+    const discovery = vi.spyOn(earnDashboardClient, "discovery").mockResolvedValue({
+      strategies: [
+        testEarnStrategy({
+          name: "Steakhouse USDC",
+          shareMint: "ShareMint",
+          depositMints: ["UsdcMint"],
+        }),
+      ],
+      total: 1,
+      page: 1,
+      pageSize: 100,
+    });
+    const { result } = renderHook(
+      () => ({ mints: useEarnReceiptDepositMints(), names: useEarnReceiptTokens() }),
+      { wrapper: FreshSWRCache }
+    );
+    await waitFor(() => expect(result.current.mints.get("ShareMint")).toBe("UsdcMint"));
+    expect(result.current.names.get("ShareMint")).toBe("Steakhouse USDC");
+    expect(discovery).toHaveBeenCalledOnce();
+  });
+
+  it("leaves the holdings shelf's refresh on schedule when the receipt marks mount first", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const calledAt: number[] = [];
+      const discovery = vi.spyOn(earnDashboardClient, "discovery").mockImplementation(async () => {
+        calledAt.push(Date.now());
+        return {
+          strategies: [testEarnStrategy({ shareMint: "ShareMint" })],
+          total: 1,
+          page: 1,
+          pageSize: 100,
+        };
+      });
+      // One cache across both renders, as the dashboard keeps one per project.
+      const cache = new Map();
+      const dashboardCache = ({ children }: { children: ReactNode }) => (
+        <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => cache }}>{children}</SWRConfig>
+      );
+      // A receipt-token mark reads the shelf first; a second later the holdings view mounts too.
+      renderHook(() => useEarnReceiptDepositMints(), { wrapper: dashboardCache });
+      await waitFor(() => expect(discovery).toHaveBeenCalledOnce());
+      await act(() => vi.advanceTimersByTimeAsync(1_000));
+      const shelfMountedAt = Date.now();
+      renderHook(() => useEarnStrategies({ refreshIntervalMs: HOLDINGS_SHELF_REFRESH_MS }), {
+        wrapper: dashboardCache,
+      });
+      await act(() => vi.advanceTimersByTimeAsync(HOLDINGS_SHELF_REFRESH_MS));
+      // The shelf's poll read the catalogue again one refresh after it mounted.
+      await waitFor(() =>
+        expect(calledAt.some((at) => at >= shelfMountedAt + HOLDINGS_SHELF_REFRESH_MS)).toBe(true)
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops the receipt tokens when Earn turns off while the view stays mounted", async () => {
+    vi.spyOn(earnDashboardClient, "discovery").mockResolvedValue({
+      strategies: [testEarnStrategy({ shareMint: "ShareMint", depositMints: ["UsdcMint"] })],
+      total: 1,
+      page: 1,
+      pageSize: 100,
+    });
+    const { result, rerender } = renderHook(
+      () => ({ mints: useEarnReceiptDepositMints(), names: useEarnReceiptTokens() }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => new Map() }}>
+            {children}
+          </SWRConfig>
+        ),
+      }
+    );
+    await waitFor(() => expect(result.current.mints.get("ShareMint")).toBe("UsdcMint"));
+    workspace.earn = false;
+    rerender();
+    expect(result.current.mints.size).toBe(0);
+    expect(result.current.names.size).toBe(0);
   });
 });
