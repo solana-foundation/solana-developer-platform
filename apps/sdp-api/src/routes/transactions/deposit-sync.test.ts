@@ -68,7 +68,7 @@ describe("GET /v1/transactions: deposit freshness", () => {
     await grantKey(["transactions.read", "transfers.read"]);
     await list();
     await getDb(env).execute(
-      "UPDATE wallet_deposit_syncs SET synced_at = now() WHERE project_id = ?",
+      "UPDATE wallet_deposit_syncs SET status = 'read', synced_at = now() WHERE project_id = ?",
       [TEST_PROJECT.id]
     );
 

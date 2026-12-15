@@ -33,23 +33,23 @@ test.describe("overview census", () => {
     await page.setViewportSize({ width: 360, height: 800 });
     // Hold the read until the dash is measured, then answer with a figure that wrapped the
     // previous one-line census at this width.
-    const activityRead = Promise.withResolvers<void>();
-    await page.route(/\/api\/dashboard\/home\/activity$/, async (route) => {
-      await activityRead.promise;
+    const volumeRead = Promise.withResolvers<void>();
+    await page.route(/\/api\/dashboard\/payments\/transactions\/summary(\?|$)/, async (route) => {
+      await volumeRead.promise;
       await route.fulfill({
         json: {
           data: {
-            activityRows: [],
-            activityError: null,
-            activityNotice: null,
             // USDC is a well-known stablecoin, so the figure prices without a balance row.
-            todaysVolume: {
-              transferCount: 1,
-              amountByMint: { [WELL_KNOWN_TOKENS.USDC.mints.devnet.address]: "123456789" },
-              complete: true,
-              coversDay: true,
-            },
-            todaysVolumeError: null,
+            totals: [
+              {
+                token: WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
+                amount: "123456789",
+                transactionCount: 1,
+              },
+            ],
+            transactionCount: 1,
+            withoutAmountCount: 0,
+            depositSync: { status: "current", syncedAt: "2026-12-15T10:00:00.000Z" },
           },
         },
       });
@@ -74,7 +74,7 @@ test.describe("overview census", () => {
 
     await expect(volume).toHaveText("— today’s volume", { timeout: 120_000 });
     const loading = await layout();
-    activityRead.resolve();
+    volumeRead.resolve();
     await expect(volume).toHaveText("$123,456,789.00 today’s volume", { timeout: 30_000 });
     expect(await layout()).toEqual(loading);
   });

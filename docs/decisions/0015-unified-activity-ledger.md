@@ -122,8 +122,13 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
 
 - Cron `sync-wallet-deposits` (cluster scope, `observes`), its wake lane
   `sync-wallet-deposits:wanted`, and the chain-watcher wake.
-- State per wallet in `wallet_deposit_syncs`: `synced_at`, `scan`,
-  `failures`, `retry_at`, `last_error`, and the lease.
+- State per wallet in `wallet_deposit_syncs`: `status` (`unread`, `reading`,
+  `read`; transitions in `WALLET_DEPOSIT_SYNC_TRANSITIONS`), `synced_at`,
+  `scan`, `failures`, `retry_at`, `last_error`, and the lease. A part-read
+  wallet resumes after 5 s; a failed one backs off up to 15 min, whichever
+  wake or claim reaches it. A changed address resets the scan at the claim;
+  a scan state that does not parse fails the claim.
+- Wake notifications name at most 50 wallets each.
 - Log events: `sdp_api_deposit_sync` (per finished sync: signatures,
   transactions, deposits, gaps, deposits released to operations),
   `sdp_api_deposit_sync_failed` and `sdp_api_deposit_sync_lost`.

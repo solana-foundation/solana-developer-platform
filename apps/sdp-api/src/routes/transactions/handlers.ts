@@ -85,9 +85,7 @@ async function resolveLedgerAccess(c: Context<{ Bindings: Env }>, query: LedgerF
       ? await requestDepositSync(createDepositSyncsRepository(c.env), {
           organizationId: auth.organizationId,
           projectId: auth.projectId,
-          ...(query.custodyWalletId === undefined
-            ? {}
-            : { custodyWalletId: query.custodyWalletId }),
+          custodyWalletId: query.custodyWalletId,
         })
       : undefined;
   return {
@@ -114,11 +112,8 @@ export async function listUnifiedTransactions(
   const { depositSync, ...scope } = access;
   const repository = createPostgresUnifiedTransactionsRepository(getDb(c.env));
   const result = await repository.list({ ...query, ...scope });
-  return success(c, {
-    transactions: result.rows,
-    nextCursor: result.nextCursor,
-    ...(depositSync === undefined ? {} : { depositSync }),
-  });
+  // An undefined depositSync is left out of the JSON body.
+  return success(c, { transactions: result.rows, nextCursor: result.nextCursor, depositSync });
 }
 
 /**
@@ -135,8 +130,15 @@ export async function summarizeUnifiedTransactions(
   }
   const { depositSync, ...scope } = access;
   const repository = createPostgresUnifiedTransactionsRepository(getDb(c.env));
-  const summary = await repository.summarize({ ...query, ...scope });
-  return success(c, { ...summary, ...(depositSync === undefined ? {} : { depositSync }) });
+  // The upper bound defaults to now, as documented, so a future-dated row never counts.
+  const createdAtTo = query.createdAtTo ?? new Date().toISOString();
+  const summary = await repository.summarize({ ...query, ...scope, createdAtTo });
+  return success(c, {
+    totals: summary.totals,
+    transactionCount: summary.transactionCount,
+    withoutAmountCount: summary.withoutAmountCount,
+    depositSync,
+  });
 }
 
 function isActionInChannel(c: Context<{ Bindings: Env }>, action: Action): boolean {

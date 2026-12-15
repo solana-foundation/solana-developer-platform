@@ -3,12 +3,11 @@
  * leaves to SDP operations, how a scan resumes, and that a lost lease commits nothing.
  */
 
-import type { SolanaRpc } from "@sdp/rpc/solana";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { getBase58Decoder } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { runWithSystemDatabaseIdentity } from "@/db/identity";
-import type { PaymentTransferRow } from "@/db/repositories/payments.repository";
 import { createPostgresUnifiedTransactionsRepository } from "@/db/repositories/unified-transactions.repository.postgres";
 import {
   DEPOSIT_SYNC_WANTED_CHANNEL,
@@ -16,7 +15,9 @@ import {
   listenOnWalletChannel,
 } from "@/db/wallet-watch-notifications";
 import type { ObservedMovement } from "@/routes/payments/transfers/observed-transfers";
+import { inSandboxScope, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { createFakeChain, installFakeChain, observedRow } from "@/test/helpers/deposit-sync-chain";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import {
@@ -27,66 +28,14 @@ import {
   toDeposit,
 } from "./deposit-sync";
 
-const chain = vi.hoisted(() => ({
-  /** Signature history per address, newest first. */
-  history: new Map<string, { signature: string; err: unknown; slot: bigint }[]>(),
-  /** Movements per signature; a missing entry has no body. */
-  movements: new Map<string, ObservedMovement[]>(),
-  signatureCalls: 0,
-}));
-
-vi.mock("@sdp/rpc/solana", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  getSignaturesForAddress: vi.fn(
-    async (
-      _rpc: unknown,
-      account: string,
-      options: { limit: number; until?: string; before?: string }
-    ) => {
-      chain.signatureCalls++;
-      const all = chain.history.get(String(account)) ?? [];
-      let start = 0;
-      if (options.before !== undefined)
-        start = all.findIndex((e) => e.signature === options.before) + 1;
-      const untilIndex =
-        options.until === undefined
-          ? all.length
-          : all.findIndex((e) => e.signature === options.until);
-      const end = untilIndex === -1 ? all.length : untilIndex;
-      return all
-        .slice(start, end)
-        .slice(0, options.limit)
-        .map((entry) => ({
-          ...entry,
-          blockTime: 1_789_000_000n,
-          confirmationStatus: "finalized",
-          memo: null,
-        }));
-    }
-  ),
-}));
-
-vi.mock("@/routes/payments/token-accounts", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  getSplTokenAccountAddresses: vi.fn(async () => []),
-}));
-
-vi.mock("@/routes/payments/transfers/observed-transfers", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  readObservedMovements: vi.fn(async (entry: { signature: string }) =>
-    chain.movements.has(String(entry.signature))
-      ? chain.movements.get(String(entry.signature))
-      : null
-  ),
-}));
+const chain = createFakeChain("no-body");
 
 const ORG = "org_deposit_sync";
 const PROJECT = `prj_${ORG}`;
 const USER = "usr_deposit_sync";
 const WALLET_ADDRESS = "AMX5b8Rwt5yZd3Zdyfa7QcL6BYvLPS1uUqZGVRbe6DoC";
 const SENDER = "C8gNHiN7huZr5g6foxuPZqPh2kbQHiGQUDkhcnL7CFzk";
-const USDC = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
-const rpc = {} as SolanaRpc;
+const USDC = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
 
 function sig(n: number): string {
   const bytes = new Uint8Array(64);
@@ -102,22 +51,19 @@ function deposit(
   signature: string,
   position: string,
   amount = "5",
-  token = USDC
+  token: string = USDC
 ): ObservedMovement {
   return {
     position,
-    row: {
-      direction: "inbound",
-      status: "confirmed",
-      wallet_id: walletId,
+    row: observedRow({
+      walletId,
       signature,
-      source_address: SENDER,
-      destination_address: WALLET_ADDRESS,
+      sourceAddress: SENDER,
+      destinationAddress: WALLET_ADDRESS,
       token,
       amount,
-      slot: 100,
-      created_at: "2026-12-15T10:00:00.000Z",
-    } as PaymentTransferRow,
+      direction: "inbound",
+    }),
   };
 }
 
@@ -131,11 +77,43 @@ function setHistory(signatures: string[]): void {
 async function syncOnce(): Promise<void> {
   const repo = createDepositSyncsRepository(env);
   const claim = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
-    repo.claimWallet({ environment: "sandbox", custodyWalletId, leaseMs: 60_000 })
+    repo.claimWallet({
+      environment: "sandbox",
+      custodyWalletId,
+      leaseMs: 60_000,
+      dueBeforeMs: null,
+    })
   );
   if (claim === null) throw new Error("wallet not claimed");
   await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
-    syncClaimedWallet(repo, claim, rpc)
+    inSandboxScope(() => syncClaimedWallet(repo, claim))
+  );
+}
+
+/** As if `resumeAfterMs` had passed: a part-read wallet may be claimed again. */
+async function afterResumeDelay(): Promise<void> {
+  await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+    getDb(env).execute(
+      "UPDATE wallet_deposit_syncs SET retry_at = now() WHERE custody_wallet_id = ?",
+      [custodyWalletId]
+    )
+  );
+}
+
+async function syncRow() {
+  return runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+    getDb(env).queryOne<{
+      status: string;
+      failures: number;
+      scan: object;
+      synced_at: string | null;
+      resumes_in_ms: number | null;
+    }>(
+      `SELECT status, failures, scan, synced_at,
+              (EXTRACT(EPOCH FROM retry_at - now()) * 1000)::integer AS resumes_in_ms
+         FROM wallet_deposit_syncs WHERE custody_wallet_id = ?`,
+      [custodyWalletId]
+    )
   );
 }
 
@@ -152,7 +130,11 @@ async function recordedDeposits(): Promise<{ id: string; signature: string; amou
 beforeEach(async () => {
   chain.history.clear();
   chain.movements.clear();
+  chain.missingOnce.clear();
+  chain.tokenAccounts = [];
   chain.signatureCalls = 0;
+  chain.bodyReads = 0;
+  installFakeChain(chain);
   const db = getDb(env);
   await runWithSystemDatabaseIdentity("test:deposit-sync", async () => {
     await db.execute(
@@ -186,6 +168,7 @@ beforeEach(async () => {
 });
 
 describe("deposit sync", () => {
+  installClusterRpcStub();
   it("records each inbound movement once, two identical transfers included", async () => {
     const tx = sig(1);
     setHistory([tx, sig(2)]);
@@ -321,9 +304,12 @@ describe("deposit sync", () => {
       )
     );
     expect(state?.scan[WALLET_ADDRESS]).toMatchObject({ until: old, upper: fresh[0] });
+    expect((await syncRow())?.status).toBe("reading");
 
+    await afterResumeDelay();
     await syncOnce();
     expect(await recordedDeposits()).toHaveLength(count);
+    expect((await syncRow())?.status).toBe("read");
   });
 
   it("commits nothing once another worker holds the wallet", async () => {
@@ -331,7 +317,12 @@ describe("deposit sync", () => {
     chain.movements.set(sig(6), [deposit(sig(6), "0")]);
     const repo = createDepositSyncsRepository(env);
     const claim = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
-      repo.claimWallet({ environment: "sandbox", custodyWalletId, leaseMs: 60_000 })
+      repo.claimWallet({
+        environment: "sandbox",
+        custodyWalletId,
+        leaseMs: 60_000,
+        dueBeforeMs: null,
+      })
     );
     if (claim === null) throw new Error("wallet not claimed");
     await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
@@ -342,7 +333,7 @@ describe("deposit sync", () => {
     );
 
     await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
-      syncClaimedWallet(repo, claim, rpc)
+      inSandboxScope(() => syncClaimedWallet(repo, claim))
     );
 
     expect(await recordedDeposits()).toEqual([]);
@@ -353,15 +344,13 @@ describe("deposit sync", () => {
     await syncOnce();
 
     expect(await recordedDeposits()).toEqual([]);
-    const row = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
-      getDb(env).queryOne<{ failures: number; scan: object; synced_at: string | null }>(
-        "SELECT failures, scan, synced_at FROM wallet_deposit_syncs WHERE custody_wallet_id = ?",
-        [custodyWalletId]
-      )
-    );
-    // A partial sync: nothing recorded past the gap, no failure, and still due.
-    expect(row).toMatchObject({ failures: 0, scan: {}, synced_at: null });
+    const row = await syncRow();
+    // A partial sync: nothing recorded past the gap, no failure, reading, and due again within
+    // seconds rather than after a backoff. Its deposits read as updating meanwhile.
+    expect(row).toMatchObject({ status: "reading", failures: 0, scan: {}, synced_at: null });
+    expect(row?.resumes_in_ms).toBeLessThanOrEqual(DEPOSIT_SYNC_LIMITS.resumeAfterMs);
 
+    await afterResumeDelay();
     chain.movements.set(sig(7), [deposit(sig(7), "0")]);
     await syncOnce();
     expect(await recordedDeposits()).toHaveLength(1);
@@ -371,11 +360,31 @@ describe("deposit sync", () => {
     const repo = createDepositSyncsRepository(env);
     const system = <T>(work: () => Promise<T>) =>
       runWithSystemDatabaseIdentity("test:deposit-sync", work);
-    await system(() => requestDepositSync(repo, { organizationId: ORG, projectId: PROJECT }));
+    await system(() =>
+      requestDepositSync(repo, {
+        organizationId: ORG,
+        projectId: PROJECT,
+        custodyWalletId: undefined,
+      })
+    );
 
     const claims = await Promise.all([
-      system(() => repo.claimWallet({ environment: "sandbox", custodyWalletId, leaseMs: 60_000 })),
-      system(() => repo.claimWallet({ environment: "sandbox", custodyWalletId, leaseMs: 60_000 })),
+      system(() =>
+        repo.claimWallet({
+          environment: "sandbox",
+          custodyWalletId,
+          leaseMs: 60_000,
+          dueBeforeMs: null,
+        })
+      ),
+      system(() =>
+        repo.claimWallet({
+          environment: "sandbox",
+          custodyWalletId,
+          leaseMs: 60_000,
+          dueBeforeMs: null,
+        })
+      ),
       system(() =>
         repo.claimDue({
           environment: "sandbox",
@@ -395,7 +404,11 @@ describe("deposit sync", () => {
     const repo = createDepositSyncsRepository(env);
     const ask = () =>
       runWithSystemDatabaseIdentity("test:deposit-sync", () =>
-        requestDepositSync(repo, { organizationId: ORG, projectId: PROJECT })
+        requestDepositSync(repo, {
+          organizationId: ORG,
+          projectId: PROJECT,
+          custodyWalletId: undefined,
+        })
       );
     expect(await ask()).toEqual({ status: "updating", syncedAt: null });
 
@@ -423,7 +436,11 @@ describe("deposit sync", () => {
       await vi.waitFor(() => expect(listener.connected()).toBe(true));
       const ask = () =>
         runWithSystemDatabaseIdentity("test:deposit-sync", () =>
-          requestDepositSync(repo, { organizationId: ORG, projectId: PROJECT })
+          requestDepositSync(repo, {
+            organizationId: ORG,
+            projectId: PROJECT,
+            custodyWalletId: undefined,
+          })
         );
       await ask();
       await vi.waitFor(() => expect(received).toEqual([[custodyWalletId]]));
@@ -431,7 +448,7 @@ describe("deposit sync", () => {
       // Synced 90 s ago: due again, so named again, but still read as current.
       await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
         getDb(env).execute(
-          "UPDATE wallet_deposit_syncs SET synced_at = now() - interval '90 seconds' WHERE custody_wallet_id = ?",
+          "UPDATE wallet_deposit_syncs SET status = 'read', synced_at = now() - interval '90 seconds' WHERE custody_wallet_id = ?",
           [custodyWalletId]
         )
       );
@@ -457,18 +474,13 @@ describe("deposit sync", () => {
     setHistory([]);
     await syncOnce();
     const repo = createDepositSyncsRepository(env);
-    const claim = (dueBeforeMs?: number) =>
+    const claim = (dueBeforeMs: number | null) =>
       runWithSystemDatabaseIdentity("test:deposit-sync", () =>
-        repo.claimWallet({
-          environment: "sandbox",
-          custodyWalletId,
-          leaseMs: 60_000,
-          ...(dueBeforeMs === undefined ? {} : { dueBeforeMs }),
-        })
+        repo.claimWallet({ environment: "sandbox", custodyWalletId, leaseMs: 60_000, dueBeforeMs })
       );
 
     expect(await claim(60_000)).toBeNull();
-    expect(await claim()).not.toBeNull();
+    expect(await claim(null)).not.toBeNull();
   });
 
   it("marks a large project's wallets in turn, least recently synced first", async () => {
@@ -487,6 +499,7 @@ describe("deposit sync", () => {
         repo.markWanted({
           organizationId: ORG,
           projectId: PROJECT,
+          custodyWalletId: undefined,
           staleBeforeMs: 60_000,
           currentWithinMs: 120_000,
           maxWallets: 1,
@@ -511,6 +524,63 @@ describe("deposit sync", () => {
     expect((await wanted()).map((row) => row.custody_wallet_id).sort()).toEqual(
       [custodyWalletId, second.id].sort()
     );
+  });
+
+  it("names many due wallets in notifications small enough for Postgres", async () => {
+    const system = <T>(work: () => Promise<T>) =>
+      runWithSystemDatabaseIdentity("test:deposit-sync", work);
+    // 120 wallets: their ids in one payload would pass the 8000-byte NOTIFY limit.
+    for (let index = 0; index < 119; index++) {
+      await system(() =>
+        seedManagedCustodyWallet(getDb(env), {
+          organizationId: ORG,
+          projectId: PROJECT,
+          provider: "local",
+        })
+      );
+    }
+    const received: string[][] = [];
+    const listener = listenOnWalletChannel(
+      env,
+      DEPOSIT_SYNC_WANTED_CHANNEL,
+      depositSyncWantedSchema,
+      {
+        received: (payload) => received.push(payload.walletIds),
+        failed: () => undefined,
+      }
+    );
+    try {
+      await vi.waitFor(() => expect(listener.connected()).toBe(true));
+      const repo = createDepositSyncsRepository(env);
+      const state = await system(() =>
+        requestDepositSync(repo, {
+          organizationId: ORG,
+          projectId: PROJECT,
+          custodyWalletId: undefined,
+        })
+      );
+
+      expect(state.status).toBe("updating");
+      await vi.waitFor(() => expect(received.flat()).toHaveLength(120));
+      expect(new Set(received.flat()).size).toBe(120);
+      expect(Math.max(...received.map((batch) => batch.length))).toBeLessThanOrEqual(50);
+    } finally {
+      await listener.stop();
+    }
+  });
+
+  it("refuses a claim whose saved scan it cannot read, rather than starting the scan over", async () => {
+    setHistory([]);
+    await syncOnce();
+    await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+      getDb(env).execute(
+        `UPDATE wallet_deposit_syncs SET scan = '{"${WALLET_ADDRESS}": {"until": 7}}'::jsonb
+          WHERE custody_wallet_id = ?`,
+        [custodyWalletId]
+      )
+    );
+
+    await expect(syncOnce()).rejects.toThrow();
   });
 
   it("lists a recorded deposit in the ledger as a Payments deposit", async () => {

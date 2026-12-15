@@ -199,6 +199,27 @@ export type UnifiedTransaction = {
 export const DEPOSIT_SYNC_STATUSES = ["current", "updating"] as const;
 export type DepositSyncStatus = (typeof DEPOSIT_SYNC_STATUSES)[number];
 
+/**
+ * Where a wallet's deposit sync stands (ADR 0015): `unread` before its first full read or after
+ * its address changed, `reading` while an interval is part read, `read` once the last sync read
+ * every interval through.
+ */
+export const WALLET_DEPOSIT_SYNC_STATUSES = ["unread", "reading", "read"] as const;
+export type WalletDepositSyncStatus = (typeof WALLET_DEPOSIT_SYNC_STATUSES)[number];
+
+/** Each status and the statuses it is entered from. A changed address starts over at `unread`. */
+export const WALLET_DEPOSIT_SYNC_TRANSITIONS = {
+  unread: ["reading", "read"],
+  reading: ["unread", "reading", "read"],
+  read: ["unread", "reading", "read"],
+} as const satisfies Record<WalletDepositSyncStatus, readonly WalletDepositSyncStatus[]>;
+
+/** A wallet in these statuses still has history to read, so its deposits are not current. */
+export const WALLET_DEPOSIT_SYNC_UNFINISHED_STATUSES = [
+  "unread",
+  "reading",
+] as const satisfies readonly WalletDepositSyncStatus[];
+
 export interface UnifiedTransactionsDepositSync {
   status: DepositSyncStatus;
   /** When the least recently read wallet was last read; null until every wallet has been. */

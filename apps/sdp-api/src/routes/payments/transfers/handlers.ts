@@ -1525,7 +1525,7 @@ async function askForDeposits(
   await requestDepositSync(createDepositSyncsRepository(c.env), {
     organizationId,
     projectId: requireProjectId(c),
-    ...(custodyWalletId === undefined ? {} : { custodyWalletId }),
+    custodyWalletId,
   });
 }
 

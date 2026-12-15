@@ -293,7 +293,7 @@ export function startCron(deps: CronDeps): CronHandle | null {
         name: walletDepositsCron.name,
         delaysMs: DEPOSIT_WAKE_DELAYS_MS,
         work: walletJob(walletDepositsCron.name, (walletId) =>
-          syncWalletDeposits(deps.env, walletId)
+          syncWalletDeposits(deps.env, walletId, { dueOnly: false })
         ),
       },
     ],

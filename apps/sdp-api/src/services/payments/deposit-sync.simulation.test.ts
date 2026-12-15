@@ -8,80 +8,21 @@
  * every scan must have read through its newest signature.
  */
 
-import type { SolanaRpc } from "@sdp/rpc/solana";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { getBase58Decoder } from "@solana/kit";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { runWithSystemDatabaseIdentity } from "@/db/identity";
-import type { PaymentTransferRow } from "@/db/repositories/payments.repository";
 import type { WalletDepositSyncsRepository } from "@/db/repositories/wallet-deposit-syncs.repository.postgres";
 import type { ObservedMovement } from "@/routes/payments/transfers/observed-transfers";
+import { inSandboxScope, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { createFakeChain, installFakeChain, observedRow } from "@/test/helpers/deposit-sync-chain";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { createDepositSyncsRepository, syncClaimedWallet } from "./deposit-sync";
 
-interface ChainEntry {
-  signature: string;
-  err: unknown;
-  slot: bigint;
-}
-
-const chain = vi.hoisted(() => ({
-  /** Signature history per address, newest first. */
-  history: new Map<string, ChainEntry[]>(),
-  movements: new Map<string, ObservedMovement[]>(),
-  /** Signatures whose body the node does not have on the next read. */
-  missingOnce: new Set<string>(),
-  tokenAccounts: [] as string[],
-  bodyReads: 0,
-}));
-
-vi.mock("@sdp/rpc/solana", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  getSignaturesForAddress: vi.fn(
-    async (
-      _rpc: unknown,
-      account: string,
-      options: { limit: number; until?: string; before?: string }
-    ) => {
-      const all = chain.history.get(String(account)) ?? [];
-      const start =
-        options.before === undefined
-          ? 0
-          : all.findIndex((entry) => entry.signature === options.before) + 1;
-      const untilIndex =
-        options.until === undefined
-          ? all.length
-          : all.findIndex((entry) => entry.signature === options.until);
-      const end = untilIndex === -1 ? all.length : untilIndex;
-      return all
-        .slice(start, end)
-        .slice(0, options.limit)
-        .map((entry) => ({
-          ...entry,
-          blockTime: 1_789_000_000n,
-          confirmationStatus: "finalized",
-          memo: null,
-        }));
-    }
-  ),
-}));
-
-vi.mock("@/routes/payments/token-accounts", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  getSplTokenAccountAddresses: vi.fn(async () => chain.tokenAccounts),
-}));
-
-vi.mock("@/routes/payments/transfers/observed-transfers", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  readObservedMovements: vi.fn(async (entry: { signature: string }) => {
-    chain.bodyReads++;
-    const key = String(entry.signature);
-    if (chain.missingOnce.delete(key)) return null;
-    return chain.movements.get(key) ?? [];
-  }),
-}));
+const chain = createFakeChain("empty");
 
 const ORG = "org_deposit_sim";
 const PROJECT = `prj_${ORG}`;
@@ -89,9 +30,8 @@ const USER = "usr_deposit_sim";
 const WALLET_ADDRESS = "AMX5b8Rwt5yZd3Zdyfa7QcL6BYvLPS1uUqZGVRbe6DoC";
 const TOKEN_ACCOUNT = "9BvXsTHgFvS31NLpVN4hpAoHCTfwvVX1XkgFq7fJEZxY";
 const SENDER = "C8gNHiN7huZr5g6foxuPZqPh2kbQHiGQUDkhcnL7CFzk";
-const USDC = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
+const USDC = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
 const SEEDS = 24;
-const rpc = {} as SolanaRpc;
 const system = <T>(work: () => Promise<T>) => runWithSystemDatabaseIdentity("test:sim", work);
 
 /** mulberry32: a small seeded generator, so a failing seed replays exactly. */
@@ -116,22 +56,23 @@ function sig(): string {
 let walletId = "";
 let custodyWalletId = "";
 
-function movement(signature: string, position: string, direction: "inbound" | "outbound") {
+function movement(
+  signature: string,
+  position: string,
+  direction: "inbound" | "outbound"
+): ObservedMovement {
   return {
     position,
-    row: {
-      direction,
-      status: "confirmed",
-      wallet_id: walletId,
+    row: observedRow({
+      walletId,
       signature,
-      source_address: SENDER,
-      destination_address: WALLET_ADDRESS,
+      sourceAddress: SENDER,
+      destinationAddress: WALLET_ADDRESS,
       token: USDC,
       amount: "5",
-      slot: 1,
-      created_at: "2026-12-15T10:00:00.000Z",
-    } as PaymentTransferRow,
-  } satisfies ObservedMovement;
+      direction,
+    }),
+  };
 }
 
 interface Expected {
@@ -226,19 +167,27 @@ function faulty(
 
 async function sync(fault: Fault = "none", afterPages = 0): Promise<void> {
   const base = createDepositSyncsRepository(env);
-  // A stolen lease and a crashed worker both leave the wallet to the next claim.
+  // Time passes between syncs: a stolen lease, a crashed worker's backoff and a part-read
+  // wallet's resume delay have all run out by the next claim.
   await system(() =>
     getDb(env).execute(
-      `UPDATE wallet_deposit_syncs SET lease_token = NULL, lease_until = NULL
+      `UPDATE wallet_deposit_syncs SET lease_token = NULL, lease_until = NULL, retry_at = NULL
         WHERE custody_wallet_id = ?`,
       [custodyWalletId]
     )
   );
   const claim = await system(() =>
-    base.claimWallet({ environment: "sandbox", custodyWalletId, leaseMs: 60_000 })
+    base.claimWallet({
+      environment: "sandbox",
+      custodyWalletId,
+      leaseMs: 60_000,
+      dueBeforeMs: null,
+    })
   );
   if (claim === null) throw new Error("wallet not claimed");
-  await system(() => syncClaimedWallet(faulty(base, fault, afterPages), claim, rpc));
+  await system(() =>
+    inSandboxScope(() => syncClaimedWallet(faulty(base, fault, afterPages), claim))
+  );
 }
 
 async function recorded(): Promise<string[]> {
@@ -270,6 +219,7 @@ beforeEach(async () => {
   chain.missingOnce.clear();
   chain.tokenAccounts = [TOKEN_ACCOUNT];
   chain.bodyReads = 0;
+  installFakeChain(chain);
   const db = getDb(env);
   await system(async () => {
     await db.execute(
@@ -303,6 +253,7 @@ beforeEach(async () => {
 });
 
 describe("deposit sync simulation", () => {
+  installClusterRpcStub();
   it.each(Array.from({ length: SEEDS }, (_, seed) => seed + 1))(
     "seed %i: records each unowned inbound movement exactly once through faults",
     async (seed) => {

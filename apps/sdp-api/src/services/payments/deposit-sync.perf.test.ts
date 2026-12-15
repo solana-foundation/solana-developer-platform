@@ -149,7 +149,13 @@ describe.skipIf(!process.env.SIM_PERF)("deposit sync load", () => {
 
     // The read path: one statement a list request adds, for 200 wallets.
     const mark = await time("markWanted (200 wallets, tenant)", () =>
-      tenant(() => requestDepositSync(repo, { organizationId: ORG, projectId: BUSY }))
+      tenant(() =>
+        requestDepositSync(repo, {
+          organizationId: ORG,
+          projectId: BUSY,
+          custodyWalletId: undefined,
+        })
+      )
     );
     const list = await time("GET /v1/transactions query (50 rows, tenant)", () =>
       tenant(() =>

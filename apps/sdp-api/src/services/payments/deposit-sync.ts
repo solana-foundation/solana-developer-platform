@@ -66,6 +66,8 @@ export const DEPOSIT_SYNC_LIMITS = {
   bodiesPerSync: 300,
   /** Signatures a wallet's first sync reads per address: the history the live read showed. */
   firstSyncSignatures: 200,
+  /** How soon a part-read wallet is claimed again: its next pages, or a body the node lacked. */
+  resumeAfterMs: 5_000,
 } as const;
 
 type SignatureEntry = Awaited<ReturnType<typeof getSignaturesForAddress>>[number];
@@ -80,10 +82,12 @@ export function createDepositSyncsRepository(env: Env): WalletDepositSyncsReposi
  */
 export function requestDepositSync(
   repo: WalletDepositSyncsRepository,
-  params: { organizationId: string; projectId: string; custodyWalletId?: string }
+  params: { organizationId: string; projectId: string; custodyWalletId: string | undefined }
 ): Promise<DepositSyncState> {
   return repo.markWanted({
-    ...params,
+    organizationId: params.organizationId,
+    projectId: params.projectId,
+    custodyWalletId: params.custodyWalletId,
     staleBeforeMs: DEPOSIT_SYNC_LIMITS.staleAfterMs,
     currentWithinMs: DEPOSIT_SYNC_LIMITS.currentWithinMs,
     maxWallets: DEPOSIT_SYNC_LIMITS.maxWalletsPerRead,
@@ -118,14 +122,14 @@ export async function syncDueWalletDeposits(env: Env): Promise<void> {
 export async function syncWalletDeposits(
   env: Env,
   custodyWalletId: string,
-  options: { dueOnly?: boolean } = {}
+  options: { dueOnly: boolean }
 ): Promise<void> {
   const repo = createDepositSyncsRepository(env);
   const claim = await repo.claimWallet({
     environment: currentClusterScope().environment,
     custodyWalletId,
     leaseMs: DEPOSIT_SYNC_LIMITS.leaseMs,
-    ...(options.dueOnly ? { dueBeforeMs: DEPOSIT_SYNC_LIMITS.staleAfterMs } : {}),
+    dueBeforeMs: options.dueOnly ? DEPOSIT_SYNC_LIMITS.staleAfterMs : null,
   });
   if (claim !== null) await syncClaimedWallet(repo, claim);
 }
@@ -136,11 +140,10 @@ export async function syncWalletDeposits(
  */
 export async function syncClaimedWallet(
   repo: WalletDepositSyncsRepository,
-  claim: ClaimedWalletSync,
-  rpc: SolanaRpc = createClusterHistoryRpc()
+  claim: ClaimedWalletSync
 ): Promise<void> {
   try {
-    const outcome = await scanWallet(repo, claim, rpc);
+    const outcome = await scanWallet(repo, claim, createClusterHistoryRpc());
     if (outcome.kind === "lost") {
       getLogger().warn(
         { event: "sdp_api_deposit_sync_lost", custodyWalletId: claim.custodyWalletId },
@@ -149,7 +152,12 @@ export async function syncClaimedWallet(
       return;
     }
     const released = await repo.deleteClaimedDeposits(claim);
-    await repo.release({ claim, outcome: { kind: outcome.complete ? "synced" : "partial" } });
+    await repo.release({
+      claim,
+      outcome: outcome.complete
+        ? { kind: "synced" }
+        : { kind: "partial", resumeAfterMs: DEPOSIT_SYNC_LIMITS.resumeAfterMs },
+    });
     getLogger().info(
       {
         event: "sdp_api_deposit_sync",

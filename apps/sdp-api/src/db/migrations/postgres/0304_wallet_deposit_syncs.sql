@@ -10,6 +10,9 @@ CREATE TABLE wallet_deposit_syncs (
     -- Per scanned address: the last signature read through, and an unfinished
     -- interval's newest signature and continuation.
     scan JSONB NOT NULL DEFAULT '{}'::jsonb,
+    -- unread: no full read yet, or the address changed; reading: an interval is
+    -- part read; read: the last sync read every interval through.
+    status TEXT NOT NULL DEFAULT 'unread' CHECK (status IN ('unread', 'reading', 'read')),
     wanted_at TIMESTAMPTZ,
     synced_at TIMESTAMPTZ,
     lease_token TEXT,
