@@ -160,7 +160,8 @@ const setup = "integrations/fireblocks/connections/new";
 test("download a Safe Proxy CSR and resume registration @csr", async ({ page }) => {
   const { go } = await openSandbox(page, "csr");
   await go(setup);
-  await expect(page.getByText("Connects this Fireblocks account to Sandbox.")).toBeVisible(visible);
+  // The footer names the project. openSandbox verifies its ID, environment and devnet genesis.
+  await expect(page.getByText(/^Connects this Fireblocks account to .+\.$/)).toBeVisible(visible);
   await page.getByText("Before your first signing test").click();
   await expect(page.getByText(/Fireblocks manages durable nonces/)).toBeVisible();
   await expect(page.getByText(/Developer Sandbox auto-approves/)).toBeVisible();
