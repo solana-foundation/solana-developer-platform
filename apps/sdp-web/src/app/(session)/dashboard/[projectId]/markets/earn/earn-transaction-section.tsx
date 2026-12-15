@@ -1,6 +1,10 @@
 "use client";
 
-import { isSdpProgressOperationStatus, type Operation } from "@sdp/types/operations";
+import {
+  isAwaitingSubmission,
+  isSdpProgressOperationStatus,
+  type Operation,
+} from "@sdp/types/operations";
 import { CLUSTER_BY_SDP_ENVIRONMENT } from "@sdp/types/well-known-tokens";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
@@ -11,6 +15,7 @@ import { useTranslations } from "@/i18n/provider";
 import { isEarnOperationTerminal } from "@/lib/earn-operations";
 import { explorerTxUrl } from "@/lib/explorer";
 import {
+  CustodyApprovalPrompt,
   EarnOperationStatus,
   EarnPendingDot,
   useEarnOperationReview,
@@ -113,9 +118,9 @@ export function useEarnSectionOperation(
      * the terms go.
      */
     inputsHeld: operation !== undefined || pending,
-    /** An input changed: the quoted terms no longer describe it, so the next Review prepares. */
+    /** Quoted terms and refusals both describe the previous inputs. */
     edited: () => {
-      if (step === "review") preparation.drop();
+      if (step === "review" || preparation.failure !== undefined) preparation.drop();
     },
   };
 }
@@ -267,11 +272,7 @@ export function EarnSectionStatus({ section }: { section: EarnSectionOperation }
   if (operation === undefined) return null;
   return (
     <div aria-live="polite" className="flex flex-col gap-4 empty:hidden" data-earn-section-status>
-      <EarnOperationStatus
-        expired={review.expired}
-        operation={operation}
-        terminal={review.terminal}
-      />
+      <EarnOperationStatus expired={review.expired} operation={operation} />
       {operation.error ? <Callout variant="danger">{operation.error.message}</Callout> : null}
       {review.error ? <Callout variant="danger">{review.error}</Callout> : null}
       {review.readError ? (
@@ -279,6 +280,35 @@ export function EarnSectionStatus({ section }: { section: EarnSectionOperation }
       ) : null}
     </div>
   );
+}
+
+function outcomeFeedback(
+  operation: Operation,
+  outcome: EarnSectionOutcome,
+  t: ReturnType<typeof useTranslations>
+) {
+  const { nextAction } = operation;
+  const fallback = { note: outcome.note, approval: null };
+  if (outcome.tone !== "pending" || nextAction === null) return fallback;
+  switch (nextAction.type) {
+    case "sign_in_provider":
+      return { note: null, approval: nextAction };
+    case "sign_transaction":
+      return { note: t("DashboardEarn.core.walletSignature"), approval: null };
+    case "wait":
+      // A payout or deposit note would imply that dispatch already succeeded.
+      if (operation.error !== null || isAwaitingSubmission(operation.status))
+        return { note: nextAction.reason, approval: null };
+      return fallback;
+    case "submit":
+    case "refresh":
+    case "select_option":
+      return fallback;
+    default: {
+      const exhaustive: never = nextAction;
+      return exhaustive;
+    }
+  }
 }
 
 /**
@@ -305,21 +335,9 @@ export function EarnSectionResult({
   const { operation, review } = section;
   if (operation === undefined) return null;
   const pending = outcome.tone === "pending";
-  const nextAction = operation.nextAction;
-  let note: ReactNode = outcome.note;
+  const { note, approval } = outcomeFeedback(operation, outcome, t);
   let action: ReactNode;
-  if (pending && nextAction?.type === "sign_in_provider") {
-    note = nextAction.instructions;
-    if (nextAction.handoffUrl && new URL(nextAction.handoffUrl).protocol === "https:") {
-      action = (
-        <OutcomeLink href={nextAction.handoffUrl}>
-          {t("DashboardEarn.core.openProvider", { provider: nextAction.provider })}
-        </OutcomeLink>
-      );
-    }
-  } else if (pending && nextAction?.type === "sign_transaction") {
-    note = t("DashboardEarn.core.walletSignature");
-  } else if (outcome.tone === "landed" && operation.result?.signature) {
+  if (outcome.tone === "landed" && operation.result?.signature) {
     action = (
       <OutcomeLink
         href={explorerTxUrl(
@@ -353,6 +371,10 @@ export function EarnSectionResult({
       >
         {note}
       </StateBand>
+      {approval && <CustodyApprovalPrompt action={approval} />}
+      {pending && operation.error ? (
+        <Callout variant="warning">{operation.error.message}</Callout>
+      ) : null}
       {review.error ? <Callout variant="danger">{review.error}</Callout> : null}
       {review.readError ? (
         <Callout variant="warning">{t("DashboardEarn.core.refreshFailed")}</Callout>
@@ -361,7 +383,7 @@ export function EarnSectionResult({
   );
 }
 
-/** A link the outcome offers, out to the explorer or the custody provider, in a new tab. */
+/** A link the outcome offers, out to the explorer, in a new tab. */
 function OutcomeLink({ href, children }: { href: string; children: ReactNode }) {
   return (
     <Button asChild size="sm" variant="outline">

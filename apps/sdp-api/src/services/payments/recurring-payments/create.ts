@@ -3,6 +3,7 @@ import type { PaymentRecurringPaymentRow } from "@/db/repositories/payment-recur
 import { createPaymentRecurringPaymentsRepository } from "@/db/repositories/repository-factory";
 import { internalError } from "@/lib/errors";
 import { createTenantScope } from "@/lib/tenant-scope";
+import { assertSynchronousCustodyWallet } from "@/services/custody/execution-mode";
 import {
   RECURRING_PAYMENT_ACCOUNT_USE,
   resolveSolanaCounterpartyAccount,
@@ -33,6 +34,11 @@ export async function createRecurringPayment(input: {
   /** Recorded on the row, the schedule's recovery point (HOO-1918, migration 0134). */
   idempotency: RecurringPaymentIdempotency | null;
 }): Promise<PaymentRecurringPaymentRow> {
+  await assertSynchronousCustodyWallet(input.env, {
+    organizationId: input.organizationId,
+    projectId: input.projectId,
+    custodyWalletId: input.sourceWallet.id,
+  });
   const [tokenMint, destination] = await Promise.all([
     assertRecurringPaymentTerms({
       token: input.token,

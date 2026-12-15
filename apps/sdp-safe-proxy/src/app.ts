@@ -4,11 +4,12 @@ import { requestId } from "hono/request-id";
 import { credentialRoutes } from "./credentials/routes";
 import type { CredentialStore } from "./credentials/store";
 import { forwardRoutes } from "./endpoints/routes";
-import { internal, notFound } from "./errors";
+import { internal, notFound, serviceUnavailable } from "./errors";
 import { type AppEnv, logRequest } from "./middleware";
 import type { ProviderCredentials } from "./provider-auth";
 
 export interface AppDependencies {
+  isReady: () => boolean;
   caller: MiddlewareHandler<AppEnv>;
   credentials: ProviderCredentials;
   credentialStore: CredentialStore;
@@ -20,6 +21,12 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
   app.get("/health", (c) => c.json({ status: "ok" }));
+
+  // Keep both readiness and all caller routes closed until verification keys load.
+  app.use(async (_, next) => {
+    if (!dependencies.isReady()) return serviceUnavailable().getResponse();
+    await next();
+  });
 
   app.get("/health/ready", (c) =>
     c.json({

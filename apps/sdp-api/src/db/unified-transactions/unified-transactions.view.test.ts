@@ -49,10 +49,10 @@ async function seedBase(): Promise<void> {
   await db
     .prepare(
       `INSERT INTO provider_credentials
-         (id, organization_id, project_id, provider, label, scope, source, storage_backend,
-          encrypted_secret_payload, status, created_by)
+         (id, organization_id, project_id, provider, label, scope, source, secret_ref,
+          status, created_by)
        VALUES ('pcred_hr_unified_view', ?, ?, 'helius_rings', 'Unified view', 'project',
-               'stored', 'encrypted_db', 'test-only', 'active', ?)`
+               'stored', 'projects/sdp-test/secrets/pcred_hr_unified_view', 'active', ?)`
     )
     .bind(TEST_ORG.id, PROJECT, TEST_USER.id)
     .run();

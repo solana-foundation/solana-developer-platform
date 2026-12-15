@@ -42,6 +42,10 @@ settles each event on a zero-delay timer it advances only under Jest. Use
 `vi.useFakeTimers({ shouldAdvanceTime: true })` with
 `userEvent.setup({ advanceTimers: vi.advanceTimersByTime })`.
 
+A Base UI Select opens its list in the animation frame after the press, and
+`user.click` can return before that frame runs, so a test awaits the options
+after clicking a trigger (`findAllByRole("option")`, never `getAllByRole`).
+
 The public pay page (`app/pay/[token]`) reads the API's `/pay/:token` on the
 web server, whose one address every payer shares under the API's per-address
 limit for link reads (20 a minute, counted apart from the wallet's
@@ -90,6 +94,7 @@ Dashboard pages live under `app/(session)/dashboard/[projectId]/`, and the Proje
 - Browser calls to `/api/*` go through `dashboardRequest` / `dashboardFetch` (`@/lib/dashboard-fetch`).
 - Links use `useProjectHref()` (client) or `requestProjectHref()` (server); route comparisons use `useDashboardPathname()`. `src/lib/dashboard-project-links.unit.test.ts` fails a literal `/dashboard/…` link or redirect target; bare `/dashboard` (choose a Project) is the one unscoped target.
 - A missing page or an unmatched address inside a Project renders `[projectId]/not-found.tsx` in the shell; the `[...unmatched]` catch-all exists so unmatched URLs reach it instead of the root 404.
+- An error no boundary below the root catches (the dashboard layout's member read, the root layout) renders `app/global-error.tsx`, which replaces the root layout's document: it brings `globals.css`, the faces (`APP_FONT_VARIABLES`, `app/fonts.ts`) and `ThemeProvider` itself and draws the dashboard boundary's `ErrorPanel`, so whatever the root layout gives every document goes in both.
 - The shell keys its page frame (header and content) by pathname, so a route change replaces the frame rather than moving it. Whatever a page adds to the header after it mounts must not change the header's height: a title mark is held by the route's `titleMark`, controls a page portals into the tab row (`DashboardHeaderTabsTrailing`) get a placeholder in the route's skeleton, header actions a page sets through `DashboardPageTitle` are held by the route's `actionPlaceholder` for members with its capability (a phone gives actions a row of their own), and a count a page sets beside a tab (`useHeaderTabCount`) is drawn on the label's line, so it adds no height.
 - A page whose views are `?tab=` tabs resolves its own from `useDashboardTab()` (`src/lib/dashboard-url-state.ts`) and treats a `?tab=` it does not own as its default tab; `selectActiveDashboardTab` does this for a list of tab entries. A pathname change keeps the URL's `?tab=`, so Back returns to the tab you left. The server renders the tab the request names (`DashboardUrlStateProvider` in the Project layout seeds the URL store with the request's search), so every tab renders on the server: keep `window`, storage and media queries out of render. A link to a sibling tab is a `DashboardTabLink`, which switches in place like the header strip, with no server round trip.
 - The shell sizes itself in `dvh` (`h-dvh`, `min-h-dvh`), never `h-screen`: a phone browser's `vh` is its height with the toolbars hidden, so a locked page (a flow's footer) sat under the toolbar.

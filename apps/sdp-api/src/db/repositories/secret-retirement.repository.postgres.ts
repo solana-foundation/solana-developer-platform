@@ -13,7 +13,6 @@ function mapRow(row: Record<string, unknown>): SecretRetirementRow {
     id: row.id as string,
     organization_id: row.organization_id as string,
     source_id: (row.source_id as string | null) ?? null,
-    storage_backend: row.storage_backend as string,
     secret_ref: (row.secret_ref as string | null) ?? null,
     secret_version_ref: row.secret_version_ref as string,
     attempt_count: Number(row.attempt_count),
@@ -44,9 +43,9 @@ export async function insertSecretRetirement(
   await exec
     .prepare(
       `INSERT INTO secret_retirements
-         (id, organization_id, source_id, storage_backend, secret_ref, secret_version_ref,
+         (id, organization_id, source_id, secret_ref, secret_version_ref,
           last_error, next_attempt_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, sdp_iso_now()))
+       VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, sdp_iso_now()))
        ON CONFLICT (secret_version_ref) DO UPDATE
          SET last_error = EXCLUDED.last_error,
              next_attempt_at = COALESCE(?, secret_retirements.next_attempt_at),
@@ -56,7 +55,6 @@ export async function insertSecretRetirement(
       `wf_secret_retirement_${crypto.randomUUID()}`,
       input.organizationId,
       input.sourceId,
-      input.storageBackend,
       input.secretRef,
       input.secretVersionRef,
       input.error,
@@ -114,7 +112,7 @@ export function createPostgresSecretRetirementsRepository(db: AppDb): SecretReti
       );
       const result = await db
         .prepare(
-          `SELECT id, organization_id, source_id, storage_backend, secret_ref, secret_version_ref,
+          `SELECT id, organization_id, source_id, secret_ref, secret_version_ref,
                   attempt_count, last_error, next_attempt_at, created_at, updated_at
              FROM secret_retirements
              WHERE ${clauses.join(" AND ")}

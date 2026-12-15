@@ -1,7 +1,13 @@
 import { SAFE_PROXY_PROVIDERS, type SafeProxyProvider } from "@sdp/types/safe-proxy";
 import { SOLANA_CLUSTERS, type SolanaCluster } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
-import type { AllowedEndpoint, ProviderDeclaration } from "./endpoint";
+import {
+  type AllowedEndpoint,
+  type EndpointResource,
+  type EndpointResourceName,
+  endpointResourceNameSchema,
+  type ProviderDeclaration,
+} from "./endpoint";
 import { FIREBLOCKS } from "./fireblocks";
 import { PRIVY } from "./privy";
 
@@ -25,6 +31,7 @@ export type MatchResult =
       cluster: SolanaCluster;
       host: string;
       endpoint: AllowedEndpoint;
+      resource: EndpointResource;
     }
   | {
       allowed: false;
@@ -37,7 +44,7 @@ export type MatchResult =
 
 type PatternSegment =
   | { is: "literal"; value: string }
-  | { is: "parameter"; parameter: z.ZodType<string> };
+  | { is: "parameter"; name: EndpointResourceName; parameter: z.ZodType<string> };
 
 const segmentsSchema = z.array(z.string().regex(/^[A-Za-z0-9_-]+$/));
 
@@ -47,16 +54,20 @@ function pathSegments(path: string): string[] | null {
   return segments.success ? segments.data : null;
 }
 
+function patternSegment(endpoint: AllowedEndpoint, segment: string): PatternSegment {
+  const placeholder = /^\{(.+)\}$/.exec(segment)?.[1];
+  if (placeholder === undefined) return { is: "literal", value: segment };
+  const name = endpointResourceNameSchema.parse(placeholder);
+  const parameter = endpoint.parameters[name];
+  if (parameter === undefined) throw new Error(`${endpoint.path} declares no parameter ${name}`);
+  return { is: "parameter", name, parameter };
+}
+
 function patternSegments(endpoint: AllowedEndpoint): PatternSegment[] {
   return endpoint.path
     .slice(1)
     .split("/")
-    .map((segment) => {
-      const name = /^\{(.+)\}$/.exec(segment)?.[1];
-      return name === undefined
-        ? { is: "literal", value: segment }
-        : { is: "parameter", parameter: endpoint.parameters[name] };
-    });
+    .map((segment) => patternSegment(endpoint, segment));
 }
 
 function segmentAccepts(pattern: PatternSegment, segment: string): boolean {
@@ -95,6 +106,14 @@ function pathMatches(endpoint: AllowedEndpoint, segments: string[], query: strin
   );
 }
 
+function namedInPath(endpoint: AllowedEndpoint, segments: string[]): EndpointResource {
+  const named: Partial<Record<EndpointResourceName, string>> = {};
+  patternSegments(endpoint).forEach((pattern, index) => {
+    if (pattern.is === "parameter") named[pattern.name] = segments[index];
+  });
+  return named;
+}
+
 const jsonSchema = z.json();
 
 function hasKeysEqualIgnoringCase(value: z.infer<typeof jsonSchema>): boolean {
@@ -104,18 +123,16 @@ function hasKeysEqualIgnoringCase(value: z.infer<typeof jsonSchema>): boolean {
   return new Set(keys).size !== keys.length || Object.values(value).some(hasKeysEqualIgnoringCase);
 }
 
-function bodyAllowed(rule: z.ZodType, body: string): boolean {
+function namedInBody(rule: z.ZodType<EndpointResource>, body: string): EndpointResource | null {
   let parsed: z.infer<typeof jsonSchema>;
   try {
     parsed = jsonSchema.parse(JSON.parse(body));
   } catch {
-    return false;
+    return null;
   }
-  return (
-    JSON.stringify(parsed) === body &&
-    !hasKeysEqualIgnoringCase(parsed) &&
-    rule.safeParse(parsed).success
-  );
+  if (JSON.stringify(parsed) !== body || hasKeysEqualIgnoringCase(parsed)) return null;
+  const named = rule.safeParse(parsed);
+  return named.success ? named.data : null;
 }
 
 const clusterSchema = z.enum(SOLANA_CLUSTERS);
@@ -141,10 +158,17 @@ export function matchEndpoint(request: ProviderRequest): MatchResult {
   );
   if (candidates.length === 0) return { allowed: false, code: "endpoint_not_allowed" };
 
-  const endpoint = candidates.find(
-    (candidate) => candidate.body === undefined || bodyAllowed(candidate.body, request.body)
-  );
-  if (endpoint === undefined) return { allowed: false, code: "body_not_allowed" };
-
-  return { allowed: true, provider: provider.data, cluster: cluster.data, host, endpoint };
+  for (const endpoint of candidates) {
+    const inBody = endpoint.body === undefined ? {} : namedInBody(endpoint.body, request.body);
+    if (inBody === null) continue;
+    return {
+      allowed: true,
+      provider: provider.data,
+      cluster: cluster.data,
+      host,
+      endpoint,
+      resource: { ...namedInPath(endpoint, segments), ...inBody },
+    };
+  }
+  return { allowed: false, code: "body_not_allowed" };
 }

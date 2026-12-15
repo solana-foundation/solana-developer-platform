@@ -8,6 +8,7 @@ import {
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_IN_FLIGHT_STATUSES,
   PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_LIVE_STATUSES,
 } from "@sdp/types/payments";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import {
   type Address,
   address,
@@ -685,7 +686,11 @@ async function finishIfConfirmed(
   });
 }
 
-/** Whether an authorize build was submitted longer ago than `authorizing` may last. */
+/**
+ * Whether an authorize build was submitted longer ago than `authorizing` may last. An unreadable
+ * `submitted_at` is never past the timeout, so the subscription stays `authorizing` for the
+ * delegation read rather than returning to `pending_authorization`.
+ */
 export function isAuthorizationPastTimeout(
   build: Pick<PaymentSubscriptionPreparedTransactionRow, "operation" | "submitted_at">,
   now: Date
@@ -693,7 +698,7 @@ export function isAuthorizationPastTimeout(
   return (
     build.operation === "authorize" &&
     build.submitted_at !== null &&
-    Date.parse(build.submitted_at) < now.getTime() - AUTHORIZING_STALE_AFTER_MS
+    parseStoredTimestamp(build.submitted_at) < now.getTime() - AUTHORIZING_STALE_AFTER_MS
   );
 }
 

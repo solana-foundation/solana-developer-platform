@@ -1236,6 +1236,52 @@ describe("PaymentSubscriptionsRepository direct collections (postgres)", () => {
     expect(await listDue()).toEqual([]);
   });
 
+  it("reads stored due and attempt times as instants, whatever their precision or offset", async () => {
+    const setDue = (subscriptionId: string, dueAt: string) =>
+      getDb(env).execute(
+        "UPDATE payment_subscriptions SET next_collection_due_at = ? WHERE id = ?",
+        [dueAt, subscriptionId]
+      );
+    // Each equals the cutoff instant, though its text sorts after it.
+    const secondPrecision = await seedDirect();
+    await setDue(secondPrecision, "2026-12-01T00:00:00Z");
+    const offset = await seedDirect();
+    await setDue(offset, "2026-12-01T05:30:00+05:30");
+    // An offset-free legacy value is UTC, one millisecond past the cutoff.
+    const late = await seedDirect();
+    await setDue(late, "2026-12-01 00:00:00.001");
+    // A failed attempt stamped with an offset: its backoff ended at 00:45Z.
+    const failed = await seedDirect();
+    await seedDirectAttempt({
+      id: "psca_direct_failed_offset",
+      subscriptionId: failed,
+      status: "failed",
+      updatedAt: "2026-12-01T06:15:00+05:30",
+    });
+    // An in-flight attempt stamped with an offset went stale at 00:30Z.
+    const stale = await seedDirect();
+    await seedDirectAttempt({
+      id: "psca_direct_stale_offset",
+      subscriptionId: stale,
+      status: "processing",
+      updatedAt: "2026-12-01T06:00:00+05:30",
+    });
+
+    const due = await repo.listDueDirectSubscriptions({
+      environment,
+      dueBefore: "2026-12-01T00:00:00.000Z",
+      retryBefore: "2026-12-01T01:00:00.000Z",
+      limit: 10,
+    });
+    expect(due.map((row) => row.id).sort()).toEqual([secondPrecision, offset, failed].sort());
+    const recoverable = await repo.listRecoverableDirectCollections({
+      environment,
+      staleBefore: "2026-12-01T01:00:00.000Z",
+      limit: 10,
+    });
+    expect(recoverable.map((row) => row.id)).toEqual([stale]);
+  });
+
   it("leaves a deferred subscription out of the due list until its retry time", async () => {
     const subscriptionId = await seedDirect();
     const listDue = async (dueBefore: string) =>

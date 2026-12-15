@@ -46,19 +46,21 @@ describe("assertVaultDepositEligible", () => {
     expect(check).toHaveBeenCalledWith(runtime, input);
   });
 
-  it("refuses an ineligible wallet with the provider's own reason, as a caller-fault 400", async () => {
+  it("reports an eligibility conflict without disclosing the wallet restriction", async () => {
+    const reason = "This wallet is currently ineligible to receive shares of this fund.";
     const client = Object.assign(Object.create(baseClient), {
       checkDepositEligibility: vi.fn().mockResolvedValue({
         eligible: false,
-        reason: "This wallet is not registered with WisdomTree Connect.",
+        reason,
+        restriction: "fund_frozen",
       }),
     });
-    const refusal = await assertVaultDepositEligible(client, runtime, input).then(
-      () => undefined,
-      (error: unknown) => error
-    );
-    expect(refusal).toBeInstanceOf(AppError);
-    expect((refusal as AppError).message).toMatch(/not registered with WisdomTree Connect/);
+    await expect(assertVaultDepositEligible(client, runtime, input)).rejects.toMatchObject({
+      statusCode: 409,
+      code: "CONFLICT",
+      message: reason,
+      details: { provider: "wisdomtree", owner: input.owner, reason: "deposit_ineligible" },
+    });
   });
 
   it("propagates a provider outage rather than failing open", async () => {

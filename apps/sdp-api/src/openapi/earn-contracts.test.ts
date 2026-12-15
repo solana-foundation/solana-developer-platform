@@ -53,6 +53,24 @@ describe("Earn API contract coverage", () => {
     }
   });
 
+  it("documents a generic deposit conflict and keeps the freeze restriction internal", () => {
+    const internal = createOpenApiDocument();
+    const published = createPublicOpenApiDocument({ releaseChannel: "experimental" });
+    expect(internal.paths["/v1/earn/deposit-eligibility"]?.get?.responses[200]).toHaveProperty(
+      "content.application/json.schema.properties.data.properties.restriction.enum",
+      ["fund_frozen"]
+    );
+    expect(JSON.stringify(published)).not.toContain("fund_frozen");
+    for (const path of ["/v1/earn/deposit", "/v1/operations/{operationId}/refresh"]) {
+      const responses = published.paths[path]?.post?.responses;
+      expect(responses?.[409]).toHaveProperty(
+        "description",
+        expect.stringContaining("deposit_ineligible")
+      );
+      expect(JSON.stringify(responses?.[400])).not.toContain("deposit_ineligible");
+    }
+  });
+
   it("groups every Earn operation and follows the module release channel", () => {
     const groups = new Set<string>();
     let operationCount = 0;

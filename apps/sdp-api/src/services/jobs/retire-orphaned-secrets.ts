@@ -66,9 +66,6 @@ export async function retireOrphanedSecrets(
     }
 
     try {
-      if (row.storage_backend !== "gcp_secret_manager") {
-        throw new Error(`Unknown credential storage backend: ${row.storage_backend}`);
-      }
       await destroyCredentialVersion(env, row.secret_version_ref);
       await repo.deleteRetirement(row.id);
       result.retired += 1;

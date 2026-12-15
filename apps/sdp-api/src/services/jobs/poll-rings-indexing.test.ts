@@ -134,12 +134,10 @@ describe("pollRingsIndexing", () => {
     const credentialId = "pcred_hr_job_test";
     const secretRef = `projects/sdp-test/secrets/sdp-provider-credentials-${credentialId}`;
     const stored = {
-      storageBackend: "gcp_secret_manager",
       secretRef,
       secretVersionRef: `${secretRef}/versions/1`,
     } as const;
     vi.spyOn(credentialSecretStore, "createCredentialSecretStore").mockReturnValue({
-      storageBackend: "gcp_secret_manager",
       write: async () => stored,
       read: async () => ({
         solanaRpcUrl: "https://solana-rpc.mock.invalid",
@@ -147,7 +145,7 @@ describe("pollRingsIndexing", () => {
         proverUrl: "https://prover.mock.invalid",
       }),
       destroyVersion: async () => {},
-      predictFirstVersionRef: () => null,
+      predictFirstVersionRef: () => stored.secretVersionRef,
     });
     const credential = await new ProviderCredentialStore(db).insertCredential({
       id: credentialId,

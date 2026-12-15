@@ -99,6 +99,7 @@ vi.mock("@/services/payments/recurring-payments/shared", async (importOriginal) 
 });
 
 const {
+  isAuthorizationPastTimeout,
   preparedTransactionFinish,
   settleSubscriptionAuthorization,
   submitSubscriptionPreparedTransaction,
@@ -551,6 +552,24 @@ describe("preparedTransactionFinish", () => {
     ["pending", "authorize", null],
   ] as const)("finishes a %s %s send as the one mapping says", (outcome, operation, expected) => {
     expect(preparedTransactionFinish(outcome, operation)).toEqual(expected);
+  });
+});
+
+describe("isAuthorizationPastTimeout", () => {
+  const now = new Date("2026-12-08T12:00:00.000Z");
+  const authorize = (submitted_at: string | null) => ({
+    operation: "authorize" as const,
+    submitted_at,
+  });
+
+  it("compares the submit instant, reading an offset-free stamp as UTC", () => {
+    expect(isAuthorizationPastTimeout(authorize("2026-12-08 11:40:00"), now)).toBe(true);
+    expect(isAuthorizationPastTimeout(authorize("2026-12-08T17:25:00+05:30"), now)).toBe(false);
+  });
+
+  it("is never past the timeout for an unreadable or absent stamp", () => {
+    expect(isAuthorizationPastTimeout(authorize("not a timestamp"), now)).toBe(false);
+    expect(isAuthorizationPastTimeout(authorize(null), now)).toBe(false);
   });
 });
 

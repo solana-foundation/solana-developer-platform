@@ -1,135 +1,142 @@
 import { describe, expect, it } from "vitest";
 import {
-  conservativeExitNetBaseUnits,
   deriveKaminoDepositQuote,
   deriveKaminoWithdrawQuote,
-  detectDepositCapClamp,
-  exitInstructionCount,
   type KaminoDepositEstimate,
   type KaminoExitPlanObservation,
 } from "./quotes";
 
-/** A vault priced 1:1 (one share base unit per token base unit) with 1.5 units of cap. */
-function estimate(overrides: Partial<KaminoDepositEstimate> = {}): KaminoDepositEstimate {
-  return {
-    sharesOutBaseUnits: 800_000n,
+/** A 1:1 vault with 0.5 USDC remaining and a 0.01 USDC per-deposit charge. */
+function deposit(overrides: Partial<KaminoDepositEstimate> = {}) {
+  return deriveKaminoDepositQuote({
+    sharesOutBaseUnits: 400_000n,
     shareDecimals: 6,
-    tokensForSharesBaseUnits: 800_000n,
+    tokensForSharesBaseUnits: 400_000n,
     tokenDecimals: 6,
+    assetSymbol: "USDC",
     crankFundsBaseUnits: 10_000n,
     minimumDepositBaseUnits: 0n,
     depositCapBaseUnits: 1_500_000n,
-    netAumBaseUnits: 1_000_000n,
+    netAumBaseUnits: { numerator: 1_000_000n, denominator: 1n },
     sharesIssuedBaseUnits: 1_000_000n,
     ...overrides,
-  };
+  });
 }
 
-describe("detectDepositCapClamp", () => {
-  it("never reports a clamp on an uncapped vault", () => {
-    expect(detectDepositCapClamp(estimate({ depositCapBaseUnits: 0n }))).toBe(false);
-  });
-
-  it("reports a first deposit above the whole cap, clamped 1:1", () => {
-    expect(
-      detectDepositCapClamp(
-        estimate({
-          sharesIssuedBaseUnits: 0n,
-          tokensForSharesBaseUnits: 2_000_000n,
-          sharesOutBaseUnits: 1_500_000n,
-        })
-      )
-    ).toBe(true);
-    expect(
-      detectDepositCapClamp(
-        estimate({
-          sharesIssuedBaseUnits: 0n,
-          tokensForSharesBaseUnits: 1_000_000n,
-          sharesOutBaseUnits: 1_000_000n,
-        })
-      )
-    ).toBe(false);
-  });
-
-  it("leaves a deposit within the remaining cap alone", () => {
-    // 1.5 cap less 1.0 AUM leaves 0.5; 0.4 fits.
-    expect(
-      detectDepositCapClamp(
-        estimate({ tokensForSharesBaseUnits: 400_000n, sharesOutBaseUnits: 400_000n })
-      )
-    ).toBe(false);
-  });
-
-  /** Filling the remaining cap exactly is a full acceptance, not a clamp. */
-  it("does not report an exact fill of the remaining cap", () => {
-    expect(
-      detectDepositCapClamp(
-        estimate({ tokensForSharesBaseUnits: 500_000n, sharesOutBaseUnits: 500_000n })
-      )
-    ).toBe(false);
-  });
-
-  it("reports a clamp when the SDK's estimate matches the clamped prediction", () => {
-    // 0.8 requested against 0.5 remaining: the SDK prices 0.5.
-    expect(detectDepositCapClamp(estimate({ sharesOutBaseUnits: 500_000n }))).toBe(true);
-  });
-
-  /**
-   * The replica of the SDK's AUM can drift by a lamport (it vests rewards
-   * against wall-clock time). A mismatch must withhold the issue, never invent it.
-   */
-  it("withholds the issue when the estimate matches neither prediction", () => {
-    expect(detectDepositCapClamp(estimate({ sharesOutBaseUnits: 499_999n }))).toBe(false);
-  });
-
-  it("reports a full vault, where the estimate is zero", () => {
-    expect(
-      detectDepositCapClamp(estimate({ netAumBaseUnits: 1_500_000n, sharesOutBaseUnits: 0n }))
-    ).toBe(true);
-  });
-});
-
 describe("deriveKaminoDepositQuote", () => {
-  it("formats the estimate at share decimals with no issues on a clean quote", () => {
-    expect(deriveKaminoDepositQuote(estimate())).toEqual({
-      sharesOut: "0.8",
-      shareDecimals: 6,
-      issues: [],
-    });
+  it("formats a clean estimate at the share mint scale", () => {
+    expect(deposit()).toEqual({ sharesOut: "0.4", shareDecimals: 6, issues: [] });
   });
 
-  it("reports both the clamp and the empty mint on a full vault", () => {
-    const quote = deriveKaminoDepositQuote(
-      estimate({ netAumBaseUnits: 1_500_000n, sharesOutBaseUnits: 0n })
-    );
-    expect(quote.sharesOut).toBe("0");
-    expect(quote.issues.map((issue) => issue.code)).toEqual([
-      "DEPOSIT_CAP_EXCEEDED",
-      "ZERO_SHARES_OUT",
+  it("accepts an exact fill and includes crank funds in the maximum request", () => {
+    const fill = { sharesOutBaseUnits: 500_000n, tokensForSharesBaseUnits: 500_000n };
+    expect(deposit(fill).issues).toEqual([]);
+    expect(deposit({ ...fill, tokensForSharesBaseUnits: 500_001n }).issues).toEqual([
+      { code: "DEPOSIT_CAP_EXCEEDED", message: "Deposit up to 0.51 USDC right now." },
     ]);
   });
 
-  it("reports an amount the crank funds consume as minting nothing", () => {
-    const quote = deriveKaminoDepositQuote(
-      estimate({ tokensForSharesBaseUnits: -5n, sharesOutBaseUnits: 0n })
-    );
-    expect(quote.issues.map((issue) => issue.code)).toEqual(["ZERO_SHARES_OUT"]);
+  it("treats a zero cap as unlimited", () => {
+    expect(
+      deposit({
+        depositCapBaseUnits: 0n,
+        tokensForSharesBaseUnits: 900_000n,
+        sharesOutBaseUnits: 900_000n,
+      }).issues
+    ).toEqual([]);
   });
 
-  it("reports a deposit below the vault minimum after crank funding", () => {
-    const quote = deriveKaminoDepositQuote(
-      estimate({
-        tokensForSharesBaseUnits: 99_999n,
-        crankFundsBaseUnits: 5_000n,
-        minimumDepositBaseUnits: 100_000n,
-      })
-    );
-    expect(quote.issues).toContainEqual({
-      code: "DEPOSIT_BELOW_MINIMUM",
-      message:
-        "Kamino requires at least 0.1 vault tokens after its crank-fund charge. " +
-        "Increase the requested deposit to at least 0.105.",
-    });
+  it("checks a first deposit 1:1 against the whole cap", () => {
+    const first = {
+      netAumBaseUnits: { numerator: 0n, denominator: 1n },
+      sharesIssuedBaseUnits: 0n,
+      sharesOutBaseUnits: 1_500_000n,
+    };
+    expect(deposit({ ...first, tokensForSharesBaseUnits: 1_500_000n }).issues).toEqual([]);
+    expect(deposit({ ...first, tokensForSharesBaseUnits: 1_500_001n }).issues).toEqual([
+      { code: "DEPOSIT_CAP_EXCEEDED", message: "Deposit up to 1.51 USDC right now." },
+    ]);
+  });
+
+  it("catches a cap reduction even if both amounts mint the same whole shares", () => {
+    const capped = {
+      netAumBaseUnits: { numerator: 1_100_000n, denominator: 1n },
+      depositCapBaseUnits: 1_650_000n,
+      tokensForSharesBaseUnits: 550_001n,
+      sharesOutBaseUnits: 500_000n,
+    };
+    expect(deposit(capped).issues).toEqual([
+      { code: "DEPOSIT_CAP_EXCEEDED", message: "Deposit up to 0.56 USDC right now." },
+    ]);
+    expect(deposit({ ...capped, minimumDepositBaseUnits: 550_001n }).issues).toEqual([
+      {
+        code: "DEPOSIT_CAP_EXCEEDED",
+        message: "Deposits are unavailable. Try again later.",
+      },
+    ]);
+  });
+
+  it("gives one reason when a full vault would also mint zero shares", () => {
+    expect(deposit({ depositCapBaseUnits: 900_000n, sharesOutBaseUnits: 0n }).issues).toEqual([
+      {
+        code: "DEPOSIT_CAP_EXCEEDED",
+        message: "Deposits are unavailable. Try again later.",
+      },
+    ]);
+  });
+
+  it("includes the charge in the minimum and accepts equality", () => {
+    const below = { minimumDepositBaseUnits: 400_001n, crankFundsBaseUnits: 5_000n };
+    expect(deposit(below).issues).toEqual([
+      { code: "DEPOSIT_BELOW_MINIMUM", message: "Deposit at least 0.405001 USDC." },
+    ]);
+    expect(deposit({ minimumDepositBaseUnits: 400_000n }).issues).toEqual([]);
+  });
+
+  it("checks the rounded token debit against the minimum using fractional AUM", () => {
+    // At 1100.1 assets per 1000 shares, 1000 buys 908 shares. The program
+    // charges ceil(1100.1 * 908 / 1000) = 999. One more atom buys 909.
+    const priced = {
+      netAumBaseUnits: { numerator: 11_001n, denominator: 10n },
+      sharesIssuedBaseUnits: 1_000n,
+      minimumDepositBaseUnits: 1_000n,
+      crankFundsBaseUnits: 2n,
+    };
+    expect(
+      deposit({ ...priced, tokensForSharesBaseUnits: 1_000n, sharesOutBaseUnits: 908n }).issues
+    ).toEqual([{ code: "DEPOSIT_BELOW_MINIMUM", message: "Deposit at least 0.001003 USDC." }]);
+    expect(
+      deposit({ ...priced, tokensForSharesBaseUnits: 1_001n, sharesOutBaseUnits: 909n }).issues
+    ).toEqual([]);
+  });
+
+  it.each([-5n, 0n, 1n])(
+    "counts the charge and one whole share unit for %s net atoms",
+    (tokens) => {
+      expect(
+        deposit({
+          tokensForSharesBaseUnits: tokens,
+          sharesOutBaseUnits: 0n,
+          sharesIssuedBaseUnits: 500_000n,
+          assetSymbol: null,
+        }).issues
+      ).toEqual([{ code: "ZERO_SHARES_OUT", message: "Deposit at least 0.010002 tokens." }]);
+    }
+  );
+
+  it("withholds speculative limits on a pricing mismatch or a reward tick", () => {
+    expect(
+      deposit({ tokensForSharesBaseUnits: 800_000n, sharesOutBaseUnits: 499_999n }).issues
+    ).toEqual([]);
+    expect(deposit({ netAumBaseUnits: null, sharesOutBaseUnits: 0n }).issues).toEqual([
+      {
+        code: "ZERO_SHARES_OUT",
+        message: "This deposit would give you no shares.",
+      },
+    ]);
+    expect(deposit({ netAumBaseUnits: null, minimumDepositBaseUnits: 500_000n }).issues).toEqual([
+      { code: "DEPOSIT_BELOW_MINIMUM", message: "This deposit is below the vault minimum." },
+    ]);
   });
 });
 
@@ -137,121 +144,94 @@ function observation(
   overrides: Partial<KaminoExitPlanObservation> = {}
 ): KaminoExitPlanObservation {
   return {
-    netBaseUnits: 1_000_000n,
-    flatPenaltyBaseUnits: 10n,
-    legNetBaseUnits: [],
+    instructionNets: [1_000_000n],
     remainingBaseUnits: 0n,
-    minimumWithdrawalBaseUnits: 0n,
+    minimumWithdrawalBaseUnits: 1_000n,
     assetDecimals: 6,
+    assetSymbol: "USDC",
     ...overrides,
   };
 }
 
-describe("conservativeExitNetBaseUnits", () => {
-  it("emits one instruction for an exit the idle liquidity covers", () => {
-    expect(exitInstructionCount([])).toBe(1);
-    expect(exitInstructionCount([1_000_000n])).toBe(1);
-    expect(exitInstructionCount([500_000n, 300_000n, 200_000n])).toBe(3);
-  });
-
-  it("leaves a single-instruction exit at the SDK's net", () => {
-    expect(conservativeExitNetBaseUnits(observation())).toBe(1_000_000n);
-    expect(conservativeExitNetBaseUnits(observation({ legNetBaseUnits: [1_000_000n] }))).toBe(
-      1_000_000n
+describe("deriveKaminoWithdrawQuote", () => {
+  it("counts each payout once when every part clears the minimum", () => {
+    expect(deriveKaminoWithdrawQuote(observation({ instructionNets: [998_999n, 1_001n] }))).toEqual(
+      { assetsOut: "1", assetDecimals: 6, issues: [] }
     );
   });
 
-  /** (N - 1) x flat for the per-instruction floor, plus (N - 1) for per-instruction rounding. */
-  it("subtracts the per-instruction penalty bound for a split exit", () => {
-    expect(
-      conservativeExitNetBaseUnits(observation({ legNetBaseUnits: [400_000n, 300_000n, 300_000n] }))
-    ).toBe(1_000_000n - 2n * 11n);
-  });
-
-  it("floors at zero rather than going negative", () => {
-    expect(
-      conservativeExitNetBaseUnits(
-        observation({ netBaseUnits: 15n, legNetBaseUnits: [5n, 5n, 5n] })
-      )
-    ).toBe(0n);
-  });
-});
-
-describe("deriveKaminoWithdrawQuote", () => {
-  it("formats the conservative net at token decimals with no issues on a clean quote", () => {
-    expect(
-      deriveKaminoWithdrawQuote(observation({ legNetBaseUnits: [600_000n, 400_000n] }))
-    ).toEqual({
-      assetsOut: "0.999989",
-      assetDecimals: 6,
-      issues: [],
-    });
-  });
-
-  it("names how much of the exit the vault and reserves can cover when liquidity is short", () => {
+  it("reports available liquidity without suggesting a larger amount", () => {
     const quote = deriveKaminoWithdrawQuote(observation({ remainingBaseUnits: 250_000n }));
     expect(quote.issues).toEqual([
       {
         code: "INSUFFICIENT_WITHDRAWAL_LIQUIDITY",
-        message: expect.stringContaining("can cover 0.75 of the 1 this exit needs"),
+        message: "Only 0.75 USDC is available. Try a smaller amount.",
       },
     ]);
   });
 
-  it("reports an exit the penalties consume", () => {
-    const quote = deriveKaminoWithdrawQuote(observation({ netBaseUnits: 0n }));
+  it.each([0n, 1n, 1_000n])(
+    "does not suggest a smaller withdrawal when only %s atoms are available",
+    (available) => {
+      const quote = deriveKaminoWithdrawQuote(
+        observation({ remainingBaseUnits: 1_000_000n - available })
+      );
+      expect(quote.issues).toEqual([
+        {
+          code: "INSUFFICIENT_WITHDRAWAL_LIQUIDITY",
+          message: "Too little is available to withdraw. Try again later.",
+        },
+      ]);
+    }
+  );
+
+  it("reports a withdrawal that fees consume", () => {
+    const quote = deriveKaminoWithdrawQuote(
+      observation({ instructionNets: [0n], minimumWithdrawalBaseUnits: 0n })
+    );
     expect(quote.assetsOut).toBe("0");
-    expect(quote.issues.map((issue) => issue.code)).toEqual(["ZERO_ASSETS_OUT"]);
+    expect(quote.issues).toEqual([
+      {
+        code: "ZERO_ASSETS_OUT",
+        message: "Nothing remains after fees. Try a larger amount.",
+      },
+    ]);
   });
 
-  it("reports a split exit whose smallest leg is at or below the minimum, even when the aggregate clears it", () => {
+  it("explains a zero payout on one part when the vault has no minimum", () => {
     const quote = deriveKaminoWithdrawQuote(
-      observation({
-        netBaseUnits: 1_000_000n,
-        legNetBaseUnits: [995_000n, 5_000n],
-        minimumWithdrawalBaseUnits: 5_000n,
-      })
+      observation({ instructionNets: [1_000_000n, 0n], minimumWithdrawalBaseUnits: 0n })
     );
     expect(quote.issues).toEqual([
       {
         code: "BELOW_MINIMUM_WITHDRAWAL",
-        message: expect.stringContaining("one leg would return 0.005"),
+        message: "One part would pay nothing. Try a different amount.",
       },
     ]);
-    expect(quote.issues[0]?.message).toContain("per withdraw instruction");
   });
 
-  it("accepts a split exit whose every leg clears the minimum", () => {
-    expect(
-      deriveKaminoWithdrawQuote(
-        observation({
-          netBaseUnits: 1_000_000n,
-          legNetBaseUnits: [994_999n, 5_001n],
-          minimumWithdrawalBaseUnits: 5_000n,
-        })
-      ).issues
-    ).toEqual([]);
-  });
-
-  it("counts the idle-liquidity leg as an instruction when the plan draws on it", () => {
-    expect(exitInstructionCount([700_000n, 300_000n])).toBe(2);
-    expect(exitInstructionCount([])).toBe(1);
-  });
-
-  it("reports a net at or below the vault's minimum withdrawal", () => {
-    const quote = deriveKaminoWithdrawQuote(
-      observation({ netBaseUnits: 5_000n, minimumWithdrawalBaseUnits: 5_000n })
-    );
+  it.each([0n, 999n, 1_000n])("checks each split payout, including %s atoms", (short) => {
+    const quote = deriveKaminoWithdrawQuote(observation({ instructionNets: [999_000n, short] }));
     expect(quote.issues).toEqual([
       {
         code: "BELOW_MINIMUM_WITHDRAWAL",
-        message: expect.stringContaining("minimum withdrawal of 0.005"),
+        message: "Each part must exceed 0.001 USDC after fees. Try a different amount.",
+      },
+    ]);
+  });
+
+  it("uses a strict, vault-specific minimum in the payout token", () => {
+    const input = { assetSymbol: "USDG", minimumWithdrawalBaseUnits: 10n };
+    expect(
+      deriveKaminoWithdrawQuote(observation({ ...input, instructionNets: [10n] })).issues
+    ).toEqual([
+      {
+        code: "BELOW_MINIMUM_WITHDRAWAL",
+        message: "Withdraw more than 0.00001 USDG after fees.",
       },
     ]);
     expect(
-      deriveKaminoWithdrawQuote(
-        observation({ netBaseUnits: 5_001n, minimumWithdrawalBaseUnits: 5_000n })
-      ).issues
+      deriveKaminoWithdrawQuote(observation({ ...input, instructionNets: [11n] })).issues
     ).toEqual([]);
   });
 });

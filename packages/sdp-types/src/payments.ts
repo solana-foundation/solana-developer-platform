@@ -2,7 +2,6 @@ import type { Address } from "@solana/addresses";
 import { z } from "zod";
 import type {
   CustodyProvider,
-  CustodyWalletAggregate,
   CustodyWalletTokenBalance,
   StagedProviderRefusalReason,
 } from "./custody";
@@ -45,15 +44,6 @@ export interface PaymentsDashboardWallet {
 export interface PaymentsDashboardWalletsEnvelope {
   data?: {
     wallets?: PaymentsDashboardWallet[];
-  };
-  error?: {
-    message?: string;
-  };
-}
-
-export interface PaymentsWalletAggregateEnvelope {
-  data?: {
-    aggregate?: CustodyWalletAggregate;
   };
   error?: {
     message?: string;

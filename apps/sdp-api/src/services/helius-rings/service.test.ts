@@ -274,7 +274,7 @@ describe("HeliusRingsService", () => {
       label: "Service test",
       scope: "project",
       source: "stored",
-      stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "test-only" },
+      stored: { secretRef: `projects/sdp-test/secrets/${credentialId}` },
       credentialFingerprint: null,
       displayMetadata: {},
       version: 1,

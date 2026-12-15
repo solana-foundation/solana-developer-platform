@@ -153,7 +153,6 @@ async function seedScope(): Promise<void> {
       connectionId: CONNECTION_ID,
       credentialId: CREDENTIAL_ID,
       createdBy: USER_ID,
-      stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "ciphertext" },
       providerAccountFingerprint: "sha256:compat",
       lastCheckStatus: "success",
       wallets: [

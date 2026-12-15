@@ -2,6 +2,7 @@ import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import {
+  projectReceiptHoldingsFromPositions,
   receiptHoldingsFromPositions,
   receiptHoldingValue,
   receiptTokensFromStrategies,
@@ -71,6 +72,62 @@ describe("receiptHoldingsFromPositions", () => {
       holding("MintA", "5", "5.01"),
     ]);
     expect(holdings.get("MintA")).toEqual({ label: "Steakhouse USDC", tokenMint: "UsdcMint" });
+  });
+});
+
+describe("projectReceiptHoldingsFromPositions", () => {
+  const ADDRESSES = new Map([
+    ["cwlt_a", "AddressA"],
+    ["cwlt_b", "AddressB"],
+    ["cwlt_a2", "AddressA"],
+  ]);
+  const inWallet = (walletId: string, shares?: string, tokenValue?: string) => ({
+    ...holding("MintA", shares, tokenValue),
+    source: { walletId },
+  });
+  const nameOnly = { label: "Steakhouse USDC", tokenMint: "UsdcMint" };
+
+  it("sums one mint's shares and value across wallets", () => {
+    const holdings = projectReceiptHoldingsFromPositions(
+      [inWallet("cwlt_a", "3", "3.03"), inWallet("cwlt_b", "1.771955", "1.79")],
+      ADDRESSES
+    );
+    expect(holdings.get("MintA")).toEqual({ ...nameOnly, shares: "4.771955", tokenValue: "4.82" });
+  });
+
+  it("keeps the name but no figures when a wallet holds the mint twice or a read failed", () => {
+    const reopened = projectReceiptHoldingsFromPositions(
+      [inWallet("cwlt_a", "3", "3.03"), inWallet("cwlt_a", "3", "3.03")],
+      ADDRESSES
+    );
+    expect(reopened.get("MintA")).toEqual(nameOnly);
+    const unread = projectReceiptHoldingsFromPositions(
+      [inWallet("cwlt_a", "3", "3.03"), inWallet("cwlt_b", "1")],
+      ADDRESSES
+    );
+    expect(unread.get("MintA")).toEqual(nameOnly);
+  });
+
+  // Both positions read the same on-chain shares; summing them would count $5 as $10.
+  it("states no figures when two custody wallets on one address hold the mint", () => {
+    const holdings = projectReceiptHoldingsFromPositions(
+      [inWallet("cwlt_a", "5", "5"), inWallet("cwlt_a2", "5", "5")],
+      ADDRESSES
+    );
+    expect(holdings.get("MintA")).toEqual(nameOnly);
+  });
+
+  it("states no figures for a holding outside the project's custody wallets", () => {
+    const outside = projectReceiptHoldingsFromPositions(
+      [{ ...holding("MintA", "3", "3.03"), source: { ownerAddress: "Owner111" } }],
+      ADDRESSES
+    );
+    expect(outside.get("MintA")).toEqual(nameOnly);
+    const unlisted = projectReceiptHoldingsFromPositions(
+      [inWallet("cwlt_gone", "3", "3.03")],
+      ADDRESSES
+    );
+    expect(unlisted.get("MintA")).toEqual(nameOnly);
   });
 });
 

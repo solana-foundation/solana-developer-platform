@@ -3,6 +3,7 @@ import { RpcUnavailableError } from "@sdp/rpc/errors";
 import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { EARN_LIVE_VAULT_WITHDRAWAL_REQUEST_STATUSES } from "@sdp/types/earn";
+import { EARN_DEPOSIT_INELIGIBLE_MESSAGE } from "@sdp/types/earn-deposit-eligibility";
 import * as earnShelf from "@sdp/types/earn-shelf";
 import {
   EARN_WITHDRAWAL_ROUTES,
@@ -83,6 +84,8 @@ import type {
 } from "@/services/earn/vault-wallet.service";
 import * as vaultWallet from "@/services/earn/vault-wallet.service";
 import * as operationsService from "@/services/operations.service";
+import * as sponsorshipService from "@/services/sponsorship.service";
+import { clerkHeaders } from "@/test/helpers/clerk";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
@@ -104,6 +107,13 @@ import { reconcileOperations } from "@/test/helpers/reconcile-operations";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 import type { Env } from "@/types/env";
+
+// Seeded rows stand in for confirmed figures: the metrics refresh coverage
+// policy is swapped out so a covered row is not inserted awaiting_metrics.
+vi.mock("@/services/earn/strategy-figure-freshness", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/earn/strategy-figure-freshness")>()),
+  isCoveredByMetricsRefresh: vi.fn(() => false),
+}));
 
 /**
  * Rewrite a stored intent as only a later revision could have written it. The immutability
@@ -380,6 +390,7 @@ async function seedOperationScope(environment: SdpEnvironment) {
     environment,
   });
   const strategy = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
+    observedAt: new Date().toISOString(),
     provider: "kamino",
     providerReference: VAULT,
     name: "Test strategy",
@@ -534,6 +545,13 @@ const depositBody = (value: string) => ({
   amount: { mint: TOKEN, value },
 });
 
+const invalidTokenAmounts = [
+  ["1.0000001", "USDC supports up to 6 decimal places."],
+  [`0.${"0".repeat(99)}1`, "USDC supports up to 6 decimal places."],
+  ["18446744073709.551616", "This amount is too large for USDC."],
+  ["9".repeat(80), "This amount is too large for USDC."],
+] as const;
+
 async function prepare() {
   const response = await request("earn/deposit", "POST", depositBody("10"), "prepare-one");
   expect(response.status, await response.clone().text()).toBe(202);
@@ -576,7 +594,7 @@ async function seedOperationCustodyWallet(tag: string, environment: SdpEnvironme
   return walletId;
 }
 
-/** Keep real shelf/TVL decisions while this suite stubs only transaction I/O. */
+/** Seed a real shelf entry at the requested TVL. */
 async function seedMainnetTvl(tvlUsd: number) {
   await seedOperationScope("production");
   const entry = earnShelf
@@ -590,17 +608,81 @@ async function seedMainnetTvl(tvlUsd: number) {
   return entry.providerReference;
 }
 
+async function seedAdmittedMainnetStrategy() {
+  await seedMainnetTvl(10_000_000);
+  // An undeclared jurisdiction would independently block the worker.
+  await getDb(env).execute(
+    `UPDATE organizations
+        SET jurisdiction_country_code = 'AE', terms_accepted_version = 'test',
+            mainnet_requested_at = sdp_iso_now(), mainnet_requested_by_user_id = ?
+      WHERE id = ?`,
+    [tenant.user.id, tenant.org.id]
+  );
+  vi.mocked(catalogue.isStrategyRowOnShelf).mockRestore();
+  vi.mocked(admission.assertVaultDepositAdmissible).mockRestore();
+  vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
+}
+
+async function pauseStrategy() {
+  await getDb(env).execute(
+    "UPDATE earn_strategies SET status = 'paused' WHERE id = ? AND status = 'active'",
+    [strategyId]
+  );
+}
+
 async function updateMainnetTvl(tvlUsd: number) {
   const repo = createPostgresEarnRepository(getDb(env));
   const strategy = await repo.getStrategyById(strategyId);
   if (strategy === null) throw new Error("Expected the mainnet strategy fixture");
   await repo.updateStrategyMetrics({
+    observedAt: new Date().toISOString(),
+    confirmableStrategyId: null,
     provider: "kamino",
     providerReference: strategy.provider_reference,
     environment: "production",
     currentApy: "0.04",
     riskMetadata: { tvlUsd },
   });
+}
+
+/**
+ * A catalogue pass whose provider read started at `observedAt` and whose write
+ * lands now: the slow-response case. It reports the strategy as it was when
+ * the read started.
+ */
+async function lateCatalogueWrite(observedAt: string, tvlUsd: number) {
+  const repo = createPostgresEarnRepository(getDb(env));
+  const strategy = await repo.getStrategyById(strategyId);
+  if (strategy === null) throw new Error("Expected the mainnet strategy fixture");
+  await repo.upsertStrategies([
+    {
+      provider: "kamino",
+      providerReference: strategy.provider_reference,
+      name: strategy.name,
+      sourceKind: strategy.source_kind,
+      underlyingSource: strategy.underlying_source,
+      depositMints: strategy.deposit_mints,
+      shareMint: strategy.share_mint,
+      apyType: strategy.apy_type,
+      currentApy: "0.05",
+      liquidityTerm: strategy.liquidity_term,
+      redemptionDelayDays: strategy.redemption_delay_days,
+      riskMetadata: { tvlUsd },
+      status: "active",
+      hostCluster: strategy.host_cluster,
+      environment: "production",
+      observedAt,
+    },
+  ]);
+}
+
+/** Catalogue read starts, metrics drop TVL below the floor, the catalogue write lands. */
+async function interleaveLateCatalogueAboveFloor() {
+  const catalogueReadStartedAt = new Date(Date.now() - 1_000).toISOString();
+  await updateMainnetTvl(9_999_999.99);
+  await lateCatalogueWrite(catalogueReadStartedAt, 50_000_000);
+  const row = await createPostgresEarnRepository(getDb(env)).getStrategyById(strategyId);
+  expect(row?.risk_metadata.tvlUsd).toBe(9_999_999.99);
 }
 
 describe("Earn core operation HTTP flow", () => {
@@ -651,6 +733,80 @@ describe("Earn core operation HTTP flow", () => {
       { organizationId: tenant.org.id, projectId: tenant.project.id, database: expect.anything() }
     );
     expect(mocks.build).not.toHaveBeenCalled();
+    expect(mocks.sign).not.toHaveBeenCalled();
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it("shows a verified freeze only to the dashboard session for the custody wallet", async () => {
+    const walletId = await seedOperationCustodyWallet("frozen_fund");
+    const path = `earn/deposit-eligibility?strategyId=${strategyId}&walletId=${walletId}`;
+    const reason = EARN_DEPOSIT_INELIGIBLE_MESSAGE;
+    vi.spyOn(depositEligibility, "readVaultDepositEligibility").mockResolvedValue({
+      eligible: false,
+      reason,
+      restriction: "fund_frozen",
+    });
+    const dashboard = await app.request(
+      `/v1/${path}`,
+      { headers: clerkHeaders(tenant.token, tenant.project.id) },
+      requestEnv
+    );
+    expect(dashboard.status, await dashboard.clone().text()).toBe(200);
+    expect(dashboard.headers.get("Cache-Control")).toBe("no-store");
+    expect(await dashboard.json()).toMatchObject({
+      data: { eligible: false, reason, restriction: "fund_frozen" },
+    });
+    const partner = await request(path);
+    expect(partner.status).toBe(200);
+    expect((await partner.json()).data).toEqual({ eligible: false, reason });
+    expect(mocks.build).not.toHaveBeenCalled();
+  });
+
+  it("allows a same-key retry after a deposit eligibility conflict clears", async () => {
+    mocks.build.mockRejectedValueOnce(depositEligibility.depositIneligible("wisdomtree", owner));
+    const refused = await request("earn/deposit", "POST", depositBody("10"), "blocked-fund");
+    expect(refused.status, await refused.clone().text()).toBe(409);
+    const body = await refused.json();
+    expect(body.error.code).toBe("CONFLICT");
+    expect(body.error.message).toBe(EARN_DEPOSIT_INELIGIBLE_MESSAGE);
+    expect(body.error.details).toEqual({
+      provider: "wisdomtree",
+      owner,
+      reason: "deposit_ineligible",
+    });
+    const retry = await request("earn/deposit", "POST", depositBody("10"), "blocked-fund");
+    expect(retry.status, await retry.clone().text()).toBe(202);
+    expect(mocks.build).toHaveBeenCalledTimes(2);
+    expect(mocks.sign).not.toHaveBeenCalled();
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it("keeps the original custody preparation when refresh finds an ineligible wallet", async () => {
+    const walletId = await seedOperationCustodyWallet("blocked_refresh");
+    const deposit = await readOperation(
+      await request(
+        "earn/deposit",
+        "POST",
+        { strategyId, source: { walletId }, amount: { mint: TOKEN, value: "10" } },
+        "initial-custody-deposit"
+      )
+    );
+    const refresh = () =>
+      request(
+        `operations/${deposit.id}/refresh`,
+        "POST",
+        { actionId: deposit.actionId, version: deposit.version },
+        "blocked-refresh"
+      );
+    mocks.build.mockRejectedValueOnce(depositEligibility.depositIneligible("wisdomtree", owner));
+    const refused = await refresh();
+    expect(refused.status, await refused.clone().text()).toBe(409);
+    expect(await refused.json()).toMatchObject({
+      error: { code: "CONFLICT", details: { reason: "deposit_ineligible" } },
+    });
+    const retry = await refresh();
+    expect(retry.status, await retry.clone().text()).toBe(202);
+    expect(await readOperation(retry)).toMatchObject({ version: deposit.version + 1 });
     expect(mocks.sign).not.toHaveBeenCalled();
     expect(mocks.broadcast).not.toHaveBeenCalled();
   });
@@ -799,21 +955,57 @@ describe("Earn core operation HTTP flow", () => {
     expect(mocks.withdrawBuild).toHaveBeenCalledOnce();
   });
 
-  it("rechecks the latest TVL at submit, before creating an attempt", async () => {
-    await seedMainnetTvl(10_000_000);
+  it("hides a paused strategy until the operator resumes deposits", async () => {
+    await seedAdmittedMainnetStrategy();
+    await pauseStrategy();
+    const path = "earn/discovery?provider=kamino&includeCatalogueOnly=true";
+    const hidden = await request(path);
+    expect(await hidden.json()).toMatchObject({ data: { strategies: [], total: 0 } });
+    const refused = await request("earn/deposit", "POST", depositBody("10"), "during-pause");
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({
+      error: { code: "BAD_REQUEST", details: { strategyId, status: "paused" } },
+    });
+    expect(mocks.build).not.toHaveBeenCalled();
+
+    await getDb(env).execute(
+      "UPDATE earn_strategies SET status = 'active' WHERE id = ? AND status = 'paused'",
+      [strategyId]
+    );
+    const visible = await request(path);
+    expect(await visible.json()).toMatchObject({
+      data: { strategies: [{ id: strategyId, capabilities: { deposit: true } }], total: 1 },
+    });
+    await prepare();
+    expect(mocks.build).toHaveBeenCalledOnce();
+  });
+
+  const depositStops = [
+    {
+      change: "a TVL drop",
+      apply: () => updateMainnetTvl(9_999_999.99),
+      details: { reason: "catalogue_only", catalogueReason: "low_tvl" },
+    },
+    {
+      change: "an operator pause",
+      apply: pauseStrategy,
+      details: { status: "paused" },
+    },
+  ];
+
+  it.each(depositStops)("refuses submit after $change", async ({ apply, details }) => {
+    await seedAdmittedMainnetStrategy();
     const operation = await prepare();
-    await updateMainnetTvl(9_999_999.99);
-    vi.mocked(catalogue.isStrategyRowOnShelf).mockRestore();
-    vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
+    await apply();
     const refused = await request(
       `operations/${operation.id}/submit`,
       "POST",
       action(operation),
-      "small-vault-submit"
+      "submit-after-stop"
     );
     expect(refused.status, await refused.clone().text()).toBe(400);
     expect(await refused.json()).toMatchObject({
-      error: { code: "BAD_REQUEST", details: { reason: "catalogue_only" } },
+      error: { code: "BAD_REQUEST", details },
     });
     expect(
       await getDb(env).queryOne<{ attempts: number }>(
@@ -824,19 +1016,17 @@ describe("Earn core operation HTTP flow", () => {
     expect(mocks.broadcast).not.toHaveBeenCalled();
   });
 
-  it("rechecks a TVL drop after submit acceptance before worker broadcast", async () => {
-    await seedMainnetTvl(10_000_000);
+  it.each(depositStops)("stops worker broadcast after $change", async ({ apply }) => {
+    await seedAdmittedMainnetStrategy();
     const operation = await prepare();
     const accepted = await request(
       `operations/${operation.id}/submit`,
       "POST",
       action(operation),
-      "accepted-before-tvl-drop"
+      "accepted-before-stop"
     );
     expect(accepted.status, await accepted.clone().text()).toBe(202);
-    await updateMainnetTvl(9_999_999.99);
-    vi.mocked(catalogue.isStrategyRowOnShelf).mockRestore();
-    vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
+    await apply();
     await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
       runInClusterScope({ projectId: null, environment: "production" }, () =>
         reconcileOperations(env)
@@ -853,6 +1043,81 @@ describe("Earn core operation HTTP flow", () => {
     expect(mocks.sign).not.toHaveBeenCalled();
   });
 
+  it("refuses a deposit when a slow catalogue write lands after a below-floor metrics write", async () => {
+    await seedMainnetTvl(10_000_000);
+    await interleaveLateCatalogueAboveFloor();
+    vi.mocked(catalogue.isStrategyRowOnShelf).mockRestore();
+    vi.mocked(admission.assertVaultDepositAdmissible).mockRestore();
+    const refused = await request("earn/deposit", "POST", depositBody("10"), "late-catalogue");
+    expect(refused.status, await refused.clone().text()).toBe(400);
+    expect(await refused.json()).toMatchObject({
+      error: { details: { reason: "catalogue_only", catalogueReason: "low_tvl" } },
+    });
+    expect(mocks.build).not.toHaveBeenCalled();
+  });
+
+  it("refuses submit when a slow catalogue write lands after a below-floor metrics write", async () => {
+    await seedMainnetTvl(10_000_000);
+    const operation = await prepare();
+    await interleaveLateCatalogueAboveFloor();
+    vi.mocked(catalogue.isStrategyRowOnShelf).mockRestore();
+    vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
+    const refused = await request(
+      `operations/${operation.id}/submit`,
+      "POST",
+      action(operation),
+      "late-catalogue-submit"
+    );
+    expect(refused.status, await refused.clone().text()).toBe(400);
+    expect(await refused.json()).toMatchObject({
+      error: { details: { reason: "catalogue_only", catalogueReason: "low_tvl" } },
+    });
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it("refuses worker broadcast when a slow catalogue write lands after a below-floor metrics write", async () => {
+    await seedMainnetTvl(10_000_000);
+    const operation = await prepare();
+    const accepted = await request(
+      `operations/${operation.id}/submit`,
+      "POST",
+      action(operation),
+      "accepted-before-late-catalogue"
+    );
+    expect(accepted.status, await accepted.clone().text()).toBe(202);
+    await interleaveLateCatalogueAboveFloor();
+    vi.mocked(catalogue.isStrategyRowOnShelf).mockRestore();
+    vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
+    await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
+      runInClusterScope({ projectId: null, environment: "production" }, () =>
+        reconcileOperations(env)
+      )
+    );
+    expect(await readOperation(await request(`operations/${operation.id}`))).toMatchObject({
+      error: { code: "DEPOSIT_REFUSED" },
+    });
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+    expect(mocks.sign).not.toHaveBeenCalled();
+  });
+
+  it("refuses a deposit on figures its source stopped refreshing", async () => {
+    await seedMainnetTvl(50_000_000);
+    await getDb(env).execute(
+      "UPDATE earn_strategies SET metrics_observed_at = now() - interval '1 hour' WHERE id = ?",
+      [strategyId]
+    );
+    vi.mocked(catalogue.isStrategyRowOnShelf).mockRestore();
+    vi.mocked(admission.assertVaultDepositAdmissible).mockRestore();
+    const discovery = await request("earn/discovery?provider=kamino");
+    expect(await discovery.json()).toMatchObject({ data: { strategies: [], total: 0 } });
+    const refused = await request("earn/deposit", "POST", depositBody("10"), "stale-figures");
+    expect(refused.status, await refused.clone().text()).toBe(400);
+    expect(await refused.json()).toMatchObject({
+      error: { details: { reason: "catalogue_only", catalogueReason: "stale_tvl" } },
+    });
+    expect(mocks.build).not.toHaveBeenCalled();
+  });
+
   it("hides Ondo and refuses deposits while a disabled, delisted holding can still withdraw", async () => {
     await seedOperationScope("production");
     expect(earnShelf.isEarnProviderOnShelf("ondo")).toBe(false);
@@ -863,6 +1128,7 @@ describe("Earn core operation HTTP flow", () => {
     const usdy = wellKnownMint("USDY", "mainnet-beta");
     if (usdy === undefined) throw new Error("Expected the mainnet USDY deployment");
     const strategy = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
+      observedAt: new Date().toISOString(),
       provider: "ondo",
       providerReference: usdy,
       name: "Ondo USDY",
@@ -1684,6 +1950,29 @@ describe("Earn core operation HTTP flow", () => {
     }
   );
 
+  it("does not price SDP's input message for provider-owned execution", async () => {
+    const walletId = "cwlt_provider_execution";
+    await seedManagedCustodyWallet(getDb(env), {
+      organizationId: tenant.org.id,
+      projectId: tenant.project.id,
+      provider: "fireblocks",
+      id: walletId,
+      walletId: "fb_7",
+      publicKey: owner,
+    });
+    const operation = await readOperation(
+      await request(
+        "earn/deposit",
+        "POST",
+        { strategyId, source: { walletId }, amount: { mint: TOKEN, value: "10" } },
+        "async-fees"
+      )
+    );
+    expect(operation).toMatchObject({ nextAction: { type: "submit" }, terms: { fees: null } });
+    expect(mocks.build.mock.calls[0]?.[1].fee?.kind).toBe("provider-executed");
+    expect(clusterRpc.calls.filter(({ method }) => method === "getFeeForMessage")).toHaveLength(0);
+  });
+
   it("keeps the prepared owner transaction when the network fee is unavailable", async () => {
     clusterRpc.answer("getFeeForMessage", { context: { slot: 40 }, value: null });
 
@@ -1775,6 +2064,16 @@ describe("Earn core operation HTTP flow", () => {
     ).toEqual({ wallets: 0 });
   });
 
+  it.each(invalidTokenAmounts)(
+    "rejects an invalid direct deposit amount before exposure arithmetic: %s",
+    async (value, message) => {
+      const response = await request("earn/deposit", "POST", depositBody(value), "invalid-deposit");
+      expect(response.status, await response.clone().text()).toBe(400);
+      expect(await response.json()).toMatchObject({ error: { code: "BAD_REQUEST", message } });
+      expect(mocks.build).not.toHaveBeenCalled();
+    }
+  );
+
   it("refuses a Sandbox funding swap before building a transaction", async () => {
     const amount = { mint: WELL_KNOWN_TOKENS.USDG.mints.devnet.address, value: "10" };
     const response = await request(
@@ -1797,6 +2096,9 @@ describe("Earn core operation HTTP flow", () => {
       requestEnv = {
         ...env,
         EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
+        EARN_JUPITER_LEND_SPONSORSHIP_ENABLED: "true",
+        EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED: "true",
+        EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED: String(sourceType === "ownerAddress"),
         KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
       };
       const source =
@@ -1848,6 +2150,41 @@ describe("Earn core operation HTTP flow", () => {
       expect(mocks.broadcast).not.toHaveBeenCalled();
     }
   );
+
+  it("stops a sponsored custody swap when the project sponsor is unavailable", async () => {
+    await seedMainnetTvl(10_000_000);
+    requestEnv = {
+      ...env,
+      EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
+      EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED: "true",
+      KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
+    };
+    const walletId = await seedOperationCustodyWallet("swap", "production");
+    const sponsor = vi
+      .spyOn(sponsorshipService, "createSponsorshipFeePayment")
+      .mockImplementation(() => {
+        throw new AppError("SERVICE_UNAVAILABLE", "Sponsor unavailable");
+      });
+    const response = await request(
+      "earn/deposit",
+      "POST",
+      {
+        strategyId,
+        source: { walletId },
+        amount: { mint: WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address, value: "10" },
+      },
+      "sponsored-swap-deposit"
+    );
+    expect(response.status, await response.clone().text()).toBe(503);
+    expect(sponsor).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ actor: { type: "wallet", id: walletId } }),
+      "earn.deposit",
+      { custodyWalletId: walletId }
+    );
+    expect(mocks.build).not.toHaveBeenCalled();
+    expect(mocks.sign).not.toHaveBeenCalled();
+  });
 
   it("replays a prepared deposit at the limit and refuses new deposits before building", async () => {
     vi.spyOn(partnerDepositLimits, "resolveEarnPartnerDepositLimit").mockReturnValue({
@@ -1939,29 +2276,34 @@ describe("Earn core operation HTTP flow", () => {
     ).toEqual({ wallets: 0 });
   });
 
-  it.each(["9".repeat(80), `0.${"0".repeat(77)}1`])(
-    "rejects unsupported token withdrawal amounts before preparing an action: %s",
-    async (value) => {
-      mocks.withdrawalEnabled = true;
-      vi.spyOn(strategyMint, "strategyShareDecimals").mockResolvedValue(6);
-      mocks.readPositions.mockResolvedValue([
-        {
-          providerReference: VAULT,
-          owner,
-          tokenMint: TOKEN,
-          shareMint: SHARE,
-          cluster: "devnet",
-          shares: "10",
-          tokenValue: "30",
-        },
-      ]);
-      const positionId = generateEarnPositionId();
-      await getDb(env).execute(
-        `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
-         kind, owner_address, vault_address, share_mint, token_mint, label, activated_at)
-         VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Holding', sdp_iso_now())`,
-        [positionId, tenant.org.id, tenant.project.id, owner, VAULT, SHARE, TOKEN]
-      );
+  async function seedTokenPosition(tokenMint: string) {
+    mocks.withdrawalEnabled = true;
+    vi.spyOn(strategyMint, "strategyShareDecimals").mockResolvedValue(6);
+    mocks.readPositions.mockResolvedValue([
+      {
+        providerReference: VAULT,
+        owner,
+        tokenMint,
+        shareMint: SHARE,
+        cluster: "devnet",
+        shares: "10",
+        tokenValue: "30",
+      },
+    ]);
+    const positionId = generateEarnPositionId();
+    await getDb(env).execute(
+      `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
+       kind, owner_address, vault_address, share_mint, token_mint, label, activated_at)
+       VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Holding', sdp_iso_now())`,
+      [positionId, tenant.org.id, tenant.project.id, owner, VAULT, SHARE, tokenMint]
+    );
+    return positionId;
+  }
+
+  it.each(invalidTokenAmounts)(
+    "rejects unsupported token withdrawal amounts before reading the position on chain: %s",
+    async (value, message) => {
+      const positionId = await seedTokenPosition(TOKEN);
       const response = await request(
         "earn/withdraw",
         "POST",
@@ -1969,18 +2311,51 @@ describe("Earn core operation HTTP flow", () => {
         "unsupported-token-withdrawal"
       );
       expect(response.status, await response.clone().text()).toBe(400);
-      expect(await response.json()).toMatchObject({
-        error: {
-          code: "BAD_REQUEST",
-          message: "Withdrawal token amount is out of range or has unsupported precision",
-        },
-      });
+      expect(await response.json()).toMatchObject({ error: { code: "BAD_REQUEST", message } });
+      expect(mocks.readPositions).not.toHaveBeenCalled();
       expect(mocks.choiceReads).not.toHaveBeenCalled();
       expect(mocks.withdrawBuild).not.toHaveBeenCalled();
       expect(mocks.sign).not.toHaveBeenCalled();
       expect(mocks.broadcast).not.toHaveBeenCalled();
     }
   );
+
+  it.each([TOKEN, VAULT])("sizes a token exit from live shares for mint %s", async (mint) => {
+    const positionId = await seedTokenPosition(mint);
+    const response = await request(
+      "earn/withdraw",
+      "POST",
+      { positionId, amount: { kind: "token", mint, value: "1.0000000" } },
+      "valid-token-withdrawal"
+    );
+    expect(response.status, await response.clone().text()).toBe(202);
+    expect((await readOperation(response)).terms.inputAmount).toEqual({
+      mint: SHARE,
+      value: "0.333333",
+    });
+  });
+
+  it("reports an unreadable withdrawal balance as a retryable provider outage", async () => {
+    const positionId = await seedTokenPosition(TOKEN);
+    mocks.readPositions.mockRejectedValueOnce(
+      Object.assign(new Error("provider diagnostics"), { code: "VAULT_UNREADABLE" })
+    );
+    const response = await request(
+      "earn/withdraw",
+      "POST",
+      { positionId, amount: { kind: "all" } },
+      "unreadable-withdrawal"
+    );
+    expect(response.status, await response.clone().text()).toBe(503);
+    expect(await response.json()).toMatchObject({
+      error: {
+        code: "PROVIDER_UNAVAILABLE",
+        message: "Earn provider is temporarily unavailable. Try again.",
+      },
+    });
+    expect(mocks.choiceReads).not.toHaveBeenCalled();
+    expect(mocks.withdrawBuild).not.toHaveBeenCalled();
+  });
 
   it("prepares an existing legacy custody position withdrawal and queues it without any inline signer", async () => {
     mocks.withdrawalEnabled = true;

@@ -159,7 +159,7 @@ describe("isEarnVaultSponsorshipEnabled", () => {
     expect(isEarnVaultSponsorshipEnabled(noMainnetKora, mainnet)).toBe(false);
   });
 
-  it("limits mainnet sponsorship to direct Kamino movements", () => {
+  it("limits mainnet sponsorship to direct Kamino movements by default", () => {
     expect(isEarnVaultSponsorshipEnabled(env, mainnet)).toBe(true);
     expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, movement: "earn.withdraw" })).toBe(
       true
@@ -170,6 +170,57 @@ describe("isEarnVaultSponsorshipEnabled", () => {
     expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, provider: "veda" })).toBe(false);
     expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, provider: undefined })).toBe(false);
     expect(isEarnVaultSponsorshipEnabled(env, { ...mainnet, swapFundedDeposit: true })).toBe(false);
+  });
+
+  it.each([
+    [false, false, false],
+    [false, false, true],
+    [false, true, false],
+    [false, true, true],
+    [true, false, false],
+    [true, false, true],
+    [true, true, false],
+    [true, true, true],
+  ])(
+    "checks Jupiter Lend (%s), Jupiter Lend swaps (%s) and Kamino swaps (%s) independently",
+    (lend, lendSwap, kaminoSwap) => {
+      const flags = {
+        ...env,
+        EARN_JUPITER_LEND_SPONSORSHIP_ENABLED: String(lend),
+        EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED: String(lendSwap),
+        EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED: String(kaminoSwap),
+      };
+      const jupiter = { ...mainnet, provider: "jupiter_lend" } as const;
+      expect(isEarnVaultSponsorshipEnabled(flags, jupiter)).toBe(lend);
+      expect(isEarnVaultSponsorshipEnabled(flags, { ...jupiter, movement: "earn.withdraw" })).toBe(
+        lend
+      );
+      expect(isEarnVaultSponsorshipEnabled(flags, { ...mainnet, swapFundedDeposit: true })).toBe(
+        kaminoSwap
+      );
+      expect(isEarnVaultSponsorshipEnabled(flags, { ...jupiter, swapFundedDeposit: true })).toBe(
+        lend && lendSwap
+      );
+    }
+  );
+
+  it("keeps the cluster, provider, movement and master limits with all opt-ins", () => {
+    const flags = {
+      ...env,
+      EARN_JUPITER_LEND_SPONSORSHIP_ENABLED: "true",
+      EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED: "true",
+      EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED: "true",
+    };
+    const swap = { ...mainnet, provider: "jupiter_lend", swapFundedDeposit: true } as const;
+    expect(
+      isEarnVaultSponsorshipEnabled({ ...flags, EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "false" }, swap)
+    ).toBe(false);
+    expect(isEarnVaultSponsorshipEnabled({ ...flags, KORA_MAINNET_URL: "" }, swap)).toBe(false);
+    expect(isEarnVaultSponsorshipEnabled(flags, { ...swap, cluster: "devnet" })).toBe(false);
+    expect(isEarnVaultSponsorshipEnabled(flags, { ...swap, provider: "veda" })).toBe(false);
+    expect(isEarnVaultSponsorshipEnabled(flags, { ...swap, movement: "earn.withdraw" })).toBe(
+      false
+    );
   });
 
   it("uses the devnet flag and endpoint independently of the mainnet window", () => {

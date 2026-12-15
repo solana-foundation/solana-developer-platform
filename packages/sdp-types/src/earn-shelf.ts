@@ -26,6 +26,8 @@ export function isComparableEarnTvlUsd(tvlUsd: unknown): boolean {
 
 /**
  * Uses the latest successful catalogue/metrics snapshot, without provider I/O.
+ * Checks the figure only: the API also refuses one older than its refresh
+ * bound (`stale_tvl`, `earnShelfAdmission` in sdp-api).
  * Devnet test vaults are exempt; a mainnet preview still uses the mainnet rule.
  * Missing or invalid USD TVL never establishes eligibility. Exits never call it.
  */
@@ -74,7 +76,7 @@ export function hasEarnDepositTvl(strategy: {
  *   TVL figure that is missing, invalid or below the floor refuses new
  *   deposits while the row stays indexed. Before editing the list, check why
  *   a deposit into a strategy refuses — the 400's `details.catalogueReason`
- *   spells out `off_shelf`, `missing_tvl` or `low_tvl` (`earnShelfAdmission`
+ *   spells out `off_shelf`, `missing_tvl`, `stale_tvl` or `low_tvl` (`earnShelfAdmission`
  *   in `apps/sdp-api/src/routes/earn/strategy-catalogue.ts`). Listing a vault
  *   here is not enough to make it depositable when its figure is not.
  * - Exits never read the shelf or TVL floor. Other stops on new deposits are a

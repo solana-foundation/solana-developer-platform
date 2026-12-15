@@ -836,6 +836,88 @@ describe("Payments routes — recurring", () => {
     });
   });
 
+  it.for([
+    { stored: "2026-03-08T10:30:00Z" },
+    { stored: "2026-03-08T16:15:00+05:45", metadataUri: "https://example.com/edited.json" },
+    { stored: "2026-03-08 10:30:00", reset: true },
+  ])(
+    "keeps the failed collection's retry window when editing an unchanged due time ($stored)",
+    async ({ stored, metadataUri, reset }) => {
+      const active = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
+      const path = `/v1/payments/recurring-payments/${active.id}`;
+      const due = "2026-03-08T10:30:00.000Z";
+      await setRecurringCollectionDue({
+        recurringPaymentId: active.id,
+        subscriptionId: active.subscriptionId,
+        dueAt: stored,
+      });
+      custodySignerMock.mockRejectedValueOnce(new Error("collection signer unavailable"));
+      expect((await collectDueRecurringPaymentsIn("sandbox", new Date())).failed).toBe(1);
+
+      const read = await app.request(path, { headers: RECURRING_HEADERS }, env);
+      const shown = (await parseRecurringResponse(read)).data.recurringPayment;
+      expect(shown.nextCollectionDueAt).toBe(due);
+      if (reset) {
+        const onChain = delegation(0n);
+        if (!onChain.exists) throw new Error("Expected the delegation on chain");
+        fetchMaybeSubscriptionDelegationMock.mockResolvedValue({
+          ...onChain,
+          data: {
+            ...onChain.data,
+            currentPeriodStartTs: BigInt(Date.parse(due) / 1000 - active.periodHours * 3600),
+          },
+        });
+      }
+      fetchMaybeSubscriptionDelegationMock.mockClear();
+      const patch = await app.request(
+        path,
+        {
+          method: "PATCH",
+          headers: RECURRING_HEADERS,
+          body: JSON.stringify({
+            expectedUpdatedAt: shown.updatedAt,
+            nextCollectionDueAt: reset ? null : shown.nextCollectionDueAt,
+            metadataUri,
+          }),
+        },
+        env
+      );
+      expect(patch.status).toBe(200);
+      const updated = (await parseRecurringResponse(patch)).data.recurringPayment;
+      expect(updated).toMatchObject({ status: "active", nextCollectionDueAt: due });
+      expect(await failedCollectionAttempts(active.id)).toBe(1);
+      expect(fetchMaybeSubscriptionDelegationMock).toHaveBeenCalledTimes(reset ? 1 : 0);
+      if (!reset && !metadataUri) expect(updated.updatedAt).toBe(shown.updatedAt);
+      if (metadataUri) expect(updated.metadataUri).toBe(metadataUri);
+      expect(await collectDueRecurringPaymentsIn("sandbox", new Date())).toMatchObject({
+        collected: 0,
+        failed: 0,
+      });
+      expect(
+        await getDb(env)
+          .prepare(
+            `SELECT rp.next_collection_due_at AS due, s.next_collection_due_at AS subscription_due
+               FROM payment_recurring_payments rp
+               JOIN payment_subscriptions s ON s.id = rp.subscription_id
+              WHERE rp.id = ?`
+          )
+          .bind(active.id)
+          .first()
+      ).toEqual({ due: stored, subscription_due: stored });
+      if (reset || metadataUri) {
+        expect(
+          await getDb(env)
+            .prepare(
+              `SELECT changed_fields, after_values->>'nextCollectionDueAt' AS due
+                 FROM payment_recurring_payment_update_events WHERE recurring_payment_id = ?`
+            )
+            .bind(active.id)
+            .first()
+        ).toEqual({ changed_fields: metadataUri ? ["metadataUri"] : [], due: stored });
+      }
+    }
+  );
+
   describe("collection attempts", () => {
     function listCollectionAttempts(recurringPaymentId: string, query: string) {
       return app.request(
@@ -1075,6 +1157,43 @@ describe("Payments routes — recurring", () => {
         .bind(activated.id)
         .first<{ status: string }>()
     ).toEqual({ status: "active" });
+  });
+
+  it("refuses an async-only wallet before persisting a schedule", async () => {
+    const counterpartyId = await seedCounterparty({ externalId: "async_recurring" });
+    const counterpartyAccountId = await seedCryptoWalletCounterpartyAccount({
+      counterpartyId,
+      address: TEST_SOLANA_ADDRESSES.wallet2,
+    });
+    await getDb(env).execute("UPDATE custody_wallets SET provider = 'fireblocks' WHERE id = ?", [
+      TEST_CUSTODY_WALLET_ID,
+    ]);
+    const response = await app.request(
+      "/v1/payments/recurring-payments",
+      {
+        method: "POST",
+        headers: RECURRING_HEADERS,
+        body: JSON.stringify({
+          sourceCustodyWalletId: TEST_CUSTODY_WALLET_ID,
+          counterpartyId,
+          counterpartyAccountId,
+          token: "USDC",
+          amount: "25.00",
+          periodHours: 24,
+        }),
+      },
+      env
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: { details: { reason: "async_custody_required" } },
+    });
+    expect(
+      await getDb(env).queryOne(
+        "SELECT 1 FROM payment_recurring_payments WHERE source_custody_wallet_id = ?",
+        [TEST_CUSTODY_WALLET_ID]
+      )
+    ).toBeNull();
   });
 
   it("restricts recurring payment tokens to USD stablecoins and project-issued tokens", async () => {
@@ -1559,6 +1678,49 @@ describe("Payments routes — recurring", () => {
           .first<{ status: string; stage: string }>()
       ).toEqual({ status: "confirmed", stage: "finalize" });
       expect(sendTransactionMock).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  it.each(["pending_activation", "active"] as const)(
+    "refuses a new async-only source on a keyed %s edit before recording the attempt",
+    async (status) => {
+      const fixture = { ...DEFAULT_RECURRING_FIXTURE, headers: RECURRING_HEADERS };
+      const payment =
+        status === "active"
+          ? await activateRecurringPaymentFixture(fixture)
+          : await createRecurringPaymentFixture(fixture);
+      const id = "cwlt_async_replacement";
+      await seedReplacementCustodyWallet({
+        custodyWalletId: id,
+        publicKey: recurringExecution.sourceSigner().address,
+      });
+      const db = getDb(env);
+      await db.execute("UPDATE custody_wallets SET provider = 'fireblocks' WHERE id = ?", [id]);
+      const response = await app.request(
+        `/v1/payments/recurring-payments/${payment.id}`,
+        {
+          method: "PATCH",
+          headers: { ...RECURRING_HEADERS, "Idempotency-Key": crypto.randomUUID() },
+          body: JSON.stringify({ sourceCustodyWalletId: id }),
+        },
+        env
+      );
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        error: { code: "BAD_REQUEST", details: { reason: "async_custody_required" } },
+      });
+      expect(
+        await db.queryOne(
+          "SELECT source_custody_wallet_id, status FROM payment_recurring_payments WHERE id = ?",
+          [payment.id]
+        )
+      ).toEqual({ source_custody_wallet_id: payment.sourceCustodyWalletId, status });
+      expect(
+        await db.queryOne(
+          "SELECT 1 FROM payment_recurring_payment_update_attempts WHERE recurring_payment_id = ?",
+          [payment.id]
+        )
+      ).toBeNull();
     }
   );
 

@@ -97,7 +97,7 @@ describe("describeVaultSimulationError", () => {
       // `deposit_with_min_shares_out` to the devnet kvault build, which predates
       // it. "Error code 101" told the customer nothing; this does.
       const { message, fault } = describeVaultSimulationError(
-        { InstructionError: ["1", { Custom: "101" }] } as unknown,
+        { InstructionError: ["1", { Custom: "101" }] },
         walletPays
       );
       // Stringified index and code, as the RPC actually delivered them.
@@ -140,6 +140,28 @@ describe("describeVaultSimulationError", () => {
       expect(message).toContain("rejected an account it was given");
       expect(message).toContain("expected this account to be already initialized");
       expect(message).toContain("Anchor AccountNotInitialized, code 3012");
+    });
+
+    it.each([
+      ["DepositAmountBelowMinimum", 7026, "This deposit is below the vault minimum."],
+      [
+        "WithdrawAmountBelowMinimum",
+        7004,
+        "This withdrawal doesn’t meet the vault minimum. Try a different amount.",
+      ],
+      [
+        "WithdrawAmountLessThanWithdrawalPenalty",
+        7049,
+        "Nothing remains after fees. Try a larger amount.",
+      ],
+      ["CannotWithdrawZeroLamports", 7050, "This withdrawal rounds to zero. Try a larger amount."],
+    ] as const)("keeps %s actionable when the quote goes stale", (name, code, message) => {
+      const error = { InstructionError: [1, { Custom: code }] };
+      expect(
+        describeVaultSimulationError(error, walletPays, [
+          `Program log: AnchorError thrown in programs/kvault/src/operations/vault_operations.rs:325. Error Code: ${name}. Error Number: ${code}. Error Message: Amount below minimum.`,
+        ])
+      ).toEqual({ message, standalone: true, raw: JSON.stringify(error), fault: "caller" });
     });
 
     it("reads a provider-defined code from the program's own AnchorError log line", () => {
@@ -200,6 +222,42 @@ describe("describeVaultSimulationError", () => {
       walletPays
     );
     expect(message).toContain("an account did not hold enough funds");
+  });
+
+  it.each([255, 255n, "255"])("accepts instruction index %s at the byte limit", (index) => {
+    const { message } = describeVaultSimulationError({
+      InstructionError: [index, { Custom: "4294967295" }],
+    });
+    expect(message).toBe(
+      "instruction at index 255 was rejected: the program rejected it with error code 4294967295"
+    );
+  });
+
+  it.each([-1, 1.5, 256, 256n, "256", "1e2", "1.5", "", null, false, {}])(
+    "keeps an invalid instruction index %s out of the message",
+    (index) => {
+      const { message, raw } = describeVaultSimulationError({
+        InstructionError: [index, { Custom: 7026 }],
+      });
+      expect(message).toBe("an instruction was rejected");
+      expect(raw).toContain("InstructionError");
+    }
+  );
+
+  it("does not interpret an out-of-range program code", () => {
+    const { message } = describeVaultSimulationError({
+      InstructionError: [1, { Custom: "4294967296" }],
+    });
+    expect(message).toBe("an instruction was rejected");
+  });
+
+  it("describes a legacy Borsh error after parsing its index", () => {
+    const { message } = describeVaultSimulationError({
+      InstructionError: ["2", { BorshIoError: "invalid input" }],
+    });
+    expect(message).toBe(
+      "instruction at index 2 was rejected: the program could not decode its input (invalid input)"
+    );
   });
 
   it("does not resolve prototype keys as InstructionError details", () => {

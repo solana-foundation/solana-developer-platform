@@ -229,7 +229,6 @@ describe("DvP settlement owner", () => {
       connectionId: params.connectionId,
       credentialId: `pcred_${params.connectionId}`,
       createdBy: TEST_USER.id,
-      stored: { storageBackend: "encrypted_db" as const, encryptedSecretPayload: "ciphertext" },
       providerAccountFingerprint: `sha256:${params.connectionId}`,
       wallets: [
         {

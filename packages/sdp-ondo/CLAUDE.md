@@ -130,8 +130,8 @@ nothing, so `rentRefundTo` is accepted and unused.
 
 `sponsoredPrograms` returns `[ComputeBudget, ATA, Jupiter]` on mainnet for the
 allowlist assertions and an empty set on devnet, where Ondo has no deployment.
-Ondo swaps use the wallet as payer. The mainnet sponsorship window covers
-direct Kamino custody deposits and exits.
+Ondo swaps use the wallet as payer. Enabling sponsored funding swaps for
+other providers leaves Ondo wallet-paid.
 
 ## Tests
 

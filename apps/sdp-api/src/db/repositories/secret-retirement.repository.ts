@@ -2,7 +2,6 @@ export interface SecretRetirementRow {
   id: string;
   organization_id: string;
   source_id: string | null;
-  storage_backend: string;
   secret_ref: string | null;
   secret_version_ref: string;
   attempt_count: number;
@@ -15,7 +14,6 @@ export interface SecretRetirementRow {
 export interface RecordSecretRetirementInput {
   organizationId: string;
   sourceId: string | null;
-  storageBackend: string;
   secretRef: string | null;
   secretVersionRef: string;
   error: string;

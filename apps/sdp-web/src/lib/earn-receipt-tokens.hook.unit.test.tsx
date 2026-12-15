@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { SWRConfig } from "swr";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { FreshSWRCache } from "@/test/swr";
-import { useWalletEarnHoldings } from "./earn-receipt-tokens";
+import { useProjectEarnHoldings, useWalletEarnHoldings } from "./earn-receipt-tokens";
 
 vi.mock("next/navigation", () => ({ useParams: () => ({ projectId: "prj_one" }) }));
 vi.mock("@/contexts/dashboard-workspace-context", () => ({
@@ -115,5 +117,116 @@ describe("useWalletEarnHoldings", () => {
     rerender({ balances: [shares("12")] });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(positions).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("useProjectEarnHoldings", () => {
+  const WALLETS = [{ id: "cwlt_one", publicKey: "AddressOne" }];
+  const usdc: CustodyWalletTokenBalance = {
+    token: "USDC",
+    mint: "UsdcMint",
+    amount: "10000000",
+    uiAmount: "10",
+    decimals: 6,
+    usdPrice: 1,
+    usdValue: 10,
+  };
+
+  it("makes no read while every held token is priced", async () => {
+    const positions = servePositions("15");
+    const { result } = renderHook(() => useProjectEarnHoldings([usdc], WALLETS), {
+      wrapper: FreshSWRCache,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(positions).not.toHaveBeenCalled();
+    expect(result.current.size).toBe(0);
+  });
+
+  // A first deposit adds an unpriced receipt token; a read cached before it must not answer.
+  it("reads fresh positions when a new unpriced token appears", async () => {
+    const positions = servePositions("15");
+    const { result, rerender } = renderHook(
+      ({ balances }) => useProjectEarnHoldings(balances, WALLETS),
+      { wrapper: FreshSWRCache, initialProps: { balances: [usdc] } }
+    );
+    rerender({ balances: [usdc, shares("15")] });
+    await waitFor(() => expect(result.current.get("ShareMint")?.tokenValue).toBe("15"));
+    expect(positions).toHaveBeenCalledWith({ sourceType: "wallet", limit: 100 });
+  });
+
+  it("drops the valuation when a refresh fails, and recovers on the next share change", async () => {
+    const positions = servePositions("15");
+    positions.mockRejectedValueOnce(new Error("Earn is down"));
+    const { result, rerender } = renderHook(
+      ({ balances }) => useProjectEarnHoldings(balances, WALLETS),
+      { wrapper: FreshSWRCache, initialProps: { balances: [usdc, shares("15")] } }
+    );
+    await waitFor(() => expect(result.current.get("ShareMint")?.tokenValue).toBe("15"));
+    // The share count moves, so the hook reads again, and that read fails.
+    rerender({ balances: [usdc, shares("20")] });
+    await waitFor(() => expect(result.current.size).toBe(0));
+    expect(positions).toHaveBeenCalledTimes(2);
+
+    // A later share change reads again, and a good read brings the value back.
+    positions.mockResolvedValueOnce({
+      positions: [position("ShareMint", "25")],
+      hasMore: false,
+      nextCursor: null,
+      coverage: "sdp_tracked_positions",
+    });
+    rerender({ balances: [usdc, shares("25")] });
+    await waitFor(() => expect(result.current.get("ShareMint")?.tokenValue).toBe("25"));
+    expect(positions).toHaveBeenCalledTimes(3);
+  });
+
+  const page = (count: string) => ({
+    positions: [position("ShareMint", count)],
+    hasMore: false,
+    nextCursor: null,
+    coverage: "sdp_tracked_positions" as const,
+  });
+
+  it("recovers from a failed first read when the shares change", async () => {
+    const positions = vi
+      .spyOn(earnDashboardClient, "positions")
+      .mockRejectedValueOnce(new Error("Earn is down"))
+      .mockResolvedValueOnce(page("20"));
+    const { result, rerender } = renderHook(
+      ({ balances }) => useProjectEarnHoldings(balances, WALLETS),
+      { wrapper: FreshSWRCache, initialProps: { balances: [usdc, shares("15")] } }
+    );
+    await waitFor(() => expect(positions).toHaveBeenCalledOnce());
+    // The failure itself is not retried at once: it waits for a change.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(positions).toHaveBeenCalledOnce();
+    expect(result.current.size).toBe(0);
+
+    rerender({ balances: [usdc, shares("20")] });
+    await waitFor(() => expect(result.current.get("ShareMint")?.tokenValue).toBe("20"));
+    expect(positions).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads again on focus after a failed read", async () => {
+    const positions = vi
+      .spyOn(earnDashboardClient, "positions")
+      .mockRejectedValueOnce(new Error("Earn is down"))
+      .mockResolvedValueOnce(page("15"));
+    const noThrottle = ({ children }: { children: ReactNode }) => (
+      <SWRConfig
+        value={{ provider: () => new Map(), dedupingInterval: 0, focusThrottleInterval: 0 }}
+      >
+        {children}
+      </SWRConfig>
+    );
+    const { result } = renderHook(() => useProjectEarnHoldings([usdc, shares("15")], WALLETS), {
+      wrapper: noThrottle,
+    });
+    await waitFor(() => expect(positions).toHaveBeenCalledOnce());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(result.current.get("ShareMint")?.tokenValue).toBe("15"));
+    expect(positions).toHaveBeenCalledTimes(2);
   });
 });

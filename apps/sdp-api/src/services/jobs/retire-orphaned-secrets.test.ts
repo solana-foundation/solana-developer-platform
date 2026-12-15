@@ -20,7 +20,6 @@ async function queue(secretVersionRef: string, nextAttemptAt = "2026-12-08T00:00
   await insertSecretRetirement(getDb(env), {
     organizationId: "org_orphaned_secrets",
     sourceId: "cred_orphan",
-    storageBackend: "gcp_secret_manager",
     secretRef: SECRET_REF,
     secretVersionRef,
     error: "destroy failed at request time",
