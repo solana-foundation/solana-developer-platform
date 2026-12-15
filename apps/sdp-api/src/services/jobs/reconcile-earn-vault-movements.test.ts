@@ -10,6 +10,7 @@ import { readEarnRecoveryHealth } from "@/db/repositories/earn-recovery-health.r
 import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositories/earn-wallet-transactions.repository";
 import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
 import * as custodyReceipts from "@/services/custody/signing/async-transaction-receipt";
+import { recordVerifiedCustodyMovement } from "@/services/earn/vault-movement-reconciliation.service";
 import {
   type ClusterRpcRequest,
   clusterOfRpcClient,
@@ -159,8 +160,12 @@ beforeEach(async () => {
   reconcileEarnVaultQueuedWithdrawals.mockResolvedValue(undefined);
 });
 
-async function seedMovement(lastValidBlockHeight = "100", provider = "kamino") {
-  return createPostgresEarnMovementsRepository(getDb(env)).createSignedVaultDepositIntent({
+async function seedMovement(
+  lastValidBlockHeight = "100",
+  provider = "kamino",
+  ledger = createPostgresEarnMovementsRepository(getDb(env))
+) {
+  return ledger.createSignedVaultDepositIntent({
     organizationId: ORG,
     projectId: PROJECT,
     environment: "sandbox",
@@ -672,6 +677,39 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
     expect(getTransaction).not.toHaveBeenCalled();
     expect(readVaultPositions).not.toHaveBeenCalled();
   });
+});
+
+describe("verified custody movement handoff", () => {
+  it.each([
+    { provider: "kamino", status: "finalized" },
+    { provider: "wisdomtree", status: "confirmed" },
+  ])(
+    "keeps $provider out of blockhash recovery without signature history",
+    async ({ provider, status }) => {
+      const db = getDb(env);
+      const movement = await db.transaction(async (tx) => {
+        const ledger = createPostgresEarnMovementsRepository(asTransactionalClient(tx));
+        const { movement } = await seedMovement("1", provider, ledger);
+        return recordVerifiedCustodyMovement(env, ledger, movement);
+      });
+      expect(movement.status).toBe(status);
+      expect(movement.confirmed_at).not.toBeNull();
+      if (status === "confirmed") {
+        expect(movement.chain_finalized_at).not.toBeNull();
+        expect(movement.settled_at).toBeNull();
+      } else {
+        expect(movement.settled_at).not.toBeNull();
+        expect(movement.token_amount_settled).toBeNull();
+      }
+      const ledger = createPostgresEarnMovementsRepository(db);
+      await expect(
+        ledger.claimUnsettledVaultMovements({ environment: "sandbox", limit: 10 })
+      ).resolves.toHaveLength(0);
+      expect(getSignatureStatuses).not.toHaveBeenCalled();
+      expect(broadcastVaultTransaction).not.toHaveBeenCalled();
+      expect(await ledgerRow(movement.id)).toMatchObject({ status });
+    }
+  );
 });
 
 describe("provider-order settlement boundary", () => {

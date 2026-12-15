@@ -42,6 +42,7 @@ import {
 import { createVaultDeadline } from "./vault-deadline";
 import { ledgerVaultExposureGate } from "./vault-exposure";
 import { broadcastRecordedVaultMovement } from "./vault-intent-execution.service";
+import { recordVerifiedCustodyMovement } from "./vault-movement-reconciliation.service";
 import { resolveVaultSponsorship } from "./vault-sponsorship";
 import { verifySignedWalletTransaction } from "./vault-wallet.service";
 
@@ -401,6 +402,9 @@ export async function submitPreparedStrategyTransaction(
         ]
       );
       if (linked !== 1) throw conflict("Position strategy identity changed");
+    }
+    if (signed.finalizedExecution !== null) {
+      recorded.movement = await recordVerifiedCustodyMovement(env, ledger, recorded.movement);
     }
     if (input.asyncExecutionId !== undefined && built.direction === "deposit") {
       await db.execute(
