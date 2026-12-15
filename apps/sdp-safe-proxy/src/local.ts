@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import { createLocalFileStore, prepareLocalFileStore } from "./credentials/local-file";
 import { localCaller } from "./middleware";
@@ -29,6 +30,7 @@ await startSafeProxy(async () => {
   await prepareLocalFileStore(CREDENTIALS_FILE);
   return {
     loadCallerKeys: null,
+    allowedClusters: SOLANA_CLUSTERS,
     caller: localCaller(listensOn),
     listensOn,
     build: { revision: "local", commit: "local" },

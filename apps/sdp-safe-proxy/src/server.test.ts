@@ -15,6 +15,7 @@ const SETTINGS = {
   K_REVISION: "sdp-safe-proxy-00042-k4w",
   SDP_BUILD_SHA: "k4w-build",
   PORT: "48791",
+  SAFE_PROXY_ALLOWED_CLUSTERS: "devnet",
   SAFE_PROXY_PROVIDER_TIMEOUT_MS: "30000",
   SDP_RELEASE_CHANNEL: EVERY_PROVIDER_CHANNEL,
   SAFE_PROXY_AUDIENCE: "https://safe-proxy-k4w.a.run.app",
@@ -66,6 +67,15 @@ it("on Cloud Run, does not start with one account for both callers at either tok
         SAFE_PROXY_CRON_CALLER: API_CALLER,
       }),
       "invalid settings: SAFE_PROXY_CRON_CALLER"
+    );
+  }
+});
+
+it("on Cloud Run, requires an explicit list of known clusters", async () => {
+  for (const clusters of [undefined, "", "devnet,unknown"]) {
+    assert.equal(
+      await startupFailure("src/server.ts", { SAFE_PROXY_ALLOWED_CLUSTERS: clusters }),
+      "invalid settings: SAFE_PROXY_ALLOWED_CLUSTERS"
     );
   }
 });
@@ -165,6 +175,9 @@ it("stays live but refuses traffic through a 150s Google key outage, then verifi
     .setIssuedAt(158)
     .setExpirationTime(3758)
     .sign(privateKey);
+  const outside = await get("/privy/mainnet-beta/v1/wallets", token);
+  assert.equal(outside.status, 403);
+  assert.deepEqual(await outside.json(), { error: "sdp_safe_proxy_cluster_not_allowed" });
   const response = await get("/privy/devnet/v1/undeclared", token);
   assert.equal(response.status, 403);
   assert.deepEqual(await response.json(), { error: "sdp_safe_proxy_endpoint_not_allowed" });

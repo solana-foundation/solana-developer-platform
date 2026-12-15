@@ -108,7 +108,10 @@ const cases = [
 
 for (const [name, provider, method, path, body, expected] of cases) {
   it(`matchEndpoint ${name}`, () => {
-    const result = matchEndpoint({ provider, cluster: SERVED_CLUSTER, method, path, body });
+    const result = matchEndpoint(
+      { provider, cluster: SERVED_CLUSTER, method, path, body },
+      SOLANA_CLUSTERS
+    );
     const got = result.allowed
       ? `${result.endpoint.path} for ${result.endpoint.callers.join(" ")}`
       : result.code;
@@ -119,7 +122,7 @@ for (const [name, provider, method, path, body, expected] of cases) {
 it("matchEndpoint yields the host a provider declares for the cluster and refuses a cluster it has none for", () => {
   const wallets = { provider: "privy", method: "GET", path: "/v1/wallets", body: "" };
   const outcome = (cluster: string) => {
-    const result = matchEndpoint({ ...wallets, cluster });
+    const result = matchEndpoint({ ...wallets, cluster }, SOLANA_CLUSTERS);
     return result.allowed ? { cluster: result.cluster, host: result.host } : result.code;
   };
   const declared = SOLANA_CLUSTERS.map((cluster) => {
@@ -134,7 +137,10 @@ it("matchEndpoint yields the host a provider declares for the cluster and refuse
 
 it("matchEndpoint names the wallet or vault an allowed call acts on, from its path or its body", () => {
   const resource = (provider: string, method: string, path: string, body: string) => {
-    const result = matchEndpoint({ provider, cluster: SERVED_CLUSTER, method, path, body });
+    const result = matchEndpoint(
+      { provider, cluster: SERVED_CLUSTER, method, path, body },
+      SOLANA_CLUSTERS
+    );
     assert.ok(result.allowed, `${method} ${path} is allowed`);
     return result.resource;
   };

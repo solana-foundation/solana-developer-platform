@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import {
+  SAFE_PROXY_CREDENTIAL_REF_HEADER,
   SAFE_PROXY_FROM_PROVIDER_HEADER,
   SAFE_PROXY_LOCAL_CALLER_HEADER,
   type SafeProxyErrorCode,
@@ -115,6 +116,18 @@ for (const [name, status, error, path, request, app] of ownAnswers) {
     assert.equal(forwardApp.calls.length, 0);
   });
 }
+
+it("a mainnet deployment serves mainnet and refuses devnet before credential lookup", async (t) => {
+  const { send, calls } = createForwardApp(t, { allowedClusters: ["mainnet-beta"] });
+  const refused = await send("/fireblocks/devnet/v1/vault/accounts/1", {
+    headers: { [SAFE_PROXY_CREDENTIAL_REF_HEADER]: "customer-ref" },
+  });
+  assert.equal(refused.status, 403);
+  assert.deepEqual(await refused.json(), { error: "sdp_safe_proxy_cluster_not_allowed" });
+  assert.equal(calls.length, 0);
+  assert.equal((await send("/privy/mainnet-beta/v1/wallets")).status, 200);
+  assert.equal(calls.length, 1);
+});
 
 it("answers readiness with the revision and commit it was created with, to a request with no caller identity", async (t) => {
   const forwardApp = createForwardApp(t);
