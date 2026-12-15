@@ -15,13 +15,13 @@ import {
   resolveScope,
   resolveWalletByCustodyWalletId,
 } from "@/routes/payments/wallets";
+import { assertSynchronousCustodyWallet } from "@/services/custody/execution-mode";
 import {
   assertPaymentProjectScope,
   assertPositivePaymentAmount,
   isNativePaymentToken,
   normalizePaymentToken,
 } from "@/services/payment-operation.service";
-import { assertSynchronousCustodyWallet } from "@/services/custody/execution-mode";
 import { loadPaymentMint, type PaymentAmountConverter } from "@/services/payments/token-amount";
 import type { CustodyWallet } from "@/services/stores/custody-config.store";
 import type {
