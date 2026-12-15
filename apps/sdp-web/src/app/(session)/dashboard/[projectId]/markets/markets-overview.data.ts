@@ -74,6 +74,8 @@ export interface MarketsHeldStrategy {
   provider: string;
   /** The rate its shelf row shows (a decimal, `0.062` is 6.2%), or undefined off the shelf. */
   rate: string | undefined;
+  /** The receipt token the strategy mints, which names its logo. */
+  shareMint: string;
   tokenMint: string;
   /** Its value in the deposit token, or undefined when any position's value is unknown. */
   value: string | undefined;
@@ -153,12 +155,9 @@ export function heldStrategies(
     const [first] = group;
     if (first === undefined) return [];
     const strategy = shelf.get(earnStrategyReferenceKey(first.provider, first.providerReference));
+    const shareMint = strategy?.shareMint ?? first.shareMint;
     const { value } = strategyPositionValue(
-      {
-        provider: first.provider,
-        providerReference: first.providerReference,
-        shareMint: strategy?.shareMint ?? first.shareMint,
-      },
+      { provider: first.provider, providerReference: first.providerReference, shareMint },
       group,
       unrecordedShareMints
     );
@@ -169,6 +168,7 @@ export function heldStrategies(
         name: strategy?.name ?? positionDisplayName(first),
         provider: first.provider,
         rate: strategy ? earnStrategyRateValue(strategy) : undefined,
+        shareMint,
         tokenMint: first.tokenMint,
         value,
       },

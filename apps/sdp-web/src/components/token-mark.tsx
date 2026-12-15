@@ -4,6 +4,7 @@ import { WELL_KNOWN_TOKEN_BY_MINT, type WellKnownTokenSymbol } from "@sdp/types/
 import { cn } from "@sdp/ui/cn";
 import Image from "next/image";
 import { useState } from "react";
+import { earnStrategyLogo } from "@/lib/earn-strategy-logos";
 import { isRenderableLogoUrl } from "@/lib/token-logo-url";
 
 /**
@@ -68,9 +69,10 @@ function toMonogram(symbol: string): string {
 
 /**
  * Resolves a mint to its display symbol and bundled logo. Logos only resolve
- * through mints verified against the well-known registry — a symbol alone
- * must never resolve one, since token names are self-reported and an issued
- * token named "USDC" would otherwise wear Circle's mark.
+ * through mints verified against the well-known registry or an Earn shelf
+ * strategy's share mint (`earn-strategy-logos.ts`) — a symbol alone must never
+ * resolve one, since token names are self-reported and an issued token named
+ * "USDC" would otherwise wear Circle's mark.
  *
  * @param mint - Mint address; resolves a well-known token when it matches one.
  * @param symbol - Display symbol fallback for mints outside the registry.
@@ -84,7 +86,7 @@ function resolveMark(
   const displaySymbol = wellKnown?.symbol ?? symbol?.trim() ?? "";
   const logo = wellKnown
     ? TOKEN_LOGOS[wellKnown.symbol.toUpperCase() as WellKnownTokenSymbol]
-    : undefined;
+    : earnStrategyLogo(mint);
   return { displaySymbol, logo };
 }
 

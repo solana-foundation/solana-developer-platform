@@ -321,6 +321,24 @@ describe("MarketsOverview", () => {
     expect(hero.textContent).toContain("$12.34earned");
   });
 
+  it("marks a held strategy with its own logo, and one without a bundled logo by its deposit token", () => {
+    mocks.summary = summary({
+      shelf: {
+        strategies: SHELF.map((strategy) =>
+          strategy.id === "strategy_steakhouse"
+            ? { ...strategy, shareMint: "7D8C5pDFxug58L9zkwK7bCiDg4kD4AygzbcZUmf5usHS" }
+            : strategy
+        ),
+      },
+    });
+    renderOverview();
+    const [steakhouse, gauntlet] = within(heroSection()).getAllByRole("listitem");
+    expect(steakhouse?.querySelector("img")?.getAttribute("src")).toContain(
+      "/token-logos/earn/kamino-kvault.svg"
+    );
+    expect(gauntlet?.querySelector("img")?.getAttribute("src")).toContain("/token-logos/usdc.svg");
+  });
+
   it("withholds the figure, rather than replacing the page, when a revalidation fails", () => {
     mocks.summary = summary({
       allocation: { deployedValue: undefined, deployedAbsence: "unreadable" },
