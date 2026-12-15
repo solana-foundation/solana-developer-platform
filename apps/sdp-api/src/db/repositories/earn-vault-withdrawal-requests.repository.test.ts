@@ -1772,6 +1772,13 @@ describe("Earn queued withdrawal repository", () => {
         after = { createdAt: candidate.created_at, id: candidate.id };
       }
       expect(found).toEqual([...candidates].sort());
+      await getDb(env).execute(
+        "UPDATE earn_vault_withdrawal_requests SET async_cancel_build_id = 'held' WHERE id = ?",
+        [found[0]]
+      );
+      await expect(repository.findOldestExpiredEscrow(scope)).resolves.toMatchObject({
+        id: found[1],
+      });
       await expect(repository.findOldestExpiredEscrow({ ...scope, after })).resolves.toBeNull();
       await expect(
         repository.findOldestExpiredEscrow({ ...scope, projectId: OTHER_PROJECT })

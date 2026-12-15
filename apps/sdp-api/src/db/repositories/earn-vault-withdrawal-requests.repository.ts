@@ -1110,6 +1110,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
            AND position_id = ? AND owner_address = ?
            AND custody_wallet_id IS NOT DISTINCT FROM ?::text
            AND mechanism = 'solver_queue'
+           AND async_cancel_build_id IS NULL
            AND status IN (${sqlLiteralList(EARN_LIVE_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
            AND nonce IS NOT NULL AND creation_timestamp IS NOT NULL
            AND deadline_timestamp IS NOT NULL AND deadline_timestamp::numeric < ?::numeric
