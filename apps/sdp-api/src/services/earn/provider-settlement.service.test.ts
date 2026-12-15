@@ -27,6 +27,7 @@ const movement = {
   vault_address: "vault",
 } as EarnMovementRow;
 const position = { token_mint: "usdc", share_mint: "shares" } as EarnPositionRow;
+const source = { slot: 41n, cluster: "mainnet-beta" } as const;
 const candidate = {
   sourceSignature: "source",
   owner: "owner",
@@ -38,6 +39,7 @@ const candidate = {
 };
 function transaction(): FetchedTransaction {
   return {
+    signature: "delivery",
     slot: 42n,
     executionResultKnown: true,
     tokenBalancesKnown: true,
@@ -54,15 +56,15 @@ function transaction(): FetchedTransaction {
 }
 describe("provider delivery evidence", () => {
   it("records the exact finalized payout in token units", () => {
-    expect(verifyProviderDelivery(movement, position, candidate, transaction(), 41n)).toMatchObject(
-      {
-        outcome: "delivered",
-        amount: "1",
-        observedSlot: "42",
-        sourceSignature: "source",
-        destinationSignature: "delivery",
-      }
-    );
+    expect(
+      verifyProviderDelivery(movement, position, candidate, transaction(), source)
+    ).toMatchObject({
+      outcome: "delivered",
+      amount: "1",
+      observedSlot: "42",
+      sourceSignature: "source",
+      destinationSignature: "delivery",
+    });
   });
   it.each(["sourceSignature", "owner", "tokenMint"] as const)("rejects mismatched %s", (field) => {
     expect(() =>
@@ -71,19 +73,23 @@ describe("provider delivery evidence", () => {
         position,
         { ...candidate, [field]: "other" },
         transaction(),
-        41n
+        source
       )
     ).toThrow("identity");
   });
   it("does not turn an unrelated credit into provider fulfillment", () => {
     const tx = transaction();
     tx.instructions = [];
-    expect(() => verifyProviderDelivery(movement, position, candidate, tx, 41n)).toThrow("receipt");
+    expect(() => verifyProviderDelivery(movement, position, candidate, tx, source)).toThrow(
+      "receipt"
+    );
   });
   it("requires the intended owner to receive the payout", () => {
     const tx = transaction();
     tx.postTokenBalances = tx.postTokenBalances?.map((balance) => ({ ...balance, owner: "other" }));
-    expect(() => verifyProviderDelivery(movement, position, candidate, tx, 41n)).toThrow("receipt");
+    expect(() => verifyProviderDelivery(movement, position, candidate, tx, source)).toThrow(
+      "receipt"
+    );
   });
   it("keeps missing execution metadata retryable", () => {
     expect(
@@ -95,7 +101,7 @@ describe("provider delivery evidence", () => {
           ...transaction(),
           executionResultKnown: false,
         },
-        41n
+        source
       )
     ).toBeNull();
   });
@@ -109,7 +115,7 @@ describe("provider delivery evidence", () => {
           ...transaction(),
           err: { InstructionError: [0, 1] },
         },
-        41n
+        source
       )
     ).toThrow("receipt");
   });
@@ -123,23 +129,51 @@ describe("provider delivery evidence", () => {
           ...transaction(),
           slot,
         },
-        41n
+        source
       )
     ).toThrow("after its source");
   });
   it.each(["100", "99"])("holds an observed non-positive owner credit: %s", (amount) => {
     const tx = transaction();
     tx.postTokenBalances = [{ accountIndex: 0, mint: "usdc", owner: "owner", amount, decimals: 6 }];
-    expect(() => verifyProviderDelivery(movement, position, candidate, tx, 41n)).toThrow(
+    expect(() => verifyProviderDelivery(movement, position, candidate, tx, source)).toThrow(
       "positive credit"
     );
   });
 });
 
 describe("incomplete provider token balances", () => {
+  it.each([{ signature: "wrong-signature" }, { preTokenBalances: [] }, { postTokenBalances: [] }])(
+    "does not settle or hold an incomplete receipt with %j",
+    (changes) => {
+      expect(
+        verifyProviderDelivery(
+          movement,
+          position,
+          candidate,
+          { ...transaction(), ...changes },
+          source
+        )
+      ).toBeNull();
+    }
+  );
+  it("keeps a truncated pre-balance retryable even if the remaining credit matches the provider", () => {
+    const tx = transaction();
+    tx.preTokenBalances = [];
+    tx.preBalances = [1n];
+    expect(
+      verifyProviderDelivery(
+        movement,
+        position,
+        { ...candidate, expectedAmount: "1.0001" },
+        tx,
+        source
+      )
+    ).toBeNull();
+  });
   it("holds a complete receipt with no credit for the recorded owner and mint", () => {
     const tx = { ...transaction(), preTokenBalances: [], postTokenBalances: [] };
-    expect(() => verifyProviderDelivery(movement, position, candidate, tx, 41n)).toThrow(
+    expect(() => verifyProviderDelivery(movement, position, candidate, tx, source)).toThrow(
       "no credit"
     );
   });
@@ -156,7 +190,7 @@ describe("incomplete provider token balances", () => {
           preTokenBalances: [],
           postTokenBalances: [],
         },
-        41n
+        source
       )
     ).toBeNull();
     expect(warn).toHaveBeenCalledWith(
@@ -171,7 +205,7 @@ describe("incomplete provider token balances", () => {
       tx.preTokenBalances = tx.preTokenBalances?.map((balance) => ({ ...balance, owner: null }));
     if (side !== "pre")
       tx.postTokenBalances = tx.postTokenBalances?.map((balance) => ({ ...balance, owner: null }));
-    expect(verifyProviderDelivery(movement, position, candidate, tx, 41n)).toBeNull();
+    expect(verifyProviderDelivery(movement, position, candidate, tx, source)).toBeNull();
   });
 });
 
@@ -210,6 +244,7 @@ describe("WisdomTree provider delivery evidence", () => {
       phase: "processing",
     };
     const tx: FetchedTransaction = {
+      signature: "delivery",
       slot: 42n,
       executionResultKnown: true,
       tokenBalancesKnown: true,
@@ -225,6 +260,7 @@ describe("WisdomTree provider delivery evidence", () => {
           info: { destination: recipient, amount: atoms },
         },
       ],
+      preBalances: [0n],
       preTokenBalances: [],
       postTokenBalances: [{ accountIndex: 0, mint: tokenMint, owner, amount: atoms, decimals }],
     };
@@ -235,7 +271,7 @@ describe("WisdomTree provider delivery evidence", () => {
     "verifies a %s using its output token program and exact recipient credit",
     async (direction) => {
       const { intent, holding, receipt, tx, amount } = await delivery(direction);
-      expect(verifyProviderDelivery(intent, holding, receipt, tx, 41n)).toMatchObject({
+      expect(verifyProviderDelivery(intent, holding, receipt, tx, source)).toMatchObject({
         ownerAddress: owner,
         providerReference: holding.share_mint,
         tokenMint: receipt.tokenMint,
@@ -251,7 +287,7 @@ describe("WisdomTree provider delivery evidence", () => {
         position,
         { ...candidate, expectedAmount: amount },
         transaction(),
-        41n
+        source
       )
     ).toBeNull();
   });
@@ -264,7 +300,7 @@ describe("WisdomTree provider delivery evidence", () => {
         ...balance,
         amount: (BigInt(balance.amount) * 2n).toString(),
       }));
-      expect(verifyProviderDelivery(intent, holding, receipt, tx, 41n)).toBeNull();
+      expect(verifyProviderDelivery(intent, holding, receipt, tx, source)).toBeNull();
     }
   );
 
@@ -277,7 +313,7 @@ describe("WisdomTree provider delivery evidence", () => {
           position,
           { ...candidate, expectedAmount },
           transaction(),
-          41n
+          source
         )
       ).toThrow();
     }
@@ -286,10 +322,10 @@ describe("WisdomTree provider delivery evidence", () => {
   it("requires the intended recipient account and token program", async () => {
     const { intent, holding, receipt, tx } = await delivery("withdrawal");
     expect(() =>
-      verifyProviderDelivery(intent, holding, receipt, { ...tx, accountKeys: [] }, 41n)
+      verifyProviderDelivery(intent, holding, receipt, { ...tx, accountKeys: [] }, source)
     ).toThrow("receipt");
     expect(() =>
-      verifyProviderDelivery(intent, holding, receipt, { ...tx, instructions: [] }, 41n)
+      verifyProviderDelivery(intent, holding, receipt, { ...tx, instructions: [] }, source)
     ).toThrow("receipt");
   });
 });

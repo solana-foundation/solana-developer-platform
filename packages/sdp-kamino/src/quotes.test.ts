@@ -24,8 +24,15 @@ function deposit(overrides: Partial<KaminoDepositEstimate> = {}) {
 }
 
 describe("deriveKaminoDepositQuote", () => {
-  it("formats a clean estimate at the share mint scale", () => {
-    expect(deposit()).toEqual({ sharesOut: "0.4", shareDecimals: 6, issues: [] });
+  it("quotes only crank funds as the fee, at the deposit mint scale", () => {
+    expect(deposit({ crankFundsBaseUnits: 4n, shareDecimals: 9 })).toEqual({
+      sharesOut: "0.0004",
+      shareDecimals: 9,
+      providerFee: "0.000004",
+      issues: [],
+    });
+    expect(deposit({ crankFundsBaseUnits: 0n })).not.toHaveProperty("providerFee");
+    expect(deposit({ minimumDepositBaseUnits: 400_001n })).not.toHaveProperty("providerFee");
   });
 
   it("accepts an exact fill and includes crank funds in the maximum request", () => {
@@ -145,8 +152,13 @@ function observation(
 ): KaminoExitPlanObservation {
   return {
     instructionNets: [1_000_000n],
+    totalPenaltyBaseUnits: 0n,
     remainingBaseUnits: 0n,
     minimumWithdrawalBaseUnits: 1_000n,
+    flatPenaltyBaseUnits: 0n,
+    penaltyBps: 0n,
+    tokensPerShare: { numerator: 1n, denominator: 1n },
+    shareDecimals: 6,
     assetDecimals: 6,
     assetSymbol: "USDC",
     ...overrides,
@@ -156,12 +168,50 @@ function observation(
 describe("deriveKaminoWithdrawQuote", () => {
   it("counts each payout once when every part clears the minimum", () => {
     expect(deriveKaminoWithdrawQuote(observation({ instructionNets: [998_999n, 1_001n] }))).toEqual(
-      { assetsOut: "1", assetDecimals: 6, issues: [] }
+      { assetsOut: "1", assetDecimals: 6, minimumRemainingShares: "0.001001", issues: [] }
     );
   });
 
+  it("charges only the penalty when a fractional gross amount rounds down", () => {
+    const quote = deriveKaminoWithdrawQuote(
+      observation({
+        instructionNets: [6_999_000n],
+        totalPenaltyBaseUnits: 1_000n,
+        flatPenaltyBaseUnits: 1_000n,
+        minimumWithdrawalBaseUnits: 1_000n,
+        tokensPerShare: { numerator: 70_000_008_363n, denominator: 65_382_460_000n },
+      })
+    );
+    expect(quote).toEqual({
+      assetsOut: "6.999",
+      assetDecimals: 6,
+      providerFee: "0.001",
+      minimumRemainingShares: "0.00187",
+      issues: [],
+    });
+  });
+
+  it("inverts a rounded-up percentage fee before converting to the share mint scale", () => {
+    const quote = deriveKaminoWithdrawQuote(
+      observation({
+        totalPenaltyBaseUnits: 2_507n,
+        flatPenaltyBaseUnits: 1n,
+        penaltyBps: 25n,
+        tokensPerShare: { numerator: 3n, denominator: 2n },
+        shareDecimals: 9,
+      })
+    );
+    // 1,004 gross less ceil(1,004 * 0.0025) is 1,001 net, the first
+    // payout above 1,000. At 1.5 tokens per share this takes 669,334 units.
+    expect(quote.minimumRemainingShares).toBe("0.000669334");
+  });
+
   it("reports available liquidity without suggesting a larger amount", () => {
-    const quote = deriveKaminoWithdrawQuote(observation({ remainingBaseUnits: 250_000n }));
+    const quote = deriveKaminoWithdrawQuote(
+      observation({ remainingBaseUnits: 250_000n, totalPenaltyBaseUnits: 1_000n })
+    );
+    expect(quote).not.toHaveProperty("providerFee");
+    expect(quote).not.toHaveProperty("minimumRemainingShares");
     expect(quote.issues).toEqual([
       {
         code: "INSUFFICIENT_WITHDRAWAL_LIQUIDITY",

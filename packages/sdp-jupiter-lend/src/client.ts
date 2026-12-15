@@ -331,7 +331,7 @@ export class JupiterLendVaultDirectClient
     const withdrawableShares = capacity.lt(MIN_OPERATE_AMOUNT)
       ? new BN(0)
       : capacity.addn(1).mul(EXCHANGE_PRICE_PRECISION).subn(1).div(price);
-    return { estimate, highestPayout, withdrawableAssets, withdrawableShares };
+    return { estimate, highestPayout, price, withdrawableAssets, withdrawableShares };
   }
 
   /**
@@ -602,10 +602,8 @@ export class JupiterLendVaultDirectClient
         ctx,
         "Quoting the Jupiter Lend withdrawal",
         async (connection) => {
-          const { estimate, highestPayout, withdrawableAssets } = await this.withdrawalAccounting(
-            connection,
-            market
-          );
+          const { estimate, highestPayout, price, withdrawableAssets } =
+            await this.withdrawalAccounting(connection, market);
           const payout = highestPayout(shares);
           const display = (amount: BN) => `${fromAtoms(amount, market.decimals)} ${market.symbol}`;
           if (payout.lt(MIN_OPERATE_AMOUNT)) {
@@ -629,11 +627,26 @@ export class JupiterLendVaultDirectClient
               ? `Rounding could push the payout above the available ${available}. Try a smaller amount.`
               : `Jupiter Lend can pay out up to ${available} right now.`;
           }
-          return {
+          const quote = {
             assetsOut: fromAtoms(estimatedPayout, market.decimals),
             assetDecimals: market.decimals,
-            blockingIssues:
-              message === undefined ? [] : [{ code: "INSUFFICIENT_WITHDRAWAL_LIQUIDITY", message }],
+          };
+          if (message !== undefined) {
+            return {
+              ...quote,
+              blockingIssues: [{ code: "INSUFFICIENT_WITHDRAWAL_LIQUIDITY", message }],
+            };
+          }
+          // Invert the same floored payout used for admission. The SDK's
+          // rounded display rate can exclude a redeemable share balance.
+          const minimumShares = MIN_OPERATE_AMOUNT.mul(EXCHANGE_PRICE_PRECISION)
+            .add(price)
+            .subn(1)
+            .div(price);
+          return {
+            ...quote,
+            minimumRemainingShares: fromAtoms(minimumShares, market.decimals),
+            blockingIssues: [],
           };
         }
       );

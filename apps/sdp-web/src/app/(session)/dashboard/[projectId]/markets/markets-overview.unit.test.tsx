@@ -150,7 +150,15 @@ const FEED = [
       amount: { mint: USDC, value: "150" },
     },
   }),
-  withdrawal("withdrawn", "2026-12-07T08:00:00Z"),
+  withdrawal("withdrawn", "2026-12-07T08:00:00Z", {
+    result: {
+      positionId: "steakhouse",
+      signature: null,
+      source: { walletId: "cwlt_live" },
+      settledAmount: { mint: USDC, value: "249.999999" },
+      settlementOutcome: "delivered",
+    },
+  }),
   withdrawal("withdrawing", "2026-12-07T07:00:00Z", {
     status: "settling",
     intent: { kind: "earn.withdraw", positionId: "gauntlet", amount: { kind: "all" } },
@@ -314,8 +322,8 @@ describe("MarketsOverview", () => {
     expect(hero.textContent).toContain("$750.00");
     const rows = within(hero).getAllByRole("listitem");
     expect(rows.map((row) => row.textContent)).toEqual([
-      "Steakhouse USDCKamino · 6.2% APY$500.00",
-      "Gauntlet USDCKamino · 5.0% APY$250.00",
+      "Steakhouse USDCKamino · 6.2% APY500 USDC",
+      "Gauntlet USDCKamino · 5.0% APY250 USDC",
     ]);
     expect(hero.textContent).toContain("$500.00available");
     expect(hero.textContent).toContain("$12.34earned");
@@ -432,13 +440,13 @@ describe("MarketsOverview", () => {
         .slice(1)
         .map((cell) => cell.textContent);
     // Status, the strategy (the status again under it on a phone), and the amount: signed only
-    // when money moved or is moving.
+    // for a proven wallet transfer. The completed deposit has no settlement data.
     expect(rows.map(cells)).toEqual([
-      ["Deposited", "Steakhouse USDCDeposited", "−$400.00"],
-      ["Deposit failed", "Gauntlet USDCDeposit failed", "$150.00"],
-      ["Withdrawn", "Kamino steakhouseWithdrawn", "+$250.00"],
+      ["Deposited", "Steakhouse USDCDeposited", "—"],
+      ["Deposit failed", "Gauntlet USDCDeposit failed", "150 USDC"],
+      ["Withdrawn", "Kamino steakhouseWithdrawn", "+249.999999 USDC"],
       ["Withdrawing", "Kamino gauntletWithdrawing", "All holdings"],
-      ["Depositing", "Steakhouse USDCDepositing", "−$50.00"],
+      ["Depositing", "Steakhouse USDCDepositing", "50 USDC"],
     ]);
     expect(within(block).getByRole("link", { name: "All activity" }).getAttribute("href")).toBe(
       `${PROJECT}/markets/earn?tab=movements`

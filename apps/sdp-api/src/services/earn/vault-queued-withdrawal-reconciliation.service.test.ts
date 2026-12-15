@@ -175,11 +175,15 @@ function signedRequestInput(
   };
 }
 
-function historicalTransaction(blockTime = 1_700_000_000, err: string | null = null) {
+function historicalTransaction(
+  blockTime = 1_700_000_000,
+  err: string | null = null,
+  signature = action().signature
+) {
   return {
     slot: 123,
     blockTime,
-    transaction: { message: { accountKeys: [], instructions: [] }, signatures: [] },
+    transaction: { message: { accountKeys: [], instructions: [] }, signatures: [signature] },
     meta: {
       err,
       logMessages: ["authenticated provider log"],
@@ -246,7 +250,8 @@ describe("queued withdrawal reconciliation", () => {
               ? null
               : historicalTransaction(
                   params[0] === "closing" ? Number(closedAt) : 1_700_000_000,
-                  closedAt === "failed" ? "AccountNotFound" : null
+                  closedAt === "failed" ? "AccountNotFound" : null,
+                  String(params[0])
                 ),
         }));
         clusterRpc.answer("getBlockHeight", closedAt === "expired_unknown" ? 2 : 1);
@@ -342,8 +347,30 @@ describe("queued withdrawal reconciliation", () => {
     );
   });
 
+  it("does not claim a redemption from another transaction's failure", async () => {
+    const input = signedRequestInput(parRequest());
+    const write = vi.fn<EarnVaultWithdrawalRequestsRepository["createSignedRequest"]>();
+    clusterRpc.answer(
+      "getTransaction",
+      historicalTransaction(1_700_000_000, "AccountNotFound", "other")
+    );
+    await expect(
+      inSandboxScope(() =>
+        recordSignedWalletQueuedRequest(env, { createSignedRequest: write }, input)
+      )
+    ).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+    expect(write).not.toHaveBeenCalled();
+    expect(clusterRpc.calls.filter(({ method }) => method === "getTransaction")).toHaveLength(1);
+  });
+
   it.each([
     { name: "missing", result: null, code: "CONFLICT", statusCode: 409 },
+    {
+      name: "foreign success",
+      result: historicalTransaction(1_700_000_000, null, "other"),
+      code: "CONFLICT",
+      statusCode: 409,
+    },
     {
       name: "unknown execution",
       result: { ...historicalTransaction(), meta: null },
@@ -490,7 +517,10 @@ describe("queued withdrawal reconciliation", () => {
           maxActive = Math.max(maxActive, active);
           await new Promise((resolve) => setTimeout(resolve, 1));
           active -= 1;
-          return { meta: { err: null, logMessages: [signature] } };
+          return {
+            transaction: { signatures: [signature] },
+            meta: { err: null, logMessages: [signature] },
+          };
         },
       })),
       getSignaturesForAddress: vi.fn(),
@@ -725,10 +755,52 @@ describe("queued withdrawal reconciliation", () => {
         expect(ledger.failActionAndRecoverRequest).not.toHaveBeenCalled();
       });
 
+      it.each([{ signatures: [] }, { signatures: ["other", "closing"] }])(
+        "rejects closing logs without the expected first signature ($signatures)",
+        async ({ signatures }) => {
+          const ledger = fakeLedger(absentRequest());
+          const rpc = absentHistory();
+          rpc.getSignaturesForAddress.mockReturnValue({
+            send: vi.fn().mockResolvedValue([{ signature: "closing", err: null }]),
+          });
+          rpc.getTransaction.mockReturnValue({
+            send: vi
+              .fn()
+              .mockResolvedValue({ ...historicalTransaction(), transaction: { signatures } }),
+          });
+          await expect(
+            reconcileAction(env, ledger, action(), null, { rpc, currentHeight: 2n })
+          ).rejects.toThrow("does not match the requested signature");
+          expect(rpc.getTransaction).toHaveBeenCalledTimes(1);
+          expect(ledger.advanceRequest).not.toHaveBeenCalled();
+          expect(ledger.advanceAction).not.toHaveBeenCalled();
+          expect(ledger.observeExpiredUnknownSignature).not.toHaveBeenCalled();
+          expect(ledger.failActionAndRecoverRequest).not.toHaveBeenCalled();
+        }
+      );
+
+      it("does not release the request for another transaction's failed creation", async () => {
+        const ledger = fakeLedger(absentRequest());
+        const rpc = absentHistory();
+        rpc.getTransaction.mockReturnValue({
+          send: vi
+            .fn()
+            .mockResolvedValue(historicalTransaction(1_700_000_000, "AccountNotFound", "other")),
+        });
+        await expect(
+          reconcileAction(env, ledger, action(), null, { rpc, currentHeight: 2n })
+        ).rejects.toThrow("does not match the requested signature");
+        expect(rpc.getTransaction).toHaveBeenCalledTimes(1);
+        expect(ledger.observeExpiredUnknownSignature).not.toHaveBeenCalled();
+        expect(ledger.failActionAndRecoverRequest).not.toHaveBeenCalled();
+      });
+
       it("does not fail a historical transaction whose execution result is missing", async () => {
         const ledger = fakeLedger(absentRequest());
         const rpc = absentHistory();
-        rpc.getTransaction.mockReturnValue({ send: vi.fn().mockResolvedValue({ meta: null }) });
+        rpc.getTransaction.mockReturnValue({
+          send: vi.fn().mockResolvedValue({ ...historicalTransaction(), meta: null }),
+        });
         await expect(
           reconcileAction(env, ledger, action(), null, { rpc, currentHeight: 2n })
         ).rejects.toThrow("no historical execution result");
@@ -780,6 +852,7 @@ describe("queued withdrawal reconciliation", () => {
         const rpc = absentHistory();
         rpc.getTransaction.mockReturnValue({
           send: vi.fn().mockResolvedValue({
+            transaction: { signatures: [action().signature] },
             blockTime: 1_700_000_000,
             meta: { err: null, logMessages: ["authenticated creation"] },
           }),
@@ -931,6 +1004,7 @@ describe("queued withdrawal reconciliation", () => {
     const rpc = {
       getTransaction: vi.fn().mockReturnValue({
         send: vi.fn().mockResolvedValue({
+          transaction: { signatures: [action().signature] },
           meta: { err: null, logMessages: ["provider-owned lifecycle log"] },
         }),
       }),
@@ -986,6 +1060,7 @@ describe("queued withdrawal reconciliation", () => {
     const rpc = {
       getTransaction: vi.fn().mockReturnValue({
         send: vi.fn().mockResolvedValue({
+          transaction: { signatures: [action().signature] },
           blockTime: 1_800_000_100,
           meta: { err: null, logMessages: ["authenticated Hastra lifecycle log"] },
         }),
@@ -1080,6 +1155,7 @@ describe("queued withdrawal reconciliation", () => {
       getSignaturesForAddress,
       getTransaction: vi.fn().mockReturnValue({
         send: vi.fn().mockResolvedValue({
+          transaction: { signatures: ["operator-fulfillment"] },
           blockTime: 1_800_000_200,
           meta: { err: null, logMessages: ["authenticated Hastra completion log"] },
         }),
@@ -1117,7 +1193,11 @@ describe("queued withdrawal reconciliation", () => {
           maxActive = Math.max(maxActive, active);
           await new Promise((resolve) => setTimeout(resolve, 1));
           active -= 1;
-          return { blockTime: 1_800_000_200, meta: { err: null, logMessages: [signature] } };
+          return {
+            transaction: { signatures: [signature] },
+            blockTime: 1_800_000_200,
+            meta: { err: null, logMessages: [signature] },
+          };
         },
       })),
       getSignaturesForAddress: vi.fn(),

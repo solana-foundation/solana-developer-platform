@@ -6,15 +6,11 @@ import type {
 } from "@sdp/earn/types";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
-import {
-  type FetchedTransaction,
-  getSignatureStatuses,
-  getTransaction,
-  tokenBalanceDelta,
-} from "@sdp/rpc/solana";
+import { type FetchedTransaction, getSignatureStatuses, getTransaction } from "@sdp/rpc/solana";
 import { acceptTokenAmount, formatDecimalAmount } from "@sdp/solana/amount";
 import type { EarnProviderSettlement } from "@sdp/types/earn-provider-orders";
 import { EARN_PROVIDERS } from "@sdp/types/provider-access";
+import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { signature } from "@solana/kit";
 import { getDb } from "@/db/client";
 import {
@@ -27,6 +23,7 @@ import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
 import { resolveEarnExecutionClient } from "./execution-registry";
 import { earnRuntime } from "./runtime";
+import { earnTokenBalanceEvidence, type TokenMetadataProblem } from "./token-balance-evidence";
 import { createVaultDeadline } from "./vault-deadline";
 
 /** Provider correlation is necessary; an unrelated wallet balance change never settles an order. */
@@ -35,7 +32,7 @@ export function verifyProviderDelivery(
   position: EarnPositionRow,
   candidate: EarnProviderSettlementCandidate,
   tx: FetchedTransaction,
-  sourceFinalizedSlot: bigint
+  source: { slot: bigint; cluster: SolanaCluster }
 ): EarnProviderSettlement | null {
   const owner =
     movement.direction === "deposit" ? movement.source_address : movement.destination_address;
@@ -53,10 +50,12 @@ export function verifyProviderDelivery(
       "identity_mismatch",
       "Provider settlement identity differs from its recorded intent"
     );
+  if (tx.signature !== candidate.destinationSignature)
+    return pendingDelivery(movement, "destination_signature_mismatch");
   if (!tx.executionResultKnown) return pendingDelivery(movement, "execution_metadata_missing");
   if (
     tx.err !== null ||
-    tx.slot <= sourceFinalizedSlot ||
+    tx.slot <= source.slot ||
     !tx.accountKeys.includes(candidate.requiredAccount) ||
     !tx.instructions.some((ix) => ix.programId === candidate.programAddress)
   )
@@ -64,14 +63,20 @@ export function verifyProviderDelivery(
       "identity_mismatch",
       "Finalized provider receipt does not prove delivery after its source transaction"
     );
-  if (!tx.tokenBalancesKnown) return pendingDelivery(movement, "token_metadata_missing");
-  if (
-    [...tx.preTokenBalances, ...tx.postTokenBalances].some(
-      (balance) => balance.mint === expectedMint && balance.owner === null
-    )
-  )
-    return pendingDelivery(movement, "token_owner_missing");
-  const delta = tokenBalanceDelta(tx, { mint: expectedMint, owner });
+  const evidence = earnTokenBalanceEvidence(tx, {
+    mint: expectedMint,
+    owner,
+    cluster: source.cluster,
+  });
+  if ("reason" in evidence) {
+    if (evidence.reason === "token_identity_changed")
+      throw new ProviderSettlementMismatchError(
+        "identity_mismatch",
+        "Finalized provider receipt changed the recipient account's owner or mint"
+      );
+    return pendingDelivery(movement, evidence.reason);
+  }
+  const { delta } = evidence;
   if (delta === null)
     throw new ProviderSettlementMismatchError(
       "identity_mismatch",
@@ -173,7 +178,7 @@ async function reconcileProviderOrder(
   ledger: EarnMovementsRepository,
   movement: EarnMovementRow
 ): Promise<void> {
-  const { environment } = currentClusterScope();
+  const { environment, cluster } = currentClusterScope();
   const resolved = resolveEarnExecutionClient(env, movement.provider, createVaultDeadline());
   const client = resolved !== null && supportsProviderSettlement(resolved) ? resolved : null;
   const owner =
@@ -239,7 +244,10 @@ async function reconcileProviderOrder(
     positionId: movement.position_id,
   });
   if (!position) throw new Error("Provider order position is missing");
-  const evidence = verifyProviderDelivery(movement, position, candidate, tx, source.slot);
+  const evidence = verifyProviderDelivery(movement, position, candidate, tx, {
+    slot: source.slot,
+    cluster,
+  });
   if (evidence === null) return;
   const observedAt = new Date().toISOString();
   await ledger.advanceVaultMovement({
@@ -264,8 +272,8 @@ function pendingDelivery(
   movement: EarnMovementRow,
   reason:
     | "execution_metadata_missing"
-    | "token_metadata_missing"
-    | "token_owner_missing"
+    | "destination_signature_mismatch"
+    | TokenMetadataProblem
     | "provider_amount_mismatch"
     | "destination_missing"
     | "destination_not_visible"

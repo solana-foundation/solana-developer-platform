@@ -1,5 +1,5 @@
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
-import { formatDecimalAmount, parseDecimalAmount } from "@sdp/solana/amount";
+import { formatDecimalAmount, MAX_TOKEN_BASE_UNITS, parseDecimalAmount } from "@sdp/solana/amount";
 import { SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
 import { type GetTransactionApi, getBase58Encoder, type Rpc, signature } from "@solana/kit";
 import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
@@ -8,7 +8,6 @@ import type { KaminoRuntime } from "./types";
 
 const DEPOSIT = [242, 35, 198, 137, 82, 225, 242, 182];
 const DEPOSIT_WITH_FLOOR = [74, 127, 128, 80, 4, 221, 193, 91];
-const U64_MAX = (1n << 64n) - 1n;
 
 export interface KaminoDepositReceiptInput {
   signature: string;
@@ -33,7 +32,7 @@ function object(value: unknown): Record<string, unknown> | null {
 function atoms(value: unknown): bigint | null {
   if (typeof value !== "string" || !/^\d{1,20}$/.test(value)) return null;
   const amount = BigInt(value);
-  return amount <= U64_MAX ? amount : null;
+  return amount <= MAX_TOKEN_BASE_UNITS ? amount : null;
 }
 
 function index(value: unknown): number | null {
@@ -51,14 +50,16 @@ function tokenDecimals(
 ): number | null {
   const accountIndex = accountKeys.findIndex((key) => object(key)?.pubkey === account);
   if (accountIndex < 0) return null;
-  const observations = [meta.preTokenBalances, meta.postTokenBalances]
-    .flatMap((balances) => (Array.isArray(balances) ? balances : []))
-    .map(object)
-    .filter((balance) => balance && index(balance.accountIndex) === accountIndex);
-  if (observations.length === 0) return null;
   let decimals: number | null = null;
-  for (const balance of observations) {
-    if (balance?.mint !== mint || balance.owner !== owner) return null;
+  for (const rows of [meta.preTokenBalances, meta.postTokenBalances]) {
+    if (!Array.isArray(rows)) return null;
+    const observations = rows
+      .map(object)
+      .filter((row) => index(row?.accountIndex) === accountIndex);
+    if (observations.length > 1) return null;
+    const balance = observations[0];
+    if (!balance) continue;
+    if (balance.mint !== mint || balance.owner !== owner) return null;
     const observed = index(object(balance.uiTokenAmount)?.decimals);
     if (observed === null || observed > 255 || (decimals !== null && observed !== decimals)) {
       return null;
@@ -84,7 +85,20 @@ function decodeDepositInstruction(value: unknown, program: string) {
   return hasFloor || isDeposit ? { instruction, bytes, hasFloor } : null;
 }
 
-function observeTransfers(instructions: unknown[], accounts: unknown[]) {
+/** Checked token instructions carry their own scale and cannot override the mint's. */
+function instructionAtoms(info: Record<string, unknown>, checked: boolean, decimals: number) {
+  if (!checked) return info.tokenAmount === undefined ? atoms(info.amount) : null;
+  const tokenAmount = object(info.tokenAmount);
+  if (info.amount !== undefined || index(tokenAmount?.decimals) !== decimals) return null;
+  return atoms(tokenAmount?.amount);
+}
+
+function observeTransfers(
+  instructions: unknown[],
+  accounts: unknown[],
+  decimals: number,
+  shareDecimals: number
+) {
   const [
     owner,
     ,
@@ -113,10 +127,10 @@ function observeTransfers(instructions: unknown[], accounts: unknown[]) {
         info.destination !== tokenVault ||
         info.authority !== owner ||
         !["transfer", "transferChecked", "transferCheckedWithFee"].includes(String(parsed.type)) ||
-        (info.mint !== undefined && info.mint !== tokenMint)
+        ((parsed.type !== "transfer" || info.mint !== undefined) && info.mint !== tokenMint)
       )
         return null;
-      const amount = atoms(info.amount ?? object(info.tokenAmount)?.amount);
+      const amount = instructionAtoms(info, parsed.type !== "transfer", decimals);
       if (amount === null) return null;
       debit += amount;
     }
@@ -128,7 +142,7 @@ function observeTransfers(instructions: unknown[], accounts: unknown[]) {
       ) {
         return null;
       }
-      const amount = atoms(info.amount ?? object(info.tokenAmount)?.amount);
+      const amount = instructionAtoms(info, parsed.type === "mintToChecked", shareDecimals);
       if (amount === null) return null;
       minted += amount;
     }
@@ -223,10 +237,10 @@ export function parseKaminoDepositReceipt(
     .map(object)
     .filter((group) => group && index(group.index) === instructionIndex);
   if (groups.length !== 1 || !Array.isArray(groups[0]?.instructions)) return null;
-  const transfers = observeTransfers(groups[0].instructions, accounts);
+  const transfers = observeTransfers(groups[0].instructions, accounts, decimals, shareDecimals);
   if (!transfers) return null;
   const { debit, minted } = transfers;
-  if (debit <= 0n || debit > maximum || minted <= 0n || minted > U64_MAX) return null;
+  if (debit <= 0n || debit > maximum || minted <= 0n || minted > MAX_TOKEN_BASE_UNITS) return null;
   if (hasFloor && minted < view.getBigUint64(16, true)) return null;
   return {
     amount: formatDecimalAmount(debit, decimals),

@@ -289,6 +289,7 @@ describe("JupiterLendVaultDirectClient", () => {
       });
       await expect(quote("0.00001")).resolves.toMatchObject({
         assetsOut: "0.00001",
+        minimumRemainingShares: "0.00001",
         blockingIssues: [],
       });
       await expect(quote("9000000000000")).rejects.toMatchObject({
@@ -301,12 +302,13 @@ describe("JupiterLendVaultDirectClient", () => {
       // The SDK rounds both 1.1111112 and 1.1111114 to 1.111111. Nine shares
       // in base units can pay ten even though the displayed rate predicts nine.
       mockRates(1_111_111, 900_000);
-      await expect(
-        client().quoteVaultWithdrawal(runtime, {
-          providerReference: market.assetMint,
-          shares: "0.000009",
-        })
-      ).resolves.toMatchObject({ blockingIssues: [] });
+      const quote = (shares: string) =>
+        client().quoteVaultWithdrawal(runtime, { providerReference: market.assetMint, shares });
+      await expect(quote("0.000008")).rejects.toMatchObject({ code: "INVALID_AMOUNT" });
+      await expect(quote("0.000009")).resolves.toMatchObject({
+        minimumRemainingShares: "0.000009",
+        blockingIssues: [],
+      });
     });
 
     it("fits a floored payout at the liquidity limit and rejects one atom more", async () => {
@@ -469,7 +471,12 @@ describe("JupiterLendVaultDirectClient", () => {
           providerReference: market.assetMint,
           shares: "4.5",
         })
-      ).resolves.toEqual({ assetsOut: "4.736839", assetDecimals: 6, blockingIssues: [] });
+      ).resolves.toEqual({
+        assetsOut: "4.736839",
+        assetDecimals: 6,
+        minimumRemainingShares: "0.00001",
+        blockingIssues: [],
+      });
     });
 
     it("reads receipt shares and their current asset value", async () => {

@@ -588,7 +588,12 @@ describe("KaminoVaultDirectClient quote and build request counts", () => {
     });
     expect(quote).toEqual({
       status: "fulfilled",
-      value: { assetsOut: "0.5", assetDecimals: 6, blockingIssues: [] },
+      value: {
+        assetsOut: "0.5",
+        assetDecimals: 6,
+        minimumRemainingShares: "0.000001",
+        blockingIssues: [],
+      },
     });
   });
 

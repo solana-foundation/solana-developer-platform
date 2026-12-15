@@ -128,6 +128,10 @@ test("getTransaction surfaces v1 pre/post token balances from jsonParsed meta", 
   } as unknown as SolanaRpc;
 
   const parsed = await getTransaction(rpc, "sig" as Signature);
+  assert.equal(
+    parsed?.signature,
+    jsonParsedTransactionResponse({ meta: null, instructions: [] }).transaction.signatures[0]
+  );
   assert.deepEqual(request, {
     commitment: "confirmed",
     encoding: "jsonParsed",

@@ -1239,7 +1239,8 @@ function earnedReading(value: string, mint: string, locale: string) {
   return { loss, text: loss || !isPositiveDecimal(amount) ? formatted : `+${formatted}` };
 }
 
-const HERO_FIGURE = "flex h-11 items-center text-amount font-medium text-primary tabular-nums";
+const HERO_FIGURE =
+  "flex min-h-11 flex-wrap items-center text-amount font-medium text-primary tabular-nums [overflow-wrap:anywhere]";
 
 /** Why an amount reads no figure: a value with no mint to name it cannot be read. */
 function mintlessFigure(
@@ -1489,7 +1490,7 @@ function StrategyRecordWallets({
                 >
                   {walletName(wallet.walletId)}
                 </Link>
-                <span className="shrink-0 tabular-nums">
+                <span className="max-w-[70%] shrink-0 text-right tabular-nums [overflow-wrap:anywhere]">
                   {wallet.value.kind === "value" && mint !== undefined ? (
                     formatTickerAmount(wallet.value.value, mint, locale)
                   ) : (
@@ -1609,7 +1610,9 @@ function StrategyRecordRequests({
               key={operation.id}
             >
               <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-body text-primary tabular-nums @2xl:col-start-1">
-                {formatMovementTickerAmount(operation, locale, t)}
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {formatMovementTickerAmount(operation, locale, t)}
+                </span>
                 <StatusText className="text-meta" tone={REQUEST_STATE_TONES[state]}>
                   {t(REQUEST_STATE_WORDS[state])}
                 </StatusText>

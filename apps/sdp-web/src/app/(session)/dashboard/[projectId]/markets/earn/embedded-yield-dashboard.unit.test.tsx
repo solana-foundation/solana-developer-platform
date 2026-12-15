@@ -240,15 +240,15 @@ describe("Earn Customers", () => {
     expect(reading("Held for customers")).toBe("$5.91");
     expect(screen.getByRole("button", { name: HELD_EXCLUDES })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Euro Yield/ }).textContent).toBe(
-      "Euro Yield1 wallet1 position<0.01 EURC"
+      "Euro Yield1 wallet1 position0.004 EURC"
     );
-    expect(walletTable().getAllByRole("cell").at(-1)?.textContent).toBe("5.91 USDC, <0.01 EURC");
+    expect(walletTable().getAllByRole("cell").at(-1)?.textContent).toBe("5.91 USDC, 0.004 EURC");
 
     fireEvent.click(screen.getByRole("radio", { name: "Breakdown" }));
     const legend = within(screen.getByRole("figure", { name: "Customer value by strategy" }));
     expect(legend.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
       "Core USDC1 wallet · 1 position$5.91100.0%",
-      "Euro Yield1 wallet · 1 position<0.01 EURC",
+      "Euro Yield1 wallet · 1 position0.004 EURC",
     ]);
     // The ring's total is Held for customers: its center and Core's row.
     expect(legend.getAllByText("$5.91")).toHaveLength(2);

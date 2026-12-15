@@ -221,12 +221,31 @@ export const OPERATION_NETWORK_FEE_KIND = {
   sponsored: "network_sponsored",
 } as const satisfies Record<string, `network_${string}`>;
 
+/** Optional details from the quote for the reviewed action only. */
+export const operationQuoteDetailsSchema = z.strictObject({
+  providerFee: operationAmountSchema
+    .optional()
+    .describe(
+      "Estimated provider charge in deposit tokens, included in the deposit or already deducted from withdrawal proceeds. Omitted when unquoted."
+    ),
+  minimumRemainingShares: operationAmountSchema
+    .optional()
+    .describe(
+      "Smallest share balance that clears the selected route's size check at the quoted rate. A smaller positive remainder may be too small to withdraw on this route. This does not guarantee future liquidity."
+    ),
+});
+
 /** Quote observations are distinct from enforceable minimums and nullable unknown fees. */
 export const operationTermsSchema = z.strictObject({
+  ...operationQuoteDetailsSchema.shape,
   inputAmount: operationAmountSchema.nullable().optional(),
   description: z.string().min(1).max(512).optional(),
   expiresAt: z.string().datetime().nullable(),
-  estimate: operationAmountSchema.nullable(),
+  estimate: operationAmountSchema
+    .nullable()
+    .describe(
+      "Estimated output of this action at quote time. For a payout, use result.settledAmount once the operation settles."
+    ),
   minimum: operationAmountSchema.nullable(),
   swap: operationSwapTermsSchema.optional(),
   fees: z
@@ -234,7 +253,7 @@ export const operationTermsSchema = z.strictObject({
     .max(32)
     .nullable()
     .describe(
-      "Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available."
+      "Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no network fee quote is available."
     ),
   options: z
     .array(

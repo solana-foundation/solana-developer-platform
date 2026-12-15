@@ -9,7 +9,7 @@ import type {
 } from "@sdp/earn/types";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
-import { getTransaction, type ParsedTransaction } from "@sdp/rpc/solana";
+import { type FetchedTransaction, getTransaction, type ParsedTransaction } from "@sdp/rpc/solana";
 import { compareDecimalAmounts } from "@sdp/solana/amount";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { address, type Signature } from "@solana/kit";
@@ -980,14 +980,14 @@ export async function recordSignedWalletQueuedRequest(
   repository: Pick<EarnVaultWithdrawalRequestsRepository, "createSignedRequest">,
   input: CreateSignedQueuedWithdrawalRequestInput
 ): Promise<QueuedWithdrawalMutationResult & { alreadyFinalized: boolean }> {
-  let parTransaction: ParsedTransaction | null = null;
+  let parTransaction: FetchedTransaction | null = null;
   if (input.mechanism === "operator_redemption") {
     try {
       const rpc = createClusterRpc();
       // SAFETY: submit verified the signature against the retained unsigned build.
       parTransaction = await getTransaction(rpc, input.signature as Signature, "finalized");
       if (parTransaction !== null) {
-        if (!parTransaction.executionResultKnown) {
+        if (parTransaction.signature !== input.signature || !parTransaction.executionResultKnown) {
           throw internalError(
             "Finalized redemption execution is unavailable; retry the original signed intent"
           );
@@ -1030,7 +1030,7 @@ export async function recordSignedWalletQueuedRequest(
         rethrowVaultProviderFailure(readError);
       }
     }
-    if (transaction === null || !transaction.executionResultKnown) {
+    if (transaction?.signature !== input.signature || !transaction.executionResultKnown) {
       throw error;
     }
     if (transaction.err !== null) {

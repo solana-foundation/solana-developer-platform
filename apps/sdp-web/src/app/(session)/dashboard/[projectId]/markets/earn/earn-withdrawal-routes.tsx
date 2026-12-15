@@ -130,6 +130,7 @@ export function EarnWithdrawalRoutePicker({
       legend={t("DashboardEarn.core.otherRoutes")}
       hideLegend
       options={options}
+      estimate={operation.terms.estimate}
       selected={selected}
       busy={busy}
       shareMint={shareMint}
@@ -186,6 +187,7 @@ function EarnWithdrawalRouteOptions({
   legend,
   hideLegend,
   options,
+  estimate,
   selected,
   busy,
   shareMint,
@@ -194,6 +196,7 @@ function EarnWithdrawalRouteOptions({
   legend: string;
   hideLegend: boolean;
   options: readonly OperationOption[];
+  estimate?: Operation["terms"]["estimate"];
   selected: string | null;
   busy: boolean;
   shareMint?: string;
@@ -209,6 +212,7 @@ function EarnWithdrawalRouteOptions({
           .toSorted((left, right) => routeOrder(left) - routeOrder(right))
           .map((option) => {
             const checked = option.id === selected;
+            const amount = checked ? (estimate ?? option.amount) : option.amount;
             const copy = earnWithdrawalRouteCopy(option, t);
             const timing =
               option.settlement === "instant"
@@ -229,12 +233,15 @@ function EarnWithdrawalRouteOptions({
                 )}
               >
                 <span className="flex min-w-0 flex-1 flex-col gap-1">
-                  {/* Only the short amount sits beside the name, so a phone keeps the words wide. */}
-                  <span className="flex items-baseline justify-between gap-3">
+                  <span className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                     <span className="text-body font-medium text-primary">{copy.title}</span>
-                    {option.amount ? (
-                      <span className="shrink-0 text-body text-primary tabular-nums">
-                        {formatReviewAmount(option.amount, shareMint, locale, t)}
+                    {amount ? (
+                      <span className="min-w-0 text-body wrap-anywhere text-primary tabular-nums">
+                        {earnWithdrawalRouteOf(option)?.purpose === "recovery"
+                          ? formatReviewAmount(amount, shareMint, locale, t)
+                          : t("DashboardEarn.core.routeEstimate", {
+                              amount: formatReviewAmount(amount, shareMint, locale, t),
+                            })}
                       </span>
                     ) : null}
                   </span>

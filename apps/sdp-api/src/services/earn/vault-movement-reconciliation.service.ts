@@ -5,13 +5,13 @@ import { readStamp, withReadFloor } from "@sdp/rpc/read-context";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import {
   type ChainHeight,
+  type FetchedTransaction,
   getChainHeight,
   getSignatureStatuses,
   getTransaction,
   proveExpiredAbsence,
   type SignatureStatusInfo,
   type SolanaRpc,
-  tokenBalanceDelta,
 } from "@sdp/rpc/solana";
 import { formatDecimalAmount, isDecimalString } from "@sdp/solana/amount";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
@@ -45,6 +45,7 @@ import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import { broadcastVaultTransaction } from "@/services/earn/vault-execution.service";
 import { describeVaultSimulationError } from "@/services/earn/vault-simulation-error";
 import type { Env } from "@/types/env";
+import { earnTokenBalanceEvidence } from "./token-balance-evidence";
 import {
   matchesEarnRecoveryTransaction,
   unchangedEarnRecoveryState,
@@ -439,6 +440,8 @@ function proveExpiredMovements(
 interface ChainObservation {
   rpc: SolanaRpc;
   currentBlockHeight: bigint | null;
+  /** An expiry check may already have fetched this movement's finalized receipt. */
+  receipt?: FetchedTransaction;
   /** Fast observation leaves optional holding closure to normal live hydration. */
   observationTimeoutMs?: number;
 }
@@ -569,6 +572,8 @@ async function reconcileExpiredMovement(
   // A history outage throws and leaves the movement recoverable.
   const transaction = await getTransaction(chain.rpc, movement.signature as Signature, "finalized");
   if (transaction) {
+    if (transaction.signature !== movement.signature)
+      throw new Error(`Earn vault movement ${movement.id} has no matching historical signature`);
     if (!transaction.executionResultKnown) {
       throw new Error(`Earn vault movement ${movement.id} has no historical execution result`);
     }
@@ -586,7 +591,7 @@ async function reconcileExpiredMovement(
         err: null,
         confirmationStatus: "finalized",
       },
-      chain
+      { ...chain, receipt: transaction }
     );
   }
   if (movement.unknown_signature_observed_at === null) {
@@ -707,7 +712,7 @@ async function settleMovement(
       : null;
   const tokenAmountSettled =
     position && movement.direction === "withdrawal"
-      ? await observeWithdrawalPayout(chain.rpc, movement, position, chain.observationTimeoutMs)
+      ? await observeWithdrawalPayout(chain, movement, position)
       : null;
   const depositReceipt =
     position && movement.direction === "deposit" && movement.provider === "kamino"
@@ -845,21 +850,37 @@ function withdrawalReceiver(movement: EarnMovementRow): string | null {
  * non-positive delta, or an RPC failure. Never estimated.
  */
 async function observeWithdrawalPayout(
-  rpc: SolanaRpc,
+  {
+    rpc,
+    receipt,
+    observationTimeoutMs,
+  }: Pick<ChainObservation, "rpc" | "receipt" | "observationTimeoutMs">,
   movement: EarnMovementRow,
-  position: EarnPositionRow,
-  timeoutMs?: number
+  position: EarnPositionRow
 ): Promise<string | null> {
   const receiver = withdrawalReceiver(movement);
   const tokenMint = position.token_mint;
   if (!movement.signature || !receiver || !tokenMint) return null;
   try {
-    const transaction = await createVaultDeadline(timeoutMs).run(
-      "Withdrawal payout observation",
-      () => getTransaction(rpc, movement.signature as Signature, "finalized")
-    );
-    if (!transaction || transaction.err !== null) return null;
-    const delta = tokenBalanceDelta(transaction, { mint: tokenMint, owner: receiver });
+    const transaction =
+      receipt ??
+      (await createVaultDeadline(observationTimeoutMs).run("Withdrawal payout observation", () =>
+        getTransaction(rpc, movement.signature as Signature, "finalized")
+      ));
+    if (
+      !transaction ||
+      transaction.signature !== movement.signature ||
+      !transaction.executionResultKnown ||
+      transaction.err !== null
+    )
+      return null;
+    const evidence = earnTokenBalanceEvidence(transaction, {
+      mint: tokenMint,
+      owner: receiver,
+      cluster: currentClusterScope().cluster,
+    });
+    if ("reason" in evidence) return null;
+    const { delta } = evidence;
     if (!delta || delta.baseUnits <= 0n) return null;
     return formatDecimalAmount(delta.baseUnits, delta.decimals);
   } catch (error) {
@@ -994,7 +1015,7 @@ export async function repairUnvaluedWithdrawalPayouts(
         environment: movement.environment,
         positionId: movement.position_id,
       });
-      const payout = position ? await observeWithdrawalPayout(rpc, movement, position) : null;
+      const payout = position ? await observeWithdrawalPayout({ rpc }, movement, position) : null;
       if (payout === null) {
         stats.unobserved += 1;
         continue;

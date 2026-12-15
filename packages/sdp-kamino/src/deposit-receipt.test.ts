@@ -122,6 +122,32 @@ function fixture(withFloor = false) {
 }
 
 describe("Kamino finalized deposit receipt", () => {
+  it("allows a new token account but refuses a missing or duplicated balance report", () => {
+    const tx = fixture();
+    tx.meta.preTokenBalances = [];
+    expect(parseKaminoDepositReceipt(tx, "mainnet-beta", input)?.amount).toBe("3");
+    const missing = { ...tx, meta: { ...tx.meta, preTokenBalances: undefined } };
+    expect(parseKaminoDepositReceipt(missing, "mainnet-beta", input)).toBeNull();
+    tx.meta.postTokenBalances.push(tx.meta.postTokenBalances[0]);
+    expect(parseKaminoDepositReceipt(tx, "mainnet-beta", input)).toBeNull();
+  });
+
+  it("requires checked transfer and mint amounts to match their account scales", () => {
+    const tx = fixture();
+    const [transfer, mint] = tx.meta.innerInstructions[1].instructions;
+    const debit = transfer.parsed.info;
+    if (!("tokenAmount" in debit) || !debit.tokenAmount) throw new Error("Missing checked debit");
+    debit.tokenAmount.decimals = 9;
+    expect(parseKaminoDepositReceipt(tx, "mainnet-beta", input)).toBeNull();
+    debit.tokenAmount.decimals = 6;
+    const minted = { amount: "2900000", decimals: 6 };
+    mint.parsed.type = "mintToChecked";
+    Object.assign(mint.parsed.info, { amount: undefined, tokenAmount: minted });
+    expect(parseKaminoDepositReceipt(tx, "mainnet-beta", input)?.sharesOut).toBe("2.9");
+    minted.decimals = 9;
+    expect(parseKaminoDepositReceipt(tx, "mainnet-beta", input)).toBeNull();
+  });
+
   it("reads Token-2022 debits in the deposit's token program", () => {
     const transaction = fixture();
     transaction.transaction.message.instructions[1].accounts[9] = SPL_TOKEN_PROGRAMS["token-2022"];

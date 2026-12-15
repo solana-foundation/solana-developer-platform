@@ -1,5 +1,6 @@
 "use client";
 
+import { sumSignedDecimalAmounts } from "@sdp/payments/decimal";
 import type { EarnVaultPosition } from "@sdp/types/earn";
 import {
   isSdpProgressOperationStatus,
@@ -7,7 +8,6 @@ import {
   type Operation,
 } from "@sdp/types/operations";
 import { isStoredDeadlineReached } from "@sdp/types/timestamps";
-import { SOL_DECIMALS } from "@sdp/types/well-known-tokens";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
 import { cn } from "@sdp/ui/cn";
@@ -22,22 +22,24 @@ import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { isEarnOperationTerminal, useEarnOperation } from "@/lib/earn-operations";
 import { useClientNow } from "@/lib/use-client-now";
 import { useModalFocus } from "@/lib/use-modal-focus";
+import { compareUnsignedDecimals, isPositiveDecimal } from "./earn-decimal";
 import {
   EARN_OPERATION_STATUS_TONE,
   earnProviderLabel,
+  formatAskedWithdrawal,
   formatBasisPoints,
   formatIntentAmount,
-  formatProviderAmount,
   formatReviewAmount,
   formatReviewTokenQuantity,
-  formatTokenValue,
-  tokenSymbol,
+  formatShareAmount,
 } from "./earn-format";
 import { EARN_TRANSACTION_MODAL_FRAME } from "./earn-modal";
+import { deliveredAmount, movementRecoveryRoute, returnedShares } from "./earn-movement-status";
 import { durableKey, operationKeys } from "./earn-operation-keys";
 import { type EarnReviewRenewal, reviewButtonState, reviewDescription } from "./earn-review-rules";
 import { EarnSummaryLabel } from "./earn-transaction-fields";
 import { earnWithdrawalRecoveryRequest } from "./earn-withdraw-request";
+import { withdrawSubmitLabel } from "./earn-withdraw-terms";
 import {
   EarnWithdrawalOpenRoutes,
   EarnWithdrawalRoutePicker,
@@ -141,6 +143,7 @@ export function EarnOperationReviewModal({
   operation,
   name,
   provider,
+  position,
   shareMint,
   canAct,
   onClose,
@@ -150,6 +153,7 @@ export function EarnOperationReviewModal({
   operation: Operation;
   name: string | undefined;
   provider?: string;
+  position?: EarnVaultPosition;
   shareMint: string | undefined;
   canAct: boolean;
   onClose: () => void;
@@ -175,6 +179,7 @@ export function EarnOperationReviewModal({
         onRecover={canAct ? onRecover : undefined}
         canAct={canAct}
         shareMint={shareMint}
+        position={position}
         strategy={{ name, provider }}
       />
     </EarnReviewDialogFrame>
@@ -328,6 +333,7 @@ export function EarnOperationReview({
   onDone,
   onRecover,
   canAct,
+  position,
   shareMint,
   strategy,
 }: {
@@ -344,6 +350,7 @@ export function EarnOperationReview({
   canAct: boolean;
   /** The strategy's share mint, so amounts in it read as shares; unknown leaves mints as they are. */
   shareMint?: string;
+  position?: EarnVaultPosition;
   /**
    * What the money moves in: a deposit's Route row names it, and its consent line names the
    * provider. Unknown leaves both in general words.
@@ -388,12 +395,13 @@ export function EarnOperationReview({
       <p className="text-body font-medium text-primary">
         {statusTone ? <StatusText tone={statusTone}>{t(statusKey)}</StatusText> : t(statusKey)}
       </p>
-      {description ? <p className="text-body text-secondary">{description}</p> : null}
+      {!terminal && description ? <p className="text-body text-secondary">{description}</p> : null}
       <EarnOperationTerms
         operation={operation}
         shareMint={shareMint}
         strategyName={strategy?.name}
       />
+      {position ? <EarnWithdrawalRemainder operation={operation} position={position} /> : null}
       {operation.status === "prepared" && operation.terms.swap ? (
         <p className="text-meta text-secondary">{t("DashboardEarn.core.swapRemainder")}</p>
       ) : null}
@@ -553,17 +561,10 @@ function EarnOperationActionButtons({
   onAction,
 }: EarnOperationActionButtonProps) {
   const t = useTranslations();
-  const locale = useLocale();
   const nextAction = operation.nextAction;
   const buttons = reviewButtonState(renewalStage, busy, expired);
   const canRefresh =
     operation.status === "prepared" && (nextAction?.type === "refresh" || buttons.offerRetry);
-  // A deposit's button names what it spends: the step's input once terms carry it, else the
-  // amount asked for.
-  const spends =
-    operation.intent.kind === "earn.deposit"
-      ? (operation.terms.inputAmount ?? operation.intent.amount)
-      : undefined;
   return (
     <div className="flex flex-wrap justify-end gap-3 pt-4">
       {operation.canCancel ? (
@@ -582,14 +583,47 @@ function EarnOperationActionButtons({
           disabled={buttons.submitDisabled || submitBlocked}
           onClick={() => void onAction("submit")}
         >
-          {spends === undefined
-            ? t("DashboardEarn.core.submit")
-            : t("DashboardEarn.core.submitDeposit", {
-                amount: formatReviewTokenQuantity(spends, locale),
-              })}
+          {operation.kind === "earn.deposit"
+            ? t("DashboardEarn.core.submitDeposit")
+            : withdrawSubmitLabel(operation, t)}
         </Button>
       ) : null}
     </div>
+  );
+}
+
+/** Once settled, state only the result proven by this operation. */
+function EarnSettlement({ operation }: { operation: Operation }) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const recovery = movementRecoveryRoute(operation);
+  if (
+    recovery === "release_current_redemption" &&
+    operation.result?.settlementOutcome === "recovered"
+  ) {
+    return <p className="text-body text-secondary">{t("DashboardEarn.outcome.releasedNote")}</p>;
+  }
+  const returning =
+    recovery !== undefined ||
+    operation.result?.settlementOutcome === "recovered" ||
+    operation.result?.settlementOutcome === "cancelled";
+  const shares = returning ? returnedShares(operation) : undefined;
+  const amount = returning ? undefined : deliveredAmount(operation);
+  const label = returning
+    ? t("DashboardEarn.core.returned")
+    : operation.kind === "earn.deposit"
+      ? t("DashboardEarn.movementStatus.deposited")
+      : t("DashboardEarn.core.delivered");
+  return (
+    <DetailList variant="summary">
+      <DetailRow fit="figure" label={label}>
+        {shares !== undefined
+          ? formatShareAmount(shares, locale, t)
+          : amount
+            ? formatReviewTokenQuantity(amount, locale)
+            : t("DashboardEarn.outcome.amountUnknown")}
+      </DetailRow>
+    </DetailList>
   );
 }
 
@@ -611,25 +645,37 @@ function EarnOperationTerms({
 }) {
   const t = useTranslations();
   const locale = useLocale();
+  if (
+    operation.status === "completed" ||
+    (operation.status === "cancelled" && operation.result?.settlementOutcome === "cancelled")
+  )
+    return <EarnSettlement operation={operation} />;
+  if (operation.status === "failed" || operation.status === "cancelled") return null;
+  const recovery = movementRecoveryRoute(operation);
   const requestedAmount = requestedOperationAmount(operation, shareMint, locale, t);
   const deposit = operation.intent.kind === "earn.deposit" ? operation.intent : undefined;
   const tolerance =
     deposit?.slippageBps === undefined ? undefined : formatBasisPoints(deposit.slippageBps, locale);
   return (
     <DetailList variant="summary">
-      <DetailRow
-        label={t(
-          operation.terms.inputAmount
-            ? "DashboardEarn.core.stepInput"
-            : "DashboardEarn.core.requested"
-        )}
-      >
-        {requestedAmount}
-      </DetailRow>
+      {recovery !== "release_current_redemption" ? (
+        <DetailRow
+          fit="figure"
+          label={t(
+            operation.terms.inputAmount
+              ? "DashboardEarn.core.stepInput"
+              : "DashboardEarn.core.requested"
+          )}
+        >
+          {requestedAmount}
+        </DetailRow>
+      ) : null}
       <EarnSwapRouteRow operation={operation} strategyName={strategyName} />
       <EarnWithdrawalRouteRow operation={operation} />
-      {operation.terms.estimate ? (
+      {operation.nextAction?.type !== "select_option" &&
+      recovery !== "release_current_redemption" ? (
         <DetailRow
+          fit="figure"
           label={
             deposit ? (
               <EarnSummaryLabel
@@ -637,11 +683,13 @@ function EarnOperationTerms({
                 hint={t("DashboardEarn.core.youGetHelp")}
               />
             ) : (
-              t("DashboardEarn.core.estimate")
+              t(recovery ? "DashboardEarn.core.youGetBack" : "DashboardEarn.core.estimate")
             )
           }
         >
-          {formatReviewAmount(operation.terms.estimate, shareMint, locale, t)}
+          {operation.terms.estimate
+            ? formatReviewAmount(operation.terms.estimate, shareMint, locale, t)
+            : t("DashboardEarn.core.quoteUnavailable")}
         </DetailRow>
       ) : null}
       {tolerance === undefined ? null : (
@@ -649,8 +697,9 @@ function EarnOperationTerms({
           {tolerance}
         </DetailRow>
       )}
-      {operation.terms.minimum ? (
+      {operation.terms.minimum && !recovery ? (
         <DetailRow
+          fit="figure"
           label={
             deposit ? (
               <EarnSummaryLabel
@@ -712,15 +761,71 @@ export function EarnSwapRouteRow({
   );
 }
 
-/**
- * The network fee and who pays it, then, until submission, that account rent is charged on its
- * own. A route still to be chosen (`select_option`) shows neither.
- */
+/** Warn about a positive balance too small for a second exit on this route. */
+export function EarnWithdrawalRemainder({
+  operation,
+  position,
+}: {
+  operation: Operation;
+  position: EarnVaultPosition;
+}) {
+  const locale = useLocale();
+  const t = useTranslations();
+  const { inputAmount, minimumRemainingShares: minimum } = operation.terms;
+  const { shares, shareMint, withdrawableShares } = position;
+  if (
+    operation.status !== "prepared" ||
+    operation.intent.kind !== "earn.withdraw" ||
+    operation.intent.positionId !== position.id ||
+    operation.intent.amount.kind === "all" ||
+    operation.intent.amount.kind === "intermediate" ||
+    inputAmount?.mint !== shareMint ||
+    minimum?.mint !== shareMint ||
+    shares === undefined ||
+    withdrawableShares === undefined
+  )
+    return null;
+
+  const left = sumSignedDecimalAmounts([shares, `-${inputAmount.value}`]);
+  if (
+    left === undefined ||
+    !isPositiveDecimal(left) ||
+    compareUnsignedDecimals(left, minimum.value) !== -1
+  )
+    return null;
+  return (
+    <Callout variant="warning" live>
+      {t("DashboardEarn.core.smallRemainder", {
+        remaining: formatShareAmount(left, locale, t),
+        minimum: formatShareAmount(minimum.value, locale, t),
+      })}{" "}
+      {compareUnsignedDecimals(withdrawableShares, shares) === 0
+        ? t("DashboardEarn.core.remainderMax")
+        : t("DashboardEarn.core.remainderPartial")}
+    </Callout>
+  );
+}
+
+/** Provider charges are already priced into the quote. Network fees and rent are separate. */
 export function EarnOperationCosts({ operation }: { operation: Operation }) {
   const t = useTranslations();
+  const locale = useLocale();
+  const { providerFee } = operation.terms;
   if (operation.nextAction?.type === "select_option") return null;
   return (
     <>
+      {providerFee ? (
+        <DetailRow label={t("DashboardEarn.core.providerFee")} fit="figure">
+          <span className="block tabular-nums">
+            {formatReviewTokenQuantity(providerFee, locale)}
+          </span>
+          <span className="block text-meta text-secondary">
+            {operation.kind === "earn.deposit"
+              ? t("DashboardEarn.core.feeInDeposit")
+              : t("DashboardEarn.core.feeInProceeds")}
+          </span>
+        </DetailRow>
+      ) : null}
       <EarnNetworkFee fees={operation.terms.fees} />
       {operation.status === "prepared" ? (
         <DetailRow label={t("DashboardEarn.core.accountRent")} fit="wrap">
@@ -826,11 +931,17 @@ function requestedOperationAmount(
   locale: string,
   t: ReturnType<typeof useTranslations>
 ): string {
-  // A swap's input is the token it pays with, never the share mint, so one rule reads both.
   const input = operation.terms.inputAmount;
-  return input
-    ? formatReviewAmount(input, shareMint, locale, t)
-    : formatIntentAmount(operation.intent, locale, t);
+  if (!input) return formatIntentAmount(operation.intent, locale, t);
+  const { intent } = operation;
+  if (
+    intent.kind === "earn.withdraw" &&
+    intent.amount.kind === "intermediate" &&
+    intent.amount.mint === input.mint
+  ) {
+    return formatAskedWithdrawal({ kind: "intermediate", ...input }, locale, t);
+  }
+  return formatReviewAmount(input, shareMint, locale, t);
 }
 
 function networkFeePayerLabel(kind?: string): MessageKey | undefined {
@@ -854,14 +965,7 @@ function EarnNetworkFee({ fees }: { fees: Operation["terms"]["fees"] }) {
   if (networkFee !== undefined && payer !== undefined) {
     return (
       <DetailRow label={t("DashboardEarn.core.networkFee")} fit="figure">
-        <span className="block tabular-nums">
-          {formatProviderAmount(
-            networkFee.value,
-            locale,
-            tokenSymbol(networkFee.mint),
-            SOL_DECIMALS
-          )}
-        </span>
+        <span className="block tabular-nums">{formatReviewTokenQuantity(networkFee, locale)}</span>
         <span className="block text-meta text-secondary">{t(payer)}</span>
       </DetailRow>
     );
@@ -869,13 +973,13 @@ function EarnNetworkFee({ fees }: { fees: Operation["terms"]["fees"] }) {
   if (fees !== null && fees.length > 0) {
     return (
       <DetailRow label={t("DashboardEarn.core.fees")}>
-        {fees.map((fee) => formatTokenValue(fee.value, fee.mint, locale)).join(", ")}
+        {fees.map((fee) => formatReviewTokenQuantity(fee, locale)).join(", ")}
       </DetailRow>
     );
   }
   return (
     <DetailRow label={t("DashboardEarn.core.networkFee")}>
-      {t("DashboardEarn.core.unknownFees")}
+      {t("DashboardEarn.core.quoteUnavailable")}
     </DetailRow>
   );
 }

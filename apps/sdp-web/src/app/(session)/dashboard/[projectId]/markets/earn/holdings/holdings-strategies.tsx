@@ -260,7 +260,7 @@ function HoldingsStrategyRowView({
       strategyId={strategy.id}
     >
       <TableCell className={cn(PAYMENTS_TABLE_CELL, HOLDINGS_STRATEGY_COLUMNS.position, numeric)}>
-        {held}
+        <span className="block whitespace-normal [overflow-wrap:anywhere]">{held}</span>
         {unavailable ? (
           <span className="block truncate text-tertiary">
             {t("DashboardMarkets.treasury.positionValueUnavailable")}

@@ -1,4 +1,4 @@
-import { isDecimalString } from "@sdp/solana/amount";
+import { decimalScale, isDecimalString } from "@sdp/solana/amount";
 import type { EarnStrategy } from "@sdp/types/earn";
 import {
   EARN_COMPOSITION_STALE_MINUTES,
@@ -11,7 +11,7 @@ import type { StatusTone } from "@sdp/ui/status-text";
 import { truncateMiddle } from "@/app/(session)/dashboard/[projectId]/markets/truncate-middle";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
-import { compareUnsignedDecimals, isPositiveDecimal } from "./earn-decimal";
+import { compareUnsignedDecimals } from "./earn-decimal";
 import {
   type EarnVaultDepositAvailability,
   earnVaultDepositOnlyEnvironment,
@@ -64,25 +64,21 @@ export function formatProviderAmount(
   value: string | undefined,
   locale: string,
   symbol?: string,
-  maximumFractionDigits = 6,
+  maximumFractionDigits?: number,
   minimumFractionDigits = 0,
   roundingMode?: Intl.NumberFormatOptions["roundingMode"]
 ): string {
-  if (value === undefined) return "—";
-  const amount = formatDecimalString(
-    value,
-    locale,
-    maximumFractionDigits,
-    minimumFractionDigits,
-    roundingMode
-  );
+  if (value === undefined || !isIntlDecimalLiteral(value)) return "—";
+  const scale = maximumFractionDigits ?? Math.max(minimumFractionDigits, decimalScale(value));
+  // Intl accepts up to 100 fraction digits. Preserve a longer wire value verbatim.
+  if (scale > 100) return symbol ? `${value} ${symbol}` : value;
+  const amount = formatDecimalString(value, locale, scale, minimumFractionDigits, roundingMode);
   if (amount === undefined) return "—";
   return symbol ? `${amount} ${symbol}` : amount;
 }
 
 /**
- * A token amount as Earn's records write one: two decimals and the ticker after it, never a
- * dollar sign. An amount above zero but under a hundredth reads "<0.01" rather than nothing.
+ * Preserve every token unit in a record, with at least two decimal places.
  *
  * @param value - The unsigned decimal amount.
  * @param mint - The token's mint, which names its ticker.
@@ -102,10 +98,7 @@ export function formatTickerAmount(
   bare = false
 ): string {
   const symbol = bare ? undefined : tokenSymbol(mint);
-  if (isPositiveDecimal(value) && compareUnsignedDecimals(value, "0.01") === -1) {
-    return `<${formatProviderAmount("0.01", locale, symbol, 2, 2)}`;
-  }
-  return formatProviderAmount(value, locale, symbol, 2, 2);
+  return formatProviderAmount(value, locale, symbol, undefined, 2);
 }
 
 /** A percent-unit weight ("23.94" = 23.94%) as a locale percent string, for the strategy
@@ -151,8 +144,7 @@ export function compositionFreshness(
 
 /**
  * A dollar figure, to the cent, everywhere in Earn: provider USD fields (TVL,
- * fees, ceilings), dollar totals summed across USD-stable tokens and, through
- * `formatTokenValue`, every USD-stable deposit-token amount. Truncates like the
+ * fees, ceilings) and totals summed across USD-stable tokens. Truncates like the
  * rest of this module so a balance never rounds UP; a value above zero but
  * under a cent renders "<$0.01" instead of the "$0.00" truncation would print,
  * so a real fee or balance never reads as nothing.
@@ -255,7 +247,7 @@ export function formatTokenQuantity(
   locale: string,
   symbol: string
 ): string {
-  return formatProviderAmount(value, locale, symbol, 6);
+  return formatProviderAmount(value, locale, symbol);
 }
 
 /** An operation's amount in its own mint, with the token's symbol, as a review states it. */
@@ -266,27 +258,17 @@ export function formatReviewTokenQuantity(
   return formatTokenQuantity(amount.value, locale, tokenSymbol(amount.mint));
 }
 
-/**
- * A deposit-token amount for display: a position's `tokenValue`, a wallet's
- * balance in the deposit token, a withdrawal ceiling. A review states its
- * quotes as token quantities instead (`formatReviewAmount`). Every Earn
- * deposit token is a USD stablecoin (`EARN_DEPOSIT_TOKEN_SYMBOLS`), so a
- * USD-stable mint renders as dollars at par, to the cent. The `isUsdStable`
- * guard is what keeps that honest: any other mint renders as a token quantity
- * with its symbol rather than a wrong `$`, and an unresolved mint renders the
- * bare amount rather than guessing a unit. Par, not a price feed: a depeg is
- * not reflected, the same approximation the Strategies summary's deployed
- * total and the API's exposure caps make.
- */
+/** Single-mint holdings use token quantities. Aggregate USD valuations use formatUsd. */
 export function formatTokenValue(
   value: string | undefined,
   tokenMint: string | undefined,
   locale: string
 ): string {
-  if (tokenMint === undefined) return formatProviderAmount(value, locale);
-  return WELL_KNOWN_TOKEN_BY_MINT.get(tokenMint)?.isUsdStable
-    ? formatUsd(value, locale)
-    : formatTokenQuantity(value, locale, tokenSymbol(tokenMint));
+  return formatProviderAmount(
+    value,
+    locale,
+    tokenMint === undefined ? undefined : tokenSymbol(tokenMint)
+  );
 }
 
 /**
@@ -336,31 +318,8 @@ export function formatAskedWithdrawal(
 }
 
 /**
- * An amount in an operation's terms. A strategy's share token carries no symbol, so an amount in
- * the strategy's own share mint reads as shares; every other mint formats as itself, an unknown
- * one as its shortened address rather than a unit it might not be.
- *
- * @param amount - The quoted mint and decimal value.
- * @param shareMint - The strategy's share mint, when the caller knows it.
- * @param locale - The viewer's locale.
- * @param t - The translator.
- * @returns The amount as the activity list shows it, a USD stablecoin in dollars.
- */
-export function formatOperationAmount(
-  amount: { mint: string; value: string },
-  shareMint: string | undefined,
-  locale: string,
-  t: (key: MessageKey, values?: TranslationValues) => string
-): string {
-  return amount.mint === shareMint
-    ? formatShareAmount(amount.value, locale, t)
-    : formatTokenValue(amount.value, amount.mint, locale);
-}
-
-/**
- * An amount in an operation's terms as a review states it, in the units of the button that sends
- * it: shares as shares, every other mint as a token quantity with its symbol. Never dollars to the
- * cent, which would hide a tolerance on a small amount (0.994999 USDC is not $0.99).
+ * Keep shares and token amounts in their own units. Showing 0.994999 USDC
+ * as $0.99 would hide the tolerance on a small withdrawal.
  *
  * @param amount - The quoted mint and decimal value.
  * @param shareMint - The strategy's share mint, when the caller knows it.
@@ -393,7 +352,7 @@ export function formatIntentAmount(
   t: (key: MessageKey, values?: TranslationValues) => string
 ): string {
   if (intent.kind === "earn.deposit") {
-    return formatTokenValue(intent.amount.value, intent.amount.mint, locale);
+    return formatReviewTokenQuantity(intent.amount, locale);
   }
   const { amount } = intent;
   switch (amount.kind) {
@@ -403,7 +362,7 @@ export function formatIntentAmount(
       return formatShareAmount(amount.value, locale, t);
     case "token":
     case "intermediate":
-      return formatTokenValue(amount.value, amount.mint, locale);
+      return formatAskedWithdrawal(amount, locale, t);
     default: {
       const unknownAmount: never = amount;
       throw new Error(`Unknown withdrawal amount: ${JSON.stringify(unknownAmount)}`);

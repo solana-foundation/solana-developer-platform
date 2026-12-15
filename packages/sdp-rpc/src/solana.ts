@@ -801,6 +801,8 @@ export interface ParsedTransaction {
 
 /** Normalized RPC receipt; missing token metadata remains distinguishable from empty arrays. */
 export interface FetchedTransaction extends ParsedTransaction {
+  /** First signature returned by the RPC, distinct from the lookup argument. */
+  signature?: string;
   preTokenBalances: ParsedTokenBalance[];
   postTokenBalances: ParsedTokenBalance[];
   tokenBalancesKnown: boolean;
@@ -919,6 +921,7 @@ export async function getTransaction(
   return {
     slot: response.slot,
     blockTime: response.blockTime,
+    signature: response.transaction.signatures?.[0],
     accountKeys: response.transaction.message.accountKeys.map((key) =>
       typeof key === "string" ? key : key.pubkey
     ),

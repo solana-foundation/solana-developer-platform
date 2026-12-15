@@ -211,6 +211,7 @@ function openExit(id: EarnWithdrawalRouteId, kind: "direct" | "queued"): Planned
     label: route.label,
     settlement: route.settlement,
     estimatedSeconds: kind === "queued" ? 600 : null,
+    amount: { mint: TOKEN, value: kind === "queued" ? "9.800001" : "9.9" },
     mechanism: id,
   };
   const terms = {
@@ -220,7 +221,9 @@ function openExit(id: EarnWithdrawalRouteId, kind: "direct" | "queued"): Planned
     deadlineSeconds: 120,
   };
   const choice: PreparedStrategyWithdrawalChoice =
-    kind === "queued" ? { id, kind, terms, option } : { id, kind, option };
+    kind === "queued"
+      ? { id, kind, terms, option, minimumRemainingShares: "1" }
+      : { id, kind, option, providerFee: "0.001" };
   return { route, outcome: { status: "open", choice } };
 }
 
@@ -459,6 +462,12 @@ beforeEach(async () => {
     };
     return {
       kind: "built",
+      quote: swap && {
+        sharesOut: "9.2",
+        providerFee: "0.000004",
+        shareDecimals: 6,
+        blockingIssues: [],
+      },
       swap,
       built: await createPostgresEarnWalletTransactionsRepository(getDb(binding)).create({
         id: generateEarnWalletTransactionId(),
@@ -2094,6 +2103,7 @@ describe("Earn core operation HTTP flow", () => {
         intent: { amount },
         terms: {
           inputAmount: amount,
+          providerFee: { mint: TOKEN, value: "0.000004" },
           swap: {
             quotedOutput: { mint: TOKEN, value: "9.99" },
             depositAmount: { mint: TOKEN, value: "9.98" },
@@ -2297,6 +2307,13 @@ describe("Earn core operation HTTP flow", () => {
 
   it("prepares an existing legacy custody position withdrawal and queues it without any inline signer", async () => {
     mocks.withdrawalEnabled = true;
+    mocks.quoteWithdrawal.mockResolvedValueOnce({
+      assetsOut: "9.9",
+      providerFee: "0.001",
+      minimumRemainingShares: "0.000936",
+      assetDecimals: 6,
+      blockingIssues: [],
+    });
     const walletId = await seedOperationCustodyWallet("core_operation_existing");
     const positionId = generateEarnPositionId();
     // Legacy rows have the original vault identity and no canonical strategy id.
@@ -2321,6 +2338,8 @@ describe("Earn core operation HTTP flow", () => {
       intent: { positionId },
       terms: {
         estimate: { mint: TOKEN, value: "9.9" },
+        providerFee: { mint: TOKEN, value: "0.001" },
+        minimumRemainingShares: { mint: SHARE, value: "0.000936" },
         fees: [{ kind: OPERATION_NETWORK_FEE_KIND.wallet, mint: SOL_MINT, value: "0.000005001" }],
       },
     });
@@ -2753,7 +2772,13 @@ describe("Earn core operation HTTP flow", () => {
       terms: { selectedOptionId: "solver_queue", estimate: { mint: TOKEN, value: "9.8" } },
       buildRef: { kind: "earn.queued_transaction", id: "queued_build" },
     });
-    expect(switched.terms.options.map((option) => option.id)).toEqual(["solver_queue", "direct"]);
+    expect(operation.terms.providerFee).toEqual({ mint: TOKEN, value: "0.001" });
+    expect(switched.terms.providerFee).toBeUndefined();
+    expect(switched.terms.minimumRemainingShares).toEqual({ mint: SHARE, value: "1" });
+    expect(switched.terms.options).toMatchObject([
+      { id: "solver_queue", amount: { mint: TOKEN, value: "9.8" } },
+      { id: "direct", amount: { mint: TOKEN, value: "9.9" } },
+    ]);
     expect(mocks.queuedBuild).toHaveBeenCalledTimes(1);
 
     const selected = await request(

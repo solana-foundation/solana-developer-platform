@@ -286,10 +286,10 @@ describe("Earn withdraw section", () => {
       { positionId: "position", amount: { kind: "token", mint: USDC, value: "10" } },
       expect.any(String)
     );
-    expect(await screen.findByRole("button", { name: "Withdraw 10 USDC" })).toBeDefined();
+    expect(await screen.findByRole("button", { name: "Confirm withdrawal" })).toBeDefined();
     expect(labels()).not.toContain("Slippage tolerance");
     expect(labels()).not.toContain("Minimum received");
-    expect(row("Expected proceeds")).toBe("9.99 USDC");
+    expect(row("Estimated proceeds")).toBe("9.99 USDC");
   });
 
   it("uses the provider default for an unlisted vault until the quote gives its terms", async () => {
@@ -305,14 +305,14 @@ describe("Earn withdraw section", () => {
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
     expect(mocks.withdraw.mock.calls[0]?.[0]).toMatchObject({ slippageBps: 10 });
-    expect(await screen.findByRole("button", { name: "Withdraw 10 USDC" })).toBeDefined();
+    expect(await screen.findByRole("button", { name: "Confirm withdrawal" })).toBeDefined();
     expect(labels()).not.toContain("Slippage tolerance");
   });
 
   it("names the strategy in its title and what is free under the amount", () => {
     renderWithdraw();
     expect(screen.getByRole("region", { name: "Withdraw from Prime USDC" })).toBeDefined();
-    expect(amountHint()).toBe("25 USDC available before fees");
+    expect(amountHint()).toBe("Up to 25 USDC in shares. Fees and rounding can reduce the payout.");
     // One position needs no From field, so the summary names where the money goes.
     expect(screen.queryByLabelText("From the position of")).toBeNull();
     expect(labels()).toEqual(["Slippage tolerance", "Paid to"]);
@@ -350,7 +350,9 @@ describe("Earn withdraw section", () => {
         }),
       ],
     });
-    expect(amountHint()).toBe("25 USDC available. 7.5 USDC pending.");
+    expect(amountHint()).toBe(
+      "Already requested 7.5 USDC. Up to 25 USDC in shares. Fees and rounding can reduce the payout."
+    );
   });
 
   it("keeps an overprecise paste in place and drops the previous quote", async () => {
@@ -360,7 +362,7 @@ describe("Earn withdraw section", () => {
     const input = screen.getByLabelText<HTMLInputElement>("Amount");
     await user.type(input, "10");
     await user.click(review());
-    expect(await screen.findByRole("button", { name: "Withdraw 10 USDC" })).toBeDefined();
+    expect(await screen.findByRole("button", { name: "Confirm withdrawal" })).toBeDefined();
     await user.click(input);
     input.select();
     await user.paste("1.2345678");
@@ -391,7 +393,7 @@ describe("Earn withdraw section", () => {
     expect(document.activeElement).toBe(amount);
     await user.click(amount);
     await user.keyboard("{Backspace}");
-    expect(amountHint()).toBe("25 USDC available before fees");
+    expect(amountHint()).toBe("Up to 25 USDC in shares. Fees and rounding can reduce the payout.");
     expect(review().hasAttribute("disabled")).toBe(false);
   });
 
@@ -442,7 +444,7 @@ describe("Earn withdraw section", () => {
     await user.click(screen.getByRole("button", { name: "Max" }));
     expect(amount.value).toBe("25");
     await user.click(review());
-    expect(await screen.findByRole("button", { name: "Withdraw 9.99 USDC" })).toBeDefined();
+    expect(await screen.findByRole("button", { name: "Confirm withdrawal" })).toBeDefined();
     // Any edit lets Max go: the amount typed is what is asked for.
     await user.clear(amount);
     await user.type(amount, "20");
@@ -521,7 +523,7 @@ describe("Earn withdraw section", () => {
     mocks.withdraw.mockResolvedValue(withdrawal());
     renderWithdraw({ initialPosition: position({ withdrawableShares: "4" }) });
     // 4 of the 10 shares are free: 4/10 of the 25 USDC they are worth.
-    expect(amountHint()).toBe("10 USDC available before fees");
+    expect(amountHint()).toBe("Up to 10 USDC in shares. Fees and rounding can reduce the payout.");
     await user.click(screen.getByRole("button", { name: "Max" }));
     expect(screen.getByLabelText<HTMLInputElement>("Amount").value).toBe("10");
     await user.click(review());
@@ -537,7 +539,7 @@ describe("Earn withdraw section", () => {
     renderWithdraw({
       initialPosition: position({ shares: "2", withdrawableShares: "1", tokenValue: "1" }),
     });
-    expect(amountHint()).toBe("0.5 USDC available before fees");
+    expect(amountHint()).toBe("Up to 0.5 USDC in shares. Fees and rounding can reduce the payout.");
     const amount = screen.getByLabelText<HTMLInputElement>("Amount");
     await user.type(amount, ".4");
     await user.click(review());
@@ -622,7 +624,7 @@ describe("Earn withdraw section", () => {
     await choose(user, "From the position of", "Reserve");
     // The amount asked of Treasury's position doesn't carry over to Reserve's.
     expect(amount.value).toBe("");
-    expect(amountHint()).toBe("40 USDC available before fees");
+    expect(amountHint()).toBe("Up to 40 USDC in shares. Fees and rounding can reduce the payout.");
     await user.type(amount, "12");
     await user.click(review());
     expect(mocks.withdraw).toHaveBeenCalledExactlyOnceWith(
@@ -823,13 +825,13 @@ describe("Earn withdraw retries", () => {
     const { rerender } = renderWithdraw();
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
-    await user.click(await screen.findByRole("button", { name: "Withdraw 10 USDC" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm withdrawal" }));
     expect(screen.getByText("Response outcome unknown")).toBeDefined();
     // The next read stops valuing the position: the form still shows the quoted terms.
     rerender(withdraw({ initialPosition: position({ tokenValue: undefined }) }));
     expect(screen.getByLabelText<HTMLInputElement>("Amount").value).toBe("10");
     expect(screen.queryByText("shares")).toBeNull();
-    const retry = screen.getByRole("button", { name: "Withdraw 10 USDC" });
+    const retry = screen.getByRole("button", { name: "Confirm withdrawal" });
     expect(retry.hasAttribute("disabled")).toBe(false);
     mocks.submit.mockResolvedValue(
       withdrawal({ status: "submitted", nextAction: { type: "wait", reason: "Confirming" } })
@@ -850,7 +852,7 @@ describe("Earn withdraw retries", () => {
     await choose(user, "From the position of", "Reserve");
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
-    await user.click(await screen.findByRole("button", { name: "Withdraw 10 USDC" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm withdrawal" }));
     expect(screen.getByText("Response outcome unknown")).toBeDefined();
     // From must not settle on Treasury by itself: nobody chose it.
     rerender(withdraw({ positions: [position(), ops] }));
@@ -860,7 +862,7 @@ describe("Earn withdraw retries", () => {
     mocks.submit.mockResolvedValue(
       withdrawal({ status: "submitted", nextAction: { type: "wait", reason: "Confirming" } })
     );
-    await user.click(screen.getByRole("button", { name: "Withdraw 10 USDC" }));
+    await user.click(screen.getByRole("button", { name: "Confirm withdrawal" }));
     expect(mocks.submit).toHaveBeenCalledTimes(2);
     expect(mocks.submit.mock.calls[1]).toEqual(mocks.submit.mock.calls[0]);
   });
@@ -881,7 +883,7 @@ describe("Earn withdraw review", () => {
     const amount = screen.getByLabelText<HTMLInputElement>("Amount");
     await user.type(amount, "10");
     await user.click(review());
-    await screen.findByRole("button", { name: "Withdraw 10 USDC" });
+    await screen.findByRole("button", { name: "Confirm withdrawal" });
     // The next read counts the position in shares, and nobody edited anything.
     const unpriced = position({ tokenValue: undefined });
     rerender(withdraw({ initialPosition: unpriced, positions: [unpriced] }));
@@ -890,9 +892,9 @@ describe("Earn withdraw review", () => {
     expect(screen.queryByText("shares")).toBeNull();
     expect(screen.queryByRole("button", { name: "Max" })).toBeNull();
     expect(amountHint()).toBe("Balance unavailable. We’ll check it at review.");
-    expect(screen.getByRole("button", { name: "Withdraw 10 USDC" }).hasAttribute("disabled")).toBe(
-      false
-    );
+    expect(
+      screen.getByRole("button", { name: "Confirm withdrawal" }).hasAttribute("disabled")
+    ).toBe(false);
     // Typing is an edit: the quote goes, and the digits typed in USDC go with the unit.
     await user.type(amount, "5");
     expect(review()).toBeDefined();
@@ -951,9 +953,9 @@ describe("Earn withdraw review", () => {
       },
       expect.any(String)
     );
-    expect(await screen.findByRole("button", { name: "Withdraw 10 USDC" })).toBeDefined();
+    expect(await screen.findByRole("button", { name: "Confirm withdrawal" })).toBeDefined();
     expect(labels()).toEqual([
-      "Expected proceeds",
+      "Estimated proceeds",
       "Slippage tolerance",
       "Minimum received",
       "Paid to",
@@ -961,7 +963,7 @@ describe("Earn withdraw review", () => {
       "Solana network fee",
       "Account rent",
     ]);
-    expect(row("Expected proceeds")).toBe("9.99 USDC");
+    expect(row("Estimated proceeds")).toBe("9.99 USDC");
     expect(tolerance().textContent).toBe("0.5%");
     expect(row("Minimum received")).toBe("9.94 USDC");
     expect(row("Paid to")).toBe("Treasury");
@@ -981,7 +983,89 @@ describe("Earn withdraw review", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
-  it("states a small withdrawal's proceeds and minimum in the button's units, to the last digit", async () => {
+  it("separates the share input, estimated net proceeds and included fee on Max", async () => {
+    const user = userEvent.setup();
+    const held = position({ shares: "6.538246", withdrawableShares: "6.538246", tokenValue: "7" });
+    mocks.withdraw.mockResolvedValue(
+      withdrawal({
+        intent: { kind: "earn.withdraw", positionId: held.id, amount: { kind: "all" } },
+        terms: {
+          ...withdrawal().terms,
+          inputAmount: { mint: SHARES, value: "6.538246" },
+          estimate: { mint: USDC, value: "6.999001" },
+          providerFee: { mint: USDC, value: "0.001" },
+          minimumRemainingShares: { mint: SHARES, value: "0.00187" },
+          minimum: null,
+        },
+      })
+    );
+    renderWithdraw({ initialPosition: held });
+    await user.click(screen.getByRole("button", { name: "Max" }));
+    await user.click(review());
+    expect(await screen.findByRole("button", { name: "Confirm withdrawal" })).toBeDefined();
+    expect(row("Shares to redeem")).toBe("6.538246 shares");
+    expect(row("Estimated proceeds")).toBe("6.999001 USDC");
+    expect(screen.getByText("0.001 USDC")).toBeDefined();
+    expect(screen.getByText("Deducted from the estimate")).toBeDefined();
+    expect(screen.queryByText(/This leaves/)).toBeNull();
+    expect(row("Minimum received")).toBeNull();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["9.999065", true],
+    ["9.998131", true],
+    ["9.99813", false],
+    ["10", false],
+  ] as const)(
+    "checks the remainder after redeeming %s shares against the route minimum",
+    async (shares, warn) => {
+      const user = userEvent.setup();
+      await reviewTen(
+        user,
+        withdrawal({
+          terms: {
+            ...withdrawal().terms,
+            inputAmount: { mint: SHARES, value: shares },
+            minimumRemainingShares: { mint: SHARES, value: "0.00187" },
+          },
+        })
+      );
+      await screen.findByRole("button", { name: "Confirm withdrawal" });
+      const warning = screen.queryByText(/below the current minimum of 0.00187 shares/);
+      expect(Boolean(warning)).toBe(warn);
+      if (shares === "9.999065") expect(warning?.textContent).toContain("0.000935 shares");
+      expect(mocks.submit).not.toHaveBeenCalled();
+    }
+  );
+
+  it("leaves unquoted proceeds unknown on a route with no output floor", async () => {
+    const user = userEvent.setup();
+    const operation = withdrawal();
+    operation.terms.estimate = null;
+    operation.terms.minimum = null;
+    operation.terms.options = [];
+    await reviewTen(user, operation);
+    await screen.findByRole("button", { name: "Confirm withdrawal" });
+    expect(row("Estimated proceeds")).toBe("Quote unavailable");
+    expect(row("Minimum received")).toBeNull();
+    expect(row("Estimated provider fee")).toBeNull();
+  });
+
+  it("uses the built queue amount in both review and route cards after repricing", async () => {
+    const user = userEvent.setup();
+    const operation = queuedWithdrawal();
+    operation.terms.estimate = { mint: USDC, value: "9.969999" };
+    await reviewTen(user, operation);
+    await screen.findByRole("button", { name: "Request withdrawal" });
+    expect(row("Estimated proceeds")).toBe("9.969999 USDC");
+    await user.click(screen.getByRole("button", { name: "Other ways to withdraw" }));
+    expect(screen.getByText("Est. 9.969999 USDC")).toBeDefined();
+    expect(screen.queryByText("Est. 9.97 USDC")).toBeNull();
+    expect(screen.queryByText("Estimated provider fee")).toBeNull();
+  });
+
+  it("states a small withdrawal's proceeds and minimum in token units, to the last digit", async () => {
     const user = userEvent.setup();
     const { terms } = withdrawal();
     await reviewTen(
@@ -1001,13 +1085,13 @@ describe("Earn withdraw review", () => {
         },
       })
     );
-    expect(await screen.findByRole("button", { name: "Withdraw 0.999999 USDC" })).toBeDefined();
+    expect(await screen.findByRole("button", { name: "Confirm withdrawal" })).toBeDefined();
     // To the cent, both would read $0.99 and hide the 0.5% the minimum gives up.
-    expect(row("Expected proceeds")).toBe("0.999999 USDC");
+    expect(row("Estimated proceeds")).toBe("0.999999 USDC");
     expect(row("Minimum received")).toBe("0.994999 USDC");
     await user.click(screen.getByRole("button", { name: "Other ways to withdraw" }));
     const queue = screen.getByRole("button", { name: /^Request withdrawal/ });
-    expect(within(queue).getByText("0.997499 USDC")).toBeDefined();
+    expect(within(queue).getByText("Est. 0.997499 USDC")).toBeDefined();
   });
 
   it("lists every open exit under Other ways to withdraw, each in its own words", async () => {
@@ -1082,7 +1166,7 @@ describe("Earn withdraw review", () => {
     ).toBe("true");
     // A queue takes no tolerance: a solver pays the amount quoted, after its discount.
     expect(labels()).toEqual([
-      "You receive",
+      "Estimated proceeds",
       "You accept less",
       "Payment can start after",
       "Get shares back after",
@@ -1090,7 +1174,7 @@ describe("Earn withdraw review", () => {
       "Solana network fee",
       "Account rent",
     ]);
-    expect(row("You receive")).toBe("9.97 USDC");
+    expect(row("Estimated proceeds")).toBe("9.97 USDC");
     expect(row("You accept less")).toBe("0.25%");
     // Under review, the dates count from now: 3 days, then the 5-day window to fill.
     expect(row("Payment can start after")).toBe(utc("2026-12-13T12:00:00.000Z"));
@@ -1277,7 +1361,7 @@ describe("Earn withdraw outcome", () => {
     const { rerender } = renderWithdraw();
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
-    await user.click(await screen.findByRole("button", { name: "Withdraw 10 USDC" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm withdrawal" }));
     const unvalued = position({ tokenValue: undefined });
     rerender(withdraw({ initialPosition: unvalued }));
     await act(async () =>
@@ -1286,7 +1370,7 @@ describe("Earn withdraw outcome", () => {
       )
     );
     expect(outcome().dataset.earnSectionOutcome).toBe("pending");
-    expect(within(outcome()).getByText("Withdrawing 10 USDC")).toBeDefined();
+    expect(within(outcome()).getByText("Withdrawal of 10 USDC requested")).toBeDefined();
   });
 
   it("keeps a submission's answer when the read during it drops the position it takes from", async () => {
@@ -1300,7 +1384,7 @@ describe("Earn withdraw outcome", () => {
     await choose(user, "From the position of", "Reserve");
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
-    await user.click(await screen.findByRole("button", { name: "Withdraw 10 USDC" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm withdrawal" }));
     // The select then settles on Treasury by itself; nobody chose it.
     rerender(withdraw({ positions: [position(), ops] }));
     await act(async () =>
@@ -1317,7 +1401,7 @@ describe("Earn withdraw outcome", () => {
       user,
       withdrawal(),
       withdrawal({ status: "submitted", nextAction: { type: "wait", reason: "Confirming" } }),
-      "Withdraw 10 USDC"
+      "Confirm withdrawal"
     );
     expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(
       "operation",
@@ -1325,9 +1409,9 @@ describe("Earn withdraw outcome", () => {
       expect.any(String)
     );
     expect(outcome().dataset.earnSectionOutcome).toBe("pending");
-    expect(within(outcome()).getByText("Withdrawing 10 USDC")).toBeDefined();
+    expect(within(outcome()).getByText("Withdrawal of 10 USDC requested")).toBeDefined();
     expect(
-      within(outcome()).getByText("Paying out to Treasury. You can leave this page.")
+      within(outcome()).getByText("Waiting for payment to Treasury. You can leave this page.")
     ).toBeDefined();
     // The band takes the form's place, and focus, since the button pressed has gone.
     expect(screen.queryByLabelText("Amount")).toBeNull();
@@ -1342,7 +1426,7 @@ describe("Earn withdraw outcome", () => {
           positionId: "position",
           signature: "5ignature",
           source: { walletId: "wallet" },
-          settledAmount: { mint: USDC, value: "9.99" },
+          settledAmount: { mint: USDC, value: "9.999999" },
           settlementOutcome: "delivered",
         },
       })
@@ -1350,7 +1434,7 @@ describe("Earn withdraw outcome", () => {
     expect(outcome().dataset.earnSectionOutcome).toBe("landed");
     expect(within(outcome()).getByText("Withdrawal confirmed")).toBeDefined();
     // What SDP verified it delivered, not the amount asked.
-    expect(within(outcome()).getByText("9.99 USDC is in Treasury.")).toBeDefined();
+    expect(within(outcome()).getByText("Treasury received 9.999999 USDC.")).toBeDefined();
     expect(
       within(outcome()).getByRole("link", { name: "View transaction" }).getAttribute("href")
     ).toContain("5ignature");
@@ -1395,7 +1479,7 @@ describe("Earn withdraw outcome", () => {
     expect(within(outcome()).getByText("Withdrawal requested")).toBeDefined();
     expect(
       within(outcome()).getByText(
-        `10 USDC of shares are set aside. Payment can start after ${utc("2026-12-13T12:00:00.000Z")}.`
+        `The shares are set aside. Payment can start after ${utc("2026-12-13T12:00:00.000Z")}.`
       )
     ).toBeDefined();
     expect(screen.getByRole("button", { name: "Done" })).toBeDefined();
@@ -1416,15 +1500,15 @@ describe("Earn withdraw outcome", () => {
           handoffUrl: "https://custody.example/transactions/provider-transaction",
         },
       }),
-      "Withdraw 10 USDC"
+      "Confirm withdrawal"
     );
     expect(outcome().dataset.earnSectionOutcome).toBe("pending");
-    expect(within(outcome()).getByText("Withdrawing 10 USDC")).toBeDefined();
+    expect(within(outcome()).getByText("Withdrawal of 10 USDC requested")).toBeDefined();
     // The provider's words replace the line about paying out, with a link to act on them.
     expect(
       within(outcome()).getByText("Approve the withdrawal in the Fireblocks console.")
     ).toBeDefined();
-    expect(within(outcome()).queryByText(/Paying out to/)).toBeNull();
+    expect(within(outcome()).queryByText(/Waiting for payment to/)).toBeNull();
     expect(
       within(outcome()).getByRole("link", { name: "Open Fireblocks" }).getAttribute("href")
     ).toBe("https://custody.example/transactions/provider-transaction");
@@ -1441,7 +1525,7 @@ describe("Earn withdraw outcome", () => {
         nextAction: null,
         error: { code: "SUBMISSION_FAILED", message: "The vault paid less than the minimum." },
       }),
-      "Withdraw 10 USDC"
+      "Confirm withdrawal"
     );
     expect(outcome().dataset.earnSectionOutcome).toBe("failed");
     expect(within(outcome()).getByText("Withdrawal failed")).toBeDefined();

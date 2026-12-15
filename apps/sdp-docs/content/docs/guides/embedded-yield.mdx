@@ -54,6 +54,7 @@ each transaction. Show the customer the reason if the amount is refused.
    changes before retrying.
 3. Show the [deposit terms](/docs/earn/deposits#review). Include the network fee
    and payer from `terms.fees` when quoted, plus any amounts in `terms.swap`.
+   Show estimated shares and any included `terms.providerFee` separately.
    Have the wallet sign `nextAction.transaction` and submit it.
 4. Poll the operation until it's `completed`, `failed` or `cancelled`. Once
    it's `completed`, show the customer's positions from
@@ -62,6 +63,9 @@ each transaction. Show the customer the reason if the amount is refused.
 Withdrawals follow the same steps with a `positionId`. SDP prepares the best
 open route, instant when it can be. To offer a customer a queued withdrawal
 instead, [take another route](/docs/earn/withdrawals#take-another-route).
+Show the selected route's estimated proceeds from `terms.estimate`. A
+quoted `terms.providerFee` is already deducted. Use `result.settledAmount`
+for a verified payout after delivery. Keep token amounts as decimal strings.
 Once submitted, show its [request state and dates](/docs/earn/withdrawals#track-a-queued-request)
 from the operation. Before you handle retries, refresh or cancellation, read
 [integration details](/docs/earn/integration-details).

@@ -33,7 +33,6 @@ import { isEarnOperationTerminal, mergeOperations, useEarnOperations } from "@/l
 import { EARN_MOVEMENT_PARAM, earnStrategyHref } from "@/lib/earn-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { usePagedList } from "@/lib/use-paged-list";
-import { formatIntentAmount, formatOperationAmount, formatTokenValue } from "./earn-format";
 import { type EarnFundingWallet, earnMovementWallet } from "./earn-funding-wallets";
 import {
   EARN_MOVEMENTS_PAGE_SIZE,
@@ -43,14 +42,17 @@ import {
   matchesEarnMovementQuery,
 } from "./earn-movement-list";
 import {
+  deliveredAmount,
   EARN_MOVEMENT_WORDS,
   type EarnMovement,
   earnMovementHolding,
   earnMovementStatus,
   earnMovementStrategy,
+  formatMovementTickerAmount,
   isEarnMovement,
-  movementAmountSign,
+  movementRecoveryRoute,
   movementTokenAmount,
+  returnedShares,
 } from "./earn-movement-status";
 import { EarnRowIdentity } from "./earn-page-blocks";
 import { type EarnStrategyAsset, earnMintAsset, earnStrategyAsset } from "./earn-strategy";
@@ -63,15 +65,6 @@ import {
 } from "./holdings/holdings-layout";
 import { type EarnActivityLink, isLinkedMovement } from "./use-earn-activity-link";
 import { useEarnActiveMovementIds, useEarnMovementHistory } from "./use-earn-movement-reads";
-
-/** What a recovery or a provider cancellation gave back, as its reason reads. */
-const SETTLED_MESSAGE = {
-  cancelled: "DashboardEarn.core.returned",
-  recovered: "DashboardEarn.core.recovered",
-} as const satisfies Record<
-  Exclude<NonNullable<NonNullable<Operation["result"]>["settlementOutcome"]>, "delivered">,
-  MessageKey
->;
 
 /** Direction, as the Filter offers it and the Movement column names it. */
 const DIRECTION_LABELS = {
@@ -95,24 +88,26 @@ interface EarnActivityRow {
   searchText: string;
 }
 
-/**
- * Why a movement stands where it does: where work in flight is, why it failed, or what a recovery
- * or cancellation gave back. A delivery needs none: Amount shows what arrived.
- */
+/** Where work in flight is, why it failed or why a completed amount is unavailable. */
 function movementReason(
   operation: EarnMovement,
-  shareMint: string | undefined,
-  locale: string,
   t: ReturnType<typeof useTranslations>
 ): string | undefined {
+  if (operation.error) return operation.error.message;
   if (!isEarnOperationTerminal(operation)) {
     return t(`DashboardEarn.core.status.${operation.status}` as const);
   }
-  if (operation.error) return operation.error.message;
-  const settled = operation.result?.settledAmount;
-  const outcome = operation.result?.settlementOutcome;
-  if (!settled || !outcome || outcome === "delivered") return undefined;
-  return `${t(SETTLED_MESSAGE[outcome])}: ${formatOperationAmount(settled, shareMint, locale, t)}`;
+  if (operation.status !== "completed") return undefined;
+  if (
+    movementRecoveryRoute(operation) === "release_current_redemption" &&
+    operation.result?.settlementOutcome === "recovered"
+  ) {
+    return t("DashboardEarn.outcome.releasedNote");
+  }
+  if (!deliveredAmount(operation) && returnedShares(operation) === undefined) {
+    return t("DashboardEarn.outcome.amountUnknown");
+  }
+  return undefined;
 }
 
 interface EarnActivityReads<Strategy extends EarnStrategy> {
@@ -129,18 +124,13 @@ function earnActivityRow<Strategy extends EarnStrategy>(
 ): EarnActivityRow {
   const holding = earnMovementHolding(operation, strategies, positions);
   const strategy = earnMovementStrategy(operation, strategies, positions);
-  const shareMint = holding.position?.shareMint ?? strategy?.shareMint;
   const word = earnMovementStatus(operation);
   const status = {
     label: t(`DashboardEarn.movementStatus.${word.word}` as const),
     tone: word.tone,
   };
-  // Signed by where the money went; a withdrawal with no token amount yet reads as asked.
-  const token = movementTokenAmount(operation);
-  const amount = token
-    ? `${movementAmountSign(operation)}${formatTokenValue(token.value, token.mint, locale)}`
-    : formatIntentAmount(operation.intent, locale, t);
-  const mint = token?.mint ?? holding.position?.tokenMint;
+  const amount = formatMovementTickerAmount(operation, locale, t);
+  const mint = movementTokenAmount(operation)?.mint ?? holding.position?.tokenMint;
   const direction = t(DIRECTION_LABELS[operation.kind]);
   const wallet = earnMovementWallet(operation, holding.position, walletById, "—");
   return {
@@ -151,7 +141,7 @@ function earnActivityRow<Strategy extends EarnStrategy>(
     record: strategy === undefined ? undefined : { id: strategy.id, name: strategy.name },
     amount,
     status,
-    reason: movementReason(operation, shareMint, locale, t),
+    reason: movementReason(operation, t),
     wallet,
     searchText: [direction, status.label, holding.name, strategy?.name, wallet].join(" "),
   };
@@ -332,7 +322,7 @@ function EarnActivityRowView({
           "text-primary tabular-nums"
         )}
       >
-        <span className="block whitespace-nowrap">{row.amount}</span>
+        <span className="block whitespace-normal [overflow-wrap:anywhere]">{row.amount}</span>
         {/* On a phone the status column drops out, so its word and reason read here. The
               reason reads whole: a phone has no pointer to hover its title. */}
         <span className="block @2xl:hidden">

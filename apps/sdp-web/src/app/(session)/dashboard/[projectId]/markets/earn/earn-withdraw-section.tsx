@@ -34,7 +34,7 @@ import {
   formatTokenQuantity,
   tokenSymbol,
 } from "./earn-format";
-import { EarnOperationPending } from "./earn-operation-review";
+import { EarnOperationPending, EarnWithdrawalRemainder } from "./earn-operation-review";
 import { reviewDescription } from "./earn-review-rules";
 import { earnWithdrawOutcome } from "./earn-section-outcome";
 import {
@@ -176,7 +176,7 @@ export function EarnWithdrawSection({
             outcome={outcome}
             reviewBlocked={form.reviewBlocked}
             section={section}
-            submitLabel={withdrawSubmitLabel(operation, locale, t)}
+            submitLabel={withdrawSubmitLabel(operation, t)}
           />
         }
         fields={
@@ -200,7 +200,7 @@ export function EarnWithdrawSection({
             <EarnSectionResult outcome={outcome} section={section} />
           )
         }
-        slot={<EarnWithdrawSlot form={form} section={section} />}
+        slot={<EarnWithdrawSlot form={form} section={section} position={position} />}
         summary={
           <EarnWithdrawSummary
             operation={operation}
@@ -298,9 +298,11 @@ function EarnWithdrawRoutes({
  * when SDP refused the route it tried, then the operation's status.
  */
 function EarnWithdrawSlot({
+  position,
   form,
   section,
 }: {
+  position: EarnVaultPosition;
   form: EarnWithdrawForm;
   section: EarnSectionOperation;
 }) {
@@ -314,6 +316,9 @@ function EarnWithdrawSlot({
           onChoose={form.takeRoute}
           routes={failure.openRoutes}
         />
+      ) : null}
+      {section.step === "review" && section.operation ? (
+        <EarnWithdrawalRemainder operation={section.operation} position={position} />
       ) : null}
       <EarnSectionStatus section={section} />
     </>
@@ -646,15 +651,16 @@ function withdrawAmountHint(form: EarnWithdrawForm, locale: string, t: Translate
   if (overFree && compareUnsignedDecimals(limit.free, "0") === 0)
     return t("DashboardEarn.core.noWithdrawBalance");
   if (overFree) return t("DashboardEarn.core.withdrawOverFree", { amount: free });
-  if (outgoing !== undefined) {
-    return t("DashboardEarn.core.withdrawFreeOutgoing", {
-      amount: free,
-      outgoing: formatLimitAmount(outgoing, limit, locale, t),
-    });
-  }
-  return limit.unit === "token"
-    ? t("DashboardEarn.core.withdrawBeforeFees", { amount: free })
-    : t("DashboardEarn.core.withdrawFree", { amount: free });
+  const available =
+    limit.unit === "token"
+      ? t("DashboardEarn.core.withdrawValue", { amount: free })
+      : t("DashboardEarn.core.withdrawFree", { amount: free });
+  return outgoing === undefined
+    ? available
+    : t("DashboardEarn.core.withdrawFreeOutgoing", {
+        available,
+        outgoing: formatLimitAmount(outgoing, limit, locale, t),
+      });
 }
 
 /**

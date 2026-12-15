@@ -401,6 +401,8 @@ async function prepareDepositAction(
       depositAmount: { mint: tokenMint, value: result.built.amount_requested },
     };
   }
+  if (result.quote?.providerFee !== undefined)
+    terms.providerFee = { mint: tokenMint, value: result.quote.providerFee };
   if (result.quote !== undefined)
     terms.estimate = { mint: strategy.share_mint, value: result.quote.sharesOut };
   if (result.built.min_shares_out !== null)
@@ -600,6 +602,13 @@ async function prepareWithdrawalAction(
   terms.description = selected.option.label;
   terms.estimate = selected.option.amount ?? null;
   terms.minimum = selected.option.minimum ?? null;
+  if (selected.providerFee !== undefined)
+    terms.providerFee = { mint: position.token_mint, value: selected.providerFee };
+  if (selected.minimumRemainingShares !== undefined)
+    terms.minimumRemainingShares = {
+      mint: position.share_mint,
+      value: selected.minimumRemainingShares,
+    };
   try {
     return await buildSelectedWithdrawalAction(c, resolved, position, amounts, selected, terms);
   } catch (cause) {
@@ -711,11 +720,14 @@ async function buildSelectedWithdrawalAction(
       ...(await strategySigning(c, resolved, "earn.queued_withdraw_request", provider)),
       discoveredStrategyId: discovered ? (position.strategy_id ?? undefined) : undefined,
     });
-    if (built.build.quoted_assets !== null)
-      terms.estimate = {
-        mint: built.build.token_mint,
-        value: built.build.quoted_assets,
-      };
+    if (built.build.quoted_assets !== null) {
+      // The build can reprice the request after route selection.
+      const amount = { mint: built.build.token_mint, value: built.build.quoted_assets };
+      terms.estimate = amount;
+      terms.options = terms.options.map((option) =>
+        option.id === selected.id ? { ...option, amount } : option
+      );
+    }
     return preparedTransactionAction(source, built, terms, "earn.queued_transaction");
   }
   if (shares === undefined) throw internalError("Direct withdrawal has no share amount");

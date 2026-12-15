@@ -180,7 +180,7 @@ describe("Earn operation review", () => {
     const choice = routeChoice();
     const updated = vi.fn();
     const view = render(<EarnOperationReview operation={choice} onUpdated={updated} canAct />);
-    expect(screen.queryByRole("button", { name: "submit" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "confirmWithdrawal" })).toBeNull();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /^Standard withdrawal/ }));
     expect(mocks.refresh).toHaveBeenCalledWith(
@@ -211,7 +211,9 @@ describe("Earn operation review", () => {
     mocks.submit.mockResolvedValue(
       operation({ ...prepared, status: "queued", nextAction: { type: "wait", reason: "Queued" } })
     );
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "submit" })));
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "confirmWithdrawal" }))
+    );
     expect(mocks.submit).toHaveBeenCalledWith(
       "operation",
       { actionId: "selected-action", version: 2 },
@@ -458,6 +460,35 @@ describe("Earn operation review", () => {
     expect(updated).not.toHaveBeenCalled();
     expect(mocks.submit).not.toHaveBeenCalled();
   });
+
+  it.each(["6.999000", null])(
+    "shows a verified payout of %s without substituting the quote",
+    (paid) => {
+      const mint = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+      const finished = operation({
+        kind: "earn.withdraw",
+        intent: {
+          kind: "earn.withdraw",
+          positionId: "position",
+          amount: { kind: "token", value: "7", mint },
+        },
+        status: "completed",
+        nextAction: null,
+        terms: { ...operation().terms, estimate: { mint, value: "6.999001" } },
+        result: {
+          source: { walletId: "wallet" },
+          signature: "final",
+          positionId: "position",
+          settlementOutcome: "delivered",
+          settledAmount: paid === null ? null : { mint, value: paid },
+        },
+      });
+      render(<EarnOperationReview operation={finished} canAct />);
+      expect(screen.getByText(paid === null ? "amountUnknown" : "6.999 USDC")).toBeDefined();
+      expect(screen.queryByText("6.999001 USDC")).toBeNull();
+      expect(screen.queryByText("7 USDC")).toBeNull();
+    }
+  );
 
   it("reviews the prepared transaction input in its own mint", () => {
     const step = operation();
