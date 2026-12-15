@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { SWRConfig } from "swr";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
+import { testEarnStrategy } from "@/test/earn-strategies";
 import { FreshSWRCache } from "@/test/swr";
 import {
   useEarnReceiptDepositMints,
@@ -240,8 +241,12 @@ describe("useEarnReceiptDepositMints", () => {
   it("shares one discovery read with the receipt-token names", async () => {
     const discovery = vi.spyOn(earnDashboardClient, "discovery").mockResolvedValue({
       strategies: [
-        { name: "Steakhouse USDC", shareMint: "ShareMint", depositMints: ["UsdcMint"] },
-      ] as Awaited<ReturnType<typeof earnDashboardClient.discovery>>["strategies"],
+        testEarnStrategy({
+          name: "Steakhouse USDC",
+          shareMint: "ShareMint",
+          depositMints: ["UsdcMint"],
+        }),
+      ],
       total: 1,
       page: 1,
       pageSize: 100,

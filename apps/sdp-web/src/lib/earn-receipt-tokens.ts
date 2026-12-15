@@ -2,7 +2,7 @@
 
 import { decimalStringFromNumber, multiplyDecimalAmounts } from "@sdp/payments/decimal";
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
-import type { EarnCorePosition } from "@sdp/types/earn-core";
+import type { EarnCorePosition, EarnCoreStrategy } from "@sdp/types/earn-core";
 import { assertNever, type PaymentsDashboardWallet } from "@sdp/types/payments";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -78,20 +78,17 @@ export function receiptDepositMintsFromStrategies(
   return mints;
 }
 
-type ReceiptStrategy = { name: string; shareMint?: string; depositMints: string[] };
-
-// SWR keeps plain data (see `readWalletPositions`): the hooks below build their maps from it.
-async function readReceiptStrategies(): Promise<ReceiptStrategy[]> {
-  return (await fetchEarnStrategies()).map(({ name, shareMint, depositMints }) =>
-    shareMint === undefined ? { name, depositMints } : { name, shareMint, depositMints }
-  );
-}
-
-/** Discovery's strategies for the current project, read once for every receipt-token hook. */
-function useReceiptStrategies(): readonly ReceiptStrategy[] | undefined {
+/**
+ * Discovery's strategies for the current project, read once for every receipt-token hook. It
+ * shares the default shelf read with `useEarnStrategies` (same key and fetcher), so an Earn page
+ * and the receipt-token marks it draws fetch the catalogue once. Unlike that hook it reads only
+ * where Earn runs. The dashboard scopes the SWR cache per project, so the key needs no project.
+ */
+function useReceiptStrategies(): readonly EarnCoreStrategy[] | undefined {
   const projectId = useEarnOpenProjectId();
-  const key = projectId ? earnQueryKeys.receiptTokens(projectId) : null;
-  const { data } = useSWR(key, readReceiptStrategies, {
+  const key = projectId ? earnQueryKeys.strategies({ cluster: "environment-default" }) : null;
+  const { data } = useSWR(key, () => fetchEarnStrategies(), {
+    keepPreviousData: true,
     revalidateOnFocus: false,
     dedupingInterval: 10 * 60_000,
     shouldRetryOnError: false,
