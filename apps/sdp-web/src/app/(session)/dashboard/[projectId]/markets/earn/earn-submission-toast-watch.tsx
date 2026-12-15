@@ -9,6 +9,7 @@ import { earnDepositOutcome, earnWithdrawOutcome } from "./earn-section-outcome"
 import { type EarnSubmissionToast, earnSubmissionToast } from "./earn-submission-toast";
 import {
   type EarnSubmission,
+  earnSubmissionToastId,
   endEarnSubmission,
   markEarnSubmissionMoving,
 } from "./earn-submissions";
@@ -67,7 +68,7 @@ export function EarnSubmissionToastWatch({
   const locale = useLocale();
   const accepted = submission.operation;
   const operationId = accepted.id;
-  const toastId = `earn-submission-${operationId}`;
+  const toastId = earnSubmissionToastId(operationId);
   const elsewhere = submission.projectId !== projectId;
   const { operation } = useEarnOperation(
     elsewhere ? undefined : operationId,

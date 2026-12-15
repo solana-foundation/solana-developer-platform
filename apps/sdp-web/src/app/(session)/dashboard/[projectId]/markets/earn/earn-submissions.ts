@@ -86,6 +86,27 @@ export function endEarnSubmission(operationId: string): void {
 }
 
 /**
+ * Stops following every submission, as when the tab leaves every project.
+ *
+ * @returns The operations it stopped following.
+ */
+export function endEarnSubmissions(): readonly string[] {
+  const ended = submissions.map(({ operation }) => operation.id);
+  if (ended.length > 0) publish(EMPTY);
+  return ended;
+}
+
+/**
+ * The sonner id of a submission's toast, one per operation, so each update replaces it.
+ *
+ * @param operationId - The submission's operation.
+ * @returns Its toast's id.
+ */
+export function earnSubmissionToastId(operationId: string): string {
+  return `earn-submission-${operationId}`;
+}
+
+/**
  * The submissions followed now, oldest first.
  *
  * @returns Every submission whose toast is still followed.

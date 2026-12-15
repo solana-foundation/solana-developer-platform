@@ -301,9 +301,12 @@ wallet signature or the provider's settlement, or once the watch goes cold, it
 says the same in a toast that stays until it is updated or closed: sonner never
 times out or closes a loading toast. Landed, failed or ended is its last toast,
 on the toaster's timer, with View transaction once it landed. Leaving the
-project dismisses it and closing it ends the watch. While its toast loads, the
-record's verb for it spins (`useEarnSubmissionsMoving`) and keeps its words:
-the design reads Depositing, but a loading button never says "…ing".
+project dismisses it and closing it ends the watch. A shell that unmounts with
+none mounted again by the next task (the tab left every project) closes every
+followed toast, since no watch is left to finish one, while StrictMode's remount
+keeps them. While its toast loads, the record's verb for it spins
+(`useEarnSubmissionsMoving`) and keeps its words: the design reads Depositing,
+but a loading button never says "…ing".
 
 ## Operations and recovery
 
