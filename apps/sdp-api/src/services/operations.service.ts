@@ -246,7 +246,7 @@ export class OperationsService {
     return this.repository.transition(scope, claim, update, onTerminalWithin);
   }
 
-  /** Cancel a preparation or request cancellation of an open custody execution. */
+  /** Cancel a preparation or request cancellation before dispatch or during custody approval. */
   cancelPreparation(scope: OperationScope, id: string) {
     return this.repository.cancelPreparation(scope, id);
   }

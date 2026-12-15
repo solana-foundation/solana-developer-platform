@@ -7,8 +7,8 @@ import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 /**
  * SDP-wide exposure ceiling for one vault (ADR 0004, layer 1; PRO-1934).
  *
- * The cap applies to gross deposits across organizations in one environment.
- * The ledger counts in-flight deposits and does not subtract withdrawals.
+ * The cap applies to net deposits across organizations in one environment.
+ * See earn_vault_deposit_exposure for how the ledger counts payouts.
  *
  * The share check compares deposit-token units with the last stored USD TVL
  * (`risk_metadata.tvlUsd`). This assumes a dollar peg. Other assets would
@@ -16,7 +16,7 @@ import type { SolanaCluster } from "@sdp/types/well-known-tokens";
  * imposes no age limit.
  */
 export interface VaultExposureCap {
-  /** Maximum share of the vault's TVL for gross deposits, in basis points. */
+  /** Maximum share of the vault's TVL for net deposits, in basis points. */
   maxShareOfTvlBps: number;
   /** Absolute ceiling in the vault's deposit-token units, decimal string. */
   maxAbsolute: string;

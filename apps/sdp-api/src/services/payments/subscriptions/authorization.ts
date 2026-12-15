@@ -1,5 +1,11 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
-import { confirmTransaction, getChainHeight, type SolanaRpc } from "@sdp/rpc/solana";
+import {
+  confirmTransaction,
+  getChainHeight,
+  getSignatureStatuses,
+  getSignaturesForAddress,
+  type SolanaRpc,
+} from "@sdp/rpc/solana";
 import { assertValidAddress } from "@sdp/solana/address";
 import {
   isAwaitingDelegationPaymentSubscriptionStatus,
@@ -18,8 +24,10 @@ import {
   getPublicKeyFromAddress,
   getTransactionDecoder,
   type Instruction,
+  type MaybeAccount,
   type Signature,
   type SignatureBytes,
+  signature,
   verifySignature,
 } from "@solana/kit";
 import {
@@ -29,6 +37,7 @@ import {
   findSubscriptionDelegationPda,
   getInitSubscriptionAuthorityOverlayInstructionAsync,
   getSubscribeOverlayInstructionAsync,
+  type SubscriptionDelegation,
   UNKNOWN_INIT_ID,
 } from "@solana/subscriptions";
 import { findAssociatedTokenPda } from "@solana-program/token-2022";
@@ -785,6 +794,48 @@ export async function timeOutUnsettledAuthorization(input: {
 }
 
 /**
+ * Re-reads a delegation from a node at least as far as the latest lifecycle transaction known for
+ * it: the authorization and any confirmed cancel or resume SDP saw land, and the latest
+ * transaction touching the delegation account itself, which covers a build the subscriber
+ * broadcast from their own wallet and a cancel or resume made outside SDP. A lagging node can
+ * answer "no account" for a live delegation, or an old `expiresAtTs` after a resume. Null when
+ * there is no such transaction, or one SDP saw has no status on the node asked, so no read can be
+ * shown to be recent; a node behind the slot throws, and the caller retries on its next run.
+ */
+export async function readDelegationPastLifecycle(
+  rpc: SolanaRpc,
+  repo: PaymentSubscriptionsRepository,
+  subscription: PaymentSubscriptionRow,
+  subscriptionPda: Address
+): Promise<MaybeAccount<SubscriptionDelegation> | null> {
+  const key = { ...tenantOf(subscription), subscriptionId: subscription.id };
+  const builds = await Promise.all(
+    (["cancel", "resume"] as const).map((operation) =>
+      repo.getConfirmedPreparedTransactionSignature({ ...key, operation })
+    )
+  );
+  const signatures = [subscription.authorization_signature, ...builds].filter(
+    (sent): sent is string => sent !== null
+  );
+  const [landed, [latest]] = await Promise.all([
+    signatures.length === 0
+      ? Promise.resolve([])
+      : getSignatureStatuses(rpc, signatures.map(signature), { searchTransactionHistory: true }),
+    getSignaturesForAddress(rpc, subscriptionPda, { limit: 1 }),
+  ]);
+  let floor = latest?.slot ?? null;
+  for (const status of landed) {
+    if (status === null) return null;
+    if (floor === null || status.slot > floor) floor = status.slot;
+  }
+  if (floor === null) return null;
+  return fetchMaybeSubscriptionDelegation(rpc, subscriptionPda, {
+    commitment: "confirmed",
+    minContextSlot: floor,
+  });
+}
+
+/**
  * The activation rule, shared by submit and the reconciler: a pending or authorizing subscription
  * becomes `active` once its delegation exists on chain for this subscriber and plan, with the
  * plan's terms, not canceled. The period clock comes from the chain, which enforces it; the first
@@ -817,10 +868,18 @@ export async function settleSubscriptionAuthorization(input: {
   const { planPda } = await derivePlanAddresses(plan);
   const subscriber = assertValidAddress(subscription.subscriber_address, "subscriberAddress");
   const [subscriptionPda] = await findSubscriptionDelegationPda({ planPda, subscriber });
-  const delegation = await fetchMaybeSubscriptionDelegation(rpc, subscriptionPda, {
+  let delegation = await fetchMaybeSubscriptionDelegation(rpc, subscriptionPda, {
     commitment: "confirmed",
   });
   if (!delegation.exists) return stampRead();
+  if (delegation.data.expiresAtTs !== 0n) {
+    // A cancel is adopted only from a read past every lifecycle transaction, as for a running
+    // subscription: a lagging node can show a cancel the subscriber has since resumed, and
+    // `canceled` is never reconciled again. Without such a read the subscription waits.
+    const confirmed = await readDelegationPastLifecycle(rpc, repo, subscription, subscriptionPda);
+    if (confirmed === null || !confirmed.exists) return stampRead();
+    delegation = confirmed;
+  }
   const { header, terms, currentPeriodStartTs, expiresAtTs } = delegation.data;
   const { amountBaseUnits } = await resolvePlanRuntime(plan);
   const matches =

@@ -406,6 +406,7 @@
           {
             "key": "minimumSlot",
             "label": "minimumSlot",
+            "description": "Read confirmed balances at or after this slot. The response echoes the bound in `balanceReadContext.minimumSlot`.",
             "required": false
           }
         ],
@@ -4287,6 +4288,7 @@
           {
             "key": "kind",
             "label": "kind",
+            "description": "Requires `module`. Payment types need the corresponding read action for transfers and deposits (`transfers.read`), batch items (`transfer_batches.read`), collections (`recurring.read`) or payment requests (`payment_requests.read`).",
             "required": false
           },
           {
@@ -4331,24 +4333,25 @@
           {
             "key": "search",
             "label": "search",
-            "description": "Prefix match against transaction id, module id, or signature — not a substring search.",
+            "description": "Matches the start of a transaction ID, module ID or signature.",
             "required": false
           },
           {
             "key": "createdAtFrom",
             "label": "createdAtFrom",
-            "description": "Inclusive lower timestamp bound.",
+            "description": "Include transactions from this time onward. Use Z or a UTC offset.",
             "required": false
           },
           {
             "key": "createdAtTo",
             "label": "createdAtTo",
-            "description": "Inclusive upper timestamp bound.",
+            "description": "Include transactions through this time. Use Z or a UTC offset.",
             "required": false
           },
           {
             "key": "cursor",
             "label": "cursor",
+            "description": "Pass `nextCursor` from the previous page.",
             "required": false
           },
           {
@@ -9826,6 +9829,7 @@
           {
             "key": "kind",
             "label": "kind",
+            "description": "Requires `module`. Payment types need the corresponding read action for transfers and deposits (`transfers.read`), batch items (`transfer_batches.read`), collections (`recurring.read`) or payment requests (`payment_requests.read`).",
             "required": false
           },
           {
@@ -9870,24 +9874,25 @@
           {
             "key": "search",
             "label": "search",
-            "description": "Prefix match against transaction id, module id, or signature — not a substring search.",
+            "description": "Matches the start of a transaction ID, module ID or signature.",
             "required": false
           },
           {
             "key": "createdAtFrom",
             "label": "createdAtFrom",
-            "description": "Inclusive lower timestamp bound.",
+            "description": "Include transactions from this time onward. Use Z or a UTC offset.",
             "required": false
           },
           {
             "key": "createdAtTo",
             "label": "createdAtTo",
-            "description": "Inclusive upper timestamp bound.",
+            "description": "Include transactions through this time. Use Z or a UTC offset.",
             "required": false
           },
           {
             "key": "cursor",
             "label": "cursor",
+            "description": "Pass `nextCursor` from the previous page.",
             "required": false
           },
           {
@@ -10769,6 +10774,7 @@
           {
             "key": "kind",
             "label": "kind",
+            "description": "Requires `module`. Payment types need the corresponding read action for transfers and deposits (`transfers.read`), batch items (`transfer_batches.read`), collections (`recurring.read`) or payment requests (`payment_requests.read`).",
             "required": false
           },
           {
@@ -10813,24 +10819,25 @@
           {
             "key": "search",
             "label": "search",
-            "description": "Prefix match against transaction id, module id, or signature — not a substring search.",
+            "description": "Matches the start of a transaction ID, module ID or signature.",
             "required": false
           },
           {
             "key": "createdAtFrom",
             "label": "createdAtFrom",
-            "description": "Inclusive lower timestamp bound.",
+            "description": "Include transactions from this time onward. Use Z or a UTC offset.",
             "required": false
           },
           {
             "key": "createdAtTo",
             "label": "createdAtTo",
-            "description": "Inclusive upper timestamp bound.",
+            "description": "Include transactions through this time. Use Z or a UTC offset.",
             "required": false
           },
           {
             "key": "cursor",
             "label": "cursor",
+            "description": "Pass `nextCursor` from the previous page.",
             "required": false
           },
           {

@@ -105,7 +105,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/wallets",
-            "description": "Lists active Managed wallets and active wallets under active Custody Connections, oldest first. Provider narrows the list to one custody provider."
+            "description": "Lists active wallets, oldest first. Wallets on inactive custody connections are excluded."
           }
         },
         {
@@ -120,7 +120,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/wallets",
-            "description": "Provisions a new wallet under exactly one provider account: SDP's Managed account for `provider`, or the Custody Connection named by `connectionId`. A body naming both, or neither, is rejected with `400`. A Managed wallet's response carries no `custodyConnectionId`; a BYOK wallet's carries its Connection.\n\nWith an `Idempotency-Key`, SDP never records a second wallet for one key: a retry returns the wallet an earlier attempt recorded, even after the 24-hour key window. A provider that accepts a request id also receives one derived from the key.\n\nOn a provider that dedupes on the request id, a `5xx` is not stored: a same-key retry runs again and gets back the wallet the first attempt made, even when SDP failed to record it, for as long as the provider keeps the request id (permanently, or for 24 hours; the Idempotency guide lists each provider). On any other provider a failure is stored as a `503`, and a new key is a new provider request. A `503` can mean the provider created the wallet before the error. With a provider that accepts no request id, a failure that left no SDP wallet row makes even the same key a new provider request after 24 hours. Before any retry after an ambiguous failure, whatever the key, check `GET /v1/wallets` and, if the wallet is not there, the provider account.\n\nThe provider request id and the recorded-wallet lookup both include the credential. After an API key rotation, once the key's 24-hour record has expired, the same key under the new credential is a new provider request and can create a second wallet: list wallets with `GET /v1/wallets` and check the provider account before retrying a create.",
+            "description": "Creates a wallet with a managed provider or your custody connection. Set exactly one of `provider` or `connectionId`. Check [retry rules](https://platform.solana.com/docs/developing-with-sdp/idempotency#creating-wallets) before retrying a timeout.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"provider\": \"privy\",\n  \"label\": \"Treasury wallet\",\n  \"purpose\": \"transfer\"\n}",
@@ -138,7 +138,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/wallets/balances/aggregate",
-            "description": "Aggregates tracked balances for active wallets under the same owner-aware inclusion rules as the wallet list, without exposing one aggregate-level owner or runtime-admission value. Returns 503 if any included wallet balance cannot be read, rather than returning an incomplete total."
+            "description": "Totals the tracked balances of active wallets visible to you. If any balance is unavailable, the request returns 503 rather than returning an incomplete total."
           }
         },
         {
@@ -153,7 +153,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/wallets/signer-check",
-            "description": "Signs a server-authored memo transaction with the named wallet, verifies the signature, and simulates the transaction. Authorize transaction signing in the custody provider's policy and complete any approval within the bounded signing window (75 seconds by default, capped at 90). Timeout triggers best-effort cancellation of a provider-side signing proposal, not confirmation that the proposal was cancelled. Nothing is broadcast and no sponsorship is spent. The wallet is the only readonly signer and the request cannot supply memo text. Async-only custody wallets cannot use this signing diagnostic: they return 400 BAD_REQUEST with details.reason async_custody_required before any provider or sponsorship request.",
+            "description": "Asks the provider to sign a test memo, verifies the signature and simulates the transaction. Nothing is broadcast and no sponsorship is spent. Approve within 75 seconds by default, up to 90 seconds.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"walletId\": \"privy_wallet_123\"\n}",
@@ -171,7 +171,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/wallets/{{walletId}}",
-            "description": "Returns active wallet metadata, exact Config or Connection ownership, runtime execution admission, Provider, public key, and by default the current SOL balance. If the balance read fails, returns 503 instead of a zero balance. Set includeBalance=false for a metadata-only read."
+            "description": "Returns the wallet's provider, public key, signing availability and SOL balance. Set `includeBalance=false` to skip the balance lookup."
           }
         },
         {
@@ -186,7 +186,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/wallets/{{walletId}}",
-            "description": "Updates the display label of an active wallet under its exact Config or Connection owner.",
+            "description": "Changes the display label of an active wallet.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"label\": \"Treasury signer\"\n}",
@@ -209,7 +209,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/integrations",
-            "description": "Lists the providers this deployment publishes for your environment, whether you can use each one, and how each custody provider reaches you. Earn lists only the providers SDP offers. Availability is decided by the same rule that gates each provider's entry point, so a provider reported available is never refused for availability there, and one reported unavailable is refused with 403, or 503 when the deployment does not hold its credentials."
+            "description": "Lists providers for your environment and shows which you can use. Check `modes` and `setup` for custody providers and `available` for other providers."
           }
         }
       ]
@@ -223,7 +223,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/issuance/templates",
-            "description": "Returns all available token templates with their default configuration and supported extensions."
+            "description": "Lists token templates with their defaults and supported extensions."
           }
         },
         {
@@ -232,7 +232,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/issuance/templates/{{templateId}}",
-            "description": "Returns details for a specific token template including default decimals, required extensions, and available overrides."
+            "description": "Returns a template's default decimals, required extensions and available overrides."
           }
         },
         {
@@ -241,7 +241,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/issuance/tokens",
-            "description": "Lists tokens for the current project or organization. Supports contains-style search, filtering and sorting; `meta.total` always reflects the active filters. Ordering carries an id tiebreaker, so paging is stable across tokens that share a timestamp or name."
+            "description": "Lists tokens for the current project or organization. Search matches partial text. `meta.total` counts all matches, and the token ID breaks sorting ties."
           }
         },
         {
@@ -256,7 +256,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/issuance/tokens",
-            "description": "Creates a token record that can later be deployed to Solana.",
+            "description": "Creates a token draft for later deployment to Solana.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"name\": \"Example Token\",\n  \"symbol\": \"EXM\",\n  \"signingCustodyWalletId\": \"cwlt_example\",\n  \"decimals\": 6,\n  \"description\": \"Example token description.\",\n  \"uri\": \"https://example.com/metadata.json\",\n  \"imageUrl\": \"https://example.com/token.png\",\n  \"maxSupply\": \"1000000\",\n  \"template\": \"stablecoin\",\n  \"overrides\": {\n    \"extensions\": {\n      \"transferFee\": {\n        \"basisPoints\": 50,\n        \"maxFee\": \"0.5\"\n      }\n    }\n  },\n  \"requiresAllowlist\": true,\n  \"isMintable\": true,\n  \"isFreezable\": true\n}",
@@ -274,7 +274,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/issuance/tokens/facets",
-            "description": "Returns the filter choices available for the project's token list — template ids in use, counts per lifecycle state, and the unfiltered total. Deliberately unaffected by list filters, so a client can offer the full set of options while showing a filtered page."
+            "description": "Returns the project's template IDs, token counts by lifecycle state and total token count. List filters don't affect these counts."
           }
         },
         {
@@ -283,7 +283,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/issuance/transactions",
-            "description": "Lists issuance transactions across tokens for the current organization or project. Use repeated type query parameters, for example type=burn&type=force_burn, to request multiple transaction types. custodyWalletId and walletId cannot be combined."
+            "description": "Lists issuance transactions across tokens. Repeat `type` to filter by several types. Use either `custodyWalletId` or `walletId`."
           }
         },
         {
@@ -292,7 +292,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/issuance/tokens/{{tokenId}}",
-            "description": "Gets token details with optional read-only authority lookups for wallet selection."
+            "description": "Returns token details and optional authority lookups for selecting a signing wallet."
           }
         },
         {
@@ -325,7 +325,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/issuance/tokens/{{tokenId}}/metadata.json",
-            "description": "Public, unauthenticated endpoint serving the SDP-hosted Token-2022 / Metaplex fungible-compatible metadata JSON for a deployed token. This is the URL burned into the on-chain MetadataPointer when the issuer doesn't supply their own URI. Only deployed (on-chain) tokens are served; pending drafts return 404."
+            "description": "Returns public Token-2022 and Metaplex metadata for a deployed token. The on-chain metadata pointer uses this URL when the issuer omits a custom URI. Drafts return 404."
           }
         },
         {
@@ -334,7 +334,7 @@
             "method": "POST",
             "header": [],
             "url": "{{baseUrl}}/v1/issuance/tokens/{{tokenId}}/supply/refresh",
-            "description": "Fetches the current on-chain supply and refreshes the cached totalSupply value."
+            "description": "Reads the on-chain supply and updates the cached `totalSupply`."
           }
         },
         {
@@ -352,7 +352,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/issuance/tokens/{{tokenId}}/audit",
-            "description": "Returns the aggregated audit history for an issued token: events logged against the token and its child resources (transactions, allowlist entries, frozen accounts), newest first. Supports filtering by action type."
+            "description": "Lists events for a token, its transactions, control list and frozen accounts, newest first. Filter by action type."
           }
         },
         {
@@ -385,7 +385,7 @@
             "method": "POST",
             "header": [],
             "url": "{{baseUrl}}/v1/issuance/tokens/{{tokenId}}/deploy/build-unsigned-transaction",
-            "description": "Builds an unsigned deploy transaction for client-side signing. A signing wallet is required: the body's `signingWalletId`, else the token's `signingWalletId`. The request is rejected with 400 when neither is set; an API key is never asked for a default wallet. The resolved wallet is pinned on the token for deploy/confirm-submitted-transaction and deploy/metadata/build-unsigned-transaction."
+            "description": "Builds an unsigned deployment transaction for your wallet to sign. SDP uses `signingWalletId` from the request or the token and keeps that wallet for confirmation and metadata updates."
           }
         },
         {
@@ -400,7 +400,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/issuance/tokens/{{tokenId}}/deploy/confirm-submitted-transaction",
-            "description": "Records the mint after the client signs and submits a prepared deploy transaction. Verifies the transaction landed on-chain, then marks the token deployed.",
+            "description": "Verifies your submitted transaction on-chain, records the mint and marks the token as deployed.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"signature\": \"5x...signature\",\n  \"mint\": \"So11111111111111111111111111111111111111112\",\n  \"listAddress\": \"So11111111111111111111111111111111111111112\",\n  \"signingWalletId\": \"privy_wallet_123\"\n}",
@@ -418,7 +418,7 @@
             "method": "POST",
             "header": [],
             "url": "{{baseUrl}}/v1/issuance/tokens/{{tokenId}}/deploy/metadata/build-unsigned-transaction",
-            "description": "Follow-up step for the caller-signed deploy flow. When prepareDeploy returns `metadataUriFollowUp.required` (the inline URI overflowed the create transaction), the client calls this after deploy/confirm-submitted-transaction to fetch an unsigned transaction that sets the metadata URI on-chain. Signs with the wallet pinned on the token at deploy/build-unsigned-transaction (a body `signingWalletId` is ignored); the request is rejected with 400 when the token has none. Returns a null transaction when the on-chain URI already matches."
+            "description": "Builds a metadata URI transaction for the original deployment wallet to sign. Call after confirmation if `metadataUriFollowUp.required` is true. A matching URI returns a null transaction."
           }
         },
         {
@@ -433,7 +433,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/issuance/tokens/{{tokenId}}/mint/build-unsigned-transaction",
-            "description": "Builds an unsigned mint transaction for client-side signing. The authority wallet is the fee payer: it signs the transaction and pays the network fee and the rent for a new destination token account; SDP does not sponsor prepared transactions.",
+            "description": "Builds an unsigned mint transaction. The authority wallet signs and pays the network fee and any rent for a new destination token account.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"signingCustodyWalletId\": \"cwlt_example\",\n  \"mint\": {\n    \"destination\": \"So11111111111111111111111111111111111111112\",\n    \"amount\": \"1000\",\n    \"memo\": \"Payout\"\n  },\n  \"options\": {\n    \"priorityFee\": \"low\",\n    \"simulate\": true\n  }\n}",
@@ -457,7 +457,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/issuance/tokens/{{tokenId}}/mint/execute",
-            "description": "Mints tokens by requesting a signature from the connected provider, then submitting the transaction.",
+            "description": "Requests the provider's signature and submits the mint transaction.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"signingCustodyWalletId\": \"cwlt_example\",\n  \"mint\": {\n    \"destination\": \"So11111111111111111111111111111111111111112\",\n    \"amount\": \"1000\",\n    \"memo\": \"Payout\"\n  },\n  \"options\": {\n    \"priorityFee\": \"low\",\n    \"simulate\": true\n  }\n}",
@@ -481,7 +481,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/issuance/tokens/{{tokenId}}/burn/build-unsigned-transaction",
-            "description": "Builds an unsigned burn transaction for client-side signing. The authority wallet is the fee payer: it signs the transaction and pays the network fee; SDP does not sponsor prepared transactions.",
+            "description": "Builds an unsigned burn transaction. The authority wallet signs and pays the network fee.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"signingCustodyWalletId\": \"cwlt_example\",\n  \"burn\": {\n    \"source\": \"So11111111111111111111111111111111111111112\",\n    \"amount\": \"1000\",\n    \"memo\": \"Correction\"\n  },\n  \"options\": {\n    \"priorityFee\": \"low\",\n    \"simulate\": true\n  }\n}",
@@ -505,7 +505,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/issuance/tokens/{{tokenId}}/burn/execute",
-            "description": "Burns tokens by requesting a signature from the connected provider, then submitting the transaction.",
+            "description": "Requests the provider's signature and submits the burn transaction.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"signingCustodyWalletId\": \"cwlt_example\",\n  \"burn\": {\n    \"source\": \"So11111111111111111111111111111111111111112\",\n    \"amount\": \"1000\",\n    \"memo\": \"Correction\"\n  },\n  \"options\": {\n    \"priorityFee\": \"low\",\n    \"simulate\": true\n  }\n}",
@@ -529,7 +529,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/issuance/tokens/{{tokenId}}/seize/build-unsigned-transaction",
-            "description": "Builds an unsigned force transfer transaction for client-side signing.",
+            "description": "Builds a forced transfer for your wallet to sign.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"signingCustodyWalletId\": \"cwlt_example\",\n  \"seize\": {\n    \"source\": \"So11111111111111111111111111111111111111112\",\n    \"destination\": \"So11111111111111111111111111111111111111112\",\n    \"amount\": \"250\",\n    \"delegateAuthority\": \"So11111111111111111111111111111111111111112\",\n    \"memo\": \"Compliance seizure\"\n  },\n  \"options\": {\n    \"priorityFee\": \"low\",\n    \"simulate\": true\n  }\n}",
@@ -577,7 +577,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/issuance/tokens/{{tokenId}}/force-burn/build-unsigned-transaction",
-            "description": "Builds an unsigned force burn transaction for client-side signing.",
+            "description": "Builds a forced burn for your wallet to sign.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"signingCustodyWalletId\": \"cwlt_example\",\n  \"forceBurn\": {\n    \"source\": \"So11111111111111111111111111111111111111112\",\n    \"amount\": \"250\",\n    \"delegateAuthority\": \"So11111111111111111111111111111111111111112\",\n    \"memo\": \"Compliance burn\"\n  },\n  \"options\": {\n    \"priorityFee\": \"low\",\n    \"simulate\": true\n  }\n}",
@@ -625,7 +625,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/issuance/tokens/{{tokenId}}/authority/update/build-unsigned-transaction",
-            "description": "Builds an unsigned authority update transaction for client-side signing.",
+            "description": "Builds a token authority update for your wallet to sign.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"signingCustodyWalletId\": \"cwlt_example\",\n  \"authority\": {\n    \"role\": \"mint\",\n    \"newAuthority\": \"So11111111111111111111111111111111111111112\"\n  },\n  \"options\": {\n    \"priorityFee\": \"low\",\n    \"simulate\": true\n  }\n}",
@@ -772,7 +772,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/issuance/tokens/{{tokenId}}/control-list",
-            "description": "Lists control-list entries for a token, using its configured allowlist or blocklist mode."
+            "description": "Lists entries in the token's allowlist or blocklist."
           }
         },
         {
@@ -787,7 +787,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/issuance/tokens/{{tokenId}}/control-list",
-            "description": "Adds a control-list entry for a token, using its configured allowlist or blocklist mode.",
+            "description": "Adds an entry to the token's allowlist or blocklist.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"signingCustodyWalletId\": \"cwlt_example\",\n  \"address\": \"So11111111111111111111111111111111111111112\",\n  \"label\": \"Treasury\"\n}",
@@ -805,7 +805,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/issuance/tokens/{{tokenId}}/control-list/labels",
-            "description": "Lists the distinct labels used across a token's active control-list entries, for building a label filter."
+            "description": "Lists distinct labels on active entries in the token's allowlist or blocklist."
           }
         },
         {
@@ -814,7 +814,7 @@
             "method": "DELETE",
             "header": [],
             "url": "{{baseUrl}}/v1/issuance/tokens/{{tokenId}}/control-list/{{entryId}}",
-            "description": "Removes a control-list entry from a token, using its configured allowlist or blocklist mode."
+            "description": "Removes an entry from the token's allowlist or blocklist."
           }
         },
         {
@@ -823,7 +823,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/issuance/tokens/{{tokenId}}/holder-enrollments",
-            "description": "Returns the wallets enrolled for this asset (KYC identity + enrollment state)."
+            "description": "Lists enrolled wallets with their KYC identities and enrollment status."
           }
         },
         {
@@ -838,7 +838,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/issuance/tokens/{{tokenId}}/holder-enrollments",
-            "description": "Registers a wallet for this asset (upserts its KYC identity + an active enrollment).",
+            "description": "Creates or updates the wallet's KYC identity and activates its enrollment for this asset.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"walletAddress\": \"\",\n  \"reviewMode\": \"auto\"\n}",
@@ -861,7 +861,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/payments/wallets/{{walletId}}/balances",
-            "description": "Retrieves balances for a custody wallet. Each SPL balance is what the wallet's associated token account for that mint holds; tokens in any other token account the wallet owns are not counted. If any SOL or SPL balance read fails, returns 503 instead of partial or zero balances. Optional minimumSlot requires confirmed account state at or after that Solana slot; the response acknowledges the bound in data.balanceReadContext.minimumSlot. Wallet lifecycle and provisioning are managed through /v1/wallets."
+            "description": "Returns SOL and token balances for a custody wallet. Each token balance covers only the wallet's associated token account for that mint."
           }
         },
         {
@@ -881,7 +881,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/transfers/execute",
-            "description": "Executes an on-chain transfer using the exact SDP Wallet ID (`id` from `/v1/wallets`) and server-side signing through the connected provider. Requires an Idempotency-Key: a retry with the same key and request returns the original transfer instead of sending a second one. A 200 may return a processing transfer with its signature when broadcast or confirmation is still being reconciled; do not create a replacement transfer for that payment. A native SOL transfer is refused with 409 `AMOUNT_BELOW_RENT_MINIMUM`, before anything is written or sent, when it pays less than the rent-exempt minimum to an address with no account or would leave the source wallet holding more than nothing but less than the minimum. When the source wallet's policy at its custody provider refuses to sign, the transfer fails with 422 `CUSTODY_POLICY_REFUSED` and nothing is signed or sent; the message names the provider whose policy to review. An SPL transfer spends only from the source wallet's associated token account for the mint, never from another token account it owns. When the source wallet holds less SOL, or less of the token in its associated token account, than the amount, the transfer fails with 400 `TRANSACTION_FAILED` and is recorded `failed` with that reason in `error`; a retry with the same Idempotency-Key returns the same error, so fund the wallet and send again with a new key. A source wallet with no associated token account for the token is refused earlier with 400 `BAD_REQUEST`.",
+            "description": "Sends a transfer from a custody wallet. Track a `processing` transfer by ID, including during [provider approval](https://platform.solana.com/docs/payments/concepts#transfer-execution). Sending a replacement could pay twice.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"projectId\": \"prj_example\",\n  \"sourceCustodyWalletId\": \"cwlt_example\",\n  \"destination\": \"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU\",\n  \"token\": \"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v\",\n  \"amount\": \"100.00\"\n}",
@@ -899,7 +899,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/payments/transfers",
-            "description": "Lists persisted payment transfers for the authenticated scope. Set custodyWalletId to select one exact SDP wallet; observed address history is opt-in with includeObserved=true."
+            "description": "Lists recorded transfers. Filter by `custodyWalletId` for one wallet or set `includeObserved=true` to include transfers observed on-chain."
           }
         },
         {
@@ -908,7 +908,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/payments/transfers/{{transferId}}",
-            "description": "Retrieves details for a specific transfer."
+            "description": "Returns a transfer's status, signature and any error."
           }
         },
         {
@@ -923,7 +923,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/transfer-batches/estimate",
-            "description": "Requires a source wallet that supports synchronous signing. An async-only wallet returns 400 `BAD_REQUEST` with `details.reason` set to `async_custody_required`. Validates an exact-wallet transfer batch request and estimates transaction chunking and fees. `warnings` lists what would make the batch fail: a native SOL amount below the rent-exempt minimum sent to an address with no account, or a source wallet left below the minimum; execute refuses those with 409 `AMOUNT_BELOW_RENT_MINIMUM`. Returns 503 `ESTIMATE_NOT_AVAILABLE` when Solana RPC cannot price a chunk's fee; the estimate stores nothing, so retry it.",
+            "description": "Estimates the number of transactions and network fees for a batch without sending it. Check `warnings` for SOL balances below the rent minimum.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"projectId\": \"prj_example\",\n  \"sourceCustodyWalletId\": \"cwlt_example\",\n  \"token\": \"SOL\",\n  \"recipients\": [\n    {\n      \"externalId\": \"payroll_row_001\",\n      \"counterpartyId\": \"cpty_example\",\n      \"counterpartyAccountId\": \"cpacct_example\",\n      \"amount\": \"25.00\"\n    }\n  ],\n  \"externalId\": \"payroll_2026_06_30\"\n}",
@@ -952,7 +952,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/transfer-batches/execute",
-            "description": "Requires a source wallet that supports synchronous signing. An async-only wallet returns 400 `BAD_REQUEST` with `details.reason` set to `async_custody_required`. Executes an outbound transfer batch from one exact SDP Wallet ID, chunks recipients into Solana transactions, and returns the batch, recipient, and transfer records. Requires an Idempotency-Key: a retry with the same key and request returns the original batch without another on-chain submission. Recipient order does not change the request. A native SOL batch is refused with 409 `AMOUNT_BELOW_RENT_MINIMUM`, before anything is written or sent, when a recipient whose address has no account gets less than the rent-exempt minimum (`details.recipientIndexes`) or the source wallet would be left holding more than nothing but less than the minimum (`details.sourceRemainder`). A token batch is refused with 409 `SPONSORED_RENT_OVER_CAP` when one recipient's new token account costs more rent than the sponsor funds in a transaction (`details.recipientIndex`). A recipient's counterparty account archived while the batch is being prepared returns 404, and one whose address changed returns 409 `TRANSFER_BATCH_DESTINATION_CHANGED` (`details.counterpartyAccountIds`); either way nothing is written or sent, so the same request can be sent again. A token batch pays every recipient from the source wallet's associated token account for the mint; a source wallet with no associated token account for it is refused with 400 `BAD_REQUEST` before anything is written or sent. A chunk the source wallet cannot fund fails its recipients and transfer with the reason in `error` (the wallet does not have enough funds); the batch still returns 200. An `externalId` already used by a batch on the same project and source wallet never pays again: the same request from the same credential returns that batch, and any other returns `409 TRANSFER_BATCH_RUN_EXISTS` with its `batchId` in `error.details`. To finish a batch after a partial failure, call `POST /v1/payments/transfer-batches/{batchId}/retry`: it sends only the batch's `failed` recipients. Never resend the whole batch under a new Idempotency-Key, which pays the recipients that succeeded again.",
+            "description": "Pays multiple recipients from one wallet in one or more provider-signed transactions. Check each recipient's status and [retry only failures](https://platform.solana.com/docs/payments/send-payouts#recovering-from-a-partial-failure).",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"projectId\": \"prj_example\",\n  \"sourceCustodyWalletId\": \"cwlt_example\",\n  \"token\": \"SOL\",\n  \"recipients\": [\n    {\n      \"externalId\": \"payroll_row_001\",\n      \"counterpartyId\": \"cpty_example\",\n      \"counterpartyAccountId\": \"cpacct_example\",\n      \"amount\": \"25.00\"\n    }\n  ],\n  \"externalId\": \"payroll_2026_06_30\"\n}",
@@ -976,7 +976,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/transfer-batches/{{batchId}}/retry",
-            "description": "Requires a source wallet that supports synchronous signing. An async-only wallet returns 400 `BAD_REQUEST` with `details.reason` set to `async_custody_required`. Sends the batch's `failed` recipients again, from the same source wallet, and no other recipient. A failed recipient was not paid: its transaction never reached the network or the network rejected it. Recipients still `pending` or `processing` may land and are never sent again. Each resent recipient keeps its row and links to its new chunk transfer.\n\nTakes no body and requires an `Idempotency-Key`. A retry with the same key sends nothing again: while its response is stored, it returns that saved response, and after a server error or once the response has expired, the batch as it stands. Read the batch's current state with `GET /v1/payments/transfer-batches/{batchId}`, and use a new key for each retry you mean to send.\n\nAny credential that may send from the batch's wallet can retry it. Each recipient is paid the address the batch recorded for it. Only recipients that are still `failed` are ever sent, so a retry under a new key never pays anyone twice.\n\nReturns `409`, sending nothing: `TRANSFER_BATCH_NOTHING_TO_RETRY` when the batch has no failed recipients (while it is `processing`, its unsent recipients become `failed` only once its request can no longer send them), `TRANSFER_BATCH_RETRY_CLAIMED` when a concurrent retry claimed them first, and `TRANSFER_BATCH_DESTINATION_CHANGED` (`details.recipientIds`) when a failed recipient's counterparty account has changed its address since (send that recipient in a new batch). A native SOL retry is refused with `409` `AMOUNT_BELOW_RENT_MINIMUM`, as create is, when a failed recipient would still be paid less than the rent-exempt minimum at an address with no account; its recipients stay `failed`."
+            "description": "Resends only failed payments to the addresses recorded in the batch. Use a new key for each deliberate retry. Reuse that key if the response is lost."
           }
         },
         {
@@ -985,7 +985,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/payments/transfer-batches",
-            "description": "Lists transfer batches for the authenticated organization or project scope."
+            "description": "Lists transfer batches for the current project or organization."
           }
         },
         {
@@ -994,7 +994,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/payments/transfer-batches/{{batchId}}",
-            "description": "Retrieves a transfer batch with recipient rows and chunk transfer summaries."
+            "description": "Returns a batch with each recipient's status and a summary of each transfer."
           }
         },
         {
@@ -1003,7 +1003,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/payments/recurring-payments",
-            "description": "Lists outbound recurring payments for the authenticated organization or project scope."
+            "description": "Lists outgoing recurring payments for the current project or organization."
           }
         },
         {
@@ -1023,7 +1023,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/recurring-payments",
-            "description": "Requires a source wallet that supports synchronous signing. An async-only wallet returns 400 `BAD_REQUEST` with `details.reason` set to `async_custody_required`. Creates an outbound recurring payment intent from a custody wallet to a counterparty crypto-wallet account. This stores backend state only; activation and collection are added by follow-up endpoints.",
+            "description": "Saves a schedule for payments from a custody wallet to a counterparty's wallet. Activate it before collecting payments.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"sourceCustodyWalletId\": \"cwlt_example\",\n  \"counterpartyId\": \"cpty_example\",\n  \"counterpartyAccountId\": \"cpacct_example\",\n  \"token\": \"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v\",\n  \"amount\": \"25.00\",\n  \"periodHours\": 720,\n  \"firstCollectionAt\": \"2099-01-01T00:00:00.000Z\",\n  \"metadataUri\": \"https://example.com/subscriptions/monthly-usdc.json\"\n}",
@@ -1041,7 +1041,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/payments/recurring-payments/{{id}}",
-            "description": "Retrieves an outbound recurring payment record."
+            "description": "Returns a recurring payment's schedule and status."
           }
         },
         {
@@ -1061,7 +1061,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/recurring-payments/{{id}}",
-            "description": "Updates a recurring payment. A new source wallet must support synchronous signing. An async-only source returns 400 `BAD_REQUEST` with `details.reason` set to `async_custody_required` before SDP saves the change. Pending records are updated directly. Active metadata and due-date edits are applied in place, while active term, source, destination, or token edits create a replacement Solana subscription, authorize it, cancel the old subscription, and then swap the recurring payment to the replacement records.\n\nSend `expectedUpdatedAt` from the version you reviewed to make the edit apply to that version only: when the recurring payment has changed since, the edit returns `409` `RECURRING_PAYMENT_CHANGED` and changes nothing.\n\nRequires an `Idempotency-Key`, because an edit can sign and broadcast a replacement subscription. A same-key retry of a completed edit replays its answer. A retry of an interrupted edit gets `409` `IDEMPOTENCY_KEY_IN_FLIGHT` with `Retry-After` until the attempt is stale, then resumes from the last step SDP recorded. If a step was sent but not yet recorded when the edit was interrupted, which is rare, the retry can fail or send that step again, so read the recurring payment with `GET` before editing it again.",
+            "description": "Updates a recurring payment. Changing an active schedule's terms, wallet, recipient or token replaces its on-chain subscription. Metadata and due dates update in place.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"sourceCustodyWalletId\": \"cwlt_example\",\n  \"counterpartyId\": \"cpty_example\",\n  \"counterpartyAccountId\": \"cpacct_example\",\n  \"token\": \"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v\",\n  \"amount\": \"25.00\",\n  \"periodHours\": 720,\n  \"firstCollectionAt\": \"2099-01-01T00:00:00.000Z\",\n  \"nextCollectionDueAt\": \"2099-02-01T00:00:00.000Z\",\n  \"metadataUri\": \"https://example.com/subscriptions/monthly-usdc.json\"\n}",
@@ -1090,7 +1090,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/recurring-payments/{{id}}/activate",
-            "description": "Activates a pending recurring payment by creating the Solana subscriptions plan, authorizing the subscription, and storing the resulting on-chain identifiers and signatures.\n\nA fresh activation signs the terms it read: when an edit lands while it runs, or `expectedUpdatedAt` names an earlier version, it returns `409` `RECURRING_PAYMENT_CHANGED` before claiming the schedule or signing.\n\nBoth the counterparty and its account must be active before a fresh activation; an unavailable recipient returns `404` before claiming the schedule or signing. Recovery can confirm saved transactions, but cannot sign a new step for an unavailable recipient.\n\nThe source wallet gives the Subscriptions program's authority for that token an approval of 0, and each collection approves exactly its own amount in the same transaction as the pull, so the token program's `Approve` instruction appears in activation and collection transactions. If your custody provider's wallet policy allowlists programs or instructions, allow `Approve` to that authority, or the provider refuses the collection and SDP pauses the recurring payment with `pausedReason` `custody_policy_refused`.",
+            "description": "Creates the on-chain plan and authorizes a pending recurring payment. Allow the token program's `Approve` instruction in the wallet policy for activation and collection.",
             "body": {
               "mode": "raw",
               "raw": "{}",
@@ -1114,7 +1114,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/recurring-payments/{{id}}/cancel",
-            "description": "Permanently stops an active or paused recurring payment by submitting the Solana subscriptions immediate cancellation, which ends its on-chain subscription at once rather than at the end of the billing period. A canceled recurring payment never collects or resumes again.\n\nEvery recurring payment from one wallet in one token relies on one token approval. When no other live recurring payment uses it, it is revoked right after the cancel; otherwise it stays for the schedules that still use it. The response's `tokenApproval` says which: `revoked`, `kept` with the recurring payments still using it in `sharedWith`, or `revoking` while a collection that was already processing settles, after which the background sweep revokes it. `GET` returns the same `tokenApproval` for a canceled recurring payment."
+            "description": "Permanently stops a pending, active or paused schedule. Pending schedules cancel off chain. Check `tokenApproval` to see whether another schedule still uses the approval."
           }
         },
         {
@@ -1123,7 +1123,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/payments/requests",
-            "description": "Lists the caller's project's payment requests, newest first. Requires `payment_requests.read`. An open request past its `expiresAt` reads as `expired`. Records never carry `publicToken`."
+            "description": "Lists the project's payment requests, newest first. Expired links show `expired`. Use the link token endpoint to retrieve `publicToken`."
           }
         },
         {
@@ -1138,7 +1138,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/requests",
-            "description": "Creates a payment request: an amount of one token for a payer to send to a custody wallet in the caller's project, through the request's hosted payment link. Requires `payment_requests.manage`. `walletId` is the provider wallet ID (`walletId` from `GET /v1/wallets`), not the SDP Wallet ID transfers take; an unknown wallet, or one outside the project, returns 404. `amount` is a decimal string with at most the mint's decimals, so `0.05` and `0.050` are the same request; more decimals return 400. A native SOL request is refused with 409 `AMOUNT_BELOW_RENT_MINIMUM` when the wallet has no account and the amount is below the rent-exempt minimum. The response is the only one besides `GET /v1/payments/requests/{paymentRequestId}/link-token` that carries `publicToken`. Accepts an Idempotency-Key: a retry with the same key and request returns the original payment request instead of creating a second one.",
+            "description": "Creates a hosted link for a payment to a custody wallet. Use the provider's `walletId` from `GET /v1/wallets`. Save `publicToken` to share the link.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"walletId\": \"privy_wallet_123\",\n  \"token\": \"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v\",\n  \"amount\": \"10.00\",\n  \"expiresAt\": null\n}",
@@ -1156,7 +1156,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/payments/requests/{{paymentRequestId}}",
-            "description": "Retrieves one payment request in the caller's project; another project's request returns 404. Requires `payment_requests.read`. An open request past its `expiresAt` reads as `expired`. The record never carries `publicToken`; use `GET /v1/payments/requests/{paymentRequestId}/link-token`."
+            "description": "Returns a payment request and its current status. Use the link token endpoint to retrieve `publicToken`."
           }
         },
         {
@@ -1165,7 +1165,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/payments/requests/{{paymentRequestId}}/link-token",
-            "description": "Returns the token behind a payment request's hosted payment link, `/pay/{publicToken}`. Anyone holding it can build the request's fee-sponsored payment transaction, so this route requires `payment_requests.manage`, not `payment_requests.read`. Another project's request returns 404. The token is returned whatever the request's status."
+            "description": "Returns the token for a hosted payment link, even after expiry. Anyone with the token can build a sponsored payment while the request is open."
           }
         },
         {
@@ -1174,7 +1174,7 @@
             "method": "POST",
             "header": [],
             "url": "{{baseUrl}}/v1/payments/requests/{{paymentRequestId}}/cancel",
-            "description": "Cancels an open payment request, so its payment link stops building and sponsoring transactions. Requires `payment_requests.manage`. Canceling a request that is already canceled returns it unchanged. A paid or expired request returns 409, and so does one whose fee-sponsored transaction can still land: retry once that transaction's blockhash expires. A payer who signed before the cancel can still land the payment; SDP records it as paid, with `paidLate` set when it landed after the cancel."
+            "description": "Closes a payment link to new transactions. A previously signed payment can still land. If it does, the request shows `paid` with `paidLate` set."
           }
         },
         {
@@ -1189,7 +1189,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/recurring-payments/{{id}}/collect",
-            "description": "Manually starts a due active recurring payment collection, creating a linked payment transfer and collection attempt.\n\nWhen admitting a new collection, SDP requires an active counterparty and account in the schedule's project. Archival that commits before admission prevents a new collection from signing. If either recipient record is archived or unavailable, the schedule pauses with `pausedReason` `destination_unavailable` and the request returns `409` without signing. That `409`, and every later collect or resume while the recipient stays unavailable, tells the caller to cancel the schedule and create a new one. A collection admitted earlier may still finish or recover.\n\nIf submission cannot be confirmed immediately, a `200` response returns the same transfer as `processing` with its known signature; reconciliation settles it, and the next due time advances only after exact on-chain confirmation.\n\nWhen the source wallet cannot cover the amount, the request returns `400` `TRANSACTION_FAILED`, and the failed collection attempt and its transfer record the same reason in `error`, so the collection history shows why."
+            "description": "Starts a collection for a payment that's due. Track the returned transfer if it's still `processing`. The next due date advances only after confirmation."
           }
         },
         {
@@ -1204,7 +1204,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/recurring-payments/{{id}}/resume",
-            "description": "Resumes a paused recurring payment. SDP pauses a recurring payment when a due period fails 5 times, at once when the custody provider's policy refuses to sign a collection, or before a new collection when its counterparty or account is archived or unavailable.\n\nResume requires both recipient records to be active; while either is archived or unavailable it returns 409, telling the caller to cancel the schedule and create a new one. Its on-chain subscription is still in place, so nothing is signed: the recurring payment returns to active, the failure count starts again, and a due period that has already ended moves to the next one. A canceled recurring payment cannot be resumed."
+            "description": "Resumes a paused schedule without signing again. This resets the failure count and skips billing periods that have ended. Cancelled schedules can't resume."
           }
         },
         {
@@ -1213,7 +1213,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/payments/recurring-payments/{{id}}/collection-attempts",
-            "description": "Lists every collection attempt a recurring payment has made over its whole history, newest first: its current subscription and every subscription an edit replaced. A recurring payment that has not been activated has none."
+            "description": "Lists collection attempts, newest first, including those from replaced subscriptions. A schedule has no attempts before activation."
           }
         },
         {
@@ -1546,7 +1546,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/payments/ramps/onramp/supported-pairs",
-            "description": "Lists generated fiat-to-crypto on-ramp pairs and the providers that support each pair. Supports optional source, destination rail, and provider filters."
+            "description": "Lists fiat-to-crypto pairs and their providers. Filter by source currency, destination rail or provider."
           }
         },
         {
@@ -1555,7 +1555,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/payments/ramps/offramp/supported-pairs",
-            "description": "Lists generated crypto-to-fiat off-ramp pairs and the providers that support each pair. Supports optional source rail, destination fiat, and provider filters."
+            "description": "Lists crypto-to-fiat pairs and their providers. Filter by source rail, destination currency or provider."
           }
         },
         {
@@ -1570,7 +1570,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/ramps/onramp/start",
-            "description": "Creates an on-ramp quote with the provider you name, and the transfer that follows it. `quote.deliveryMode` says how to hand the customer to the provider: `hosted` returns a provider-hosted URL, and `session_widget` a provider session to mount.",
+            "description": "Creates an on-ramp quote and transfer. Check `quote.deliveryMode` to open the provider's hosted URL or embed its session widget.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"provider\": \"moonpay\",\n  \"counterpartyId\": \"cpty_example\",\n  \"destinationCustodyWalletId\": \"cwlt_example\",\n  \"assetRail\": \"usdc.solana\",\n  \"fiatCurrency\": \"USD\",\n  \"fiatAmount\": \"100.00\"\n}",
@@ -1594,7 +1594,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/ramps/sandbox/simulate",
-            "description": "Sandbox-only, and unavailable for every ramp provider SDP integrates: none offers a simulated pay-in, so a transfer that passes the checks below gets `400`. To complete a sandbox on-ramp, pay in the provider's own hosted page or session with its test payment details.\n\nAfter the action check (`403`) and body validation (`400`), the checks run in order: a project outside Sandbox gets `403`, an unknown transfer `404`, a transfer that isn't an on-ramp `400`, one that isn't `awaiting_payment` `409`, and one whose provider the project can't use `403` or `503`.",
+            "description": "Checks a sandbox on-ramp for simulated payment support. No current provider supports simulation. Use the provider's test payment details on its hosted page or in its widget.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"transferId\": \"xfr_example\"\n}",
@@ -1612,7 +1612,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/transactions",
-            "description": "Lists the project's transactions across SDP modules, newest first by `createdAt`. Pass the opaque `nextCursor` as `cursor` to continue.\n\nRequires `transactions.read`. Every row also needs the `read` action of the module it comes from (which its `manage` or `execute` includes): a Payments row needs `transfers.read` for a transfer or deposit, `transfer_batches.read` for a batch item, `recurring.read` for a recurring collection, `payment_requests.read` for a payment request's fulfilment, and `onramp.read` or `offramp.read` for a ramp transfer; every other module's rows need that module's `read`. Rows the caller cannot read are left out. Requesting a module, or a Payments `kind`, without its action returns `403` `INSUFFICIENT_PERMISSIONS` naming it.\n\n`createdAtFrom` and `createdAtTo` are inclusive. Include `Z` or an explicit UTC offset, such as `2026-12-01T08:00:00-05:00`. Responses use UTC with milliseconds.\n\n`search` matches transaction id, module id, or signature as a prefix, not a substring. The endpoint is metered (60/min per credential, 240/min per organization); exceeding the quota returns `429`, and `503` indicates the quota backend was unavailable."
+            "description": "Lists project transactions, newest first. You only see transactions you have permission to read. You need `onramp.read` or `offramp.read` for a ramp transfer."
           }
         }
       ]
@@ -1641,7 +1641,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/counterparties",
-            "description": "Creates a counterparty. If externalId is provided, it must be unique within the organization.",
+            "description": "Creates a counterparty. If supplied, `externalId` must be unique within the organization.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"externalId\": \"customer_42\",\n  \"entityType\": \"individual\",\n  \"displayName\": \"Jane Doe\"\n}",
@@ -1659,7 +1659,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/counterparties/{{counterpartyId}}",
-            "description": "Gets counterparty details by id."
+            "description": "Returns a counterparty by ID."
           }
         },
         {
@@ -1674,7 +1674,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/counterparties/{{counterpartyId}}",
-            "description": "Updates counterparty attributes. At least one field must be provided. Use null on externalId to clear it.",
+            "description": "Updates one or more counterparty fields. Set `externalId` to `null` to clear it.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"externalId\": \"customer_42\",\n  \"entityType\": \"business\",\n  \"displayName\": \"Jane Q. Doe\"\n}",
@@ -1692,7 +1692,7 @@
             "method": "DELETE",
             "header": [],
             "url": "{{baseUrl}}/v1/counterparties/{{counterpartyId}}",
-            "description": "Archives a counterparty and its active accounts and provider links atomically. Archived counterparties are hidden from default lists. New transfers and batches cannot use those accounts. Recurring payments pause before their next new collection; work already in flight keeps its recovery path."
+            "description": "Archives the counterparty, active accounts and provider links together. This blocks new transfers and batches. Recurring payments pause before the next collection. In-flight payments can still settle."
           }
         },
         {
@@ -1701,7 +1701,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/counterparties/{{counterpartyId}}/ramp-requirements",
-            "description": "Evaluates whether a counterparty is ready to create a quote with the selected ramp provider and returns any fields or provider-hosted actions still required."
+            "description": "Returns missing fields and provider steps required to request a ramp quote for this counterparty."
           }
         },
         {
@@ -1710,7 +1710,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/counterparties/{{counterpartyId}}/accounts",
-            "description": "Lists payment accounts for a counterparty. Crypto-wallet accounts can be used by payment flows that send funds to a counterparty wallet."
+            "description": "Lists a counterparty's payment accounts, including wallets you can pay."
           }
         },
         {
@@ -1725,7 +1725,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/counterparties/{{counterpartyId}}/accounts",
-            "description": "Creates a payment account for a counterparty. For accountKind \"crypto_wallet\", details.network must be \"solana\" and details.address must be a Solana wallet address. A counterparty holds one active account per network and address: an address already on one of its active accounts answers 409 `CONFLICT` (\"This address is already on this counterparty\"). An archived account does not count, so re-adding its address creates a new account.",
+            "description": "Adds a payment account to a counterparty. For `crypto_wallet`, use `solana` as the network and supply a Solana address. You can reuse an archived account's address.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"accountKind\": \"crypto_wallet\",\n  \"label\": \"USDC wallet\",\n  \"details\": {\n    \"network\": \"solana\",\n    \"address\": \"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU\"\n  },\n  \"providerAccountData\": {}\n}",
@@ -1743,7 +1743,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/counterparties/{{counterpartyId}}/provider-accounts",
-            "description": "Lists provider-owned fiat payout accounts for a counterparty. Provider details are fetched just in time and account numbers are returned only as last-four digits."
+            "description": "Lists the counterparty's fiat payout accounts from the provider. Only the last four digits of each account number are visible."
           }
         },
         {
@@ -1752,7 +1752,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/counterparties/{{counterpartyId}}/accounts/{{counterpartyAccountId}}",
-            "description": "Gets a counterparty payment account by id."
+            "description": "Returns a counterparty's payment account by ID."
           }
         },
         {
@@ -1767,7 +1767,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/counterparties/{{counterpartyId}}/accounts/{{counterpartyAccountId}}",
-            "description": "Updates a counterparty payment account. At least one field must be provided. Changing details to an address already on another of the counterparty's active accounts answers 409 `CONFLICT`.",
+            "description": "Updates one or more fields on a counterparty's payment account. To pay a new address, cancel any recurring payments to the old address and create new schedules.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"label\": \"Primary USDC wallet\",\n  \"details\": {\n    \"network\": \"solana\",\n    \"address\": \"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU\"\n  },\n  \"providerAccountData\": {}\n}",
@@ -1785,7 +1785,7 @@
             "method": "DELETE",
             "header": [],
             "url": "{{baseUrl}}/v1/counterparties/{{counterpartyId}}/accounts/{{counterpartyAccountId}}",
-            "description": "Archives a counterparty payment account. Archived accounts are hidden from default lists."
+            "description": "Archives a payment account and hides it from default lists."
           }
         }
       ]
@@ -1799,7 +1799,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/issuance/asset-profiles/field-options",
-            "description": "Returns the supported asset categories and the asset types available within each, for building an asset profile form."
+            "description": "Lists supported asset categories and the types available in each."
           }
         },
         {
@@ -1823,7 +1823,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/issuance/tokens/create-with-asset-profile",
-            "description": "Creates an issued token and its asset profile atomically in a single transaction: if either write fails, both roll back, so a token is never persisted without a profile. Requires the Asset Profiles feature to be enabled.",
+            "description": "Creates a token and its asset profile together. If either fails, neither is saved. Requires Asset Profiles.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"name\": \"Example Token\",\n  \"symbol\": \"EXM\",\n  \"signingCustodyWalletId\": \"cwlt_example\",\n  \"decimals\": 6,\n  \"description\": \"Example token description.\",\n  \"uri\": \"https://example.com/metadata.json\",\n  \"imageUrl\": \"https://example.com/token.png\",\n  \"maxSupply\": \"1000000\",\n  \"template\": \"stablecoin\",\n  \"overrides\": {\n    \"extensions\": {\n      \"transferFee\": {\n        \"basisPoints\": 50,\n        \"maxFee\": \"0.5\"\n      }\n    }\n  },\n  \"requiresAllowlist\": true,\n  \"isMintable\": true,\n  \"isFreezable\": true,\n  \"assetCategory\": \"stablecoin\",\n  \"assetType\": \"fiat_backed\",\n  \"issuanceMetadata\": {\n    \"asset\": {\n      \"name\": \"Acme USD\",\n      \"issuerName\": \"Acme Financial Inc.\",\n      \"pegCurrency\": \"USD\"\n    },\n    \"compliance\": {\n      \"transferRestrictions\": \"reg_d\"\n    },\n    \"chain\": {\n      \"decimals\": 6\n    },\n    \"custom\": {\n      \"customer\": {\n        \"internalDeskId\": \"FX-22\"\n      },\n      \"integration\": {}\n    }\n  }\n}",
@@ -1841,7 +1841,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/issuance/asset-profiles/by-token/{{tokenId}}",
-            "description": "Gets the active asset profile for an issued token, if one exists."
+            "description": "Returns the active profile for a token, if one exists."
           }
         },
         {
@@ -1850,7 +1850,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/issuance/asset-profiles/{{profileId}}",
-            "description": "Gets an asset profile by id."
+            "description": "Returns an asset profile by ID."
           }
         },
         {
@@ -1865,7 +1865,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/issuance/asset-profiles/{{profileId}}",
-            "description": "Updates an asset profile. At least one field must be provided. The resulting category/type pair must be supported. Public metadata is recomputed when metadata or the asset type changes; set issuanceMetadata.visibility.public to control which fields are exposed (asset.* and chain.decimals only).",
+            "description": "Updates one or more fields on an asset profile. The category and type must be compatible. Changing the type or metadata regenerates public metadata using `issuanceMetadata.visibility.public`.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"assetCategory\": \"stablecoin\",\n  \"assetType\": \"fiat_backed\",\n  \"issuanceMetadata\": {\n    \"asset\": {\n      \"name\": \"Acme USD\",\n      \"issuerName\": \"Acme Financial Inc.\",\n      \"pegCurrency\": \"USD\",\n      \"website\": \"https://acme.example\"\n    },\n    \"compliance\": {\n      \"transferRestrictions\": \"reg_d\"\n    },\n    \"chain\": {\n      \"decimals\": 6\n    },\n    \"custom\": {\n      \"customer\": {\n        \"internalDeskId\": \"FX-22\"\n      },\n      \"integration\": {}\n    },\n    \"visibility\": {\n      \"public\": [\n        \"asset.name\",\n        \"asset.issuerName\",\n        \"asset.pegCurrency\",\n        \"chain.decimals\"\n      ]\n    },\n    \"settings\": {\n      \"version\": 1,\n      \"selected\": {\n        \"pauseTransfers\": {},\n        \"freezeAccounts\": {},\n        \"transferFee\": {\n          \"params\": {\n            \"basisPoints\": 50,\n            \"maxFee\": \"100\"\n          }\n        }\n      }\n    }\n  }\n}",
@@ -1883,7 +1883,7 @@
             "method": "DELETE",
             "header": [],
             "url": "{{baseUrl}}/v1/issuance/asset-profiles/{{profileId}}",
-            "description": "Archives an asset profile. Archived profiles are hidden from default lists."
+            "description": "Archives an asset profile and hides it from default lists."
           }
         }
       ]
@@ -1897,7 +1897,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/earn/discovery",
-            "description": "Lists the strategies SDP offers for deposit, with their rates and capabilities. Hidden providers are excluded even when their catalogue rows remain indexed. Jupiter Lend includes the admitted mainnet USDC and USDT markets; their sandbox copies are browse-only. Mainnet strategies require at least $10M in the latest stored provider-reported USD TVL; missing, invalid or out-of-date TVL is not eligible. A figure counts for 15 minutes when the five-minute metrics refresh covers the strategy and 2 hours otherwise; an older figure refuses new deposits until a refresh succeeds. Devnet test vaults are exempt, but mainnet previews use the mainnet rule. Catalogue ingestion normally runs hourly. Visibility changes to indexed rows apply without waiting for ingestion; responses permit 30 seconds of private caching. Hiding a provider does not restrict existing-position withdrawals. rate.value is the provider-reported APY as a decimal fraction. A null rate is unknown, so don't show it as 0%. includeCatalogueOnly=true also lists indexed strategies that take no new deposits, with capabilities.deposit false and depositUnavailableReason catalogue_only, including strategies below the TVL floor or without a valid, current figure. The TVL decision uses the latest successful catalogue or metrics snapshot, not an on-demand provider read. Preparation, submit and worker broadcast recheck the latest stored figure. Preparation and submit return 400 BAD_REQUEST with details.reason catalogue_only when the strategy no longer qualifies; details.catalogueReason is off_shelf, missing_tvl, stale_tvl or low_tvl. An already accepted deposit records DEPOSIT_REFUSED and SDP will not broadcast it; exposed signed bytes remain under observation until their outcome is known. Withdrawals do not check the deposit TVL floor. On production projects, a strategy the organization's declared jurisdiction doesn't admit (including no declaration, or provider terms SDP hasn't reviewed) has depositUnavailableReason region_unavailable, and a deposit into it returns 403. Preparing a deposit still checks each wallet's admission live."
+            "description": "Lists Earn strategies, their rates and whether they accept deposits. Check `fundable` and `capabilities.deposit` before [choosing a strategy](https://platform.solana.com/docs/earn/strategies)."
           }
         },
         {
@@ -1906,7 +1906,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/earn/positions",
-            "description": "Lists one wallet's positions, or every position the key can see. Pass ownerAddress for one wallet or walletId for one SDP custody wallet. Without either, sourceType=address or sourceType=wallet narrows the page. With one owner filter, discover=true adds the wallet's holdings in integrated strategies that SDP didn't open, without importing ownership or inventing acquisition history. SDP leaves out a live value it can't read instead of showing zero. Each position reports costBasis, its net principal, and earned, its live value minus that principal. Both are in the deposit token and null whenever SDP can't state them exactly. includeSummary=true totals everything the filter selects, and costBasisKnown and costBasisCoverage mark where earnings history is unknown. Shares in a pending queued withdrawal leave shares, tokenValue and the totals, so follow them through the withdrawal operation. A held intermediate token stays visible as parIntermediate. A holding drops out once SDP closes it: after a full exit, or when a read finds it empty with nothing pending. Pages still fill up: hasMore=true means limit holdings and a non-null nextCursor.\n\nPositions sort by creation time, newest first, with ties broken by descending position ID. Discovered holdings sort by the strategy's catalogue timestamp and return createdAt as null."
+            "description": "Lists open positions you can access, newest first. Set `includeSummary=true` for [totals and earnings](https://platform.solana.com/docs/earn/balances#totals-and-earnings) across all matching positions."
           }
         },
         {
@@ -1915,7 +1915,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/earn/positions/{{positionId}}",
-            "description": "Returns one position, with the same fields and live values as the positions list. Pass any position ID the list returns, including a holding found with discover=true. You don't need a wallet filter. The authenticated project and environment still control what you can see. SDP verifies a discovered holding live without importing it or inventing acquisition history. If SDP already tracks it, the response includes the tracked position ID, pending queued withdrawals included. An unknown or inaccessible position returns 404. A tracked position leaves out live values SDP can't read instead of showing zero. A discovered holding SDP can't verify returns 503. afterMovementIds reads the balance from a point that includes those movements. Each movement must belong to this position, or the read returns 404. With afterMovementIds, balanceReadContext returns the accepted movement IDs and the minimumSlot for reading the funding wallet's balance at the same point. minimumSlotMovementId is the accepted movement that sets this position's highest slot floor. After a full exit, the read still returns the closed position with its closedAt, so the first refresh can remove the empty holding. Reading never prepares, signs or submits a transaction."
+            "description": "Returns one position and its latest available balances. Pass `afterMovementIds` to [include a recent deposit or withdrawal](https://platform.solana.com/docs/earn/balances#read-one-position) in the balance."
           }
         },
         {
@@ -1935,7 +1935,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/earn/deposit",
-            "description": "Prepares a deposit and returns an operation to review, sign and submit. Send strategyId, source.ownerAddress and the amount. The wallet doesn't need to be registered with SDP. The sign_transaction next action holds the unsigned transaction. Have the owner's wallet sign its exact message, then send signedTransaction with actionId and version to POST /v1/operations/{operationId}/submit. Preparing never signs or broadcasts anything. Mainnet strategies must be on the Earn shelf and have at least $10M in the latest stored provider-reported USD TVL. Missing, invalid or out-of-date TVL refuses new deposits. A figure counts for 15 minutes when the five-minute metrics refresh covers the strategy and 2 hours otherwise; an older figure refuses new deposits until a refresh succeeds. SDP rechecks that policy at preparation, submit and before SDP broadcasts or requests provider execution. Preparation and submit return 400 BAD_REQUEST with details.reason catalogue_only on refusal, and details.catalogueReason says why: off_shelf (not on the Earn shelf), missing_tvl (no valid figure), stale_tvl (the latest figure is past its window) or low_tvl (below the floor). A refusal at the worker check records DEPOSIT_REFUSED. SDP stops new sends and keeps tracking any exposed transaction. Devnet test vaults are exempt, and withdrawals do not check the deposit TVL floor. On mainnet, fund an atomically settling deposit with USDC, USDG, PYUSD or USDT. If the funding mint differs from the strategy's deposit mint, SDP builds one transaction and returns terms.swap.quotedOutput and terms.swap.depositAmount for review. Excess swap output stays in the wallet. If both instructions cannot fit in one transaction, preparation fails before signing. Use the strategy's deposit mint for purchases that settle later or on devnet. A funding swap for a purchase that settles later returns 400 BAD_REQUEST with details.reason swap_requires_atomic_deposit. An SDP custody wallet can send source.walletId instead. Its next action is then submit. Submit without signedTransaction. Follow nextAction for any approval at the custodian. Async custodians broadcast the transaction themselves. After an uncertain response, retry with the original Idempotency-Key and body.\n\nWhere an issuer requires wallet eligibility, SDP checks the sender at preparation and again before SDP broadcasts or requests provider execution. During async approval it rechecks permission alone. If the fund requires an on-chain credential, the sender must hold an active one. A missing, burned or frozen credential blocks a new deposit. So does a freeze on the selected fund for that wallet, whether the issuer reports it or the wallet's fund token account is frozen on-chain. If the wallet is ineligible, preparation returns 409 CONFLICT with details.reason deposit_ineligible. The response identifies the owner and provider without disclosing the underlying restriction. Wait until eligibility changes before retrying with the same Idempotency-Key and body. If SDP cannot verify issuer or chain state, preparation returns 503 and SDP waits for verification before sending a new request. Withdrawals skip this check.\n\nFor custody wallets, feeSponsored describes a direct deposit. Funding swaps qualify separately. Sponsorship covers the network fee and eligible account rent. Trading fees still apply. Check terms.fees for the payer when quoted. Sponsored swaps use only approved venues. If no eligible route fits, preparation fails without switching the fee to the wallet. If SDP can't verify the route, preparation returns 503.\n\nIf either instruction fails on-chain, both roll back. The network can still charge its transaction fee. A funding swap on devnet returns 400 BAD_REQUEST with details.reason swap_requires_mainnet before contacting Jupiter. Other swap funding refusals can report invalid_swap_amount, swap_route_unavailable, atomic_swap_route_unavailable, atomic_swap_deposit_too_large, or slippage_exceeded in details.reason. Use a valid token amount, select a different funding token, or use the strategy's deposit token. For a slippage refusal, get a fresh quote. Provider outages return 503. The vault exposure cap measures the amount going into the vault, in the strategy's deposit token.\n\nOn a production project, a deposit the organization's declared jurisdiction doesn't admit returns 403 FORBIDDEN with details.reason region_unavailable. details.jurisdictionReason says why: jurisdiction_undeclared (the organization declared no jurisdiction), jurisdiction_prohibited (the provider's terms exclude it), jurisdiction_sanctioned, or terms_unreviewed (SDP has not reviewed the provider's terms). Withdrawals never check jurisdiction.\n\nWhen SDP configures a deposit limit for a project and input mint, the allowance covers all API keys in the project. Each committed owner-address preparation counts once in the rolling window, even if it is never signed. Idempotent replay does not add volume. A deposit that would exceed an enforced limit returns 409 PARTNER_DEPOSIT_LIMIT before SDP returns a transaction to sign. If SDP cannot read usage for an enforced limit, preparation returns 503. With a shadow limit, preparation continues.\n\nUse the funding token's precision. Invalid amounts and deposits below the provider minimum or above the vault's remaining capacity return 400 BAD_REQUEST. Kamino checks the deposit after fees and share rounding. Jupiter Lend requires at least 0.00001 USDC or USDT. A protected deposit must yield a positive minimum share amount.",
+            "description": "Prepares a deposit without signing or sending it. Review the [deposit terms](https://platform.solana.com/docs/earn/deposits#review), then follow `nextAction` to sign and submit.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"strategyId\": \"earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e\",\n  \"source\": {\n    \"ownerAddress\": \"9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM\"\n  },\n  \"amount\": {\n    \"mint\": \"4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU\",\n    \"value\": \"100\"\n  }\n}",
@@ -1964,7 +1964,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/earn/withdraw",
-            "description": "Prepares a withdrawal from a position and returns an operation to review, sign and submit. The position sets the strategy and the owner. amount.kind is all, shares, token or intermediate. With amount.kind token, an amount above the position's live value, worth less than one share unit, or outside the supported range or precision returns 400 BAD_REQUEST. SDP prepares the best open route itself: the instant exit, else a delayed one (a provider order, a redemption at par or a queued withdrawal). terms.selectedOptionId names it, and intent.route keeps what the request asked for. terms.options lists it first, then every other route open right now, each with its settlement and estimate. To take another route, send its id as route (direct, provider_order, operator_redemption or solver_queue), or for an SDP custody wallet call POST /v1/operations/{operationId}/refresh with it as optionId. A named route that's closed returns 400 with its reason, and SDP never swaps in another. When the instant route's build finds the vault can't pay it right now, for any amount.kind but shares, the 400 has details.reason withdrawal_route_unavailable, details.route (the route tried) and details.routes, the other open routes to name instead. An exit SDP can't read returns 503 rather than falling back to a slower one. If SDP can't fit the withdrawal in one Solana transaction, preparation returns 400 BAD_REQUEST with details.reason transaction_too_large before anything is signed. With feePayer set, retry without it. nextAction is select_option only when the position holds a recovery, which pays nothing, so SDP doesn't pick for you. With amount.kind all, an expired solver escrow can offer a recovery option, even at a zero share balance. Recovery prepares a new transaction that returns the escrowed shares. Once it lands, the original withdrawal reads cancelled, with no payout. It checks up to three recorded requests, oldest first, and offers the first live escrow that can still be recovered, skipping closed requests and requests that are no longer expired. If all three are stale and more remain, the recovery option is left out and the other withdrawal routes still work. Preparation returns 503 SERVICE_UNAVAILABLE only when no route is left. A tracked operator_redemption request can offer release_current_redemption, even with no free shares or intermediate token. SDP never selects it for you, even when it's the only option. Selecting it authorizes releasing the wallet's current pending redemption when the transaction executes, including any replacement request. The release leaves the intermediate token available in the wallet, returns no shares, pays out no deposit token and never rewrites an older withdrawal. Its completed result has settlementOutcome recovered and settledAmount null, and position.parIntermediate reports the live balances. A release that never lands fails with TRANSACTION_EXPIRED once its blockhash expires. Preparing never signs or broadcasts anything. A queued request is not a payout, so track the operation through settlement.\n\nFor direct custody withdrawals, the position's feeSponsored indicates whether SDP can pay the network fee and eligible account rent. Check terms.fees for the payer when quoted.\n\nWithdrawal limits vary by route. Kamino checks each redemption after fees against the vault's current minimum. Idle funds and the first reserve count together. Jupiter Lend requires a payout of at least 0.00001 USDC or USDT. SDP checks that available funds cover the highest payout Jupiter Lend's rounded rates allow. A queue can require a minimum number of shares. If every route refuses the amount, preparation returns 400 BAD_REQUEST with the reasons.",
+            "description": "Prepares a withdrawal for review. Check [withdrawal options](https://platform.solana.com/docs/earn/withdrawals#how-sdp-picks-the-route) in `terms.options`. If `nextAction.type` is `select_option`, choose a route with `/refresh`.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"positionId\": \"earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e\",\n  \"amount\": {\n    \"kind\": \"all\"\n  }\n}",
@@ -1982,7 +1982,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/operations",
-            "description": "Lists deposits and withdrawals in the authenticated project and environment, newest first. Pass ownerAddress to list one wallet's operations. Without a filter, the list holds only SDP custody wallet operations, and walletId narrows it to one wallet. status=active returns every operation not yet final, preparations included. status=movement excludes preparations before pagination. An exact status returns only that state, and no status returns full history. kind=earn.deposit or kind=earn.withdraw returns one type. operationIds takes up to 100 comma-separated IDs for a batched status read and doesn't widen which wallets you can see. Use limit=100 to read that whole set, or follow nextCursor. movementId returns the operation behind one Earn movement, such as an Earn transaction's moduleId. strategyId returns deposits into one strategy and withdrawals from its positions. Every filter applies before pagination. A returned operation can already show a newer final result than the status the filter matched. Solver-queue operations include the stored request state and dates in result.withdrawalRequest. Requires earn.read. Reading never starts execution."
+            "description": "Lists deposits and withdrawals, newest first. By default, you see only custody wallets. Pass `ownerAddress` for an external wallet's [activity](https://platform.solana.com/docs/earn/balances#activity)."
           }
         },
         {
@@ -1991,7 +1991,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/operations/{{operationId}}",
-            "description": "Returns an operation's status, terms, current actionId and version, nextAction and settlement result. Poll it after you submit. nextAction says what to do next. sign_transaction means the owner signs, select_option means the position holds a recovery and you choose a route with refresh, and wait means keep polling the same attempt. queued, awaiting_signature, submitted and settling are in progress. For a queued withdrawal, submitted means its request is still confirming. A solver-queue withdrawal can stay settling after its payment window expires. Read result.withdrawalRequest for the stored request state, earliest payment time and end of the solver's payment window. Provider-order operations stay settling after opening-transfer finality until correlated finalized delivery is verified. A finalized receipt with a conflicting owner, token account or program, no credit despite complete token metadata, an observed non-positive owner credit, or a delivery slot at or before the finalized source slot holds the operation in settling with error PROVIDER_SETTLEMENT_MISMATCH; automatic provider settlement checks stop pending investigation. Conflicting mutable issuer reports, including reported output amounts, remain retryable and emit diagnostics. Do not resubmit the original transaction. Missing orders, delivery hashes, execution metadata, token-balance ownership or finalized source history remain unresolved; a provider refusal or refund alone never proves payout or nonexecution. completed means SDP verified delivery. For a selected recovery, result.settlementOutcome recovered means assets were released, not that withdrawal proceeds were paid. A release_current_redemption recovery reports settledAmount null, so read the position's parIntermediate for the intermediate token it left available. An earlier redemption operation covered by a finalized release ends failed with REDEMPTION_SUPERSEDED, with no settled amount or settlement outcome. That ends tracking, but it doesn't prove the redemption never ran or that it paid out, so never retry that original withdrawal automatically. cancelled means SDP verified the cancellation. For async custody, SDP either confirmed that the request was never sent or received a terminal cancellation from the provider. After the verified transaction opens an Earn withdrawal request, the operation follows that withdrawal's lifecycle. A later withdrawal cancellation or superseding redemption release can end it cancelled or failed with REDEMPTION_SUPERSEDED, respectively, while the custody transaction stays completed. SDP leaves nonce management to the provider. canCancel permits cancelling a preparation or requesting best-effort cancellation of open async custody execution, with earn.manage. Send sdp-operation-features: custody-deadline to include nextAction.expiresAt for an approval and omit the duplicate UTC cutoff from instructions. Requesting cancellation removes the approval prompt and wakes recovery. Acknowledged provider cancellation requests are only polled; declined or ambiguous requests retry at least five minutes apart. cancelRequestedAt on its own is only a pending request. result fields stay null until SDP knows their values. Requires earn.read and visibility of the operation's source."
+            "description": "Returns an operation's status, next action and settlement result. Poll after submitting and follow [the next action](https://platform.solana.com/docs/earn/integration-details#next-actions). Don't resubmit while settlement is pending."
           }
         },
         {
@@ -2011,7 +2011,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/operations/{{operationId}}/submit",
-            "description": "Accepts the reviewed operation for execution and returns 202. Pass the current actionId and version. For an ownerAddress source, also pass signedTransaction, the prepared transaction signed in the owner's wallet and base64-encoded. SDP checks it against the stored message and the required signatures, then records your authorization. A worker requests the appropriate custody execution and tracks the transaction, so poll GET /v1/operations/{operationId}. Stale actions return 409. Requires earn.execute and the current action principal. Before each new signing or broadcast step, the worker rechecks the credential, execute permission, project membership and wallet binding. Losing authority stops new steps, but it never proves a transaction didn't run. The worker rechecks deposit eligibility for the recorded wallet and fund before SDP broadcasts or requests provider execution. While approval is pending, it rechecks permission without repeating the eligibility check. An eligibility refusal reports DEPOSIT_REFUSED while exposed signed bytes remain under observation; provider outages remain retryable. Withdrawals and settlement observation do not acquire a deposit eligibility gate. On a production project, submitting a deposit rechecks the organization's declared jurisdiction and returns 403 FORBIDDEN with details.reason region_unavailable and details.jurisdictionReason when it no longer admits the strategy, as preparation does. For SDP-submitted transactions, if the worker never sends the signed transaction, the operation ends failed with TRANSACTION_EXPIRED only once its blockhash has expired and every configured RPC endpoint misses it in a finalized read, with at least two different endpoints answering. With a single endpoint, an uncertain outcome stays pending. A vault exposure-cap refusal stops further broadcasts and reports DEPOSIT_REFUSED while SDP keeps watching for the signed transaction. The refusal becomes final only once SDP proves the transaction never ran. SDP still records a deposit it sees on chain, even when current caps or exposure reads refuse new deposits. For an SDP custody wallet, omit signedTransaction. Synchronous custodians return a signature for SDP submission. For an async-only custodian, the provider owns approvals, transaction lifetime, fee payment and broadcast. The provider sets the final fee, so terms.fees is null. Keep SOL in the source wallet. The worker records one immutable provider execution and polls it; sign_in_provider means approve at the custodian and keep polling without another submit. For provider-owned program calls, GET with sdp-operation-features: custody-deadline returns sign_in_provider.expiresAt as the approval deadline. The window starts at accepted submit and lasts 24 hours, or five minutes for a swap-funded deposit. At the deadline stop approving. SDP stops new requests, requests best-effort cancellation where possible and keeps observing the original identity. A failed or abandoned preflight before dispatch ends with CUSTODY_NOT_SENT. A cancellation confirmed before dispatch ends as cancelled. If the provider cannot confirm a potentially sent request, keep polling the original operation. Follow the support instructions in nextAction if the outcome remains unknown. A missing queued-withdrawal address reservation ends with TRANSACTION_EXPIRED before provider create. CUSTODY_APPROVAL_EXPIRED can accompany wait while the outcome is unresolved. Elapsed time alone never proves nonexecution. Cancellation is best effort. A transaction that executes can still settle. An uncertain provider create never authorizes a replacement. SDP reserves pending deposit exposure before provider acceptance and verifies finalized execution against the reviewed instructions before recording settlement. A completed receipt whose instructions, payer or fee exceed SDP requirements records CUSTODY_EXECUTION_REFUSED, holds its reservations and stays in settling for operator review. Keep tracking the same operation. A verified receipt resumes settlement. Confirmed absence of the intended effect ends the operation as failed. Sync-only endpoints reject async-only wallets with 400 BAD_REQUEST and details.reason async_custody_required. If a wallet policy at the provider refuses to sign, the operation ends failed with CUSTODY_POLICY_REFUSED. If the fee sponsor rejects the transaction during signing, the operation ends failed with SIGNING_REJECTED and no nextAction; retrying the same transaction will not help. Fee-payer lookup failures, sponsor authentication failures and unknown sponsor outcomes stay in recovery.",
+            "description": "Submits the operation you reviewed. Send `signedTransaction` for an owner address. For a custody wallet, omit it and follow any [approval instructions](https://platform.solana.com/docs/earn/integration-details#async-custody-execution).",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"actionId\": \"opa_example\",\n  \"version\": 1,\n  \"signedTransaction\": \"AQ==\"\n}",
@@ -2040,10 +2040,10 @@
               }
             ],
             "url": "{{baseUrl}}/v1/operations/{{operationId}}/refresh",
-            "description": "Prepares a new unsigned transaction and terms before submission, including the new transaction's Solana network fee when available. It never signs, broadcasts or cancels anything. Pass the current actionId and version. Refreshing a deposit from an SDP custody wallet rechecks issuer eligibility. An ineligible wallet returns 409 CONFLICT with details.reason deposit_ineligible. If SDP cannot verify eligibility, refresh returns 503. To take another withdrawal route, add its id from terms.options as optionId; it's required while nextAction is select_option. Without optionId, a withdrawal keeps its route and returns 400 if that route has closed, never switching it for you. Review the returned action and sign it before you submit. After any accepted submit, refresh returns 409 CONFLICT with details.reason operation_already_submitted, even after a definitive failure. Track that operation, and start a new deposit or withdrawal only after a known failure. Once the owner has a transaction to sign, refresh returns 409 with details.reason wallet_transaction_outcome_unknown, because SDP can't invalidate a transaction the owner already holds. A timeout, an expired blockhash or missing RPC history never permits a replacement. For 24 hours, replaying a successful refresh with the original Idempotency-Key returns the stored response without rebuilding. GET returns the current state. Requires earn.execute and a fresh admission check on the source.",
+            "description": "Updates the terms or selects a withdrawal route before submission. You [can't refresh](https://platform.solana.com/docs/earn/integration-details#refresh-and-cancel) once the owner has a transaction to sign.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"actionId\": \"opa_example\",\n  \"version\": 1\n}",
+              "raw": "{\n  \"actionId\": \"opa_2c4e6a8b-0d1f-4b3a-95c7-e9a1b3d5f7c2\",\n  \"version\": 1,\n  \"optionId\": \"solver_queue\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2053,7 +2053,7 @@
           }
         },
         {
-          "name": "Cancel a preparation",
+          "name": "Cancel an operation",
           "request": {
             "method": "POST",
             "header": [
@@ -2069,7 +2069,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/operations/{{operationId}}/cancel",
-            "description": "While canCancel is true before async dispatch or during pending custody approval, records cancelRequestedAt and wakes recovery to request cancellation at the custodian. SDP marks the operation cancelled when it confirms the request was never sent or the provider confirms cancellation. Otherwise keep polling for the final outcome. Cancellation can race broadcast. It is unavailable while dispatch is uncertain or execution is underway. For an undispatched preparation, cancels it immediately. Otherwise it returns 409 CONFLICT with one of three details.reason values. operation_already_submitted means a submit was accepted, including while the operation is queued or waiting for a signature. wallet_transaction_outcome_unknown means the owner already has a transaction to sign, which SDP can't invalidate. operation_not_cancellable covers any other state. This route never cancels an onchain transaction, revokes a signature or stops a submitted queued withdrawal. Closing your own wallet's signing prompt needs no API call. Success either marks an undispatched preparation cancelled or records a pending async cancellation request. Requires earn.manage and current authority over the source.",
+            "description": "Cancels a preparation or requests cancellation before custody dispatch or during approval. Check `canCancel` first. After a [cancellation request](https://platform.solana.com/docs/earn/integration-details#cancellation), keep polling for the outcome.",
             "body": {
               "mode": "raw",
               "raw": "{}",

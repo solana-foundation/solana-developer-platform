@@ -96,7 +96,8 @@ function isVariantLead(node: BlockNode | RootContent): node is Paragraph {
 /** A field's first line: `**\`name\`** · \`type\` · required · facts…`. */
 type FieldHead = { name: string; type: string; required: boolean; facts: PhrasingContent[] };
 
-function fieldHeadOf(head: Paragraph): FieldHead | undefined {
+/** Read a generated field's facts separately from its prose description. */
+export function fieldHeadOf(head: Paragraph): FieldHead | undefined {
   const [label, separator, type, ...rest] = head.children;
   if (label?.type !== "strong") return undefined;
   const [name, ...more] = label.children;

@@ -113,13 +113,33 @@ function matchesRoute(pattern: string, method: string, path: string): boolean {
   );
 }
 
-/** Whether this mutation moves money, so it must never send under a key that cannot be kept. */
-function requiresPersistedKey(method: string, path: string): boolean {
+/**
+ * Whether this mutation moves money: it never sends under a key that cannot be
+ * kept, and a kept key goes out however old, since the API answers it from the
+ * movement's own row.
+ */
+function movesMoney(method: string, path: string): boolean {
   return [
     ...Object.values(DASHBOARD_REQUIRED_ROUTES),
     ...EARN_REQUIRED_ROUTES,
     ...SUBSCRIPTION_REQUIRED_ROUTES,
   ].some((pattern) => matchesRoute(pattern, method, path));
+}
+
+/**
+ * Creates the API takes without a key, each making something a payer can pay:
+ * a retry after a reload must carry the first attempt's key, so one that
+ * cannot be kept is not sent. Only the API's key record answers a retry, so a
+ * key older than it keeps is stopped like any other mutation's.
+ */
+const PAYABLE_CREATE_ROUTES = ["POST /api/dashboard/payments/requests"] as const;
+
+/** Whether this mutation never sends under a key that cannot be kept across a reload. */
+function requiresPersistedKey(method: string, path: string): boolean {
+  return (
+    movesMoney(method, path) ||
+    PAYABLE_CREATE_ROUTES.some((pattern) => matchesRoute(pattern, method, path))
+  );
 }
 
 const KEYED_METHODS: ReadonlySet<string> = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -282,10 +302,11 @@ async function sendUnderActionKey(
     // money movement refuses to send then, since a reload and retry could move
     // it twice; any other mutation sends, as a duplicate costs at most a replay.
     const { key, persisted, outlived } = keys.claim(fingerprint);
-    const movesMoney = requiresPersistedKey(init.method ?? "GET", path);
+    const method = init.method ?? "GET";
+    const moneyRoute = movesMoney(method, path);
     // A money route answers a kept key from its own row however old it is,
     // and a new key could move the money twice, so the key goes out.
-    if (outlived && !movesMoney) {
+    if (outlived && !moneyRoute) {
       // Only the key record answers this route, and the API may have
       // forgotten a key this old, so a retry under it could run as a second
       // request. Nothing is sent: the user checks what the first attempt did,
@@ -295,7 +316,7 @@ async function sendUnderActionKey(
     }
     headers.set(IDEMPOTENCY_KEY_HEADER, key);
     if (!persisted) {
-      if (movesMoney) {
+      if (requiresPersistedKey(method, path)) {
         // Only a key this call minted is dropped: a kept one belongs to an
         // earlier attempt that may have written, and its retry still needs it.
         if (!kept) keys.release(fingerprint, key);
@@ -307,9 +328,9 @@ async function sendUnderActionKey(
       // The answer only counts once its body has arrived: a download that
       // fails leaves the key pinned, so the retry recovers the first result.
       const body = await response.arrayBuffer();
-      if (retiresKey(response, body, movesMoney)) {
+      if (retiresKey(response, body, moneyRoute)) {
         keys.release(fingerprint, key);
-      } else if (movesMoney && response.ok) {
+      } else if (moneyRoute && response.ok) {
         const readPath = inFlightMovementReadPath(new TextDecoder().decode(body));
         if (readPath !== null) {
           settleWhenMovementFinal(readPath, () => keys.release(fingerprint, key));
@@ -401,7 +422,7 @@ function keyNotPersistedResponse(): Response {
       error: {
         code: "IDEMPOTENCY_KEY_NOT_PERSISTED",
         message:
-          "This browser is not keeping the request's retry key (private browsing or storage full), so the payment was not sent. Allow site storage and try again.",
+          "This browser is not keeping the request's retry key (private browsing or storage full), so the request was not sent. Allow site storage and try again.",
       },
     }),
     { status: 428, headers: { "content-type": "application/json" } }

@@ -23,8 +23,7 @@ export function registerAssetProfilePaths(registry: OpenAPIRegistry) {
     tags: ["Asset Profiles"],
     summary: "Get asset profile field options",
     operationId: "getAssetProfileFieldOptions",
-    description:
-      "Returns the supported asset categories and the asset types available within each, for building an asset profile form.",
+    description: "Lists supported asset categories and the types available in each.",
     security: [{ apiKeyAuth: [] }],
     responses: {
       200: {
@@ -62,7 +61,7 @@ export function registerAssetProfilePaths(registry: OpenAPIRegistry) {
     summary: "Create token with asset profile",
     operationId: "createTokenWithAssetProfile",
     description:
-      "Creates an issued token and its asset profile atomically in a single transaction: if either write fails, both roll back, so a token is never persisted without a profile. Requires the Asset Profiles feature to be enabled.",
+      "Creates a token and its asset profile together. If either fails, neither is saved. Requires Asset Profiles.",
     security: [{ apiKeyAuth: [] }],
     request: {
       body: {
@@ -85,7 +84,7 @@ export function registerAssetProfilePaths(registry: OpenAPIRegistry) {
     tags: ["Asset Profiles"],
     summary: "Get asset profile by token",
     operationId: "getAssetProfileByToken",
-    description: "Gets the active asset profile for an issued token, if one exists.",
+    description: "Returns the active profile for a token, if one exists.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -107,7 +106,7 @@ export function registerAssetProfilePaths(registry: OpenAPIRegistry) {
     tags: ["Asset Profiles"],
     summary: "Get asset profile",
     operationId: "getAssetProfile",
-    description: "Gets an asset profile by id.",
+    description: "Returns an asset profile by ID.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -130,7 +129,7 @@ export function registerAssetProfilePaths(registry: OpenAPIRegistry) {
     summary: "Update asset profile",
     operationId: "updateAssetProfile",
     description:
-      "Updates an asset profile. At least one field must be provided. The resulting category/type pair must be supported. Public metadata is recomputed when metadata or the asset type changes; set issuanceMetadata.visibility.public to control which fields are exposed (asset.* and chain.decimals only).",
+      "Updates one or more fields on an asset profile. The category and type must be compatible. Changing the type or metadata regenerates public metadata using `issuanceMetadata.visibility.public`.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -156,7 +155,7 @@ export function registerAssetProfilePaths(registry: OpenAPIRegistry) {
     tags: ["Asset Profiles"],
     summary: "Archive asset profile",
     operationId: "archiveAssetProfile",
-    description: "Archives an asset profile. Archived profiles are hidden from default lists.",
+    description: "Archives an asset profile and hides it from default lists.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({

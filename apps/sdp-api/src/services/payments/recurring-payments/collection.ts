@@ -1968,7 +1968,8 @@ function refuseCanceledCollection(
 /**
  * Locks the parent before its account, matching parent archival's write order.
  * The claim holds both shared locks until its attempt and transfer commit, so
- * archival cannot slip between active-recipient admission and the claim.
+ * neither archival nor an address edit can slip between active-recipient
+ * admission and the claim.
  */
 async function lockCollectionDestination(
   tx: DatabaseExecutor,
@@ -1989,7 +1990,7 @@ async function lockCollectionDestination(
   if (!counterparty) return false;
   const account = await tx
     .prepare(
-      `SELECT id FROM counterparty_accounts
+      `SELECT id, details->>'address' AS address FROM counterparty_accounts
         WHERE id = ? AND counterparty_id = ? AND organization_id = ? AND project_id = ?
           AND status = 'active'
         FOR SHARE`
@@ -2000,8 +2001,11 @@ async function lockCollectionDestination(
       input.organizationId,
       input.projectId
     )
-    .first<{ id: string }>();
-  return account !== null;
+    .first<{ id: string; address: string | null }>();
+  // The schedule pays the address its plan recorded. An account edited to a
+  // different address no longer names that recipient, so the schedule pauses
+  // rather than paying an address the account has stopped using.
+  return account !== null && account.address === input.recurringPayment.destination_address;
 }
 
 function logCollectionDestinationPause(input: {
@@ -2026,7 +2030,7 @@ async function admitCollectionDestination(input: {
   recurringPayment: CollectibleRecurringPaymentRow;
 }): Promise<void> {
   try {
-    await resolveSolanaCounterpartyAccount({
+    const resolved = await resolveSolanaCounterpartyAccount({
       use: RECURRING_PAYMENT_ACCOUNT_USE,
       env: input.env,
       organizationId: input.organizationId,
@@ -2034,7 +2038,9 @@ async function admitCollectionDestination(input: {
       counterpartyId: input.recurringPayment.counterparty_id,
       counterpartyAccountId: input.recurringPayment.counterparty_account_id,
     });
-    return;
+    // An account whose address changed since the schedule recorded it is unavailable to
+    // this schedule: its plan pays only the address it recorded.
+    if (resolved.destinationAddress === input.recurringPayment.destination_address) return;
   } catch (error) {
     // Active-only, tenant-scoped lookups also refuse missing or moved rows.
     // Database failures must propagate without changing the mandate.

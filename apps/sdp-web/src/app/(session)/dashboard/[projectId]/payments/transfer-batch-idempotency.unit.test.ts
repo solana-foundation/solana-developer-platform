@@ -10,6 +10,7 @@ import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { z } from "zod";
 import { MOVEMENT_POLL_INTERVAL_MS, resetMovementWatchesForTests } from "@/lib/dashboard-fetch";
+import { storageFingerprint } from "@/lib/idempotency";
 import { KEPT_KEY_WINDOW_MS } from "@/lib/idempotency-key-store";
 import { sentDashboardRequests, stubDashboardFetch } from "@/test/dashboard-fetch";
 import { required } from "@/test/required";
@@ -165,6 +166,43 @@ describe("sendTransferBatchUnderKey", () => {
         claimedAtMs: 1794312000000,
       },
     ]);
+  });
+
+  // The previous release put recipients in `localeCompare` order, which differs from code-unit
+  // order for some ids: a batch it sent and never settled must still be resent under its key and
+  // run name, or the API reads it as a new run and pays everyone again.
+  it("resends a batch the previous release could not confirm under its key and run name", async () => {
+    today("2026-11-10T12:00:00Z");
+    const lower = { counterpartyId: "cp_2", counterpartyAccountId: "acct_a", amount: "2" };
+    const upper = { counterpartyId: "cp_1", counterpartyAccountId: "acct_B", amount: "1.5" };
+    const previousOrder = (externalId: string | null) =>
+      JSON.stringify([
+        "prj_1",
+        externalId,
+        "cwlt_1",
+        BATCH.token,
+        [lower, upper].map((r) => [r.counterpartyId, r.counterpartyAccountId, r.amount]),
+      ]);
+    const digest = storageFingerprint(previousOrder(null));
+    const runName = `batch-2026-11-10-${digest}`;
+    const keptKey = "11111111-1111-4111-8111-111111111111";
+    window.localStorage.setItem(
+      `sdp:payments:transfer-batch:reference:v2:${digest}`,
+      JSON.stringify({ reference: runName, savedAtMs: Date.now() })
+    );
+    window.sessionStorage.setItem(
+      "sdp:idempotency-claims:v2:sdp:payments:transfer-batch:idempotency:v1",
+      JSON.stringify([{ id: previousOrder(runName), value: keptKey, claimedAtMs: Date.now() }])
+    );
+    vi.setSystemTime(new Date("2026-11-11T09:00:00Z"));
+    const fetchMock = stubDashboardFetch(() => answer("confirmed"));
+
+    await sendTransferBatchUnderKey({ ...BATCH, recipients: [lower, upper] }, t);
+
+    const [sent] = sentSends(fetchMock);
+    expect(sent?.idempotencyKey).toBe(keptKey);
+    expect(sent?.body).toMatchObject({ externalId: runName });
+    expect(Object.keys(window.localStorage)).toEqual([]);
   });
 
   it("ignores a run reference stored in the previous format", async () => {
@@ -375,7 +413,60 @@ describe("sendTransferBatchUnderKey", () => {
 
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  // A run name held in memory only is lost to a reload, and a retry the next day would name a
+  // new run and pay every recipient again.
+  it("sends nothing when the browser refuses to store a generated run name", async () => {
+    const fetchMock = stubDashboardFetch(() => answer("confirmed"));
+    const restore = refuseLocalStorageWrites();
+    try {
+      await expect(sendTransferBatchUnderKey(BATCH, t)).rejects.toMatchObject({
+        name: "TransferBatchRequestError",
+        status: 428,
+      });
+      await sendTransferBatchUnderKey({ ...BATCH, externalId: "payroll-11" }, t);
+    } finally {
+      restore();
+    }
+
+    expect(sentRunNames(fetchMock)).toEqual(["payroll-11"]);
+  });
+
+  // The API orders recipients by code unit; a locale-aware sort names the same batch a
+  // different run in a browser whose collation differs.
+  it("orders recipients by code unit, whatever the browser's locale", async () => {
+    const fetchMock = stubDashboardFetch(() => answer("confirmed"));
+    const upper = { ...RECIPIENT_1, counterpartyAccountId: "acct_B" };
+    const lower = { ...RECIPIENT_2, counterpartyAccountId: "acct_a" };
+
+    await sendTransferBatchUnderKey({ ...BATCH, recipients: [lower, upper] }, t);
+
+    const [sent] = sentSends(fetchMock);
+    expect(
+      z
+        .object({ recipients: z.array(z.object({ counterpartyAccountId: z.string() })) })
+        .parse(sent?.body)
+        .recipients.map((recipient) => recipient.counterpartyAccountId)
+    ).toEqual(["acct_B", "acct_a"]);
+  });
 });
+
+/** Makes `localStorage.setItem` throw, as a full or blocked storage does; returns the undo. */
+function refuseLocalStorageWrites(): () => void {
+  // SAFETY: This is the runtime prototype of the Storage instance under test.
+  // Spying on Storage.prototype misses this jsdom implementation's setItem.
+  const prototype = Object.getPrototypeOf(window.localStorage) as Storage;
+  const original = prototype.setItem;
+  const setItem = vi.spyOn(prototype, "setItem").mockImplementation(function (
+    this: Storage,
+    key: string,
+    value: string
+  ) {
+    if (this === window.localStorage) throw new DOMException("QuotaExceededError");
+    original.call(this, key, value);
+  });
+  return () => setItem.mockRestore();
+}
 
 describe("a partially failed batch (APE-462)", () => {
   // Sending it again must replay it, not pay the recipients who were paid.

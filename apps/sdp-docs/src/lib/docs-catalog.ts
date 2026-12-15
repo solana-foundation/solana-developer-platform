@@ -58,8 +58,8 @@ export const DOCS_MODULES: readonly ModuleEntry[] = [
   {
     module: "earn",
     name: "Earn",
-    summary: "Discover DeFi and RWA strategies for customer-wallet deposits and withdrawals",
-    capability: "DeFi and RWA strategies, customer-signed transactions, and positions",
+    summary: "Explore DeFi and real-world asset strategies, deposit funds and track earnings",
+    capability: "DeFi and RWA strategies, deposits, withdrawals and positions",
   },
   {
     module: "issuance",

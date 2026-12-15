@@ -101,8 +101,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: ISSUANCE_GROUPS.templates,
     summary: "List token templates",
     operationId: "listTokenTemplates",
-    description:
-      "Returns all available token templates with their default configuration and supported extensions.",
+    description: "Lists token templates with their defaults and supported extensions.",
     security: [{ apiKeyAuth: [] }],
     responses: {
       200: {
@@ -121,7 +120,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     summary: "Get token template",
     operationId: "getTokenTemplate",
     description:
-      "Returns details for a specific token template including default decimals, required extensions, and available overrides.",
+      "Returns a template's default decimals, required extensions and available overrides.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -148,7 +147,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: ISSUANCE_GROUPS.tokens,
     summary: "Create token",
     operationId: "createToken",
-    description: "Creates a token record that can later be deployed to Solana.",
+    description: "Creates a token draft for later deployment to Solana.",
     security: [{ apiKeyAuth: [] }],
     request: {
       body: {
@@ -173,7 +172,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     summary: "List tokens",
     operationId: "listTokens",
     description:
-      "Lists tokens for the current project or organization. Supports contains-style search, filtering and sorting; `meta.total` always reflects the active filters. Ordering carries an id tiebreaker, so paging is stable across tokens that share a timestamp or name.",
+      "Lists tokens for the current project or organization. Search matches partial text. `meta.total` counts all matches, and the token ID breaks sorting ties.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: listTokensQueryOpenApiSchema,
@@ -195,7 +194,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     summary: "List token filter facets",
     operationId: "listTokenFacets",
     description:
-      "Returns the filter choices available for the project's token list — template ids in use, counts per lifecycle state, and the unfiltered total. Deliberately unaffected by list filters, so a client can offer the full set of options while showing a filtered page.",
+      "Returns the project's template IDs, token counts by lifecycle state and total token count. List filters don't affect these counts.",
     security: [{ apiKeyAuth: [] }],
     responses: {
       200: {
@@ -214,7 +213,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     summary: "List issuance transactions",
     operationId: "listIssuanceTransactions",
     description:
-      "Lists issuance transactions across tokens for the current organization or project. Use repeated type query parameters, for example type=burn&type=force_burn, to request multiple transaction types. custodyWalletId and walletId cannot be combined.",
+      "Lists issuance transactions across tokens. Repeat `type` to filter by several types. Use either `custodyWalletId` or `walletId`.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: z.object({
@@ -255,7 +254,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     summary: "Get token",
     operationId: "getToken",
     description:
-      "Gets token details with optional read-only authority lookups for wallet selection.",
+      "Returns token details and optional authority lookups for selecting a signing wallet.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -280,11 +279,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     summary: "Get public token metadata JSON",
     operationId: "getTokenMetadataJson",
     description:
-      "Public, unauthenticated endpoint serving the SDP-hosted Token-2022 / " +
-      "Metaplex fungible-compatible metadata JSON for a deployed token. This is " +
-      "the URL burned into the on-chain MetadataPointer when the issuer doesn't " +
-      "supply their own URI. Only deployed (on-chain) tokens are served; pending " +
-      "drafts return 404.",
+      "Returns public Token-2022 and Metaplex metadata for a deployed token. The on-chain metadata pointer uses this URL when the issuer omits a custom URI. Drafts return 404.",
     request: {
       params: z.object({
         tokenId: tokenIdParamSchema,
@@ -315,7 +310,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: ISSUANCE_GROUPS.tokens,
     summary: "Refresh cached token supply",
     operationId: "refreshTokenSupply",
-    description: "Fetches the current on-chain supply and refreshes the cached totalSupply value.",
+    description: "Reads the on-chain supply and updates the cached `totalSupply`.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -368,7 +363,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     summary: "Get asset audit history",
     operationId: "getAssetAuditHistory",
     description:
-      "Returns the aggregated audit history for an issued token: events logged against the token and its child resources (transactions, allowlist entries, frozen accounts), newest first. Supports filtering by action type.",
+      "Lists events for a token, its transactions, control list and frozen accounts, newest first. Filter by action type.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -413,7 +408,10 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
         description: "Token updated",
         content: jsonContent(tokenResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500], {
+        400: "For a deployed token, include the changes to apply. A signer ID alone is insufficient.",
+        409: "If you omit `signingCustodyWalletId`, exactly one accessible wallet must match the metadata authority.",
+      }),
     },
   });
 
@@ -453,7 +451,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     summary: "Prepare token deploy transaction",
     operationId: "prepareDeployToken",
     description:
-      "Builds an unsigned deploy transaction for client-side signing. A signing wallet is required: the body's `signingWalletId`, else the token's `signingWalletId`. The request is rejected with 400 when neither is set; an API key is never asked for a default wallet. The resolved wallet is pinned on the token for deploy/confirm-submitted-transaction and deploy/metadata/build-unsigned-transaction.",
+      "Builds an unsigned deployment transaction for your wallet to sign. SDP uses `signingWalletId` from the request or the token and keeps that wallet for confirmation and metadata updates.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -465,7 +463,9 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
         description: "Prepared deploy transaction",
         content: jsonContent(prepareDeployResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 502]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 502], {
+        400: "Set `signingWalletId` if the token has no deployment wallet. An API key has no default wallet.",
+      }),
     },
   });
 
@@ -477,7 +477,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     summary: "Confirm a caller-signed deployment",
     operationId: "confirmDeploy",
     description:
-      "Records the mint after the client signs and submits a prepared deploy transaction. Verifies the transaction landed on-chain, then marks the token deployed.",
+      "Verifies your submitted transaction on-chain, records the mint and marks the token as deployed.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -505,7 +505,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     summary: "Prepare metadata-URI follow-up transaction",
     operationId: "prepareDeployMetadata",
     description:
-      "Follow-up step for the caller-signed deploy flow. When prepareDeploy returns `metadataUriFollowUp.required` (the inline URI overflowed the create transaction), the client calls this after deploy/confirm-submitted-transaction to fetch an unsigned transaction that sets the metadata URI on-chain. Signs with the wallet pinned on the token at deploy/build-unsigned-transaction (a body `signingWalletId` is ignored); the request is rejected with 400 when the token has none. Returns a null transaction when the on-chain URI already matches.",
+      "Builds a metadata URI transaction for the original deployment wallet to sign. Call after confirmation if `metadataUriFollowUp.required` is true. A matching URI returns a null transaction.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -517,7 +517,9 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
         description: "Prepared metadata-URI follow-up transaction (or no-op)",
         content: jsonContent(prepareDeployMetadataResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 502]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 502], {
+        400: "The token needs the signing wallet saved at deployment. A request body can't override that wallet.",
+      }),
     },
   });
 
@@ -529,7 +531,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     summary: "Prepare mint transaction",
     operationId: "prepareMint",
     description:
-      "Builds an unsigned mint transaction for client-side signing. The authority wallet is the fee payer: it signs the transaction and pays the network fee and the rent for a new destination token account; SDP does not sponsor prepared transactions.",
+      "Builds an unsigned mint transaction. The authority wallet signs and pays the network fee and any rent for a new destination token account.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -556,8 +558,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: ISSUANCE_GROUPS.mintAndBurn,
     summary: "Execute mint",
     operationId: "executeMint",
-    description:
-      "Mints tokens by requesting a signature from the connected provider, then submitting the transaction.",
+    description: "Requests the provider's signature and submits the mint transaction.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -586,7 +587,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     summary: "Prepare burn transaction",
     operationId: "prepareBurn",
     description:
-      "Builds an unsigned burn transaction for client-side signing. The authority wallet is the fee payer: it signs the transaction and pays the network fee; SDP does not sponsor prepared transactions.",
+      "Builds an unsigned burn transaction. The authority wallet signs and pays the network fee.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -613,8 +614,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: ISSUANCE_GROUPS.mintAndBurn,
     summary: "Execute burn",
     operationId: "executeBurn",
-    description:
-      "Burns tokens by requesting a signature from the connected provider, then submitting the transaction.",
+    description: "Requests the provider's signature and submits the burn transaction.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -642,7 +642,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: ISSUANCE_GROUPS.enforcement,
     summary: "Prepare seize transaction",
     operationId: "prepareSeize",
-    description: "Builds an unsigned force transfer transaction for client-side signing.",
+    description: "Builds a forced transfer for your wallet to sign.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -697,7 +697,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: ISSUANCE_GROUPS.enforcement,
     summary: "Prepare force burn transaction",
     operationId: "prepareForceBurn",
-    description: "Builds an unsigned force burn transaction for client-side signing.",
+    description: "Builds a forced burn for your wallet to sign.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -752,7 +752,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: ISSUANCE_GROUPS.authority,
     summary: "Prepare authority update",
     operationId: "prepareUpdateAuthority",
-    description: "Builds an unsigned authority update transaction for client-side signing.",
+    description: "Builds a token authority update for your wallet to sign.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -946,8 +946,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: ISSUANCE_GROUPS.allowlist,
     summary: "List token control list",
     operationId: "listTokenAllowlist",
-    description:
-      "Lists control-list entries for a token, using its configured allowlist or blocklist mode.",
+    description: "Lists entries in the token's allowlist or blocklist.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -976,8 +975,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: ISSUANCE_GROUPS.allowlist,
     summary: "List token control-list labels",
     operationId: "listTokenAllowlistLabels",
-    description:
-      "Lists the distinct labels used across a token's active control-list entries, for building a label filter.",
+    description: "Lists distinct labels on active entries in the token's allowlist or blocklist.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -1000,8 +998,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: ISSUANCE_GROUPS.allowlist,
     summary: "Add token control-list entry",
     operationId: "addTokenAllowlistEntry",
-    description:
-      "Adds a control-list entry for a token, using its configured allowlist or blocklist mode.",
+    description: "Adds an entry to the token's allowlist or blocklist.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -1028,8 +1025,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: ISSUANCE_GROUPS.allowlist,
     summary: "Remove token control-list entry",
     operationId: "removeTokenAllowlistEntry",
-    description:
-      "Removes a control-list entry from a token, using its configured allowlist or blocklist mode.",
+    description: "Removes an entry from the token's allowlist or blocklist.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -1076,7 +1072,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: ISSUANCE_GROUPS.holders,
     summary: "List holder enrollments",
     operationId: "listHolders",
-    description: "Returns the wallets enrolled for this asset (KYC identity + enrollment state).",
+    description: "Lists enrolled wallets with their KYC identities and enrollment status.",
     security: [{ apiKeyAuth: [] }],
     request: { params: z.object({ tokenId: tokenIdParamSchema }) },
     responses: {
@@ -1093,7 +1089,7 @@ export function registerIssuancePaths(registry: OpenAPIRegistry) {
     summary: "Enroll a holder",
     operationId: "enrollHolder",
     description:
-      "Registers a wallet for this asset (upserts its KYC identity + an active enrollment).",
+      "Creates or updates the wallet's KYC identity and activates its enrollment for this asset.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({ tokenId: tokenIdParamSchema }),

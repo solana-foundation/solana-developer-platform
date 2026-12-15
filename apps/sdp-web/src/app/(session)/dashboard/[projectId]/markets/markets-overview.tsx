@@ -56,7 +56,6 @@ import {
   formatProviderApy,
   formatTokenValue,
   formatUsd,
-  netReturnReading,
   tokenSymbol,
 } from "./earn/earn-format";
 import {
@@ -68,7 +67,11 @@ import {
   movementTokenAmount,
 } from "./earn/earn-movement-status";
 import { EarnNeedsYouBlock, useEarnNeedsYouItems } from "./earn/earn-needs-you-block";
-import { BalanceRefreshing, EarnSummaryStatLine } from "./earn/earn-page-blocks";
+import {
+  BalanceRefreshing,
+  EarnSummaryStatLine,
+  useNetEarningsStat,
+} from "./earn/earn-page-blocks";
 import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn/earn-table-layout";
 import {
   type HoldingsAllocation,
@@ -243,7 +246,7 @@ function MarketsHero({
       ),
     [offShelfPositionIds, positions, strategies, unrecordedShareMints]
   );
-  const net = netReturnReading(earned);
+  const netEarnings = useNetEarningsStat(earned, refreshing || earnedPending);
   return (
     <section aria-labelledby="markets-in-strategies" data-markets-section="hero">
       <MarketsHeroFrame
@@ -257,19 +260,7 @@ function MarketsHero({
                 hint: t(hints.cash),
                 refreshing,
               },
-              {
-                id: "earned",
-                label: t(
-                  net.loss ? "DashboardMarkets.overview.loss" : "DashboardMarkets.overview.earned"
-                ),
-                value: formatUsd(net.amount, locale),
-                hint: t(
-                  earned === undefined
-                    ? "DashboardMarkets.overview.earnedUnavailable"
-                    : "DashboardMarkets.overview.earnedCaption"
-                ),
-                refreshing: refreshing || earnedPending,
-              },
+              netEarnings,
             ]}
           />
         }
