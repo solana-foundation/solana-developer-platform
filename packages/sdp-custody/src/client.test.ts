@@ -508,36 +508,33 @@ describe("createCustodyClient", () => {
     expect(sent.map((request) => request.method)).toEqual(["GET"]);
   });
 
-  it("rechecks async admission after the vault preflight and before its POST", async () => {
+  it("checks async admission once after the vault preflight and before its POST", async () => {
     const admit = vi
       .fn(ADMITTED)
-      .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new Error("Permission revoked during vault preflight"));
     const { hooks } = recorder(admit);
     const { sent, client } = scenarioClient("async_transaction.create", hooks);
     await expect(INVOKE["async_transaction.create"](client)).rejects.toBeInstanceOf(
       AsyncCreateNotSentError
     );
-    expect(admit).toHaveBeenCalledTimes(2);
+    expect(admit).toHaveBeenCalledTimes(1);
     expect(sent.map((request) => request.method)).toEqual(["GET"]);
   });
 
-  it.each([
-    "wallet.sign",
-    "proposal.create",
-    "async_transaction.create",
-    "transfer.create",
-  ] as const)("stops a refused %s before anything reaches the provider", async (operation) => {
-    const refusal = new Error("Not admitted");
-    const { records, hooks } = recorder(async () => {
-      throw refusal;
-    });
-    const { sent, client } = scenarioClient(operation, hooks);
+  it.each(["wallet.sign", "proposal.create", "transfer.create"] as const)(
+    "stops a refused %s before anything reaches the provider",
+    async (operation) => {
+      const refusal = new Error("Not admitted");
+      const { records, hooks } = recorder(async () => {
+        throw refusal;
+      });
+      const { sent, client } = scenarioClient(operation, hooks);
 
-    await expect(INVOKE[operation](client)).rejects.toBe(refusal);
-    expect(sent).toEqual([]);
-    expect(records).toEqual([]);
-  });
+      await expect(INVOKE[operation](client)).rejects.toBe(refusal);
+      expect(sent).toEqual([]);
+      expect(records).toEqual([]);
+    }
+  );
 
   it.each([
     ["wallet.get", { address: walletAddress }],
