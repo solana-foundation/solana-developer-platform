@@ -380,6 +380,28 @@ The deploy checks every 30 seconds for up to 25 minutes, longer than a Safe Prox
 
 To unblock a failed deploy, deploy Safe Proxy to that environment (or let its running deploy finish), then re-run the sdp-api deploy.
 
+### Safe Proxy cold starts
+
+On Cloud Run, Safe Proxy opens its listener after validating settings and checking the host project.
+While it loads Google's caller verification keys, `/health` returns 200. The startup probe
+(`/health/ready`), forwarding and credential routes all return 503. One background fetch retries
+after 2, 4, 8 and then 16 seconds between attempts until it succeeds or the instance shuts down.
+Look for `sdp_safe_proxy_identity_keys_retry` and `sdp_safe_proxy_identity_keys_recovered` in the
+revision's logs. On success, readiness returns 200 with the revision and commit, and normal caller
+verification starts. Invalid settings still fail startup.
+
+Keep the startup probe on `/health/ready`. The [Safe Proxy Terraform module](https://github.com/solana-foundation/sdp-infra/blob/main/terraform/modules/safe-proxy/main.tf)
+controls how long Cloud Run waits before stopping an unready instance. Allow 24 attempts at
+10-second intervals so a two-and-a-half-minute egress interruption can clear within one boot.
+Check the deployed revision's probe settings if the instance restarts sooner.
+
+**Why the window matters.** Beta revision `00037-nw8` started at 02:01:07, exited three times
+after exhausting the old five-attempt key fetch, and passed its probe at 02:03:35 on the fourth
+start. IPv4 connections to Google timed out and IPv6 was unreachable. The previous revision
+kept serving throughout. Production saw a shorter failure on December 8. The network cause
+remains unconfirmed. If failures recur, compare Direct VPC egress and Cloud NAT logs across
+affected projects, including whether other destinations failed at the same time.
+
 ### Safe Proxy settings
 
 sdp-infra sets these on the service. The deployed start (`src/server.ts`, the only entry in the image) refuses to start when one is missing or invalid, and naming the setting is all it logs.
