@@ -171,7 +171,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         content: jsonContent(transferResponse),
       },
       ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503], {
-        400: `A missing associated token account returns \`BAD_REQUEST\`. For \`TRANSACTION_FAILED\` due to insufficient funds, fund the source wallet and use a new key after confirming failure. ${synchronousWalletRequired}`,
+        400: `A source wallet without an associated token account for the mint returns \`BAD_REQUEST\`. For \`TRANSACTION_FAILED\` due to insufficient funds, fund the source wallet and use a new key after confirming failure. ${synchronousWalletRequired}`,
         409: "`AMOUNT_BELOW_RENT_MINIMUM` means the SOL payment would leave a new recipient or the source with a positive balance below the rent minimum. Nothing was sent.",
         422: "For `CUSTODY_POLICY_REFUSED`, the provider declined to sign. Check the named provider's wallet policy. For `IDEMPOTENCY_KEY_REUSED`, restore the original request.",
       }),

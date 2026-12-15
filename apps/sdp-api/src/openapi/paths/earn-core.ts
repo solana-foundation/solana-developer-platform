@@ -10,7 +10,6 @@ import {
   EARN_EXAMPLE_IDS,
   EARN_OWNER_ADDRESS_EXAMPLE,
   EARN_POSITION_DETAIL_EXAMPLE,
-  EARN_QUEUED_POSITION_EXAMPLE,
 } from "@/openapi/schemas/earn-examples";
 import {
   EARN_OPERATION_EXAMPLES,
@@ -110,7 +109,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
       errors[403].description = depositRegionRefusal;
       errors[409] = {
         ...earnDepositConflictResponse,
-        description: `${earnDepositConflictResponse.description} For \`PARTNER_DEPOSIT_LIMIT\`, retry with the same key and body once capacity returns. For \`VAULT_EXPOSURE_CAP\`, try a smaller deposit or wait for [vault capacity](/docs/earn/deposits#vault-exposure-cap).`,
+        description: `${earnDepositConflictResponse.description} For \`PARTNER_DEPOSIT_LIMIT\` on API-key deposits from \`source.ownerAddress\`, retry with the same key and body once [project capacity](/docs/earn/deposits#project-limits) returns. For \`VAULT_EXPOSURE_CAP\`, try a smaller deposit or wait for [vault capacity](/docs/earn/deposits#vault-exposure-cap).`,
       };
       errors[503].description =
         "SDP couldn't verify eligibility, limits or a swap route, or the provider is unavailable. Retry with the same key and body.";
@@ -151,7 +150,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
                           value: "100",
                         },
                       }
-                    : { positionId: EARN_QUEUED_POSITION_EXAMPLE.id, amount: { kind: "all" } },
+                    : { positionId: EARN_EXAMPLE_IDS.position, amount: { kind: "all" } },
               }
             )
           ),

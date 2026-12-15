@@ -56,7 +56,7 @@ const examples = [
         schema: withdrawal,
       },
     ],
-    responses: ["Prepared withdrawal terms (trimmed)"],
+    responses: ["Withdrawal terms after refresh (trimmed)"],
   },
 ] as const;
 

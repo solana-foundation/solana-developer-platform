@@ -76,30 +76,6 @@ solver takes to fill it, already off its `amount`, and `fillWindowSeconds` is
 how long solvers have once it matures. If none fills it in time, the request
 expires and its shares wait in escrow until you [recover them](#recoveries).
 
-```json title="Prepared withdrawal terms (trimmed)"
-{
-  "selectedOptionId": "direct",
-  "options": [
-    {
-      "id": "direct",
-      "label": "Instant withdrawal",
-      "settlement": "instant",
-      "estimatedSeconds": null,
-      "amount": { "mint": "<deposit-token-mint>", "value": "25.81" }
-    },
-    {
-      "id": "solver_queue",
-      "label": "Queued withdrawal",
-      "settlement": "delayed",
-      "estimatedSeconds": 86400,
-      "amount": { "mint": "<deposit-token-mint>", "value": "25.80" },
-      "discountBps": 25,
-      "fillWindowSeconds": 259200
-    }
-  ]
-}
-```
-
 SDP skips unavailable routes, including closed vaults, amounts below the
 minimum and swaps without a quote. If no route is open, `400 BAD_REQUEST`
 lists each reason. If SDP can't check the preferred route, it returns
@@ -131,6 +107,32 @@ provider's reason. SDP won't substitute another route.
 - **Custody wallet.** Before submission, switch the existing operation with
   `POST /v1/operations/{operationId}/refresh`. Send the route's `id` as
   `optionId` with the current `actionId` and `version`.
+
+Switching a Veda withdrawal to the queue puts that option first.
+
+```json title="Withdrawal terms after refresh (trimmed)"
+{
+  "selectedOptionId": "solver_queue",
+  "options": [
+    {
+      "id": "solver_queue",
+      "label": "Queued withdrawal",
+      "settlement": "delayed",
+      "estimatedSeconds": 86400,
+      "amount": { "mint": "<deposit-token-mint>", "value": "25.80" },
+      "discountBps": 25,
+      "fillWindowSeconds": 259200
+    },
+    {
+      "id": "direct",
+      "label": "Instant withdrawal",
+      "settlement": "instant",
+      "estimatedSeconds": null,
+      "amount": { "mint": "<deposit-token-mint>", "value": "25.81" }
+    }
+  ]
+}
+```
 
 Sometimes a vault's liquidity shortfall appears only when SDP builds the
 transaction. For `400` with `details.reason` set to

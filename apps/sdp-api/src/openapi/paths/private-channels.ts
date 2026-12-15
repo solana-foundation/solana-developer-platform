@@ -44,6 +44,9 @@ import {
 import { errorResponses, jsonContent, requiredIdempotencyHeaders } from "./helpers";
 
 const TAG = "Private Channels";
+const movementConflict = {
+  409: "Reusing an `Idempotency-Key` with a different request returns `CONFLICT`. Retry with the original request.",
+};
 
 export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
   registry.registerPath({
@@ -268,7 +271,11 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
         description: "The created deposit, or the original one when the key is replayed.",
         content: jsonContent(successResponseSchema(privateChannelDepositSchema)),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 503]),
+      ...errorResponses(
+        errorResponseSchema,
+        [400, 401, 403, 404, 409, 422, 500, 503],
+        movementConflict
+      ),
     },
   });
 
@@ -325,7 +332,11 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
         description: "The created withdrawal, or the original one when the key is replayed.",
         content: jsonContent(successResponseSchema(privateChannelWithdrawalSchema)),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 503]),
+      ...errorResponses(
+        errorResponseSchema,
+        [400, 401, 403, 404, 409, 422, 500, 503],
+        movementConflict
+      ),
     },
   });
 
@@ -405,7 +416,11 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
           "The stored transfer: confirmed, failed, still submitted, or the original one when the key is replayed.",
         content: jsonContent(successResponseSchema(privateChannelTransferSchema)),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 503]),
+      ...errorResponses(
+        errorResponseSchema,
+        [400, 401, 403, 404, 409, 422, 500, 503],
+        movementConflict
+      ),
     },
   });
 

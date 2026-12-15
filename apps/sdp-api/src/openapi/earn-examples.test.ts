@@ -26,7 +26,6 @@ import {
   EARN_POSITION_DETAIL_EXAMPLE,
   EARN_POSITION_EXAMPLE,
   EARN_POSITIONS_EXAMPLE,
-  EARN_QUEUED_POSITION_EXAMPLE,
   EARN_STRATEGY_EXAMPLE,
 } from "./schemas/earn-examples";
 import { EARN_OPERATION_EXAMPLES } from "./schemas/earn-operation-examples";
@@ -50,6 +49,11 @@ describe("Earn core contract examples", () => {
     if (published === undefined || "$ref" in published || published.example === undefined)
       throw new Error(`Missing request example for ${path}`);
     expect(schema.safeParse(published.example)).toMatchObject({ success: true });
+    if (path === "/v1/earn/withdraw") {
+      expect(EARN_OPERATION_EXAMPLES.withdraw.intent).toMatchObject(
+        prepareEarnWithdrawalSchema.parse(published.example)
+      );
+    }
   });
 
   it("keeps unknown observation times explicit in discovery", () => {
@@ -300,10 +304,19 @@ describe("Earn guide examples", () => {
     );
   });
 
-  it("shows a choice of withdrawal routes on a Veda position", () => {
+  it("quotes the available shares and direct exit of the requested Kamino position", () => {
     const { intent, terms } = EARN_OPERATION_EXAMPLES.withdraw;
-    expect(intent).toMatchObject({ positionId: EARN_QUEUED_POSITION_EXAMPLE.id });
-    expect(terms.inputAmount?.mint).toBe(EARN_QUEUED_POSITION_EXAMPLE.shareMint);
-    expect(terms).toMatchObject(example("withdrawals", "Prepared withdrawal terms (trimmed)"));
+    expect(intent).toMatchObject({ positionId: EARN_POSITION_EXAMPLE.id, amount: { kind: "all" } });
+    expect(terms.inputAmount).toEqual({
+      mint: EARN_POSITION_EXAMPLE.shareMint,
+      value: EARN_POSITION_EXAMPLE.withdrawableShares,
+    });
+    expect(terms.options.map((option) => option.id)).toEqual(["direct"]);
+  });
+
+  it("shows the refreshed Veda quote with the selected queue first", () => {
+    expect(EARN_OPERATION_EXAMPLES.refresh.terms).toMatchObject(
+      example("withdrawals", "Withdrawal terms after refresh (trimmed)")
+    );
   });
 });

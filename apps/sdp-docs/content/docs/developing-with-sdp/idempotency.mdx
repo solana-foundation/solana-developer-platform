@@ -101,7 +101,7 @@ a transfer batch and equivalent amounts like `"1.0"` and `"1"` don't matter.
 | The response was saved | Expect the original status and body with `Idempotent-Replayed: true`. Read the resource with `GET` for its current state. |
 | `409 IDEMPOTENCY_KEY_IN_FLIGHT` | Wait for `Retry-After`, then retry with the same key. |
 | `409 IDEMPOTENCY_KEY_OUTCOME_UNKNOWN` | Check the original outcome with `GET`. This key is blocked until the record expires. |
-| `422 IDEMPOTENCY_KEY_REUSED` | Restore the original request and credential. The changed request didn't run. |
+| The key was reused with a different request | Restore the original request and credential. Check the endpoint for `422 IDEMPOTENCY_KEY_REUSED` or `409 CONFLICT`. The changed request didn't run. |
 | SDP returned `400`, `401`, `403`, `409` or `429` before writing anything | Fix the cause and retry the unchanged request with the same key. No response was saved. |
 
 SDP checks access before looking up the key. If you lose wallet access,

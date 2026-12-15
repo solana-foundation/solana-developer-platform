@@ -83,7 +83,11 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
       example: { actionId: "opa_example", version: 1, signedTransaction: "AQ==" },
     }),
     refresh: withOpenApi(refreshOperationSchema, {
-      example: { actionId: "opa_example", version: 1 },
+      example: {
+        actionId: "opa_2c4e6a8b-0d1f-4b3a-95c7-e9a1b3d5f7c2",
+        version: 1,
+        optionId: "solver_queue",
+      },
     }),
     cancel: withOpenApi(emptyOperationBodySchema, { example: {} }),
   };
@@ -95,7 +99,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
         "For a deposit refused with `catalogue_only`, check [strategy availability](/docs/earn/strategies#minimum-mainnet-vault-size) and `details.catalogueReason`.";
       errors[403].description = depositRegionRefusal;
       errors[409].description =
-        "Use the API key that prepared the operation. For `stale_operation_action`, fetch the current action and review it again. If submission is in progress, keep polling.";
+        "Submit with the same API key or dashboard member account that prepared the operation. For `stale_operation_action`, fetch the current action and review it again. If submission is in progress, keep polling.";
     } else {
       const conflict =
         "Check `details.reason`. For `operation_already_submitted` or `wallet_transaction_outcome_unknown`, [track the original](/docs/earn/integration-details#refresh-and-cancel).";

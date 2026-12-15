@@ -22,10 +22,11 @@ Read `nextAction` on the latest operation. If it's `null`, check the final
 For an unknown action, stop automation and review the operation. Don't
 submit, refresh or prepare a replacement.
 
-Use the same API key for preparation, submission and refresh. Send the
+Use the same API key or dashboard member account to prepare, submit and
+refresh an operation. Send the
 current `actionId` and `version` to `/v1/operations/{operationId}/submit`
 or `/v1/operations/{operationId}/refresh`.
-Refresh replaces both values. Another key or a stale pair returns `409`.
+Refresh replaces both values. A different caller or a stale pair returns `409`.
 
 For `sign_transaction`, send the signed transaction to `/submit`. If the
 wallet already broadcast it, use the same signed bytes so SDP can track it.

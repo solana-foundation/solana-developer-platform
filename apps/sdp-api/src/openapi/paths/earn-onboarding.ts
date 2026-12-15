@@ -107,7 +107,7 @@ export function registerEarnOnboardingPaths(registry: OpenAPIRegistry) {
     "{counterpartyId}/documents",
     "uploadEarnWisdomTreeOnboardingDocument",
     "Upload a verification document",
-    "Stores one document and returns its ID. Send a base64-encoded PDF, JPEG or PNG up to 20 MiB after decoding.",
+    "Uploads a document to the provider and returns a document ID. SDP stores only an encrypted reference. Send a base64-encoded PDF, JPEG or PNG up to 20 MiB after decoding.",
     onboardingParamsSchema,
     z.object({ documentId: z.string() }),
     onboardingUploadSchema

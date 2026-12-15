@@ -84,10 +84,13 @@ with the same `Idempotency-Key` and body.
 
 ### Project limits
 
-If SDP configures a rolling deposit limit for your project and funding mint,
-all API keys in the project share the allowance. Each successful preparation
-counts in `amount.mint` units, including swap-funded and unsigned deposits.
-Replaying a preparation with the same `Idempotency-Key` adds no volume.
+A project's rolling limit applies only to deposits prepared with an API
+key and `source.ownerAddress`. All keys share the allowance for each
+funding mint. Custody-wallet and dashboard deposits bypass this limit.
+
+Each successful preparation in scope counts in `amount.mint` units, even
+before signing or when funding a swap. Replaying a preparation with the
+same `Idempotency-Key` adds no volume.
 
 A deposit that would exceed an enforced partner limit returns
 `409 PARTNER_DEPOSIT_LIMIT` before you receive a transaction to sign.

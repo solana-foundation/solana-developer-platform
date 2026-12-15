@@ -555,7 +555,7 @@ a transfer batch and equivalent amounts like `"1.0"` and `"1"` don't matter.
 | The response was saved | Expect the original status and body with `Idempotent-Replayed: true`. Read the resource with `GET` for its current state. |
 | `409 IDEMPOTENCY_KEY_IN_FLIGHT` | Wait for `Retry-After`, then retry with the same key. |
 | `409 IDEMPOTENCY_KEY_OUTCOME_UNKNOWN` | Check the original outcome with `GET`. This key is blocked until the record expires. |
-| `422 IDEMPOTENCY_KEY_REUSED` | Restore the original request and credential. The changed request didn't run. |
+| The key was reused with a different request | Restore the original request and credential. Check the endpoint for `422 IDEMPOTENCY_KEY_REUSED` or `409 CONFLICT`. The changed request didn't run. |
 | SDP returned `400`, `401`, `403`, `409` or `429` before writing anything | Fix the cause and retry the unchanged request with the same key. No response was saved. |
 
 SDP checks access before looking up the key. If you lose wallet access,
@@ -1749,10 +1749,13 @@ with the same `Idempotency-Key` and body.
 
 ### Project limits
 
-If SDP configures a rolling deposit limit for your project and funding mint,
-all API keys in the project share the allowance. Each successful preparation
-counts in `amount.mint` units, including swap-funded and unsigned deposits.
-Replaying a preparation with the same `Idempotency-Key` adds no volume.
+A project's rolling limit applies only to deposits prepared with an API
+key and `source.ownerAddress`. All keys share the allowance for each
+funding mint. Custody-wallet and dashboard deposits bypass this limit.
+
+Each successful preparation in scope counts in `amount.mint` units, even
+before signing or when funding a swap. Replaying a preparation with the
+same `Idempotency-Key` adds no volume.
 
 A deposit that would exceed an enforced partner limit returns
 `409 PARTNER_DEPOSIT_LIMIT` before you receive a transaction to sign.
@@ -2078,30 +2081,6 @@ solver takes to fill it, already off its `amount`, and `fillWindowSeconds` is
 how long solvers have once it matures. If none fills it in time, the request
 expires and its shares wait in escrow until you [recover them](#recoveries).
 
-```json title="Prepared withdrawal terms (trimmed)"
-{
-  "selectedOptionId": "direct",
-  "options": [
-    {
-      "id": "direct",
-      "label": "Instant withdrawal",
-      "settlement": "instant",
-      "estimatedSeconds": null,
-      "amount": { "mint": "<deposit-token-mint>", "value": "25.81" }
-    },
-    {
-      "id": "solver_queue",
-      "label": "Queued withdrawal",
-      "settlement": "delayed",
-      "estimatedSeconds": 86400,
-      "amount": { "mint": "<deposit-token-mint>", "value": "25.80" },
-      "discountBps": 25,
-      "fillWindowSeconds": 259200
-    }
-  ]
-}
-```
-
 SDP skips unavailable routes, including closed vaults, amounts below the
 minimum and swaps without a quote. If no route is open, `400 BAD_REQUEST`
 lists each reason. If SDP can't check the preferred route, it returns
@@ -2133,6 +2112,32 @@ provider's reason. SDP won't substitute another route.
 - **Custody wallet.** Before submission, switch the existing operation with
   `POST /v1/operations/{operationId}/refresh`. Send the route's `id` as
   `optionId` with the current `actionId` and `version`.
+
+Switching a Veda withdrawal to the queue puts that option first.
+
+```json title="Withdrawal terms after refresh (trimmed)"
+{
+  "selectedOptionId": "solver_queue",
+  "options": [
+    {
+      "id": "solver_queue",
+      "label": "Queued withdrawal",
+      "settlement": "delayed",
+      "estimatedSeconds": 86400,
+      "amount": { "mint": "<deposit-token-mint>", "value": "25.80" },
+      "discountBps": 25,
+      "fillWindowSeconds": 259200
+    },
+    {
+      "id": "direct",
+      "label": "Instant withdrawal",
+      "settlement": "instant",
+      "estimatedSeconds": null,
+      "amount": { "mint": "<deposit-token-mint>", "value": "25.81" }
+    }
+  ]
+}
+```
 
 Sometimes a vault's liquidity shortfall appears only when SDP builds the
 transaction. For `400` with `details.reason` set to
@@ -2340,7 +2345,7 @@ const res = await fetch("https://sdp-api.solana.com/v1/earn/withdraw", {
     "Content-Type": "application/json"
   },
   body: JSON.stringify({
-    "positionId": "earn_position_2a7b51b1-7880-44bf-bb66-bee5fcd8862c",
+    "positionId": "earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
     "amount": {
       "kind": "all"
     }
@@ -2375,10 +2380,11 @@ Read `nextAction` on the latest operation. If it's `null`, check the final
 For an unknown action, stop automation and review the operation. Don't
 submit, refresh or prepare a replacement.
 
-Use the same API key for preparation, submission and refresh. Send the
+Use the same API key or dashboard member account to prepare, submit and
+refresh an operation. Send the
 current `actionId` and `version` to `/v1/operations/{operationId}/submit`
 or `/v1/operations/{operationId}/refresh`.
-Refresh replaces both values. Another key or a stale pair returns `409`.
+Refresh replaces both values. A different caller or a stale pair returns `409`.
 
 For `sign_transaction`, send the signed transaction to `/submit`. If the
 wallet already broadcast it, use the same signed bytes so SDP can track it.
@@ -16512,7 +16518,7 @@ Create transfer request payload for a source custody wallet. This endpoint does 
 
       ISO 8601 timestamp.
 
-- **`400`** A missing associated token account returns `BAD_REQUEST`. For `TRANSACTION_FAILED` due to insufficient funds, fund the source wallet and use a new key after confirming failure. For `async_custody_required`, use a wallet that supports synchronous signing.
+- **`400`** A source wallet without an associated token account for the mint returns `BAD_REQUEST`. For `TRANSACTION_FAILED` due to insufficient funds, fund the source wallet and use a new key after confirming failure. For `async_custody_required`, use a wallet that supports synchronous signing.
 
   - **`error`** · `object` · required
 
@@ -36633,7 +36639,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `400`.
 
-- **`409`** For `deposit_ineligible`, retry only after the wallet becomes eligible. For `PARTNER_DEPOSIT_LIMIT`, retry with the same key and body once capacity returns. For `VAULT_EXPOSURE_CAP`, try a smaller deposit or wait for [vault capacity](/docs/earn/deposits#vault-exposure-cap).
+- **`409`** For `deposit_ineligible`, retry only after the wallet becomes eligible. For `PARTNER_DEPOSIT_LIMIT` on API-key deposits from `source.ownerAddress`, retry with the same key and body once [project capacity](/docs/earn/deposits#project-limits) returns. For `VAULT_EXPOSURE_CAP`, try a smaller deposit or wait for [vault capacity](/docs/earn/deposits#vault-exposure-cap).
 
   Same fields as `400`.
 
@@ -37419,7 +37425,7 @@ curl -X POST 'https://sdp-api.solana.com/v1/earn/withdraw' \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "positionId": "earn_position_2a7b51b1-7880-44bf-bb66-bee5fcd8862c",
+    "positionId": "earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
     "amount": {
       "kind": "all"
     }
@@ -37437,7 +37443,7 @@ const res = await fetch("https://sdp-api.solana.com/v1/earn/withdraw", {
     "Content-Type": "application/json"
   },
   body: JSON.stringify({
-    "positionId": "earn_position_2a7b51b1-7880-44bf-bb66-bee5fcd8862c",
+    "positionId": "earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
     "amount": {
       "kind": "all"
     }
@@ -37453,7 +37459,7 @@ idempotency_key = str(uuid.uuid4())
 r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
-    "positionId": "earn_position_2a7b51b1-7880-44bf-bb66-bee5fcd8862c",
+    "positionId": "earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
     "amount": {
       "kind": "all"
     }
@@ -37472,7 +37478,7 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
       "environment": "sandbox",
       "intent": {
         "kind": "earn.withdraw",
-        "positionId": "earn_position_2a7b51b1-7880-44bf-bb66-bee5fcd8862c",
+        "positionId": "earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
         "amount": {
           "kind": "all"
         }
@@ -37487,19 +37493,16 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
       },
       "terms": {
         "inputAmount": {
-          "mint": "CdV7pjj6WANsdasKsBvdKAn7qJL7cQ2Q3CJMBEe13WAV",
-          "value": "25.42"
+          "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
+          "value": "98.41"
         },
         "description": "Instant withdrawal",
         "expiresAt": null,
         "estimate": {
           "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-          "value": "25.81"
+          "value": "100.37"
         },
-        "minimum": {
-          "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-          "value": "25.68"
-        },
+        "minimum": null,
         "fees": [
           {
             "kind": "network_wallet",
@@ -37516,26 +37519,9 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
             "mechanism": "direct",
             "amount": {
               "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-              "value": "25.81"
+              "value": "100.37"
             },
-            "minimum": {
-              "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-              "value": "25.68"
-            }
-          },
-          {
-            "id": "solver_queue",
-            "label": "Queued withdrawal",
-            "settlement": "delayed",
-            "estimatedSeconds": 86400,
-            "mechanism": "solver_queue",
-            "amount": {
-              "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-              "value": "25.80"
-            },
-            "minimum": null,
-            "discountBps": 25,
-            "fillWindowSeconds": 259200
+            "minimum": null
           }
         ],
         "selectedOptionId": "direct"
@@ -37570,7 +37556,7 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
       "environment": "sandbox",
       "intent": {
         "kind": "earn.withdraw",
-        "positionId": "earn_position_2a7b51b1-7880-44bf-bb66-bee5fcd8862c",
+        "positionId": "earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
         "amount": {
           "kind": "all"
         }
@@ -37585,19 +37571,16 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
       },
       "terms": {
         "inputAmount": {
-          "mint": "CdV7pjj6WANsdasKsBvdKAn7qJL7cQ2Q3CJMBEe13WAV",
-          "value": "25.42"
+          "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
+          "value": "98.41"
         },
         "description": "Instant withdrawal",
         "expiresAt": null,
         "estimate": {
           "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-          "value": "25.81"
+          "value": "100.37"
         },
-        "minimum": {
-          "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-          "value": "25.68"
-        },
+        "minimum": null,
         "fees": [
           {
             "kind": "network_wallet",
@@ -37614,26 +37597,9 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
             "mechanism": "direct",
             "amount": {
               "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-              "value": "25.81"
+              "value": "100.37"
             },
-            "minimum": {
-              "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-              "value": "25.68"
-            }
-          },
-          {
-            "id": "solver_queue",
-            "label": "Queued withdrawal",
-            "settlement": "delayed",
-            "estimatedSeconds": 86400,
-            "mechanism": "solver_queue",
-            "amount": {
-              "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-              "value": "25.80"
-            },
-            "minimum": null,
-            "discountBps": 25,
-            "fillWindowSeconds": 259200
+            "minimum": null
           }
         ],
         "selectedOptionId": "direct"
@@ -38241,7 +38207,7 @@ r = requests.get("https://sdp-api.solana.com/v1/operations",
               },
               "minimum": {
                 "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-                "value": "25.68"
+                "value": "25.78419"
               }
             }
           ],
@@ -38896,7 +38862,7 @@ r = requests.get("https://sdp-api.solana.com/v1/operations/operation_example",
             },
             "minimum": {
               "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-              "value": "25.68"
+              "value": "25.78419"
             }
           }
         ],
@@ -39392,7 +39358,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `400`.
 
-- **`409`** Use the API key that prepared the operation. For `stale_operation_action`, fetch the current action and review it again. If submission is in progress, keep polling.
+- **`409`** Submit with the same API key or dashboard member account that prepared the operation. For `stale_operation_action`, fetch the current action and review it again. If submission is in progress, keep polling.
 
   Same fields as `400`.
 
@@ -40056,8 +40022,9 @@ curl -X POST 'https://sdp-api.solana.com/v1/operations/operation_example/refresh
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "actionId": "opa_example",
-    "version": 1
+    "actionId": "opa_2c4e6a8b-0d1f-4b3a-95c7-e9a1b3d5f7c2",
+    "version": 1,
+    "optionId": "solver_queue"
   }'
 ```
 
@@ -40072,8 +40039,9 @@ const res = await fetch("https://sdp-api.solana.com/v1/operations/operation_exam
     "Content-Type": "application/json"
   },
   body: JSON.stringify({
-    "actionId": "opa_example",
-    "version": 1
+    "actionId": "opa_2c4e6a8b-0d1f-4b3a-95c7-e9a1b3d5f7c2",
+    "version": 1,
+    "optionId": "solver_queue"
   })
 });
 ```
@@ -40086,8 +40054,9 @@ idempotency_key = str(uuid.uuid4())
 r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/refresh",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
-    "actionId": "opa_example",
-    "version": 1
+    "actionId": "opa_2c4e6a8b-0d1f-4b3a-95c7-e9a1b3d5f7c2",
+    "version": 1,
+    "optionId": "solver_queue"
   })
 ```
 
@@ -40159,7 +40128,7 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/re
             },
             "minimum": {
               "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-              "value": "25.68"
+              "value": "25.78419"
             }
           }
         ],
@@ -40769,7 +40738,7 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/ca
             },
             "minimum": {
               "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-              "value": "25.68"
+              "value": "25.78419"
             }
           }
         ],
