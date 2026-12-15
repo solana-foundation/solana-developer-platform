@@ -708,7 +708,6 @@ export class CustodyRuntimeTargets {
         organizationId: target.organizationId,
         projectId: target.projectId,
         provider: target.provider,
-        movement,
       });
     } else {
       const connection = await this.getConnectionSigner(target, target.wallet, movement);
@@ -1385,7 +1384,6 @@ export class CustodyRuntimeTargets {
       access,
       custodyMode: "byok",
       requestDelayMs: row.request_delay_ms ?? 0,
-      movement,
       tracking:
         access.provider === "fireblocks"
           ? trackFireblocksProposals(this.db, target, {

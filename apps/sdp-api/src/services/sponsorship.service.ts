@@ -87,7 +87,6 @@ function syncSponsorshipProvider(
         organizationId: scope.organizationId,
         projectId: scope.projectId,
         custodyWalletId: scope.custodyWalletId,
-        movement: scope.movement,
       });
   };
   return {

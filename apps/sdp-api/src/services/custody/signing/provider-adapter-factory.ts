@@ -15,7 +15,6 @@ import { KeychainUtilaAdapter } from "@sdp/custody/providers/utila/keychain.adap
 import { SigningError, type SigningPort } from "@sdp/custody/signing";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { CustodyMode, CustodyProvider } from "@sdp/types/custody";
-import type { MovementId } from "@sdp/types/movements";
 import {
   isMessageModifyingSigner,
   isMessagePartialSigner,
@@ -41,7 +40,7 @@ import { managedLocalCredential } from "./provider-config";
 
 type AdapterFactory = (env: Env) => Promise<SigningPort>;
 
-type SignerFactory = (env: Env, movement: MovementId) => Promise<WalletSignerFactory>;
+type SignerFactory = (env: Env) => Promise<WalletSignerFactory>;
 
 const providerAdapterFactories = {
   coinbase_cdp: async (env) => {
@@ -105,18 +104,17 @@ const providerAdapterFactories = {
 } satisfies { [K in KeychainCustodyProvider]: AdapterFactory };
 
 const walletSignerFactories = {
-  fireblocks: async (env, movement) => {
+  fireblocks: async (env) => {
     return walletSignerFactory({
       env,
       access: { provider: "fireblocks", credential: { mode: "managed" } },
       custodyMode: "managed",
       requestDelayMs: 0,
-      movement,
       // A Managed wallet's proposals are waited on without a record.
       tracking: null,
     });
   },
-  local: async (env, movement) => {
+  local: async (env) => {
     const access = managedLocalCredential(env);
     const keyAddress = await localKeyAddress(access.privateKeyBase58);
     const makeSigner = walletSignerFactory({
@@ -124,7 +122,6 @@ const walletSignerFactories = {
       access,
       custodyMode: "managed",
       requestDelayMs: 0,
-      movement,
       tracking: null,
     });
     return async (input) => {
@@ -138,13 +135,12 @@ const walletSignerFactories = {
       return makeSigner(input);
     };
   },
-  privy: async (env, movement) => {
+  privy: async (env) => {
     return walletSignerFactory({
       env,
       access: { provider: "privy", credential: { mode: "managed" } },
       custodyMode: "managed",
       requestDelayMs: 0,
-      movement,
       tracking: null,
     });
   },
@@ -160,8 +156,7 @@ const walletSignerFactories = {
  */
 export async function createManagedSigner(
   env: Env,
-  provider: CustodyProvider,
-  movement: MovementId
+  provider: CustodyProvider
 ): Promise<WalletSignerFactory> {
   assertCustodyProviderAvailable(env, provider, "managed");
   if (provider === "local") {
@@ -171,7 +166,7 @@ export async function createManagedSigner(
     // `return await`, not bare `return`: factories are async and can reject before
     // their first await. Some runtimes report the adopted, briefly handler-less
     // promise as an unhandled rejection.
-    return await walletSignerFactories[provider](env, movement);
+    return await walletSignerFactories[provider](env);
   }
   const factory: AdapterFactory = providerAdapterFactories[provider];
   return keychainSigner(instrumentCustodyPort(provider, "managed", await factory(env)), provider);

@@ -845,12 +845,10 @@ describe("value-moving authorization and replay conformance", () => {
     const deployment = (mode: SdpDeploymentMode) =>
       deploymentEnv({ SDP_DEPLOYMENT_MODE: mode, CUSTODY_PRIVATE_KEY: key.privateKeyBase58 });
 
-    await expect(
-      createManagedSigner(deployment("managed"), "local", "earn.deposit")
-    ).rejects.toThrow(/Local signing/);
-    await expect(
-      createManagedSigner(deployment("local"), "local", "earn.deposit")
-    ).resolves.toBeTypeOf("function");
+    await expect(createManagedSigner(deployment("managed"), "local")).rejects.toThrow(
+      /Local signing/
+    );
+    await expect(createManagedSigner(deployment("local"), "local")).resolves.toBeTypeOf("function");
   });
 
   it("keeps the local custody provider unavailable in a managed deployment", async () => {

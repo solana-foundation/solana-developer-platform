@@ -9,7 +9,6 @@ import {
 import type { SignRequest } from "@sdp/custody/provider";
 import { SigningError } from "@sdp/custody/signing";
 import { CUSTODY_PROVIDER_CAPABILITIES, type CustodyProvider } from "@sdp/types/custody";
-import type { MovementId } from "@sdp/types/movements";
 import { getAbortablePromise, type SignatureBytes } from "@solana/kit";
 import { custodyPolicyRefused, signingBlocked } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
@@ -62,8 +61,6 @@ export interface ProposalTracking {
 
 export interface SignWithWalletOptions {
   provider: CustodyProvider;
-  /** The movement this signature serves, which scopes the provider's execution mode. */
-  movement: MovementId;
   /** Runs before a proposal is recorded and throws to refuse it; the client asks again before the create. */
   admit: () => Promise<void>;
   /** Ends the call early: the caller's abort, or another signature of the same batch failing. */
@@ -89,8 +86,7 @@ export async function signWithWallet(
   request: SignRequest,
   options: SignWithWalletOptions
 ): Promise<SignatureBytes> {
-  // A movement the provider executes itself never signs here; everything else signs even for a
-  // provider whose only other lane is async, and meets the provider's own refusal if it cannot.
+  // Enforce the provider capability even when a caller bypasses the runtime target.
   if (!CUSTODY_PROVIDER_CAPABILITIES[options.provider].supportsSynchronousSigning)
     throw new SigningError("Custody provider requires async execution", "INVALID_REQUEST");
   if (client.sign) {

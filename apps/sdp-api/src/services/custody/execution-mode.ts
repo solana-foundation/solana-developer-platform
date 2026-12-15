@@ -45,24 +45,30 @@ export const custodyExecutionProfileSchema = z.discriminatedUnion("mode", [
 ]);
 export type CustodyExecutionProfile = z.infer<typeof custodyExecutionProfileSchema>;
 
-export async function custodyWalletExecutionProfile(
-  env: Env,
-  scope: {
-    organizationId: string;
-    projectId: string;
-    custodyWalletId: string;
-    movement: MovementId;
-  }
-): Promise<CustodyExecutionProfile> {
+interface WalletScope {
+  organizationId: string;
+  projectId: string;
+  custodyWalletId: string;
+}
+
+async function walletProvider(env: Env, scope: WalletScope): Promise<CustodyProvider> {
   const wallet = await getDb(env).queryOne<{ provider: CustodyProvider }>(
     "SELECT provider FROM custody_wallets WHERE id = ? AND organization_id = ? AND project_id = ?",
     [scope.custodyWalletId, scope.organizationId, scope.projectId]
   );
   if (wallet === null) throw walletNotFound();
-  return custodyExecutionMode(wallet.provider, scope.movement) === "async"
+  return wallet.provider;
+}
+
+export async function custodyWalletExecutionProfile(
+  env: Env,
+  scope: WalletScope & { movement: MovementId }
+): Promise<CustodyExecutionProfile> {
+  const provider = await walletProvider(env, scope);
+  return custodyExecutionMode(provider, scope.movement) === "async"
     ? {
         mode: "async",
-        additionalTransactionBytes: asyncTransactionAdditionalBytes(wallet.provider),
+        additionalTransactionBytes: asyncTransactionAdditionalBytes(provider),
       }
     : { mode: "sync" };
 }
@@ -74,21 +80,9 @@ export async function custodyWalletExecutionMode(
   return (await custodyWalletExecutionProfile(env, scope)).mode;
 }
 
-export async function assertSynchronousCustodyWallet(
-  env: Env,
-  scope: {
-    organizationId: string;
-    projectId: string;
-    custodyWalletId: string;
-    movement: MovementId;
-  }
-): Promise<void> {
-  const wallet = await getDb(env).queryOne<{ provider: CustodyProvider }>(
-    "SELECT provider FROM custody_wallets WHERE id = ? AND organization_id = ? AND project_id = ?",
-    [scope.custodyWalletId, scope.organizationId, scope.projectId]
-  );
-  if (wallet === null) throw walletNotFound();
-  if (!custodyProviderCanUseSponsorship(wallet.provider))
+export async function assertSynchronousCustodyWallet(env: Env, scope: WalletScope): Promise<void> {
+  const provider = await walletProvider(env, scope);
+  if (!custodyProviderCanUseSponsorship(provider))
     throw badRequest("This custody provider requires async transaction execution", {
       reason: "async_custody_required",
     });
