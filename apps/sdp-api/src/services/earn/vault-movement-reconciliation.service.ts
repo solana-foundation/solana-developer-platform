@@ -490,10 +490,13 @@ async function proveUnsentMovements(
     let unreadable = false;
     for (const [position, { index }] of candidates.entries()) {
       const proof = proven[position];
-      verdicts[index] = proof?.verdict;
+      if (proof === undefined) {
+        throw new Error("Earn vault absence proof returned fewer verdicts than candidates");
+      }
+      verdicts[index] = proof.verdict;
       // An endpoint that failed or could not reach the floor leaves the row
       // pending, but the sweep still reports the failed history read.
-      if (proof?.unresolved) unreadable = true;
+      if (proof.unresolved) unreadable = true;
     }
     return { verdicts, unreadable };
   } catch (error) {
