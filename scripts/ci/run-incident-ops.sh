@@ -102,24 +102,36 @@ if [[ -n "${execution:-}" ]]; then
   # The deploy SA reads logs only through the job-scoped log view (sdp-infra
   # grants roles/logging.viewAccessor on it, not project-wide logging.viewer),
   # so the read must name the view; without it this gets PERMISSION_DENIED.
-  logs="$(gcloud logging read \
-    "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"${OPS_JOB}\" AND labels.\"run.googleapis.com/execution_name\"=\"${execution}\"" \
-    --project "${PROJECT_ID}" --bucket=_Default --location=global --view "${OPS_JOB}" \
-    --limit 300 --order asc \
-    --format 'value(textPayload)')" || logs=""
+  log_filter="resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"${OPS_JOB}\" AND labels.\"run.googleapis.com/execution_name\"=\"${execution}\""
+  log_scope=(--project "${PROJECT_ID}" --bucket=_Default --location=global --view "${OPS_JOB}"
+    --limit 300 --order asc)
   if [[ -n "${SUMMARY_FIELDS:-}" ]]; then
     # The run summary is visible to anyone who can read the repository, so a
-    # caller that names its fields publishes only those, from JSON object lines,
-    # and only scalar values. Everything else stays in the execution's logs.
-    printf '%s\n' "${logs}" | jq -R -c --arg fields "${SUMMARY_FIELDS}" '
-      ($fields | split(",")) as $keys
-      | (try fromjson catch null)
-      | select(type == "object")
-      | with_entries(select((.key as $k | $keys | index($k)) and
-          (.value | type | IN("string", "number", "boolean"))))
-      | select(length > 0)' >> "${GITHUB_STEP_SUMMARY}" || true
+    # caller that names its fields publishes only those, and only scalar
+    # values. Everything else stays in the execution's logs. Cloud Run stores
+    # a one-line JSON object as jsonPayload; indented JSON arrives one line per
+    # textPayload entry and is rejoined from its "{" line to its "}" line.
+    gcloud logging read "${log_filter}" "${log_scope[@]}" --format json |
+      jq -c --arg fields "${SUMMARY_FIELDS}" '
+        ($fields | split(",")) as $keys
+        | reduce (.[] | .jsonPayload // ((.textPayload // "") | sub("\\s+$"; ""))) as $entry
+            ({out: [], buf: null};
+              if ($entry | type) == "object" then .out += [$entry]
+              elif .buf != null then
+                .buf += [$entry]
+                | if $entry == "}" then
+                    .out += [.buf | join("\n") | try fromjson catch null] | .buf = null
+                  else . end
+              elif $entry == "{" then .buf = [$entry]
+              else .out += [$entry | try fromjson catch null] end)
+        | .out[]
+        | select(type == "object")
+        | with_entries(select((.key as $k | $keys | index($k)) and
+            (.value | type | IN("string", "number", "boolean"))))
+        | select(length > 0)' >> "${GITHUB_STEP_SUMMARY}" || true
   else
-    printf '%s\n' "${logs}" >> "${GITHUB_STEP_SUMMARY}"
+    gcloud logging read "${log_filter}" "${log_scope[@]}" \
+      --format 'value(textPayload)' >> "${GITHUB_STEP_SUMMARY}" || true
   fi
   printf '```\n' >> "${GITHUB_STEP_SUMMARY}"
 fi

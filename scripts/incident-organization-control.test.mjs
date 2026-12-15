@@ -99,19 +99,45 @@ test("restoration uses the existing production approval and execution boundaries
   assert.equal(stage.env.SUMMARY_FIELDS, prod.env.SUMMARY_FIELDS);
 });
 
-function runJob(t, env) {
+const fields = () => workflow.jobs["run-stage"].env.SUMMARY_FIELDS;
+
+/** Log entries as Cloud Run stores them: one JSON line as jsonPayload, other lines as text. */
+const currentLogs = [
+  { textPayload: "Starting organization-control" },
+  {
+    jsonPayload: {
+      organizationId: "org_drill",
+      operation: "status",
+      status: "active",
+      version: 3,
+      name: "Acme Example",
+    },
+  },
+  { textPayload: "Error: something about Acme Example" },
+];
+
+/** The indented output of an image built before the one-line format, one entry per line. */
+const indentedLogs = [
+  "{",
+  '  "organizationId": "org_drill",',
+  '  "name": "Acme Example",',
+  '  "status": "suspended",',
+  '  "version": 4',
+  "}",
+].map((textPayload) => ({ textPayload }));
+
+function runJob(t, { logs, ...env }) {
   const dir = mkdtempSync(join(tmpdir(), "org-control-run-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "logs.json"), JSON.stringify(logs));
   writeFileSync(
     join(dir, "gcloud"),
     `#!/usr/bin/env bash
 case "$*" in
   "run jobs describe sdp-stage-api-public-migrate"*image*) printf 'registry.test/sdp-api:latest' ;;
   "run jobs execute "*) printf 'exec-1' ;;
-  "logging read "*) printf '%s\n' \
-    'Starting organization-control' \
-    '{"organizationId":"org_drill","operation":"status","status":"active","version":3,"name":"Acme Example"}' \
-    'Error: something about Acme Example' ;;
+  "logging read "*"--format json"*) cat "${join(dir, "logs.json")}" ;;
+  "logging read "*) jq -r '.[] | .textPayload // empty' "${join(dir, "logs.json")}" ;;
 esac`,
     { mode: 0o755 }
   );
@@ -136,8 +162,8 @@ esac`,
   return { ...result, summary: readFileSync(summary, "utf8") };
 }
 
-test("the run summary shows only the named fields of the job's output", (t) => {
-  const result = runJob(t, { SUMMARY_FIELDS: workflow.jobs["run-stage"].env.SUMMARY_FIELDS });
+test("the run summary shows only the named fields of a structured log entry", (t) => {
+  const result = runJob(t, { logs: currentLogs, SUMMARY_FIELDS: fields() });
   assert.equal(result.status, 0, result.stderr);
   assert.match(
     result.summary,
@@ -146,8 +172,18 @@ test("the run summary shows only the named fields of the job's output", (t) => {
   assert.doesNotMatch(result.summary, /Acme|Starting|Error/);
 });
 
+test("the run summary rejoins indented output from an earlier image", (t) => {
+  const result = runJob(t, { logs: indentedLogs, SUMMARY_FIELDS: fields() });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(
+    result.summary,
+    /^\{"organizationId":"org_drill","status":"suspended","version":4\}$/m
+  );
+  assert.doesNotMatch(result.summary, /Acme/);
+});
+
 test("a run without named fields keeps publishing the job's output", (t) => {
-  const result = runJob(t, {});
+  const result = runJob(t, { logs: currentLogs });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.summary, /Starting organization-control/);
 });
