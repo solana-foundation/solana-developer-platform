@@ -684,22 +684,16 @@ describe("Fireblocks executes asynchronously", () => {
     expect(providerFetch.mock.calls.map((args) => new Request(...args).method)).toEqual(["GET"]);
   });
 
-  it("observes a historical submitting row through missing reads and expiry without a new create", async () => {
+  it("retains a missing dispatch after expiry and recovers a late completion without a new create", async () => {
     const input = await setup(BYOK_WALLET);
     const prepared = await prepareExecution(input);
-    await getDb(env).execute(
-      `UPDATE custody_async_transactions SET status = 'submitting', version = version + 1
-       WHERE id = ? AND status = 'prepared'`,
-      [prepared.id]
-    );
-    const historical = await input.repository.get(input.externalId);
-    assert.isNotNull(historical);
-    expect(await input.repository.beginCreate(historical)).toBeNull();
-    await input.repository.refused(historical, "not_sent");
+    const claimed = await input.repository.claim(prepared);
+    assert.isNotNull(claimed);
+    assert.isNotNull(await input.repository.beginCreate(claimed));
     vi.spyOn(Date, "now").mockReturnValue(input.approvalDeadline.getTime());
     expect(await advanceAsyncCustodyTransaction({ ...input, cancelRequested: true })).toMatchObject(
       {
-        status: "submitting",
+        status: "dispatching",
         error: null,
       }
     );

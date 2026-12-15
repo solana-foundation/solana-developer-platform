@@ -6,8 +6,6 @@ export const CUSTODY_ASYNC_TRANSACTION_STATUSES = [
   "prepared",
   "claimed",
   "dispatching",
-  // Older dispatchers wrote "submitting" without proving whether the POST began.
-  "submitting",
   "pending",
   "executing",
   "completed",
@@ -28,7 +26,6 @@ export const CUSTODY_ASYNC_TRANSACTION_TRANSITIONS = {
   prepared: [CUSTODY_ASYNC_DISPATCH_TARGET.prepared, "failed"],
   claimed: [CUSTODY_ASYNC_DISPATCH_TARGET.claimed, "failed"],
   dispatching: PROVIDER_OUTCOMES,
-  submitting: PROVIDER_OUTCOMES,
   pending: PROVIDER_OUTCOMES,
   executing: ["executing", "completed", "failed", "cancelled"],
   completed: [],
@@ -54,7 +51,6 @@ export const CUSTODY_ASYNC_OPEN_STATUSES = [
   "prepared",
   "claimed",
   "dispatching",
-  "submitting",
   "pending",
   "executing",
 ] as const satisfies readonly CustodyAsyncTransactionStatus[];

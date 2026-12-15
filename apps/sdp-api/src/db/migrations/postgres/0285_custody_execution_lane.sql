@@ -25,7 +25,7 @@ BEGIN
       ON execution.external_id = attempt.id AND execution.organization_id = attempt.organization_id
       AND execution.project_id = attempt.project_id AND execution.environment = attempt.environment
     WHERE attempt.operation_id = OLD.id AND attempt.execution_lane = 'async'
-      AND (execution.status IN ('prepared','claimed','dispatching','submitting','pending','executing')
+      AND (execution.status IN ('prepared','claimed','dispatching','pending','executing')
         OR (execution.status = 'completed' AND (
           execution.verification_status = 'unverified'
           OR (execution.verification_status = 'verified' AND (

@@ -168,7 +168,6 @@ export async function advanceAsyncOperation(input: {
     case "prepared":
     case "claimed":
     case "dispatching":
-    case "submitting":
     case "pending":
     case "executing":
       return update({

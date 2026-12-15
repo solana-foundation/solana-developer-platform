@@ -138,7 +138,6 @@ export async function advanceAsyncCustodyTransaction(input: {
       }
       return row;
     case "dispatching":
-    case "submitting": // Historical claims lack dispatch proof. Observe only.
     case "pending":
     case "executing":
       return observeAsyncTransaction(repo, input.handle, row, input.cancelRequested);
