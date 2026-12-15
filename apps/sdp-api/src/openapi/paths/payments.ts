@@ -628,7 +628,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       },
       ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503], {
         400: `For \`TRANSACTION_FAILED\` due to insufficient funds, check \`error\` on the attempt and transfer, then fund the wallet. ${synchronousWalletRequired}`,
-        409: "An unavailable recipient or changed account address pauses the schedule with `pausedReason` set to `destination_unavailable`. Cancel it and create a new schedule. SDP didn't sign a new collection. An earlier one may still settle.",
+        409: "Poll collection attempts while a collection is processing. If `pausedReason` is `destination_unavailable`, cancel the schedule and create one with an active recipient. SDP signs no new collection while paused. An earlier one may still settle.",
       }),
     },
   });
