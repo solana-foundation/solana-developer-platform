@@ -701,10 +701,27 @@ describe("verified custody movement handoff", () => {
         expect(movement.settled_at).not.toBeNull();
         expect(movement.token_amount_settled).toBeNull();
       }
+      // Even after the original blockhash cutoff, neither a recovery tick nor
+      // an interactive read needs signature history to rediscover finality.
+      getSignatureStatuses.mockResolvedValue([null]);
       const ledger = createPostgresEarnMovementsRepository(db);
-      await expect(
-        ledger.claimUnsettledVaultMovements({ environment: "sandbox", limit: 10 })
-      ).resolves.toHaveLength(0);
+      for (let tick = 0; tick < 3; tick++) {
+        const rows = await ledger.claimUnsettledVaultMovements({
+          environment: "sandbox",
+          limit: 10,
+        });
+        expect(rows).toHaveLength(0);
+        await expect(
+          inSandbox(() => reconcileEarnVaultMovementBatch(env, rows))
+        ).resolves.toMatchObject({
+          claimed: 0,
+          movementErrors: 0,
+        });
+        await expect(readThrough(movement)).resolves.toMatchObject({
+          status,
+          settled_at: movement.settled_at,
+        });
+      }
       expect(getSignatureStatuses).not.toHaveBeenCalled();
       expect(broadcastVaultTransaction).not.toHaveBeenCalled();
       expect(await ledgerRow(movement.id)).toMatchObject({ status });
