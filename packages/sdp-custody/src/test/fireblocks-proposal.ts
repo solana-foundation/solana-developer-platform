@@ -25,6 +25,7 @@ import {
 import { z } from "zod";
 import { asyncTransactionAdditionalBytes, createCustodyClient } from "#/client";
 import { AsyncCreateNotSentError, UnattributedCallError } from "#/outcome";
+import { assertFireblocksAsyncInput } from "#/providers/fireblocks/program-call";
 import { inClusterScope } from "#/test/cluster-scope";
 import { TEST_PROVIDER_ORIGIN, wireSender } from "#/test/wire-sender";
 
@@ -107,6 +108,15 @@ export async function assertFireblocksSignerRefusal(
 ) {
   assert(Object.keys(transaction.signatures).length > 1, "Expected a co-signed build");
   assert(wallet.address in transaction.signatures);
+  // The nonce allowance can reject the packet before the adapter sees its signers.
+  assert.throws(
+    () =>
+      assertFireblocksAsyncInput({
+        transaction,
+        wallet: { walletId: `fb_${VAULT_ACCOUNT_ID}`, address: wallet.address },
+      }),
+    (error) => error instanceof UnattributedCallError && error.kind === "rejected"
+  );
   await assertRejectedBeforePreflight(transaction, wallet, cluster);
 }
 

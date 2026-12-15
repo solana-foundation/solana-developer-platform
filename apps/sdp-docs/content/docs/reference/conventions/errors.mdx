@@ -40,8 +40,12 @@ Each operation's page lists its statuses and shows a success example. The OpenAP
 
 An operation can report `CUSTODY_EXECUTION_REFUSED` when finalized custody execution
 fails SDP verification, including its instruction comparison or network fee ceiling.
-The operation ends failed and its deposit exposure stays reserved for investigation.
-Retain the operation ID and provider transaction ID when reporting the issue.
+While SDP investigates, the operation stays in `settling` and SDP keeps its
+reservations in place. Keep polling the same operation and contact support with
+the operation ID and provider transaction ID. Do not submit a replacement.
+
+Settlement can resume if SDP verifies the receipt. If review confirms that the
+transaction had no effect on the position, SDP marks the operation `failed`.
 
 ## Preconditions
 

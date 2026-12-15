@@ -27,6 +27,7 @@ import { getDb } from "@/db/client";
 import { generateEarnPositionId } from "@/db/repositories/earn-movements.repository";
 import { createPostgresEarnOnboardingRepository } from "@/db/repositories/earn-onboarding.repository.postgres";
 import { badRequest, serviceUnavailable, vaultExposureCapExceeded } from "@/lib/errors";
+import { asyncTransactionFingerprint } from "@/services/custody/signing/async-transaction-execution";
 import { installClusterRpcResponder, signatureStatusesReplyAt } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
@@ -444,6 +445,64 @@ describe("shared asynchronous strategy ledger writer", () => {
         built.id,
       ])
     ).toEqual({ consumed_at: null });
+  });
+
+  it("persists and replays a verified deposit without signature history or a rebroadcast", async () => {
+    const custodyWalletId = "wallet_receipt_only";
+    const db = getDb(env);
+    await seedManagedCustodyWallet(db, {
+      organizationId: ORG,
+      projectId: PROJECT,
+      provider: "fireblocks",
+      id: custodyWalletId,
+      publicKey: ownerAddress,
+    });
+    const built = await buildDepositRow(depositInput({ custodyWalletId }));
+    const signed = await signBuiltTransaction(built);
+    const decode = (wire: string) =>
+      getTransactionDecoder().decode(getBase64Encoder().encode(wire));
+    const signature = getSignatureFromTransaction(decode(signed));
+    const asyncExecutionId = `operation_${built.id}`;
+    // Start after verification, with the original input cutoff already past.
+    await db.execute(
+      `INSERT INTO custody_async_transactions
+       (id, organization_id, project_id, environment, custody_wallet_id, external_id, movement,
+        binding, approval_deadline, unsigned_transaction, fingerprint, principal, status,
+        provider_transaction_id, signature, verification_status, verified_transaction,
+        executed_block_height, finalized_context)
+       VALUES ('verified_deposit', ?, ?, 'sandbox', ?, ?, 'earn.deposit', ?::jsonb, now(),
+        ?, ?, 'null'::jsonb, 'completed', 'provider-deposit', ?, 'verified', ?, '1000', ?::jsonb)`,
+      [
+        ORG,
+        PROJECT,
+        custodyWalletId,
+        asyncExecutionId,
+        JSON.stringify({
+          provider: "fireblocks",
+          walletId: "test",
+          sourceAddress: ownerAddress,
+          account: { mode: "managed" },
+        }),
+        built.unsigned_transaction,
+        asyncTransactionFingerprint(decode(built.unsigned_transaction)),
+        signature,
+        signed,
+        JSON.stringify({ slot: "1500", blockTime: "1710000000" }),
+      ]
+    );
+    clusterRpc.answer("getBlockHeight", 10_000);
+    clusterRpc.respond("getSignatureStatuses", () => signatureStatusesReplyAt(10_000, [null]));
+    const readCount = clusterRpc.calls.length;
+    const submit = () => submitCore(built, signed, { custodyWalletId, asyncExecutionId });
+    const result = await submit();
+    expect(result.movement).toMatchObject({ status: "finalized", signature });
+    expect(result.movement.settled_at).not.toBeNull();
+    await expect(submit()).resolves.toMatchObject({
+      replayed: true,
+      movement: { id: result.movement.id, status: "finalized", signature },
+    });
+    expect(clusterRpc.calls).toHaveLength(readCount);
+    expect(broadcastVaultTransaction).not.toHaveBeenCalled();
   });
 
   it("uses the custody ledger identity for a custody-funded prepared strategy", async () => {
@@ -950,7 +1009,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
   it("keeps the caller's fee and rent payer and adds the fallback table on compact retry", async () => {
     fetchJupiterSwapLeg.mockResolvedValue(swapLeg());
     simulateVaultPlan.mockRejectedValueOnce(
-      new VaultTransactionTooLargeError(1300, "caller-provided")
+      new VaultTransactionTooLargeError(1300, 1232, "caller-provided")
     );
     buildVaultDeposit.mockResolvedValue(
       depositPlan({
@@ -1016,7 +1075,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     {
       source: "vault",
       tables: [swapTable],
-      error: new VaultTransactionTooLargeError(1300, "sponsored"),
+      error: new VaultTransactionTooLargeError(1300, 1232, "sponsored"),
     },
     {
       source: "Jupiter",
@@ -1100,7 +1159,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
       depositPlan({ accepted: { amount: input.amount }, lookupTableIfOversized: VAULT })
     );
     simulateVaultPlan.mockImplementationOnce(async () => {
-      throw new VaultTransactionTooLargeError(1_300, false);
+      throw new VaultTransactionTooLargeError(1_300, 1232, false);
     });
 
     const result = await buildWalletDepositTransaction(env, swapDepositInput());
@@ -1127,7 +1186,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
       .mockResolvedValueOnce(swapLeg({ minOutAmount: "24.9" }));
     buildVaultDeposit.mockResolvedValue(depositPlan({ accepted: { amount: "24.8" } }));
     simulateVaultPlan.mockImplementationOnce(async () => {
-      throw new VaultTransactionTooLargeError(1_300, false);
+      throw new VaultTransactionTooLargeError(1_300, 1232, false);
     });
 
     await expect(
@@ -1200,7 +1259,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     );
     buildVaultDeposit.mockResolvedValue(depositPlan({ accepted: { amount: "24.8" } }));
     simulateVaultPlan.mockImplementation(async () => {
-      throw new VaultTransactionTooLargeError(2_056, "caller-provided");
+      throw new VaultTransactionTooLargeError(2_056, 1232, "caller-provided");
     });
 
     await expect(
@@ -1287,7 +1346,9 @@ describe("buildWalletDepositTransaction (direct deposits)", () => {
         ],
       })
     );
-    simulateVaultPlan.mockRejectedValueOnce(new VaultTransactionTooLargeError(1250, "sponsored"));
+    simulateVaultPlan.mockRejectedValueOnce(
+      new VaultTransactionTooLargeError(1250, 1232, "sponsored")
+    );
 
     const built = await buildDepositRow(input);
 
@@ -1315,7 +1376,9 @@ describe("buildWalletDepositTransaction (direct deposits)", () => {
         instructions: [{ ...providerInstruction(), data: Buffer.alloc(1300).toString("base64") }],
       })
     );
-    simulateVaultPlan.mockRejectedValueOnce(new VaultTransactionTooLargeError(1500, "sponsored"));
+    simulateVaultPlan.mockRejectedValueOnce(
+      new VaultTransactionTooLargeError(1500, 1232, "sponsored")
+    );
 
     await expect(buildWalletDepositTransaction(env, input)).rejects.toMatchObject({
       code: "BAD_REQUEST",
@@ -1756,7 +1819,7 @@ describe("partner fee payer (caller-provided)", () => {
         "utf8"
       );
       if (memo.startsWith("sdp:earn:strategy-deposit:")) {
-        throw new VaultTransactionTooLargeError(1_290, "caller-provided");
+        throw new VaultTransactionTooLargeError(1_290, 1232, "caller-provided");
       }
       expect(memo).toMatch(/^sdp:e:sd:[A-Za-z0-9_-]{22}$/);
       return {

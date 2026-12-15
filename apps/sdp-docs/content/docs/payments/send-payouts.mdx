@@ -9,7 +9,10 @@ A payout run pays many recipients at once: marketplace sellers, payroll, affilia
 
 Batch estimates, execution and retries require a wallet that supports synchronous signing.
 An async-only source returns `400 BAD_REQUEST` with `details.reason` set to
-`async_custody_required`. Use individual transfers with that wallet.
+`async_custody_required`. For individual transfers from an async-only wallet,
+use a bring-your-own-key (BYOK) connection and send SOL or canonical USDC.
+For managed custody or any other token, choose a wallet that supports
+synchronous signing.
 
 One request creates a durable batch, chunks its recipients into Solana transactions, and returns the batch, recipient, and transfer records:
 

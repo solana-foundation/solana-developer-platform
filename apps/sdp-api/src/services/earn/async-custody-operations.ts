@@ -65,11 +65,7 @@ export async function advanceAsyncEarnOperation(input: {
     unsignedTransaction: built.unsigned_transaction,
     approvalDeadline: () => earnApprovalDeadline(claim),
     admit: input.admit,
-    recordedRefusal:
-      claim.operation.error?.code === "DEPOSIT_REFUSED" ||
-      claim.operation.error?.code === "SIGNING_REJECTED"
-        ? claim.operation.error
-        : null,
+    recordedRefusal: claim.attempt.executionRefusal,
     reserve: async (transaction, executionId) => {
       switch (built.movement) {
         case "earn.deposit":
@@ -111,6 +107,24 @@ export async function advanceAsyncEarnOperation(input: {
   });
 }
 
+function receiptEvidence(built: PreparedStrategySigningTarget, currentRelease: boolean) {
+  const action = currentRelease ? "earn.redemption_release" : built.movement;
+  switch (action) {
+    case "earn.redemption_release":
+      return "events";
+    case "earn.queued_withdraw_request":
+      return built.mechanism === "operator_redemption" ? "timestamp" : "receipt";
+    case "earn.deposit":
+    case "earn.withdraw":
+    case "earn.queued_withdraw_cancel":
+      return "receipt";
+    default: {
+      const exhaustive: never = action;
+      throw internalError(`Unknown async Earn action ${exhaustive}`);
+    }
+  }
+}
+
 /**
  * The provider's receipt is Earn's own submission: its exact bytes are recorded as the attempt's
  * signed transaction, then observed into the operation's settlement like any submitted build.
@@ -140,12 +154,7 @@ async function completedOutcome(
     const receipt = await verifiedAsyncTransactionReceipt(
       env,
       row,
-      input.currentRelease
-        ? "events"
-        : input.built.movement === "earn.queued_withdraw_request" &&
-            input.built.mechanism === "operator_redemption"
-          ? "timestamp"
-          : "receipt"
+      receiptEvidence(input.built, input.currentRelease)
     );
     if (input.currentRelease) {
       const decoded = getTransactionDecoder().decode(
@@ -166,7 +175,7 @@ async function completedOutcome(
         operation_id: claim.operation.id,
       });
     return update({
-      status: "submitted",
+      status: claim.operation.status === "settling" ? "settling" : "submitted",
       resourceRef,
       error: refusal,
       nextAction: { type: "wait", reason: "Reconciling custody transaction settlement" },
@@ -178,11 +187,24 @@ async function completedOutcome(
     )
       throw error;
     if (error.code === "CUSTODY_EXECUTION_REFUSED") {
+      if (claim.operation.status === "settling" && claim.operation.error?.code === error.code)
+        return claim.operation;
       getLogger().fatal({
         event: "sdp_api_custody_async_operation_refused",
         provider: handle.provider,
         execution_id: row.id,
         operation_id: claim.operation.id,
+      });
+      // A disputed receipt can still represent a landed effect. Keep the same
+      // operation and all holds open for audited resolution, including on rollback.
+      return update({
+        status: "settling",
+        resourceRef: null,
+        error: { code: error.code, message: error.message },
+        nextAction: {
+          type: "wait",
+          reason: "Contact support to reconcile the disputed custody transaction.",
+        },
       });
     }
     return update({

@@ -128,7 +128,8 @@ const ASKS_ADMISSION = {
   "proposal.create": true,
   "proposal.read": false,
   "proposal.cancel": false,
-  "async_transaction.create": true,
+  // The asynchronous create runs admission once at the POST boundary, after vault preflight.
+  "async_transaction.create": false,
   "async_transaction.read": false,
   "async_transaction.cancel": false,
   "transfer.create": true,

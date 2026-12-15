@@ -2,7 +2,6 @@
 
 import { compareDecimalAmounts, decimalScale, isDecimalString } from "@sdp/solana/amount";
 import type { Counterparty, CounterpartyAccount } from "@sdp/types/counterparties";
-import { CUSTODY_PROVIDER_CAPABILITIES } from "@sdp/types/custody";
 import type {
   PaymentRecurringPaymentSchedulePreset,
   PaymentsDashboardWallet,
@@ -25,7 +24,10 @@ import {
   fetchAllCounterparties,
   fetchCounterpartyAccounts,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-workspace.data";
-import { usePaymentsActionWallets } from "@/app/(session)/dashboard/[projectId]/payments/ramps/hooks/use-payments-action-wallets";
+import {
+  supportsSynchronousSigning,
+  usePaymentsActionWallets,
+} from "@/app/(session)/dashboard/[projectId]/payments/ramps/hooks/use-payments-action-wallets";
 import {
   walletBalanceAssetOptions,
   walletComboboxOptions,
@@ -232,12 +234,7 @@ export function useRecurringPaymentCreate({
   const { liveWallets, liveWalletsError } = usePaymentsActionWallets(wallets, walletsError);
 
   const availableWallets = useMemo(
-    () =>
-      liveWallets.filter(
-        (wallet) =>
-          wallet.provider === undefined ||
-          CUSTODY_PROVIDER_CAPABILITIES[wallet.provider].supportsSynchronousSigning
-      ),
+    () => liveWallets.filter(supportsSynchronousSigning),
     [liveWallets]
   );
 

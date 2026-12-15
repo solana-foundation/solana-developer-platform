@@ -111,6 +111,29 @@ describe("durable operations repository", () => {
     await expect(check()).rejects.toMatchObject({ code: "CONFLICT" });
   });
 
+  it("retains automatic refusal through a failed provider read without recording owner cancellation", async () => {
+    const claim = await createClaim();
+    const repo = repository();
+    await repo.requestExecution(scope, claim);
+    await getDb(env).transaction((tx) => repo.markAsyncDispatchStarted(scope, claim, tx));
+    const refusal = { code: "SIGNING_REJECTED", message: "Permission withdrawn" };
+    await repo.restrictToObservation(scope, claim, refusal);
+    await repo.transition(scope, claim, {
+      status: "awaiting_signature",
+      resourceRef: null,
+      error: { code: "SERVICE_UNAVAILABLE", message: "Retry provider read" },
+      nextAction: { type: "wait", reason: "Recovery will retry this operation" },
+    });
+    await expect(
+      getDb(env).transaction((tx) => repo.assertAsyncDispatchAllowed(tx, scope, claim))
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    await expireLease(claim);
+    const recovered = await repo.claimRecovery(scope, claim.operation.id);
+    expect(recovered?.attempt.executionRefusal).toEqual(refusal);
+    expect(recovered?.operation.cancelRequestedAt).toBeNull();
+    expect(recovered?.operation.error?.code).toBe("SERVICE_UNAVAILABLE");
+  });
+
   it("wakes cancellation immediately and preserves it when the stale worker releases", async () => {
     const claim = await createClaim();
     await repository().requestExecution(scope, claim);

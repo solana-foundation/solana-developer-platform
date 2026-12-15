@@ -176,6 +176,10 @@ and every call after that returns its new state:
 | `failed` | Final, without a verified result. `error` says why. |
 | `cancelled` | Ended without a payout: stopped before anything moved, or its queued request was cancelled unfilled. |
 
+If the status is `settling` and `error.code` is `CUSTODY_EXECUTION_REFUSED`,
+contact support and keep polling the same operation. SDP holds its reservations
+during review. Settlement can resume if SDP verifies the receipt. Do not retry.
+
 Once an operation is final, read its outcome before you act on it:
 
 | Outcome | What to do |
@@ -183,7 +187,7 @@ Once an operation is final, read its outcome before you act on it:
 | `completed` with `result.settlementOutcome: "delivered"` | SDP verified the deposit or payout. `result.settledAmount` is the verified amount, or `null` if none is proven. |
 | `completed` with `result.settlementOutcome: "recovered"` | A recovery finished. Don't show it as a withdrawal payout. |
 | `failed` | Read `error`. Prepare a new operation with a new key only after confirming that the original transaction never ran. |
-| `failed` with `error.code: "CUSTODY_EXECUTION_REFUSED"` | A landed transaction needs investigation. Do not retry it. |
+| `failed` with `error.code: "CUSTODY_EXECUTION_REFUSED"` | Review confirmed that the transaction had no effect on the position. Do not retry automatically. |
 | `failed` with `error.code: "REDEMPTION_SUPERSEDED"` | Tracking ended without proof either way. Never retry the original withdrawal automatically. |
 | `cancelled` | No payout happened, so you can prepare again. |
 

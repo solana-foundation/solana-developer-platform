@@ -1,6 +1,10 @@
 "use client";
 
-import { isSdpProgressOperationStatus, type Operation } from "@sdp/types/operations";
+import {
+  isAwaitingSubmission,
+  isSdpProgressOperationStatus,
+  type Operation,
+} from "@sdp/types/operations";
 import { CLUSTER_BY_SDP_ENVIRONMENT } from "@sdp/types/well-known-tokens";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
@@ -278,6 +282,35 @@ export function EarnSectionStatus({ section }: { section: EarnSectionOperation }
   );
 }
 
+function outcomeFeedback(
+  operation: Operation,
+  outcome: EarnSectionOutcome,
+  t: ReturnType<typeof useTranslations>
+) {
+  const { nextAction } = operation;
+  const fallback = { note: outcome.note, approval: null };
+  if (outcome.tone !== "pending" || nextAction === null) return fallback;
+  switch (nextAction.type) {
+    case "sign_in_provider":
+      return { note: null, approval: nextAction };
+    case "sign_transaction":
+      return { note: t("DashboardEarn.core.walletSignature"), approval: null };
+    case "wait":
+      // A payout or deposit note would imply that dispatch already succeeded.
+      if (operation.error !== null || isAwaitingSubmission(operation.status))
+        return { note: nextAction.reason, approval: null };
+      return fallback;
+    case "submit":
+    case "refresh":
+    case "select_option":
+      return fallback;
+    default: {
+      const exhaustive: never = nextAction;
+      return exhaustive;
+    }
+  }
+}
+
 /**
  * The submitted work, in the form's place: a band in the outcome's tone with its title and line,
  * the dot of work under way while it moves, and View transaction once it lands. Where the work
@@ -302,15 +335,9 @@ export function EarnSectionResult({
   const { operation, review } = section;
   if (operation === undefined) return null;
   const pending = outcome.tone === "pending";
-  const nextAction = operation.nextAction;
-  let note: ReactNode = outcome.note;
+  const { note, approval } = outcomeFeedback(operation, outcome, t);
   let action: ReactNode;
-  const approval = pending && nextAction?.type === "sign_in_provider" ? nextAction : null;
-  if (approval) {
-    note = null;
-  } else if (pending && nextAction?.type === "sign_transaction") {
-    note = t("DashboardEarn.core.walletSignature");
-  } else if (outcome.tone === "landed" && operation.result?.signature) {
+  if (outcome.tone === "landed" && operation.result?.signature) {
     action = (
       <OutcomeLink
         href={explorerTxUrl(
@@ -345,6 +372,9 @@ export function EarnSectionResult({
         {note}
       </StateBand>
       {approval && <CustodyApprovalPrompt action={approval} />}
+      {pending && operation.error ? (
+        <Callout variant="warning">{operation.error.message}</Callout>
+      ) : null}
       {review.error ? <Callout variant="danger">{review.error}</Callout> : null}
       {review.readError ? (
         <Callout variant="warning">{t("DashboardEarn.core.refreshFailed")}</Callout>

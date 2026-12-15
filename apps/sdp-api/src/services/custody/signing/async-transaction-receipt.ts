@@ -2,6 +2,7 @@ import { verifyAsyncTransactionExecution } from "@sdp/custody/client";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
+import type { CustodyFinalizedContext } from "@sdp/types/custody-async-transactions";
 import {
   type Address,
   type AddressesByLookupTableAddress,
@@ -47,9 +48,9 @@ export async function verifiedAsyncTransactionReceipt(
   if (row.verification_status === "refused") throw custodyExecutionRefused();
   if (row.verification_status === "failed")
     throw transactionFailed("The custody transaction failed on chain");
-  const complete = (context: NonNullable<CustodyAsyncTransactionRow["finalized_context"]>) =>
+  const complete = (context: CustodyFinalizedContext) =>
     (evidence === "receipt" || context.blockTime !== null) &&
-    (evidence !== "events" || context.logs !== undefined);
+    (evidence !== "events" || (context.logs !== undefined && context.logs.length > 0));
   if (
     row.verification_status === "verified" &&
     row.finalized_context !== null &&
@@ -64,6 +65,43 @@ export async function verifiedAsyncTransactionReceipt(
     organizationId: row.organization_id,
     projectId: row.project_id,
   });
+  const fresh = await inspectFinalizedCustodyExecution(row);
+  if (fresh.kind === "failed") {
+    const recorded = await repository.verificationFailed(row);
+    if (recorded.verification_status === "verified")
+      throw conflict("Finalized custody evidence disagrees with the recorded receipt");
+    throw transactionFailed("The custody transaction failed on chain");
+  }
+  if (fresh.kind === "mismatch") return refuseCustodyExecution(repository, row, fresh.reason);
+  if (BigInt(fresh.feeLamports) > BigInt(MAX_CUSTODY_EXECUTION_FEE_LAMPORTS))
+    return refuseCustodyExecution(
+      repository,
+      row,
+      `the receipt fee ${fresh.feeLamports} lamports exceeds the ${MAX_CUSTODY_EXECUTION_FEE_LAMPORTS} lamport execution ceiling`
+    );
+  const { wire } = fresh;
+  const { blockHeight, context } = await fresh.finalizedContext(evidence);
+  if (!complete(context)) throw serviceUnavailable("Waiting for finalized custody evidence");
+  const recorded = await repository.verified(row, wire, blockHeight, context);
+  if (recorded.verification_status !== "verified")
+    throw conflict("Finalized custody evidence disagrees with the recorded receipt");
+  if (recorded.verified_transaction !== wire || recorded.executed_block_height !== blockHeight)
+    throw conflict("Finalized custody receipt changed");
+  if (recorded.finalized_context === null || !complete(recorded.finalized_context))
+    throw serviceUnavailable("Waiting for finalized execution context");
+  return {
+    transaction: recorded.verified_transaction,
+    blockHeight: recorded.executed_block_height,
+    finalizedContext: recorded.finalized_context,
+  };
+}
+
+/** Read-only comparison shared by the normal verifier and audited dispute review.
+ * A fee exception may never override a signer, nonce or instruction mismatch.
+ */
+export async function inspectFinalizedCustodyExecution(row: CustodyAsyncTransactionRow) {
+  if (row.status !== "completed" || row.signature === null)
+    throw conflict("Custody execution has not completed");
   const rpc = createClusterRpc();
   const receipt = await rpc
     .getTransaction(signature(row.signature), {
@@ -74,20 +112,11 @@ export async function verifiedAsyncTransactionReceipt(
     .send();
   if (receipt === null || receipt.meta === null)
     throw serviceUnavailable("Waiting for finalized custody execution");
-  if (receipt.meta.err !== null) {
-    const recorded = await repository.verificationFailed(row);
-    if (recorded.verification_status === "verified")
-      throw conflict("Finalized custody evidence disagrees with the recorded receipt");
-    throw transactionFailed("The custody transaction failed on chain");
-  }
+  if (receipt.meta.err !== null) return { kind: "failed" as const };
   const wire = receipt.transaction[0];
   const executed = getTransactionDecoder().decode(getBase64Encoder().encode(wire));
   if (getSignatureFromTransaction(executed) !== row.signature)
     throw conflict("Custody receipt identity changed");
-  let refusal: string | null =
-    Number(receipt.meta.fee) > MAX_CUSTODY_EXECUTION_FEE_LAMPORTS
-      ? `the receipt fee ${receipt.meta.fee} lamports exceeds the ${MAX_CUSTODY_EXECUTION_FEE_LAMPORTS} lamport execution ceiling`
-      : null;
   const original = getTransactionDecoder().decode(
     getBase64Encoder().encode(row.unsigned_transaction)
   );
@@ -113,42 +142,38 @@ export async function verifiedAsyncTransactionReceipt(
       })
     );
   } catch (error) {
-    refusal = error instanceof Error ? error.message : String(error);
+    return {
+      kind: "mismatch" as const,
+      reason: error instanceof Error ? error.message : String(error),
+      feeLamports: receipt.meta.fee.toString(),
+    };
   }
-  if (refusal !== null) await refuseCustodyExecution(repository, row, refusal);
-  const block = await rpc
-    .getBlock(receipt.slot, {
-      commitment: "finalized",
-      transactionDetails: "none",
-      rewards: false,
-      maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
-    })
-    .send();
-  if (block === null || block.blockHeight === null)
-    throw serviceUnavailable("Custody execution block is unavailable");
-  // Preserve the actual inclusion height as chain evidence. Legacy build validation retains
-  // its original cutoff; this observed height never becomes the request's approval deadline.
-  const blockHeight = block.blockHeight.toString();
-  const logs = evidence === "events" ? (receipt.meta.logMessages ?? undefined) : undefined;
-  const context = {
-    slot: receipt.slot.toString(),
-    blockTime: (receipt.blockTime ?? block.blockTime)?.toString() ?? null,
-    ...(logs === undefined ? {} : { logs: [...logs] }),
-  };
-  // A missing timestamp or event list is inconclusive. Never freeze it into a receipt
-  // which would prevent the next observation from completing settlement.
-  if (!complete(context)) throw serviceUnavailable("Waiting for finalized custody evidence");
-  const recorded = await repository.verified(row, wire, blockHeight, context);
-  if (recorded.verification_status !== "verified")
-    throw conflict("Finalized custody evidence disagrees with the recorded receipt");
-  if (recorded.verified_transaction !== wire || recorded.executed_block_height !== blockHeight)
-    throw conflict("Finalized custody receipt changed");
-  if (recorded.finalized_context === null || !complete(recorded.finalized_context))
-    throw serviceUnavailable("Waiting for finalized execution context");
+  const logs = receipt.meta.logMessages;
   return {
-    transaction: recorded.verified_transaction,
-    blockHeight: recorded.executed_block_height,
-    finalizedContext: recorded.finalized_context,
+    kind: "matched" as const,
+    feeLamports: receipt.meta.fee.toString(),
+    wire,
+    async finalizedContext(evidence: "receipt" | "timestamp" | "events") {
+      const block = await rpc
+        .getBlock(receipt.slot, {
+          commitment: "finalized",
+          transactionDetails: "none",
+          rewards: false,
+          maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
+        })
+        .send();
+      if (block === null || block.blockHeight === null)
+        throw serviceUnavailable("Custody execution block is unavailable");
+      // Preserve the actual inclusion height as chain evidence. Legacy build validation retains
+      // its original cutoff; this observed height never becomes the request's approval deadline.
+      const blockHeight = block.blockHeight.toString();
+      const context: CustodyFinalizedContext = {
+        slot: receipt.slot.toString(),
+        blockTime: (receipt.blockTime ?? block.blockTime)?.toString() ?? null,
+      };
+      if (evidence === "events" && logs?.length) context.logs = [...logs];
+      return { blockHeight, context };
+    },
   };
 }
 

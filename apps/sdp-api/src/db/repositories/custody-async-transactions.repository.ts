@@ -273,9 +273,9 @@ export class CustodyAsyncTransactionsRepository {
           AND (finalized_context IS NULL OR (
             finalized_context ->> 'slot' = ? AND
             (finalized_context ->> 'blockTime' IS NULL OR finalized_context ->> 'blockTime' = ?)
-            AND (finalized_context -> 'logs' IS NULL OR finalized_context -> 'logs' = ?::jsonb)
+            AND (NULLIF(finalized_context -> 'logs', '[]'::jsonb) IS NULL OR finalized_context -> 'logs' = ?::jsonb)
             AND ((finalized_context ->> 'blockTime' IS NULL AND ?::text IS NOT NULL)
-              OR (finalized_context -> 'logs' IS NULL AND ?::jsonb IS NOT NULL))))))`,
+              OR (NULLIF(finalized_context -> 'logs', '[]'::jsonb) IS NULL AND NULLIF(?::jsonb, '[]'::jsonb) IS NOT NULL))))))`,
       [
         transaction,
         height,
@@ -325,13 +325,47 @@ export class CustodyAsyncTransactionsRepository {
     return row;
   }
 
-  async refused(row: CustodyAsyncTransactionRow, error: string): Promise<void> {
-    if (!CUSTODY_ASYNC_CREATE_REFUSABLE_STATUSES.some((status) => status === row.status)) return;
-    await this.db.execute(
+  /** Compare-and-set a reviewed outcome inside the operation's system audit transaction. */
+  async resolveDispute(
+    row: CustodyAsyncTransactionRow,
+    receipt: {
+      wire: string;
+      blockHeight: string;
+      context: CustodyFinalizedContext;
+    } | null
+  ): Promise<void> {
+    const changed = await this.db.execute(
+      `UPDATE custody_async_transactions SET verification_status = ?, error = ?,
+        verified_transaction = ?, executed_block_height = ?, finalized_context = ?::jsonb,
+        version = version + 1, updated_at = now()
+        WHERE organization_id = ? AND project_id = ? AND environment = ?
+          AND id = ? AND external_id = ? AND version = ? AND signature = ?
+          AND status = 'completed' AND verification_status = 'refused'`,
+      [
+        receipt === null ? "failed" : "verified",
+        receipt === null ? "operator_confirmed_no_effect" : null,
+        receipt?.wire ?? null,
+        receipt?.blockHeight ?? null,
+        JSON.stringify(receipt?.context) ?? null,
+        ...this.values(),
+        row.id,
+        row.external_id,
+        row.version,
+        row.signature,
+      ]
+    );
+    if (changed !== 1) throw conflict("Custody dispute changed during review");
+  }
+
+  async refused(row: CustodyAsyncTransactionRow, error: string): Promise<boolean> {
+    if (!CUSTODY_ASYNC_CREATE_REFUSABLE_STATUSES.some((status) => status === row.status))
+      return false;
+    const changed = await this.db.execute(
       `UPDATE custody_async_transactions SET status = 'failed', error = ?, version = version + 1,
        updated_at = now() WHERE organization_id = ? AND project_id = ? AND environment = ?
        AND external_id = ? AND version = ? AND status = ?`,
       [error, ...this.values(), row.external_id, row.version, row.status]
     );
+    return changed === 1;
   }
 }

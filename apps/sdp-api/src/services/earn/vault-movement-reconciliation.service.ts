@@ -35,6 +35,7 @@ import {
   renewEarnObservation,
 } from "@/db/repositories/earn-observation-claims";
 import { mapSettledWithConcurrency } from "@/lib/concurrency";
+import { conflict } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { describeError, logEvent } from "@/runtime/money-path-events";
 import {
@@ -671,6 +672,32 @@ function usesProviderOrderSettlement(env: Env, movement: EarnMovementRow): boole
   }
   const client = resolveRecordedVaultWithdrawClient(env, movement.provider, createVaultDeadline());
   return client === null || supportsVaultProviderOrderWithdraw(client);
+}
+
+/**
+ * Consume an already verified receipt in the transaction that inserts the movement.
+ * No RPC runs under the ledger locks. Payout and Kamino receipt repair can fill
+ * missing amounts later, but a provider order still needs proof of delivery.
+ */
+export async function recordVerifiedCustodyMovement(
+  env: Env,
+  ledger: EarnMovementsLedger,
+  movement: EarnMovementRow
+): Promise<EarnMovementRow> {
+  const identity = { movementId: movement.id, organizationId: movement.organization_id };
+  const observedAt = new Date().toISOString();
+  const providerOrder = usesProviderOrderSettlement(env, movement);
+  const advanced = await ledger.advanceVaultMovement({
+    ...identity,
+    toStatus: providerOrder ? "confirmed" : "finalized",
+    confirmedAt: observedAt,
+    settledAt: providerOrder ? undefined : observedAt,
+  });
+  if (advanced === null) throw conflict("Verified custody movement changed before settlement");
+  if (!providerOrder) return advanced;
+  const recorded = await ledger.recordVaultMovementChainFinalization({ ...identity, observedAt });
+  if (recorded === null) throw conflict("Could not record provider order chain finality");
+  return recorded;
 }
 
 async function markSubmitted(

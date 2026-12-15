@@ -76,7 +76,9 @@ ends the operation as `cancelled`. A failed or abandoned preflight reports
   nor authorize a replacement. Cancel acknowledgement is not cancellation.
 - Before create the worker checks permission and deposit eligibility. During
   approval it rechecks permission alone. A refusal prompts best-effort cancellation.
-  A recovery error does not count as a refusal. Settlement tracking continues.
+  The attempt retains the first refusal independently of later polling errors so
+  a late execution still triggers an alert. Only an owner's cancellation sets
+  `cancelRequestedAt`. Settlement tracking continues after either event.
 
 Earn reserves deposit exposure in the execution-reservation transaction, under
 the same per-vault lock as ordinary deposit writes. The exposure function counts
@@ -92,6 +94,10 @@ deposit. The custody row stores the deadline at reservation. Restarts, polls and
 cancel attempts preserve it. An unreadable acceptance time prevents execution.
 A worker skips new execution after the cutoff. The custody client also checks before
 dispatching the create, including after any read-only vault preflight.
+
+Cancellation is available on prepared and claimed work and while approval is
+pending. A transient read failure retains an open approval prompt only for
+the same pending provider identity before its cutoff.
 
 On the first reconciliation at or after the deadline, SDP asks the provider to cancel
 a known cancellable request. Pending, executing and uncertain submissions remain open
@@ -126,7 +132,19 @@ history before reclaiming a request address. This removes one redundant finalize
 The initial receipt verification uses one transaction read and one inclusion-block read;
 cached verification uses neither. A current redemption release retains the event
 logs on the first finalized read, saving a second transaction read at settlement.
-Missing required timestamps or logs stay retryable. Live closure-history reads remain necessary.
+Missing required timestamps and missing or empty required event logs stay retryable.
+Live closure-history reads remain necessary.
+
+The handoff transaction records verified chain finality alongside the movement or
+queued action. It needs no additional RPC call. A provider order remains confirmed
+until its own settlement evidence arrives. A finalized queue creation lets the
+payout worker track the request while the payout is still pending. Neither path
+depends on signature history remaining available.
+
+During a rolling deploy, the database requires a matching custody transaction
+reference for terminal writes before handoff. A verified redemption release
+remains protected until settlement. A disputed release stays open for investigation
+so an older worker cannot cancel the historical request or restore its lease.
 For missing signatures, each recovery batch checks provider ownership once and
 looks up legacy source wallets in one query. Provider-owned signatures never
 expire by block height. Legacy async-only wallets cannot rebroadcast.
@@ -226,7 +244,11 @@ Old and new readers can overlap during deployment.
 
 A finalized execution that fails instruction, payer or fee verification records
 `refused` and emits `sdp_api_custody_async_verification_refused` at fatal severity.
-Its exposure and unresolved withdrawal lease stay held for investigation.
+Its operation stays in `settling` with any exposure and withdrawal lease held.
+An Earn trigger on the release build records its required completion reference
+and readiness on the attempt. The shared operation guard checks those fields
+without querying Earn tables. Older workers cannot end a dispute or finalize
+a verified current release without the matching finalized handoff.
 A finalized on-chain failure records `failed` and releases pending exposure.
 The same verification rule applies to fees outside the allowed range.
 
@@ -251,6 +273,14 @@ provider responses also affect latency. Open work past its deadline emits
 `sdp_api_custody_async_overdue`. If a dispatch still lacks a provider result
 five minutes after the approval deadline, the worker flags it for investigation,
 directs the caller to support and keeps reconciling the original reservation.
+
+Follow the [audited operator procedure](../ops/fireblocks-byok.md#resolve-a-held-earn-execution)
+to resolve a missing dispatch or a refused receipt. Missing dispatch review
+adds one external-ID lookup and zero chain reads. Receipt review adds one
+finalized transaction read and, for a matched effect, one block read. It never
+creates, signs or resubmits. Only a verified receipt returns to normal Earn
+accounting. A confirmed no-effect decision releases holds transactionally
+and retains the disputed signature and the reason for the decision.
 
 ## Legacy obligations at rollout
 

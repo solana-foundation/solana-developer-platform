@@ -5,6 +5,7 @@ import {
   OPERATION_NETWORK_FEE_KIND,
   type Operation,
   type OperationOption,
+  PRE_SUBMISSION_OPERATION_STATUSES,
 } from "@sdp/types/operations";
 import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -1400,6 +1401,42 @@ describe("Earn withdraw outcome", () => {
     ).toBeDefined();
     expect(screen.getByRole("button", { name: "Done" })).toBeDefined();
   });
+
+  it.each(PRE_SUBMISSION_OPERATION_STATUSES)(
+    "shows the dispatch reason before payout while %s",
+    async (status) => {
+      const reason = "Waiting for custody provider execution";
+      await submitWithdrawal(
+        userEvent.setup(),
+        withdrawal(),
+        withdrawal({ status, nextAction: { type: "wait", reason } }),
+        "Withdraw 10 USDC"
+      );
+      expect(within(outcome()).getByText(reason)).toBeDefined();
+      expect(within(outcome()).queryByText(/Paying out to/)).toBeNull();
+    }
+  );
+
+  it.each(["awaiting_signature", "submitted"] as const)(
+    "shows the custody wait reason and error instead of claiming payout while %s",
+    async (status) => {
+      const reason = "Contact support and keep tracking this operation.";
+      const message = "The provider has not confirmed dispatch.";
+      await submitWithdrawal(
+        userEvent.setup(),
+        withdrawal(),
+        withdrawal({
+          status,
+          error: { code: "SERVICE_UNAVAILABLE", message },
+          nextAction: { type: "wait", reason },
+        }),
+        "Withdraw 10 USDC"
+      );
+      expect(within(outcome()).getByText(message)).toBeDefined();
+      expect(within(outcome()).getByText(reason)).toBeDefined();
+      expect(within(outcome()).queryByText(/Paying out to/)).toBeNull();
+    }
+  );
 
   it("shows the custody provider's own instructions while the withdrawal waits on them", async () => {
     const user = userEvent.setup();

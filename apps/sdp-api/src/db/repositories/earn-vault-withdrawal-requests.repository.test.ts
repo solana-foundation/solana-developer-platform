@@ -598,6 +598,24 @@ describe("Earn queued withdrawal repository", () => {
     return repository.createSignedRequest(input);
   }
 
+  it("hands a verified creation directly to payout tracking without a signature lookup", async () => {
+    const input = await reserveInput(requestInput({ chainFinalized: true }));
+    const { request, action } = await repository.createSignedRequest(input);
+    expect(action).toMatchObject({
+      status: "finalized",
+      confirmed_at: expect.any(String),
+      settled_at: expect.any(String),
+    });
+    expect(request.status).toBe("creating");
+    const scope = { environment: "sandbox" as const, limit: 10 };
+    expect(await repository.claimUnsettledActions(scope)).toHaveLength(0);
+    expect((await repository.claimOpenRequests(scope)).map((row) => row.id)).toContain(request.id);
+    expect(await repository.createSignedRequest(input)).toMatchObject({
+      replayed: true,
+      action: { id: action.id, status: "finalized" },
+    });
+  });
+
   /** Ledger totals for the positions, counting changes since `changedSince` (default: any). */
   function positionLedgers(positionIds: string[], changedSince = new Date(0).toISOString()) {
     return createPostgresEarnMovementsRepository(getDb(env)).aggregatePositionLedgers({
@@ -1772,6 +1790,13 @@ describe("Earn queued withdrawal repository", () => {
         after = { createdAt: candidate.created_at, id: candidate.id };
       }
       expect(found).toEqual([...candidates].sort());
+      await getDb(env).execute(
+        "UPDATE earn_vault_withdrawal_requests SET async_cancel_build_id = 'held' WHERE id = ?",
+        [found[0]]
+      );
+      await expect(repository.findOldestExpiredEscrow(scope)).resolves.toMatchObject({
+        id: found[1],
+      });
       await expect(repository.findOldestExpiredEscrow({ ...scope, after })).resolves.toBeNull();
       await expect(
         repository.findOldestExpiredEscrow({ ...scope, projectId: OTHER_PROJECT })
@@ -1860,6 +1885,32 @@ describe("Earn queued withdrawal repository", () => {
       expect(outcomes.filter((result) => result.status === "fulfilled")).toHaveLength(1);
       expect(outcomes.find((result) => result.status === "rejected")).toMatchObject({
         reason: { details: { reason: "queued_withdrawal_lease_unavailable" } },
+      });
+    });
+
+    it("finalizes a verified cancel action while waiting for escrow closure evidence", async () => {
+      const { input } = await recoveryBuild();
+      const verified = { ...input, recoverFinalizedWalletBuild: false, chainFinalized: true };
+      const recorded = await repository.createSignedCancel(verified);
+      expect(recorded.action).toMatchObject({
+        status: "finalized",
+        confirmed_at: expect.any(String),
+        settled_at: expect.any(String),
+        signature: input.signature,
+      });
+      expect(recorded.request).toMatchObject({
+        status: "cancelling",
+        closing_signature: null,
+        cancel_signature: input.signature,
+      });
+      const unsettled = await repository.claimUnsettledActions({
+        environment: "sandbox",
+        limit: 10,
+      });
+      expect(unsettled.map((action) => action.id)).not.toContain(input.actionId);
+      await expect(repository.createSignedCancel(verified)).resolves.toMatchObject({
+        replayed: true,
+        action: { id: input.actionId, status: "finalized" },
       });
     });
 

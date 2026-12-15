@@ -229,7 +229,7 @@ async function fail(prepared: Awaited<ReturnType<typeof prepare>>) {
 }
 
 describe("current redemption release storage", () => {
-  it("retains the release fence when a landed async receipt is refused", async () => {
+  async function acceptedAsyncRelease() {
     await pendingRequest();
     const p = await prepare("release_1");
     await operations().requestExecution(scope, p.claim);
@@ -250,13 +250,58 @@ describe("current redemption release storage", () => {
         'landed-release-signature', 'refused')`,
       [scope.organizationId, scope.projectId, scope.environment, p.claim.attempt.id]
     );
-    await operations().transition(scope, p.claim, {
-      status: "failed",
-      resourceRef: { kind: "custody.async_transaction", id: "release_async" },
-      nextAction: null,
-      error: { code: "CUSTODY_EXECUTION_REFUSED", message: "Receipt requires reconciliation" },
-    });
+    return p;
+  }
+
+  it("keeps a disputed release open across revisions even with its matching custody reference", async () => {
+    const p = await acceptedAsyncRelease();
+    await expect(fail(p)).rejects.toThrow("Async custody execution still requires observation");
+    await expect(
+      operations().transition(scope, p.claim, {
+        status: "failed",
+        resourceRef: { kind: "custody.async_transaction", id: "release_async" },
+        nextAction: null,
+        error: { code: "CUSTODY_EXECUTION_REFUSED", message: "Receipt requires reconciliation" },
+      })
+    ).rejects.toThrow("Async custody execution still requires observation");
     expect(await lease()).toMatchObject({ lease_token: "release_1", occupied: true });
+  });
+
+  it("a previous worker cannot expire a verified release after handoff", async () => {
+    const p = await acceptedAsyncRelease();
+    await getDb(env).execute(
+      "UPDATE custody_async_transactions SET verification_status = 'verified', verified_transaction = ?, executed_block_height = '41' WHERE id = 'release_async'",
+      [p.signed.signedTransaction]
+    );
+    await operations().recordSignedAttempt(scope, p.claim, p.signed);
+    const resourceRef = { kind: "earn.redemption_release", id: p.input.transactionId };
+    await operations().transition(scope, p.claim, {
+      status: "submitted",
+      resourceRef,
+      nextAction: { type: "wait", reason: "Observing release" },
+      error: null,
+    });
+    for (const status of ["failed", "completed"] as const) {
+      await expect(
+        operations().transition(scope, p.claim, {
+          status,
+          resourceRef,
+          nextAction: null,
+          error: null,
+        })
+      ).rejects.toThrow("Async custody execution still requires observation");
+    }
+    expect(await lease()).toMatchObject({ lease_token: "release_1", occupied: true });
+    await queues().recordCurrentRedemptionReleaseFinalized(p.input);
+    await expect(
+      operations().transition(scope, p.claim, {
+        status: "completed",
+        resourceRef,
+        nextAction: null,
+        error: null,
+      })
+    ).resolves.toMatchObject({ status: "completed" });
+    expect(await lease()).toMatchObject({ occupied: false });
   });
 
   beforeEach(async () => {

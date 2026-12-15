@@ -990,6 +990,7 @@ export async function submitWalletQueuedWithdrawalAction(
       idempotencyFingerprint: fingerprint,
       walletTransactionId: build.id,
       recoverFinalizedWalletBuild,
+      chainFinalized: signed.finalizedExecution !== null,
       createdBy: input.actor.userId ?? null,
       initiatedByKeyId: input.actor.apiKeyId ?? null,
     });
@@ -1060,7 +1061,9 @@ export async function recordSignedWalletQueuedRequest(
   }
   try {
     return {
-      ...(await repository.createSignedRequest(input)),
+      ...(await repository.createSignedRequest(
+        finalizedCreation === undefined ? input : { ...input, chainFinalized: true }
+      )),
       alreadyFinalized: parTransaction !== null && parTransaction.err === null,
     };
   } catch (error) {
@@ -1090,6 +1093,7 @@ export async function recordSignedWalletQueuedRequest(
     }
     const recorded = await repository.createSignedRequest({
       ...input,
+      chainFinalized: finalizedCreation !== undefined,
       recoverFinalizedWalletBuild: true,
     });
     return { ...recorded, alreadyFinalized: true };

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDecimalString } from "@sdp/solana/amount";
 import { SDP_ENVIRONMENTS, type SdpEnvironment } from "@sdp/types/api-keys";
 import {
-  CUSTODY_ASYNC_OPEN_STATUSES,
+  CUSTODY_ASYNC_CANCELLABLE_STATUSES,
   CUSTODY_EXECUTION_LANES,
 } from "@sdp/types/custody-async-transactions";
 import {
@@ -94,6 +94,7 @@ export interface OperationAttempt {
   signature: string | null;
   lastValidBlockHeight: string | null;
   executionLane: (typeof CUSTODY_EXECUTION_LANES)[number];
+  executionRefusal: Operation["error"];
   dispatchStartedAt: string | null;
   executionRequestedAt: string | null;
   /** Audit admission is linked atomically with this action's queue request. */
@@ -231,7 +232,7 @@ const rowSchema = z.object({
   created_at: z.string(),
   updated_at: z.string(),
   has_submitted: z.boolean(),
-  has_async_execution: z.boolean(),
+  has_cancellable_async_execution: z.boolean(),
 });
 const attemptRowSchema = z.object({
   id: z.string(),
@@ -244,6 +245,7 @@ const attemptRowSchema = z.object({
   signature: z.string().nullable(),
   last_valid_block_height: z.string().nullable(),
   execution_lane: z.enum(CUSTODY_EXECUTION_LANES),
+  execution_refusal: operationSchema.shape.error,
   dispatch_started_at: z.string().nullable(),
   execution_requested_at: z.string().nullable(),
   audit_intent_id: z.string().nullable(),
@@ -267,7 +269,8 @@ const OPERATION_COLUMNS = `id, organization_id, project_id, environment, kind, s
     ON execution.external_id = attempt.id AND execution.organization_id = attempt.organization_id
     AND execution.project_id = attempt.project_id AND execution.environment = attempt.environment
     WHERE attempt.operation_id = operations.id AND attempt.execution_lane = 'async'
-      AND execution.status IN (${sqlLiteralList(CUSTODY_ASYNC_OPEN_STATUSES)})) AS has_async_execution`;
+      AND attempt.action_id = operations.action_id AND attempt.action_version = operations.action_version
+      AND execution.status IN (${sqlLiteralList(CUSTODY_ASYNC_CANCELLABLE_STATUSES)})) AS has_cancellable_async_execution`;
 const scopeSql = "organization_id = ? AND project_id = ? AND environment = ?";
 const scopeValues = (scope: OperationScope) => [
   scope.organizationId,
@@ -361,7 +364,7 @@ function parseRecord(value: unknown): OperationRecord {
     buildRef: row.build_ref,
     resourceRef: row.resource_ref,
     canCancel:
-      (row.has_async_execution && row.cancel_requested_at === null) ||
+      (row.has_cancellable_async_execution && row.cancel_requested_at === null) ||
       (row.status === "prepared" &&
         row.action_purpose === "execute" &&
         row.resource_ref === null &&
@@ -407,6 +410,7 @@ function parseAttempt(value: unknown): OperationAttempt {
     signature: row.signature,
     lastValidBlockHeight: row.last_valid_block_height,
     executionLane: row.execution_lane,
+    executionRefusal: row.execution_refusal,
     dispatchStartedAt: row.dispatch_started_at,
     executionRequestedAt: row.execution_requested_at,
     auditIntentId: row.audit_intent_id,
@@ -647,6 +651,21 @@ export function createOperationsRepository(db: DatabaseClient) {
       } finally {
         await executor.execute("RELEASE SAVEPOINT partner_deposit_volume_read");
       }
+    },
+
+    /** A transient error can keep an existing prompt only while the same approval remains open. */
+    async approvalStillPending(
+      scope: OperationScope,
+      attemptId: string,
+      providerId: string
+    ): Promise<boolean> {
+      const row = await db.queryOne(
+        `SELECT 1 FROM custody_async_transactions
+          WHERE ${scopeSql} AND external_id = ? AND provider_transaction_id = ?
+            AND status = 'pending' AND approval_deadline > now() AND cancel_state = 'not_requested'`,
+        [...scopeValues(scope), attemptId, providerId]
+      );
+      return row !== null;
     },
 
     /** The exact current action's attempt, without claiming or starting execution. */
@@ -956,6 +975,71 @@ export function createOperationsRepository(db: DatabaseClient) {
       });
     },
 
+    /** Lock only the current, unhanded async attempt for operator resolution.
+     * Call within the system audit transaction, before the execution version CAS.
+     */
+    async claimCustodyResolution(
+      scope: OperationScope,
+      operationId: string,
+      attemptId: string,
+      executionId: string,
+      walletId: string
+    ): Promise<OperationClaim> {
+      const record = await requireRecord(db, scope, operationId, true);
+      const attempt = await currentAttempt(db, scope, record.operation);
+      const { operation, source } = record;
+      if (
+        !("walletId" in source) ||
+        source.walletId !== walletId ||
+        attempt?.id !== attemptId ||
+        attempt.executionLane !== "async" ||
+        !attempt.observationOnly ||
+        attempt.executionRequestedAt === null ||
+        attempt.signedTransaction !== null ||
+        attempt.buildRef === null ||
+        !sameJson(attempt.buildRef, operation.buildRef)
+      )
+        throw conflict("Resolution does not match this accepted custody attempt");
+
+      // The earlier release ended disputed receipts as failed before the domain
+      // acquired them. Only that exact custody refusal can re-enter observation.
+      const priorRefusal =
+        operation.status === "failed" &&
+        operation.error?.code === "CUSTODY_EXECUTION_REFUSED" &&
+        operation.resourceRef?.kind === "custody.async_transaction" &&
+        operation.resourceRef.id === executionId &&
+        sameJson(attempt.resourceRef, operation.resourceRef);
+      if (priorRefusal) {
+        const disputed = await db.queryOne(
+          `SELECT 1 FROM custody_async_transactions
+          WHERE ${scopeSql} AND id = ? AND external_id = ? AND status = 'completed' AND verification_status = 'refused'`,
+          [...scopeValues(scope), executionId, attemptId]
+        );
+        if (disputed === null) throw conflict("Execution is no longer disputed");
+        await db.execute(
+          `UPDATE operation_attempts SET resource_ref = NULL WHERE id = ? AND ${scopeSql}`,
+          [attemptId, ...scopeValues(scope)]
+        );
+      } else if (
+        isTerminalOperationStatus(operation.status) ||
+        operation.resourceRef !== null ||
+        attempt.resourceRef !== null
+      ) {
+        throw conflict("Custody execution was already handed off or closed");
+      }
+      const updated = await db.queryOne(
+        `UPDATE operations SET next_check_at = now(), recovery_check_count = 0,
+          status = CASE WHEN status = 'failed' THEN 'settling' ELSE status END,
+          resource_ref = NULL WHERE id = ? AND ${scopeSql}
+          AND (claim_until IS NULL OR claim_until <= now()) RETURNING ${OPERATION_COLUMNS}`,
+        [operationId, ...scopeValues(scope)]
+      );
+      if (updated === null) throw conflict("Another worker holds this operation");
+      const claim = await leaseRecovery(db, parseRecord(updated));
+      if (claim === null) throw conflict("Custody attempt is not recoverable");
+      return claim;
+    },
+
     /** Lease a previously requested execution or recover its retained effects; never create an attempt. */
     async claimRecovery(scope: OperationScope, id: string): Promise<OperationClaim | null> {
       return db.transaction(async (tx) =>
@@ -1113,19 +1197,26 @@ export function createOperationsRepository(db: DatabaseClient) {
         const row = await requireClaim(tx, scope, claim);
         const attempt = await currentAttempt(tx, scope, row.operation);
         if (attempt === null) throw internalError("Operation attempt is missing");
+        const error = operationSchema.shape.error.parse(refusal ?? null);
         const updated = await tx.queryOne(
-          `UPDATE operation_attempts SET observation_only = TRUE WHERE id = ? AND ${scopeSql} RETURNING *`,
-          [attempt.id, ...scopeValues(scope)]
+          `UPDATE operation_attempts SET observation_only = TRUE,
+            execution_refusal = CASE WHEN execution_lane = 'async'
+              THEN COALESCE(execution_refusal, ?::jsonb) ELSE execution_refusal END
+           WHERE id = ? AND ${scopeSql} RETURNING *`,
+          [sqlJson(error), attempt.id, ...scopeValues(scope)]
         );
-        if (refusal !== undefined) {
-          const error = operationSchema.shape.error.parse(refusal);
+        if (error !== null) {
+          // Only an owner's explicit cancellation sets cancel_requested_at.
+          // A revoked approval must disappear even if the next provider read fails.
           await tx.execute(
             `UPDATE operations SET error=?::jsonb, updated_at=sdp_iso_now(),
-              cancel_requested_at = CASE WHEN ? = 'async' THEN COALESCE(cancel_requested_at, sdp_iso_now()) ELSE cancel_requested_at END
+              next_action = CASE WHEN ? = 'async' AND next_action ->> 'type' = 'sign_in_provider'
+                THEN ?::jsonb ELSE next_action END
             WHERE id=? AND ${scopeSql}`,
             [
               JSON.stringify(error),
               attempt.executionLane,
+              JSON.stringify({ type: "wait", reason: "Waiting for custody cancellation" }),
               claim.operation.id,
               ...scopeValues(scope),
             ]
@@ -1166,6 +1257,9 @@ export function createOperationsRepository(db: DatabaseClient) {
       const { operation } = await requireClaim(tx, scope, claim);
       if (operation.cancelRequestedAt !== null)
         throw conflict("Custody execution was cancelled before dispatch");
+      const attempt = await currentAttempt(tx, scope, operation);
+      if (attempt === null || attempt.executionRefusal !== null)
+        throw conflict("Custody execution is no longer authorized");
     },
 
     /** The first reservation atomically assigns the async lane. A second one must roll back. */
