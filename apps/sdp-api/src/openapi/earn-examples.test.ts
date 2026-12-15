@@ -11,7 +11,7 @@ import {
   refreshOperationSchema,
   submitOperationSchema,
 } from "@sdp/types/operations";
-import { describe, expect, it } from "vitest";
+import { type DeeplyAllowMatchers, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { prepareEarnDepositSchema, prepareEarnWithdrawalSchema } from "@/routes/earn/core/schemas";
 import { emptyOperationBodySchema } from "@/routes/operations/schemas";
@@ -262,7 +262,8 @@ describe("Earn guide examples", () => {
   // on every value it shows. Only the guide's placeholders hide values.
   const jsonField = z.json();
 
-  function matchPlaceholders(value: z.infer<typeof jsonField>): unknown {
+  type ExampleField = z.infer<typeof jsonField>;
+  function matchPlaceholders(value: ExampleField): DeeplyAllowMatchers<ExampleField> {
     if (Array.isArray(value)) return value.map(matchPlaceholders);
     if (value !== null && typeof value === "object") {
       return Object.fromEntries(
@@ -275,7 +276,7 @@ describe("Earn guide examples", () => {
   }
 
   const exampleSchema = z.record(z.string(), jsonField.transform(matchPlaceholders));
-  const example = (page: string, title: string): Record<string, unknown> => {
+  const example = (page: string, title: string): z.output<typeof exampleSchema> => {
     const source = readFileSync(
       new URL(`../../../sdp-docs/content/docs/earn/${page}.mdx`, import.meta.url),
       "utf8"
