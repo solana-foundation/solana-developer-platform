@@ -16,7 +16,10 @@ import { isDecimalString } from "@sdp/solana/amount";
 /** The fraction digits a token amount shows. */
 export type TokenAmountPrecision = 2 | 6;
 
-const SMALLEST_SHOWN: Record<TokenAmountPrecision, string> = { 2: "0.01", 6: "0.000001" };
+const SMALLEST_SHOWN = { 2: "0.01", 6: "0.000001" } as const satisfies Record<
+  TokenAmountPrecision,
+  string
+>;
 
 const formatters = new Map<string, Intl.NumberFormat>();
 

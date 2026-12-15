@@ -78,7 +78,7 @@ describe("buildHoldingsRows", () => {
   });
 
   it("lists a mint once, summing its balances exactly", () => {
-    const share = "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs";
+    const share = "mint-share";
     const rows = buildHoldingsRows([
       balance({ mint: share, token: share, amount: "1100000", uiAmount: "1.1" }),
       balance({ mint: share, token: "Steakhouse USDC", amount: "2200000", uiAmount: "2.2" }),
