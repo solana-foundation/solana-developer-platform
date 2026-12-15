@@ -31,10 +31,15 @@ function balance(index: number): CustodyWalletTokenBalance {
   };
 }
 
-function renderHoldings(balances: CustodyWalletTokenBalance[]) {
+function renderHoldings(balances: CustodyWalletTokenBalance[], walletsUnavailable = false) {
   return render(
     <I18nProvider locale="en" messages={getMessages("en")}>
-      <HoldingsWorkspace balances={balances} wallets={[]} issuedMints={[]} />
+      <HoldingsWorkspace
+        balances={balances}
+        wallets={[]}
+        walletsUnavailable={walletsUnavailable}
+        issuedMints={[]}
+      />
     </I18nProvider>
   );
 }
@@ -100,6 +105,17 @@ describe("HoldingsWorkspace", () => {
     expect(screen.queryByText("Not priced")).toBeNull();
     expect(screen.getAllByText("$5.02").length).toBeGreaterThan(0);
     expect(screen.getByText("25%")).toBeTruthy();
+  });
+
+  it("says why a holding reads unpriced when the wallet read failed", () => {
+    const unpriced = { ...balance(1), usdValue: undefined };
+    renderHoldings([balance(0), unpriced], true);
+
+    expect(screen.getByText(/Wallets could not be read/)).toBeTruthy();
+    cleanup();
+
+    renderHoldings([balance(0), balance(1)], true);
+    expect(screen.queryByText(/Wallets could not be read/)).toBeNull();
   });
 
   it("says so when nothing is held", () => {

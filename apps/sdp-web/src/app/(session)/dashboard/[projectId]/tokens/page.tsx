@@ -49,6 +49,7 @@ export default async function TokenHoldingsPage() {
     <HoldingsWorkspace
       balances={aggregateResult.data?.balances ?? []}
       wallets={walletsResult.data ?? []}
+      walletsUnavailable={!walletsResult.ok}
       issuedMints={Object.keys(issuedTokensByMint)}
     />
   );

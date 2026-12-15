@@ -3,6 +3,7 @@
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
 import { ArrowPagination } from "@sdp/ui/arrow-pagination";
+import { Callout } from "@sdp/ui/callout";
 import { cn } from "@sdp/ui/cn";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { TableCell } from "@sdp/ui/table";
@@ -40,11 +41,14 @@ import { buildHoldingsRows, HOLDINGS_PAGE_SIZE } from "./holdings-rows";
 export function HoldingsWorkspace({
   balances,
   wallets,
+  walletsUnavailable,
   issuedMints,
 }: {
   balances: CustodyWalletTokenBalance[];
   /** The project's custody wallets, whose addresses tell its Earn positions apart. */
   wallets: readonly Pick<PaymentsDashboardWallet, "id" | "publicKey">[];
+  /** The wallet read failed, so Earn receipt tokens cannot be valued. */
+  walletsUnavailable: boolean;
   /** Mints of the tokens this project issued. */
   issuedMints: readonly string[];
 }) {
@@ -92,6 +96,13 @@ export function HoldingsWorkspace({
 
   return (
     <DashboardWorkspaceOverviewPanel className="flex flex-col" data-holdings>
+      {/* Without the wallets no receipt token can be valued: it reads Not priced and the
+          shares leave it out, so say why rather than let the allocation look complete. */}
+      {walletsUnavailable && rows.some((row) => row.usdValue === null) ? (
+        <Callout variant="warning" className="mb-4">
+          {t("Shared.homeWorkspace.holdingsReceiptValuesUnavailable")}
+        </Callout>
+      ) : null}
       <p className="mb-2 text-meta text-tertiary">
         {rows.length === 1
           ? t("Shared.homeWorkspace.holdingsCountSingle")
