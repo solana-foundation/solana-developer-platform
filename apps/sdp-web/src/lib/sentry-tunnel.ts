@@ -7,6 +7,14 @@
 export const SENTRY_TUNNEL_PATH = "/monitoring";
 
 /**
+ * Vercel redirects cookie-free tunnel requests to SSO on protected previews.
+ * Leave the tunnel unset there so the SDK posts directly to the configured DSN.
+ */
+export function sentryBrowserTunnel(): string | undefined {
+  return process.env.NEXT_PUBLIC_VERCEL_ENV === "preview" ? undefined : SENTRY_TUNNEL_PATH;
+}
+
+/**
  * The largest envelope the tunnel accepts: Next's proxy passes on at most 10 MiB
  * of a request body (its default `proxyClientMaxBodySize`) and cuts off the rest.
  */

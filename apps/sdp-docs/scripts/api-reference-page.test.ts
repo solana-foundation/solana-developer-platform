@@ -412,7 +412,7 @@ describe("renderOperation", () => {
     assert.ok(keyed.includes('"Idempotency-Key": idempotency_key'));
   });
 
-  it("summarizes the shared idempotency contract without dropping custom headers", () => {
+  it("renders the route's retry policy without duplicating the shared key format", () => {
     const header = {
       name: "Idempotency-Key",
       in: "header" as const,
@@ -429,13 +429,13 @@ describe("renderOperation", () => {
         {
           ...header,
           description:
-            "Within 24 hours, a retry with the same key and the same request returns the original answer. A long contract follows.",
+            "Use 1–255 printable ASCII characters. Retry a 5xx with the same key. [Retry and recovery rules](/docs/developing-with-sdp/idempotency)",
         },
       ],
     });
     assert.ok(shared.includes("[Retry and recovery rules](/docs/developing-with-sdp/idempotency)"));
-    assert.ok(!shared.includes("A long contract follows."));
-    assert.ok(shared.includes("1–255 printable ASCII key"));
+    assert.ok(shared.includes("Retry a 5xx with the same key."));
+    assert.ok(shared.includes("1–255 printable ASCII characters"));
     assert.ok(!shared.includes("pattern `^[a-z]+$`"));
     assert.ok(!shared.includes("example `key`"));
 

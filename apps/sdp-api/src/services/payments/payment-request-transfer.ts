@@ -87,11 +87,15 @@ export async function validatePaymentRequestTransfer(
   if (fields.splToken === undefined) {
     if (
       instruction.programAddress !== SYSTEM_PROGRAM_ADDRESS ||
-      identifySystemInstruction(instruction) !== SystemInstruction.TransferSol
+      decodeInstruction(() => identifySystemInstruction(instruction), "Invalid SOL transfer") !==
+        SystemInstruction.TransferSol
     ) {
       throw new ValidateTransferError("Invalid SOL transfer");
     }
-    const parsed = parseTransferSolInstruction(instruction);
+    const parsed = decodeInstruction(
+      () => parseTransferSolInstruction(instruction),
+      "Invalid SOL transfer"
+    );
     if (parsed.accounts.destination.address !== fields.recipient)
       throw new ValidateTransferError("Wrong recipient");
     recipientAccount = fields.recipient;
@@ -104,9 +108,17 @@ export async function validatePaymentRequestTransfer(
       mint: fields.splToken,
       tokenProgram: fields.tokenProgram,
     });
-    switch (identifyTokenInstruction(instruction)) {
+    switch (
+      decodeInstruction(
+        () => identifyTokenInstruction(instruction),
+        "Invalid token transfer instruction"
+      )
+    ) {
       case TokenInstruction.TransferChecked: {
-        const parsed = parseTransferCheckedInstruction(instruction);
+        const parsed = decodeInstruction(
+          () => parseTransferCheckedInstruction(instruction),
+          "Invalid token transfer instruction"
+        );
         if (
           parsed.accounts.destination.address !== recipientAccount ||
           parsed.accounts.mint.address !== fields.splToken ||
@@ -117,7 +129,10 @@ export async function validatePaymentRequestTransfer(
         break;
       }
       case TokenInstruction.Transfer: {
-        const parsed = parseTransferInstruction(instruction);
+        const parsed = decodeInstruction(
+          () => parseTransferInstruction(instruction),
+          "Invalid token transfer instruction"
+        );
         if (parsed.accounts.destination.address !== recipientAccount)
           throw new ValidateTransferError("Wrong token recipient");
         requiredAccounts = Object.keys(parsed.accounts).length;
@@ -140,6 +155,25 @@ export async function validatePaymentRequestTransfer(
   if (accountIndex === -1) throw new ValidateTransferError("Missing recipient account");
   validateReceivedAmount(response.meta, accountIndex, fields);
   return response;
+}
+
+/**
+ * Reads a candidate's last instruction with a program client. An instruction the client cannot
+ * decode, such as a Token-2022-only one, is not the expected transfer, so it is refused like any
+ * other wrong payment and the scan moves past it.
+ *
+ * @param read - The program client call.
+ * @param refusal - The `ValidateTransferError` message when the client cannot decode it.
+ * @returns What the client read.
+ * @throws ValidateTransferError when the client throws a `SolanaError`.
+ */
+function decodeInstruction<T>(read: () => T, refusal: string): T {
+  try {
+    return read();
+  } catch (error) {
+    if (isSolanaError(error)) throw new ValidateTransferError(refusal);
+    throw error;
+  }
 }
 
 /** A new ATA contributes zero pre-balance, but only a matching post-balance proves receipt. */
