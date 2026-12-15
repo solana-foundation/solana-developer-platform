@@ -766,6 +766,66 @@ describe("asynchronous operation execution", () => {
     expect(handle.create).not.toHaveBeenCalled();
   });
 
+  describe("finalized withdrawal evidence", () => {
+    const rpc = installClusterRpcStub();
+
+    function cachedWithdrawal(
+      mechanism: EarnVaultWithdrawalRequestRow["mechanism"],
+      currentRelease: boolean,
+      blockTime: string | null
+    ) {
+      claim.operation.kind = "earn.withdraw";
+      claim.operation.intent = {
+        kind: "earn.withdraw",
+        positionId: "position",
+        amount: { kind: "all" },
+      };
+      target.movement = currentRelease
+        ? "earn.queued_withdraw_cancel"
+        : "earn.queued_withdraw_request";
+      target.mechanism = mechanism;
+      mocks.build.mockImplementation(async () => custodyBuild(currentRelease));
+      asyncProvider({
+        ...pendingAsyncRow(),
+        status: "completed",
+        signature: transactionSignature,
+        verification_status: "verified",
+        verified_transaction: signed,
+        executed_block_height: "40",
+        finalized_context: { slot: "50", blockTime },
+      });
+    }
+
+    it.each([
+      { currentRelease: false, blockTime: null, missing: "request timestamp" },
+      { currentRelease: true, blockTime: "1", missing: "release events" },
+    ])(
+      "rechecks an operator redemption missing its $missing before settlement",
+      async ({ currentRelease, blockTime }) => {
+        cachedWithdrawal("operator_redemption", currentRelease, blockTime);
+        rpc.answer("getTransaction", { slot: 50, meta: null, transaction: [signed, "base64"] });
+        await expect(advance()).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+        expect(rpc.calls.filter((call) => call.method === "getTransaction")).toHaveLength(1);
+        expect(mocks.recordSigned).not.toHaveBeenCalled();
+        expect(mocks.submit).not.toHaveBeenCalled();
+      }
+    );
+
+    it.each([
+      { mechanism: "solver_queue", blockTime: null },
+      { mechanism: "operator_redemption", blockTime: "1" },
+    ] as const)(
+      "reuses sufficient $mechanism request evidence without a chain read",
+      async ({ mechanism, blockTime }) => {
+        cachedWithdrawal(mechanism, false, blockTime);
+        mocks.submit.mockResolvedValue({ kind: "earn.withdrawal_request", id: target.id });
+        expect(await advance()).toMatchObject({ status: "submitted" });
+        expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(signed, false, claim.attempt.id);
+        expect(rpc.calls).toHaveLength(0);
+      }
+    );
+  });
+
   it.each(["CUSTODY_APPROVAL_EXPIRED", "SERVICE_UNAVAILABLE"])(
     "records a finalized current-release receipt without carrying a stale %s error",
     async (code) => {
