@@ -20255,7 +20255,7 @@ Creates an outbound recurring payment intent. Activation and collection are adde
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable` · example `null`
 
-        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project, or the account's address no longer matches `destinationAddress`. Resume requires an active recipient and clears the reason.
+        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project, or the account's address no longer matches `destinationAddress`. Resume requires an active recipient whose account still has that address, and clears the reason.
 
       - **`metadataUri`** · `string | null` · required
 
@@ -20627,7 +20627,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable` · example `null`
 
-        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project, or the account's address no longer matches `destinationAddress`. Resume requires an active recipient and clears the reason.
+        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project, or the account's address no longer matches `destinationAddress`. Resume requires an active recipient whose account still has that address, and clears the reason.
 
       - **`metadataUri`** · `string | null` · required
 
@@ -20973,7 +20973,7 @@ Updates a recurring payment. Pending payments are edited directly. Active metada
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable` · example `null`
 
-        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project, or the account's address no longer matches `destinationAddress`. Resume requires an active recipient and clears the reason.
+        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project, or the account's address no longer matches `destinationAddress`. Resume requires an active recipient whose account still has that address, and clears the reason.
 
       - **`metadataUri`** · `string | null` · required
 
@@ -21346,7 +21346,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable` · example `null`
 
-        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project, or the account's address no longer matches `destinationAddress`. Resume requires an active recipient and clears the reason.
+        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project, or the account's address no longer matches `destinationAddress`. Resume requires an active recipient whose account still has that address, and clears the reason.
 
       - **`metadataUri`** · `string | null` · required
 
@@ -21679,7 +21679,7 @@ Optional precondition for activating a recurring payment.
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable` · example `null`
 
-        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project, or the account's address no longer matches `destinationAddress`. Resume requires an active recipient and clears the reason.
+        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project, or the account's address no longer matches `destinationAddress`. Resume requires an active recipient whose account still has that address, and clears the reason.
 
       - **`metadataUri`** · `string | null` · required
 
@@ -22032,7 +22032,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable` · example `null`
 
-        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project, or the account's address no longer matches `destinationAddress`. Resume requires an active recipient and clears the reason.
+        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project, or the account's address no longer matches `destinationAddress`. Resume requires an active recipient whose account still has that address, and clears the reason.
 
       - **`metadataUri`** · `string | null` · required
 
@@ -22382,7 +22382,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable` · example `null`
 
-        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project, or the account's address no longer matches `destinationAddress`. Resume requires an active recipient and clears the reason.
+        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project, or the account's address no longer matches `destinationAddress`. Resume requires an active recipient whose account still has that address, and clears the reason.
 
       - **`metadataUri`** · `string | null` · required
 
@@ -23142,7 +23142,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable` · example `null`
 
-        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project, or the account's address no longer matches `destinationAddress`. Resume requires an active recipient and clears the reason.
+        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project, or the account's address no longer matches `destinationAddress`. Resume requires an active recipient whose account still has that address, and clears the reason.
 
       - **`metadataUri`** · `string | null` · required
 

@@ -3623,6 +3623,23 @@ describe("Payments routes — recurring", () => {
     expect(await collectionAttempts(activated.subscriptionId)).toEqual([]);
     expect(await failedCollectionAttempts(activated.id)).toBe(0);
     expect(recurringExecutionCallCounts()).toEqual(calls);
+
+    // Resume refuses with the same guidance and leaves the schedule paused.
+    const resume = await app.request(
+      `/v1/payments/recurring-payments/${activated.id}/resume`,
+      { method: "POST", headers: RECURRING_HEADERS, body: "{}" },
+      env
+    );
+    expect(resume.status).toBe(409);
+    expect(await resume.json()).toMatchObject({
+      error: {
+        code: "CONFLICT",
+        message:
+          "Recurring payment recipient is unavailable; cancel this schedule and create a new one",
+      },
+    });
+    expect((await readPaused()).status).toBe("paused");
+    expect(recurringExecutionCallCounts()).toEqual(calls);
   });
 
   it.each(["manual", "automated"] as const)(
