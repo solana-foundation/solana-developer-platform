@@ -10,10 +10,13 @@ import {
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
   getTransactionEncoder,
+  getTransactionMessageComputeUnitLimit,
+  getTransactionMessageLoadedAccountsDataSizeLimit,
   getTransactionSize,
   getTransactionSizeLimit,
   type Instruction,
   signTransactionMessageWithSigners,
+  type TransactionMessage,
   verifySignature,
 } from "@solana/kit";
 import {
@@ -60,9 +63,18 @@ function compiledMessage(version: 0 | 1, instructions: readonly Instruction[]) {
   const compiled = getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
   return {
     transaction,
-    message: message as typeof message & { config?: Record<string, unknown> },
+    message,
     compiledVersion: compiled.version,
   };
+}
+
+/** A v1 message's total priority fee; Kit 7 types its getter for version-1 messages only. */
+function priorityFeeLamports(message: TransactionMessage): unknown {
+  if (!("config" in message)) return undefined;
+  const { config } = message;
+  return typeof config === "object" && config !== null && "priorityFeeLamports" in config
+    ? config.priorityFeeLamports
+    : undefined;
 }
 
 describe("buildTransactionMessage", () => {
@@ -87,18 +99,16 @@ describe("buildTransactionMessage", () => {
     assert.equal(message.instructions.length, 1);
     assert.equal(getTransactionSizeLimit(transaction), 4096);
     assert.ok(getTransactionSize(transaction) <= 4096);
-    const config = message.config;
-    assert.equal(config?.computeUnitLimit, 300_000);
+    assert.equal(getTransactionMessageComputeUnitLimit(message), 300_000);
     // 1,000 micro-lamports × 300,000 units = 300 lamports.
-    assert.equal(BigInt(config?.priorityFeeLamports as bigint), 300n);
-    assert.equal(config?.loadedAccountsDataSizeLimit, 64 * 1024 * 1024);
+    assert.equal(priorityFeeLamports(message), 300n);
+    assert.equal(getTransactionMessageLoadedAccountsDataSizeLimit(message), 64 * 1024 * 1024);
   });
 
   it("gives v1 v0's default limits when the caller set none", () => {
     const { message } = compiledMessage(1, [memo, memo]);
-    const config = message.config;
-    assert.equal(config?.computeUnitLimit, 400_000);
-    assert.equal(config?.priorityFeeLamports, undefined);
+    assert.equal(getTransactionMessageComputeUnitLimit(message), 400_000);
+    assert.equal(priorityFeeLamports(message), undefined);
   });
 
   it("refuses a Compute Budget instruction it cannot read", () => {
@@ -168,9 +178,8 @@ describe("measured limits", () => {
       version: 1,
     });
     assert.equal(calls.length, 1);
-    const config = (message as { config?: Record<string, unknown> }).config;
-    assert.equal(config?.computeUnitLimit, 13_000);
-    assert.equal(config?.loadedAccountsDataSizeLimit, 136_384);
+    assert.equal(getTransactionMessageComputeUnitLimit(message), 13_000);
+    assert.equal(getTransactionMessageLoadedAccountsDataSizeLimit(message), 136_384);
   });
 
   it("keeps the defaults when the simulation fails, and never simulates v0", async () => {
@@ -181,7 +190,7 @@ describe("measured limits", () => {
       instructions: [memo],
       version: 1,
     });
-    assert.equal((v1 as { config?: Record<string, unknown> }).config?.computeUnitLimit, 200_000);
+    assert.equal(getTransactionMessageComputeUnitLimit(v1), 200_000);
     const quiet = simulatingRpc({ err: null, unitsConsumed: 1n });
     await buildMeasuredTransactionMessage(quiet.rpc, {
       feePayer: FEE_PAYER,
@@ -203,10 +212,7 @@ describe("measured limits", () => {
       },
       { feePayer: FEE_PAYER, lifetime: LIFETIME, instructions: [memo], version: 1 }
     );
-    assert.equal(
-      (message as { config?: Record<string, unknown> }).config?.computeUnitLimit,
-      200_000
-    );
+    assert.equal(getTransactionMessageComputeUnitLimit(message), 200_000);
   });
 });
 
