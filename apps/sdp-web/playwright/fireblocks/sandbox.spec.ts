@@ -331,8 +331,14 @@ for (const step of ["sol", "usdc"] as const) {
     await button("Destination").click();
     await page.getByRole("button", { name: pay.account }).click();
     await main.getByRole("button", { name: "Source wallet" }).click();
-    await page.getByPlaceholder("Search wallets").fill(wallet.label);
-    await page.getByRole("button", { name: wallet.label }).click();
+    // The organization switcher can have the same name as the source wallet.
+    const search = page.getByPlaceholder("Search wallets");
+    await search.fill(wallet.label);
+    await page
+      .getByRole("dialog")
+      .filter({ has: search })
+      .getByRole("button", { name: wallet.label })
+      .click();
     await button("Token").click();
     await page.getByRole("button", { name: step.toUpperCase(), exact: true }).click();
     await main.getByLabel("Amount", { exact: true }).fill(amounts[step]);
