@@ -208,23 +208,21 @@ address lookup, sponsorship signature or SDP submission runs for this path.
 The row and any pending Earn deposit-exposure reservation commit before the create
 is claimed. The row id is the provider's permanent `externalTxId`.
 
-- `prepared → claimed` gives one worker the right to start preflight. It acquires
-  the operation lock, resolves credentials and checks the vault. A lease failure,
-  cancellation or expiry can end the unsent claim.
-- `claimed → dispatching` commits immediately before the first POST, after live
-  admission and the deadline check. Both transitions compare status and version.
-  A worker that loses its claim cannot send. A stale refusal cannot overwrite a
-  dispatch that won the race.
-- A timeout or unknown response leaves the request in `dispatching`. Historical
-  `submitting` rows also lack proof of nonexecution. For either status, the operation
-  worker looks up the original external id and never repeats the create. A missing
-  lookup, elapsed approval window or expired input blockhash cannot release the
-  reservation. The same rule covers a crash between the database commit and the POST.
+- `prepared → claimed` gives one worker a one-minute preflight lease. It resolves
+  credentials and checks the vault without holding the operation lock. Recovery
+  closes an abandoned preflight with `CUSTODY_NOT_SENT`.
+- `claimed → dispatching` commits after live admission and the deadline check.
+  A short transaction checks the operation lease, cancellation and ledger version.
+  It releases the lock before the provider POST. Cancellation confirmed before
+  dispatch ends the operation as `cancelled`.
+- On a timeout or unknown response the operation worker looks up the original
+  external id and never repeats the create. Retain the reservation until the
+  outcome is known.
 
-The approval deadline is stored before provider submission. Earn allows
-24 hours from accepted submit, five minutes for a swap-funded deposit, or less if
-the reviewed terms expire earlier. After the deadline the worker requests cancellation
-on its next cancellable observation and continues reconciling until terminal evidence.
+Earn allows 24 hours from accepted submit, or five minutes for a swap-funded
+deposit. Admission checks deposit eligibility before create. While approval is
+pending, the worker rechecks permission alone. At the deadline it requests
+cancellation on the next cancellable observation and tracks the final outcome.
 Cancellation immediately removes the approval prompt and wakes recovery. The ledger
 claims each cancel POST; acknowledgements are polled without another POST, while
 declined or ambiguous attempts retry at least five minutes apart. A transient admission
@@ -237,15 +235,13 @@ sponsored strategy. Earn reserves provider-added packet space before its existin
 compact-route retry (204 bytes for Fireblocks nonce accounts, signature and encoding
 overhead); a base transaction fitting 1,232 bytes alone is insufficient.
 
-Fireblocks alone manages durable nonces. SDP neither tracks the nonce account as
-a separate record nor advances or invalidates it. Cancellation is best effort via
-the Fireblocks API. Acknowledgement leaves the request open. A terminal cancellation
-is based on Fireblocks' status, without independent proof that previously signed
-bytes became unusable. [Cancel a transaction](https://developers.fireblocks.com/api-reference/transactions/cancel-a-transaction).
+Fireblocks manages durable nonces. SDP requests best-effort cancellation
+through Fireblocks and waits for the provider's terminal outcome.
+[Cancel a transaction](https://developers.fireblocks.com/api-reference/transactions/cancel-a-transaction).
 
 Fireblocks offers an optional API Co-signer Callback Handler for a workspace that
 designates a paired API signer. It can approve or reject before signing. SDP neither
-integrates nor requires the handler, and broadcast can still race a cancellation.
+integrates nor requires the handler.
 [Fireblocks API Co-signer architecture](https://fireblocks.readme.io/docs/cosigner-architecture-overview).
 
 The provider adapter maps status and verifies its permitted transaction transformations.
@@ -274,18 +270,11 @@ cron drains those rows; the operation worker observes or cancels a legacy attemp
 without creating a replacement. Already returned signed bytes are observation-only.
 Native BYOK `TRANSFER` retains its existing asynchronous flow.
 
-Open async execution also has a database guard against connection deactivation, so
-rolling back to an older organization-retirement worker cannot retire its BYOK keys.
-These guards deliberately retain keys for an unresolved request after organization deletion.
-A missing provider lookup after a possibly sent create, even days after its deadline,
-requires investigation through the bound workspace. Do not delete the ledger, release its
-reservation, retire its credential, or create a replacement merely because reads return 404.
-A grace period cannot invalidate a Fireblocks-managed durable nonce.
-
-An accepted provider execution can outlive SDP permission revocation. Recovery
-rechecks the original operation authority and requests best-effort cancellation
-only while the provider reports a cancellable state. Acknowledgement never proves
-cancellation; settled execution is still recorded if it wins the race. See
+Keep the BYOK connection available throughout reconciliation. If a dispatch
+still lacks a provider outcome five minutes after the cutoff, look for
+`investigation_required` on `sdp_api_custody_async_overdue`. Check the bound
+workspace using the original external id. Keep the reservation and credential
+in place while the worker reconciles. Do not submit a replacement. See
 [the admission decision](../decisions/0007-money-admission.md) and
 [async custody architecture](../architecture/custody-async-execution.md).
 
@@ -746,31 +735,12 @@ job remains read-only; its request budget excludes that separate worker. Neither
 job fabricates a revocation-latency metric or guarantees cancellation before
 execution. Manual cancellation remains available.
 
-## Sandbox evidence still required
+## Program call rollout checks
 
-Mocked regressions cover request shape, immutable identity, lost-create recovery,
-Managed/BYOK sync refusal, finalized instruction verification, no local broadcast,
-exposure reservation, cancellation acknowledgement and another custodian adapter.
-They do not establish live workspace behavior. Before rollout, retain sanitized
-transaction IDs and timestamps from a designated hot sandbox workspace:
-
-1. Submit a SOL_TEST program call and approve after the input blockhash expires.
-   Confirm Fireblocks added a nonce and broadcast successfully, with no Kora or SDP send.
-2. Interrupt the create response and verify lookup by the original external id recovers
-   the same execution without another POST.
-3. Request cancellation during approval and during signing; retain acknowledgement
-   and final outcome separately. Verify a racing settled execution is still recorded.
-4. Measure actual finalized program-call fees on devnet for ordinary, swap-funded and
-   queued-redemption transactions under the intended workspace policies. Record the
-   transaction signature, `meta.fee` in lamports, workspace/policy, transaction kind and
-   measurement time. Compare fees with the 1,000,000-lamport receipt ceiling and retain
-   a documented margin. The vault's rent needs are additional. This measurement has
-   **not** been performed by the mocked test suite.
-5. If fees approach or exceed the ceiling, hold release and review a provider-enforced
-   fee cap or an accounting outcome that records authorized value movement separately
-   from excessive fees. The current request has no pre-broadcast fee cap; after landing,
-   over-ceiling receipts are refused and retain evidence/exposure for investigation.
-6. Repeat the supported path with the production workspace's SOL policies before release.
+Record workspace policy, signer configuration, approval after input blockhash
+expiry, recovery by external id, cancellation and finalized execution in the
+private release record. Validate fees and rent for ordinary, swap-funded and
+queued-redemption transactions under the target policies before rollout.
 
 ## Stable-train requirements coverage
 

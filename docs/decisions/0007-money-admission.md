@@ -222,20 +222,15 @@ and BYOK wallets. The custody waist admits the original principal and exact
 account before the single create. Fireblocks subsequently owns approval, nonce
 management, fees and broadcast. A workspace can configure an optional API Co-signer
 Callback Handler for its designated signer to approve or reject before signing.
-SDP neither integrates nor requires this signing-time hook. Broadcast is outside
-SDP's admission boundary. [Fireblocks API Co-signer architecture](https://fireblocks.readme.io/docs/cosigner-architecture-overview).
+SDP neither integrates nor requires this signing-time hook.
+[Fireblocks API Co-signer architecture](https://fireblocks.readme.io/docs/cosigner-architecture-overview).
 
-SDP sets an approval deadline and requests best-effort cancellation through the
-Fireblocks API. Nonce management stays with Fireblocks. SDP does not track a separate
-nonce-account address, invalidate the nonce, or independently establish that signed
-bytes became unusable after cancellation. An accepted request, including an uncertain create, is
-externally committed like the native-transfer exception above.
-
-The operation worker retains the original actor, rechecks authority, and asks for
-best-effort cancellation while the provider reports a cancellable phase. This
-does not close the revocation race. Observation and accounting continue if
-execution wins. New sync signing and sponsor requests are prohibited for
-async-only custodians; Fireblocks never supplies signed bytes for an SDP send.
+SDP sets an approval deadline. The worker rechecks the original actor's
+permission during approval and requests best-effort cancellation through the
+Fireblocks API after a refusal, deadline or user cancellation. Fireblocks
+manages the nonce. SDP tracks the original request until it can confirm
+cancellation or account for the outcome. Async-only custodians use neither
+synchronous signing nor fee sponsorship.
 
 The generic ledger claims before spend, binds one immutable external identity,
 and never repeats an uncertain create. Earn reserves exposure before provider
@@ -245,6 +240,6 @@ only provider-declared message transformations are accepted. Recovery never
 rebroadcasts a provider-owned signature.
 
 The security-owner record must explicitly cover program-call execution, Managed
-and BYOK account binding, exposure reservation and the accepted revocation race
+and BYOK account binding, exposure reservation and cancellation outcomes
 before merge. No named sign-off is asserted here. See
 [async custody execution](../architecture/custody-async-execution.md).

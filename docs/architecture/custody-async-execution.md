@@ -51,20 +51,20 @@ input blockhash; instructions, accounts and payer remain immutable.
 
 The ledger uses one status to determine whether a worker may send, stop or observe a request.
 
-| Status | What the worker may do |
-| --- | --- |
-| `prepared` | Claim the reservation once. A different payload under the same identity fails before another provider call. |
-| `claimed` | The winner acquires the operation lock, resolves credentials and checks the vault. No create has left SDP. Cancellation, expiry or preflight failure can still end the claim. |
-| `dispatching` | The owner has committed the right to send one POST. Recovery must look up the original identity, even after a crash between commit and send. |
-| `submitting` | Historical requests lack proof of dispatch. Observe them by the original identity. New workers never write this status. |
-| `pending` or `executing` | Poll the provider. Request best-effort cancellation only while the provider permits it. |
+| Status                   | What the worker may do                                                                                                                                                                         |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `prepared`               | Claim the reservation once. A different payload under the same identity fails before another provider call.                                                                                    |
+| `claimed`                | Resolve credentials and check the vault without holding the operation lock. A one-minute preflight lease limits how long an abandoned claim can stay open before recovery closes it as unsent. |
+| `dispatching`            | The owner has committed the right to send one POST. Recovery must look up the original identity, even after a crash between commit and send.                                                   |
+| `pending` or `executing` | Poll the provider. Request best-effort cancellation only while the provider permits it.                                                                                                        |
 
 The custody client's `beforeAsyncCreate` hook moves `claimed` to `dispatching`
-after live admission and the deadline check. Each write compares the expected
-status and version. A cancellation that closes the claim prevents a suspended
-worker from sending. Once dispatch wins, a stale claim cannot close the request.
-The SDK can still report a definitive refusal, including a deadline reached
-after the transition and before the POST.
+after live admission and the deadline check. In one short transaction, the
+worker checks its operation lease and cancellation under the operation lock,
+then compares the ledger status and version. It releases the lock before the
+POST. A worker that loses the claim cannot send. Cancellation before dispatch
+ends the operation as `cancelled`. A failed or abandoned preflight reports
+`CUSTODY_NOT_SENT`. After dispatch, recovery follows the original request.
 
 - Once create may have started, a crash, timeout, malformed reply or 5xx can mean
   acceptance: recovery reads the original external id and never repeats the create.
@@ -74,9 +74,9 @@ after the transition and before the POST.
   recorded only from a normalized terminal outcome.
 - Request timeout and input-blockhash expiry neither revoke accepted execution
   nor authorize a replacement. Cancel acknowledgement is not cancellation.
-- The worker re-admits the original actor. After refusal it observes and may
-  request cancellation of a known cancellable request. A racing successful
-  execution is still accounted for.
+- Before create the worker checks permission and deposit eligibility. During
+  approval it rechecks permission alone. A refusal prompts best-effort cancellation.
+  A recovery error does not count as a refusal. Settlement tracking continues.
 
 Earn reserves deposit exposure in the execution-reservation transaction, under
 the same per-vault lock as ordinary deposit writes. The exposure function counts
@@ -87,10 +87,9 @@ deposit gate.
 ## Approval deadlines and cancellation
 
 Every async program-call workflow supplies an absolute approval deadline. Earn starts
-the clock at the accepted submit and takes the earlier of the reviewed terms' expiry
-and its maximum age (24 hours, or five minutes for a swap-funded deposit). The custody
-row stores the deadline at reservation. Restarts, polls and cancel attempts preserve it.
-Unreadable acceptance or terms timestamps refuse preparation instead of removing the cutoff.
+the clock at accepted submit and allows 24 hours, or five minutes for a swap-funded
+deposit. The custody row stores the deadline at reservation. Restarts, polls and
+cancel attempts preserve it. An unreadable acceptance time prevents execution.
 A worker skips new execution after the cutoff. The custody client also checks before
 dispatching the create, including after any read-only vault preflight.
 
@@ -103,16 +102,13 @@ five minutes apart. A cancel acknowledgement or elapsed time cannot
 release exposure or authorize a replacement. A late successful execution follows the
 usual finalized receipt verification and accounting path.
 
-Fireblocks owns nonce allocation and advancement. SDP does not track the nonce-account
-address separately, extract it from provider metadata, or send nonce invalidations.
-Verifying the nonce instruction in a landed transaction establishes what executed.
-SDP has no independent on-chain proof that cancelling a pending request made signed
-bytes unusable. A final cancellation is the provider's verdict.
+Fireblocks owns nonce allocation and advancement. SDP requests best-effort
+cancellation through the provider API and follows the reported outcome.
 [Fireblocks cancellation API](https://developers.fireblocks.com/api-reference/transactions/cancel-a-transaction).
 
 Depending on the workspace's designated signer, Fireblocks offers an optional API
 Co-signer Callback Handler to approve or reject before signing. SDP does not implement
-or require it. Fireblocks has no atomic broadcast-time SDP admission check in this flow.
+or require it.
 [API Co-signer architecture](https://fireblocks.readme.io/docs/cosigner-architecture-overview).
 
 ## Evidence and submission ownership
@@ -227,11 +223,7 @@ A finalized execution that fails instruction, payer or fee verification records
 `refused` and emits `sdp_api_custody_async_verification_refused` at fatal severity.
 Its exposure and unresolved withdrawal lease stay held for investigation.
 A finalized on-chain failure records `failed` and releases pending exposure.
-The receipt fee ceiling is 1,000,000 lamports (0.001 SOL), checked after inclusion.
-The request does not enforce a pre-broadcast fee cap. Live fee measurements against the
-intended workspace remain a release gate; mocked receipts do not establish real fees.
-An over-ceiling landed transaction remains refused with its evidence and holds retained
-for investigation, rather than being labelled proof of nonexecution.
+The same verification rule applies to fees outside the allowed range.
 
 PDA leases survive approval expiry until authoritative nonexecution or request
 recording. Reservation extension and expiry cleanup lock the same reservation row;
@@ -249,17 +241,9 @@ The worker re-reads open work about every two seconds for the first two minutes.
 Unchanged provider approval waits then back off from 15 to 60 seconds. Other
 unchanged waits back off to 300 seconds. Worker availability, backlog and
 provider responses also affect latency. Open work past its deadline emits
-`sdp_api_custody_async_overdue`. A 404 after an uncertain create retains the
-execution and reservation. A read-only preflight failure is definitely unsent.
-
-The chain watcher has no durable async-execution subscription yet. A follow-up
-can retain vault watches across restarts and wake this same driver on chain
-hints, keeping provider polling for off-chain approvals and refusals. Failed
-provider outcomes retain valid hashes for correlation. Cancellation continues
-to rely on Fireblocks' verdict and nonce management.
-
-Live policy and broadcast validation remain release checks, including
-confirmation of the Managed sandbox workspace's owner and designated signer.
+`sdp_api_custody_async_overdue`. If a dispatch still lacks a provider result
+five minutes after the approval deadline, the worker flags it for investigation,
+directs the caller to support and keeps reconciling the original reservation.
 
 ## Legacy obligations at rollout
 
