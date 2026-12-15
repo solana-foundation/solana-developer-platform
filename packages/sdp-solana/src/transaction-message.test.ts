@@ -69,12 +69,14 @@ function compiledMessage(version: 0 | 1, instructions: readonly Instruction[]) {
 }
 
 /** A v1 message's total priority fee; Kit 7 types its getter for version-1 messages only. */
-function priorityFeeLamports(message: TransactionMessage): unknown {
+function priorityFeeLamports(message: TransactionMessage): bigint | undefined {
   if (!("config" in message)) return undefined;
   const { config } = message;
-  return typeof config === "object" && config !== null && "priorityFeeLamports" in config
-    ? config.priorityFeeLamports
-    : undefined;
+  if (typeof config !== "object" || config === null || !("priorityFeeLamports" in config)) {
+    return undefined;
+  }
+  const fee = config.priorityFeeLamports;
+  return typeof fee === "bigint" ? fee : undefined;
 }
 
 describe("buildTransactionMessage", () => {
