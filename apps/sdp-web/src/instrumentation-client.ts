@@ -4,7 +4,7 @@
 
 import { sentryDataCollection, sentryScrubbingHooks } from "@sdp/redaction/sentry";
 import * as Sentry from "@sentry/nextjs";
-import { SENTRY_TUNNEL_PATH } from "@/lib/sentry-tunnel";
+import { sentryBrowserTunnel } from "@/lib/sentry-tunnel";
 
 const sentryDsn =
   process.env.NODE_ENV === "development" || process.env.NEXT_PUBLIC_DISABLE_SENTRY === "1"
@@ -16,9 +16,7 @@ if (sentryDsn) {
     dsn: sentryDsn,
     environment: process.env.NEXT_PUBLIC_VERCEL_ENV,
 
-    // Same-origin, so ad blockers that block sentry.io don't drop events. The
-    // proxy forwards the body alone; the browser sends no cookies either.
-    tunnel: SENTRY_TUNNEL_PATH,
+    tunnel: sentryBrowserTunnel(),
     transportOptions: { fetchOptions: { credentials: "omit" } },
 
     // Add optional integrations for additional features
