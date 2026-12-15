@@ -1,39 +1,12 @@
 import type { Metadata } from "next";
-import localFont from "next/font/local";
 import { AppToaster } from "@/components/app-toaster";
 import { ThemeProvider } from "@/contexts/theme-context";
 import { I18nProvider } from "@/i18n/provider";
 import { getI18nRequest, getRequestTimeZone, getTranslations } from "@/i18n/server";
 import { TimeZoneProvider } from "@/i18n/time-zone";
+import { APP_FONT_VARIABLES } from "./fonts";
 import "./globals.css";
 import Script from "next/script";
-
-// The design's faces, from the design-tokens package so a Storybook loads the same files.
-// tokens.css reads the two variables on :root, so every page sets its text in them.
-const seasonSans = localFont({
-  src: [
-    {
-      path: "../../../../packages/sdp-design-tokens/src/assets/fonts/SeasonSans-Regular.woff2",
-      weight: "400",
-      style: "normal",
-    },
-    {
-      path: "../../../../packages/sdp-design-tokens/src/assets/fonts/SeasonSans-Medium.woff2",
-      weight: "500",
-      style: "normal",
-    },
-  ],
-  variable: "--font-season-sans",
-  display: "swap",
-});
-
-const geistMono = localFont({
-  src: "../../../../packages/sdp-design-tokens/src/assets/fonts/GeistMono-Variable-latin.woff2",
-  weight: "100 900",
-  style: "normal",
-  variable: "--font-geist-mono",
-  display: "swap",
-});
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations();
@@ -76,11 +49,7 @@ export default async function RootLayout({
   ]);
 
   return (
-    <html
-      lang={locale}
-      className={`${seasonSans.variable} ${geistMono.variable}`}
-      suppressHydrationWarning
-    >
+    <html lang={locale} className={APP_FONT_VARIABLES} suppressHydrationWarning>
       <head>
         {process.env.NODE_ENV === "development" && (
           // react-grab lets developers select page context for coding agents

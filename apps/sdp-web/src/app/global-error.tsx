@@ -1,11 +1,18 @@
 "use client";
 
+import { Button } from "@sdp/ui/button";
 import * as Sentry from "@sentry/nextjs";
 import { useEffect, useState } from "react";
+import { ErrorPanel } from "@/components/error-panel";
+import { ThemeProvider } from "@/contexts/theme-context";
 import { type AppLocale, defaultLocale, isAppLocale, localeCookieName } from "@/i18n/config";
 import { englishSourceMessages } from "@/i18n/locales/en";
 import { loadMessages, type Messages } from "@/i18n/messages";
 import { translate } from "@/i18n/translate";
+import { APP_FONT_VARIABLES } from "./fonts";
+// Next renders this page as its own document, without the root layout's styles, faces or theme,
+// so it brings each of them itself.
+import "./globals.css";
 
 function resolveClientLocale(): AppLocale {
   const cookieLocale = document.cookie
@@ -26,10 +33,11 @@ function resolveClientLocale(): AppLocale {
 
 export default function GlobalError({
   error,
-  reset,
+  retry,
 }: {
   error: Error & { digest?: string };
-  reset: () => void;
+  /** Fetches the failed segments again and re-renders them; `reset` would replay the failure. */
+  retry: () => void;
 }) {
   const [eventId, setEventId] = useState<string | null>(null);
   const [locale, setLocale] = useState<AppLocale>(defaultLocale);
@@ -60,20 +68,35 @@ export default function GlobalError({
   }, [error]);
 
   return (
-    <html lang={locale}>
+    <html className={APP_FONT_VARIABLES} lang={locale} suppressHydrationWarning>
       <body>
-        <main>
-          <h1>{translate(messages, "Error.viewTitle")}</h1>
-          <p>{translate(messages, "Error.viewDescription")}</p>
-          <button onClick={() => reset()} type="button">
-            {translate(messages, "Error.tryAgain")}
-          </button>
-          {eventId ? (
-            <button onClick={() => Sentry.showReportDialog({ eventId })} type="button">
-              {translate(messages, "Error.reportIssue")}
-            </button>
-          ) : null}
-        </main>
+        <ThemeProvider>
+          <main className="flex min-h-dvh items-center justify-center p-6">
+            <ErrorPanel
+              description={translate(messages, "Error.viewDescription")}
+              headingLevel="h1"
+              reference={
+                error.digest
+                  ? translate(messages, "Error.reference", { digest: error.digest })
+                  : undefined
+              }
+              title={translate(messages, "Error.viewTitle")}
+            >
+              <Button onClick={() => retry()} type="button">
+                {translate(messages, "Error.tryAgain")}
+              </Button>
+              {eventId ? (
+                <Button
+                  onClick={() => Sentry.showReportDialog({ eventId })}
+                  type="button"
+                  variant="secondary"
+                >
+                  {translate(messages, "Error.reportIssue")}
+                </Button>
+              ) : null}
+            </ErrorPanel>
+          </main>
+        </ThemeProvider>
       </body>
     </html>
   );
