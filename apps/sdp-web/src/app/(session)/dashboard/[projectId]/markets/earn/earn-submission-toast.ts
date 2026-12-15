@@ -133,9 +133,9 @@ function custodyApprovalToast(
  * The toast for a submission as it stands. It loads only while SDP's own pipeline moves the work
  * and its watch is live; waiting on a person (a custody approval, a wallet signature) or on the
  * provider, or once the watch has gone cold, it says the same in a toast that stays until it is
- * updated or dismissed, since a loading toast can be neither closed nor timed out. Once its reads
- * stop or fail, that toast says the status could not be refreshed, as the record does. An error
- * on work that still runs warns, over the wait it leaves.
+ * updated or dismissed, since a loading toast can be neither closed nor timed out. An error on
+ * work that still runs warns over the wait it leaves. Otherwise, once its reads stop or fail, it
+ * says the status could not be refreshed, as the record does.
  *
  * @param operation - The submission's operation, as last observed.
  * @param outcome - Its outcome (`earnDepositOutcome`, `earnWithdrawOutcome`).
@@ -189,11 +189,11 @@ export function earnSubmissionToast(
       }
     }
   }
-  if (watch.readFailed) {
-    return { ...waiting, kind: "warning", note: t("DashboardEarn.core.refreshFailed") };
-  }
   if (operation.error !== null) {
     return { ...waiting, kind: "warning", note: operation.error.message, detail: note };
+  }
+  if (watch.readFailed) {
+    return { ...waiting, kind: "warning", note: t("DashboardEarn.core.refreshFailed") };
   }
   return {
     ...waiting,

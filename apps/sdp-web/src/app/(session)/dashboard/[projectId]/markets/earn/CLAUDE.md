@@ -310,16 +310,17 @@ The browser's clock (`useClientNow`), not a read, closes an approval at its
 deadline (`approvalWindowClosed`, no link), since the toast outlives its watch.
 A `wait` before dispatch is confirmed, or with an error, shows its reason
 instead of the deposit or payout note, and an error on unfinished work warns
-with its message over that reason. Once the observer stops reading the work
-(three reads omitted it) or its reads fail, that toast says what the record does
-(`refreshFailed`) instead of loading. Landed, failed or ended is its last toast,
-on the toaster's timer, with View transaction once it landed. Leaving the
-project dismisses it and closing it ends the watch. A shell that unmounts with
-none mounted again by the next task (the tab left every project) closes every
-followed toast, since no watch is left to finish one, while StrictMode's remount
-keeps them. While its toast loads, the record's verb for it spins
-(`useEarnSubmissionsMoving`) and keeps its words: the design reads Depositing,
-but a loading button never says "…ing".
+with its message over that reason, even once reads stop. Otherwise, once the
+observer stops reading the work (three reads omitted it) or its reads fail, a
+toast that names no person's step says what the record does (`refreshFailed`)
+instead of loading. Landed, failed or ended is its last toast, on the toaster's
+timer, with View transaction once it landed. Leaving the project dismisses it
+and closing it ends the watch. A shell that unmounts with none mounted again by
+the next task (the tab left every project) closes every followed toast, since no
+watch is left to finish one, while StrictMode's remount keeps them. While its
+toast loads, the record's verb for it spins (`useEarnSubmissionsMoving`) and
+keeps its words: the design reads Depositing, but a loading button never says
+"…ing".
 
 ## Operations and recovery
 

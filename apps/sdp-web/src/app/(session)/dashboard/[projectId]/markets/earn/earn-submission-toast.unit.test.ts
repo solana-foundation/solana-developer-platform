@@ -241,14 +241,17 @@ describe("earnSubmissionToast", () => {
         error: { code: "SERVICE_UNAVAILABLE", message },
         nextAction: { type: "wait", reason },
       });
-      expect(earnSubmissionToast(unconfirmed, depositing, LIVE, FORMAT)).toEqual({
-        kind: "warning",
-        title: "Depositing 250 USDC",
-        note: message,
-        detail: reason,
-        action: undefined,
-        final: false,
-      });
+      // The error and its instructions outlast a failed refresh: they are what the user acts on.
+      for (const watch of [LIVE, READ_FAILED]) {
+        expect(earnSubmissionToast(unconfirmed, depositing, watch, FORMAT)).toEqual({
+          kind: "warning",
+          title: "Depositing 250 USDC",
+          note: message,
+          detail: reason,
+          action: undefined,
+          final: false,
+        });
+      }
     }
   );
 
