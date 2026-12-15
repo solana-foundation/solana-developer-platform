@@ -14,6 +14,7 @@ import {
   type PaymentSubscriptionStatus,
   paymentSubscriptionCollectionAttemptMetadataSchema,
 } from "@sdp/types/payments";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
 import {
   getPaymentApiError,
@@ -233,7 +234,7 @@ export function subscriptionMerchantActions(
   const planActive = plan?.status === "active";
   const due =
     subscription.nextCollectionDueAt !== null &&
-    Date.parse(subscription.nextCollectionDueAt) <= now;
+    parseStoredTimestamp(subscription.nextCollectionDueAt) <= now;
   if (planActive && isDirectSubscriptionCollectible(subscription.status) && due) {
     actions.push("collect");
   }
@@ -242,21 +243,26 @@ export function subscriptionMerchantActions(
   return actions;
 }
 
-/** The newest attempt, by when it was due, then when it was written. */
+/**
+ * The newest attempt, by when it was due, then when it was written, compared as instants. An
+ * attempt with an unreadable time never replaces one already picked.
+ */
 export function latestCollectionAttempt(
   attempts: readonly PaymentSubscriptionCollectionAttempt[]
 ): PaymentSubscriptionCollectionAttempt | null {
-  let latest: PaymentSubscriptionCollectionAttempt | null = null;
+  let latest: {
+    attempt: PaymentSubscriptionCollectionAttempt;
+    due: number;
+    created: number;
+  } | null = null;
   for (const attempt of attempts) {
-    if (
-      latest === null ||
-      attempt.dueAt > latest.dueAt ||
-      (attempt.dueAt === latest.dueAt && attempt.createdAt > latest.createdAt)
-    ) {
-      latest = attempt;
+    const due = parseStoredTimestamp(attempt.dueAt);
+    const created = parseStoredTimestamp(attempt.createdAt);
+    if (latest === null || due > latest.due || (due === latest.due && created > latest.created)) {
+      latest = { attempt, due, created };
     }
   }
-  return latest;
+  return latest?.attempt ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -277,10 +283,17 @@ export interface SubscriptionCounterpartyAccountView {
   label: string | null;
 }
 
-export type SubscriptionPlanDestinationView =
-  | { kind: "wallet"; label: string; address: string | null }
-  | { kind: "counterparty_account"; label: string; address: string | null }
-  | { kind: "none" };
+const subscriptionPlanDestinationViewSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("wallet"), label: z.string(), address: z.string().nullable() }),
+  z.object({
+    kind: z.literal("counterparty_account"),
+    label: z.string(),
+    address: z.string().nullable(),
+  }),
+  z.object({ kind: z.literal("none") }),
+]);
+
+export type SubscriptionPlanDestinationView = z.infer<typeof subscriptionPlanDestinationViewSchema>;
 
 /** A contact account as the page names it: the contact, then the account's label when it has one. */
 export function subscriptionCounterpartyAccountLabel(

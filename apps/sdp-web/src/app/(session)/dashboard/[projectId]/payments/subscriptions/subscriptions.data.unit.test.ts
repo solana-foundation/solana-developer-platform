@@ -364,6 +364,16 @@ describe("latestCollectionAttempt", () => {
     ).toBe("retry");
     expect(latestCollectionAttempt([])).toBeNull();
   });
+
+  it("compares times as instants, whatever their precision or offset", () => {
+    expect(
+      latestCollectionAttempt([
+        attempt("offset", "2026-11-01T05:30:00+05:30", "2026-11-01T00:00:00Z"),
+        attempt("later", "2026-11-01T00:00:00.000Z", "2026-11-01T00:00:00.001Z"),
+        attempt("unreadable", "not a time", "not a time"),
+      ])?.id
+    ).toBe("later");
+  });
 });
 
 describe("fetchSubscriptionPlans", () => {
