@@ -138,10 +138,11 @@ export async function scanGcpCredentialContainers(
     result[cleared ? "cleaned" : "skipped"] += 1;
     checkDeadline();
   }
-  async function cleanupPending(
+  async function prepareForOrphanCleanup(
     owner: CredentialSecretContainerRow,
+    rows: RetainedProviderCredentialSecretRow[],
     handled: Set<string>
-  ): Promise<void> {
+  ): Promise<boolean> {
     // Exact retained refs remain retryable even when list omits an already-destroyed version.
     const pending = await store.listPendingDestructions(owner, 25);
     checkDeadline();
@@ -155,6 +156,14 @@ export async function scanGcpCredentialContainers(
         failure(owner, error, row.secret_version_ref);
       }
     }
+    checkDeadline();
+    // A writer may still adopt its version. Cancellation or finalization decides
+    // whether a subsequent tick needs an inventory at all.
+    if (rows.some((row) => row.status === "creating")) {
+      result.skipped += 1;
+      return false;
+    }
+    return true;
   }
 
   async function cleanupListedVersion(
@@ -207,32 +216,10 @@ export async function scanGcpCredentialContainers(
     checkDeadline();
   }
 
-  async function scan(owner: CredentialSecretContainerRow): Promise<void> {
-    await store.cancelStaleCreations(owner);
-    checkDeadline();
-    const rows = await store.listContainerCredentials(owner.secret_ref);
-    assertContainerOwnership(owner, rows);
-    checkDeadline();
-    const initial = rows.find((row) => row.id === owner.id);
-    if (!initial) throw new Error("Missing credential container owner");
-    if (initial.initial_cleanup === "inventory") {
-      await store.importLegacyConfirmations(owner);
-      checkDeadline();
-    }
-    const handled = new Set<string>();
-    await cleanupPending(owner, handled);
-
-    checkDeadline();
-    // A writer may still adopt its version. Cancellation or finalization decides
-    // whether a subsequent tick needs an inventory at all.
-    if (rows.some((row) => row.status === "creating")) {
-      result.skipped += 1;
-      return;
-    }
-    if (initial.initial_cleanup === "fireblocks_key") {
-      await cleanupFireblocksKey(owner, rows, handled);
-    }
-    if (initial.initial_cleanup !== "inventory" && !rows.some((row) => row.unknown_write)) return;
+  async function cleanupInventory(
+    owner: CredentialSecretContainerRow,
+    handled: Set<string>
+  ): Promise<boolean> {
     const versions = await listCredentialVersions(env, owner.secret_ref, signal);
     checkDeadline();
     // Decisions use a fresh primary-DB snapshot AFTER the inventory.
@@ -251,13 +238,40 @@ export async function scanGcpCredentialContainers(
       }
     }
     checkDeadline();
-    if (
-      initial.initial_cleanup === "inventory" &&
-      !failed.has(owner.secret_ref) &&
-      !credentials.some((row) => row.status === "creating")
-    ) {
-      await store.completeInitialCleanup(owner, now);
+    return !failed.has(owner.secret_ref) && !credentials.some((row) => row.status === "creating");
+  }
+
+  async function scan(owner: CredentialSecretContainerRow): Promise<void> {
+    await store.cancelStaleCreations(owner);
+    checkDeadline();
+    const rows = await store.listContainerCredentials(owner.secret_ref);
+    assertContainerOwnership(owner, rows);
+    checkDeadline();
+    const initial = rows.find((row) => row.id === owner.id);
+    if (!initial) throw new Error("Missing credential container owner");
+    const handled = new Set<string>();
+    switch (initial.initial_cleanup) {
+      case "inventory":
+        await store.importLegacyConfirmations(owner);
+        checkDeadline();
+        if (!(await prepareForOrphanCleanup(owner, rows, handled))) return;
+        if (await cleanupInventory(owner, handled)) {
+          await store.completeInitialCleanup(owner, now);
+        }
+        return;
+      case "fireblocks_key":
+        if (!(await prepareForOrphanCleanup(owner, rows, handled))) return;
+        await cleanupFireblocksKey(owner, rows, handled);
+        break;
+      case "none":
+        if (!(await prepareForOrphanCleanup(owner, rows, handled))) return;
+        break;
+      default: {
+        const unhandled: never = initial.initial_cleanup;
+        throw new Error(`Unhandled initial credential cleanup: ${String(unhandled)}`);
+      }
     }
+    if (rows.some((row) => row.unknown_write)) await cleanupInventory(owner, handled);
   }
 
   if (expired()) return { ...result, deadlineReached: true, deferred: 0 };
