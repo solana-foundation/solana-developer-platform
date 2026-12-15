@@ -5,7 +5,16 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
-import { type Operation, operationResponseSchema } from "@sdp/types/operations";
+import {
+  isTerminalOperationStatus,
+  type Operation,
+  operationResponseSchema,
+} from "@sdp/types/operations";
+import {
+  ONCHAIN_TRANSFER_SETTLED_STATUSES,
+  ONCHAIN_TRANSFER_STATUSES,
+  TRANSFER_CHAIN_VERDICT_STATUSES,
+} from "@sdp/types/payments";
 import { z } from "zod";
 import { parseDashboardPathname, projectHref } from "@/lib/dashboard-project-path";
 import { rehearsals, rehearse } from "./rehearsal";
@@ -309,7 +318,7 @@ const transferSchema = z.object({
     destination: z.string(),
     token: z.string(),
     amount: z.string(),
-    status: z.string(),
+    status: z.enum(ONCHAIN_TRANSFER_STATUSES),
     signature: z.string().nullable(),
     fireblocks: z.object({
       transactionId: identifier.nullable(),
@@ -384,10 +393,13 @@ for (const step of ["sol", "usdc"] as const) {
       }
       const current = async () =>
         transferSchema.parse(await get(`payments/transfers/${id}`)).transfer;
+      let settled = transfer;
       await expect
-        .poll(async () => (await current()).status, confirmation)
-        .toMatch(/^(confirmed|finalized|failed)$/);
-      const settled = await current();
+        .poll(async () => {
+          settled = await current();
+          return TRANSFER_CHAIN_VERDICT_STATUSES.some((status) => status === settled.status);
+        }, confirmation)
+        .toBe(true);
       expect(settled).toMatchObject({
         id,
         custodyWalletId: wallet.id,
@@ -397,7 +409,7 @@ for (const step of ["sol", "usdc"] as const) {
         amount: amounts[step],
         fireblocks: { status: "COMPLETED" },
       });
-      expect(settled.status).toMatch(/^(confirmed|finalized)$/);
+      expect(ONCHAIN_TRANSFER_SETTLED_STATUSES).toContain(settled.status);
       const providerId = identifier.parse(settled.fireblocks.transactionId);
       if (transfer.fireblocks.transactionId)
         assert.equal(transfer.fireblocks.transactionId, providerId);
@@ -611,6 +623,7 @@ for (const scenario of ["review", "deposit", "withdraw", ...rehearsals] as const
         operationResponseSchema.parse(await get(`operations/${id}`)).operation;
       let providerId: string | undefined;
       let deadlineMs: number | undefined;
+      let final = submitted;
       // Submit usually just queues work. GET negotiates the approval deadline.
       // A fast auto-approval can legitimately skip this state.
       await expect
@@ -635,10 +648,10 @@ for (const scenario of ["review", "deposit", "withdraw", ...rehearsals] as const
               await expect(confirm).toHaveCount(0);
             }
           }
-          return operation.status;
+          final = operation;
+          return isTerminalOperationStatus(operation.status);
         }, confirmation)
-        .toMatch(/^(completed|failed|cancelled)$/);
-      const final = await current();
+        .toBe(true);
       expect(final).toMatchObject({
         id,
         environment: "sandbox",

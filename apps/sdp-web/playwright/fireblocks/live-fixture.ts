@@ -2,6 +2,7 @@ import { createPrivateKey, randomUUID } from "node:crypto";
 import { open, readFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
+import { ONCHAIN_TRANSFER_STATUSES } from "@sdp/types/payments";
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import {
@@ -63,7 +64,7 @@ const transferSchema = z.object({
   destination: address,
   token: z.string(),
   amount: solAmount,
-  status: z.string(),
+  status: z.enum(ONCHAIN_TRANSFER_STATUSES),
   signature: z.string().nullable(),
   fireblocks: z
     .object({

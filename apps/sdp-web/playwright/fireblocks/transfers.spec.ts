@@ -1,4 +1,8 @@
 import { expect, test } from "@playwright/test";
+import {
+  ONCHAIN_TRANSFER_SETTLED_STATUSES,
+  TRANSFER_CHAIN_VERDICT_STATUSES,
+} from "@sdp/types/payments";
 import { projectHref } from "@/lib/dashboard-project-path";
 import { loadLiveFixture } from "./live-fixture";
 
@@ -93,15 +97,27 @@ test("native SOL transfer reflects the decision of a 2-of-3 Fireblocks quorum @t
     expect(await approvals.vote("A", intent, fireblocksId, "approve")).toBe("already-approved");
     await assertPartialQuorum();
 
-    if (config.scenario === "approve") {
+    if (config.scenario === "approve")
       expect(await approvals.vote("B", intent, fireblocksId, "approve")).toBe("submitted");
-      await expect
-        .poll(async () => (await sdp.get(id)).status, {
+    if (config.scenario === "reject")
+      expect(await approvals.vote("B", intent, fireblocksId, "reject")).toBe("submitted");
+
+    let settled = submitted;
+    await expect
+      .poll(
+        async () => {
+          settled = await sdp.get(id);
+          return TRANSFER_CHAIN_VERDICT_STATUSES.some((status) => status === settled.status);
+        },
+        {
           timeout: config.terminalTimeoutMs,
           intervals: [5_000, 15_000],
-        })
-        .toMatch(/^(confirmed|finalized)$/);
-      const settled = await sdp.get(id);
+        }
+      )
+      .toBe(true);
+
+    if (config.scenario === "approve") {
+      expect(ONCHAIN_TRANSFER_SETTLED_STATUSES).toContain(settled.status);
       if (!settled.signature) throw new Error("Confirmed SDP transfer has no signature");
       expect(settled.fireblocks).toMatchObject({
         transactionId: fireblocksId,
@@ -113,14 +129,7 @@ test("native SOL transfer reflects the decision of a 2-of-3 Fireblocks quorum @t
       await expect.poll(() => sdp.settledOnChain(signature), { timeout: 40_000 }).toBe(true);
       await expect(page.getByText(/^COMPLETED(?: · [A-Z_]+)?$/)).toBeVisible({ timeout: 45_000 });
     } else {
-      if (config.scenario === "reject")
-        expect(await approvals.vote("B", intent, fireblocksId, "reject")).toBe("submitted");
-      await expect
-        .poll(async () => (await sdp.get(id)).status, {
-          timeout: config.terminalTimeoutMs,
-          intervals: [5_000, 15_000],
-        })
-        .toBe("failed");
+      expect(settled.status).toBe("failed");
       const provider = await approvals.transaction("A", intent);
       if (config.scenario === "reject") {
         expect(provider.status).toMatch(/^(CANCELLED|REJECTED)$/);
