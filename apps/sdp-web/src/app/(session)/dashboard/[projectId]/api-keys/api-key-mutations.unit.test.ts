@@ -6,7 +6,7 @@ import {
   sentDashboardRequests,
   stubDashboardFetch,
 } from "@/test/dashboard-fetch";
-import { type ApiKeyAuthoringDraft, createApiKeyAuthoringDraft } from "./api-key-authoring";
+import type { ApiKeyAuthoringDraft } from "./api-key-authoring";
 import {
   type ApiKeySectionPatch,
   createApiKey,
@@ -29,9 +29,12 @@ function sent(fetchMock: Parameters<typeof sentDashboardRequests>[0]) {
 
 function draft(overrides: Partial<ApiKeyAuthoringDraft>): ApiKeyAuthoringDraft {
   return {
-    ...createApiKeyAuthoringDraft(),
     name: " Payouts worker ",
+    expiresAt: "",
+    walletScope: "all",
+    selectedWalletIds: [],
     grants: ["transfers.execute"],
+    allowedIps: "",
     ...overrides,
   };
 }

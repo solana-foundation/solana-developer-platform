@@ -26,6 +26,7 @@ import { trackFireblocksProposals } from "@/services/custody/fireblocks-proposal
 import { eraseExpiredFireblocksCsrs } from "@/services/custody/fireblocks-registration.service";
 import { checkDueProviderPolicies } from "@/services/custody/provider-policy";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
+import { scanGcpCredentialContainers } from "@/services/jobs/provider-credential-container-cleanup";
 import { reconcileFireblocksProposals } from "@/services/jobs/reconcile-fireblocks-proposals";
 import { ProviderCredentialSecretCleanupStore } from "@/services/stores/provider-credential-secret-cleanup.store";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
@@ -652,7 +653,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     ).toEqual({ provider_credential_id: connected.providerCredential.id });
   });
 
-  it("resolves only the owned wallet, under its stored address, without calling Fireblocks", async () => {
+  it("resolves only the owned async wallet and refuses a sync signer without calling Fireblocks", async () => {
     const fetch = providerResponse();
     const connected = await connect(PROJECT_ID);
     // The observation follows setup in the background; the periodic queue does the same work.
@@ -667,19 +668,25 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     fetch.mockImplementation(async () => fromProvider({ addresses: [{ address: OTHER_ADDRESS }] }));
     await inSandboxScope(async () => {
       const resolver = new CustodyRuntimeTargets(getDb(env), testEnv);
-      const signer = await resolver.signer<"payments">(
-        { organizationId: ORGANIZATION_ID, projectId: PROJECT_ID, custodyWalletId: wallet.id },
-        "payments.transfer"
-      );
-      expect(signer.address).toBe(ADDRESS);
+      const ref = {
+        organizationId: ORGANIZATION_ID,
+        projectId: PROJECT_ID,
+        custodyWalletId: wallet.id,
+      };
+      const handle = await resolver.asyncTransactionHandle<"earn">(ref, "earn.withdraw");
+      expect(handle?.address).toBe(ADDRESS);
+      await expect(resolver.signer<"earn">(ref, "earn.withdraw")).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        details: { reason: "async_custody_required" },
+      });
       await expect(
-        resolver.signer<"payments">(
+        resolver.signer<"earn">(
           {
             organizationId: ORGANIZATION_ID,
             projectId: `${PROJECT_ID}_production`,
             custodyWalletId: wallet.id,
           },
-          "payments.transfer"
+          "earn.withdraw"
         )
       ).rejects.toMatchObject({ code: "WALLET_NOT_FOUND" });
       expect(fetch).not.toHaveBeenCalled();
@@ -820,6 +827,12 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     expect(await csrStatuses([fields.signingKeyId])).toEqual({
       [fields.signingKeyId]: "archived",
     });
+    const now = new Date(Date.now() + 60_000);
+    expect((await scanGcpCredentialContainers(testEnv, { now })).cleaned).toBe(1);
+    expect(safeProxy.destroyed).toEqual([csr.key_version_ref]);
+    expect(safeProxy.liveVersions(secretRef)).toEqual([`${secretRef}/versions/2`]);
+    expect(await cleanup.listDueContainers(new Date(now.getTime() + 300_000), 10)).toEqual([]);
+    expect(safeProxy.spies.list).not.toHaveBeenCalled();
   });
 });
 

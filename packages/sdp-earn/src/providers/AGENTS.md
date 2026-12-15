@@ -25,6 +25,8 @@ not product-specific HTTP routes.
 - A stored strategy's `paused` or operator-owned `deprecated` status stops new
   deposits and preserves exits. No strategy-status mutation endpoint exists;
   do not invent one or treat a credential removal as a pause.
+  See [Pause and resume deposits (SA-7)](https://app.notion.com/421d36dad52d8170ac7dd36260cbcbc4)
+  in the Earn security appendix.
 - Earn has no per-organization provider entitlement. Stale
   `providerOverrides.earn` values are ignored. Credentials and real cluster
   deployment remain execution prerequisites.
@@ -145,7 +147,18 @@ stored AUM can remain after failed refreshes.
 A provider outage does not replace a successful figure with zero or a cached
 failure. The last successful snapshot stays authoritative until a later
 successful snapshot replaces it; this policy does not promise live TVL between
-refreshes. A later qualifying figure restores eligibility without a shelf edit,
+refreshes. Mainnet admission trusts a figure only while it is recent
+(`areEarnFiguresFresh`, `apps/sdp-api/src/services/earn/strategy-figure-freshness.ts`):
+15 minutes for a row the metrics refresh covers, 2 hours otherwise, measured
+from `metrics_observed_at`. An older figure refuses as `stale_tvl`, and
+default discovery drops it.
+
+Figures never move backwards. The catalogue sync and the metrics refresh both
+write them, each stamped with when its provider read started, and the
+repository applies a write only if no stored figure was read later (migration
+0278). An older catalogue pass also cannot change a row a newer pass wrote,
+delisting included. Every `earn_strategies` write goes through
+`earn.repository.postgres.ts`; `earn-strategy-writes.test.ts` fails otherwise. A later qualifying figure restores eligibility without a shelf edit,
 provided all other deposit gates still pass. Providers stay independently
 subject to the shelf and execution controls above.
 

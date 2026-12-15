@@ -48,6 +48,7 @@ export function toEarnVaultTransactionPlan(plan: KaminoInstructionPlan): EarnVau
       })
     ),
     lookupTables: plan.lookupTables.map(String),
+    lookupTableIfOversized: plan.lookupTableIfOversized,
     assetIdentity: {
       depositTokenMint: String(plan.assetIdentity.depositTokenMint),
       shareMint: String(plan.assetIdentity.shareMint),
@@ -257,9 +258,8 @@ export class KaminoVaultDirectClient
   /**
    * The live exit quote (`supportsVaultWithdrawQuote`), the exit twin of
    * `quoteVaultDeposit` with the same posture: a read, blocking conditions
-   * returned as data. The figure is conservative for an exit split across
-   * reserves (see `quotes.ts`), and nothing enforces it on chain: the kvault
-   * withdraw instruction takes only a share amount.
+   * returned as data. The estimate prices each redemption separately.
+   * kvault accepts only a share amount and enforces no payout floor.
    */
   async quoteVaultWithdrawal(
     ctx: EarnRuntimeContext,

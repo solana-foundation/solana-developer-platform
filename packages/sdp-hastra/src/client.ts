@@ -34,6 +34,7 @@ import type {
   EarnVaultWithdrawQuoteProvider,
 } from "@sdp/earn/types";
 import { hastraDeployment } from "@sdp/types/hastra-programs";
+import { JUPITER_AGGREGATOR_PROGRAM_ID } from "@sdp/types/jupiter-swap-programs";
 import { CLUSTER_BY_SDP_ENVIRONMENT, type SolanaCluster } from "@sdp/types/well-known-tokens";
 import { address } from "@solana/kit";
 import type { HastraClusterConfig } from "./addresses";
@@ -60,7 +61,6 @@ import {
   HASTRA_PAR_MINIMUM_ASSET_ATOMS,
   HASTRA_PAR_MINIMUM_ASSETS,
   HASTRA_SWAP_COMPUTE_UNIT_LIMIT,
-  JUPITER_AGGREGATOR_PROGRAM_ID,
   TOKEN_DECIMALS,
 } from "./constants";
 import { SdpHastraError } from "./errors";

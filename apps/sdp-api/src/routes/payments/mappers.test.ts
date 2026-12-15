@@ -1,8 +1,9 @@
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import type { PaymentSubscriptionCollectionAttemptRow } from "@/db/repositories/payment-subscriptions.repository";
 import type { PaymentTransferRow } from "@/db/repositories/payments.repository";
-import { mapTransferRow } from "./mappers";
+import { mapCollectionAttemptRow, mapTransferRow } from "./mappers";
 
 const SALE_REFERENCE = "826ca171-dd61-46e8-bfa1-8a22c7372f64";
 
@@ -89,6 +90,33 @@ describe("mapTransferRow payout and confirmation", () => {
     });
   });
 
+  it("serializes legacy transfer and payout timestamps as UTC milliseconds", () => {
+    const observedAt = "2026-10-20T01:06:32.066+02:00";
+    const row = offrampRow({
+      created_at: "2026-10-19 23:01:00.626",
+      updated_at: "2026-10-20T04:37:00+05:30",
+      block_time: "2026-10-19 23:06:00",
+      confirmed_at: "2026-10-19T23:07:00Z",
+      provider_data: {
+        providerSettlement: {
+          reference: SALE_REFERENCE,
+          observedAt,
+          receivedAmount: "20.82",
+          receivedCurrency: "USD",
+        },
+      },
+    });
+
+    expect(onTheWire(row)).toMatchObject({
+      createdAt: "2026-10-19T23:01:00.626Z",
+      updatedAt: "2026-10-19T23:07:00.000Z",
+      blockTime: "2026-10-19T23:06:00.000Z",
+      confirmedAt: "2026-10-19T23:07:00.000Z",
+      fiatPayout: { reportedAt: "2026-10-19T23:06:32.066Z" },
+    });
+    expect(row.provider_data.providerSettlement).toMatchObject({ observedAt });
+  });
+
   it("omits the payout when the settlement belongs to another provider transaction", () => {
     const row = offrampRow({ provider_reference: "a-later-sale" });
     expect(onTheWire(row)).not.toHaveProperty("fiatPayout");
@@ -111,7 +139,7 @@ describe("mapTransferRow payout and confirmation", () => {
   it("shows a delivery hold, and drops a hold the provider's next report cleared", () => {
     const hold = {
       reason: "amount_mismatch",
-      checkedAt: "2026-10-19T23:30:00.000Z",
+      checkedAt: "2026-10-19 23:30:00",
       reportedAmount: "20",
       observedAmount: "0.5",
     };
@@ -123,7 +151,9 @@ describe("mapTransferRow payout and confirmation", () => {
       confirmed_at: null,
       provider_data: { deliveryMismatch: hold },
     });
-    expect(mapTransferRow(held)).toMatchObject({ deliveryMismatch: hold });
+    expect(mapTransferRow(held)).toMatchObject({
+      deliveryMismatch: { ...hold, checkedAt: "2026-10-19T23:30:00.000Z" },
+    });
     expect(onTheWire({ ...held, provider_data: { deliveryMismatch: null } })).not.toHaveProperty(
       "deliveryMismatch"
     );
@@ -131,7 +161,52 @@ describe("mapTransferRow payout and confirmation", () => {
 
   it("omits confirmedAt until the transfer is confirmed", () => {
     const row = offrampRow({ status: "settling", confirmed_at: null });
-    expect(onTheWire(row)).not.toHaveProperty("confirmedAt");
+    const wire = onTheWire(row);
+    expect(wire).not.toHaveProperty("confirmedAt");
+    expect(wire.blockTime).toBeNull();
+  });
+
+  it("rejects an unreadable stored timestamp", () => {
+    expect(() => mapTransferRow(offrampRow({ created_at: "unreadable" }))).toThrow(RangeError);
+  });
+});
+
+describe("mapCollectionAttemptRow", () => {
+  it("serializes attempt and retry timestamps and preserves an absent attempt time", () => {
+    const row: PaymentSubscriptionCollectionAttemptRow = {
+      id: "psca_mapper",
+      organization_id: "org_mapper",
+      project_id: "prj_mapper",
+      subscription_id: "psub_mapper",
+      transfer_id: null,
+      token: WELL_KNOWN_TOKENS.USDC.symbol,
+      amount: "25",
+      due_at: "2026-10-19 23:07:00",
+      attempted_at: "2026-10-20T04:38:00+05:30",
+      status: "pending",
+      signature: null,
+      error: null,
+      metadata: {
+        source: "retry",
+        initialSource: "automated",
+        recurringPaymentId: "recurring_mapper",
+        initiatedByKeyId: null,
+        transferId: null,
+        error: "Retry later",
+        retryAfterAt: "2026-10-19T23:09:00Z",
+      },
+      created_at: "2026-10-19 23:07:00.002",
+      updated_at: "2026-10-19T23:08:00Z",
+    };
+
+    expect(mapCollectionAttemptRow(row)).toMatchObject({
+      dueAt: "2026-10-19T23:07:00.000Z",
+      attemptedAt: "2026-10-19T23:08:00.000Z",
+      metadata: { ...row.metadata, retryAfterAt: "2026-10-19T23:09:00.000Z" },
+      createdAt: "2026-10-19T23:07:00.002Z",
+      updatedAt: "2026-10-19T23:08:00.000Z",
+    });
+    expect(mapCollectionAttemptRow({ ...row, attempted_at: null }).attemptedAt).toBeNull();
   });
 });
 

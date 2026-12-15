@@ -16,7 +16,6 @@ import type {
   EarnDiscoveryResponse,
   EarnPositionsResponse,
 } from "@sdp/types/earn-core";
-import { findEarnProviderId } from "@sdp/types/provider-access";
 import type { z } from "zod";
 import { getDb } from "@/db/client";
 import { createEarnCompositionsRepository } from "@/db/repositories/earn-compositions.repository";
@@ -27,8 +26,6 @@ import {
 } from "@/db/repositories/earn-movements.repository";
 import { getAuth, requireProjectId } from "@/lib/auth";
 import { badRequest, internalError, notFound } from "@/lib/errors";
-import { isEarnVaultSponsorshipEnabled } from "@/lib/feature-flags";
-import { decodeKeysetCursor } from "@/lib/keyset-cursor";
 import { success } from "@/lib/response";
 import type { AppContext } from "@/routes/earn/context";
 import { getEarnRepository } from "@/routes/earn/context";
@@ -64,6 +61,7 @@ import {
 } from "@/services/earn/jurisdiction-gate";
 import { resolveVaultBalanceReadContext } from "@/services/earn/vault-balance-read-context";
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
+import { isEarnPositionFeeSponsored } from "@/services/earn/vault-sponsorship";
 import type { Env } from "@/types/env";
 import { parseDiscoveredEarnPositionLocator } from "./discovered-position";
 import { buildDiscoveredEarnPositionRows } from "./position-discovery";
@@ -189,21 +187,10 @@ export async function listEarnDiscovery(c: AppContext) {
 }
 
 function newestFirst(left: EarnPositionRow, right: EarnPositionRow): number {
-  return right.created_at.localeCompare(left.created_at) || right.id.localeCompare(left.id);
-}
-
-function positionCursor(value: string, discover: boolean | undefined): VaultPositionCursor | null {
-  const durable = decodeVaultPositionCursor(value);
-  if (durable || !discover) return durable;
-  const decoded = decodeKeysetCursor(value);
-  if (
-    !decoded ||
-    !parseDiscoveredEarnPositionLocator(decoded.id) ||
-    !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(decoded.value) ||
-    !Number.isFinite(Date.parse(decoded.value))
-  )
-    return null;
-  return { createdAt: decoded.value, id: decoded.id };
+  // Use the same comparison as the continuation bound for mixed-case discovery IDs.
+  if (left.created_at !== right.created_at) return left.created_at > right.created_at ? -1 : 1;
+  if (left.id === right.id) return 0;
+  return left.id > right.id ? -1 : 1;
 }
 
 /** Merge independently scoped sources before applying their shared page limit. */
@@ -303,7 +290,12 @@ export async function readEarnPositions(
   const auth = getAuth(c);
   const projectId = requireProjectId(c);
   const { environment, cluster } = currentClusterScope();
-  const before = query.before ? positionCursor(query.before, query.discover) : null;
+  const before = query.before
+    ? decodeVaultPositionCursor(
+        query.before,
+        (id) => query.discover === true && parseDiscoveredEarnPositionLocator(id) !== null
+      )
+    : null;
   if (query.before && !before) throw badRequest("Invalid Earn position pagination cursor");
   const includeCustody = query.sourceType !== "address" && query.ownerAddress === undefined;
   const allWallets = includeCustody ? await listReadableEarnWallets(c, auth, projectId) : [];
@@ -329,6 +321,7 @@ export async function readEarnPositions(
       .map(({ id, publicKey }) => [id, publicKey] as const)
       .sort(([left], [right]) => left.localeCompare(right)),
     c.env.EARN_VAULT_FEE_SPONSORSHIP_ENABLED,
+    c.env.EARN_JUPITER_LEND_SPONSORSHIP_ENABLED,
     Boolean(c.env.KORA_DEVNET_URL?.trim()),
     Boolean(c.env.KORA_MAINNET_URL?.trim()),
   ]);
@@ -474,16 +467,19 @@ async function loadEarnPositions(
     discoveryCatalogue ?? (visible.some((row) => row.strategy_id == null) ? readCatalogue() : []),
   ]);
   const strategyIds = earnStrategyIdsByInstrument(strategies);
+  const custodyWallets = new Map<string | null, ReadableWallets[number]>(
+    wallets.map((wallet) => [wallet.id, wallet])
+  );
   const positions: EarnCorePosition[] = visible.map((row) => {
     const holding = holdingsById.get(row.id);
     if (!holding) throw internalError("Earn position is missing its instrument identity");
     return projectEarnCorePosition(row, holding, live.get(row.id), {
       discovered: discoveredIds.has(row.id),
-      feeSponsored: isEarnVaultSponsorshipEnabled(c.env, {
-        cluster,
-        provider: findEarnProviderId(row.provider),
-        movement: "earn.withdraw",
-      }),
+      feeSponsored: isEarnPositionFeeSponsored(
+        c.env,
+        row.provider,
+        custodyWallets.get(row.custody_wallet_id)
+      ),
       strategyIds,
       principal: settledPrincipalOf(principals, row.id),
     });

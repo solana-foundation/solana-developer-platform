@@ -621,6 +621,23 @@ describe("payment transfer batches", () => {
     }
   );
 
+  it.each([EXECUTE_PATH, `${BATCHES_PATH}/estimate`])(
+    "refuses async-only wallets at %s before pricing or creating a batch",
+    async (path) => {
+      const recipient = await seedRecipientAccount(WALLET_A);
+      await getDb(env).execute("UPDATE custody_wallets SET provider = 'fireblocks' WHERE id = ?", [
+        TEST_CUSTODY_WALLET_ID,
+      ]);
+      const error = await readError(
+        await postBatchRequest(path, [{ ...recipient, amount: "0.1" }], {}),
+        400
+      );
+      expect(error.message).toContain("async transaction execution");
+      expect(rpc.calls).toEqual([]);
+      expect(await countBatches()).toBe(0);
+    }
+  );
+
   it("estimates a batch's transactions and the network fee of every one", async () => {
     rpc.answer("getFeeForMessage", { context: { slot: 1 }, value: 5000 });
     const recipients = await seedTwoChunkRecipients();
@@ -1042,6 +1059,38 @@ describe("payment transfer batches", () => {
 
     expect(error.code).toBe("CONFLICT");
     expect(error.message).toBe("Transfer batch wallet identity is inconsistent");
+  });
+
+  it("returns UTC milliseconds for legacy batch and recipient timestamps", async () => {
+    const recipient = await seedRecipientAccount(WALLET_A);
+    const { batch } = await readBatch(await sendBatch([{ ...recipient, amount: "0.1" }]));
+    await getDb(env).batch([
+      getDb(env)
+        .prepare("UPDATE payment_transfer_batches SET created_at = ?, updated_at = ? WHERE id = ?")
+        .bind("2026-10-19 23:01:00", "2026-10-20T04:37:00+05:30", batch.id),
+      getDb(env)
+        .prepare(
+          "UPDATE payment_transfer_recipients SET created_at = ?, updated_at = ? WHERE batch_id = ?"
+        )
+        .bind("2026-10-19 23:02:00", "2026-10-20T04:36:00+05:30", batch.id),
+    ]);
+
+    const response = await getBatch(batch.id);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      data: {
+        batch: {
+          createdAt: "2026-10-19T23:01:00.000Z",
+          updatedAt: "2026-10-19T23:07:00.000Z",
+        },
+        recipients: [
+          {
+            createdAt: "2026-10-19T23:02:00.000Z",
+            updatedAt: "2026-10-19T23:06:00.000Z",
+          },
+        ],
+      },
+    });
   });
 
   it("keeps exact persisted batch history readable after the wallet becomes inactive", async () => {

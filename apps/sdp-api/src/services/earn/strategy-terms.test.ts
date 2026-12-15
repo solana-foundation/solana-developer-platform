@@ -1,15 +1,38 @@
 import { AmountError } from "@sdp/solana/amount";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
-import { strategyOutputFloor, strategySharesForTokenAmount } from "./strategy-terms";
+import {
+  assertStrategyTokenAmount,
+  StrategyOutputTooSmallError,
+  strategyOutputFloor,
+  strategySharesForTokenAmount,
+} from "./strategy-terms";
 
 describe("strategy execution amounts", () => {
+  it("uses the actual mint scale and accepts trailing zeros at the u64 limit", () => {
+    const mint = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
+    expect(() =>
+      assertStrategyTokenAmount({ mint, value: "18446744073709.5516150" }, "deposit")
+    ).not.toThrow();
+    expect(() =>
+      assertStrategyTokenAmount({ mint, value: "18446744073709.551616" }, "deposit")
+    ).toThrow("too large");
+  });
+
+  it("leaves exits from an unknown mint to live share sizing without admitting new deposits", () => {
+    const amount = { mint: "unlisted", value: "1.000000001" };
+    expect(() => assertStrategyTokenAmount(amount, "deposit")).toThrow("unsupported");
+    expect(() => assertStrategyTokenAmount(amount, "withdraw")).not.toThrow();
+  });
+
   it("rounds output protection down at the actual mint scale", () => {
     expect(strategyOutputFloor("1.000001", 6, 50)).toBe("0.995");
     expect(strategyOutputFloor("1.000001", 6, 0)).toBe("1.000001");
   });
 
   it("rejects floors with no positive atomic unit", () => {
-    expect(() => strategyOutputFloor("0.000001", 6, 1)).toThrow("too small");
+    expect(() => strategyOutputFloor("0.000001", 6, 1)).toThrow(StrategyOutputTooSmallError);
+    expect(strategyOutputFloor("0.000001", 6, 0)).toBe("0.000001");
     expect(() => strategyOutputFloor("1", 6, 501)).toThrow("slippageBps");
   });
 

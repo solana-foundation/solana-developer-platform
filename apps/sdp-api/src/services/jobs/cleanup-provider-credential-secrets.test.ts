@@ -17,7 +17,6 @@ const secretRefOf = (id: string) => `projects/sdp-test/secrets/sdp-provider-cred
 const versionRefOf = (id: string) => `${secretRefOf(id)}/versions/1`;
 const credentialStateSchema = z.object({
   status: z.enum(PROVIDER_CREDENTIAL_STATUSES),
-  encrypted_secret_payload: z.string().nullable(),
   secret_retention_expires_at: z.string().nullable(),
 });
 let safeProxy: ReturnType<typeof stubSafeProxyCredentials>;
@@ -29,41 +28,36 @@ const USER_ID = "usr_credential_cleanup";
 async function insertCredential(params: {
   id: string;
   status?: "creating" | "pending" | "active" | "failed_validation" | "retired" | "deactivated";
-  backend?: "encrypted_db" | "gcp_secret_manager";
   retentionExpiresAt?: string | null;
   rotatedFromId?: string | null;
   createdAt?: string;
 }): Promise<void> {
-  const backend = params.backend ?? "encrypted_db";
   const status = params.status ?? "retired";
-  const gcp = backend === "gcp_secret_manager";
   await getDb(env)
     .prepare(
       `INSERT INTO provider_credentials (
-         id, organization_id, project_id, provider, label, scope, source, storage_backend,
-         secret_ref, secret_version_ref, encrypted_secret_payload, credential_fingerprint, status,
+         id, organization_id, project_id, provider, label, scope, source,
+         secret_ref, secret_version_ref, credential_fingerprint, status,
          rotated_from_provider_credential_id, secret_retention_expires_at,
          deactivated_at, created_by, created_at, secret_next_scan_at
        ) VALUES (
-         ?, ?, ?, 'privy', 'Privy', 'project', 'stored', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::timestamptz
+         ?, ?, ?, 'privy', 'Privy', 'project', 'stored', ?, ?, ?, ?, ?, ?, ?, ?, ?,
+         '2020-01-01T00:00:00.000Z'::timestamptz
        )`
     )
     .bind(
       params.id,
       ORGANIZATION_ID,
       PROJECT_ID,
-      backend,
-      gcp ? secretRefOf(params.id) : null,
-      gcp && status !== "creating" ? versionRefOf(params.id) : null,
-      gcp ? null : "v2.ciphertext",
+      secretRefOf(params.id),
+      status === "creating" ? null : versionRefOf(params.id),
       `sha256:${params.id}`,
       status,
       params.rotatedFromId ?? null,
       params.retentionExpiresAt ?? null,
       status === "deactivated" ? "2026-09-04T10:00:00.000Z" : null,
       USER_ID,
-      params.createdAt ?? new Date().toISOString(),
-      gcp ? "2020-01-01T00:00:00.000Z" : null
+      params.createdAt ?? new Date().toISOString()
     )
     .run();
 }
@@ -71,7 +65,7 @@ async function insertCredential(params: {
 async function credentialState(id: string) {
   return credentialStateSchema.parse(
     await getDb(env).queryOne(
-      `SELECT status, encrypted_secret_payload, secret_retention_expires_at
+      `SELECT status, secret_retention_expires_at
        FROM provider_credentials WHERE id = ?`,
       [id]
     )
@@ -128,7 +122,6 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
     const logWarning = vi.spyOn(rootLogger, "warn").mockImplementation(() => rootLogger);
     await insertCredential({
       id: "pcred_no_budget",
-      backend: "gcp_secret_manager",
       retentionExpiresAt: "2020-01-01T00:00:00.000Z",
     });
     await expect(
@@ -141,33 +134,26 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
     expect((await credentialState("pcred_no_budget")).secret_retention_expires_at).not.toBeNull();
   });
 
-  it("keeps unreadable retention deadlines while cleaning valid encrypted and GCP credentials", async () => {
-    const expiredGcp = "pcred_valid_legacy_gcp";
-    const expiredDb = "pcred_valid_legacy_db";
-    const unknownGcp = "pcred_unknown_gcp";
-    const unknownDb = "pcred_unknown_db";
-    await insertCredential({
-      id: expiredGcp,
-      backend: "gcp_secret_manager",
-      retentionExpiresAt: "2020-01-01 00:00:00",
-    });
-    await insertCredential({ id: expiredDb, retentionExpiresAt: "2020-01-01T01:00:00+01:00" });
-    await insertCredential({
-      id: unknownGcp,
-      backend: "gcp_secret_manager",
-      retentionExpiresAt: "unreadable",
-    });
-    await insertCredential({ id: unknownDb, retentionExpiresAt: "unreadable" });
-    safeProxy.seedVersion(secretRefOf(expiredGcp));
-    safeProxy.seedVersion(secretRefOf(unknownGcp));
+  it("keeps unreadable retention deadlines while cleaning valid ones", async () => {
+    const expiredLegacy = "pcred_valid_legacy";
+    const expiredOffset = "pcred_valid_offset";
+    const unknown = "pcred_unknown";
+    await insertCredential({ id: expiredLegacy, retentionExpiresAt: "2020-01-01 00:00:00" });
+    await insertCredential({ id: expiredOffset, retentionExpiresAt: "2020-01-01T01:00:00+01:00" });
+    await insertCredential({ id: unknown, retentionExpiresAt: "unreadable" });
+    for (const id of [expiredLegacy, expiredOffset, unknown]) {
+      safeProxy.seedVersion(secretRefOf(id));
+    }
 
     await expect(cleanupRetiredProviderCredentialSecrets(env)).resolves.toMatchObject({
       cleaned: 2,
       failed: 0,
     });
-    expect(safeProxy.destroyed).toEqual([versionRefOf(expiredGcp)]);
-    expect((await credentialState(unknownGcp)).secret_retention_expires_at).toBe("unreadable");
-    expect((await credentialState(unknownDb)).encrypted_secret_payload).toBe("v2.ciphertext");
+    expect([...safeProxy.destroyed].sort()).toEqual([
+      versionRefOf(expiredLegacy),
+      versionRefOf(expiredOffset),
+    ]);
+    expect((await credentialState(unknown)).secret_retention_expires_at).toBe("unreadable");
   });
 
   it("cancels only abandoned creations with a readable UTC age", async () => {
@@ -177,7 +163,6 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
     await insertCredential({
       id,
       status: "creating",
-      backend: "gcp_secret_manager",
       createdAt: legacyAgo(3),
     });
     for (const [otherId, createdAt] of [
@@ -187,7 +172,6 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
       await insertCredential({
         id: otherId,
         status: "creating",
-        backend: "gcp_secret_manager",
         createdAt,
       });
     }
@@ -208,7 +192,7 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
 
   it("retries destruction after failed initial validation despite its failed connection", async () => {
     const id = "pcred_rejected_initial";
-    await insertCredential({ id, status: "failed_validation", backend: "gcp_secret_manager" });
+    await insertCredential({ id, status: "failed_validation" });
     safeProxy.seedVersion(secretRefOf(id));
     await insertConnection("ccn_rejected_initial", id);
     await getDb(env).execute(
@@ -227,7 +211,6 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
     for (const id of ["pcred_budget_first", "pcred_budget_second"]) {
       await insertCredential({
         id,
-        backend: "gcp_secret_manager",
         retentionExpiresAt: "2020-01-01T00:00:00.000Z",
       });
       safeProxy.seedVersion(secretRefOf(id));
@@ -251,7 +234,6 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
         organizationId: ORGANIZATION_ID,
         containerOwnerCredentialId: "pcred_budget_first",
         provider: "privy",
-        storageBackend: "gcp_secret_manager",
         reason: "cleanup_deadline_reached",
         outcome: "scan_incomplete",
       },
@@ -282,25 +264,6 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
     ]);
   });
 
-  it("atomically clears an expired encrypted-db secret and its retention marker", async () => {
-    await insertCredential({
-      id: "pcred_expired_encrypted",
-      retentionExpiresAt: "2020-01-01T00:00:00.000Z",
-    });
-
-    await expect(cleanupRetiredProviderCredentialSecrets(env)).resolves.toEqual({
-      cleaned: 1,
-      skipped: 0,
-      failed: 0,
-    });
-    await expect(credentialState("pcred_expired_encrypted")).resolves.toEqual({
-      status: "retired",
-      encrypted_secret_payload: null,
-      secret_retention_expires_at: null,
-    });
-    expect(safeProxy.spies.destroy).not.toHaveBeenCalled();
-  });
-
   it("retains a future rollback target only while its direct child is active", async () => {
     await insertCredential({
       id: "pcred_future_predecessor",
@@ -311,15 +274,14 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
       status: "active",
       rotatedFromId: "pcred_future_predecessor",
     });
+    safeProxy.seedVersion(secretRefOf("pcred_future_predecessor"));
 
     await expect(cleanupRetiredProviderCredentialSecrets(env)).resolves.toEqual({
       cleaned: 0,
-      skipped: 0,
+      skipped: 1,
       failed: 0,
     });
-    expect((await credentialState("pcred_future_predecessor")).encrypted_secret_payload).toBe(
-      "v2.ciphertext"
-    );
+    expect(safeProxy.destroyed).toEqual([]);
 
     await getDb(env)
       .prepare(
@@ -329,54 +291,19 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
       )
       .bind("pcred_active_child")
       .run();
+    await makeCleanupDue("pcred_future_predecessor");
 
     await expect(cleanupRetiredProviderCredentialSecrets(env)).resolves.toEqual({
       cleaned: 1,
       skipped: 0,
       failed: 0,
     });
-    expect((await credentialState("pcred_future_predecessor")).encrypted_secret_payload).toBeNull();
-  });
-
-  it("cleans an expired predecessor even while its direct child is active", async () => {
-    await insertCredential({
-      id: "pcred_expired_predecessor",
-      retentionExpiresAt: "2020-01-01T00:00:00.000Z",
-    });
-    await insertCredential({
-      id: "pcred_current_child",
-      status: "active",
-      rotatedFromId: "pcred_expired_predecessor",
-    });
-
-    await expect(cleanupRetiredProviderCredentialSecrets(env)).resolves.toEqual({
-      cleaned: 1,
-      skipped: 0,
-      failed: 0,
-    });
-  });
-
-  it("does not clean a credential referenced by a non-deactivated connection", async () => {
-    await insertCredential({
-      id: "pcred_still_referenced",
-      retentionExpiresAt: "2020-01-01T00:00:00.000Z",
-    });
-    await insertConnection("conn_credential_cleanup", "pcred_still_referenced");
-
-    await expect(cleanupRetiredProviderCredentialSecrets(env)).resolves.toEqual({
-      cleaned: 0,
-      skipped: 0,
-      failed: 0,
-    });
-    expect((await credentialState("pcred_still_referenced")).encrypted_secret_payload).toBe(
-      "v2.ciphertext"
-    );
+    expect(safeProxy.destroyed).toEqual([versionRefOf("pcred_future_predecessor")]);
   });
 
   it("destroys the exact GCP version before clearing the retention marker", async () => {
     await insertCredential({
       id: "pcred_expired_gcp",
-      backend: "gcp_secret_manager",
       retentionExpiresAt: "2020-01-01T00:00:00.000Z",
     });
     safeProxy.seedVersion(secretRefOf("pcred_expired_gcp"));
@@ -397,7 +324,6 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
     const retentionExpiresAt = new Date(Date.now() + 1_500).toISOString();
     await insertCredential({
       id: predecessorId,
-      backend: "gcp_secret_manager",
       retentionExpiresAt,
     });
     await insertCredential({ id: currentId, status: "active", rotatedFromId: predecessorId });
@@ -463,7 +389,6 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
     const connectionId = "conn_cleanup_wins";
     await insertCredential({
       id: predecessorId,
-      backend: "gcp_secret_manager",
       retentionExpiresAt: "2020-01-01T00:00:00.000Z",
     });
     await insertCredential({ id: currentId, status: "active", rotatedFromId: predecessorId });
@@ -502,12 +427,10 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
     const logError = vi.spyOn(rootLogger, "error").mockImplementation(() => rootLogger);
     await insertCredential({
       id: "pcred_a_failure",
-      backend: "gcp_secret_manager",
       retentionExpiresAt: "2020-01-01T00:00:00.000Z",
     });
     await insertCredential({
       id: "pcred_b_success",
-      backend: "gcp_secret_manager",
       retentionExpiresAt: "2020-01-01T00:00:00.000Z",
     });
     safeProxy.seedVersion(secretRefOf("pcred_b_success"));
@@ -524,7 +447,6 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
       expect.objectContaining({
         containerOwnerCredentialId: "pcred_a_failure",
         provider: "privy",
-        storageBackend: "gcp_secret_manager",
         secretVersionRef: versionRefOf("pcred_a_failure"),
         reason: "secret_cleanup_failed",
       }),
@@ -540,7 +462,6 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
     await insertCredential({
       id,
       status: "deactivated",
-      backend: "gcp_secret_manager",
       retentionExpiresAt,
     });
     safeProxy.seedVersion(secretRefOf(id));
@@ -577,7 +498,6 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
       await insertCredential({
         id: candidateId,
         status: "pending",
-        backend: "gcp_secret_manager",
         rotatedFromId: predecessorId,
       });
       const credentialStore = new ProviderCredentialStore(getDb(env));
@@ -625,7 +545,6 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
     await insertCredential({
       id,
       status: "deactivated",
-      backend: "gcp_secret_manager",
       retentionExpiresAt,
     });
     await insertConnection("conn_referenced_deactivated_root", id);
@@ -648,7 +567,6 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
     await insertCredential({
       id,
       status: "deactivated",
-      backend: "gcp_secret_manager",
       retentionExpiresAt,
     });
     safeProxy.spies.destroy.mockImplementationOnce(async () => {
@@ -672,7 +590,6 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
   it("does not clear a GCP marker that changed while the destroy was in flight", async () => {
     await insertCredential({
       id: "pcred_gcp_cas",
-      backend: "gcp_secret_manager",
       retentionExpiresAt: "2020-01-01T00:00:00.000Z",
     });
     safeProxy.spies.destroy.mockImplementationOnce(async () => {
@@ -694,10 +611,9 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
 
   it("processes at most 25 rows per tick", async () => {
     for (let index = 0; index < 26; index += 1) {
-      await insertCredential({
-        id: `pcred_batch_${index.toString().padStart(2, "0")}`,
-        retentionExpiresAt: "2020-01-01T00:00:00.000Z",
-      });
+      const id = `pcred_batch_${index.toString().padStart(2, "0")}`;
+      await insertCredential({ id, retentionExpiresAt: "2020-01-01T00:00:00.000Z" });
+      safeProxy.seedVersion(secretRefOf(id));
     }
 
     await expect(cleanupRetiredProviderCredentialSecrets(env)).resolves.toEqual({
@@ -712,42 +628,26 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
     expect(required(remaining).count).toBe(1);
   });
 
-  it("does not let 25 persistently failing rows starve later cleanup", async () => {
-    safeProxy.spies.destroy.mockRejectedValue(new Error("persistent Safe Proxy failure"));
+  it("does not let 25 failing containers starve a later one", async () => {
     for (let index = 0; index < 25; index += 1) {
-      const id = `pcred_failure_${index.toString().padStart(2, "0")}`;
       await insertCredential({
-        id,
-        backend: "gcp_secret_manager",
+        id: `pcred_failure_${index.toString().padStart(2, "0")}`,
         retentionExpiresAt: "2020-01-01T00:00:00.000Z",
       });
-      await getDb(env)
-        .prepare(
-          "UPDATE provider_credentials SET updated_at = '2020-01-01T00:00:00.000Z' WHERE id = ?"
-        )
-        .bind(id)
-        .run();
+      safeProxy.spies.destroy.mockRejectedValueOnce(new Error("Safe Proxy failure"));
     }
-    await insertCredential({
-      id: "pcred_later_encrypted",
-      retentionExpiresAt: "2020-01-01T00:00:00.000Z",
-    });
-    await getDb(env)
-      .prepare(
-        "UPDATE provider_credentials SET updated_at = '2020-01-02T00:00:00.000Z' WHERE id = ?"
-      )
-      .bind("pcred_later_encrypted")
-      .run();
+    await insertCredential({ id: "pcred_later", retentionExpiresAt: "2020-01-01T00:00:00.000Z" });
+    safeProxy.seedVersion(secretRefOf("pcred_later"));
 
     await expect(cleanupRetiredProviderCredentialSecrets(env)).rejects.toThrow(
       "failed for 25 row(s)"
     );
-    expect((await credentialState("pcred_later_encrypted")).secret_retention_expires_at).toBeNull();
-    await expect(cleanupRetiredProviderCredentialSecrets(env)).resolves.toMatchObject({
-      cleaned: 0,
+    expect((await credentialState("pcred_later")).secret_retention_expires_at).not.toBeNull();
+    await expect(cleanupRetiredProviderCredentialSecrets(env)).resolves.toEqual({
+      cleaned: 1,
+      skipped: 0,
       failed: 0,
     });
-
-    expect((await credentialState("pcred_later_encrypted")).secret_retention_expires_at).toBeNull();
+    expect(safeProxy.destroyed).toEqual([versionRefOf("pcred_later")]);
   });
 });

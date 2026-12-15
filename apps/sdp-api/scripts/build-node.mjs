@@ -81,6 +81,7 @@ const entryPoints = {
   // jurisdiction correction) via the backoffice-ops Cloud Run job, apart from the incident page.
   "backoffice-ops": "scripts/backoffice-ops.ts",
   // Explicit, audited recovery for finalized Earn releases with unavailable provider event evidence.
+  "resolve-earn-custody": "scripts/resolve-earn-custody.ts",
   "recover-redemption-release": "scripts/recover-redemption-release.ts",
   "link-wisdomtree-wallet": "scripts/link-wisdomtree-wallet.ts",
 };

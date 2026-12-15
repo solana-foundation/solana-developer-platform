@@ -1,10 +1,12 @@
 import type { ByokCustodyProvider, ProviderCredentialStatus } from "@sdp/types/custody";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { asTransactionalClient, getDb } from "@/db/client";
+import { CustodyAsyncTransactionsRepository } from "@/db/repositories/custody-async-transactions.repository";
 import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
 import { getLogger } from "@/runtime/logger";
 import { DeletedOrganizationSecretsStore } from "@/services/stores/deleted-organization-secrets.store";
 import { TEST_CUSTODY_PUBLIC_KEY } from "@/test/fixtures/custody";
+import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { testCredentialFingerprint } from "@/test/helpers/custody-connections";
 import { env as baseEnv } from "@/test/helpers/env";
 import {
@@ -38,27 +40,23 @@ function versionRef(id: string) {
 async function insertCredential(params: {
   id: string;
   provider: "privy" | "fireblocks" | "helius_rings";
-  backend: "encrypted_db" | "gcp_secret_manager";
   status?: Extract<ProviderCredentialStatus, "active" | "retired">;
   retentionExpiresAt?: string | null;
 }) {
-  const gcp = params.backend === "gcp_secret_manager";
-  const scanned = gcp && params.provider !== "helius_rings";
+  const scanned = params.provider !== "helius_rings";
   await db().execute(
     `INSERT INTO provider_credentials (
-       id, organization_id, project_id, provider, label, scope, source, storage_backend,
-       secret_ref, secret_version_ref, encrypted_secret_payload, credential_fingerprint, status,
+       id, organization_id, project_id, provider, label, scope, source,
+       secret_ref, secret_version_ref, credential_fingerprint, status,
        secret_retention_expires_at, created_by, secret_next_scan_at
-     ) VALUES (?, ?, ?, ?, 'Test', 'project', 'stored', ?, ?, ?, ?, ?, ?, ?, ?, ?::timestamptz)`,
+     ) VALUES (?, ?, ?, ?, 'Test', 'project', 'stored', ?, ?, ?, ?, ?, ?, ?::timestamptz)`,
     [
       params.id,
       ORG,
       PROJECT,
       params.provider,
-      params.backend,
-      gcp ? secretRef(params.id) : null,
-      gcp ? versionRef(params.id) : null,
-      gcp ? null : "v2.ciphertext",
+      secretRef(params.id),
+      versionRef(params.id),
       testCredentialFingerprint(params.provider, params.id),
       params.status ?? "active",
       params.retentionExpiresAt ?? null,
@@ -95,7 +93,7 @@ async function insertCustodyConnection(
 
 /** One of every secret kind SDP stores for an organization. */
 async function seedSecrets() {
-  await insertCredential({ id: "cred_fb", provider: "fireblocks", backend: "gcp_secret_manager" });
+  await insertCredential({ id: "cred_fb", provider: "fireblocks" });
   await insertCustodyConnection("conn_fb", "cred_fb", "fireblocks");
   await db().execute(
     `INSERT INTO custody_wallets
@@ -109,17 +107,12 @@ async function seedSecrets() {
   await insertCredential({
     id: "cred_privy_retired",
     provider: "privy",
-    backend: "gcp_secret_manager",
     status: "retired",
     retentionExpiresAt: "2999-01-01T00:00:00.000Z",
   });
-  await insertCredential({ id: "cred_privy_db", provider: "privy", backend: "encrypted_db" });
-  await insertCustodyConnection("conn_privy", "cred_privy_db", "privy");
-  await insertCredential({
-    id: "cred_rings",
-    provider: "helius_rings",
-    backend: "gcp_secret_manager",
-  });
+  await insertCredential({ id: "cred_privy", provider: "privy" });
+  await insertCustodyConnection("conn_privy", "cred_privy", "privy");
+  await insertCredential({ id: "cred_rings", provider: "helius_rings" });
   await db().execute(
     `INSERT INTO helius_rings_connections
        (id, organization_id, project_id, name, provider_credential_id,
@@ -191,11 +184,10 @@ async function credentials() {
   return db().queryMany<{
     id: string;
     status: ProviderCredentialStatus;
-    encrypted_secret_payload: string | null;
     secret_version_ref: string | null;
     secret_retention_expires_at: string | null;
   }>(
-    `SELECT id, status, encrypted_secret_payload, secret_version_ref, secret_retention_expires_at
+    `SELECT id, status, secret_version_ref, secret_retention_expires_at
      FROM provider_credentials WHERE organization_id = ? ORDER BY id`,
     [ORG]
   );
@@ -231,7 +223,7 @@ async function holdRetirementPastItsCheck() {
   });
   const blocker = db()
     .transaction(async (tx) => {
-      await tx.execute("SELECT id FROM provider_credentials WHERE id = 'cred_privy_db' FOR UPDATE");
+      await tx.execute("SELECT id FROM provider_credentials WHERE id = 'cred_privy' FOR UPDATE");
       locked();
       await held;
     })
@@ -241,7 +233,7 @@ async function holdRetirementPastItsCheck() {
     });
   await acquired;
   const retirement = retireOrganizationSecrets(env, ORG);
-  await untilLockBlocked("encrypted_secret_payload = NULL");
+  await untilLockBlocked("SET status = 'deactivated', deactivated_at = sdp_iso_now(),");
   return {
     retirement: blocker.then(() => retirement),
     release,
@@ -258,7 +250,7 @@ let safeProxy: ReturnType<typeof stubSafeProxyCredentials>;
 beforeEach(async () => {
   vi.restoreAllMocks();
   safeProxy = stubSafeProxyCredentials();
-  for (const id of ["cred_fb", "cred_privy_retired", "cred_rings"]) {
+  for (const id of ["cred_fb", "cred_privy", "cred_privy_retired", "cred_rings"]) {
     safeProxy.seedVersion(secretRef(id));
   }
   await seedTestDatabase(env);
@@ -319,7 +311,7 @@ describe("retireOrganizationSecrets", () => {
         "deleted_organization_secrets_blocked_by_unreadable_deadlines"
       );
       expect(await credentials()).toContainEqual(
-        expect.objectContaining({ id: "cred_privy_db", encrypted_secret_payload: null })
+        expect.objectContaining({ id: "cred_privy", status: "deactivated" })
       );
 
       // The held secret remains visible after all actionable work moved.
@@ -374,9 +366,10 @@ describe("retireOrganizationSecrets", () => {
         secret_retention_expires_at: expect.any(String),
       }),
       expect.objectContaining({
-        id: "cred_privy_db",
+        id: "cred_privy",
         status: "deactivated",
-        encrypted_secret_payload: null,
+        secret_version_ref: versionRef("cred_privy"),
+        secret_retention_expires_at: expect.any(String),
       }),
       expect.objectContaining({
         id: "cred_privy_retired",
@@ -448,7 +441,12 @@ describe("retireOrganizationSecrets", () => {
     await cleanupRetiredProviderCredentialSecrets(env);
     expect(await retireOrphanedSecrets(env)).toEqual({ retired: 1, failed: 0 });
     expect([...safeProxy.destroyed].sort()).toEqual(
-      [versionRef("cred_fb"), versionRef("cred_privy_retired"), versionRef("cred_rings")].sort()
+      [
+        versionRef("cred_fb"),
+        versionRef("cred_privy"),
+        versionRef("cred_privy_retired"),
+        versionRef("cred_rings"),
+      ].sort()
     );
     expect((await credentials()).filter((row) => row.secret_retention_expires_at !== null)).toEqual(
       []
@@ -529,6 +527,52 @@ describe("retireOrganizationSecrets", () => {
       expect.objectContaining({ id: "cred_fb", status: "deactivated" })
     );
   });
+
+  it("retains credentials until an async program call has a definitive outcome", async () =>
+    inSandboxScope(async () => {
+      await seedSecrets();
+      const executions = new CustodyAsyncTransactionsRepository(db(), {
+        organizationId: ORG,
+        projectId: PROJECT,
+      });
+      const row = await executions.prepare({
+        externalId: "async-deleted",
+        custodyWalletId: "wallet_fb",
+        movement: "earn.withdraw",
+        binding: {
+          provider: "fireblocks",
+          walletId: "fb_0",
+          sourceAddress: TEST_CUSTODY_PUBLIC_KEY,
+          account: { mode: "byok", connectionId: "conn_fb", accountFingerprint: "workspace" },
+        },
+        unsignedTransaction: "AQ==",
+        fingerprint: "prepared",
+        principal: null,
+        resolvedLookupAccounts: {},
+        approvalDeadline: new Date(Date.now() + 60_000),
+        reserve: null,
+      });
+      await markDeleted();
+      expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({
+        outcome: "awaiting_custody_work",
+      });
+      await executions.refused(row, "not_sent");
+      expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({ outcome: "retired" });
+      await expect(
+        executions.prepare({
+          externalId: "after-retirement",
+          custodyWalletId: "wallet_fb",
+          movement: "earn.withdraw",
+          binding: row.binding,
+          unsignedTransaction: "AQ==",
+          fingerprint: "prepared",
+          principal: null,
+          resolvedLookupAccounts: {},
+          approvalDeadline: row.approval_deadline,
+          reserve: null,
+        })
+      ).rejects.toThrow("Custody Connection is unavailable");
+    }));
 
   it("waits on an active transfer proposal and asks the recovery sweep to recheck it", async () => {
     await seedSecrets();
@@ -733,11 +777,17 @@ describe("retireDeletedOrganizationSecrets", () => {
     });
     await db().execute(
       `INSERT INTO provider_credentials (
-         id, organization_id, project_id, provider, label, scope, source, storage_backend,
-         encrypted_secret_payload, credential_fingerprint, status, created_by
-       ) VALUES ('cred_other', ?, ?, 'privy', 'Other', 'project', 'stored', 'encrypted_db',
-         'v2.other', ?, 'active', ?)`,
-      [other, `${PROJECT}_other`, testCredentialFingerprint("privy", "cred_other"), USER]
+         id, organization_id, project_id, provider, label, scope, source, secret_ref,
+         secret_version_ref, credential_fingerprint, status, created_by
+       ) VALUES ('cred_other', ?, ?, 'privy', 'Other', 'project', 'stored', ?, ?, ?, 'active', ?)`,
+      [
+        other,
+        `${PROJECT}_other`,
+        secretRef("cred_other"),
+        versionRef("cred_other"),
+        testCredentialFingerprint("privy", "cred_other"),
+        USER,
+      ]
     );
     await seedSecrets();
     await markDeleted();
@@ -745,9 +795,9 @@ describe("retireDeletedOrganizationSecrets", () => {
     expect(await retireDeletedOrganizationSecrets(env)).toMatchObject({ retired: 1 });
     expect(
       await db().queryOne(
-        "SELECT status, encrypted_secret_payload FROM provider_credentials WHERE id = 'cred_other'"
+        "SELECT status, secret_retention_expires_at FROM provider_credentials WHERE id = 'cred_other'"
       )
-    ).toEqual({ status: "active", encrypted_secret_payload: "v2.other" });
+    ).toEqual({ status: "active", secret_retention_expires_at: null });
   });
 
   it("retires an organization whose only secret is a CSR still generating its key", async () => {

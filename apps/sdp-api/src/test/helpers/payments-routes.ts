@@ -25,10 +25,7 @@ import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { testApiKey } from "@/test/helpers/api-keys";
 import { clerkAdminHeaders } from "@/test/helpers/clerk-member";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
-import {
-  seedTestPrivyConnection,
-  testSecretManagerCredential,
-} from "@/test/helpers/custody-connections";
+import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
 import { spyOnCustodySigner } from "@/test/helpers/custody-runtime-targets";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -238,7 +235,6 @@ export async function seedProjectPrivyWallet(tenant: {
     connectionId: `cconn_${tenant.custodyWalletId}`,
     credentialId: `pcred_${tenant.custodyWalletId}`,
     createdBy: tenant.createdBy,
-    stored: testSecretManagerCredential(`pcred_${tenant.custodyWalletId}`),
     providerAccountFingerprint: `sha256:${tenant.custodyWalletId}`,
     wallets: [
       {

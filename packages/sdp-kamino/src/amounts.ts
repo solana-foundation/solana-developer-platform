@@ -1,5 +1,5 @@
-import { acceptTokenAmount, TokenAmountError } from "@sdp/solana/amount";
-import { amountOutOfRange, amountTooPrecise, invalidAmount } from "./errors";
+import { acceptTokenAmount, TokenAmountError, tokenAmountRefusalMessage } from "@sdp/solana/amount";
+import { SdpKaminoError } from "./errors";
 
 /**
  * Amount validation at the MINT's precision.
@@ -58,9 +58,10 @@ export function acceptAtMintScale(field: string, value: string, decimals: number
     return acceptTokenAmount(value, decimals).canonical;
   } catch (error) {
     if (!(error instanceof TokenAmountError)) throw error;
-    if (error.reason === "too_precise") throw amountTooPrecise(field, value, decimals);
-    if (error.reason === "out_of_range") throw amountOutOfRange(field, value);
-    throw invalidAmount(field, value);
+    throw new SdpKaminoError(
+      "INVALID_AMOUNT",
+      tokenAmountRefusalMessage(field, error.reason, decimals)
+    );
   }
 }
 

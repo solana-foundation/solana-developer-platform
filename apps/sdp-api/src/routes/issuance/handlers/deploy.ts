@@ -1,4 +1,4 @@
-import { deriveAblListAddress, PACKET_DATA_SIZE } from "@sdp/issuance/mosaic/service";
+import { deriveAblListAddress } from "@sdp/issuance/mosaic/service";
 import { MintMetadataUpdateError } from "@sdp/issuance/mosaic/types";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { getAccountInfo, type ParsedTransaction, simulateTransaction } from "@sdp/rpc/solana";
@@ -820,7 +820,7 @@ export const prepareDeploy = async (c: ValidatedBodyContext<typeof legacyDeployT
   // after the create tx confirms. Lighter templates / short URIs keep the
   // single-tx fast path.
   let metadataUriFollowUp: { required: true; uri: string } | undefined;
-  if (Buffer.from(prepared.serializedTx, "base64").length > PACKET_DATA_SIZE) {
+  if (!prepared.withinSizeLimit) {
     prepared = await mosaic.prepareCreateToken({
       ...prepareOptions,
       metadata: buildMetadata(""),

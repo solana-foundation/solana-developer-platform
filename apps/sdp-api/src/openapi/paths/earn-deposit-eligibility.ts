@@ -14,7 +14,7 @@ export function registerEarnDepositEligibilityPath(registry: OpenAPIRegistry) {
     operationId: "getEarnDepositEligibility",
     summary: "Check deposit wallet eligibility",
     description:
-      "Checks the selected custody wallet and strategy in the authenticated project and environment. Requires earn.read and the caller's wallet binding. Returns an uncached advisory eligible verdict; never prepares, signs or submits a transaction. A gated issuer's own requirements decide the verdict, and unavailable or malformed chain or provider state fails closed with 503 and one generic reason that reveals no issuer registration, KYC or product details. Preparation and broadcast independently recheck live eligibility, including after custody approval. Withdrawals and settlement never consult this money-in check.",
+      "Checks the selected custody wallet and strategy in the authenticated project and environment. Requires earn.read and the caller's wallet binding. Returns an uncached advisory verdict without preparing, signing or submitting a transaction. An ineligible wallet returns 200 with eligible=false and a generic reason. Only an authorized dashboard session bound to the custody wallet can also receive restriction=fund_frozen. This means the issuer reports a freeze on the selected fund for that wallet or its fund token account is frozen on-chain, even if its credential is active. API key responses omit restriction. Unavailable or malformed issuer or chain state returns 503. SDP checks again at preparation and before initial broadcast, including after custody approval. Withdrawals and settlement skip this check.",
     tags: ["Earn"],
     [DOCS_GROUP]: EARN_GROUPS.onboarding,
     security: [{ apiKeyAuth: [] }, { clerkBearerAuth: [] }],

@@ -479,6 +479,9 @@ importers:
       '@sdp/ui':
         specifier: workspace:*
         version: link:../../packages/sdp-ui
+      '@sentry/core':
+        specifier: 11.12.0
+        version: 11.12.0
       '@sentry/nextjs':
         specifier: 11.12.0
         version: 11.12.0(next@16.4.5(@babel/core@7.29.7)(@opentelemetry/api@1.9.1)(@playwright/test@1.64.1)(@types/node@26.6.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(vite@7.3.7(@types/node@26.6.5)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.51.3)(tsx@4.23.15)(yaml@2.9.1))(webpack@5.106.1(lightningcss@1.32.0))

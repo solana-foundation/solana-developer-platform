@@ -28,14 +28,14 @@ describe("acceptAtMintScale", () => {
    */
   it("refuses a non-zero sub-atom rather than rounding it away", () => {
     expect(() => acceptAtMintScale("amount", "1.0000009", USDC_DECIMALS)).toThrow(
-      /more precision than its mint supports/
+      "Use up to 6 decimal places."
     );
   });
 
   it("refuses anything that is not a plain positive decimal", () => {
     for (const value of ["-1", "1e5", "Infinity", "", " ", "abc", "1.2.3"]) {
       expect(() => acceptAtMintScale("amount", value, USDC_DECIMALS), value).toThrow(
-        /positive decimal string/
+        "Amount must be a number."
       );
     }
   });
@@ -50,7 +50,7 @@ describe("acceptAtMintScale", () => {
     const atMax = `${maxU64 / 1_000_000n}.${(maxU64 % 1_000_000n).toString().padStart(6, "0")}`;
     expect(acceptAtMintScale("amount", atMax, USDC_DECIMALS).baseUnits).toBe(maxU64);
     expect(() => acceptAtMintScale("amount", "18446744073710", USDC_DECIMALS)).toThrow(
-      /maximum unsigned 64-bit/
+      /exceeds the supported limit/
     );
   });
 
@@ -71,7 +71,7 @@ describe("acceptPositiveAtMintScale", () => {
   it("refuses every spelling of zero", () => {
     for (const value of ["0", "0.0", "0.000000"]) {
       expect(() => acceptPositiveAtMintScale("minSharesOut", value, USDC_DECIMALS), value).toThrow(
-        /positive decimal string/
+        /must be greater than zero/
       );
     }
   });

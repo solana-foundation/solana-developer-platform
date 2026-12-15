@@ -86,63 +86,25 @@ Mutable Connect identity, hash or output contradictions emit diagnostics and
 remain retryable. Only the shared verifier's finalized chain contradictions
 create durable holds; corrected issuer reports need no manual hold release.
 
-## The compliance model is the integration's spine
+## Deposit eligibility and fund transfers
 
-Every fund mint carries a transfer hook (shared program
-`F4wFSShcdmaHWGRRXhCHinNTt8spgdh26Wi8hbN2Rzbh` on mainnet, measured) that
-enforces WisdomTree's KYC on EVERY transfer: wallets must be verified by the
-issuer (registrar-issued credential) to move or receive fund tokens. Three
-layers in SDP, none redundant:
+Use the [WisdomTree onboarding guide](../../docs/architecture/wisdomtree-onboarding.md)
+for the current Connect access model, freeze checks, launch evidence and open
+questions. Hosted deposits require a linked customer. Only standalone tooling
+can use the authenticated organization's own wallet registry without a child
+reference.
 
-1. **API-side pre-check** (`EarnDepositEligibilityProvider`, money-in only):
-   in one authenticated Connect context, the wallet registry must report the
-   sender Approved AND the products shelf must contain the requested registry
-   fund with `can_trade === true`. The executing client additionally requires
-   the sender's live one-token, initialized (unfrozen) credential ATA for the
-   primary SBT mint in the fund's issuer-owned compliance config. It reads that
-   config once, then batches the SBT mint and credential ATA: two chain requests,
-   previously zero, with no cached wallet verdict. Missing/burned/frozen
-   credentials refuse; unreadable state blocks sending until it can be verified.
-   Preparation checks this once; the worker
-   checks the recorded owner and fund again before broadcast after any custody
-   approval delay. A negative result stops new sends while exposed signed bytes
-   remain under observation; an upstream outage retries without broadcasting.
-   Neither approval polling nor exits/settlement gain this money-in gate.
-   Refusal stays generic so preparation and operation errors cannot reveal
-   wallet registration, KYC state or product entitlements. This is an admission
-   check, not an on-chain restriction on the USDC source transfer.
-2. **Hook account resolution** (`transfer-hook.ts`): the standard SPL
-   tlv-account-resolution algorithm, evaluated against the hook's LIVE
-   ExtraAccountMetaList. WTGXX's real list (measured 2026-08-28): a
-   literal-seeded compliance-config PDA, two literal accounts, and two
-   account-data-seeded PDAs on an external program keyed by the source/dest
-   owners — the per-wallet compliance state. Resolution failures surface as
-   `WITHDRAW_REFUSED` (the API's caller-fixable 400): SDP only ever builds
-   fund-token transfers for redemptions, and resolution failing IS the KYC
-   gate answering no.
-3. **The hook itself**, on-chain, at execution — the backstop nothing in SDP
-   can bypass. The surfpool smoke test demonstrates it rejecting an unverified
-   wallet's redemption.
+A subscription transfers USDC. The fund's transfer hook cannot stop that
+payment if the customer cannot receive WTGXX. Keep the live issuer and
+[Solana eligibility checks](../../docs/architecture/wisdomtree-onboarding.md#deposit-boundary-and-request-budget)
+in the shared deposit path.
 
-A hook entry demanding an extra SIGNER is refused outright: the only signer a
-transfer carries is the owner.
-
-### Supported Connect organization model
-
-Hosted Earn uses **Moderator mode**. The onboarding API maps a project-scoped
-SDP counterparty to the Connect child GUID returned by its business application;
-wallet registration binds a Solana owner to that customer. Admission resolves
-that stored mapping and verifies the moderator's LIVE `client_organizations`
-before reading the child's wallets and products (`organization_guid` query).
-A missing/revoked mapping, pending wallet or missing product receives the same
-non-enumerating refusal. A retail person's GUID is stored separately and never
-turns the moderator's GUID into a child. Retail-only KYC does not enable this
-business-wallet rail.
-
-The standalone package's direct-org tooling remains available without a
-customer reference. Hosted deposits always require the durable mapping.
-Setup, endpoints, sensitive-data handling and operator recovery:
-`docs/architecture/wisdomtree-onboarding.md`.
+A redemption transfers fund tokens and runs the issuer's hook on chain.
+`transfer-hook.ts` resolves the hook's live ExtraAccountMetaList. The WTGXX
+list measured on 2026-08-28 uses a compliance-config PDA, two literal accounts
+and two PDAs keyed by the source and destination owners. Refuse an extra
+signer or an unresolved account with `WITHDRAW_REFUSED`. Failure to resolve
+accounts alone does not establish a customer's KYC status.
 
 Builds read every account they can name up front in one `getAccounts` request
 (deposit: mint, owner fund ATA, on-receipt USDC ATA; redemption: mint,
@@ -158,29 +120,17 @@ a vaultless provider. The registry is measurements, not docs: every fund row
 was decoded from the mainnet mint account (`fixtures.test-helper.ts` carries
 the verbatim WTGXX image the tests parse).
 
-## UNVERIFIED wire fields — first things to re-measure when credentials arrive
+## Verify against a live Connect tenant
 
-SDP holds no Connect credentials yet, so unlike Ground the REST shapes come
-from WisdomTree's published OpenAPI spec, not from a live tenant. Each is one
-constant or reader in `@sdp/earn/providers/wisdomtree/connect.ts`:
+Check these assumptions in
+[`connect.ts`](../sdp-earn/src/providers/wisdomtree/connect.ts) with the
+intended production permissions.
 
-- `WISDOMTREE_SOLANA_BLOCKCHAIN_KEY = "Solana"` (their examples only show
-  Ethereum values; confirm via `GET /api/orders/order-mapping`).
-- The organization guid field name (three spellings accepted).
-- Wallet `status` vocabulary (only `"approved"` passes; fail-closed).
-- The documented on-receipt order hash roles, status and amount fields are
-  implemented but still need verification against a live Solana tenant.
-- **The OAuth grant itself**: Connect documents only the Resource Owner
-  Password Credentials grant (`grant_type=password`, `POST /o/token/`) — the
-  plaintext-username/password flow ROPC deprecations target. Whether
-  WisdomTree has shipped a replacement (client-credentials or an
-  authorization flow) is UNMEASURED without a tenant; re-check their docs
-  when credentials arrive. Until then SDP accepts ROPC deliberately: the
-  credential tuple never leaves SDP's secret storage except to TLS-protected
-  `POST /o/token/` calls (HTTPS production/sandbox hosts, pinned in
-  `connect.ts`), no password is persisted anywhere else, and the bearer cache
-  keys tokens by a SHA-256 digest so plaintext credentials cannot leak
-  through the in-memory map.
+- Confirm `WISDOMTREE_SOLANA_BLOCKCHAIN_KEY` against
+  `GET /api/orders/order-mapping`.
+- Check organization GUIDs, wallet approval and token-specific freeze fields.
+- Verify purchase and redemption hash roles, status, exact output amounts
+  and finalized delivery. Offline fixtures cannot prove issuer settlement.
 
 ## Smoke test — the mainnet-fork proof
 
@@ -215,25 +165,8 @@ wallet resolution and the real on-chain legs, but does **not** claim that
 WisdomTree struck NAV, delivered subscription shares, paid redemption proceeds,
 or completed an actual transfer-agent order.
 
-## Not done, deliberately — the go-live checklist
+## Launch
 
-- **WisdomTree stays off the Earn shelf** (`EARN_SHELF`,
-  `packages/sdp-types/src/earn-shelf.ts`). The playbook's rule is to add it
-  LAST, in its own PR, after an end-to-end deposit,
-  which needs real Connect credentials AND production vault-direct deposits
-  (PRO-1703): WisdomTree is mainnet-only and their sandbox is Ethereum
-  Sepolia, so no official Solana sandbox E2E exists. The Surfpool round trip
-  proves the on-chain integration only; it does not clear this gate.
-- **Live order settlement validation**: verify both source/destination hash
-  roles, exact reported output conventions, and finalized issuer delivery with
-  an authorized tenant. Offline tests exercise the real reader and shared
-  reconciler; they do not establish a live transfer-agent settlement.
-- **Fund Data (Dataspan) rates**: catalogue rows carry no `currentApy` until
-  the second credential exists and its routes are measured. Missing renders
-  "—", never a fabricated rate.
-- **Business prerequisites**: a WisdomTree Connect agreement using the
-  Moderator model, a verified and assigned child customer, per-wallet
-  registration, fund entitlement, and packed
-  credentials in `WISDOMTREE_API_KEY` / `WISDOMTREE_SANDBOX_API_KEY`
-  (format on `EarnRuntimeEnvironment`). Onboarding does not clear the separate
-  production deposit and Earn shelf launch gates.
+Track [WTGXX launch requirements](../../docs/architecture/wisdomtree-onboarding.md#wtgxx-launch-status)
+in the onboarding guide. Follow the
+[Earn provider guide](../sdp-earn/src/providers/AGENTS.md) for offering changes.

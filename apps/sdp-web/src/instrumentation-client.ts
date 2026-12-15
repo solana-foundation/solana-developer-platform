@@ -4,6 +4,7 @@
 
 import { sentryDataCollection, sentryScrubbingHooks } from "@sdp/redaction/sentry";
 import * as Sentry from "@sentry/nextjs";
+import { sentryBrowserTunnel } from "@/lib/sentry-tunnel";
 
 const sentryDsn =
   process.env.NODE_ENV === "development" || process.env.NEXT_PUBLIC_DISABLE_SENTRY === "1"
@@ -14,6 +15,9 @@ if (sentryDsn) {
   Sentry.init({
     dsn: sentryDsn,
     environment: process.env.NEXT_PUBLIC_VERCEL_ENV,
+
+    tunnel: sentryBrowserTunnel(),
+    transportOptions: { fetchOptions: { credentials: "omit" } },
 
     // Add optional integrations for additional features
     integrations: [

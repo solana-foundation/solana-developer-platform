@@ -1,8 +1,14 @@
 import { type Address, address, type TransactionSigner } from "@solana/kit";
 import { findAssociatedTokenPda, TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { buildKaminoDepositPlan, buildKaminoWithdrawPlan, readKaminoPosition } from "./sdk";
-import { isShareAtaCloseInstruction } from "./withdraw-instructions";
+import { kaminoClusterConfig } from "./programs";
+import {
+  buildKaminoDepositPlan,
+  buildKaminoWithdrawPlan,
+  quoteKaminoWithdraw,
+  readKaminoPosition,
+} from "./sdk";
+import { decodeKvaultWithdrawShares, isShareAtaCloseInstruction } from "./withdraw-instructions";
 
 const VAULT = address("7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx");
 const OWNER = address("11111111111111111111111111111112");
@@ -109,10 +115,6 @@ vi.mock("@kamino-finance/klend-sdk", async (importOriginal) => {
   };
 });
 
-vi.mock("./lookup-table", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./lookup-table")>()),
-  loadVaultLookupTableAddresses: vi.fn(async () => ({})),
-}));
 vi.mock("./rpc", () => ({
   createKaminoReadRpc: mocks.createKaminoRpc,
   createKaminoRpc: mocks.createKaminoRpc,
@@ -239,6 +241,92 @@ describe("oracle-free Kamino SDK execution", () => {
     expect(plan.instructions.length).toBeGreaterThan(0);
     expect(mocks.stateOnlyOracles).toHaveLength(1);
     expect(mocks.stateOnlyOracles[0]?.valid).toBe(false);
+  });
+
+  describe("withdrawal quotes against the pinned SDK's redemption instructions", () => {
+    const mainnet = { cluster: "mainnet-beta" as const, rpcUrl: "https://mainnet.example.invalid" };
+    const input = { shares: "4", vault: VAULT, slot: 123n };
+
+    beforeEach(() => {
+      mocks.sendTokenAccounts.mockResolvedValue({
+        value: [
+          {
+            pubkey: OWNER,
+            account: { data: { parsed: { info: { tokenAmount: { amount: "5000000" } } } } },
+          },
+        ],
+      });
+    });
+
+    async function redemptions() {
+      const { instructions } = await buildKaminoWithdrawPlan(mainnet, { ...input, owner });
+      const { kvaultProgramId } = kaminoClusterConfig(mainnet.cluster);
+      return instructions
+        .map((ix) => decodeKvaultWithdrawShares(ix, kvaultProgramId))
+        .filter((shares) => shares !== null);
+    }
+
+    it("charges one fee and checks one minimum when a reserve tops up one idle atom", async () => {
+      mocks.getState.mockResolvedValue({
+        ...state,
+        minWithdrawAmount: integer(1_000),
+        sharesIssued: integer(10_000_000),
+        tokenAvailable: integer(1),
+        vaultAllocationStrategy: [{ ctokenAllocation: integer(9_999_999), reserve: RESERVE }],
+      });
+      mocks.fetchGlobalConfig.mockResolvedValue({
+        withdrawalPenaltyLamports: "1000",
+        withdrawalPenaltyBps: "0",
+      });
+      expect(await redemptions()).toEqual([4_000_000n]);
+      await expect(quoteKaminoWithdraw(mainnet, input)).resolves.toEqual({
+        assetsOut: "3.999",
+        assetDecimals: 6,
+        issues: [],
+      });
+    });
+
+    // Both plans target 1,001 atoms from the last reserve. At 1.01 the
+    // retained fee raises its net from 1,000 to 1,001. At 1.02 it still
+    // equals the minimum after the first instruction updates the price.
+    it.each([
+      {
+        first: 4_038_595,
+        second: 3_031_404,
+        burns: [3_999_008n, 992n],
+        assetsOut: "4.039595",
+        issues: [],
+      },
+      {
+        first: 4_078_591,
+        second: 3_061_408,
+        burns: [3_999_018n, 982n],
+        assetsOut: "4.07959",
+        issues: [{ code: "BELOW_MINIMUM_WITHDRAWAL" }],
+      },
+    ])(
+      "reprices split withdrawals after the first burn ($first)",
+      async ({ first, second, burns, assetsOut, issues }) => {
+        mocks.getState.mockResolvedValue({
+          ...state,
+          minWithdrawAmount: integer(1_000),
+          sharesIssued: integer(7_000_000),
+          tokenAvailable: integer(1),
+          vaultAllocationStrategy: [
+            { ctokenAllocation: integer(first), reserve: RESERVE },
+            { ctokenAllocation: integer(second), reserve: LENDING_MARKET },
+          ],
+          withdrawalPenaltyBps: "1",
+          withdrawalPenaltyLamports: "1",
+        });
+        mocks.fetchReserveStates.mockResolvedValue([reserveState, reserveState]);
+        expect(await redemptions()).toEqual(burns);
+        await expect(quoteKaminoWithdraw(mainnet, input)).resolves.toMatchObject({
+          assetsOut,
+          issues,
+        });
+      }
+    );
   });
 
   it("executes pinned token-per-share math without reading an oracle price", async () => {

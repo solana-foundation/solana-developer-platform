@@ -17,15 +17,31 @@ const PATH =
 const LIST_FILTER = /^state:\(([A-Z]+(?: OR [A-Z]+)*)\)$/;
 
 const ACTION_STATE = { enable: "ENABLED", disable: "DISABLED", destroy: "DESTROYED" } as const;
-type GcpState = (typeof ACTION_STATE)[keyof typeof ACTION_STATE];
+type StateAction = keyof typeof ACTION_STATE;
+type GcpState = (typeof ACTION_STATE)[StateAction];
 
+interface HeldVersion {
+  state: GcpState;
+  data: string;
+  scheduledDestroyTime?: string;
+}
+
+const createSecretBody = z.object({ versionDestroyTtl: z.string().optional() });
 const addVersionBody = z.strictObject({ payload: z.strictObject({ data: z.base64() }) });
 
 const failure = (status: number, code: string) =>
   Response.json({ error: { status: code } }, { status });
 
+function changed(action: StateAction, current: HeldVersion, ttl: string | null): HeldVersion {
+  if (action !== "destroy") return { state: ACTION_STATE[action], data: current.data };
+  if (ttl === null) return { state: "DESTROYED", data: "" };
+  const scheduledDestroyTime = new Date(Date.now() + Number.parseInt(ttl, 10) * 1000).toISOString();
+  return { state: "DISABLED", data: current.data, scheduledDestroyTime };
+}
+
 export function fakeSecretManager(location: SecretLocation) {
-  const secrets = new Map<string, { state: GcpState; data: string }[]>();
+  const secrets = new Map<string, { versionDestroyTtl: string | null; versions: HeldVersion[] }>();
+  const stateChanges: { version: number; action: StateAction }[] = [];
   let reachable = true;
   // A concurrent caller's state change that lands just before the next one.
   let racingState: GcpState | null = null;
@@ -45,16 +61,23 @@ export function fakeSecretManager(location: SecretLocation) {
     assert.ok([location.projectId, PROJECT_NUMBER].includes(project), `project ${project}`);
     const name = (version: number) =>
       `projects/${PROJECT_NUMBER}/secrets/${secret}/versions/${version}`;
+    const wire = (version: number, { state, scheduledDestroyTime }: HeldVersion) => ({
+      name: name(version),
+      state,
+      scheduledDestroyTime,
+    });
 
     if (secret === undefined) {
       const id = url.searchParams.get("secretId");
       assert.ok(init.method === "POST" && id !== null, "a secret is created by POST with its id");
+      const { versionDestroyTtl } = createSecretBody.parse(JSON.parse(String(init.body)));
       if (secrets.has(id)) return failure(409, "ALREADY_EXISTS");
-      secrets.set(id, []);
+      secrets.set(id, { versionDestroyTtl: versionDestroyTtl ?? null, versions: [] });
       return Response.json({ name: `projects/${PROJECT_NUMBER}/secrets/${id}` });
     }
-    const versions = secrets.get(secret);
-    if (versions === undefined) return failure(404, "NOT_FOUND");
+    const held = secrets.get(secret);
+    if (held === undefined) return failure(404, "NOT_FOUND");
+    const { versions } = held;
     if (action === "addVersion") {
       const { payload } = addVersionBody.parse(JSON.parse(String(init.body)));
       versions.push({ state: "ENABLED", data: payload.data });
@@ -69,7 +92,7 @@ export function fakeSecretManager(location: SecretLocation) {
       const listed = listingLags
         ? []
         : versions
-            .map(({ state }, index) => ({ name: name(index + 1), state }))
+            .map((version, index) => wire(index + 1, version))
             .filter(({ state }) => states === null || states.includes(state));
       return Response.json(listed.length === 0 ? {} : { versions: listed.reverse() });
     }
@@ -79,7 +102,7 @@ export function fakeSecretManager(location: SecretLocation) {
     if (version === undefined) return failure(404, "NOT_FOUND");
     switch (action) {
       case undefined:
-        return Response.json({ name: name(number), state: version.state });
+        return Response.json(wire(number, version));
       case "access":
         if (version.state !== "ENABLED") return failure(400, "FAILED_PRECONDITION");
         return Response.json({
@@ -89,15 +112,14 @@ export function fakeSecretManager(location: SecretLocation) {
       case "enable":
       case "disable":
       case "destroy": {
-        const current = racingState === null ? version : { ...version, state: racingState };
+        stateChanges.push({ version: number, action });
+        const current = racingState === null ? version : { state: racingState, data: version.data };
         racingState = null;
         versions[number - 1] = current;
         if (current.state === "DESTROYED") return failure(400, "FAILED_PRECONDITION");
-        versions[number - 1] = {
-          state: ACTION_STATE[action],
-          data: action === "destroy" ? "" : current.data,
-        };
-        return Response.json({ name: name(number), state: ACTION_STATE[action] });
+        const next = changed(action, current, held.versionDestroyTtl);
+        versions[number - 1] = next;
+        return Response.json(wire(number, next));
       }
       default:
         assert.fail(`not a Secret Manager action: ${action}`);
@@ -113,8 +135,17 @@ export function fakeSecretManager(location: SecretLocation) {
   return {
     fetch,
     projectNumber: PROJECT_NUMBER,
+    stateChanges,
+    versionDestroyTtl(credentialId: string) {
+      const held = secrets.get(`${location.secretPrefix}-${credentialId}`);
+      assert.ok(held, `no secret for ${credentialId}`);
+      return held.versionDestroyTtl;
+    },
     leaveWithoutVersion(credentialId: string) {
-      secrets.set(`${location.secretPrefix}-${credentialId}`, []);
+      secrets.set(`${location.secretPrefix}-${credentialId}`, {
+        versionDestroyTtl: null,
+        versions: [],
+      });
     },
     raceNextStateChange(state: GcpState) {
       racingState = state;

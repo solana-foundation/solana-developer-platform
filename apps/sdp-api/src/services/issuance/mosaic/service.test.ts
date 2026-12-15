@@ -323,6 +323,7 @@ describe("MosaicService.createToken — Kora sponsorship", () => {
       const wireSpy = vi
         .spyOn(Kit, "getBase64EncodedWireTransaction")
         .mockReturnValue("base64-tx" as never);
+      vi.spyOn(Kit, "isTransactionWithinSizeLimit").mockReturnValue(true);
 
       const result = await service.prepareCreateToken(srfc37Options());
 
@@ -601,6 +602,7 @@ describe("MosaicService mint and transfer — fee payer", () => {
     } as never);
     vi.spyOn(Kit, "compileTransaction").mockReturnValue({ __sentinel: "compiled" } as never);
     vi.spyOn(Kit, "getBase64EncodedWireTransaction").mockReturnValue("base64-tx" as never);
+    vi.spyOn(Kit, "isTransactionWithinSizeLimit").mockReturnValue(true);
     submitSpy = vi
       .spyOn(MosaicService.prototype as unknown as SignAndSubmitProto, "signAndSubmit")
       .mockResolvedValue({ signature: "sig", slot: 1n });

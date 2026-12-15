@@ -1,5 +1,6 @@
 import { earnBalanceReadContextSchema } from "@sdp/types/earn-wire";
 import { operationSourceSchema } from "@sdp/types/operations";
+import { utcTimestampSchema } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { successResponseSchema, withOpenApi } from "./base";
 import {
@@ -11,6 +12,12 @@ import { EARN_DISCOVERY_EXAMPLE, EARN_POSITIONS_EXAMPLE } from "./earn-examples"
 
 const strategySchema = earnStrategiesResponse.shape.data.shape.strategies.element;
 const nullableDate = z.string().datetime().nullable();
+const positionCreatedAt = utcTimestampSchema.nullable().openapi({
+  description: "Creation time in UTC with milliseconds. Null for a discovered holding.",
+});
+const positionClosedAt = utcTimestampSchema.nullable().openapi({
+  description: "Closure time in UTC with milliseconds, when known.",
+});
 /** Ledger figures can be negative, unlike live balances. */
 const signedDecimalAmount = z
   .string()
@@ -57,7 +64,7 @@ export const earnDiscoveryResponseSchema = successResponseSchema(
               .optional()
               .openapi({
                 description:
-                  "Why deposit is false. catalogue_only: not offered for deposits, including a mainnet strategy below the $10M provider-reported USD TVL floor or without valid TVL. adapter_unavailable: SDP cannot build deposits for this provider. region_unavailable: the provider's terms don't admit your organization's declared jurisdiction, so a deposit returns 403 FORBIDDEN.",
+                  "Why deposit is false. catalogue_only: not offered for deposits, including a mainnet strategy below the $10M provider-reported USD TVL floor or without valid, current TVL. adapter_unavailable: SDP cannot build deposits for this provider. region_unavailable: the provider's terms don't admit your organization's declared jurisdiction, so a deposit returns 403 FORBIDDEN.",
               }),
           }),
         })
@@ -75,7 +82,8 @@ export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddre
   }),
   source: operationSourceSchema,
   strategyId: z.string().optional(),
-  createdAt: nullableDate,
+  createdAt: positionCreatedAt,
+  closedAt: positionClosedAt,
   discovered: z.boolean().optional(),
   costBasisKnown: z.boolean().openapi({
     description:
@@ -121,7 +129,8 @@ const coreSummarySchema = summarySchema.extend({
       positions: z
         .array(
           earnWalletPositionSchema.extend({
-            createdAt: nullableDate,
+            createdAt: positionCreatedAt,
+            closedAt: positionClosedAt,
             discovered: z.boolean().optional(),
           })
         )

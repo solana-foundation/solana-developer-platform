@@ -4,6 +4,7 @@ import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { getRecentBlockhash } from "@sdp/rpc/solana";
 import { assertValidAddress } from "@sdp/solana/address";
+import { buildTransactionMessage } from "@sdp/solana/transaction-message";
 import {
   isPayablePaymentRequestStatus,
   isPaymentRequestPayableAt,
@@ -15,11 +16,9 @@ import {
   AccountRole,
   type Address,
   address,
-  appendTransactionMessageInstructions,
   type Blockhash,
   compileTransaction,
   createNoopSigner,
-  createTransactionMessage,
   getBase64Decoder,
   getBase64Encoder,
   getCompiledTransactionMessageDecoder,
@@ -27,9 +26,6 @@ import {
   getTransactionDecoder,
   getTransactionEncoder,
   type Instruction,
-  pipe,
-  setTransactionMessageFeePayer,
-  setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
 import { getTransferSolInstruction } from "@solana-program/system";
 import type { Context } from "hono";
@@ -38,7 +34,7 @@ import { getDb } from "@/db/client";
 import type { PaymentRequestRow } from "@/db/repositories/payment-requests.repository";
 import { createSystemPaymentRequestsRepository } from "@/db/repositories/repository-factory";
 import { notifyWalletChannel, WALLET_WATCH_CHANNEL } from "@/db/wallet-watch-notifications";
-import { badRequest, rateLimited } from "@/lib/errors";
+import { AppError, badRequest, rateLimited } from "@/lib/errors";
 import { enforceRateLimit } from "@/middleware/rate-limit";
 import { buildSplTransferInstructions } from "@/routes/payments/token-accounts";
 import { getLogger } from "@/runtime/logger";
@@ -139,6 +135,8 @@ export async function issuePaymentRequestTransaction(
   }
 ): Promise<SponsoredPaymentTransaction> {
   const issued = await issueSponsoredTransaction(c, params);
+  // The deadline can pass while storing a signature or reading a concurrent one.
+  assertNotExpired(params.request);
   // Every signed answer, a replay of saved bytes included, renews the watch: a payer retrying
   // after a watcher restart still settles on the wake, not the slow poll.
   if (issued.kind === "signed") leaseDestinationWatch(c.env, params.request);
@@ -270,6 +268,7 @@ async function issueSponsoredTransaction(
     });
     let sponsored: Uint8Array;
     try {
+      assertNotExpired(request);
       sponsored = await feePayment.signAsFeePayer(unsignedBytes);
     } catch (error) {
       await auditService.completeCritical(c, auditIntent, {
@@ -277,7 +276,10 @@ async function issueSponsoredTransaction(
         // A code, never the message: Kora and RPC error text can carry provider context the
         // audit scrubber does not decode.
         metadata: {
-          errorCode: error instanceof FeePaymentError ? error.code : "UNCLASSIFIED_ERROR",
+          errorCode:
+            error instanceof FeePaymentError || error instanceof AppError
+              ? error.code
+              : "UNCLASSIFIED_ERROR",
         },
       });
       throw error;
@@ -286,6 +288,8 @@ async function issueSponsoredTransaction(
     const signature = getSignatureFromTransaction(getTransactionDecoder().decode(sponsored));
     const signedBase64 = getBase64Decoder().decode(sponsored);
     await auditService.completeCritical(c, auditIntent, { metadata: { signature } });
+    // A late signature still consumed sponsor budget and belongs in the audit log.
+    assertNotExpired(request);
     const stored = await repository.storeSponsoredTransactionSignature({
       requestId: request.id,
       account: payer,
@@ -293,6 +297,7 @@ async function issueSponsoredTransaction(
       signedTransaction: signedBase64,
     });
     if (!stored) {
+      assertNotExpired(request);
       const superseding = await repository.getSponsoredTransactionClaim(request.id);
       if (superseding !== null) {
         assertClaimRequestAwaitingPayment(superseding);
@@ -304,7 +309,6 @@ async function issueSponsoredTransaction(
         superseding.account === payer &&
         superseding.signedTransaction !== null
       ) {
-        assertNotExpired(request);
         assertSavedPayerIsNotSponsor(payer, superseding.unsignedTransaction);
         return { kind: "signed", transaction: superseding.signedTransaction };
       }
@@ -460,12 +464,11 @@ async function buildPaymentTransaction(params: {
     instructions = [createDestinationAtaInstruction, withReference(transferInstruction)];
   }
 
-  const message = pipe(
-    createTransactionMessage({ version: 0 }),
-    (m) => setTransactionMessageFeePayer(feePayer, m),
-    (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash, lastValidBlockHeight }, m),
-    (m) => appendTransactionMessageInstructions(instructions, m)
-  );
+  const message = buildTransactionMessage({
+    feePayer,
+    lifetime: { blockhash, lastValidBlockHeight },
+    instructions,
+  });
   const txBytes = new Uint8Array(getTransactionEncoder().encode(compileTransaction(message)));
   return getBase64Decoder().decode(txBytes);
 }

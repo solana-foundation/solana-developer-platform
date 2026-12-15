@@ -2,6 +2,7 @@ import {
   getDepositContext,
   getLendingProgram,
   getLendingTokenDetails,
+  getLiquidityProgramId,
   getOrCreateATAInstruction,
   getWithdrawContext,
 } from "@jup-ag/lend/earn";
@@ -26,15 +27,15 @@ import { jupiterLendConnection } from "./rpc";
  * Pins what the client assumes about the REAL `@jup-ag/lend` SDK, against an
  * in-process chain: the lending lookup the PDA shim answers, the mint fields
  * the SDK reads, the share ATA it derives, and the instructions it builds.
- * Only the SDK's lookup query and the PDA shim's parity with the scan run
- * against every admitted market; the rest pins the USDT market.
+ * Lookup, deposit quotes and sponsored builds cover every admitted market.
+ * The remaining tests use USDT.
  */
 
 const RPC = "https://rpc.coupling.invalid";
 const TOKEN_PROGRAM = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 const ATA_PROGRAM = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
 const LENDING_PROGRAM = new PublicKey(JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-beta"]);
-const LIQUIDITY_PROGRAM = new PublicKey("jupeiUmn818Jg1ekPURTpr4mFo29p46vygyykFJ3wZC");
+const LIQUIDITY_PROGRAM = getLiquidityProgramId("main");
 const REWARDS_PROGRAM = new PublicKey("jup7TthsMgcR9Y3L277b8Eo9uboVSmu1utkuXHNUKar");
 const LENDING_DISCRIMINATOR = "PiDuNSLmEPr";
 const FIXED_MS = Date.UTC(2026, 9, 2, 12, 0, 0);
@@ -148,6 +149,10 @@ beforeAll(async () => {
     const SHARE = new PublicKey(admitted.shareMint);
     const LENDING = lendingAccount(ASSET, SHARE);
     const RESERVE = pda([Buffer.from("reserve"), ASSET.toBuffer()], LIQUIDITY_PROGRAM);
+    const SUPPLY = pda(
+      [Buffer.from("user_supply_position"), ASSET.toBuffer(), LENDING.toBuffer()],
+      LIQUIDITY_PROGRAM
+    );
     const REWARDS = pda(
       [Buffer.from("lending_rewards_rate_model"), ASSET.toBuffer()],
       REWARDS_PROGRAM
@@ -167,8 +172,25 @@ beforeAll(async () => {
         tokenExchangePrice: new BN("1051854000000"),
         lastUpdateTimestamp: new BN(NOW_S - 3600),
         tokenReservesLiquidity: RESERVE,
-        supplyPositionOnLiquidity: RESERVE,
+        supplyPositionOnLiquidity: SUPPLY,
         bump: 254,
+      }),
+    });
+    chain.set(SUPPLY.toBase58(), {
+      owner: LIQUIDITY_PROGRAM,
+      data: await coder.encode("userSupplyPosition", {
+        protocol: LENDING,
+        mint: ASSET,
+        withInterest: 1,
+        amount: new BN("14000000000000"),
+        withdrawalLimit: new BN(0),
+        decayAmount: new BN(0),
+        lastUpdate: new BN(NOW_S - 60),
+        expandPct: 0,
+        expandDuration: 0,
+        decayDuration: 0,
+        baseWithdrawalLimit: new BN(0),
+        status: 0,
       }),
     });
     chain.set(RESERVE.toBase58(), {
@@ -298,8 +320,7 @@ function earnInstruction(instruction: TransactionInstruction) {
   };
 }
 
-// Everything below pins the USDT market; only the SDK's lookup query and the
-// PDA shim's parity with the scan differ per market.
+// Shared inputs for the USDT-only cases.
 const market = JUPITER_LEND_USDT;
 const ASSET = new PublicKey(market.assetMint);
 const SHARE = new PublicKey(market.shareMint);
@@ -372,10 +393,78 @@ function recordingMints(fields: Set<string>) {
   });
 }
 
-describe.each(JUPITER_LEND_MARKETS)("$symbol lending lookup", (admitted) => {
+it("declares the SDK's Liquidity program for mainnet sponsorship only", () => {
+  expect(client().sponsoredPrograms("mainnet-beta")).toEqual([
+    ATA_PROGRAM.toBase58(),
+    LENDING_PROGRAM.toBase58(),
+    LIQUIDITY_PROGRAM.toBase58(),
+  ]);
+  expect(client().sponsoredPrograms("devnet")).toEqual([ATA_PROGRAM.toBase58()]);
+});
+
+describe.each(JUPITER_LEND_MARKETS)("$symbol lending", (admitted) => {
   const ASSET = new PublicKey(admitted.assetMint);
   const SHARE = new PublicKey(admitted.shareMint);
   const LENDING = lendingAccount(ASSET, SHARE);
+
+  it.each([
+    { destination: "missing", owner: newcomer, createsAta: true },
+    { destination: "existing", owner: holder, createsAta: false },
+  ])(
+    "limits the sponsor to ATA rent when the ATA is $destination",
+    async ({ owner, createsAta }) => {
+      const rentPayer = "11111111111111111111111111111116";
+      const input = { providerReference: admitted.assetMint, owner: owner.toBase58(), rentPayer };
+      const deposit = await client().buildVaultDeposit(runtime, {
+        ...input,
+        amount: "1",
+        minSharesOut: "0.8",
+      });
+      const withdrawal = await client().buildVaultWithdrawal(runtime, {
+        ...input,
+        shares: "1",
+        minAmountOut: "1",
+      });
+      expect(requests.map((request) => request.params[0])).toEqual([
+        ata(owner, SHARE).toBase58(),
+        ata(owner, ASSET).toBase58(),
+      ]);
+      for (const [plan, mint] of [
+        [deposit, SHARE],
+        [withdrawal, ASSET],
+      ] as const) {
+        const { instructions } = plan;
+        expect(instructions).toHaveLength(createsAta ? 2 : 1);
+        if (createsAta) {
+          expect(instructions[0]?.programAddress).toBe(ATA_PROGRAM.toBase58());
+          expect(instructions[0]?.accounts.slice(0, 4)).toEqual([
+            { address: rentPayer, role: 3 },
+            { address: ata(owner, mint).toBase58(), role: 1 },
+            { address: input.owner, role: 0 },
+            { address: mint.toBase58(), role: 0 },
+          ]);
+        }
+        const earn = instructions.at(-1);
+        expect(earn?.programAddress).toBe(LENDING_PROGRAM.toBase58());
+        expect(earn?.accounts).toContainEqual({ address: LIQUIDITY_PROGRAM.toBase58(), role: 0 });
+        expect(earn?.accounts.filter(({ role }) => role >= 2)).toEqual([
+          { address: input.owner, role: 3 },
+        ]);
+        expect(earn?.accounts.map(({ address }) => address)).not.toContain(rentPayer);
+      }
+    }
+  );
+
+  it("quotes the registered deposit after both liquidity floors", async () => {
+    // At 1.200000412345 the program credits 8 raw units for 10 atoms, then
+    // 9 asset atoms, which mint 8 shares. Converting 10 directly predicts 9.
+    await expect(
+      client().quoteVaultDeposit(runtime, {
+        providerReference: admitted.assetMint,
+        amount: "0.00001",
+      })
+    ).resolves.toEqual({ sharesOut: "0.000008", shareDecimals: 6, blockingIssues: [] });
+  });
 
   it("looks the lending account up with exactly the query the PDA shim answers", async () => {
     const scan = vi.spyOn(Connection.prototype, "getProgramAccounts");
@@ -586,12 +675,16 @@ describe("USDT SDK coupling", () => {
       expect(requestCounts()).toEqual({ catalogue: 0, getAccountInfo: 1 });
     });
 
-    it("quotes a deposit in 6 RPC requests and a withdrawal in 6 plus the catalogue", async () => {
+    it("quotes a deposit in 2 RPC requests and a withdrawal in 6 plus the catalogue", async () => {
       await client().quoteVaultDeposit(runtime, {
         providerReference: market.assetMint,
         amount: "1000",
       });
-      expect(requestCounts()).toEqual({ catalogue: 0, getAccountInfo: 4, getTokenSupply: 2 });
+      expect(requestCounts()).toEqual({
+        catalogue: 0,
+        getMultipleAccounts: 1,
+        getTokenSupply: 1,
+      });
 
       requests = [];
       await client().quoteVaultWithdrawal(runtime, {

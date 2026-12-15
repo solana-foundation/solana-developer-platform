@@ -750,6 +750,38 @@ describe("PaymentRequestsRepository (postgres)", () => {
       );
     });
 
+    it.each([
+      { source: "typed", expiresAt: FUTURE },
+      { source: "legacy", expiresAt: PAST },
+    ])("refuses a signature past the $source deadline", async ({ source, expiresAt }) => {
+      const request = await repo.createPaymentRequest(createInput({ expiresAt }));
+      await claimWindow(request.id, "1000");
+
+      await getDb(env).transaction(async (tx) => {
+        // For a typed deadline, leave the text and transaction clock pointing
+        // at a live claim. For a legacy deadline, simulate a pending backfill.
+        await tx.execute(
+          source === "typed"
+            ? "UPDATE payment_requests SET expires_at_ts = clock_timestamp() WHERE id = ?"
+            : "UPDATE payment_requests SET expires_at_ts = NULL WHERE id = ?",
+          [request.id]
+        );
+        const payments = createPostgresPaymentRequestsRepository(asTransactionalClient(tx));
+        expect(
+          await payments.storeSponsoredTransactionSignature({
+            requestId: request.id,
+            account: ACCOUNT_A,
+            unsignedTransaction: "tx",
+            signedTransaction: "c2lnQQ==",
+          })
+        ).toBe(false);
+      });
+      expect(await repo.getSponsoredTransactionClaim(request.id)).toMatchObject({
+        requestStatus: "awaiting_payment",
+        signedTransaction: null,
+      });
+    });
+
     it("refuses a stale signature written against superseded unsigned bytes", async () => {
       const request = await repo.createPaymentRequest(createInput({}));
       await repo.claimSponsoredTransactionWindow({

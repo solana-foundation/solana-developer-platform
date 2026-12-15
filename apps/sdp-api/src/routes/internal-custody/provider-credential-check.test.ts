@@ -129,7 +129,6 @@ async function seedPendingInstallation(options: {
     projectId: options.projectId,
     provider: "privy",
     label: "Treasury Privy",
-    stored: testSecretManagerCredential(options.credentialId),
     credentialFingerprint: PROVIDER_ACCOUNT_FINGERPRINT,
     displayMetadata: { appIdSuffix: "1234" },
     status: "pending",
@@ -174,7 +173,6 @@ async function seedActiveFingerprintConnection(options: {
     projectId: options.projectId,
     provider: "privy",
     label: "Existing Privy",
-    stored: testSecretManagerCredential(options.credentialId),
     credentialFingerprint: options.fingerprint,
     displayMetadata: {},
     status: "active",
@@ -268,7 +266,6 @@ async function getInstallation(
 
 async function getState(connectionId: unknown): Promise<{
   credential_status: string;
-  encrypted_secret_payload: string | null;
   connection_status: string;
   setup_metadata: Record<string, unknown>;
   provider_account_fingerprint: string | null;
@@ -280,7 +277,7 @@ async function getState(connectionId: unknown): Promise<{
 }> {
   const state = await getDb(env)
     .prepare(
-      `SELECT pc.status AS credential_status, pc.encrypted_secret_payload,
+      `SELECT pc.status AS credential_status,
               c.status AS connection_status, c.setup_metadata,
               c.provider_account_fingerprint, c.last_check_status,
               c.last_check_at, c.last_check_failure_code,
@@ -292,7 +289,6 @@ async function getState(connectionId: unknown): Promise<{
     .bind(connectionId)
     .first<{
       credential_status: string;
-      encrypted_secret_payload: string | null;
       connection_status: string;
       setup_metadata: Record<string, unknown>;
       provider_account_fingerprint: string | null;
@@ -788,7 +784,6 @@ describe("exact Custody Connection installation routes", () => {
     expect(JSON.stringify(failedBody)).not.toContain("raw provider credential detail");
     expect(await getState(CONNECTION_ID)).toMatchObject({
       credential_status: "failed_validation",
-      encrypted_secret_payload: null,
       connection_status: "failed",
       provider_account_fingerprint: null,
       last_check_status: "failed",
@@ -1090,7 +1085,6 @@ describe("exact Custody Connection installation routes", () => {
     expect(providerFetch.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
     expect(await getState(CONNECTION_ID)).toMatchObject({
       credential_status: "failed_validation",
-      encrypted_secret_payload: null,
       connection_status: "failed",
       provider_account_fingerprint: null,
       last_check_status: "failed",
@@ -1253,7 +1247,6 @@ describe("exact Custody Connection installation routes", () => {
     expect(providerFetch).not.toHaveBeenCalled();
     expect(await getState(CONNECTION_ID)).toMatchObject({
       credential_status: "deactivated",
-      encrypted_secret_payload: null,
       connection_status: "deactivated",
       provider_account_fingerprint: null,
       deactivated_at: expect.any(String),
@@ -1392,7 +1385,6 @@ describe("exact Custody Connection installation routes", () => {
       credential_status: "deactivated",
       connection_status: "deactivated",
       last_check_status: "retry_unknown",
-      encrypted_secret_payload: null,
     });
   });
 });

@@ -22,7 +22,7 @@ async function insertConnection(projectId: string, tag: string, makeDefault: boo
     label: tag,
     scope: "project",
     source: "stored",
-    stored: { storageBackend: "encrypted_db", encryptedSecretPayload: `opaque-${tag}` },
+    stored: { secretRef: `projects/sdp-test/secrets/${credentialId}` },
     credentialFingerprint: null,
     displayMetadata: {},
     version: 1,
@@ -75,7 +75,6 @@ describe("HeliusRingsConnectionStore", () => {
 
     await expect(store.findDefault(TEST_ORG.id, PROJECT_A)).resolves.toMatchObject({
       id: connection.id,
-      credential_encrypted_secret_payload: "opaque-primary",
     });
     await expect(store.findById(TEST_ORG.id, PROJECT_B, connection.id)).resolves.toBeNull();
   });

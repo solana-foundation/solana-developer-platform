@@ -28,6 +28,7 @@ import {
   type ProviderCallRecord,
 } from "#/client";
 import {
+  AsyncCreateNotSentError,
   type Proposal,
   ProviderCallError,
   type SignResult,
@@ -146,6 +147,18 @@ const SCENARIOS = {
     provider: "fireblocks",
     answers: [{ status: 200, body: { success: true } }],
   },
+  "async_transaction.create": {
+    provider: "fireblocks",
+    answers: [VAULT_ADDRESSES, { status: 200, body: { id: "tx-1", status: "SUBMITTED" } }],
+  },
+  "async_transaction.read": {
+    provider: "fireblocks",
+    answers: [proposalSigned(walletSignature, {})],
+  },
+  "async_transaction.cancel": {
+    provider: "fireblocks",
+    answers: [{ status: 200, body: { success: true } }],
+  },
   "transfer.create": {
     provider: "fireblocks",
     answers: [{ status: 200, body: { id: "t-1", status: "SUBMITTED" } }],
@@ -258,6 +271,7 @@ function record(
 type ClientAnswer =
   | { address: Address }
   | { walletId: string; address: Address }
+  | import("#/outcome").AsyncTransaction
   | SignResult
   | Proposal
   | Transfer
@@ -301,6 +315,29 @@ const INVOKE = {
   "proposal.cancel": (client, signal?) => {
     assert.isDefined(client.proposal);
     return client.proposal.cancel("tx-1", signal);
+  },
+  "async_transaction.create": (client, signal?) => {
+    assert.isDefined(client.asyncTransaction);
+    return client.asyncTransaction.create(
+      {
+        ...FIREBLOCKS_SIGN_REQUEST,
+        externalId: "sdp-proposal-1",
+        approvalDeadline: new Date(Date.now() + 60_000),
+      },
+      signal
+    );
+  },
+  "async_transaction.read": (client, signal?) => {
+    assert.isDefined(client.asyncTransaction);
+    return client.asyncTransaction.read(
+      { by: "provider_id", id: "tx-1" },
+      FIREBLOCKS_SIGN_REQUEST.wallet,
+      signal
+    );
+  },
+  "async_transaction.cancel": (client, signal?) => {
+    assert.isDefined(client.asyncTransaction);
+    return client.asyncTransaction.cancel("tx-1", signal);
   },
   "transfer.create": (client, signal?) => {
     assert.isDefined(client.transfer);
@@ -346,7 +383,6 @@ const INVOKE = {
 
 /** Each client call that reads a provider's answer about a sign-only request. */
 const READ_PROPOSAL = {
-  "proposal.create": INVOKE["proposal.create"],
   "proposal.read": INVOKE["proposal.read"],
   "proposal status": (client: CustodyClient) => {
     assert.isDefined(client.proposal);
@@ -420,7 +456,6 @@ describe("createCustodyClient", () => {
   );
 
   it.each([
-    ["proposal.create", "put on chain", BROADCAST, "proposal.create", "broadcast", null],
     ["proposal.read", "put on chain", BROADCAST, "proposal.read", "broadcast", null],
     [
       "proposal.read",
@@ -442,14 +477,6 @@ describe("createCustodyClient", () => {
     ],
     ["proposal status", "signed twice", SIGNED_TWICE, "proposal.read", "signature_count", null],
     ["proposal.read", "about another vault", OTHER_VAULTS, "proposal.read", "other_request", 200],
-    [
-      "proposal.create",
-      "of HTTP 409",
-      { status: 409, body: {} },
-      "proposal.create",
-      "provider_reported",
-      409,
-    ],
   ] as const)(
     "refuses a %s answer %s as a Fireblocks %s conflict over %s",
     async (call, _case, answer, operation, reason, httpStatus) => {
@@ -465,6 +492,34 @@ describe("createCustodyClient", () => {
       });
     }
   );
+
+  it("runs the async dispatch fence after preflight and refuses without a POST if it fails", async () => {
+    const { hooks } = recorder(ADMITTED);
+    const { sent, client } = scenarioClient("async_transaction.create", {
+      ...hooks,
+      beforeAsyncCreate: async () => {
+        expect(sent.map((request) => request.method)).toEqual(["GET"]);
+        throw new Error("Dispatch claim expired");
+      },
+    });
+    await expect(INVOKE["async_transaction.create"](client)).rejects.toBeInstanceOf(
+      AsyncCreateNotSentError
+    );
+    expect(sent.map((request) => request.method)).toEqual(["GET"]);
+  });
+
+  it("checks async admission once after the vault preflight and before its POST", async () => {
+    const admit = vi
+      .fn(ADMITTED)
+      .mockRejectedValueOnce(new Error("Permission revoked during vault preflight"));
+    const { hooks } = recorder(admit);
+    const { sent, client } = scenarioClient("async_transaction.create", hooks);
+    await expect(INVOKE["async_transaction.create"](client)).rejects.toBeInstanceOf(
+      AsyncCreateNotSentError
+    );
+    expect(admit).toHaveBeenCalledTimes(1);
+    expect(sent.map((request) => request.method)).toEqual(["GET"]);
+  });
 
   it.each(["wallet.sign", "proposal.create", "transfer.create"] as const)(
     "stops a refused %s before anything reaches the provider",
@@ -515,7 +570,9 @@ describe("createCustodyClient", () => {
     ["wallet.get", null],
     ["wallet.create", null],
     ["wallet.sign", { phase: "signed", providerStatus: "signed" }],
-    ["proposal.create", { phase: "pending", providerStatus: "SUBMITTED" }],
+    ["async_transaction.create", { phase: "pending", providerStatus: "SUBMITTED" }],
+    ["async_transaction.read", { phase: "executing", providerStatus: "SIGNED" }],
+    ["async_transaction.cancel", null],
     ["proposal.read", { phase: "signed", providerStatus: "SIGNED" }],
     ["proposal.cancel", null],
     ["transfer.create", { phase: "pending", providerStatus: "SUBMITTED" }],

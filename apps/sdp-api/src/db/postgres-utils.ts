@@ -37,6 +37,7 @@ export function appendStoredTimestampRange(
     | "expires_at"
     | "mainnet_requested_at"
     | "next_attempt_at"
+    | "next_collection_due_at"
     | "pt.confirmed_at"
     | "pt.created_at"
     | "pt.updated_at"

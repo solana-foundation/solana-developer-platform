@@ -12,6 +12,7 @@ import {
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
   type TestStoredProviderCredential,
+  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
@@ -24,7 +25,6 @@ const ORGANIZATION_ID = "org_connections_read";
 const PROJECT_ID = "prj_connections_read";
 const OTHER_PROJECT_ID = `${PROJECT_ID}_production`;
 const USER_ID = "usr_connections_read";
-const SECRET_PAYLOAD = "encrypted-connections-read-secret";
 const listSchema = z.object({
   data: z.object({
     connections: z.array(z.record(z.string(), z.unknown())),
@@ -61,7 +61,6 @@ async function seedCredentialAndConnection(input: {
     projectId,
     provider: input.provider,
     label: input.label,
-    stored: { storageBackend: "encrypted_db", encryptedSecretPayload: SECRET_PAYLOAD },
     credentialFingerprint: input.provider === "privy" ? `sha256:${input.credentialId}` : null,
     displayMetadata: {},
     status: "active",
@@ -281,9 +280,7 @@ describe("internal custody connections", () => {
     const response = await requestConnections("");
     expect(response.status).toBe(200);
     const raw = await response.text();
-    expect(raw).not.toContain(SECRET_PAYLOAD);
-    expect(raw).not.toContain("encrypted_secret_payload");
-    expect(raw).not.toContain("encryptedSecretPayload");
+    expect(raw).not.toContain(testSecretManagerCredential("pcred_read_secret").secretRef);
     expect(raw).not.toContain("raw_provider_stack");
     const { data } = listSchema.parse(JSON.parse(raw));
     expect(data.connections.map((row) => row.lastCheck)).toEqual([

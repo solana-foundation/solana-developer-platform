@@ -88,6 +88,6 @@ What a module exposes beyond its code, and where it runs. `api/` =
 
 - **Condition:** every claim about where the module runs is a live probe from
   today, not a note: `curl -s -o /dev/null -w '%{http_code}'
-  https://api-dev.solana.com/v1/<module>/<list-route>` and the same on
-  `api-preview` and `api`. Loki (`sdp_cron_run`, vendor-call events) confirms
+  https://sdp-api-dev.solana.com/v1/<module>/<list-route>` and the same on
+  `api-preview` and `sdp-api`. Loki (`sdp_cron_run`, vendor-call events) confirms
   crons tick per environment after a flip.

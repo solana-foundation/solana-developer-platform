@@ -1,0 +1,1 @@
+ALTER TABLE custody_async_transactions VALIDATE CONSTRAINT custody_async_cancellation_state_check;

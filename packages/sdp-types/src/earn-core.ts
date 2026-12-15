@@ -9,6 +9,14 @@ import type {
 } from "./earn";
 import type { EarnCachedVaultComposition } from "./earn-composition";
 
+/**
+ * The API withholds earnings when the ledger changed within this long
+ * before the live read, or during it. A lagging balance could turn a
+ * transfer into a gain or loss. The margin also absorbs clock skew
+ * between the API and the database.
+ */
+export const LIVE_READ_LEDGER_MARGIN_MS = 30_000;
+
 /** The issuer's own onboarding destination for a wallet a deposit gate rejected. */
 export interface EarnDepositEligibilityOnboarding {
   /** The issuer's display name, quoted where the dashboard points at onboarding. */
@@ -98,6 +106,12 @@ export interface EarnCoreTokenTotal extends EarnWalletTokenTotal {
   earned: string | null;
 }
 
+/** Untracked positions have no known acquisition date. */
+export interface EarnCoreSummaryPosition extends Omit<EarnWalletPosition, "createdAt"> {
+  createdAt: string | null;
+  discovered?: boolean;
+}
+
 /** Summary values retain their units and unknown discovered acquisition dates. */
 export interface EarnCorePositionSummary
   extends Omit<EarnWalletPositionSummary, "totalsByStrategy" | "totalsByToken"> {
@@ -105,12 +119,7 @@ export interface EarnCorePositionSummary
   unknownCostBasisPositionCount: number;
   totalsByStrategy: Array<
     Omit<EarnWalletStrategyTotal, "positions" | "totalsByToken"> & {
-      positions?: Array<
-        Omit<EarnWalletPosition, "createdAt"> & {
-          createdAt: string | null;
-          discovered?: boolean;
-        }
-      >;
+      positions?: EarnCoreSummaryPosition[];
       totalsByToken: EarnCoreTokenTotal[];
     }
   >;

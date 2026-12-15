@@ -1,3 +1,4 @@
+import { getLiquidityProgramId } from "@jup-ag/lend/earn";
 import type { EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { JUPITER_LEND_EARN_PROGRAM_IDS } from "@sdp/types/jupiter-lend-programs";
 import { describe, expect, it } from "vitest";
@@ -19,9 +20,15 @@ describe("Jupiter Lend output allowlist", () => {
     ]);
   });
 
+  it("rejects a top-level Liquidity instruction even when Kora permits its CPI", () => {
+    expect(() =>
+      assertJupiterLendPlanPrograms(plan(getLiquidityProgramId("main").toBase58()))
+    ).toThrow(/unexpected program/);
+  });
+
   it("accepts the official mainnet Earn program and rejects an unexpected program", () => {
     expect(
-      assertJupiterLendPlanPrograms(plan(JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-beta"] as string))
+      assertJupiterLendPlanPrograms(plan(JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-beta"]))
     ).toBeTruthy();
     expect(() => assertJupiterLendPlanPrograms(plan("11111111111111111111111111111111"))).toThrow(
       /unexpected program/

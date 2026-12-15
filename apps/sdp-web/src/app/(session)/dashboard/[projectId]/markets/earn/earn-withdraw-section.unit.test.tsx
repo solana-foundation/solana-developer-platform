@@ -5,6 +5,7 @@ import {
   OPERATION_NETWORK_FEE_KIND,
   type Operation,
   type OperationOption,
+  PRE_SUBMISSION_OPERATION_STATUSES,
 } from "@sdp/types/operations";
 import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -43,7 +44,12 @@ const DAY = 86_400;
 /** The client's clock for the dates a queued withdrawal states. */
 const NOW = Date.parse("2026-12-10T12:00:00.000Z");
 
-const strategy: EarnWithdrawStrategy = { name: "Prime USDC", provider: "veda", shareMint: SHARES };
+const strategy: EarnWithdrawStrategy = {
+  name: "Prime USDC",
+  provider: "veda",
+  shareMint: SHARES,
+  withdrawalSlippage: { quoteRequired: true, defaultToleranceBps: 50 },
+};
 const WALLETS = new Map([
   ["wallet", "Treasury"],
   ["reserve", "Reserve"],
@@ -257,10 +263,57 @@ afterEach(() => {
 });
 
 describe("Earn withdraw section", () => {
+  it("hides and omits the tolerance when a vault can't enforce a minimum payout", async () => {
+    const user = userEvent.setup();
+    const { terms } = withdrawal();
+    mocks.withdraw.mockResolvedValue(
+      withdrawal({
+        intent: {
+          kind: "earn.withdraw",
+          positionId: "position",
+          amount: { kind: "token", mint: USDC, value: "10" },
+        },
+        terms: { ...terms, minimum: null, options: [{ ...directRoute, minimum: null }] },
+      })
+    );
+    renderWithdraw({
+      strategy: { ...strategy, provider: "kamino", withdrawalSlippage: null },
+      initialPosition: position({ provider: "kamino" }),
+    });
+    expect(labels()).toEqual(["Paid to"]);
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    expect(mocks.withdraw).toHaveBeenCalledExactlyOnceWith(
+      { positionId: "position", amount: { kind: "token", mint: USDC, value: "10" } },
+      expect.any(String)
+    );
+    expect(await screen.findByRole("button", { name: "Withdraw 10 USDC" })).toBeDefined();
+    expect(labels()).not.toContain("Slippage tolerance");
+    expect(labels()).not.toContain("Minimum received");
+    expect(row("Expected proceeds")).toBe("9.99 USDC");
+  });
+
+  it("uses the provider default for an unlisted vault until the quote gives its terms", async () => {
+    const user = userEvent.setup();
+    const { terms } = withdrawal();
+    mocks.withdraw.mockResolvedValue(
+      withdrawal({
+        terms: { ...terms, minimum: null, options: [{ ...directRoute, minimum: null }] },
+      })
+    );
+    renderWithdraw({ strategy: { ...strategy, withdrawalSlippage: undefined } });
+    expect(tolerance().textContent).toBe("0.1%");
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    expect(mocks.withdraw.mock.calls[0]?.[0]).toMatchObject({ slippageBps: 10 });
+    expect(await screen.findByRole("button", { name: "Withdraw 10 USDC" })).toBeDefined();
+    expect(labels()).not.toContain("Slippage tolerance");
+  });
+
   it("names the strategy in its title and what is free under the amount", () => {
     renderWithdraw();
     expect(screen.getByRole("region", { name: "Withdraw from Prime USDC" })).toBeDefined();
-    expect(amountHint()).toBe("25 USDC free to withdraw");
+    expect(amountHint()).toBe("25 USDC available before fees");
     // One position needs no From field, so the summary names where the money goes.
     expect(screen.queryByLabelText("From the position of")).toBeNull();
     expect(labels()).toEqual(["Slippage tolerance", "Paid to"]);
@@ -298,7 +351,30 @@ describe("Earn withdraw section", () => {
         }),
       ],
     });
-    expect(amountHint()).toBe("25 USDC free. 7.5 USDC is already on its way out.");
+    expect(amountHint()).toBe("25 USDC available. 7.5 USDC pending.");
+  });
+
+  it("keeps an overprecise paste in place and drops the previous quote", async () => {
+    const user = userEvent.setup();
+    mocks.withdraw.mockResolvedValue(withdrawal());
+    renderWithdraw();
+    const input = screen.getByLabelText<HTMLInputElement>("Amount");
+    await user.type(input, "10");
+    await user.click(review());
+    expect(await screen.findByRole("button", { name: "Withdraw 10 USDC" })).toBeDefined();
+    await user.click(input);
+    input.select();
+    await user.paste("1.2345678");
+    expect(input.value).toBe("1.2345678");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(amountHint()).toBe("Use up to 6 decimal places.");
+    expect(review().hasAttribute("disabled")).toBe(true);
+    await act(async () => fireEvent.submit(withdrawForm()));
+    expect(mocks.withdraw).toHaveBeenCalledOnce();
+    expect(mocks.submit).not.toHaveBeenCalled();
+    await user.keyboard("{Backspace}");
+    expect(review().hasAttribute("disabled")).toBe(false);
+    expect(input.value).toBe("1.234567");
   });
 
   it("blocks more than is free and says how much is", async () => {
@@ -306,7 +382,7 @@ describe("Earn withdraw section", () => {
     renderWithdraw();
     const amount = screen.getByLabelText("Amount");
     await user.type(amount, "25.01");
-    expect(amountHint()).toBe("More than the 25 USDC free to withdraw.");
+    expect(amountHint()).toBe("Enter 25 USDC or less.");
     expect(amount.getAttribute("aria-invalid")).toBe("true");
     expect(review().hasAttribute("disabled")).toBe(true);
     // Submitting the form anyway sends nothing and takes the member back to the amount.
@@ -316,16 +392,34 @@ describe("Earn withdraw section", () => {
     expect(document.activeElement).toBe(amount);
     await user.click(amount);
     await user.keyboard("{Backspace}");
-    expect(amountHint()).toBe("25 USDC free to withdraw");
+    expect(amountHint()).toBe("25 USDC available before fees");
+    expect(review().hasAttribute("disabled")).toBe(false);
+  });
+
+  it("does not recommend a zero amount for an empty balance", () => {
+    renderWithdraw({ initialPosition: position({ withdrawableShares: "0" }) });
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "1" } });
+    expect(amountHint()).toBe("Nothing available to withdraw.");
+    expect(review().hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Max" })).toBeNull();
+  });
+
+  it("checks the free amount even with a long string of trailing zeros", async () => {
+    renderWithdraw();
+    const amount = screen.getByLabelText("Amount");
+    fireEvent.change(amount, { target: { value: `26.${"0".repeat(80)}` } });
+    expect(review().hasAttribute("disabled")).toBe(true);
+    await act(async () => fireEvent.submit(withdrawForm()));
+    expect(mocks.withdraw).not.toHaveBeenCalled();
+
+    fireEvent.change(amount, { target: { value: `25.${"0".repeat(80)}` } });
     expect(review().hasAttribute("disabled")).toBe(false);
   });
 
   it("gates nothing on a free amount that didn't load", async () => {
     const user = userEvent.setup();
     renderWithdraw({ initialPosition: position({ withdrawableShares: undefined }) });
-    expect(amountHint()).toBe(
-      "What's free to withdraw didn't load. SDP checks it when it prepares the withdrawal."
-    );
+    expect(amountHint()).toBe("Balance unavailable. We’ll check it at review.");
     expect(screen.queryByRole("button", { name: "Max" })).toBeNull();
     await user.type(screen.getByLabelText("Amount"), "5000");
     expect(review().hasAttribute("disabled")).toBe(false);
@@ -364,12 +458,71 @@ describe("Earn withdraw section", () => {
     ]);
   });
 
+  it.each([
+    ["some shares lock", position(), position({ withdrawableShares: "4" })],
+    ["the whole balance grows", position(), position({ shares: "12", withdrawableShares: "12" })],
+    [
+      "fewer shares are free",
+      position({ withdrawableShares: "4" }),
+      position({ withdrawableShares: "3" }),
+    ],
+    [
+      "the same shares become the entire position",
+      position({ withdrawableShares: "4" }),
+      position({ shares: "4", withdrawableShares: "4", tokenValue: "10" }),
+    ],
+    [
+      "more shares unlock without a token valuation",
+      position({ tokenValue: undefined, withdrawableShares: "4" }),
+      position({ tokenValue: undefined, withdrawableShares: "6" }),
+    ],
+    ["the valuation disappears", position(), position({ tokenValue: undefined })],
+  ] as const)("clears an unprepared Max when %s", async (_reason, before, after) => {
+    const user = userEvent.setup();
+    const view = renderWithdraw({ initialPosition: before });
+    await user.click(screen.getByRole("button", { name: "Max" }));
+    const amount = screen.getByLabelText<HTMLInputElement>("Amount");
+    expect(amount.value).not.toBe("");
+    view.rerender(withdraw({ initialPosition: after }));
+    expect(amount.value).toBe("");
+    await act(async () => fireEvent.submit(withdrawForm()));
+    expect(mocks.withdraw).not.toHaveBeenCalled();
+  });
+
+  it("clears Max if the selected position disappears before Review", async () => {
+    const user = userEvent.setup();
+    const view = renderWithdraw();
+    await user.click(screen.getByRole("button", { name: "Max" }));
+    view.rerender(withdraw({ positions: [] }));
+    expect(screen.getByLabelText<HTMLInputElement>("Amount").value).toBe("");
+    expect(screen.queryByRole("button", { name: "Max" })).toBeNull();
+    await act(async () => fireEvent.submit(withdrawForm()));
+    expect(mocks.withdraw).not.toHaveBeenCalled();
+  });
+
+  it("refreshes only the estimate while Max still selects the same shares", async () => {
+    const user = userEvent.setup();
+    mocks.withdraw.mockRejectedValue(new Error("Try again."));
+    const view = renderWithdraw({ initialPosition: position({ withdrawableShares: "4" }) });
+    await user.click(screen.getByRole("button", { name: "Max" }));
+    view.rerender(
+      withdraw({
+        initialPosition: position({ withdrawableShares: "4.00", tokenValue: "26" }),
+      })
+    );
+    expect(screen.getByLabelText<HTMLInputElement>("Amount").value).toBe("10.4");
+    await user.click(review());
+    expect(mocks.withdraw.mock.calls[0]?.[0]).toMatchObject({
+      amount: { kind: "shares", value: "4" },
+    });
+  });
+
   it("fills Max with only what is free while some shares are locked, and asks for those shares", async () => {
     const user = userEvent.setup();
     mocks.withdraw.mockResolvedValue(withdrawal());
     renderWithdraw({ initialPosition: position({ withdrawableShares: "4" }) });
     // 4 of the 10 shares are free: 4/10 of the 25 USDC they are worth.
-    expect(amountHint()).toBe("10 USDC free to withdraw");
+    expect(amountHint()).toBe("10 USDC available before fees");
     await user.click(screen.getByRole("button", { name: "Max" }));
     expect(screen.getByLabelText<HTMLInputElement>("Amount").value).toBe("10");
     await user.click(review());
@@ -379,11 +532,32 @@ describe("Earn withdraw section", () => {
     );
   });
 
+  it("keeps a fractional balance available when the whole position is worth 1 USDC", async () => {
+    const user = userEvent.setup();
+    mocks.withdraw.mockRejectedValue(new Error("Try again."));
+    renderWithdraw({
+      initialPosition: position({ shares: "2", withdrawableShares: "1", tokenValue: "1" }),
+    });
+    expect(amountHint()).toBe("0.5 USDC available before fees");
+    const amount = screen.getByLabelText<HTMLInputElement>("Amount");
+    await user.type(amount, ".4");
+    await user.click(review());
+    expect(mocks.withdraw.mock.calls[0]?.[0]).toMatchObject({
+      amount: { kind: "token", mint: USDC, value: "0.4" },
+    });
+    await user.click(screen.getByRole("button", { name: "Max" }));
+    expect(amount.value).toBe("0.5");
+    await user.click(review());
+    expect(mocks.withdraw.mock.calls[1]?.[0]).toMatchObject({
+      amount: { kind: "shares", value: "1" },
+    });
+  });
+
   it("counts in shares when the position's value didn't read", async () => {
     const user = userEvent.setup();
     mocks.withdraw.mockResolvedValue(withdrawal());
     renderWithdraw({ initialPosition: position({ tokenValue: undefined }) });
-    expect(amountHint()).toBe("10 shares free to withdraw");
+    expect(amountHint()).toBe("10 shares available");
     expect(screen.getByText("shares")).toBeDefined();
     await user.type(screen.getByLabelText("Amount"), "2.5");
     await user.click(review());
@@ -449,7 +623,7 @@ describe("Earn withdraw section", () => {
     await choose(user, "From the position of", "Reserve");
     // The amount asked of Treasury's position doesn't carry over to Reserve's.
     expect(amount.value).toBe("");
-    expect(amountHint()).toBe("40 USDC free to withdraw");
+    expect(amountHint()).toBe("40 USDC available before fees");
     await user.type(amount, "12");
     await user.click(review());
     expect(mocks.withdraw).toHaveBeenCalledExactlyOnceWith(
@@ -472,7 +646,7 @@ describe("Earn withdraw section", () => {
     const unpriced = position({ tokenValue: undefined });
     rerender(withdraw({ initialPosition: unpriced, positions: [unpriced] }));
     expect(amount.value).toBe("");
-    expect(amountHint()).toBe("10 shares free to withdraw");
+    expect(amountHint()).toBe("10 shares available");
     await act(async () => fireEvent.submit(withdrawForm()));
     expect(amountHint()).toBe("Enter an amount");
     expect(mocks.withdraw).not.toHaveBeenCalled();
@@ -501,20 +675,56 @@ describe("Earn withdraw section", () => {
 });
 
 describe("Earn withdraw retries", () => {
+  const unavailable = new EarnApiError(
+    400,
+    "BAD_REQUEST",
+    "The vault can't pay this withdrawal now",
+    undefined,
+    { reason: "withdrawal_route_unavailable", route: "direct", routes: ["solver_queue"] }
+  );
+
+  it("retries a refused amount under the same key and clears the refusal on edit", async () => {
+    const user = userEvent.setup();
+    const message = "Try a different withdrawal amount.";
+    mocks.withdraw.mockRejectedValue(new EarnApiError(400, "BAD_REQUEST", message));
+    renderWithdraw();
+    const amount = screen.getByLabelText("Amount");
+    await user.type(amount, "4");
+    await user.click(review());
+    expect(await screen.findByText(message)).toBeDefined();
+    await user.click(review());
+    expect(mocks.withdraw.mock.calls[1]).toEqual(mocks.withdraw.mock.calls[0]);
+    expect(await screen.findByText(message)).toBeDefined();
+    await user.clear(amount);
+    expect(screen.queryByText(message)).toBeNull();
+    expect(mocks.withdraw).toHaveBeenCalledTimes(2);
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("drops the refusal and its routes when a live read resets the amount to shares", async () => {
+    const user = userEvent.setup();
+    mocks.withdraw.mockRejectedValueOnce(unavailable);
+    const { rerender } = renderWithdraw();
+    await user.type(screen.getByLabelText("Amount"), "4");
+    await user.click(review());
+    expect(await screen.findByText(unavailable.message)).toBeDefined();
+    const alternate = { name: "You can still withdraw another way:" };
+    expect(screen.getByRole("group", alternate)).toBeDefined();
+    rerender(withdraw({ initialPosition: position({ tokenValue: undefined }) }));
+    expect(screen.getByLabelText<HTMLInputElement>("Amount").value).toBe("");
+    expect(screen.queryByText(unavailable.message)).toBeNull();
+    expect(screen.queryByRole("group", alternate)).toBeNull();
+    expect(mocks.withdraw).toHaveBeenCalledOnce();
+  });
+
   it("offers the routes still open when SDP's own pick can't pay, and prepares one under a new key", async () => {
     const user = userEvent.setup();
-    mocks.withdraw.mockRejectedValueOnce(
-      new EarnApiError(400, "BAD_REQUEST", "The vault can't pay this withdrawal now", undefined, {
-        reason: "withdrawal_route_unavailable",
-        route: "direct",
-        routes: ["solver_queue"],
-      })
-    );
+    mocks.withdraw.mockRejectedValueOnce(unavailable);
     mocks.withdraw.mockResolvedValueOnce(queuedWithdrawal());
     renderWithdraw();
     await user.click(screen.getByRole("button", { name: "Max" }));
     await user.click(review());
-    expect(screen.getByText("The vault can't pay this withdrawal now")).toBeDefined();
+    expect(screen.getByText(unavailable.message)).toBeDefined();
     // The open routes become buttons; SDP's refused pick isn't offered again.
     const offered = within(
       screen.getByRole("group", { name: "You can still withdraw another way:" })
@@ -535,7 +745,7 @@ describe("Earn withdraw retries", () => {
     expect(mocks.withdraw.mock.calls[1]?.[1]).not.toBe(mocks.withdraw.mock.calls[0]?.[1]);
     // The queue's terms wait for their own review; nothing is submitted.
     expect(await screen.findByRole("button", { name: "Request withdrawal" })).toBeDefined();
-    expect(screen.queryByText("The vault can't pay this withdrawal now")).toBeNull();
+    expect(screen.queryByText(unavailable.message)).toBeNull();
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
@@ -544,6 +754,7 @@ describe("Earn withdraw retries", () => {
     const redeem = (free: string) =>
       withdraw({ source: "intermediate", initialPosition: intermediatePosition(free) });
     const view = render(redeem("10"));
+    expect(labels()).not.toContain("Slippage tolerance");
     expect(screen.getByRole("region", { name: "Redeem wYLDS from Prime USDC" })).toBeDefined();
     fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "3" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Max" })));
@@ -552,11 +763,10 @@ describe("Earn withdraw retries", () => {
     expect(mocks.withdraw.mock.calls[0]?.[0]).toEqual({
       positionId: "position",
       amount: { kind: "intermediate", mint: WYLDS, value: "10" },
-      slippageBps: 50,
     });
     // A newer read changes what is free, never the amount asked or the key it retries under.
     view.rerender(redeem("12"));
-    expect(amountHint()).toBe("12 wYLDS free to withdraw");
+    expect(amountHint()).toBe("12 wYLDS available");
     await act(async () => fireEvent.submit(withdrawForm()));
     expect(mocks.withdraw.mock.calls[1]).toEqual(mocks.withdraw.mock.calls[0]);
     // The key outlives the page: after a remount, the same amount is the same request.
@@ -680,9 +890,7 @@ describe("Earn withdraw review", () => {
     expect(amount.value).toBe("10");
     expect(screen.queryByText("shares")).toBeNull();
     expect(screen.queryByRole("button", { name: "Max" })).toBeNull();
-    expect(amountHint()).toBe(
-      "What's free to withdraw didn't load. SDP checks it when it prepares the withdrawal."
-    );
+    expect(amountHint()).toBe("Balance unavailable. We’ll check it at review.");
     expect(screen.getByRole("button", { name: "Withdraw 10 USDC" }).hasAttribute("disabled")).toBe(
       false
     );
@@ -691,7 +899,7 @@ describe("Earn withdraw review", () => {
     expect(review()).toBeDefined();
     expect(amount.value).toBe("");
     expect(screen.getByText("shares")).toBeDefined();
-    expect(amountHint()).toBe("10 shares free to withdraw");
+    expect(amountHint()).toBe("10 shares available");
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
@@ -711,7 +919,6 @@ describe("Earn withdraw review", () => {
           kind: "earn.withdraw",
           positionId: "position",
           amount: { kind: "intermediate", mint: WYLDS, value: "5" },
-          slippageBps: 50,
         },
         terms: {
           expiresAt: null,
@@ -1030,13 +1237,9 @@ describe("Earn get shares back", () => {
 
   it("shows the API's refusal when nothing is recoverable yet, and retries the same request", async () => {
     const user = userEvent.setup();
-    mocks.withdraw.mockRejectedValue(
-      new Error("No supported withdrawal route is currently available")
-    );
+    mocks.withdraw.mockRejectedValue(new Error("Withdrawals are unavailable right now."));
     renderWithdraw({ recover: {}, initialPosition: escrowed() });
-    expect(
-      await screen.findByText("No supported withdrawal route is currently available")
-    ).toBeDefined();
+    expect(await screen.findByText("Withdrawals are unavailable right now.")).toBeDefined();
     // The API stores no 400, so the same key prepares afresh once the escrow expires.
     await user.click(review());
     expect(mocks.withdraw).toHaveBeenCalledTimes(2);
@@ -1199,6 +1402,42 @@ describe("Earn withdraw outcome", () => {
     expect(screen.getByRole("button", { name: "Done" })).toBeDefined();
   });
 
+  it.each(PRE_SUBMISSION_OPERATION_STATUSES)(
+    "shows the dispatch reason before payout while %s",
+    async (status) => {
+      const reason = "Waiting for custody provider execution";
+      await submitWithdrawal(
+        userEvent.setup(),
+        withdrawal(),
+        withdrawal({ status, nextAction: { type: "wait", reason } }),
+        "Withdraw 10 USDC"
+      );
+      expect(within(outcome()).getByText(reason)).toBeDefined();
+      expect(within(outcome()).queryByText(/Paying out to/)).toBeNull();
+    }
+  );
+
+  it.each(["awaiting_signature", "submitted"] as const)(
+    "shows the custody wait reason and error instead of claiming payout while %s",
+    async (status) => {
+      const reason = "Contact support and keep tracking this operation.";
+      const message = "The provider has not confirmed dispatch.";
+      await submitWithdrawal(
+        userEvent.setup(),
+        withdrawal(),
+        withdrawal({
+          status,
+          error: { code: "SERVICE_UNAVAILABLE", message },
+          nextAction: { type: "wait", reason },
+        }),
+        "Withdraw 10 USDC"
+      );
+      expect(within(outcome()).getByText(message)).toBeDefined();
+      expect(within(outcome()).getByText(reason)).toBeDefined();
+      expect(within(outcome()).queryByText(/Paying out to/)).toBeNull();
+    }
+  );
+
   it("shows the custody provider's own instructions while the withdrawal waits on them", async () => {
     const user = userEvent.setup();
     await submitWithdrawal(
@@ -1210,6 +1449,7 @@ describe("Earn withdraw outcome", () => {
           type: "sign_in_provider",
           provider: "Fireblocks",
           providerTransactionId: "provider-transaction",
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
           instructions: "Approve the withdrawal in the Fireblocks console.",
           handoffUrl: "https://custody.example/transactions/provider-transaction",
         },
@@ -1218,6 +1458,7 @@ describe("Earn withdraw outcome", () => {
     );
     expect(outcome().dataset.earnSectionOutcome).toBe("pending");
     expect(within(outcome()).getByText("Withdrawing 10 USDC")).toBeDefined();
+    expect(await within(outcome()).findByText(/^Approve by /)).toBeDefined();
     // The provider's words replace the line about paying out, with a link to act on them.
     expect(
       within(outcome()).getByText("Approve the withdrawal in the Fireblocks console.")
@@ -1227,6 +1468,29 @@ describe("Earn withdraw outcome", () => {
       within(outcome()).getByRole("link", { name: "Open Fireblocks" }).getAttribute("href")
     ).toBe("https://custody.example/transactions/provider-transaction");
     expect(screen.getByRole("button", { name: "Close" })).toBeDefined();
+  });
+
+  it("hides expired provider instructions while the original withdrawal is reconciled", async () => {
+    await submitWithdrawal(
+      userEvent.setup(),
+      withdrawal(),
+      withdrawal({
+        status: "awaiting_signature",
+        nextAction: {
+          type: "sign_in_provider",
+          provider: "Fireblocks",
+          providerTransactionId: "original",
+          instructions: "Approve this withdrawal",
+          expiresAt: new Date(Date.now() - 60_000).toISOString(),
+          handoffUrl: "https://custody.example/transactions/original",
+        },
+      }),
+      "Withdraw 10 USDC"
+    );
+    expect(await within(outcome()).findByText(/The approval window has closed/)).toBeDefined();
+    expect(within(outcome()).queryByRole("link")).toBeNull();
+    expect(screen.queryByText("Approve this withdrawal")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Withdraw 10 USDC" })).toBeNull();
   });
 
   it("says why a submitted withdrawal failed, and offers only Close", async () => {

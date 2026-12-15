@@ -25,6 +25,7 @@ import {
   type EarnMovementRow,
   type EarnPositionRow,
 } from "@/db/repositories/earn-movements.repository";
+import type { EarnVaultWithdrawalMechanism } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import {
   createPostgresEarnWalletTransactionsRepository,
   type EarnWalletTransactionRow,
@@ -33,6 +34,7 @@ import { conflict, internalError, notFound } from "@/lib/errors";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { MAX_CUSTODY_SIGNING_TIMEOUT_MS } from "@/services/custody/signing/signing-timeout";
 import type { Env } from "@/types/env";
+import { verifyEarnTransactionSubmission } from "./async-custody";
 import {
   OPERATION_WORKER_BOUNDARY_MS,
   type OperationWorkerBudget,
@@ -40,6 +42,7 @@ import {
 import { createVaultDeadline } from "./vault-deadline";
 import { ledgerVaultExposureGate } from "./vault-exposure";
 import { broadcastRecordedVaultMovement } from "./vault-intent-execution.service";
+import { recordVerifiedCustodyMovement } from "./vault-movement-reconciliation.service";
 import { resolveVaultSponsorship } from "./vault-sponsorship";
 import { verifySignedWalletTransaction } from "./vault-wallet.service";
 
@@ -68,7 +71,11 @@ export type PreparedStrategySigningTarget = Pick<
   | "last_valid_block_height"
   | "fee_mode"
   | "fee_payer"
-> & { movement: MovementOf<"earn">; swapFundedDeposit: boolean };
+> & {
+  movement: MovementOf<"earn">;
+  swapFundedDeposit: boolean;
+  mechanism?: EarnVaultWithdrawalMechanism;
+};
 
 /** Add the admitted owner signature to the exact message shown at preparation. */
 export async function signPreparedStrategyTransaction(
@@ -262,11 +269,18 @@ export async function submitPreparedStrategyTransaction(
     userId: string | null;
     apiKeyId: string | null;
     broadcast?: boolean;
+    asyncExecutionId?: string;
   }
 ): Promise<PreparedStrategyTransactionResult> {
   const built = await requirePreparedStrategyTransaction(env, input, input.transactionId);
   const custodyWalletId = input.custodyWalletId;
-  const signed = await verifySignedWalletTransaction(built, input.signedTransaction);
+  const signed = await verifyEarnTransactionSubmission(
+    env,
+    input,
+    built,
+    input,
+    built.direction === "deposit" ? "earn.deposit" : "earn.withdraw"
+  );
   const fingerprint = createHash("sha256")
     .update(
       canonicalJson({
@@ -308,7 +322,7 @@ export async function submitPreparedStrategyTransaction(
       shareMint: built.share_mint,
       signature: signed.signature,
       signedTransaction: signed.signedTransactionBase64,
-      lastValidBlockHeight: built.last_valid_block_height,
+      lastValidBlockHeight: signed.lastValidBlockHeight,
       requestId: input.requestId,
       idempotencyFingerprint: fingerprint,
       createsShareAccount: built.creates_share_account,
@@ -388,6 +402,23 @@ export async function submitPreparedStrategyTransaction(
         ]
       );
       if (linked !== 1) throw conflict("Position strategy identity changed");
+    }
+    if (signed.finalizedExecution !== null) {
+      recorded.movement = await recordVerifiedCustodyMovement(env, ledger, recorded.movement);
+    }
+    if (input.asyncExecutionId !== undefined && built.direction === "deposit") {
+      await db.execute(
+        `UPDATE earn_async_deposit_reservations SET status = 'recorded', movement_id = ?
+        WHERE execution_id = (SELECT id FROM custody_async_transactions WHERE organization_id = ?
+          AND project_id = ? AND environment = ? AND external_id = ?) AND status = 'active'`,
+        [
+          recorded.movement.id,
+          input.organizationId,
+          input.projectId,
+          built.environment,
+          input.asyncExecutionId,
+        ]
+      );
     }
     return recorded;
   });

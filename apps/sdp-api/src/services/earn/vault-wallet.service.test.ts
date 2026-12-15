@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { WisdomTreeEarnClient } from "@sdp/earn/providers/wisdomtree/client";
 import type { EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
@@ -6,6 +8,7 @@ import type { Blockhash } from "@solana/kit";
 import {
   AccountRole,
   generateKeyPair,
+  getAddressDecoder,
   getAddressFromPublicKey,
   getBase64Encoder,
   getCompiledTransactionMessageDecoder,
@@ -15,13 +18,16 @@ import {
   partiallySignTransaction,
   SOLANA_ERROR__JSON_RPC__INTERNAL_ERROR,
   SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE,
+  SOLANA_ERROR__TRANSACTION__TOO_MANY_ACCOUNT_ADDRESSES,
   SOLANA_ERROR__TRANSACTION_ERROR__BLOCKHASH_NOT_FOUND,
   SolanaError,
 } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { generateEarnPositionId } from "@/db/repositories/earn-movements.repository";
+import { createPostgresEarnOnboardingRepository } from "@/db/repositories/earn-onboarding.repository.postgres";
 import { badRequest, serviceUnavailable, vaultExposureCapExceeded } from "@/lib/errors";
+import { asyncTransactionFingerprint } from "@/services/custody/signing/async-transaction-execution";
 import { installClusterRpcResponder, signatureStatusesReplyAt } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
@@ -173,6 +179,26 @@ function depositInput(overrides: Partial<WalletDepositBuildInput> = {}): WalletD
     userId: USER,
     ...overrides,
   };
+}
+
+async function sponsoredDeposit() {
+  const custodyWalletId = "wallet_strategy_operation";
+  await seedManagedCustodyWallet(getDb(env), {
+    organizationId: ORG,
+    projectId: PROJECT,
+    provider: "privy",
+    id: custodyWalletId,
+    publicKey: ownerAddress,
+  });
+  const feePayment = {
+    providerId: "test",
+    getFeePayer: vi.fn(),
+    signAsFeePayer: vi.fn(),
+    getSponsorshipConfiguration: vi.fn(),
+  };
+  const sponsor = await getAddressFromPublicKey((await generateKeyPair()).publicKey);
+  const input = depositInput({ custodyWalletId, fee: { kind: "sponsored", sponsor, feePayment } });
+  return { input, feePayment, sponsor };
 }
 
 function simulatedPlan(plan: EarnVaultTransactionPlan, unitsConsumed?: bigint) {
@@ -421,6 +447,64 @@ describe("shared asynchronous strategy ledger writer", () => {
     ).toEqual({ consumed_at: null });
   });
 
+  it("persists and replays a verified deposit without signature history or a rebroadcast", async () => {
+    const custodyWalletId = "wallet_receipt_only";
+    const db = getDb(env);
+    await seedManagedCustodyWallet(db, {
+      organizationId: ORG,
+      projectId: PROJECT,
+      provider: "fireblocks",
+      id: custodyWalletId,
+      publicKey: ownerAddress,
+    });
+    const built = await buildDepositRow(depositInput({ custodyWalletId }));
+    const signed = await signBuiltTransaction(built);
+    const decode = (wire: string) =>
+      getTransactionDecoder().decode(getBase64Encoder().encode(wire));
+    const signature = getSignatureFromTransaction(decode(signed));
+    const asyncExecutionId = `operation_${built.id}`;
+    // Start after verification, with the original input cutoff already past.
+    await db.execute(
+      `INSERT INTO custody_async_transactions
+       (id, organization_id, project_id, environment, custody_wallet_id, external_id, movement,
+        binding, approval_deadline, unsigned_transaction, fingerprint, principal, status,
+        provider_transaction_id, signature, verification_status, verified_transaction,
+        executed_block_height, finalized_context)
+       VALUES ('verified_deposit', ?, ?, 'sandbox', ?, ?, 'earn.deposit', ?::jsonb, now(),
+        ?, ?, 'null'::jsonb, 'completed', 'provider-deposit', ?, 'verified', ?, '1000', ?::jsonb)`,
+      [
+        ORG,
+        PROJECT,
+        custodyWalletId,
+        asyncExecutionId,
+        JSON.stringify({
+          provider: "fireblocks",
+          walletId: "test",
+          sourceAddress: ownerAddress,
+          account: { mode: "managed" },
+        }),
+        built.unsigned_transaction,
+        asyncTransactionFingerprint(decode(built.unsigned_transaction)),
+        signature,
+        signed,
+        JSON.stringify({ slot: "1500", blockTime: "1710000000" }),
+      ]
+    );
+    clusterRpc.answer("getBlockHeight", 10_000);
+    clusterRpc.respond("getSignatureStatuses", () => signatureStatusesReplyAt(10_000, [null]));
+    const readCount = clusterRpc.calls.length;
+    const submit = () => submitCore(built, signed, { custodyWalletId, asyncExecutionId });
+    const result = await submit();
+    expect(result.movement).toMatchObject({ status: "finalized", signature });
+    expect(result.movement.settled_at).not.toBeNull();
+    await expect(submit()).resolves.toMatchObject({
+      replayed: true,
+      movement: { id: result.movement.id, status: "finalized", signature },
+    });
+    expect(clusterRpc.calls).toHaveLength(readCount);
+    expect(broadcastVaultTransaction).not.toHaveBeenCalled();
+  });
+
   it("uses the custody ledger identity for a custody-funded prepared strategy", async () => {
     await seedManagedCustodyWallet(getDb(env), {
       organizationId: ORG,
@@ -470,6 +554,64 @@ beforeEach(async () => {
 });
 
 describe("buildWalletDepositTransaction", () => {
+  it("returns the same refusal for an issuer freeze and a frozen destination at build", async () => {
+    const db = getDb(env);
+    const repo = createPostgresEarnOnboardingRepository(db);
+    const scope = {
+      organizationId: ORG,
+      projectId: PROJECT,
+      environment: "sandbox",
+      provider: "wisdomtree",
+      counterpartyId: "cp_fund",
+    } as const;
+    await db.execute(
+      `INSERT INTO counterparties (id, organization_id, project_id, entity_type, display_name, status)
+       VALUES (?, ?, ?, 'business', 'Example', 'active')`,
+      [scope.counterpartyId, ORG, PROJECT]
+    );
+    const moderatorGuid = crypto.randomUUID();
+    const organizationGuid = crypto.randomUUID();
+    await repo.claim(scope, { moderatorGuid, entityType: "business" });
+    await repo.link(scope, { moderatorGuid, organizationGuid, personGuid: null });
+    await repo.claimWallet(scope, ownerAddress);
+    await repo.linkWallet(scope, ownerAddress);
+
+    const client = new WisdomTreeEarnClient();
+    const reason = client.depositEligibilityCustomerScope.ineligibleReason;
+    const checkDepositEligibility = vi
+      .fn()
+      .mockResolvedValueOnce({ eligible: false, reason, restriction: "fund_frozen" })
+      .mockResolvedValueOnce({ eligible: true });
+    resolveVaultDirectClient.mockReturnValue({
+      ...client,
+      checkDepositEligibility,
+      buildVaultDeposit,
+    });
+    const input = depositInput({ provider: scope.provider });
+    const refusal = {
+      statusCode: 409,
+      code: "CONFLICT",
+      message: reason,
+      details: { provider: scope.provider, owner: ownerAddress, reason: "deposit_ineligible" },
+    };
+    await expect(buildDepositRow(input)).rejects.toMatchObject(refusal);
+    expect(buildVaultDeposit).not.toHaveBeenCalled();
+
+    buildVaultDeposit.mockRejectedValueOnce(
+      Object.assign(new Error("frozen destination"), { code: "COMPLIANCE_APPROVAL_REQUIRED" })
+    );
+    await expect(buildDepositRow(input)).rejects.toMatchObject(refusal);
+    expect(checkDepositEligibility).toHaveBeenLastCalledWith(expect.anything(), {
+      phase: "before_build",
+      providerReference: VAULT,
+      owner: ownerAddress,
+      customer: { moderatorReference: moderatorGuid, customerReference: organizationGuid },
+    });
+    expect(buildVaultDeposit).toHaveBeenCalledOnce();
+    expect(simulateVaultPlan).not.toHaveBeenCalled();
+    expect(await countRows("earn_wallet_transactions")).toBe(0);
+  });
+
   it("persists and returns a decodable unsigned transaction for the owner", async () => {
     const built = await buildDepositRow(depositInput());
 
@@ -542,16 +684,36 @@ describe("buildWalletDepositTransaction", () => {
     simulateVaultPlan.mockResolvedValue({
       ok: false,
       fault: "caller",
-      error: "InstructionError",
+      error:
+        "the wallet holds no SOL, so it cannot pay the network fee. Send SOL to the wallet and retry.",
+      raw: '"AccountNotFound"',
       logs: [],
     });
     await expect(buildWalletDepositTransaction(env, depositInput())).rejects.toMatchObject({
       code: "BAD_REQUEST",
+      message:
+        "Vault deposit simulation failed: the wallet holds no SOL, so it cannot pay the network fee. Send SOL to the wallet and retry.",
+      details: { simulation: '"AccountNotFound"' },
     });
     const row = await getDb(env)
       .prepare("SELECT COUNT(*)::int AS builds FROM earn_wallet_transactions")
       .first<{ builds: number }>();
     expect(row?.builds).toBe(0);
+  });
+
+  it("keeps a vault's deposit minimum message concise", async () => {
+    const error = "This deposit is below the vault minimum.";
+    simulateVaultPlan.mockResolvedValue({
+      ok: false,
+      fault: "caller",
+      standalone: true,
+      error,
+      logs: [],
+    });
+    await expect(buildWalletDepositTransaction(env, depositInput())).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: error,
+    });
   });
 
   it.each(["FTokenMinAmountOut", "SharesOutBelowMinimum"])(
@@ -566,7 +728,7 @@ describe("buildWalletDepositTransaction", () => {
       await expect(buildWalletDepositTransaction(env, depositInput())).rejects.toMatchObject({
         code: "BAD_REQUEST",
         details: { reason: "slippage_exceeded" },
-        message: expect.stringContaining("slippage"),
+        message: "You’d receive less than your minimum. Refresh the quote.",
       });
     }
   );
@@ -594,19 +756,22 @@ describe("buildWalletWithdrawalTransaction", () => {
     });
   });
 
-  it("leaves any other failed simulation an ordinary refusal", async () => {
+  it("gives a generic withdrawal refusal context without marking a token shortfall", async () => {
     simulateVaultPlan.mockResolvedValue({
       ok: false,
       error: "instruction at index 1 was rejected",
       fault: "caller",
       logs: [],
     });
-    await expect(
-      buildWalletWithdrawalTransaction(
-        env,
-        withdrawalInput("discovered", { positionId: null, strategyId: "strategy_ext_test" })
-      )
-    ).rejects.toSatisfy((error: unknown) => !(error instanceof service.WithdrawalTokenShortfall));
+    const attempt = buildWalletWithdrawalTransaction(
+      env,
+      withdrawalInput("discovered", { positionId: null, strategyId: "strategy_ext_test" })
+    );
+    await expect(attempt).rejects.not.toBeInstanceOf(service.WithdrawalTokenShortfall);
+    await expect(attempt).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: "Vault withdrawal simulation failed: instruction at index 1 was rejected",
+    });
   });
 });
 
@@ -729,6 +894,22 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     expect(await countRows("earn_wallet_transactions")).toBe(0);
   });
 
+  it("gives a swap-funded refusal context and confirms no funds moved", async () => {
+    fetchJupiterSwapLeg.mockResolvedValue(swapLeg());
+    buildVaultDeposit.mockResolvedValue(depositPlan({ accepted: { amount: "24.8" } }));
+    simulateVaultPlan.mockResolvedValueOnce({
+      ok: false,
+      fault: "caller",
+      error: "instruction at index 2 was rejected",
+      logs: [],
+    });
+    await expect(buildWalletDepositTransaction(env, swapDepositInput())).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message:
+        "Swap-funded deposit simulation failed: instruction at index 2 was rejected. No funds were swapped or deposited.",
+    });
+  });
+
   it.each([1, 2])(
     "returns an actionable swap slippage refusal at simulation %s",
     async (simulationNumber) => {
@@ -824,11 +1005,16 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     expect(datas[2]).toMatch(/^sdp:earn:strategy-deposit:/);
   });
 
-  it("makes the caller-provided fee payer Jupiter's ATA-rent payer too", async () => {
+  const swapTable = getAddressDecoder().decode(new Uint8Array(32).fill(13));
+  it("keeps the caller's fee and rent payer and adds the fallback table on compact retry", async () => {
     fetchJupiterSwapLeg.mockResolvedValue(swapLeg());
+    simulateVaultPlan.mockRejectedValueOnce(
+      new VaultTransactionTooLargeError(1300, 1232, "caller-provided")
+    );
     buildVaultDeposit.mockResolvedValue(
       depositPlan({
         accepted: { amount: "24.8" },
+        lookupTableIfOversized: swapTable,
         instructions: [
           {
             ...providerInstruction(),
@@ -843,26 +1029,137 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
       feePayer: VAULT,
     });
 
-    expect(fetchJupiterSwapLeg).toHaveBeenCalledWith(
-      env,
-      expect.anything(),
-      expect.objectContaining({ owner: ownerAddress, payer: VAULT })
-    );
+    const routing = { owner: ownerAddress, payer: VAULT, sponsored: false };
+    expect(fetchJupiterSwapLeg.mock.calls.map(([, , request]) => request)).toMatchObject([
+      routing,
+      { ...routing, ...compactSwapLimits },
+    ]);
+    expect(simulateVaultPlan.mock.calls.map(([request]) => request.plan.lookupTables)).toEqual([
+      [],
+      [swapTable],
+      [swapTable],
+    ]);
+    expect(simulateVaultPlan.mock.calls.at(-1)?.[0].sponsoredSwapPrograms).toBeUndefined();
     const decoded = getTransactionDecoder().decode(
       Uint8Array.from(Buffer.from(result.built.unsigned_transaction, "base64"))
     );
     expect(Object.keys(decoded.signatures)).toEqual([VAULT, ownerAddress]);
   });
 
+  it("stops a refused sponsored swap before saving a build or retrying wallet-paid", async () => {
+    const { input, feePayment } = await sponsoredDeposit();
+    resolveVaultDirectClient.mockReturnValue({
+      buildVaultDeposit,
+      sponsoredPrograms: () => [MEMO_PROGRAM_ADDRESS],
+    });
+    fetchJupiterSwapLeg.mockResolvedValue(swapLeg());
+    buildVaultDeposit.mockResolvedValue(depositPlan({ accepted: { amount: "24.8" } }));
+    const refusal = badRequest("No supported sponsored swap route", {
+      reason: "atomic_swap_route_unavailable",
+      depositTokenMint: TOKEN_MINT,
+    });
+    simulateVaultPlan
+      .mockImplementationOnce(async ({ plan }) => simulatedPlan(plan))
+      .mockRejectedValueOnce(refusal);
+
+    await expect(buildWalletDepositTransaction(env, swapDepositInput(input))).rejects.toBe(refusal);
+    expect(simulateVaultPlan.mock.calls.at(-1)?.[0].sponsoredSwapPrograms).toEqual([
+      MEMO_PROGRAM_ADDRESS,
+    ]);
+    expect(fetchJupiterSwapLeg).toHaveBeenCalledOnce();
+    expect(feePayment.signAsFeePayer).not.toHaveBeenCalled();
+    expect(await countRows("earn_wallet_transactions")).toBe(0);
+  });
+
+  it.each([
+    {
+      source: "vault",
+      tables: [swapTable],
+      error: new VaultTransactionTooLargeError(1300, 1232, "sponsored"),
+    },
+    {
+      source: "Jupiter",
+      tables: [swapTable, VAULT],
+      error: new SolanaError(SOLANA_ERROR__TRANSACTION__TOO_MANY_ACCOUNT_ADDRESSES, {
+        actualCount: 65,
+        maxAllowed: 64,
+      }),
+    },
+  ])(
+    "keeps the sponsor and uses the fallback table from $source once on a compact swap",
+    async ({ tables, error }) => {
+      const { input, feePayment, sponsor } = await sponsoredDeposit();
+      const sponsoredPrograms = vi.fn(() => [MEMO_PROGRAM_ADDRESS]);
+      resolveVaultDirectClient.mockReturnValue({ buildVaultDeposit, sponsoredPrograms });
+      fetchJupiterSwapLeg
+        .mockResolvedValueOnce(swapLeg())
+        .mockResolvedValueOnce(
+          swapLeg({ lookupTableAddresses: tables, quotedAmount: "24.7", minOutAmount: "24.6" })
+        );
+      buildVaultDeposit.mockImplementation(async (_runtime, { amount }) =>
+        depositPlan({
+          accepted: { amount },
+          lookupTableIfOversized: VAULT,
+          instructions: [
+            {
+              ...providerInstruction(),
+              accounts: [{ address: ownerAddress, role: AccountRole.READONLY_SIGNER }],
+            },
+          ],
+        })
+      );
+      simulateVaultPlan.mockRejectedValueOnce(error);
+
+      const { built, swap } = await buildWalletDepositTransaction(env, swapDepositInput(input));
+
+      const routing = { owner: ownerAddress, payer: sponsor, sponsored: true };
+      expect(fetchJupiterSwapLeg.mock.calls.map(([, , request]) => request)).toMatchObject([
+        routing,
+        { ...routing, ...compactSwapLimits },
+      ]);
+      expect(buildVaultDeposit.mock.calls.map(([, request]) => request)).toMatchObject([
+        { amount: "24.8", rentPayer: sponsor },
+        { amount: "24.6", rentPayer: sponsor },
+      ]);
+      expect(sponsoredPrograms).toHaveBeenCalledWith("devnet");
+      expect(simulateVaultPlan.mock.calls[2]?.[0].swapProbe).toEqual({
+        lookupTables: {},
+        blockhash: BLOCKHASH,
+        lastValidBlockHeight: 361n,
+      });
+      const compactPlan = { lookupTables: [swapTable, VAULT] };
+      expect(simulateVaultPlan.mock.calls.map(([request]) => request)).toMatchObject([
+        { fee: input.fee, plan: { lookupTables: [] } },
+        { fee: input.fee, plan: compactPlan },
+        { fee: input.fee, plan: compactPlan, sponsoredSwapPrograms: [MEMO_PROGRAM_ADDRESS] },
+      ]);
+      expect(swap).toMatchObject({ quotedAmount: "24.7", minOutAmount: "24.6" });
+      expect(built).toMatchObject({
+        amount_requested: "24.6",
+        fee_mode: "sponsored",
+        fee_payer: sponsor,
+        share_ata_rent_funder: sponsor,
+      });
+      const transaction = getTransactionDecoder().decode(
+        getBase64Encoder().encode(built.unsigned_transaction)
+      );
+      expect(Object.keys(transaction.signatures)).toEqual([sponsor, ownerAddress]);
+      expect(Object.values(transaction.signatures)).toEqual([null, null]);
+      expect(feePayment.signAsFeePayer).not.toHaveBeenCalled();
+      expect(await countRows("earn_wallet_transactions")).toBe(1);
+      expect(await countRows("earn_movements")).toBe(0);
+    }
+  );
+
   it("retries an oversized route compactly while keeping the swap and deposit together", async () => {
     fetchJupiterSwapLeg
       .mockResolvedValueOnce(swapLeg())
       .mockResolvedValueOnce(swapLeg({ quotedAmount: "24.7", minOutAmount: "24.6" }));
     buildVaultDeposit.mockImplementation(async (_runtime, input) =>
-      depositPlan({ accepted: { amount: input.amount } })
+      depositPlan({ accepted: { amount: input.amount }, lookupTableIfOversized: VAULT })
     );
     simulateVaultPlan.mockImplementationOnce(async () => {
-      throw new VaultTransactionTooLargeError(1_300, false);
+      throw new VaultTransactionTooLargeError(1_300, 1232, false);
     });
 
     const result = await buildWalletDepositTransaction(env, swapDepositInput());
@@ -873,6 +1170,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     expect(result.built.amount_requested).toBe("24.6");
     expect(result.swap?.minOutAmount).toBe("24.6");
     const prepared = simulateVaultPlan.mock.calls.at(-1)?.[0]?.plan;
+    expect(prepared.lookupTables).toEqual([]);
     const instructionData = prepared.instructions.map((instruction: { data: string }) =>
       Buffer.from(instruction.data, "base64").toString("utf8")
     );
@@ -888,7 +1186,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
       .mockResolvedValueOnce(swapLeg({ minOutAmount: "24.9" }));
     buildVaultDeposit.mockResolvedValue(depositPlan({ accepted: { amount: "24.8" } }));
     simulateVaultPlan.mockImplementationOnce(async () => {
-      throw new VaultTransactionTooLargeError(1_300, false);
+      throw new VaultTransactionTooLargeError(1_300, 1232, false);
     });
 
     await expect(
@@ -961,7 +1259,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     );
     buildVaultDeposit.mockResolvedValue(depositPlan({ accepted: { amount: "24.8" } }));
     simulateVaultPlan.mockImplementation(async () => {
-      throw new VaultTransactionTooLargeError(2_056, "caller-provided");
+      throw new VaultTransactionTooLargeError(2_056, 1232, "caller-provided");
     });
 
     await expect(
@@ -978,6 +1276,119 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     expect(simulateVaultPlan).toHaveBeenCalledTimes(2);
     expect(await countRows("earn_wallet_transactions")).toBe(0);
     expect(await countRows("earn_movements")).toBe(0);
+  });
+});
+
+describe("buildWalletDepositTransaction (direct deposits)", () => {
+  it.each([
+    { feeMode: "wallet", feePayer: undefined },
+    { feeMode: "partner", feePayer: SHARE_MINT },
+  ])("fits a large direct deposit when the $feeMode pays", async ({ feeMode, feePayer }) => {
+    // The owner-only transaction is 1,426 bytes even before its memo. A
+    // compact memo alone cannot make this many reserve accounts fit.
+    const accounts = Array.from({ length: 17 }, (_, index) =>
+      getAddressDecoder().decode(new Uint8Array(32).fill(index + 1))
+    );
+    buildVaultDeposit.mockResolvedValue(
+      depositPlan({
+        lookupTableIfOversized: VAULT,
+        instructions: [
+          {
+            programAddress: "11111111111111111111111111111111",
+            accounts: [
+              { address: ownerAddress, role: AccountRole.READONLY_SIGNER },
+              ...accounts.map((key) => ({ address: key, role: AccountRole.READONLY })),
+            ],
+            data: Buffer.alloc(692).toString("base64"),
+          },
+        ],
+      })
+    );
+    simulateVaultPlan.mockImplementationOnce(async ({ plan }) => {
+      expect(plan.lookupTables).toEqual([VAULT]);
+      const simulation = simulatedPlan(plan);
+      return {
+        ...simulation,
+        prepared: { ...simulation.prepared, lookupTables: { [VAULT]: accounts } },
+      };
+    });
+
+    const built = await buildDepositRow(depositInput({ feePayer }));
+    const bytes = Buffer.from(built.unsigned_transaction, "base64");
+    const transaction = getTransactionDecoder().decode(bytes);
+    const message = getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
+    if (message.version !== 0) throw new Error("expected a v0 deposit");
+    const digest = createHash("sha256").update(built.id).digest("base64url").slice(0, 22);
+    expect(Buffer.from(message.instructions.at(-1)?.data ?? []).toString("utf8")).toBe(
+      `sdp:e:sd:${digest}`
+    );
+    expect(Object.keys(transaction.signatures)).toEqual(
+      feePayer === undefined ? [ownerAddress] : [feePayer, ownerAddress]
+    );
+    expect(bytes.length).toBe(feePayer === undefined ? 999 : 1095);
+    expect(built.fee_mode).toBe(feeMode);
+    expect(buildVaultDeposit).toHaveBeenCalledOnce();
+    expect(simulateVaultPlan).toHaveBeenCalledOnce();
+    expect(fetchJupiterSwapLeg).not.toHaveBeenCalled();
+  });
+
+  it("retries with a compact memo when the provider already requires the fallback table", async () => {
+    const { input, feePayment } = await sponsoredDeposit();
+    buildVaultDeposit.mockResolvedValue(
+      depositPlan({
+        lookupTables: [VAULT],
+        lookupTableIfOversized: VAULT,
+        instructions: [
+          {
+            ...providerInstruction(),
+            accounts: [{ address: ownerAddress, role: AccountRole.READONLY_SIGNER }],
+          },
+        ],
+      })
+    );
+    simulateVaultPlan.mockRejectedValueOnce(
+      new VaultTransactionTooLargeError(1250, 1232, "sponsored")
+    );
+
+    const built = await buildDepositRow(input);
+
+    expect(simulateVaultPlan.mock.calls.map(([{ plan }]) => plan.lookupTables)).toEqual([
+      [VAULT],
+      [VAULT],
+    ]);
+    const memos = simulateVaultPlan.mock.calls.map(([{ plan }]) =>
+      Buffer.from(plan.instructions.at(-1).data, "base64").toString("utf8")
+    );
+    expect(memos).toEqual([
+      `sdp:earn:strategy-deposit:${built.id}`,
+      expect.stringMatching(/^sdp:e:sd:[A-Za-z0-9_-]{22}$/),
+    ]);
+    expect(built.fee_mode).toBe("sponsored");
+    expect(feePayment.signAsFeePayer).not.toHaveBeenCalled();
+    expect(await countRows("earn_wallet_transactions")).toBe(1);
+  });
+
+  it("refuses a sponsored deposit that still overflows with the vault table without rebuilding", async () => {
+    const { input, feePayment } = await sponsoredDeposit();
+    buildVaultDeposit.mockResolvedValue(
+      depositPlan({
+        lookupTableIfOversized: VAULT,
+        instructions: [{ ...providerInstruction(), data: Buffer.alloc(1300).toString("base64") }],
+      })
+    );
+    simulateVaultPlan.mockRejectedValueOnce(
+      new VaultTransactionTooLargeError(1500, 1232, "sponsored")
+    );
+
+    await expect(buildWalletDepositTransaction(env, input)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      details: { reason: "transaction_too_large" },
+    });
+
+    expect(simulateVaultPlan.mock.calls[0]?.[0].plan.lookupTables).toEqual([VAULT]);
+    expect(buildVaultDeposit).toHaveBeenCalledTimes(1);
+    expect(feePayment.signAsFeePayer).not.toHaveBeenCalled();
+    expect(await countRows("earn_wallet_transactions")).toBe(0);
   });
 
   it("returns an actionable refusal when a direct plan cannot fit even with a compact memo", async () => {
@@ -1408,7 +1819,7 @@ describe("partner fee payer (caller-provided)", () => {
         "utf8"
       );
       if (memo.startsWith("sdp:earn:strategy-deposit:")) {
-        throw new VaultTransactionTooLargeError(1_290, "caller-provided");
+        throw new VaultTransactionTooLargeError(1_290, 1232, "caller-provided");
       }
       expect(memo).toMatch(/^sdp:e:sd:[A-Za-z0-9_-]{22}$/);
       return {
