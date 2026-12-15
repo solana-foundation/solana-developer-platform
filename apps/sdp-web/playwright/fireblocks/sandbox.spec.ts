@@ -308,7 +308,11 @@ const transferSchema = z.object({
     amount: z.string(),
     status: z.string(),
     signature: z.string().nullable(),
-    fireblocks: z.object({ transactionId: identifier.nullable(), status: z.string() }),
+    fireblocks: z.object({
+      transactionId: identifier.nullable(),
+      status: z.string(),
+      subStatus: z.string().nullable(),
+    }),
   }),
 });
 
@@ -398,7 +402,9 @@ for (const step of ["sol", "usdc"] as const) {
       await save({ providerTransactionId: providerId, signature: settled.signature });
       await go(`payments/transactions/${id}`);
       await expect(page.getByText(providerId, { exact: true }).first()).toBeVisible(visible);
-      await expect(page.getByText("COMPLETED", { exact: true }).first()).toBeVisible(visible);
+      const { status, subStatus } = settled.fireblocks;
+      const displayedStatus = subStatus ? `${status} · ${subStatus}` : status;
+      await expect(page.getByText(displayedStatus, { exact: true })).toBeVisible(visible);
       return { signature: settled.signature };
     });
   });
