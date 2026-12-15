@@ -46,8 +46,10 @@ The web app is at [localhost:3037](http://localhost:3037). The API, worker and
 Safe Proxy use ports 8824, 8826 and 8828. Postgres and Redis use loopback ports
 55476 and 56376 under Compose project `sdp-fireblocks-qa`. Run one checkout at
 a time. The launcher uses the normal local migrations and worker. It clears
-Kora endpoints and keeps a separate local API key pepper. Do not copy a
-production database or credential file into this stack.
+Kora endpoints and generates separate local peppers for API keys and BYOK
+credential fingerprints. Keep both files in `.secrets/fireblocks-qa/` for the
+lifetime of the QA database so retries use the same fingerprints. Do not copy
+a production database or credential file into this stack.
 
 In a second terminal, run the following from the same directory.
 

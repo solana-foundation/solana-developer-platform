@@ -40,6 +40,17 @@ case "${1:-}" in
     fi
     API_KEY_PEPPER="$(cat "$pepper")"
     export API_KEY_PEPPER
+    # BYOK submissions need their own stable fingerprint key across retries.
+    fingerprint=.secrets/fireblocks-qa/credential-fingerprint-pepper
+    if [[ ! -f "$fingerprint" ]]; then
+      (set -C; openssl rand -hex 32 > "$fingerprint")
+    fi
+    CREDENTIAL_FINGERPRINT_PEPPER="$(cat "$fingerprint")"
+    [[ "$CREDENTIAL_FINGERPRINT_PEPPER" =~ ^[0-9a-f]{64}$ ]] || {
+      echo "Invalid QA credential fingerprint pepper in $fingerprint" >&2
+      exit 1
+    }
+    export CREDENTIAL_FINGERPRINT_PEPPER
     export DATABASE_URL=postgresql://sdp:sdp@127.0.0.1:55476/sdp REDIS_URL=redis://127.0.0.1:56376
     export SDP_API_RESET_LOCAL_STATE=0 SDP_RELEASE_CHANNEL=experimental
     export SDP_API_PORT=8824 SDP_WORKER_PORT=8826 SDP_SAFE_PROXY_PORT=8828 PORT=3037
