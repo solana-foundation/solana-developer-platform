@@ -828,9 +828,14 @@ describe("asynchronous operation execution", () => {
     );
   });
 
-  it.each(["CUSTODY_APPROVAL_EXPIRED", "SERVICE_UNAVAILABLE"])(
-    "records a finalized current-release receipt without carrying a stale %s error",
-    async (code) => {
+  it.each([
+    { code: "CUSTODY_APPROVAL_EXPIRED", status: "submitted" },
+    { code: "SERVICE_UNAVAILABLE", status: "submitted" },
+    { code: "CUSTODY_EXECUTION_REFUSED", status: "settling" },
+  ] as const)(
+    "records a finalized current-release receipt without carrying a stale $code error",
+    async ({ code, status }) => {
+      if (code === "CUSTODY_EXECUTION_REFUSED") claim.operation.status = "settling";
       claim.operation.error = { code, message: "Earlier recovery error" };
       mocks.moneyAdmission.mockRejectedValue(new Error("Eligibility unavailable"));
       target.movement = "earn.queued_withdraw_cancel";
@@ -854,7 +859,7 @@ describe("asynchronous operation execution", () => {
       asyncProvider(row);
       mocks.submit.mockResolvedValue({ kind: "earn.redemption_release", id: target.id });
       expect(await advance()).toMatchObject({
-        status: "submitted",
+        status,
         error: null,
         resourceRef: { kind: "earn.redemption_release", id: target.id },
       });

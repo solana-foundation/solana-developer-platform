@@ -26,12 +26,14 @@ import { getAdvanceNonceAccountInstruction } from "@solana-program/system";
 import { Hono } from "hono";
 import { afterEach, aroundEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { asTransactionalClient, getDb } from "@/db/client";
+import { runWithSystemDatabaseIdentity } from "@/db/identity";
 import { CustodyAsyncTransactionsRepository } from "@/db/repositories/custody-async-transactions.repository";
 import { createPostgresEarnMovementsRepository } from "@/db/repositories/earn-movements.repository";
 import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositories/earn-wallet-transactions.repository";
 import { createOperationsRepository } from "@/db/repositories/operations.repository";
 import { runAsMoneyPrincipal } from "@/lib/money-principal";
 import { approvalDeadlines } from "@/routes/operations/approval-deadlines";
+import * as auditServices from "@/services/audit.service";
 import * as admittedSigner from "@/services/custody/signing/admitted-signer";
 import { custodyApprovalInstructions } from "@/services/custody/signing/approval-instructions";
 import { advanceAsyncOperation } from "@/services/custody/signing/async-operation-execution";
@@ -49,6 +51,7 @@ import {
   holdQueuedWithdrawalPdaLease,
   reserveAsyncEarnDeposit,
 } from "@/services/earn/async-custody";
+import { resolveEarnCustodyExecution } from "@/services/earn/custody-resolution";
 import { createSponsorshipFeePayment } from "@/services/sponsorship.service";
 import { inSandboxScope, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
@@ -175,10 +178,30 @@ function answer(status: string) {
     ? fromProvider({ ...response, txHash: chainSignature })
     : fromProvider(response);
 }
-async function setup(walletId: string) {
+async function seedWithdrawalLease(buildId: string) {
+  const db = getDb(env);
+  await db.execute(
+    `INSERT INTO earn_vault_withdrawal_request_pda_leases
+      (environment, request_address, lease_token, expires_at, last_valid_block_height)
+      VALUES ('sandbox', ?, ?, '2026-01-01T00:00:00.000Z', 1)`,
+    [WALLET.address, buildId]
+  );
+  await db.execute(
+    `INSERT INTO earn_vault_withdrawal_request_reservations
+       (id, organization_id, project_id, environment, provider, vault_address, owner_address,
+        request_address, client_request_id, idempotency_fingerprint, expires_at)
+       VALUES (?, ?, ?, 'sandbox', 'veda', ?, ?, ?, 'lease-key', 'lease-fingerprint', '2026-01-01T00:00:00.000Z')`,
+    [buildId, ORGANIZATION_ID, PROJECT_ID, WALLET.address, WALLET.address, WALLET.address]
+  );
+}
+
+async function setup(
+  walletId: string,
+  movement: "earn.withdraw" | "earn.queued_withdraw_request" = "earn.withdraw"
+) {
   const handle = await new CustodyRuntimeTargets(getDb(env), env).asyncTransactionHandle<"earn">(
     { ...scope, custodyWalletId: walletId },
-    "earn.withdraw"
+    movement
   );
   assert.isNotNull(handle);
   return {
@@ -312,6 +335,7 @@ describe("Fireblocks executes asynchronously", () => {
         record.operation.id,
         record.operation
       );
+      await operations.requestExecution(operationScope, claim);
       const row = await input.repository.prepare({
         externalId: claim.attempt.id,
         custodyWalletId: BYOK_WALLET,
@@ -322,8 +346,20 @@ describe("Fireblocks executes asynchronously", () => {
         principal,
         approvalDeadline: input.approvalDeadline,
         resolvedLookupAccounts: {},
-        reserve: null,
+        reserve: async (tx, executionId) => {
+          await operations.markAsyncDispatchStarted(operationScope, claim, tx);
+          await tx.execute(
+            `INSERT INTO earn_async_deposit_reservations
+           (execution_id,organization_id,project_id,environment,provider,vault_address,amount,status)
+           VALUES (?,?,?,'sandbox','veda',?,10,'active')`,
+            [executionId, ORGANIZATION_ID, PROJECT_ID, WALLET.address]
+          );
+        },
       });
+      const exposure = () =>
+        db.queryOne("SELECT earn_vault_deposit_exposure('sandbox','veda',?)::text AS amount", [
+          WALLET.address,
+        ]);
       const totals = () =>
         createPostgresEarnMovementsRepository(db).aggregatePositionLedgers({
           organizationId: ORGANIZATION_ID,
@@ -338,18 +374,43 @@ describe("Fireblocks executes asynchronously", () => {
       const dispatching = await input.repository.beginCreate(claimed, input.authorizeWithin);
       assert.isNotNull(dispatching);
       expect((await totals()).get(positionId)?.unsettledMovementCount).toBe(1);
+      const signed = await nonceExecution("another action");
+      const wire = getBase64EncodedWireTransaction(signed);
+      const landed = getSignatureFromTransaction(signed);
       await input.repository.observe(dispatching, {
         phase: "completed",
         providerId: "provider-1",
         providerStatus: "COMPLETED",
         providerSubStatus: null,
-        signature: signature(CHAIN_SIGNATURE),
+        signature: landed,
       });
       const completed = await input.repository.get(claim.attempt.id);
       assert.isNotNull(completed);
       expect((await totals()).get(positionId)?.unsettledMovementCount).toBe(1);
-      await input.repository.verificationRefused(completed, "Receipt requires investigation");
+      answerFinalizedReceipt(wire, []);
+      await expect(verifiedAsyncTransactionReceipt(env, completed)).rejects.toMatchObject({
+        code: "CUSTODY_EXECUTION_REFUSED",
+      });
       expect((await totals()).get(positionId)?.unsettledMovementCount).toBe(1);
+      expect(await exposure()).toEqual({ amount: "10" });
+      await operations.release(operationScope, claim);
+      await runWithSystemDatabaseIdentity("script:resolve-earn-custody", () =>
+        resolveEarnCustodyExecution(env, {
+          ...operationScope,
+          operationId: record.operation.id,
+          attemptId: claim.attempt.id,
+          executionId: row.id,
+          attestation: "confirmed_no_earn_effect",
+          signature: landed,
+          feeLamports: "5000",
+          operator: "operator-1",
+          ticket: "INC-42",
+          reason: "No vault deposit in finalized instructions or balance changes",
+          evidence: "https://example.com/42",
+        })
+      );
+      expect((await totals()).get(positionId)?.unsettledMovementCount ?? 0).toBe(0);
+      expect(await exposure()).toEqual({ amount: "0" });
     }
   );
 
@@ -535,19 +596,7 @@ describe("Fireblocks executes asynchronously", () => {
       record.operation
     );
     await operations.requestExecution(operationScope, claim);
-    await db.execute(
-      `INSERT INTO earn_vault_withdrawal_request_pda_leases
-      (environment, request_address, lease_token, expires_at, last_valid_block_height)
-      VALUES ('sandbox', ?, ?, '2026-01-01T00:00:00.000Z', 1)`,
-      [WALLET.address, buildId]
-    );
-    await db.execute(
-      `INSERT INTO earn_vault_withdrawal_request_reservations
-       (id, organization_id, project_id, environment, provider, vault_address, owner_address,
-        request_address, client_request_id, idempotency_fingerprint, expires_at)
-       VALUES (?, ?, ?, 'sandbox', 'veda', ?, ?, ?, 'lease-key', 'lease-fingerprint', '2026-01-01T00:00:00.000Z')`,
-      [buildId, ORGANIZATION_ID, PROJECT_ID, WALLET.address, WALLET.address, WALLET.address]
-    );
+    await seedWithdrawalLease(buildId);
     const input = {
       ...(await setup(BYOK_WALLET)),
       externalId: claim.attempt.id,
@@ -1178,6 +1227,28 @@ async function nonceExecution(memo = "approved economic input") {
   return partiallySignTransaction([WALLET.keyPair], tx);
 }
 
+function answerFinalizedReceipt(wire: string, logMessages: string[], fee = 5000) {
+  rpc.answer("getTransaction", {
+    slot: 50,
+    version: 0,
+    blockTime: 1,
+    transaction: [wire, "base64"],
+    meta: {
+      err: null,
+      fee,
+      preBalances: [],
+      postBalances: [],
+      innerInstructions: [],
+      logMessages,
+      preTokenBalances: [],
+      postTokenBalances: [],
+      rewards: [],
+      loadedAddresses: { readonly: [], writable: [] },
+      computeUnitsConsumed: 123,
+    },
+  });
+}
+
 async function completedExecution(memo?: string, externalId = "durable-attempt") {
   const input = { ...(await setup(BYOK_WALLET)), externalId };
   await advanceAsyncCustodyTransaction(input);
@@ -1188,26 +1259,7 @@ async function completedExecution(memo?: string, externalId = "durable-attempt")
     safeProxyRequest(new Request(...args)) === null ? rpcFetch(...args) : answer("COMPLETED")
   );
   const row = await advanceAsyncCustodyTransaction(input);
-  const answerReceipt = (logMessages: string[]) =>
-    rpc.answer("getTransaction", {
-      slot: 50,
-      version: 0,
-      blockTime: 1,
-      transaction: [wire, "base64"],
-      meta: {
-        err: null,
-        fee: 5000,
-        preBalances: [],
-        postBalances: [],
-        innerInstructions: [],
-        logMessages,
-        preTokenBalances: [],
-        postTokenBalances: [],
-        rewards: [],
-        loadedAddresses: { readonly: [], writable: [] },
-        computeUnitsConsumed: 123,
-      },
-    });
+  const answerReceipt = (logs: string[], fee = 5000) => answerFinalizedReceipt(wire, logs, fee);
   rpc.answer("getBlock", {
     blockHeight: 40,
     blockTime: 1,
@@ -1218,6 +1270,244 @@ async function completedExecution(memo?: string, externalId = "durable-attempt")
   answerReceipt([]);
   return { input, row, wire, answerReceipt };
 }
+
+describe("audited custody resolution", () => {
+  const operationScope = { ...scope, environment: "sandbox" as const };
+  const resolve = (input: Parameters<typeof resolveEarnCustodyExecution>[1]) =>
+    runWithSystemDatabaseIdentity("script:resolve-earn-custody", () =>
+      resolveEarnCustodyExecution(env, input)
+    );
+
+  async function heldOperation(queued = false) {
+    const db = getDb(env);
+    const operations = createOperationsRepository(db);
+    const { record } = await operations.createOrReplay({
+      ...operationScope,
+      source: { walletId: BYOK_WALLET },
+      principal,
+      intent: { kind: "earn.withdraw", positionId: "position-review", amount: { kind: "all" } },
+      requestKey: "review-1",
+      fingerprint: "test-review",
+      prepared: {
+        nextAction: { type: "submit" },
+        terms: { expiresAt: null, estimate: null, minimum: null, fees: null, options: [] },
+        buildRef: {
+          kind: queued ? "earn.queued_transaction" : "earn.strategy_transaction",
+          id: "review-build",
+        },
+      },
+    });
+    const operationId = record.operation.id;
+    const claim = await operations.claimAction(operationScope, operationId, record.operation);
+    await operations.requestExecution(operationScope, claim);
+    await db.transaction((tx) => operations.markAsyncDispatchStarted(operationScope, claim, tx));
+    await operations.transition(operationScope, claim, {
+      status: "awaiting_signature",
+      nextAction: { type: "wait", reason: "Waiting for custody" },
+      resourceRef: null,
+      error: null,
+    });
+    await operations.release(operationScope, claim);
+    const review = {
+      ...operationScope,
+      operationId,
+      attemptId: claim.attempt.id,
+      operator: "operator-1",
+      ticket: "INC-42",
+      reason: "Reviewed the exact provider and on-chain evidence",
+      evidence: "https://example.com/incidents/42",
+    };
+    const audit = () =>
+      db.queryMany(
+        "SELECT metadata::jsonb AS metadata FROM audit_logs WHERE resource_type = 'earn_operation' AND resource_id = ?",
+        [operationId]
+      );
+    return { review, operations, audit };
+  }
+
+  function holds() {
+    return getDb(env).queryOne(
+      `SELECT EXISTS(SELECT 1 FROM earn_vault_withdrawal_request_reservations WHERE id = 'review-build') AS reserved,
+      EXISTS(SELECT 1 FROM earn_vault_withdrawal_request_pda_leases WHERE lease_token = 'review-build') AS leased`
+    );
+  }
+  async function missingDispatch() {
+    const held = await heldOperation(true);
+    await seedWithdrawalLease("review-build");
+    await getDb(env).transaction(holdQueuedWithdrawalPdaLease("review-build"));
+    const input = {
+      ...(await setup(BYOK_WALLET, "earn.queued_withdraw_request")),
+      externalId: held.review.attemptId,
+    };
+    const prepared = await prepareExecution(input);
+    const claimed = await input.repository.claim(prepared);
+    assert.isNotNull(claimed);
+    const row = await input.repository.beginCreate(claimed, input.authorizeWithin);
+    assert.isNotNull(row);
+    const review = {
+      ...held.review,
+      executionId: row.id,
+      attestation: "confirmed_never_sent" as const,
+    };
+    const expire = () =>
+      getDb(env).execute(
+        "UPDATE custody_async_transactions SET approval_deadline = now() - interval '6 minutes' WHERE id = ?",
+        [row.id]
+      );
+    return { ...held, input, review, expire, row };
+  }
+
+  it("requires independent proof, grace, no live lease and a fresh missing lookup before retiring dispatch", async () => {
+    const { review, operations, expire, audit, input } = await missingDispatch();
+    await expect(resolveEarnCustodyExecution(env, review)).rejects.toThrow("operator command");
+    await expect(resolve(review)).rejects.toThrow("grace");
+    await expire();
+    const claim = await operations.claimRecovery(operationScope, review.operationId);
+    assert.isNotNull(claim);
+    await expect(resolve(review)).rejects.toThrow("worker holds");
+    await operations.release(operationScope, claim);
+    await expect(resolve({ ...review, environment: "production" })).rejects.toThrow("cluster");
+    await expect(resolve({ ...review, executionId: "other" })).rejects.toThrow("does not match");
+    providerId = review.executionId;
+    await expect(resolve(review)).rejects.toThrow("no longer missing");
+    providerId = "uncreated";
+    expect(await holds()).toEqual({ reserved: true, leased: true });
+    expect(await audit()).toEqual([]);
+    providerFetch.mockClear();
+    await expect(resolve(review)).resolves.toMatchObject({ status: "failed" });
+    expect(providerFetch.mock.calls.map((args) => new Request(...args).method)).toEqual(["GET"]);
+    expect(
+      providerFetch.mock.calls.map((args) => safeProxyRequest(new Request(...args))?.path)
+    ).toEqual([expect.stringContaining(review.executionId)]);
+    expect(await input.repository.get(review.attemptId)).toMatchObject({
+      status: "failed",
+      error: "not_sent",
+    });
+    expect((await operations.get(operationScope, review.operationId))?.operation).toMatchObject({
+      status: "failed",
+      error: { code: "CUSTODY_NOT_SENT" },
+      resourceRef: { kind: "custody.async_transaction", id: review.executionId },
+    });
+    expect(await holds()).toEqual({ reserved: false, leased: false });
+    await expect(resolve(review)).rejects.toThrow();
+    expect(await audit()).toMatchObject([{ metadata: { ...review, decision: "unsent" } }]);
+  });
+
+  it("does not race a newly observed approval or turn a provider outage into absence", async () => {
+    const { review, input, row, expire, audit } = await missingDispatch();
+    await expire();
+    providerFetch.mockRejectedValueOnce(new Error("provider timeout"));
+    await expect(resolve(review)).rejects.toThrow();
+    providerFetch.mockImplementationOnce(async () => {
+      await input.repository.observe(row, {
+        phase: "pending",
+        providerId: "provider-1",
+        providerStatus: "PENDING_AUTHORIZATION",
+        providerSubStatus: null,
+      });
+      return fromProvider({}, { status: 404 });
+    });
+    await expect(resolve(review)).rejects.toThrow("Dispatch changed");
+    expect((await input.repository.get(review.attemptId))?.status).toBe("pending");
+    expect(await audit()).toEqual([]);
+  });
+
+  it("rolls back the operation and dispatch if the audit write fails", async () => {
+    const { review, input, expire, audit, operations } = await missingDispatch();
+    await expire();
+    const writer = auditServices.createSystemAuditService(env);
+    vi.spyOn(auditServices, "createSystemAuditService").mockReturnValue(writer);
+    vi.spyOn(writer, "logSystemWithin").mockImplementation(async (work) =>
+      getDb(env).transaction(async (tx) => {
+        await work(asTransactionalClient(tx));
+        throw new Error("audit unavailable");
+      })
+    );
+    await expect(resolve(review)).rejects.toThrow("audit unavailable");
+    expect(await holds()).toEqual({ reserved: true, leased: true });
+    expect((await input.repository.get(review.attemptId))?.status).toBe("dispatching");
+    expect(
+      (await operations.get(operationScope, review.operationId))?.operation.resourceRef
+    ).toBeNull();
+    expect(await audit()).toEqual([]);
+  });
+
+  it("does not waive a changed instruction and retires only the exact reviewed no-effect receipt", async () => {
+    const { review, audit } = await heldOperation();
+    const { input, row } = await completedExecution("wrong memo", review.attemptId);
+    await expect(verifiedAsyncTransactionReceipt(env, row)).rejects.toMatchObject({
+      code: "CUSTODY_EXECUTION_REFUSED",
+    });
+    const exact = {
+      ...review,
+      executionId: row.id,
+      feeLamports: "5000",
+      signature: chainSignature,
+    };
+    await expect(
+      resolve({ ...exact, signature: CHAIN_SIGNATURE, attestation: "confirmed_no_earn_effect" })
+    ).rejects.toThrow("exact disputed");
+    await expect(resolve({ ...exact, attestation: "confirmed_landed_effect" })).rejects.toThrow(
+      "changed transaction"
+    );
+    await expect(
+      resolve({ ...exact, attestation: "confirmed_no_earn_effect" })
+    ).resolves.toMatchObject({ status: "failed" });
+    expect(await input.repository.get(review.attemptId)).toMatchObject({
+      status: "completed",
+      signature: chainSignature,
+      verification_status: "failed",
+      error: "operator_confirmed_no_effect",
+    });
+    expect(await audit()).toMatchObject([{ metadata: { ...exact, decision: "no_effect" } }]);
+  });
+
+  it("accounts for a reviewed over-ceiling fee through the original observation-only claim", async () => {
+    const { review, operations, audit } = await heldOperation();
+    const { input, row, wire, answerReceipt } = await completedExecution(
+      undefined,
+      review.attemptId
+    );
+    answerReceipt([], 1_000_001);
+    await expect(verifiedAsyncTransactionReceipt(env, row)).rejects.toMatchObject({
+      code: "CUSTODY_EXECUTION_REFUSED",
+    });
+    const exact = {
+      ...review,
+      executionId: row.id,
+      feeLamports: "1000001",
+      signature: chainSignature,
+    };
+    await expect(resolve({ ...exact, attestation: "confirmed_no_earn_effect" })).rejects.toThrow(
+      "Cannot retire"
+    );
+    await expect(
+      resolve({ ...exact, feeLamports: "5000", attestation: "confirmed_landed_effect" })
+    ).rejects.toThrow("fee differs");
+    providerFetch.mockClear();
+    await expect(
+      resolve({ ...exact, attestation: "confirmed_landed_effect" })
+    ).resolves.toMatchObject({ status: "settling" });
+    expect(await audit()).toMatchObject([
+      { metadata: { ...exact, decision: "landed", previousVerification: "refused" } },
+    ]);
+    const verified = await input.repository.get(review.attemptId);
+    assert.isNotNull(verified);
+    expect(await verifiedAsyncTransactionReceipt(env, verified)).toMatchObject({
+      transaction: wire,
+    });
+    const claim = await operations.claimRecovery(operationScope, review.operationId);
+    expect(claim?.attempt).toMatchObject({
+      id: review.attemptId,
+      executionLane: "async",
+      observationOnly: true,
+    });
+    expect(rpc.calls.map(({ method }) => method)).not.toContain("sendTransaction");
+    expect(
+      providerFetch.mock.calls.filter((args) => safeProxyRequest(new Request(...args)) !== null)
+    ).toHaveLength(0);
+  });
+});
 
 describe("finalized async custody evidence", () => {
   it.each(["cancelled", "failed"] as const)(
