@@ -1,0 +1,1 @@
+ALTER TABLE operation_attempts VALIDATE CONSTRAINT operation_attempts_execution_lane_check;

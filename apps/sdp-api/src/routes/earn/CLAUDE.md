@@ -164,9 +164,11 @@ build. A sponsorship refusal must never change the payer.
 
 The dashboard's deposit eligibility read sizes a sample compact transaction
 per requested funding mint. Keep the vault's fallback table on compact
-retries even for a single signer. Cache only availability per vault, mint
-and sponsorship mode. Never send customer addresses or balances to Jupiter
-for this check. Preparation still simulates the actual deposit.
+retries even for a single signer. Provider-executed wallets reserve their
+provider's extra bytes instead of adding a sponsor. Cache only availability
+per vault, mint, sponsorship mode and byte allowance. Never send customer
+addresses or balances to Jupiter for this check. Preparation still simulates
+the actual deposit.
 
 With the mainnet RPC pool and `JUPITER_SWAP_API_KEY` configured, run
 `pnpm --filter @sdp/api verify:earn-swap:routes` to size every shelf pair

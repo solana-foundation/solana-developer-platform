@@ -18,7 +18,7 @@ describe("API docs route", () => {
 
   it("keeps Swagger UI for other hosts and release channels", async () => {
     for (const [url, releaseChannel] of [
-      ["https://sdp-api-preview.solana.com/", "stable"],
+      ["https://api-preview.solana.com/", "stable"],
       ["https://sdp-api.solana.com/", "beta"],
     ]) {
       const response = await docs.request(
@@ -36,7 +36,7 @@ describe("API docs route", () => {
   });
 
   it("loads one pinned Swagger UI release with subresource integrity", async () => {
-    const response = await docs.request("https://sdp-api-preview.solana.com/", {}, stableEnv);
+    const response = await docs.request("https://api-preview.solana.com/", {}, stableEnv);
     const page = await response.text();
     const assets = [...page.matchAll(/(?:href|src)="(https:\/\/unpkg\.com\/[^"]+)"/g)];
 

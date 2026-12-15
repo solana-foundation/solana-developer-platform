@@ -56,6 +56,7 @@ await runInEnvironmentClusterScope("production", async () => {
     const token = WELL_KNOWN_TOKEN_BY_MINT.get(depositMint)?.symbol ?? depositMint;
     const { swapMints, unavailable } = await checkDepositSwapRoutes(env, {
       client,
+      execution: { mode: "sync" },
       providerReference,
       depositMint,
       requested: sources.map(({ mint }) => mint),

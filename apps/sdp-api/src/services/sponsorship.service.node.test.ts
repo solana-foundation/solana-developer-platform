@@ -23,6 +23,7 @@ import type { MoneyAdmissionSubject } from "@/lib/money-admission";
 import { runAsMoneyPrincipal } from "@/lib/money-principal";
 import type { SdpDeploymentMode } from "@/lib/runtime-env";
 import * as moneyEvents from "@/runtime/money-path-events";
+import * as executionMode from "@/services/custody/execution-mode";
 import { ProjectService } from "@/services/project.service";
 import {
   createSponsorshipFeePayment,
@@ -108,6 +109,7 @@ function otherTransaction(): Uint8Array {
 
 describe("sponsorship identity boundary", () => {
   beforeEach(() => {
+    vi.spyOn(executionMode, "assertSynchronousCustodyWallet").mockResolvedValue();
     readMoneyAdmissionFacts.mockResolvedValue(admittedMoneyFacts({ organizationStatus: "active" }));
     vi.spyOn(feePayment, "createKoraAdapter");
     vi.spyOn(ProjectService.prototype, "getProject").mockImplementation(projectMocks.getProject);

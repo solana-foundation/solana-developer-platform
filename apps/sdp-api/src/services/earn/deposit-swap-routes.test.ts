@@ -3,6 +3,7 @@ import { runInClusterScope } from "@sdp/rpc/scope";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { badRequest, serviceUnavailable } from "@/lib/errors";
+import { custodyExecutionProfile } from "@/services/custody/execution-mode";
 import { env } from "@/test/helpers/env";
 import { checkDepositSwapRoutes } from "./deposit-swap-routes";
 import * as jupiter from "./jupiter-swap.service";
@@ -13,6 +14,12 @@ const usdt = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
 const usdg = WELL_KNOWN_TOKENS.USDG.mints["mainnet-beta"].address;
 const pyusd = WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address;
 const configured = { ...env, JUPITER_SWAP_API_KEY: "test" };
+const sponsored = {
+  ...configured,
+  KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
+  EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
+  EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED: "true",
+};
 const leg: jupiter.JupiterSwapLeg = {
   instructions: [],
   lookupTableAddresses: [],
@@ -43,6 +50,7 @@ function vault(providerReference: string) {
   };
   return {
     client,
+    execution: custodyExecutionProfile("privy", "earn.deposit"),
     providerReference,
     depositMint: usdc,
     requested: [usdt],
@@ -110,12 +118,6 @@ describe("deposit swap availability", () => {
       .spyOn(jupiter, "fetchJupiterSwapLeg")
       .mockResolvedValue(leg)
       .mockRejectedValueOnce(new jupiter.JupiterIntermediateAtaRequiredError());
-    const sponsored = {
-      ...configured,
-      KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
-      EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
-      EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED: "true",
-    };
     await runInClusterScope({ projectId: null, environment: "production" }, async () => {
       const check = vault("sponsored");
       expect(await checkDepositSwapRoutes(sponsored, check)).toEqual({
@@ -138,6 +140,29 @@ describe("deposit swap availability", () => {
     expect(first?.payer).not.toBe(first?.owner);
     expect(wallet?.sponsored).toBe(false);
     expect(wallet?.payer).toBeUndefined();
+  });
+
+  it("reserves provider bytes even when a wallet-paid route is cached and sponsorship is enabled", async () => {
+    const fetch = vi.spyOn(jupiter, "fetchJupiterSwapLeg").mockResolvedValue({
+      ...leg,
+      instructions: [
+        { programAddress: usdg, accounts: [], data: Buffer.alloc(850).toString("base64") },
+      ],
+    });
+    await runInClusterScope({ projectId: null, environment: "production" }, async () => {
+      const check = vault("custody");
+      expect((await checkDepositSwapRoutes(configured, check)).swapMints).toEqual([usdt]);
+      const provider = {
+        ...check,
+        execution: custodyExecutionProfile("fireblocks", "earn.deposit"),
+      };
+      expect(await checkDepositSwapRoutes(sponsored, provider)).toEqual({
+        swapMints: [],
+        unavailable: [],
+      });
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(fetch.mock.calls[1]?.[2]).toMatchObject({ sponsored: false, payer: undefined });
+    });
   });
 
   it("hides an oversized route for one vault without hiding the same pair elsewhere", async () => {

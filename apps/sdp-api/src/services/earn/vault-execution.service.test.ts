@@ -19,6 +19,7 @@ import {
   getAddressDecoder,
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
+  getTransactionSizeLimit,
   type Signature,
 } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -97,6 +98,8 @@ function depositFee(kind: VaultFeeMode["kind"], payer: Address): VaultFeeMode {
   switch (kind) {
     case "wallet-pays":
       return { kind };
+    case "provider-executed":
+      return { kind, additionalTransactionBytes: 204 };
     case "caller-provided":
       return { kind, feePayer: payer };
     case "sponsored":
@@ -298,6 +301,47 @@ describe("vault execution validation", () => {
     ).rejects.toBeInstanceOf(VaultTransactionTooLargeError);
     // A plan without lookup tables is sized before its blockhash is read, so a
     // caller's compact retry spends no extra round trip.
+    expect(factory.createClusterRpc).not.toHaveBeenCalled();
+    expect(solanaRpc.getRecentBlockhash).not.toHaveBeenCalled();
+    expect(simulateSend).not.toHaveBeenCalled();
+  });
+
+  it("reserves async provider additions before simulation so the compact retry can run", async () => {
+    const nearLimit: EarnVaultTransactionPlan = {
+      ...planForOwner(ownerAddress),
+      instructions: [
+        {
+          programAddress: "11111111111111111111111111111111",
+          accounts: [{ address: ownerAddress, role: AccountRole.READONLY_SIGNER }],
+          data: Buffer.alloc(1_000).toString("base64"),
+        },
+      ],
+    };
+    // The SDP message itself fits, but the final provider-executed shape does not.
+    const base = compileUnsignedVaultTransaction({
+      deadline: createVaultDeadline(),
+      expectedAssetIdentity: nearLimit.assetIdentity,
+      plan: nearLimit,
+      owner: ownerAddress,
+      prepared: { plan: nearLimit, lookupTables: {}, blockhash, lastValidBlockHeight: 100n },
+    });
+    const limit = getTransactionSizeLimit(getTransactionDecoder().decode(base.bytes));
+    const finalSize = base.bytes.length + 204;
+    expect(base.bytes.length).toBeLessThanOrEqual(limit);
+    expect(finalSize).toBeGreaterThan(limit);
+    await expect(
+      simulateVaultPlan({
+        deadline: createVaultDeadline(),
+        expectedAssetIdentity: nearLimit.assetIdentity,
+        plan: nearLimit,
+        owner: ownerAddress,
+        fee: { kind: "provider-executed", additionalTransactionBytes: 204 },
+      })
+    ).rejects.toMatchObject({
+      name: "VaultTransactionTooLargeError",
+      bytes: finalSize,
+      message: expect.stringContaining(`Solana allows at most ${limit}`),
+    });
     expect(factory.createClusterRpc).not.toHaveBeenCalled();
     expect(solanaRpc.getRecentBlockhash).not.toHaveBeenCalled();
     expect(simulateSend).not.toHaveBeenCalled();
@@ -556,6 +600,7 @@ describe("vault lookup-table reads", () => {
     const fits = await inSandbox(execution.sizeVaultPlans)(
       plans,
       ownerAddress,
+      0,
       createVaultDeadline()
     );
     expect(Object.fromEntries(fits)).toEqual({
@@ -671,13 +716,15 @@ describe("vault lookup-table reads", () => {
     });
   });
 
-  describe.each(["wallet-pays", "caller-provided", "sponsored"] as const)(
+  describe.each(["wallet-pays", "caller-provided", "sponsored", "provider-executed"] as const)(
     "%s direct deposits",
     (kind) => {
       // With the fixture's accounts and memo, these payloads reach 1,232
       // bytes exactly. A second fee payer costs 32 key and 64 signature bytes.
-      const extra = kind === "wallet-pays" ? 0 : 96;
-      const payer = kind === "wallet-pays" ? ownerAddress : feePayerAddress;
+      const ownerPays = kind === "wallet-pays" || kind === "provider-executed";
+      const payer = ownerPays ? ownerAddress : feePayerAddress;
+      const overhead = kind === "provider-executed" ? 204 : 0;
+      const extra = ownerPays ? overhead : 96;
       it.each([
         { dataBytes: 608 - extra, compact: false, reads: 0 },
         { dataBytes: 609 - extra, compact: true, reads: 0 },
@@ -704,10 +751,12 @@ describe("vault lookup-table reads", () => {
             ],
           };
           const id = "earn_wallet_transaction_00000000-0000-4000-8000-000000000001";
+          const fee = depositFee(kind, payer);
           const { plan: bound, compact: usedCompactMemo } = execution.bindDirectDeposit(
             deposit,
             id,
-            payer
+            payer,
+            fee
           );
           expect(usedCompactMemo).toBe(compact);
           expect(bound.instructions).toEqual(
@@ -721,20 +770,20 @@ describe("vault lookup-table reads", () => {
             plan: bound,
             owner: ownerAddress,
           };
-          const fee = depositFee(kind, payer);
           const simulation = await simulateVaultPlan({ ...input, fee });
           if (!simulation.ok) throw new Error(simulation.error);
           const unsigned = compileUnsignedVaultTransaction({
             ...input,
-            feePayer: kind === "wallet-pays" ? undefined : payer,
+            feePayer: ownerPays ? undefined : payer,
             prepared: simulation.prepared,
           });
           expect(lookupTableSend).toHaveBeenCalledTimes(reads);
           expect(simulatedWire).toEqual([Buffer.from(unsigned.bytes).toString("base64")]);
+          const transaction = getTransactionDecoder().decode(unsigned.bytes);
           if (dataBytes + extra === 608 || dataBytes + extra === 663)
-            expect(unsigned.bytes.length).toBe(1232);
-          expect(Object.keys(getTransactionDecoder().decode(unsigned.bytes).signatures)).toEqual(
-            kind === "wallet-pays" ? [ownerAddress] : [payer, ownerAddress]
+            expect(unsigned.bytes.length + overhead).toBe(getTransactionSizeLimit(transaction));
+          expect(Object.keys(transaction.signatures)).toEqual(
+            ownerPays ? [ownerAddress] : [payer, ownerAddress]
           );
         }
       );

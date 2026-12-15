@@ -71,6 +71,7 @@ import { currentMandateActivator } from "@/lib/money-principal";
 import { createTenantScope } from "@/lib/tenant-scope";
 import { resolveSourceTokenAccountOrAta } from "@/routes/payments/token-accounts";
 import { getLogger } from "@/runtime/logger";
+import { assertSynchronousCustodyWallet } from "@/services/custody/execution-mode";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { parseU64String } from "@/services/payment-operation.service";
 import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
@@ -342,6 +343,18 @@ async function resolveRecurringPaymentUpdate(input: {
       : input.request.sourceCustodyWalletId;
   if (finalSourceWallet.id !== requestedSourceCustodyWalletId) {
     throw badRequest("Recurring payment source wallet does not match request");
+  }
+  // Pending edits persist the source without signing. Check a new selection
+  // before recording any edit, while allowing recovery of an existing attempt.
+  if (
+    !input.recoveringStaleUpdate &&
+    finalSourceWallet.id !== input.recurringPayment.source_custody_wallet_id
+  ) {
+    await assertSynchronousCustodyWallet(input.env, {
+      organizationId: input.organizationId,
+      projectId: input.projectId,
+      custodyWalletId: finalSourceWallet.id,
+    });
   }
 
   const counterpartyId =

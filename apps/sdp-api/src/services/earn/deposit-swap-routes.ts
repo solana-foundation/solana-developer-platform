@@ -11,6 +11,7 @@ import { address } from "@solana/kit";
 import { AppError } from "@/lib/errors";
 import { isEarnVaultSponsorshipEnabled } from "@/lib/feature-flags";
 import { getLogger } from "@/runtime/logger";
+import type { CustodyExecutionProfile } from "@/services/custody/execution-mode";
 import { createMintLookupCache } from "@/services/mint-lookup-cache";
 import type { Env } from "@/types/env";
 import {
@@ -37,6 +38,7 @@ const routes = createMintLookupCache<boolean>(EARN_DEPOSIT_ELIGIBILITY_REFRESH_M
 
 interface DepositRouteCheck {
   client: EarnVaultProvider;
+  execution: CustodyExecutionProfile;
   providerReference: string;
   depositMint: string | undefined;
   requested: readonly string[];
@@ -49,7 +51,7 @@ interface DepositRouteCheck {
  * eligibility is shared, never customer data, instructions, prices or outages.
  */
 export async function checkDepositSwapRoutes(env: Env, check: DepositRouteCheck) {
-  const { client, providerReference, depositMint, requested, deadline } = check;
+  const { client, execution, providerReference, depositMint, requested, deadline } = check;
   if (!depositMint || !supportsVaultDirect(client)) return { swapMints: [], unavailable: [] };
   const { cluster } = currentClusterScope();
   const provider = client.provider;
@@ -59,14 +61,17 @@ export async function checkDepositSwapRoutes(env: Env, check: DepositRouteCheck)
   if (!env.JUPITER_SWAP_API_KEY?.trim() || candidates.length === 0) {
     return { swapMints: [], unavailable: candidates };
   }
-  const sponsored = isEarnVaultSponsorshipEnabled(env, {
-    cluster,
-    provider,
-    movement: "earn.deposit",
-    swapFundedDeposit: true,
-  });
+  const sponsored =
+    execution.mode === "sync" &&
+    isEarnVaultSponsorshipEnabled(env, {
+      cluster,
+      provider,
+      movement: "earn.deposit",
+      swapFundedDeposit: true,
+    });
   const payer = sponsored ? PROBE_PAYER : undefined;
-  const scope = `${cluster}:${provider}:${providerReference}:${depositMint}:${sponsored}`;
+  const allowance = execution.mode === "async" ? execution.additionalTransactionBytes : 0;
+  const scope = `${cluster}:${provider}:${providerReference}:${depositMint}:${sponsored}:${allowance}`;
   const available = await routes.lookup(scope, candidates, async (missing) => {
     const answers = new Map<string, boolean>();
     const legs = new Map<string, JupiterSwapLeg>();
@@ -113,7 +118,7 @@ export async function checkDepositSwapRoutes(env: Env, check: DepositRouteCheck)
       const bound = bindSwapDeposit(deposit, leg, "size", true);
       plans.set(mint, withComputeUnitLimit(bound, MAX_COMPUTE_UNIT_LIMIT));
     }
-    const sizes = await sizeVaultPlans(plans, payer ?? EARN_SWAP_PROBE_OWNER, deadline);
+    const sizes = await sizeVaultPlans(plans, payer ?? EARN_SWAP_PROBE_OWNER, allowance, deadline);
     for (const [mint, fits] of sizes) answers.set(mint, fits);
     return answers;
   });

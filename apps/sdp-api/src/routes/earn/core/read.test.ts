@@ -286,7 +286,7 @@ describe("Earn core read contracts", () => {
       riskMetadata: { tvlUsd: 10_000_000 },
     });
     const cache = createEarnCompositionsRepository(getDb(env));
-    const [claim] = await cache.claim("kamino", "sandbox", ["mainnet-beta"]);
+    const [claim] = await cache.claim("kamino", ["sandbox"], ["mainnet-beta"]);
     if (!claim) throw new Error("Missing composition claim");
     const composition = {
       asOf: "2026-01-01T00:00:00.000Z",

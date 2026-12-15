@@ -203,6 +203,7 @@ export async function retryTransferBatch(c: AppContext) {
   }
 
   const resolved = await resolveBatchMovement(
+    c,
     asBatchInput(batch, authorized.sourceWallet.id, failed.rows),
     authorized
   );

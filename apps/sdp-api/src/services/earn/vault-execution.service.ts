@@ -17,11 +17,12 @@ import {
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
   getTransactionEncoder,
+  getTransactionMessageSize,
+  getTransactionMessageSizeLimit,
   getTransactionSize,
   getTransactionSizeLimit,
   type Instruction,
   isSolanaError,
-  isTransactionMessageWithinSizeLimit,
   blockhash as parseBlockhash,
   pipe,
   SOLANA_ERROR__TRANSACTION__TOO_MANY_ACCOUNT_ADDRESSES,
@@ -150,13 +151,18 @@ function assertExpectedPlan(
 function immutableVaultTransaction(
   plan: EarnVaultTransactionPlan,
   owner: string,
-  feePayer: string
+  feePayer: string,
+  additionalTransactionBytes = 0
 ) {
   const immutable = plan.providerTransaction;
   if (immutable === undefined) throw new Error("Provider transaction is required");
   const bytes = Uint8Array.from(Buffer.from(immutable.transactionBase64, "base64"));
   const transaction = getTransactionDecoder().decode(bytes);
-  assertVaultTransactionFits(transaction, feePayer === owner ? false : "caller-provided");
+  assertVaultTransactionFits(
+    transaction,
+    feePayer === owner ? false : "caller-provided",
+    additionalTransactionBytes
+  );
   const compiled = getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
   if (compiled.staticAccounts[0] !== feePayer)
     throw new Error("Provider transaction fee payer differs from the admitted payer");
@@ -245,6 +251,10 @@ export class VaultTransactionTooLargeError extends Error {
   }
 }
 
+function providerTransactionAllowance(fee: VaultFeeMode): number {
+  return fee.kind === "provider-executed" ? fee.additionalTransactionBytes : 0;
+}
+
 /**
  * Refuse an oversized transaction, and on the sponsored path refuse it BEFORE
  * the paymaster is contacted.
@@ -258,9 +268,10 @@ export class VaultTransactionTooLargeError extends Error {
  */
 function assertVaultTransactionFits(
   transaction: Transaction,
-  extraSigner: "sponsored" | "caller-provided" | false
+  extraSigner: "sponsored" | "caller-provided" | false,
+  additionalTransactionBytes = 0
 ): void {
-  const bytes = getTransactionSize(transaction);
+  const bytes = getTransactionSize(transaction) + additionalTransactionBytes;
   const limit = getTransactionSizeLimit(transaction);
   if (bytes <= limit) return;
   throw new VaultTransactionTooLargeError(bytes, limit, extraSigner);
@@ -295,10 +306,13 @@ function vaultTransactionMessage(
 function vaultPlanFits(
   plan: EarnVaultTransactionPlan,
   feePayer: Address,
-  tables: AddressesByLookupTableAddress
+  tables: AddressesByLookupTableAddress,
+  additionalTransactionBytes: number
 ): boolean {
-  return isTransactionMessageWithinSizeLimit(
-    vaultTransactionMessage(plan, feePayer, SIZING_LIFETIME, tables)
+  const message = vaultTransactionMessage(plan, feePayer, SIZING_LIFETIME, tables);
+  return (
+    getTransactionMessageSize(message) + additionalTransactionBytes <=
+    getTransactionMessageSizeLimit(message)
   );
 }
 
@@ -309,6 +323,7 @@ function vaultPlanFits(
 export async function sizeVaultPlans(
   plans: ReadonlyMap<string, EarnVaultTransactionPlan>,
   feePayer: Address,
+  additionalTransactionBytes: number,
   deadline: VaultDeadline
 ): Promise<Map<string, boolean>> {
   const tables = new Set([...plans.values()].flatMap((plan) => plan.lookupTables));
@@ -317,7 +332,7 @@ export async function sizeVaultPlans(
   for (const [mint, plan] of plans) {
     const own = Object.fromEntries(plan.lookupTables.map((key) => [key, all[address(key)]]));
     try {
-      fits.set(mint, vaultPlanFits(plan, feePayer, own));
+      fits.set(mint, vaultPlanFits(plan, feePayer, own, additionalTransactionBytes));
     } catch (error) {
       if (!isSolanaError(error, SOLANA_ERROR__TRANSACTION__TOO_MANY_ACCOUNT_ADDRESSES)) throw error;
       fits.set(mint, false);
@@ -334,21 +349,25 @@ export async function sizeVaultPlans(
 export function bindDirectDeposit(
   plan: EarnVaultTransactionPlan,
   requestId: string,
-  feePayer: Address
+  feePayer: Address,
+  fee: VaultFeeMode
 ): { plan: EarnVaultTransactionPlan; compact: boolean } {
   const full = appendVaultRequestMemo(plan, "strategy-deposit", requestId);
   const table = plan.lookupTableIfOversized;
+  const allowance = providerTransactionAllowance(fee);
   if (
     table === undefined ||
     plan.providerTransaction !== undefined ||
     plan.lookupTables.length > 0 ||
-    vaultPlanFits(full, feePayer, {})
+    vaultPlanFits(full, feePayer, {}, allowance)
   ) {
     return { plan: full, compact: false };
   }
   const compact = appendVaultRequestMemo(plan, "strategy-deposit", requestId, { compact: true });
   return {
-    plan: vaultPlanFits(compact, feePayer, {}) ? compact : { ...compact, lookupTables: [table] },
+    plan: vaultPlanFits(compact, feePayer, {}, allowance)
+      ? compact
+      : { ...compact, lookupTables: [table] },
     compact: true,
   };
 }
@@ -532,7 +551,12 @@ export async function simulateVaultPlan(
         : input.fee.kind === "caller-provided"
           ? input.fee.feePayer
           : input.owner;
-    const transaction = immutableVaultTransaction(input.plan, input.owner, feePayer);
+    const transaction = immutableVaultTransaction(
+      input.plan,
+      input.owner,
+      feePayer,
+      providerTransactionAllowance(input.fee)
+    );
     const result = await input.deadline.run("Simulating the provider vault transaction", () =>
       createClusterRpc()
         .simulateTransaction(getBase64EncodedWireTransaction(transaction), {
@@ -586,6 +610,7 @@ export async function simulateVaultPlan(
       : input.fee.kind === "caller-provided"
         ? input.fee.feePayer
         : input.owner;
+  const additionalTransactionBytes = providerTransactionAllowance(input.fee);
   const extraSigner =
     input.fee.kind === "sponsored"
       ? "sponsored"
@@ -602,7 +627,8 @@ export async function simulateVaultPlan(
   if (input.plan.lookupTables.length === 0) {
     assertVaultTransactionFits(
       compileTransaction(vaultTransactionMessage(input.plan, feePayer, SIZING_LIFETIME, {})),
-      extraSigner
+      extraSigner,
+      additionalTransactionBytes
     );
   }
 
@@ -630,7 +656,7 @@ export async function simulateVaultPlan(
     partiallySignTransactionMessageWithSigners(message)
   );
   // A plan with lookup tables is sized here, once its tables have compressed it.
-  assertVaultTransactionFits(compiled, extraSigner);
+  assertVaultTransactionFits(compiled, extraSigner, additionalTransactionBytes);
   const wire = getBase64EncodedWireTransaction(compiled);
   const result = await input.deadline.run("Simulating the vault transaction", () =>
     rpc

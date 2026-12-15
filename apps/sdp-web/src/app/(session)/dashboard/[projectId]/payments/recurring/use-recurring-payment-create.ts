@@ -24,7 +24,10 @@ import {
   fetchAllCounterparties,
   fetchCounterpartyAccounts,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-workspace.data";
-import { usePaymentsActionWallets } from "@/app/(session)/dashboard/[projectId]/payments/ramps/hooks/use-payments-action-wallets";
+import {
+  supportsSynchronousSigning,
+  usePaymentsActionWallets,
+} from "@/app/(session)/dashboard/[projectId]/payments/ramps/hooks/use-payments-action-wallets";
 import {
   walletBalanceAssetOptions,
   walletComboboxOptions,
@@ -228,9 +231,11 @@ export function useRecurringPaymentCreate({
   const liveCounterparties =
     liveCounterpartiesResult === undefined ? counterpartiesResult : liveCounterpartiesResult;
 
-  const { liveWallets: availableWallets, liveWalletsError } = usePaymentsActionWallets(
-    wallets,
-    walletsError
+  const { liveWallets, liveWalletsError } = usePaymentsActionWallets(wallets, walletsError);
+
+  const availableWallets = useMemo(
+    () => liveWallets.filter(supportsSynchronousSigning),
+    [liveWallets]
   );
 
   const {

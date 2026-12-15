@@ -3,6 +3,7 @@ import { success } from "@/lib/response";
 import { type AppContext, requireEarnStrategyForCaller } from "@/routes/earn/context";
 import { assertVaultDepositAdmissible } from "@/routes/earn/handlers/admission";
 import { parseQuery } from "@/routes/earn/handlers/shared";
+import { custodyExecutionProfile } from "@/services/custody/execution-mode";
 import { readVaultDepositEligibility } from "@/services/earn/deposit-eligibility";
 import { checkDepositSwapRoutes } from "@/services/earn/deposit-swap-routes";
 import { resolveEarnExecutionClient } from "@/services/earn/execution-registry";
@@ -38,9 +39,10 @@ export async function getEarnDepositEligibility(c: AppContext) {
   );
   const dashboard = actor.auth.authType === "clerk";
   const routes =
-    dashboard && verdict.eligible && query.swapMints
+    dashboard && verdict.eligible && query.swapMints && source.wallet
       ? await checkDepositSwapRoutes(c.env, {
           client,
+          execution: custodyExecutionProfile(source.wallet.provider, "earn.deposit"),
           providerReference: strategy.provider_reference,
           depositMint: strategy.deposit_mints[0],
           requested: query.swapMints.split(","),

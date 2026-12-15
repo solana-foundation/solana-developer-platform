@@ -1,6 +1,6 @@
 import {
   assertFireblocksProposal,
-  assertFireblocksTransaction,
+  assertFireblocksSignerRefusal,
 } from "@sdp/custody/testing/fireblocks-proposal";
 import type { SolanaRpc } from "@sdp/rpc/solana";
 import { deriveAssociatedTokenAddress } from "@sdp/solana/address";
@@ -176,7 +176,7 @@ describe("Plume transaction admission", () => {
       lifetimeConstraint: lifetime,
     };
     assertIsTransactionWithinSizeLimit(transaction);
-    await assertFireblocksTransaction(transaction, f.owner, plan.cluster);
+    await assertFireblocksSignerRefusal(transaction, f.owner, plan.cluster);
   });
   it("rejects a provider-selected input amount", async () => {
     const f = await fixture({ atoms: 2_000_000n });

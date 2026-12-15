@@ -762,6 +762,7 @@ describe("Earn core operation HTTP flow", () => {
       expect.anything(),
       expect.objectContaining({
         depositMint: TOKEN,
+        execution: { mode: "sync" },
         requested: [usdt],
       })
     );
@@ -1984,6 +1985,29 @@ describe("Earn core operation HTTP flow", () => {
       expect(mocks.broadcast).not.toHaveBeenCalled();
     }
   );
+
+  it("does not price SDP's input message for provider-owned execution", async () => {
+    const walletId = "cwlt_provider_execution";
+    await seedManagedCustodyWallet(getDb(env), {
+      organizationId: tenant.org.id,
+      projectId: tenant.project.id,
+      provider: "fireblocks",
+      id: walletId,
+      walletId: "fb_7",
+      publicKey: owner,
+    });
+    const operation = await readOperation(
+      await request(
+        "earn/deposit",
+        "POST",
+        { strategyId, source: { walletId }, amount: { mint: TOKEN, value: "10" } },
+        "async-fees"
+      )
+    );
+    expect(operation).toMatchObject({ nextAction: { type: "submit" }, terms: { fees: null } });
+    expect(mocks.build.mock.calls[0]?.[1].fee?.kind).toBe("provider-executed");
+    expect(clusterRpc.calls.filter(({ method }) => method === "getFeeForMessage")).toHaveLength(0);
+  });
 
   it("keeps the prepared owner transaction when the network fee is unavailable", async () => {
     clusterRpc.answer("getFeeForMessage", { context: { slot: 40 }, value: null });
