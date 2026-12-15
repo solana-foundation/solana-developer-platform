@@ -7,8 +7,13 @@ import { earnNotImplementedErrorResponseSchema } from "@/openapi/schemas/earn";
 import { EARN_OWNER_ADDRESS_EXAMPLE } from "@/openapi/schemas/earn-examples";
 import { errorResponses, jsonContent } from "./helpers";
 
+/** Preparation and submission both check the project's declared jurisdiction. */
+export const depositRegionRefusal =
+  "For `region_unavailable`, check `details.jurisdictionReason` against the [deposit rules](/docs/earn/strategies#pick-one-that-accepts-deposits).";
+
+/** The issuer's reason for blocking a wallet stays private. */
 export const earnDepositConflictResponse = {
-  description: `When error.code is CONFLICT and details.reason is ${EARN_DEPOSIT_INELIGIBLE}, the wallet cannot receive shares of this fund. Retry only after eligibility changes.`,
+  description: `For \`${EARN_DEPOSIT_INELIGIBLE}\`, retry only after the wallet becomes eligible.`,
   content: jsonContent(
     withOpenApi(errorResponseSchema, {
       example: {

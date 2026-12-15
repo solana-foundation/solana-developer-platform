@@ -1,7 +1,7 @@
 ---
 module: earn
 title: Quickstart
-description: "Deposit into a yield strategy in three steps: prepare, sign and submit, then track."
+description: Prepare, sign and track your first devnet deposit.
 ---
 
 To see the whole flow offline,
@@ -9,9 +9,10 @@ To see the whole flow offline,
 
 You need a [devnet API key](https://platform-devnet.solana.com/dashboard?return_to=%2Fdashboard%2Fapi-keys%2Fnew)
 with the Earn **Execute** permission (`earn.execute`), which includes Read.
-Fund the signing wallet with the deposit token and devnet SOL for fees and
-account rent.
-Every `POST` also needs an `Idempotency-Key`. If a response gets lost, resend
+Use your own wallet or one connected to your app. Fund it with the deposit
+token and devnet SOL for fees and account rent.
+
+Every `POST` needs an `Idempotency-Key`. If a response gets lost, resend
 the same request with the same key. SDP answers with the same operation
 instead of making a second deposit.
 
@@ -19,13 +20,13 @@ instead of making a second deposit.
 
 Send `POST /v1/earn/deposit` with a strategy that accepts deposits from
 [discovery](/docs/earn/strategies), the wallet that will sign and own the
-position, and the amount. `value` is in whole tokens, so `"10"` is 10 USDC:
+position, and the amount. `value` is in whole tokens, so `"100"` is 100 USDC:
 
 ```json title="deposit.json"
 {
   "strategyId": "<strategy-id>",
   "source": { "ownerAddress": "<wallet-address>" },
-  "amount": { "mint": "<deposit-mint>", "value": "10" },
+  "amount": { "mint": "<deposit-mint>", "value": "100" },
   "slippageBps": 50
 }
 ```
@@ -61,9 +62,8 @@ curl -sS https://sdp-api-devnet.solana.com/v1/earn/deposit \
 </Tab>
 </Tabs>
 
-A successful preparation returns `202` with an operation that holds the
-unsigned transaction. See [deposit limits](/docs/earn/deposits#prepare) for
-refusals when SDP configures a limit for your project.
+A new preparation returns `202` with the unsigned transaction. A retry can
+return an existing operation. See [deposit limits](/docs/earn/deposits#project-limits).
 
 ```json title="202 response (trimmed)"
 {
@@ -74,7 +74,7 @@ refusals when SDP configures a limit for your project.
       "actionId": "opa_…",
       "version": 1,
       "terms": {
-        "estimate": { "mint": "<share-mint>", "value": "9.84" },
+        "estimate": { "mint": "<share-mint>", "value": "98.41" },
         "minimum": null,
         "fees": [{ "kind": "network_wallet", "mint": "So11111111111111111111111111111111111111112", "value": "0.000005" }]
       },
@@ -89,18 +89,18 @@ refusals when SDP configures a limit for your project.
 }
 ```
 
-Show your customer the `terms` before they sign. `estimate` is the quoted share
-amount and `minimum` is the fewest shares the transaction accepts. Don't show a
-`null` as zero: a `null` estimate is unknown, and a `null` minimum means the
-strategy takes no floor.
+Review `terms` before signing. If someone else owns the wallet, show them
+the terms first. `estimate` is the quoted number of shares. A `null` estimate
+means the quote is unknown. `minimum` is the fewest shares the transaction
+accepts. A `null` minimum means there's no floor.
 
 ## 2. Sign and submit
 
 On a replayed preparation, read `GET /v1/operations/{operationId}` for the
-current state. When `nextAction.type` is `sign_transaction`, have the
-customer's wallet [sign](https://solana.com/docs/core/transactions) the exact
-v0 transaction in `nextAction.transaction` before the network passes
-`lastValidBlockHeight`. SDP broadcasts it after you submit.
+current state. When `nextAction.type` is `sign_transaction`, use the owner's
+wallet to [sign](https://solana.com/docs/core/transactions) the v0 transaction
+in `nextAction.transaction` unchanged, before `lastValidBlockHeight` passes.
+SDP broadcasts it after you submit.
 
 Send the signed transaction, base64-encoded, to
 `POST /v1/operations/{operationId}/submit` with the operation's `actionId` and
@@ -145,9 +145,9 @@ curl -sS "https://sdp-api-devnet.solana.com/v1/operations/$OPERATION_ID/submit" 
 </Tab>
 </Tabs>
 
-A `202` means SDP accepted the operation for processing. If the wallet
-signed, save the signed bytes so you can resend the exact body with the same
-key if the response is lost.
+Save the signed bytes and submission key before sending. If the response is
+lost, resend that exact body and key. A `202` means SDP accepted the
+submission. Check the operation for the outcome.
 
 ## 3. Poll
 
@@ -170,11 +170,13 @@ curl -sS "https://sdp-api-devnet.solana.com/v1/operations/$OPERATION_ID" \
 </Tab>
 </Tabs>
 
-`completed` means SDP verified the deposit. Read the new position's ID from
-`result.positionId`. `failed` means the deposit didn't go through. Read
-`error`, then prepare a new deposit with a new key. `cancelled` means nothing
-was deposited. Keep polling while `nextAction.type` is `wait`. See
-[next actions](/docs/earn/integration-details#next-actions) for other responses.
+Keep polling while `nextAction.type` is `wait`. If another action appears,
+follow [its instructions](/docs/earn/integration-details#next-actions).
+
+- `completed` means SDP verified the deposit. Read `result.positionId`.
+- For `failed`, read `error`. [Check the outcome](/docs/earn/api-overview#operation)
+  before preparing a replacement with a new key.
+- `cancelled` means nothing was deposited.
 
 ## Next steps
 
@@ -186,6 +188,6 @@ was deposited. Keep polling while `nextAction.type` is `wait`. See
 <Callout>
 **Using an [SDP custody wallet](/docs/wallet-operations)?** Send
 `source: { "walletId": "<wallet-id>" }` instead of `ownerAddress`. When
-`nextAction.type` is `submit`, omit `signedTransaction` so SDP can request
-the signature from the custody provider.
+`nextAction.type` is `submit`, omit `signedTransaction`. Follow any
+[approval instructions](/docs/earn/integration-details#async-custody-execution).
 </Callout>

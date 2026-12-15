@@ -239,11 +239,18 @@ index. The sitemap is `/docs/sitemap.xml` (`src/app/docs/sitemap.ts`), and
 
 ## Prose density
 
-Keep frontmatter descriptions at 130 characters or fewer and prose paragraphs
-at 80 words or fewer. `check:prose` enforces both on hand-authored MDX; generated
-API reference text stays owned by OpenAPI. Break up long explanations around
-decisions and outcomes. Keep safety conditions, retry behavior, and exact error
-codes even when shortening a page.
+Keep page descriptions within 130 characters. Limit paragraphs and table
+cells to 80 words.
+`check:prose` checks both guides and generated pages after `generate:api`.
+Field types, constraints and enum lists don't count as paragraphs.
+
+OpenAPI owns endpoint copy. Keep titles within 70 characters. The first
+sentence becomes the page description, so put links in later sentences.
+State the outcome first, then the next decision or a link to the guide.
+The API spec test limits each operation description to one paragraph of 240
+characters, including Markdown. Put input rules on fields and error codes
+and recovery steps under the matching response. Keep who signs, when money
+moves and when a retry is safe explicit.
 
 ## Unpublishing a Page
 
@@ -280,7 +287,7 @@ Gates follow module declarations, never sentences:
   `generate:api` writes `src/generated/api-examples.json` from the channel's
   public reference and shared snippet model. An optional query parameter enters
   the sample when the OpenAPI parameter itself has an example. The Earn
-  positions sample uses `ownerAddress` to read one customer's positions.
+  positions sample uses `ownerAddress` to read one wallet's positions.
   Keep a hand-written call only when it teaches a different body, query, retry
   key or multi-step flow.
 - Frontmatter (titles, descriptions) of shared pages must stay module-neutral.
@@ -375,15 +382,13 @@ the six WisdomTree onboarding operations stay internal. OpenAPI owns request
 and response contracts, and the guides own the walkthrough. Do not maintain a
 second hidden core contract.
 
-Guides walk the `source.ownerAddress` flow only: the owner's wallet signs, and
-SDP never needs it registered. An SDP custody wallet (`source.walletId`) gets
-one note at the end of the quickstart. The shared submit snippet supports its
-`submit` action by omitting signed bytes. Integration details' table lists every
-`nextAction.type` the operation schema allows. A claim that holds only for one
-source (who pays fees, when refresh and cancel work) names that source in a
-clause instead of walking the custody flow. Guides document the Earn API and
-how to integrate it, nothing more: assume readers know Solana signing and
-wallets, show no signing or environment setup code, and link Solana's docs
+Lead with `source.ownerAddress`. The wallet might be the developer's or one
+connected to an app. Describe the signer by role. For `source.walletId`,
+submit without signed bytes and follow any provider approval steps. Keep
+the quickstart focused on external signing and link to integration details
+for custody deadlines, fees and cancellation. The next actions table covers
+every `nextAction.type` the operation schema allows. Assume readers know
+Solana signing and wallets. Link to Solana's docs for setup and signing
 instead. Code examples are TypeScript first, with curl as the second tab.
 `earn-guide-examples.test.ts` parses each titled request block (`deposit.json`,
 `submission.json`, `withdrawal.json`) with the API's own schemas.

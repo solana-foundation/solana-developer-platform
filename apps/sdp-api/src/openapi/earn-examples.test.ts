@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { addDecimalAmounts, subtractDecimalAmounts } from "@sdp/payments/decimal";
 import type {
   EarnCorePosition,
@@ -22,9 +23,12 @@ import {
   EARN_DISCOVERY_EXAMPLE,
   EARN_OWNER_ADDRESS_EXAMPLE,
   EARN_POSITION_DETAIL_EXAMPLE,
+  EARN_POSITION_EXAMPLE,
   EARN_POSITIONS_EXAMPLE,
+  EARN_QUEUED_POSITION_EXAMPLE,
   EARN_STRATEGY_EXAMPLE,
 } from "./schemas/earn-examples";
+import { EARN_OPERATION_EXAMPLES } from "./schemas/earn-operation-examples";
 import { createOpenApiDocument } from "./spec";
 
 const meta = { requestId: "req_example", timestamp: "2026-11-06T18:00:00.000Z" };
@@ -249,5 +253,43 @@ describe("Earn position examples", () => {
     const context = detail.balanceReadContext;
     if (context === undefined) throw new Error("The detail example needs a balance read context");
     expect(context.afterMovementIds).toContain(context.minimumSlotMovementId);
+  });
+});
+
+describe("Earn guide examples", () => {
+  // A trimmed response can omit fields but must agree with the API example
+  // on every value it shows. Only the guide's placeholders hide values.
+  const example = (page: string, title: string) => {
+    const source = readFileSync(
+      new URL(`../../../sdp-docs/content/docs/earn/${page}.mdx`, import.meta.url),
+      "utf8"
+    );
+    const block = source.split(`\`\`\`json title="${title}"`)[1]?.split("```")[0];
+    if (!block) throw new Error(`Missing ${title} in Earn ${page}`);
+    return JSON.parse(block, (_name, value: unknown) =>
+      typeof value === "string" && /^(?:<[^>]+>|op_…|opa_…)$/.test(value)
+        ? expect.any(String)
+        : value
+    );
+  };
+
+  it("uses the published strategy, position and deposit in the overview and quickstart", () => {
+    expect(EARN_DISCOVERY_EXAMPLE.strategies[0]).toMatchObject(
+      example("api-overview", "Strategy (trimmed)")
+    );
+    expect(EARN_POSITION_EXAMPLE).toMatchObject(example("api-overview", "Position (trimmed)"));
+    expect(EARN_OPERATION_EXAMPLES.deposit).toMatchObject(
+      example("api-overview", "Operation (trimmed)")
+    );
+    expect({ data: { operation: EARN_OPERATION_EXAMPLES.deposit } }).toMatchObject(
+      example("quickstart", "202 response (trimmed)")
+    );
+  });
+
+  it("shows a choice of withdrawal routes on a Veda position", () => {
+    const { intent, terms } = EARN_OPERATION_EXAMPLES.withdraw;
+    expect(intent).toMatchObject({ positionId: EARN_QUEUED_POSITION_EXAMPLE.id });
+    expect(terms.inputAmount?.mint).toBe(EARN_QUEUED_POSITION_EXAMPLE.shareMint);
+    expect(terms).toMatchObject(example("withdrawals", "Prepared withdrawal terms (trimmed)"));
   });
 });

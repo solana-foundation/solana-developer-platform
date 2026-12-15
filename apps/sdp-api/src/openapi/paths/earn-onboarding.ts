@@ -36,6 +36,7 @@ export function registerEarnOnboardingPaths(registry: OpenAPIRegistry) {
     path: string,
     operationId: string,
     summary: string,
+    description: string,
     params: Params,
     response: z.ZodType,
     body?: z.ZodType
@@ -68,12 +69,7 @@ export function registerEarnOnboardingPaths(registry: OpenAPIRegistry) {
       tags: ["Earn"],
       [DOCS_GROUP]: EARN_GROUPS.onboarding,
       security,
-      description:
-        "Authenticated project-scoped Moderator onboarding for an existing SDP counterparty. " +
-        "Requires earn.read for reads and earn.execute plus Idempotency-Key for writes. " +
-        "Use current form rules and the applicant's own agreement answers. No applicant data is persisted by SDP. " +
-        "A submitted application is not approval. A timeout requires reconciliation before another create. " +
-        "Child organization and person GUIDs are derived from the durable mapping; callers cannot select them.",
+      description,
       request,
       responses,
     });
@@ -82,7 +78,8 @@ export function registerEarnOnboardingPaths(registry: OpenAPIRegistry) {
     "get",
     "forms/{entityType}",
     "getEarnWisdomTreeOnboardingForm",
-    "Get the current WisdomTree KYC or KYB form",
+    "Get a WisdomTree verification form",
+    "Returns the current KYC or KYB form for the applicant's entity type. Use its field rules and the applicant's own answers.",
     onboardingFormParamsSchema,
     z.object({ form: z.record(z.string(), z.unknown()) })
   );
@@ -90,7 +87,8 @@ export function registerEarnOnboardingPaths(registry: OpenAPIRegistry) {
     "get",
     "{counterpartyId}",
     "getEarnWisdomTreeOnboarding",
-    "Get customer verification status and corrections",
+    "Get verification status",
+    "Returns the counterparty's verification status, requested corrections and deadline. Check this after a timeout before submitting another application.",
     onboardingParamsSchema,
     status
   );
@@ -98,7 +96,8 @@ export function registerEarnOnboardingPaths(registry: OpenAPIRegistry) {
     "post",
     "{counterpartyId}",
     "saveEarnWisdomTreeOnboarding",
-    "Create KYC or save/submit the same KYB application",
+    "Save a verification application",
+    "Creates a KYC application or saves or submits the existing KYB application. Submission starts review. After a timeout, reconcile the application before creating another.",
     onboardingParamsSchema,
     status,
     onboardingApplicationSchema
@@ -107,7 +106,8 @@ export function registerEarnOnboardingPaths(registry: OpenAPIRegistry) {
     "post",
     "{counterpartyId}/documents",
     "uploadEarnWisdomTreeOnboardingDocument",
-    "Upload one PDF, JPEG or PNG (base64, up to 20 MiB decoded)",
+    "Upload a verification document",
+    "Stores one document and returns its ID. Send a base64-encoded PDF, JPEG or PNG up to 20 MiB after decoding.",
     onboardingParamsSchema,
     z.object({ documentId: z.string() }),
     onboardingUploadSchema
@@ -116,7 +116,8 @@ export function registerEarnOnboardingPaths(registry: OpenAPIRegistry) {
     "post",
     "{counterpartyId}/corrections/{reasonId}",
     "answerEarnWisdomTreeOnboardingCorrection",
-    "Answer one KYB correction; submit the same application afterward",
+    "Answer a verification request",
+    "Answers one correction on a KYB application. Submit the same application again when all corrections are complete.",
     onboardingCorrectionParamsSchema,
     z.object({ counterpartyId: z.string(), reasonId: z.number(), answered: z.boolean() }),
     onboardingCorrectionBodySchema
@@ -125,7 +126,8 @@ export function registerEarnOnboardingPaths(registry: OpenAPIRegistry) {
     "post",
     "{counterpartyId}/wallets",
     "registerEarnWisdomTreeCustomerWallet",
-    "Register a Solana wallet for an active assigned child organization. Proof of control of `owner`: a base58 Ed25519 `signature` over the scope-bound registration message, or the authorized binding of `owner` as an active SDP custody wallet (config-owned or connection-owned) of the same project (custody wallets cannot sign arbitrary messages)",
+    "Register a customer wallet",
+    "Registers a Solana wallet for an active child organization. Prove control with a base58 Ed25519 signature over the registration message or an authorized custody wallet binding in the same project.",
     onboardingParamsSchema,
     z.object({ counterpartyId: z.string(), owner: z.string(), registered: z.boolean() }),
     onboardingWalletSchema

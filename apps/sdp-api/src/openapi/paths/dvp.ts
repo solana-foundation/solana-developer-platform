@@ -42,7 +42,7 @@ export function registerDvpPaths(registry: OpenAPIRegistry) {
     summary: "Create a DvP trade",
     operationId: "createDvpTrade",
     description:
-      "Creates a delivery-versus-payment trade on chain and returns the escrow addresses to publish. Send an Idempotency-Key: a retry after an ambiguous broadcast returns the original trade, because without one the retry draws a fresh nonce and creates a SECOND trade at a different address while the first sits on chain with a published escrow nobody is watching. Only the sponsor signs: Kora's fee payer pays for and signs the create, and neither party approves the trade at creation — each signs nothing here and needs no integration, so a created trade is a proposal rather than an agreement. It is also permissionless on chain — anyone can create a trade naming anyone, and the economic terms are not part of the account address, so whoever funds a leg must verify the stored terms first. Returns 403 when DvP is not enabled for the environment.",
+      "Creates an on-chain proposal and returns the escrow addresses. Only the sponsor signs. Verify the terms before funding and reuse the same idempotency key on retries to avoid a second trade.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: optionalIdempotencyHeaders,
@@ -61,7 +61,7 @@ export function registerDvpPaths(registry: OpenAPIRegistry) {
     summary: "List DvP trades",
     operationId: "listDvpTrades",
     description:
-      "Lists DvP trades for the active project, newest first, narrowed server-side by the optional status and q filters before the page is cut — a filter applied client-side over the capped page would make a matching trade older than the newest page unfindable. A wallet-scoped API key sees only trades whose SDP leg is held by a wallet it is bound to.",
+      "Lists project trades, newest first. Wallet scope, status and search filters apply before pagination.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: listDvpTradesQuerySchema,
@@ -78,8 +78,7 @@ export function registerDvpPaths(registry: OpenAPIRegistry) {
     tags: [DVP_TAG],
     summary: "Get a DvP trade",
     operationId: "getDvpTrade",
-    description:
-      "Returns one DvP trade. A trade outside the API key's wallet scope answers 404 rather than 403, so nothing leaks about which trades exist.",
+    description: "Returns one trade. A trade outside your wallet scope returns 404.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: tradeIdPathParams,
@@ -97,7 +96,7 @@ export function registerDvpPaths(registry: OpenAPIRegistry) {
     summary: "Fund your leg of a DvP trade",
     operationId: "fundDvpTrade",
     description:
-      "Moves your side of the trade from its custody wallet into that leg's escrow. The counterparty needs nothing from this endpoint — they fund their own leg with an ordinary TransferChecked to the escrow address, which is the whole of their integration. The amount is the trade's, not a parameter: over-funding is a settlement risk, because settlement refunds the surplus and on a transfer-hook mint that refund can revert the whole settlement. Refuses a leg that is already funded, and refuses a frozen escrow with the reason rather than letting the transfer bounce; each refusal names its reason in error.details.reason. Send an Idempotency-Key: a retry with the same key returns the first request's result instead of funding again. Requires `dvp.execute`; a caller without it is refused with 403 INSUFFICIENT_PERMISSIONS before anything is signed. The transfer runs immediately and only ever sends what is still outstanding.",
+      "Transfers the outstanding amount from your custody wallet to your escrow. The other party funds its escrow separately with `TransferChecked`. Reuse the same key on retries.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: optionalIdempotencyHeaders,
@@ -118,7 +117,7 @@ export function registerDvpPaths(registry: OpenAPIRegistry) {
     summary: "Reclaim your leg of a DvP trade",
     operationId: "reclaimDvpTrade",
     description:
-      "Moves whatever your side's escrow holds back to the custody wallet at that side's party address, creating its token account first if needed. The trade stays open and the leg can be funded again. Works before and after expiry. Only the leg's own party can reclaim, so a counterparty's leg is theirs to pull back. Refuses a closed trade, an empty escrow, a leg whose funding is still in flight, and a transfer-hook mint; each refusal names its reason in error.details.reason. Send an Idempotency-Key: a retry with the same key returns the first request's result instead of reclaiming again. Requires only `dvp.manage`, not `dvp.execute`: this is the party's way back out of an escrow, and a key that can no longer fund must still be able to recover the deposit.",
+      "Returns your escrow balance to your wallet before or after expiry. The trade stays open and can be funded again. Reuse the same key on retries.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: optionalIdempotencyHeaders,
@@ -139,7 +138,7 @@ export function registerDvpPaths(registry: OpenAPIRegistry) {
     summary: "List trades waiting on you",
     operationId: "listInboundDvpTrades",
     description:
-      "Trades another organization created that name an address you hold the key to. Takes no parameters on purpose: the only one it could take is a party address, and accepting that would make it an oracle for enumerating anyone else's trades. Carries the on-chain terms, which are public, and withholds everything around them that belongs to the creating organization.",
+      "Lists trades proposed by other organizations that name a wallet you control. Only the on-chain terms are visible.",
     security: [{ apiKeyAuth: [] }],
     responses: {
       200: {
@@ -159,15 +158,18 @@ export function registerDvpPaths(registry: OpenAPIRegistry) {
       operationId: action === "settle" ? "settleDvpTrade" : "cancelDvpTrade",
       description:
         action === "settle"
-          ? "Delivers each leg to the other party, refunds any surplus to its depositor, and closes the trade. Requires both legs funded. Only the project's settlement authority can do this, and the action is irreversible. Creates any token accounts settlement requires that do not yet exist, including the surplus-refund accounts, which the program demands even when there is no surplus, because anyone can send tokens to an escrow. Refuses while another settle or cancel, or a funding or reclaim of either leg, is still in flight; each refusal names its reason in error.details.reason. The trade is recorded as settled only once the close is confirmed. Send an Idempotency-Key: a retry with the same key returns the signature of the close the first request sent instead of signing a second one. Requires `dvp.execute`; a caller without it is refused with 403 INSUFFICIENT_PERMISSIONS before anything is signed. The settlement runs immediately and moves both legs."
-          : "Refunds each leg to whoever deposited it and closes the trade. Unlike settlement this does not require the trade to be funded: unwinding a half-funded or abandoned trade is what it is for. Only the project's settlement authority can do this, and the action is irreversible. Refuses while another settle or cancel, or a funding or reclaim of either leg, is still in flight. The trade is recorded as cancelled only once the close is confirmed. Send an Idempotency-Key: a retry with the same key returns the signature of the close the first request sent instead of signing a second one. Requires only `dvp.manage`, not `dvp.execute`: cancelling is how a trade is unwound, and a key that can no longer execute must not leave both deposits in escrow until the trade expires.",
+          ? "Exchanges both funded legs, refunds any surplus and closes the trade permanently. Only the project's settlement authority can settle. Reuse the same key on retries."
+          : "Refunds each funded leg and closes the trade permanently, even if only one party funded it. Only the project's settlement authority can cancel. Reuse the same key on retries.",
       security: [{ apiKeyAuth: [] }],
       request: {
         headers: optionalIdempotencyHeaders,
         params: tradeIdPathParams,
       },
       responses: {
-        200: { description: "Close sent", content: jsonContent(dvpCloseResponse) },
+        200: {
+          description: "The closing transaction was sent. Check the trade for confirmation.",
+          content: jsonContent(dvpCloseResponse),
+        },
         ...errorResponses(dvpCloseRefusalErrorResponseSchema, [400, 409]),
         ...errorResponses(errorResponseSchema, [401, 403, 404, 422, 500]),
       },

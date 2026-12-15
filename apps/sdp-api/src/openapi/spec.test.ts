@@ -75,7 +75,16 @@ function getWalletListItemSchema(value: unknown): TestJsonSchema {
   return getJsonSchema(value).properties?.data?.properties?.wallets?.items ?? {};
 }
 
-const OPERATION_METHODS = ["get", "put", "post", "delete", "patch"] as const;
+const OPERATION_METHODS = [
+  "get",
+  "put",
+  "post",
+  "delete",
+  "patch",
+  "head",
+  "options",
+  "trace",
+] as const;
 
 const errorEnvelopeResponseSchema = z.object({
   content: z.object({
@@ -113,6 +122,29 @@ function errorEnvelopeCodes(doc: OpenAPIObject): { status: string; codes: string
 }
 
 describe("OpenAPI spec", () => {
+  it("keeps every endpoint description to one short paragraph", () => {
+    const documents = [
+      createOpenApiDocument(),
+      ...SDP_RELEASE_CHANNEL_NAMES.map((releaseChannel) =>
+        createPublicOpenApiDocument({ releaseChannel })
+      ),
+    ];
+    for (const document of documents) {
+      for (const [path, item] of Object.entries(document.paths)) {
+        for (const method of OPERATION_METHODS) {
+          const operation = item[method];
+          if (!operation) continue;
+          const route = `${method.toUpperCase()} ${path}`;
+          expect([...(operation.summary ?? "")].length, route).toBeLessThanOrEqual(70);
+          const description = operation.description ?? "";
+          expect(description.trim(), route).not.toBe("");
+          expect(description, route).not.toMatch(/[\r\n]/);
+          expect([...description].length, route).toBeLessThanOrEqual(240);
+        }
+      }
+    }
+  });
+
   it("keeps the dashboard's project header out of every documented operation", () => {
     for (const doc of [createOpenApiDocument(), createPublicOpenApiDocument(EXPERIMENTAL)]) {
       const headers = Object.values(doc.paths)
@@ -321,6 +353,24 @@ describe("OpenAPI spec", () => {
         ]);
       }
     }
+  });
+
+  it.each(["index", "api-overview"])("lists every public Earn operation on %s", (page) => {
+    const { paths } = createPublicOpenApiDocument(EXPERIMENTAL);
+    const routes = Object.entries(paths).flatMap(([path, item]) =>
+      OPERATION_METHODS.filter((method) => item[method]?.tags?.includes("Earn")).map(
+        (method) => `${method.toUpperCase()} ${path}`
+      )
+    );
+    const source = readFileSync(
+      new URL(`../../../sdp-docs/content/docs/earn/${page}.mdx`, import.meta.url),
+      "utf8"
+    );
+    const documented = Array.from(
+      source.matchAll(/^\| \[`([A-Z]+ \/v1\/[^`]+)`\]/gm),
+      ([, route]) => route
+    );
+    expect(documented.sort()).toEqual(routes.sort());
   });
 
   it("keeps authored Earn guides aligned with the current core contract", () => {
