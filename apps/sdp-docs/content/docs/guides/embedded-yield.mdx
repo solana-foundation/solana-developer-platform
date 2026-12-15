@@ -54,9 +54,7 @@ each transaction. Show the customer the reason if the amount is refused.
    changes before retrying.
 3. Show the [deposit terms](/docs/earn/deposits#review). Include the network fee
    and payer from `terms.fees` when quoted, plus any amounts in `terms.swap`.
-   Have the wallet sign `nextAction.transaction` and submit it. If the
-   [wallet broadcasts it directly](/docs/earn/integration-details#wallet-broadcasts),
-   continue to step 4.
+   Have the wallet sign `nextAction.transaction` and submit it.
 4. Poll the operation until it's `completed`, `failed` or `cancelled`. Once
    it's `completed`, show the customer's positions from
    `GET /v1/earn/positions?ownerAddress=...`.

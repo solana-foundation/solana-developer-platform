@@ -386,9 +386,7 @@ how to integrate it, nothing more: assume readers know Solana signing and
 wallets, show no signing or environment setup code, and link Solana's docs
 instead. Code examples are TypeScript first, with curl as the second tab.
 `earn-guide-examples.test.ts` parses each titled request block (`deposit.json`,
-`submission.json`, `withdrawal.json`) with the API's own schemas. It also runs
-the quickstart snippets for both submit actions and for a direct wallet
-broadcast that skips the submission step.
+`submission.json`, `withdrawal.json`) with the API's own schemas.
 
 ## Do's and Don'ts
 

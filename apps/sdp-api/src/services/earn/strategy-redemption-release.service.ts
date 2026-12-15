@@ -16,13 +16,12 @@ import type { OperationClaim, OperationScope } from "@/db/repositories/operation
 import { conflict, internalError, notFound } from "@/lib/errors";
 import { custodyWalletExecutionMode } from "@/services/custody/execution-mode";
 import {
-  hasFinalizedEvidence,
   isAsyncCustodySignature,
   verifiedAsyncTransactionReceipt,
 } from "@/services/custody/signing/async-transaction-receipt";
 import { createOperationsService } from "@/services/operations.service";
 import type { Env } from "@/types/env";
-import { type EarnTransactionDispatch, verifyEarnTransactionSubmission } from "./async-custody";
+import { verifyEarnTransactionSubmission } from "./async-custody";
 import { resolveVaultParRedemptionClient } from "./execution-registry";
 import type {
   OperationObservationRpc,
@@ -100,11 +99,13 @@ export async function readFinalizedTransaction(
 /** The accepted operation owns the PDA before any signing or broadcast. */
 export async function submitCurrentRedemptionRelease(
   env: Env,
-  input: EarnTransactionDispatch & {
+  input: {
     scope: OperationScope;
     buildId: string;
     attemptId: string;
+    signedTransaction: string;
     broadcast: boolean;
+    asyncExecutionId?: string;
   },
   readFinalizedHeight: FinalizedHeightReader = releaseChainReads().readFinalizedHeight
 ): Promise<OperationReference> {
@@ -306,7 +307,7 @@ export async function advanceCurrentRedemptionRelease(
   };
   if (build.release_finalized_at != null) return update("completed");
   const chain = releaseChainReads();
-  let finalized = claim.walletReceipt;
+  let transaction: FinalizedReleaseTransaction | null;
   if (claim.attempt.executionLane === "async") {
     const row = await new CustodyAsyncTransactionsRepository(getDb(env), scope).get(
       claim.attempt.id
@@ -320,23 +321,18 @@ export async function advanceCurrentRedemptionRelease(
     const receipt = await verifiedAsyncTransactionReceipt(env, row, "events");
     if (receipt.transaction !== claim.attempt.signedTransaction)
       throw conflict("Release evidence does not match the recorded transaction");
-    finalized = receipt.finalizedContext;
+    transaction = {
+      signature: row.signature,
+      executionResultKnown: true,
+      error: null,
+      logs: receipt.finalizedContext.logs ?? null,
+      blockTime: receipt.finalizedContext.blockTime,
+    };
+  } else {
+    transaction = await (readTransaction ?? chain.readTransaction)(claim.attempt.signature);
   }
-  const transaction: FinalizedReleaseTransaction | null =
-    finalized && hasFinalizedEvidence(finalized, "events")
-      ? {
-          signature: claim.attempt.signature,
-          executionResultKnown: true,
-          error: null,
-          logs: finalized.logs ?? null,
-          blockTime: finalized.blockTime,
-        }
-      : await (readTransaction ?? chain.readTransaction)(claim.attempt.signature);
   if (transaction === null) {
-    if (
-      claim.walletReceipt !== undefined ||
-      (await isAsyncCustodySignature(env, scope.organizationId, claim.attempt.signature))
-    )
+    if (await isAsyncCustodySignature(env, scope.organizationId, claim.attempt.signature))
       return update("settling");
     const released = claim.attempt.signature;
     const verdict = await releaseAbsenceVerdict({

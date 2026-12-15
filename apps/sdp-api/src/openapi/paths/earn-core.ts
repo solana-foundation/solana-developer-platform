@@ -17,6 +17,7 @@ import {
 } from "@/openapi/schemas/earn-operation-examples";
 import {
   earnDashboardDiscoveryQuerySchema,
+  earnDashboardPositionsQuerySchema,
   earnDiscoveryQuerySchema,
   earnPositionParamsSchema,
   earnPositionQuerySchema,
@@ -62,7 +63,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
     description:
       "Lists one wallet's positions, or every position the key can see. Pass ownerAddress for one wallet or walletId for one SDP custody wallet. Without either, sourceType=address or sourceType=wallet narrows the page. With one owner filter, discover=true adds the wallet's holdings in integrated strategies that SDP didn't open, without importing ownership or inventing acquisition history. SDP leaves out a live value it can't read instead of showing zero. Each position reports costBasis, its net principal, and earned, its live value minus that principal. Both are in the deposit token and null whenever SDP can't state them exactly. includeSummary=true totals everything the filter selects, and costBasisKnown and costBasisCoverage mark where earnings history is unknown. Shares in a pending queued withdrawal leave shares, tokenValue and the totals, so follow them through the withdrawal operation. A held intermediate token stays visible as parIntermediate. A holding drops out once SDP closes it: after a full exit, or when a read finds it empty with nothing pending. Pages still fill up: hasMore=true means limit holdings and a non-null nextCursor." +
       "\n\nPositions sort by creation time, newest first, with ties broken by descending position ID. Discovered holdings sort by the strategy's catalogue timestamp and return createdAt as null.",
-    request: { query: earnPositionsQuerySchema },
+    request: { query: publicOnly ? earnPositionsQuerySchema : earnDashboardPositionsQuerySchema },
     responses: {
       200: {
         description: "One holding page and optional scope summary",

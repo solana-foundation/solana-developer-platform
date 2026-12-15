@@ -23,10 +23,7 @@ import {
   reserveAsyncEarnDeposit,
   reserveAsyncEscrowRecovery,
 } from "./async-custody";
-import {
-  type PreparedStrategySigningTarget,
-  receiptEvidence,
-} from "./strategy-transactions.service";
+import type { PreparedStrategySigningTarget } from "./strategy-transactions.service";
 
 /** The explicit execution lane owns recovery independently of stored receipt bytes. */
 export function isAsyncOwnedAttempt(attempt: OperationClaim["attempt"]): boolean {
@@ -108,6 +105,24 @@ export async function advanceAsyncEarnOperation(input: {
       return null;
     },
   });
+}
+
+function receiptEvidence(built: PreparedStrategySigningTarget, currentRelease: boolean) {
+  const action = currentRelease ? "earn.redemption_release" : built.movement;
+  switch (action) {
+    case "earn.redemption_release":
+      return "events";
+    case "earn.queued_withdraw_request":
+      return built.mechanism === "operator_redemption" ? "timestamp" : "receipt";
+    case "earn.deposit":
+    case "earn.withdraw":
+    case "earn.queued_withdraw_cancel":
+      return "receipt";
+    default: {
+      const exhaustive: never = action;
+      throw internalError(`Unknown async Earn action ${exhaustive}`);
+    }
+  }
 }
 
 /**

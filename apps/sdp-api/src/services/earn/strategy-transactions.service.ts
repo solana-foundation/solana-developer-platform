@@ -34,7 +34,7 @@ import { conflict, internalError, notFound } from "@/lib/errors";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { MAX_CUSTODY_SIGNING_TIMEOUT_MS } from "@/services/custody/signing/signing-timeout";
 import type { Env } from "@/types/env";
-import { type EarnTransactionDispatch, verifyEarnTransactionSubmission } from "./async-custody";
+import { verifyEarnTransactionSubmission } from "./async-custody";
 import {
   OPERATION_WORKER_BOUNDARY_MS,
   type OperationWorkerBudget,
@@ -42,7 +42,7 @@ import {
 import { createVaultDeadline } from "./vault-deadline";
 import { ledgerVaultExposureGate } from "./vault-exposure";
 import { broadcastRecordedVaultMovement } from "./vault-intent-execution.service";
-import { recordVerifiedMovement } from "./vault-movement-reconciliation.service";
+import { recordVerifiedCustodyMovement } from "./vault-movement-reconciliation.service";
 import { resolveVaultSponsorship } from "./vault-sponsorship";
 import { verifySignedWalletTransaction } from "./vault-wallet.service";
 
@@ -76,25 +76,6 @@ export type PreparedStrategySigningTarget = Pick<
   swapFundedDeposit: boolean;
   mechanism?: EarnVaultWithdrawalMechanism;
 };
-
-/** Wallet and custody receipts must contain the same evidence for settlement. */
-export function receiptEvidence(built: PreparedStrategySigningTarget, currentRelease: boolean) {
-  const action = currentRelease ? "earn.redemption_release" : built.movement;
-  switch (action) {
-    case "earn.redemption_release":
-      return "events";
-    case "earn.queued_withdraw_request":
-      return built.mechanism === "operator_redemption" ? "timestamp" : "receipt";
-    case "earn.deposit":
-    case "earn.withdraw":
-    case "earn.queued_withdraw_cancel":
-      return "receipt";
-    default: {
-      const exhaustive: never = action;
-      throw internalError(`Unknown Earn action ${exhaustive}`);
-    }
-  }
-}
 
 /** Add the admitted owner signature to the exact message shown at preparation. */
 export async function signPreparedStrategyTransaction(
@@ -281,13 +262,15 @@ async function claimPreparedStrategyPosition(
  */
 export async function submitPreparedStrategyTransaction(
   env: Env,
-  input: EarnTransactionDispatch &
-    StrategyTransactionScope & {
-      transactionId: string;
-      requestId: string;
-      userId: string | null;
-      apiKeyId: string | null;
-    }
+  input: StrategyTransactionScope & {
+    transactionId: string;
+    signedTransaction: string;
+    requestId: string;
+    userId: string | null;
+    apiKeyId: string | null;
+    broadcast?: boolean;
+    asyncExecutionId?: string;
+  }
 ): Promise<PreparedStrategyTransactionResult> {
   const built = await requirePreparedStrategyTransaction(env, input, input.transactionId);
   const custodyWalletId = input.custodyWalletId;
@@ -421,7 +404,7 @@ export async function submitPreparedStrategyTransaction(
       if (linked !== 1) throw conflict("Position strategy identity changed");
     }
     if (signed.finalizedExecution !== null) {
-      recorded.movement = await recordVerifiedMovement(env, ledger, recorded.movement);
+      recorded.movement = await recordVerifiedCustodyMovement(env, ledger, recorded.movement);
     }
     if (input.asyncExecutionId !== undefined && built.direction === "deposit") {
       await db.execute(

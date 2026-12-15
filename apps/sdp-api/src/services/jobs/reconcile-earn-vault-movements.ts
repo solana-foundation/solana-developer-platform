@@ -10,7 +10,6 @@ import {
   repairUnvaluedWithdrawalPayouts,
 } from "@/services/earn/vault-movement-reconciliation.service";
 import { reconcileEarnVaultQueuedWithdrawals } from "@/services/earn/vault-queued-withdrawal-reconciliation.service";
-import { observeEarnWalletBroadcasts } from "@/services/earn/wallet-broadcasts";
 import type { Env } from "@/types/env";
 
 const OUTBOX_BATCH_SIZE = 256;
@@ -95,7 +94,6 @@ export async function reconcileEarnVaultMovements(env: Env): Promise<void> {
   const queuedRun = Promise.allSettled([
     reconcileEarnVaultQueuedWithdrawals(env),
     reconcileEarnProviderOrders(env),
-    observeEarnWalletBroadcasts(env),
   ]).then((results) => {
     const failures = results.flatMap((result) =>
       result.status === "rejected" ? [result.reason] : []

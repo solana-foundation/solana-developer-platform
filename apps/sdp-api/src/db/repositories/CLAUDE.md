@@ -64,6 +64,10 @@ Fast scans exclude NULL due hints: retire obsolete hints in bounded
 pages without changing financial status, and leave legacy or parked NULL hints
 to minute recovery.
 
+`earn_customer_routes` stores only which wallet and instrument to observe for
+Customers. Register a watch in the operation write after admission, never on a
+raw build or a replay. Observations cannot create a position or movement.
+
 Submit queues only the exact reviewed transaction. Refresh checks the current
 action ID/version before preparing terms. A prepared withdrawal names its
 route in `terms.selectedOptionId` and lists that option first in
@@ -156,10 +160,8 @@ Things that will bite:
   without grouping by denomination.
 - **A direct vault withdrawal is one signed movement.** The movement owns the requested
   shares, actor, idempotency key, signature, signed bytes and blockhash window.
-  Like a deposit, it enters the ledger before SDP broadcasts or after the
-  reconciler verifies a direct wallet broadcast. The latter commits the
-  finalized receipt and observation-only attempt together. The scan cursor
-  never holds the submit lease during RPC.
+  It is recorded before broadcast and reconciled through the same outbox path
+  as a vault deposit.
 - **An async payout is unique by durable request, not transaction signature.**
   Migration 0119 adds `withdrawal_request_id` to observed payout rows; a solver
   transaction may fulfill several requests. Initiated movements retain their

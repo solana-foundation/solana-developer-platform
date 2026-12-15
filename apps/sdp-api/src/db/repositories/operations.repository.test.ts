@@ -32,9 +32,7 @@ import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { readEarnRecoveryHealth } from "./earn-recovery-health.repository";
 import {
-  advanceWalletBroadcastScan,
   type CreateOperationInput,
-  claimWalletBroadcastScans,
   createOperationsRepository,
   type OperationClaim,
   type OperationListFilters,
@@ -170,66 +168,6 @@ describe("durable operations repository", () => {
     await seedDefaultProjects(db, { organizationId: ORG, createdBy: USER, members: [USER] });
   });
 
-  it("holds only the wallet scan with an unreadable timestamp until it is repaired", async () => {
-    const db = getDb(env);
-    const { record: first } = await repository().createOrReplay(input());
-    const { record: second } = await repository().createOrReplay(
-      input({ requestKey: "deposit-2" })
-    );
-    const setTime = (time: string) =>
-      db.execute("UPDATE operations SET updated_at = ?, wallet_scan_due_at = now() WHERE id = ?", [
-        time,
-        first.operation.id,
-      ]);
-    await setTime("unreadable");
-    await db.execute("UPDATE operations SET wallet_scan_due_at = now() WHERE id = ?", [
-      second.operation.id,
-    ]);
-    const claim = () => claimWalletBroadcastScans(db, scope.environment, 2);
-    expect(await claim()).toMatchObject([{ record: second }]);
-    await setTime("2026-03-08 10:04:05.100");
-    expect(await claim()).toMatchObject([
-      {
-        preparedAtMs: Date.UTC(2026, 2, 8, 10, 4, 5, 100),
-        record: { operation: { id: first.operation.id, updatedAt: "2026-03-08T10:04:05.100Z" } },
-      },
-    ]);
-  });
-
-  it("rotates due wallet scans by index and fences stale scan results", async () => {
-    const db = getDb(env);
-    const { record } = await repository().createOrReplay(input());
-    const claim = () => claimWalletBroadcastScans(db, scope.environment, 1);
-    const due = () =>
-      db.execute("UPDATE operations SET wallet_scan_due_at = now() WHERE id = ?", [
-        record.operation.id,
-      ]);
-    expect(await claim()).toEqual([]);
-    await due();
-    const query = vi.spyOn(db, "queryMany");
-    const [first] = await claim();
-    const statement = query.mock.calls[0];
-    query.mockRestore();
-    if (!first || !statement) throw new Error("Missing due scan");
-    const plan = await db.transaction(async (tx) => {
-      await tx.execute("SET LOCAL enable_seqscan = off");
-      return tx.queryMany(`EXPLAIN (FORMAT JSON) ${statement[0]}`, statement[1]);
-    });
-    expect(JSON.stringify(plan)).toContain("operations_wallet_scan_due");
-    expect(await claim()).toEqual([]);
-    await due();
-    const [retry] = await claim();
-    if (!retry) throw new Error("Missing retry");
-    await advanceWalletBroadcastScan(db, first, null);
-    await advanceWalletBroadcastScan(db, retry, "next-page");
-    expect(
-      await db.queryOne("SELECT wallet_scan_before FROM operations WHERE id = ?", [
-        record.operation.id,
-      ])
-    ).toEqual({ wallet_scan_before: "next-page" });
-    expect(await repository().get(scope, record.operation.id)).toEqual(record);
-  });
-
   it("writes canonical UTC expiries and replays historical quote and signing expiries", async () => {
     const prepared = input();
     prepared.prepared.terms.expiresAt = "2026-03-08T03:04:05.1-07:00";
@@ -352,16 +290,11 @@ describe("durable operations repository", () => {
       db.queryOne<{ pid: number; statements: string[] }>(
         `SELECT pg_backend_pid() AS pid,
            ARRAY(SELECT name FROM pg_prepared_statements
-             WHERE statement LIKE ? OR statement LIKE ? OR statement LIKE ? ORDER BY name) AS statements`,
-        [
-          "SELECT %FROM operations%FOR UPDATE SKIP LOCKED%",
-          "WITH leased AS (%",
-          "WITH due AS (%wallet_scan_due_at%",
-        ]
+             WHERE statement LIKE ? OR statement LIKE ? ORDER BY name) AS statements`,
+        ["%FOR UPDATE SKIP LOCKED%", "WITH leased AS (%"]
       );
 
     for (let scan = 0; scan < 3; scan += 1) {
-      expect(await claimWalletBroadcastScans(db, scope.environment, 1)).toEqual([]);
       const picked = await operations.claimNextRecovery(scope.environment);
       if (picked === null) throw new Error("Expected the worker to claim the queued operation");
       expect(picked.claim.operation.id).toBe(requested.operation.id);
@@ -370,13 +303,12 @@ describe("durable operations repository", () => {
 
     const before = await workerConnection();
     expect(before).toEqual({ pid: expect.any(Number), statements: expect.any(Array) });
-    expect(before?.statements).toHaveLength(3);
+    expect(before?.statements).toHaveLength(2);
 
     const migrator = new pg.Client({ connectionString: adminDatabaseUrl });
     await migrator.connect();
     try {
       await migrator.query("ALTER TABLE operations ADD COLUMN migration_compat_probe jsonb");
-      expect(await claimWalletBroadcastScans(db, scope.environment, 1)).toEqual([]);
       const picked = await operations.claimNextRecovery(scope.environment);
       expect(picked?.claim).toMatchObject({
         operation: { id: requested.operation.id },

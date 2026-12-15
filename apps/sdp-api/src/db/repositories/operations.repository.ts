@@ -4,8 +4,6 @@ import { SDP_ENVIRONMENTS, type SdpEnvironment } from "@sdp/types/api-keys";
 import {
   CUSTODY_ASYNC_CANCELLABLE_STATUSES,
   CUSTODY_EXECUTION_LANES,
-  type CustodyFinalizedContext,
-  custodyFinalizedContextSchema,
 } from "@sdp/types/custody-async-transactions";
 import {
   isTerminalOperationStatus,
@@ -40,16 +38,16 @@ import {
 } from "@sdp/types/timestamps";
 import { z } from "zod";
 import { notifyChangeWithin } from "@/db/change-notifications";
-import { asTransactionalClient, type DatabaseClient, type DatabaseExecutor } from "@/db/client";
+import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
 import { OPERATION_WAKE_CHANNEL } from "@/db/operation-notifications";
 import { sqlLiteralList } from "@/db/postgres-utils";
+import { watchEarnCustomerRoute } from "@/db/repositories/earn-customer-routes.repository";
 import {
   acceptCurrentRedemptionReleaseWithin,
   releaseCurrentRedemptionReleaseWithin,
 } from "@/db/repositories/earn-redemption-release.repository";
 import { conflict, internalError, notFound } from "@/lib/errors";
 import { type MoneyPrincipal, moneyPrincipalSchema } from "@/lib/money-principal";
-import { getLogger } from "@/runtime/logger";
 import { OPERATION_WORKER_LEASE_MS } from "@/services/earn/operation-worker-budget";
 
 const RECENT_OPERATION_EXECUTION_SQL = `error IS NULL
@@ -117,8 +115,6 @@ export interface OperationSignedAttempt {
 /** Internal identity and concurrency state never cross the public response boundary. */
 export interface OperationRecord {
   operation: Operation;
-  /** Finalized on chain by the owner without an SDP submission. */
-  walletReceipt?: CustodyFinalizedContext;
   source: OperationSource;
   scope: OperationScope;
   principal: MoneyPrincipal;
@@ -134,8 +130,6 @@ export interface OperationRecord {
 /** A claim permits work only while the matching fence still owns its lease. */
 export interface OperationClaim {
   operation: Operation;
-  /** Present only for an externally broadcast, verified owner transaction. */
-  walletReceipt?: CustodyFinalizedContext;
   attempt: OperationAttempt;
   token: string;
   fence: number;
@@ -240,7 +234,6 @@ const rowSchema = z.object({
   updated_at: z.string(),
   has_submitted: z.boolean(),
   has_cancellable_async_execution: z.boolean(),
-  wallet_receipt: custodyFinalizedContextSchema.nullable(),
 });
 const attemptRowSchema = z.object({
   id: z.string(),
@@ -266,7 +259,6 @@ const OPERATION_COLUMNS = `id, organization_id, project_id, environment, kind, s
   intent, source, principal, action_principal, request_key, fingerprint, action_id,
   action_version, action_purpose, next_action, terms, swap_terms, build_ref, resource_ref,
   error, cancel_requested_at, claim_token, fence, created_at, updated_at,
-  wallet_receipt,
   sdp_format_timestamp(claim_until) AS claim_until,
   EXISTS (SELECT 1 FROM operation_attempts attempt
     WHERE attempt.operation_id = operations.id
@@ -281,11 +273,6 @@ const OPERATION_COLUMNS = `id, organization_id, project_id, environment, kind, s
       AND attempt.action_id = operations.action_id AND attempt.action_version = operations.action_version
       AND execution.status IN (${sqlLiteralList(CUSTODY_ASYNC_CANCELLABLE_STATUSES)})) AS has_cancellable_async_execution`;
 const scopeSql = "organization_id = ? AND project_id = ? AND environment = ?";
-// Let ordinary wallet submissions finish before checking finalized history.
-const initialWalletScanSql = "CASE WHEN ? THEN statement_timestamp() + interval '15 seconds' END";
-function needsWalletScan(source: OperationSource, action: OperationNextAction) {
-  return "ownerAddress" in source && action.type === "sign_transaction";
-}
 const scopeValues = (scope: OperationScope) => [
   scope.organizationId,
   scope.projectId,
@@ -395,7 +382,6 @@ function parseRecord(value: unknown): OperationRecord {
   });
   return {
     operation,
-    walletReceipt: row.wallet_receipt ?? undefined,
     source: row.source,
     scope: {
       organizationId: row.organization_id,
@@ -618,7 +604,6 @@ export function createOperationsRepository(db: DatabaseClient) {
     const current = parseRecord(changed);
     return {
       operation: current.operation,
-      walletReceipt: current.walletReceipt,
       attempt,
       token,
       fence: current.fence,
@@ -727,9 +712,9 @@ export function createOperationsRepository(db: DatabaseClient) {
         const actionId = `opa_${randomUUID()}`;
         const row = await tx.queryOne(
           `INSERT INTO operations (id, organization_id, project_id, environment, kind, status,
-             intent, source, principal, action_principal, request_key, fingerprint, action_id, next_action, terms, swap_terms, build_ref, created_at, updated_at, wallet_scan_due_at)
+             intent, source, principal, action_principal, request_key, fingerprint, action_id, next_action, terms, swap_terms, build_ref, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, 'prepared', ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb,
-             ${insertedAt}, ${insertedAt}, ${initialWalletScanSql})
+             ${insertedAt}, ${insertedAt})
            ON CONFLICT ON CONSTRAINT operations_request_unique DO NOTHING RETURNING ${OPERATION_COLUMNS}`,
           [
             `op_${randomUUID()}`,
@@ -746,10 +731,13 @@ export function createOperationsRepository(db: DatabaseClient) {
             JSON.stringify(terms),
             sqlJson(swap === undefined ? null : { actionId, swap }),
             sqlJson(buildRef),
-            needsWalletScan(source, nextAction),
           ]
         );
-        if (row !== null) return { record: parseRecord(row), replayed: false };
+        if (row !== null) {
+          const record = parseRecord(row);
+          await watchEarnCustomerRoute(tx, record);
+          return { record, replayed: false };
+        }
         const prior = await findByRequest(tx, input, intent.kind, input.requestKey);
         if (prior === null) throw internalError("Operation request disappeared during replay");
         return replay(prior);
@@ -947,7 +935,6 @@ export function createOperationsRepository(db: DatabaseClient) {
         const record = parseRecord(claimed);
         return {
           operation: record.operation,
-          walletReceipt: record.walletReceipt,
           attempt,
           token,
           fence: record.fence,
@@ -1471,9 +1458,7 @@ export function createOperationsRepository(db: DatabaseClient) {
              status = 'prepared', next_action = ?::jsonb, terms = ?::jsonb, swap_terms = ?::jsonb,
              build_ref = ?::jsonb,
              action_principal = ?::jsonb, resource_ref = NULL, error = NULL,
-             claim_token = NULL, claim_until = NULL, updated_at = sdp_iso_now(),
-             wallet_scan_due_at = ${initialWalletScanSql},
-             wallet_scan_before = NULL
+             claim_token = NULL, claim_until = NULL, updated_at = sdp_iso_now()
            WHERE id = ? AND ${scopeSql} AND action_id = ? AND action_version = ? RETURNING ${OPERATION_COLUMNS}`,
           [
             actionId,
@@ -1483,7 +1468,6 @@ export function createOperationsRepository(db: DatabaseClient) {
             sqlJson(swap === undefined ? null : { actionId, swap }),
             sqlJson(buildRef),
             JSON.stringify(principal),
-            needsWalletScan(row.source, nextAction),
             id,
             ...scopeValues(scope),
             action.actionId,
@@ -1491,7 +1475,9 @@ export function createOperationsRepository(db: DatabaseClient) {
           ]
         );
         if (updated === null) throw conflict("Operation changed during refresh");
-        return parseRecord(updated).operation;
+        const record = parseRecord(updated);
+        await watchEarnCustomerRoute(tx, record);
+        return record.operation;
       });
     },
 
@@ -1543,138 +1529,3 @@ export function createOperationsRepository(db: DatabaseClient) {
 }
 
 export type OperationsRepository = ReturnType<typeof createOperationsRepository>;
-
-/** A history cursor never holds the operation's submit lease across RPC. */
-export interface WalletBroadcastScan {
-  record: OperationRecord;
-  preparedAtMs: number;
-  before: string | null;
-  scheduledAt: string;
-}
-
-/** Rotate due preparations. A crash or failed history read retries the same page. */
-export async function claimWalletBroadcastScans(
-  db: DatabaseClient,
-  environment: SdpEnvironment,
-  limit: number
-): Promise<WalletBroadcastScan[]> {
-  const rows = await db.queryMany(
-    `WITH due AS (
-       SELECT id FROM operations
-        WHERE environment = ? AND status = 'prepared' AND wallet_scan_due_at <= now()
-          AND next_check_at IS NULL AND (claim_until IS NULL OR claim_until <= now())
-          AND next_action ->> 'type' = 'sign_transaction' AND source ->> 'ownerAddress' IS NOT NULL
-        ORDER BY wallet_scan_due_at, id LIMIT ? FOR UPDATE SKIP LOCKED
-     )
-     UPDATE operations SET wallet_scan_due_at = date_trunc('milliseconds', now()) + interval '45 seconds'
-      WHERE id IN (SELECT id FROM due)
-      RETURNING ${OPERATION_COLUMNS}, wallet_scan_before,
-                sdp_format_timestamp(wallet_scan_due_at) AS scheduled_at`,
-    [environment, limit]
-  );
-  return rows.flatMap((row) => {
-    // Check before parsing the operation so a corrupt time only holds this
-    // preparation. Its next scan retries the same page after repair.
-    const preparedAtMs = parseStoredTimestamp(z.string().parse(row.updated_at));
-    if (!Number.isFinite(preparedAtMs)) {
-      getLogger().error(
-        { event: "earn_wallet_scan_invalid_timestamp", environment, operationId: row.id },
-        "Skipped wallet history lookup for an unreadable preparation time"
-      );
-      return [];
-    }
-    return [
-      {
-        record: parseRecord({ ...row, updated_at: new Date(preparedAtMs).toISOString() }),
-        preparedAtMs,
-        before: z.string().nullable().parse(row.wallet_scan_before),
-        scheduledAt: z.string().parse(row.scheduled_at),
-      },
-    ];
-  });
-}
-
-// A newer scan, refreshed action or concurrent submission always wins.
-const WALLET_SCAN_MATCH = `id = ? AND ${scopeSql} AND action_id = ? AND action_version = ?
-  AND status = 'prepared' AND wallet_scan_due_at = ?::timestamptz AND next_check_at IS NULL
-  AND (claim_until IS NULL OR claim_until <= now())`;
-function scanIdentity({ record: { operation, scope }, scheduledAt }: WalletBroadcastScan) {
-  return [operation.id, ...scopeValues(scope), operation.actionId, operation.version, scheduledAt];
-}
-
-/** A complete scan only retires background work. The original signed bytes still work at /submit. */
-export async function advanceWalletBroadcastScan(
-  db: DatabaseClient,
-  scan: WalletBroadcastScan,
-  before: string | null
-): Promise<void> {
-  await db.execute(
-    `UPDATE operations SET wallet_scan_before = ?,
-       wallet_scan_due_at = CASE WHEN ? THEN NULL ELSE wallet_scan_due_at END
-     WHERE ${WALLET_SCAN_MATCH}`,
-    [before, before === null, ...scanIdentity(scan)]
-  );
-}
-
-/**
- * Persist the verified receipt and irrevocable send restriction together.
- * The normal execution queue owns recovery and any redemption reservation.
- * No caller requested a send, so there is no submit audit intent.
- */
-export async function recordWalletBroadcast(
-  db: DatabaseClient,
-  scan: WalletBroadcastScan,
-  signed: OperationSignedAttempt,
-  receipt: { context: CustodyFinalizedContext; failed: boolean }
-): Promise<boolean> {
-  const { operation, scope, source } = scan.record;
-  const action = operation.nextAction;
-  if (!("ownerAddress" in source) || action?.type !== "sign_transaction")
-    throw internalError("Wallet observation requires an exposed owner transaction");
-  return db.transaction(async (tx) => {
-    const changed = await tx.execute(
-      `UPDATE operations SET wallet_receipt = ?::jsonb, wallet_scan_before = NULL, wallet_scan_due_at = NULL
-       WHERE ${WALLET_SCAN_MATCH} AND wallet_receipt IS NULL
-         AND source ->> 'ownerAddress' = ? AND next_action ->> 'transaction' = ?
-         AND build_ref = ?::jsonb AND action_purpose = 'execute' AND resource_ref IS NULL`,
-      [
-        JSON.stringify(receipt.context),
-        ...scanIdentity(scan),
-        source.ownerAddress,
-        action.transaction,
-        sqlJson(operation.buildRef),
-      ]
-    );
-    if (changed === 0) return false;
-    const repository = createOperationsRepository(asTransactionalClient(tx));
-    const claim = await repository.claimAction(scope, operation.id, operation, 60, true);
-    if (
-      claim.attempt.executionLane !== "sync" ||
-      claim.attempt.signedTransaction !== null ||
-      claim.attempt.executionRequestedAt !== null ||
-      claim.attempt.dispatchStartedAt !== null ||
-      claim.attempt.proposalBinding !== null
-    )
-      throw conflict("Wallet action already has an execution attempt");
-    await repository.restrictToObservation(scope, claim);
-    if (receipt.failed) {
-      await repository.recordSignedAttempt(scope, claim, signed);
-      await repository.transition(scope, claim, {
-        status: "failed",
-        nextAction: null,
-        resourceRef: null,
-        error: { code: "TRANSACTION_FAILED", message: "The wallet transaction failed on chain" },
-      });
-    } else {
-      await repository.requestExecution(scope, claim, signed);
-      await repository.transition(scope, claim, {
-        status: "queued",
-        resourceRef: null,
-        error: null,
-        nextAction: { type: "wait", reason: "Recording the finalized wallet transaction" },
-      });
-    }
-    await repository.release(scope, claim);
-    return true;
-  });
-}

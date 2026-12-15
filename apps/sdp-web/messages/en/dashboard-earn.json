@@ -298,6 +298,7 @@
     },
     "customers": {
       "customerWallets": "Customer wallets",
+      "customerWalletsHint": "Once your project prepares a deposit, we show the wallet’s full balance in that strategy, even if the owner never signs. This includes earlier deposits and deposits outside SDP.",
       "openPositions": "Open positions",
       "heldForCustomers": "Held for customers",
       "heldHint": "A customer position could not be read, so the total is withheld rather than counted short.",
@@ -350,9 +351,9 @@
       "readFailed": "Couldn’t load Earn",
       "readFailedLine": "Customer positions could not be read. Nothing was changed.",
       "emptySandbox": "No customer positions in Sandbox",
-      "emptySandboxLine": "A test position appears here once a customer wallet deposits on devnet through your integration.",
+      "emptySandboxLine": "After you prepare a test deposit on devnet, any balance the wallet holds in that strategy appears here.",
       "empty": "No customer positions yet",
-      "emptyLine": "A position appears here once one of your customers deposits through your product. Pick a strategy and integrate the API on the Embed tab.",
+      "emptyLine": "After you prepare a deposit for a customer wallet, any balance it holds in that strategy appears here.",
       "openEmbed": "Open Embed"
     },
     "embeddedYield": {

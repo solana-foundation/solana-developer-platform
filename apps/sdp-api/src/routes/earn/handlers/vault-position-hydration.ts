@@ -166,7 +166,7 @@ function recordDiscoveryObservations(
  * attached to somebody else's position.
  */
 export async function hydrateVaultPositions(
-  c: AppContext,
+  c: Pick<AppContext, "env">,
   positions: readonly HydratableVaultPosition[],
   options: VaultPositionHydrationOptions
 ): Promise<Map<string, HydratedVaultPositionValue>> {

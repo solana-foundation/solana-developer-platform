@@ -3,10 +3,12 @@ import type { EarnPositionSource } from "@sdp/types/earn-core";
 import { isEarnProviderOnShelf } from "@sdp/types/earn-shelf";
 import { normalizeStoredTimestamp } from "@sdp/types/timestamps";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
+import type { CustomerRoute } from "@/db/repositories/earn-customer-routes.repository";
 import type {
   EarnPositionRow,
   EarnReadablePositionRow,
 } from "@/db/repositories/earn-movements.repository";
+import { serviceUnavailable } from "@/lib/errors";
 import { encodeDiscoveredEarnPositionLocator } from "./discovered-position";
 
 /**
@@ -53,32 +55,49 @@ export function discoveredEarnPositionRow(
   };
 }
 
+function instrumentKey(
+  row: Pick<EarnPositionRow, "provider" | "vault_address" | "token_mint" | "share_mint">
+) {
+  return JSON.stringify([row.provider, row.vault_address, row.token_mint, row.share_mint]);
+}
+
+/** A catalogue update must never redirect a previously prepared route. */
+export function customerPositionRows(
+  routes: readonly CustomerRoute[],
+  strategies: readonly EarnStrategyRow[],
+  scope: Omit<DiscoveredPositionScope, "source">,
+  tracked: readonly EarnPositionRow[]
+): EarnReadablePositionRow[] {
+  if (!routes.length) return [];
+  const catalogue = new Map(strategies.map((strategy) => [strategy.id, strategy]));
+  const known = new Set(tracked.map((row) => row.owner_address + instrumentKey(row)));
+  return routes.flatMap((route) => {
+    const key = instrumentKey(route);
+    if (known.has(route.owner_address + key)) return [];
+    const strategy = catalogue.get(route.strategy_id);
+    const row =
+      strategy &&
+      discoveredEarnPositionRow(strategy, {
+        ...scope,
+        source: { ownerAddress: route.owner_address },
+      });
+    if (!row || instrumentKey(row) !== key)
+      throw serviceUnavailable("Cannot verify a watched Earn strategy");
+    return [row];
+  });
+}
+
 /** Candidates are verified live before any untracked holding is emitted. */
 export function buildDiscoveredEarnPositionRows(
   strategies: readonly EarnStrategyRow[],
   input: DiscoveredPositionScope,
   knownRows: readonly EarnPositionRow[]
 ): EarnReadablePositionRow[] {
-  const known = new Set(
-    knownRows.map((row) =>
-      JSON.stringify([row.provider, row.vault_address, row.token_mint, row.share_mint])
-    )
-  );
+  const known = new Set(knownRows.map(instrumentKey));
   return strategies.flatMap((strategy) => {
     if (!isEarnProviderOnShelf(strategy.provider)) return [];
     const candidate = discoveredEarnPositionRow(strategy, input);
-    if (
-      candidate === null ||
-      known.has(
-        JSON.stringify([
-          candidate.provider,
-          candidate.vault_address,
-          candidate.token_mint,
-          candidate.share_mint,
-        ])
-      )
-    )
-      return [];
+    if (candidate === null || known.has(instrumentKey(candidate))) return [];
     return [candidate];
   });
 }

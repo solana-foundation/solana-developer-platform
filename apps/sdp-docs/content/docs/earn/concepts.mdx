@@ -23,8 +23,7 @@ transaction works. Some real-world-asset funds accept only
 
 The wallet must sign the transaction exactly as SDP built it, or SDP rejects it.
 SDP broadcasts nothing until you call `/submit`, and then only the transaction
-you reviewed. If the [wallet broadcasts it](/docs/earn/integration-details#wallet-broadcasts),
-SDP can track it after finalization.
+you reviewed.
 
 `completed` means SDP verified the outcome. For a withdrawal, that's a payout
 or a [recovery](/docs/earn/integration-details#recover-expired-withdrawal-escrow),
@@ -98,3 +97,19 @@ organization, project and environment, so your key can read every customer's
 records in its project. Keep the key on your backend, authenticate each customer there,
 and check that they own the wallet before you forward a request. A public
 onchain balance doesn't prove the caller controls the address.
+
+### Customer balances in the dashboard
+
+When your project prepares a deposit for an owner address, Earn watches that
+wallet in the selected strategy. The Customers tab shows the wallet's full
+balance there, including earlier deposits and funds added outside SDP. An
+existing balance can appear even if the owner never signs.
+
+Earn checks balances in batches every minute. A full withdrawal through any
+app removes the holding once Earn reads zero. The wallet disappears when its
+last holding closes. After the prepared transaction expires, a zero balance
+ends the watch. Prepare a new deposit to start watching again.
+
+For transaction history, submit the signed transaction through
+`POST /v1/operations/{operationId}/submit`. Watching a balance doesn't confirm
+a deposit or add it to the API's tracked positions, cost basis or earnings.

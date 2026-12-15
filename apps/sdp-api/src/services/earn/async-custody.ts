@@ -1,8 +1,5 @@
 import { currentClusterScope } from "@sdp/rpc/scope";
-import {
-  CUSTODY_ASYNC_ENDED_STATUSES,
-  type CustodyFinalizedContext,
-} from "@sdp/types/custody-async-transactions";
+import { CUSTODY_ASYNC_ENDED_STATUSES } from "@sdp/types/custody-async-transactions";
 import type { MovementOf } from "@sdp/types/movements";
 import { getBase64Encoder, getSignatureFromTransaction, getTransactionDecoder } from "@solana/kit";
 import { asTransactionalClient, type DatabaseExecutor, getDb } from "@/db/client";
@@ -33,36 +30,23 @@ interface Build {
   last_valid_block_height: string;
 }
 
-/** Verified wallet receipts are observation-only and never enter custody. */
-export interface EarnTransactionDispatch {
-  signedTransaction: string;
-  broadcast?: boolean;
-  asyncExecutionId?: string;
-  walletReceipt?: CustodyFinalizedContext;
-}
-
 /** External execution is consumed only after its immutable action and successful finalized receipt match. */
 export async function verifyEarnTransactionSubmission(
   env: Env,
   scope: Scope,
   built: Build,
-  input: EarnTransactionDispatch,
+  input: {
+    signedTransaction: string;
+    broadcast?: boolean;
+    asyncExecutionId?: string;
+  },
   movement: MovementOf<"earn">
 ) {
-  if (
-    input.walletReceipt !== undefined &&
-    (scope.custodyWalletId !== null ||
-      input.broadcast !== false ||
-      input.asyncExecutionId !== undefined)
-  )
-    throw internalError(
-      "A wallet receipt only permits observation of the signed owner transaction"
-    );
   if (input.asyncExecutionId === undefined)
     return {
       ...(await verifySignedWalletTransaction(built, input.signedTransaction)),
       lastValidBlockHeight: built.last_valid_block_height,
-      finalizedExecution: input.walletReceipt ?? null,
+      finalizedExecution: null,
     };
   if (input.broadcast !== false)
     throw internalError("Provider-owned transactions cannot be submitted by SDP");

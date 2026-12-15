@@ -118,12 +118,6 @@ no SDP wallet record or provider connection. Return the unsigned transaction,
 then accept its base64 `signedTransaction` through `/submit`. Verify every
 required signature against the prepared owner and unchanged message.
 
-For a direct wallet broadcast, the vault reconciler checks finalized history
-for the current exposed action. A memo or event signer only narrows the search.
-Verify the exact signed bytes, then bind an observation-only attempt under
-the same operation lock as `/submit`. Never sign or resend a discovered
-transaction. A history miss leaves the operation and submission path alone.
-
 `source: { walletId }` is an optional convenience for an existing connected
 wallet; it delegates signing to that wallet's configured provider. Sources
 contain exactly one identity. Never infer source authority from a provider
@@ -254,9 +248,8 @@ a sendable deposit. Exit auditing retains its best-effort posture.
 Retry an uncertain submission with its exact signed body and original identity.
 Blockhash expiry, a timeout or missing RPC history alone does not prove
 nonexecution. Exposed owner transactions may have been broadcast independently.
-After submit acceptance or a verified successful owner broadcast, only track
-the outcome. Refresh and cancellation must return `409 CONFLICT`. A definite
-signing rejection or proven nonexecution is
+After submit acceptance, only track the outcome. Refresh and cancellation must
+return `409 CONFLICT`. A definite signing rejection or proven nonexecution is
 terminal `failed`, with no refresh action. Retrying after that known failure
 uses a new deposit/withdrawal request and idempotency key. Unknown outcomes
 retain `wait` and the same attempt. Refresh never signs, broadcasts or revokes
@@ -325,6 +318,12 @@ Preserve minimum-slot context from `afterMovementIds`; dashboard balances and
 positions must both observe that context before replacing their paired snapshot.
 Queue escrow and intermediate holdings cannot disappear as zero positions.
 
+The dashboard's `includeCustomerRoutes=true` adds observed owner deposits to
+the project-wide address summary only. Each new preparation watches that
+wallet and instrument, even if unsigned. The cluster cron maintains membership
+in `earn_customer_routes` and the dashboard reads amounts live. A tracked
+holding wins over a watch. A read failure never proves an exit.
+
 Summary totals cover the whole selected scope, not just a position page.
 Unavailable values remain absent; a partial total cannot appear complete.
 Customer drill-down requires explicit owner/position flags. Discovered holdings
@@ -336,9 +335,8 @@ hides it.
 
 `costBasis` (finalized deposits minus observed payouts) and `earned` (holding
 value, `parIntermediate` included, minus `costBasis`) come from one
-`aggregatePositionLedgers` read per request, after every live read. A direct
-wallet broadcast can change a balance before its movement reaches the ledger.
-Wait for settlement before relying on `earned`.
+`aggregatePositionLedgers` read per request, after every live read. Movements
+are recorded before broadcast, so anything the live value reflects has a row.
 Both are null, never 0, for unknown cost basis, an unvalued amount, a settling
 movement or an open queued request. A ledger change within
 `LIVE_READ_LEDGER_MARGIN_MS` (30 s) before the live read began, or during it,

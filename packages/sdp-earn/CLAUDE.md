@@ -134,10 +134,8 @@ Preparation returns unsigned transaction bytes; the caller signs through any
 compatible wallet integration and submits base64 `signedTransaction` with the
 reviewed action ID/version and an `Idempotency-Key`. Every required signature
 must match the prepared owner, fee payer and unchanged message. Submit returns
-`202` and queues the signed bytes. If the wallet broadcasts directly, poll the
-same operation. Finalized history can be incomplete, so retain the original
-signed bytes for submission. See the [wallet broadcast rules](../../apps/sdp-api/src/routes/earn/CLAUDE.md).
-Withdrawals derive the owner from the position ID without a custody record.
+`202`; the worker broadcasts those exact bytes. Withdrawals derive the same
+owner from the position ID, without requiring a custody-wallet record.
 
 An existing connected wallet's `source: { walletId }` is an optional convenience.
 It uses the same preparation and `/v1/operations/{operationId}/submit` routes,
@@ -307,8 +305,8 @@ Money moves through provider-specific execution packages: `@sdp/kamino`,
 either owner model.
 For custody, the worker uses the organization's configured signer and tracks
 its provider's signing process before broadcast. For an owner address, the
-caller signs the prepared transaction and either submits it or broadcasts it
-directly.
+caller signs the exact prepared transaction and submit queues those bytes for
+the worker.
 Both use the same builders, which take the owner as a parameter and never sign.
 Those packages depend on this one, never the reverse: the hourly catalogue cron
 must not load a chain SDK it never calls.
