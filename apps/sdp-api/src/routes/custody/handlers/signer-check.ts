@@ -68,13 +68,11 @@ export const signerCheck = async (c: ValidatedBodyContext<typeof signerCheckSche
     // sponsorship — the transaction below is verified locally and in RPC
     // simulation, and is never broadcast.
     const custody = new CustodyRuntimeTargets(getDb(c.env), c.env);
-    const [signer, feePayer] = await Promise.all([
-      custody.signer<"custody">(
-        { organizationId: auth.organizationId, projectId, custodyWalletId: wallet.id },
-        "custody.signer_check"
-      ),
-      resolveSponsoredFeePayer(c.env, resolveRequestSponsorshipScope(c)),
-    ]);
+    const signer = await custody.signer<"custody">(
+      { organizationId: auth.organizationId, projectId, custodyWalletId: wallet.id },
+      "custody.signer_check"
+    );
+    const feePayer = await resolveSponsoredFeePayer(c.env, resolveRequestSponsorshipScope(c));
 
     const rpc = createClusterRpc();
 

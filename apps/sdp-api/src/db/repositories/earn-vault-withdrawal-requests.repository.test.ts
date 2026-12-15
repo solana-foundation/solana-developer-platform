@@ -7,11 +7,16 @@ import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.
 import { createPostgresEarnMovementsRepository } from "@/db/repositories/earn-movements.repository";
 import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositories/earn-wallet-transactions.repository";
 import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
+import {
+  holdQueuedWithdrawalPdaLease,
+  reserveAsyncEscrowRecovery,
+} from "@/services/earn/async-custody";
 import { recordSignedWalletQueuedRequest } from "@/services/earn/vault-queued-withdraw.service";
 import { reconcileEarnVaultQueuedWithdrawals } from "@/services/earn/vault-queued-withdrawal-reconciliation.service";
 import { ENVIRONMENT_CLUSTER_CASES, installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
+import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -433,11 +438,13 @@ describe("Earn queued withdrawal repository", () => {
 
   beforeEach(async () => {
     const db = getDb(env);
+    // The mixed-version guard intentionally refuses DELETE on an active provider hold.
+    await db.execute(
+      "TRUNCATE earn_vault_withdrawal_request_reservations, earn_vault_withdrawal_request_pda_leases"
+    );
     for (const table of [
       "earn_wallet_withdrawal_request_transactions",
       "earn_vault_withdrawal_request_actions",
-      "earn_vault_withdrawal_request_reservations",
-      "earn_vault_withdrawal_request_pda_leases",
       "earn_movements",
       "earn_vault_withdrawal_requests",
       "earn_positions",
@@ -590,6 +597,24 @@ describe("Earn queued withdrawal repository", () => {
     const input = await reserveInput(requestInput(overrides));
     return repository.createSignedRequest(input);
   }
+
+  it("hands a verified creation directly to payout tracking without a signature lookup", async () => {
+    const input = await reserveInput(requestInput({ chainFinalized: true }));
+    const { request, action } = await repository.createSignedRequest(input);
+    expect(action).toMatchObject({
+      status: "finalized",
+      confirmed_at: expect.any(String),
+      settled_at: expect.any(String),
+    });
+    expect(request.status).toBe("creating");
+    const scope = { environment: "sandbox" as const, limit: 10 };
+    expect(await repository.claimUnsettledActions(scope)).toHaveLength(0);
+    expect((await repository.claimOpenRequests(scope)).map((row) => row.id)).toContain(request.id);
+    expect(await repository.createSignedRequest(input)).toMatchObject({
+      replayed: true,
+      action: { id: action.id, status: "finalized" },
+    });
+  });
 
   /** Ledger totals for the positions, counting changes since `changedSince` (default: any). */
   function positionLedgers(positionIds: string[], changedSince = new Date(0).toISOString()) {
@@ -1765,6 +1790,13 @@ describe("Earn queued withdrawal repository", () => {
         after = { createdAt: candidate.created_at, id: candidate.id };
       }
       expect(found).toEqual([...candidates].sort());
+      await getDb(env).execute(
+        "UPDATE earn_vault_withdrawal_requests SET async_cancel_build_id = 'held' WHERE id = ?",
+        [found[0]]
+      );
+      await expect(repository.findOldestExpiredEscrow(scope)).resolves.toMatchObject({
+        id: found[1],
+      });
       await expect(repository.findOldestExpiredEscrow({ ...scope, after })).resolves.toBeNull();
       await expect(
         repository.findOldestExpiredEscrow({ ...scope, projectId: OTHER_PROJECT })
@@ -1821,6 +1853,66 @@ describe("Earn queued withdrawal repository", () => {
         },
       };
     }
+
+    it("reserves one escrow for only one provider request before approval", async () => {
+      const { request, input } = await recoveryBuild();
+      const db = getDb(env);
+      const second = await repository.createWalletTransaction({
+        id: "competing_recovery",
+        organizationId: ORG,
+        projectId: PROJECT,
+        environment: "sandbox",
+        provider: "veda",
+        custodyWalletId: WALLET,
+        positionId: POSITION,
+        withdrawalRequestId: request.id,
+        action: "cancel",
+        mechanism: "solver_queue",
+        operationOnly: true,
+        ownerAddress: OWNER,
+        vaultAddress: VAULT,
+        tokenMint: TOKEN_MINT,
+        shareMint: SHARE_MINT,
+        requestAddress: request.request_address,
+        unsignedTransaction: "Ag==",
+        lastValidBlockHeight: "20001",
+      });
+      const outcomes = await Promise.allSettled(
+        [input.walletTransactionId, second.id].map((buildId) =>
+          db.transaction((tx) => reserveAsyncEscrowRecovery(tx, input, buildId))
+        )
+      );
+      expect(outcomes.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      expect(outcomes.find((result) => result.status === "rejected")).toMatchObject({
+        reason: { details: { reason: "queued_withdrawal_lease_unavailable" } },
+      });
+    });
+
+    it("finalizes a verified cancel action while waiting for escrow closure evidence", async () => {
+      const { input } = await recoveryBuild();
+      const verified = { ...input, recoverFinalizedWalletBuild: false, chainFinalized: true };
+      const recorded = await repository.createSignedCancel(verified);
+      expect(recorded.action).toMatchObject({
+        status: "finalized",
+        confirmed_at: expect.any(String),
+        settled_at: expect.any(String),
+        signature: input.signature,
+      });
+      expect(recorded.request).toMatchObject({
+        status: "cancelling",
+        closing_signature: null,
+        cancel_signature: input.signature,
+      });
+      const unsettled = await repository.claimUnsettledActions({
+        environment: "sandbox",
+        limit: 10,
+      });
+      expect(unsettled.map((action) => action.id)).not.toContain(input.actionId);
+      await expect(repository.createSignedCancel(verified)).resolves.toMatchObject({
+        replayed: true,
+        action: { id: input.actionId, status: "finalized" },
+      });
+    });
 
     it("records the exact already-finalized body without reopening the request", async () => {
       const { request, input } = await recoveryBuild();
@@ -3024,6 +3116,51 @@ describe("Earn queued withdrawal repository", () => {
         currentBlockHeight: "10000",
       });
     }
+
+    it("skips expiry while async preparation owns the reservation lock", async () => {
+      const build = await buildIn("sandbox", "100");
+      const held = deferred<void>();
+      const finish = deferred<void>();
+      const holding = runInEnvironmentClusterScope("sandbox", () =>
+        getDb(env).transaction(async (tx) => {
+          await holdQueuedWithdrawalPdaLease(build.id)(tx);
+          held.resolve();
+          await finish.promise;
+        })
+      );
+      await held.promise;
+      try {
+        expect(
+          await repository.cleanupExpiredWalletBuilds({
+            environment: "sandbox",
+            currentBlockHeight: "101",
+          })
+        ).toBe(0);
+      } finally {
+        finish.resolve();
+      }
+      await holding;
+      const lease = await getDb(env).queryOne<{ lease_token: string }>(
+        "SELECT lease_token FROM earn_vault_withdrawal_request_pda_leases WHERE lease_token = ?",
+        [build.id]
+      );
+      expect(lease?.lease_token).toBe(build.id);
+    });
+
+    it("refuses a build whose reservation expired before async preparation", async () => {
+      const build = await buildIn("sandbox", "100");
+      expect(
+        await repository.cleanupExpiredWalletBuilds({
+          environment: "sandbox",
+          currentBlockHeight: "101",
+        })
+      ).toBe(1);
+      await expect(
+        runInEnvironmentClusterScope("sandbox", () =>
+          getDb(env).transaction((tx) => holdQueuedWithdrawalPdaLease(build.id)(tx))
+        )
+      ).rejects.toMatchObject({ details: { reason: "queued_withdrawal_lease_unavailable" } });
+    });
 
     /** A signed request in `environment` whose create was submitted, so both claims take it. */
     async function openRequestIn(environment: SdpEnvironment) {

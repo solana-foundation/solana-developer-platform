@@ -13,6 +13,7 @@ import { getTransaction, type ParsedTransaction } from "@sdp/rpc/solana";
 import { compareDecimalAmounts } from "@sdp/solana/amount";
 import type { SdpTransactionVersion } from "@sdp/solana/transaction-message";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import type { CustodyFinalizedContext } from "@sdp/types/custody-async-transactions";
 import { address, type Signature } from "@solana/kit";
 import { getDb } from "@/db/client";
 import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.postgres";
@@ -38,6 +39,8 @@ import {
 } from "@/lib/idempotency";
 import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
+import { verifyEarnTransactionSubmission } from "./async-custody";
+import { mustObserveCustodySignature } from "./async-custody-observation";
 import {
   resolveVaultParRedemptionClient,
   resolveVaultQueuedWithdrawClient,
@@ -60,7 +63,6 @@ import { findClosingParEventInHistoryPage } from "./vault-queued-withdrawal-reco
 import { rethrowVaultProviderFailure, withdrawalTooLargeRefusal } from "./vault-refusals";
 import { rawSimulationDetails } from "./vault-simulation-error";
 import { type VaultFeeMode, vaultRentPayer } from "./vault-sponsorship";
-import { verifySignedWalletTransaction } from "./vault-wallet.service";
 
 export interface QueuedWithdrawalPosition {
   id: string;
@@ -384,6 +386,10 @@ async function broadcastQueuedAction(
   result: QueuedWithdrawalMutationResult
 ): Promise<QueuedWithdrawalMutationResult> {
   if (result.replayed || result.action.status === "finalized") return result;
+  if (
+    await mustObserveCustodySignature(env, result.request.organization_id, result.action.signature)
+  )
+    return result;
   try {
     await broadcastVaultTransaction({
       deadline: createVaultDeadline(),
@@ -830,6 +836,11 @@ async function resolveSignedDiscoveredQueueClaim(
   };
 }
 
+const QUEUED_ACTION_MOVEMENTS = {
+  request: "earn.queued_withdraw_request",
+  cancel: "earn.queued_withdraw_cancel",
+} as const;
+
 export async function submitWalletQueuedWithdrawalAction(
   env: Env,
   input: {
@@ -844,10 +855,21 @@ export async function submitWalletQueuedWithdrawalAction(
     allowOperationBuild?: boolean;
     /** Observation recovery may persist bytes already seen on chain. */
     broadcast?: boolean;
+    asyncExecutionId?: string;
   }
 ): Promise<QueuedWithdrawalMutationResult> {
   const build = await requireWalletBuild(env, input);
-  const signed = await verifySignedWalletTransaction(build, input.signedTransaction);
+  const signed = await verifyEarnTransactionSubmission(
+    env,
+    {
+      organizationId: input.actor.organizationId,
+      projectId: input.actor.projectId,
+      custodyWalletId: build.custody_wallet_id ?? null,
+    },
+    build,
+    input,
+    QUEUED_ACTION_MOVEMENTS[build.action]
+  );
   const repository = createPostgresEarnVaultWithdrawalRequestsRepository(getDb(env));
   let result: QueuedWithdrawalMutationResult;
   if (input.action === "request") {
@@ -917,7 +939,7 @@ export async function submitWalletQueuedWithdrawalAction(
       deadlineTimestamp: build.deadline_timestamp,
       signature: signed.signature,
       signedTransaction: signed.signedTransactionBase64,
-      lastValidBlockHeight: build.last_valid_block_height,
+      lastValidBlockHeight: signed.lastValidBlockHeight,
       clientRequestId: input.clientRequestId,
       idempotencyFingerprint: fingerprint,
       pdaLeaseToken: build.id,
@@ -929,7 +951,12 @@ export async function submitWalletQueuedWithdrawalAction(
     const recorded =
       build.consumed_action_id !== null
         ? { ...(await repository.createSignedRequest(persistenceInput)), alreadyFinalized: false }
-        : await recordSignedWalletQueuedRequest(env, repository, persistenceInput);
+        : await recordSignedWalletQueuedRequest(
+            env,
+            repository,
+            persistenceInput,
+            queuedCreationEvidence(signed.finalizedExecution)
+          );
     result = recorded;
     if (recorded.alreadyFinalized) return result;
   } else {
@@ -967,11 +994,12 @@ export async function submitWalletQueuedWithdrawalAction(
       withdrawalRequestId: build.withdrawal_request_id,
       signature: signed.signature,
       signedTransaction: signed.signedTransactionBase64,
-      lastValidBlockHeight: build.last_valid_block_height,
+      lastValidBlockHeight: signed.lastValidBlockHeight,
       clientRequestId: input.clientRequestId,
       idempotencyFingerprint: fingerprint,
       walletTransactionId: build.id,
       recoverFinalizedWalletBuild,
+      chainFinalized: signed.finalizedExecution !== null,
       createdBy: input.actor.userId ?? null,
       initiatedByKeyId: input.actor.apiKeyId ?? null,
     });
@@ -979,22 +1007,44 @@ export async function submitWalletQueuedWithdrawalAction(
   return input.broadcast === false ? result : broadcastQueuedAction(env, result);
 }
 
+type QueuedCreationEvidence = Pick<ParsedTransaction, "executionResultKnown" | "err" | "blockTime">;
+
+function queuedCreationEvidence(
+  context: CustodyFinalizedContext | null
+): QueuedCreationEvidence | undefined {
+  if (context === null) return undefined;
+  return {
+    executionResultKnown: true,
+    err: null,
+    blockTime: context.blockTime === null ? null : BigInt(context.blockTime),
+  };
+}
+
+async function readQueuedCreation(
+  input: CreateSignedQueuedWithdrawalRequestInput,
+  provided: QueuedCreationEvidence | undefined
+): Promise<QueuedCreationEvidence | null> {
+  if (provided !== undefined) return provided;
+  // SAFETY: submit verified the signature against the retained unsigned build.
+  return getTransaction(createClusterRpc(), input.signature as Signature, "finalized");
+}
+
 /**
  * Late submissions may describe money already escrowed by the owner's wallet.
- * A released or replaced transient lease can be reclaimed only with successful
- * finalized execution of the exact message verified against the retained build.
+ * A released transient lease can be reclaimed only with successful finalized execution
+ * of the exact message. Async custody passes its retained verification evidence.
  */
 export async function recordSignedWalletQueuedRequest(
   env: Env,
   repository: Pick<EarnVaultWithdrawalRequestsRepository, "createSignedRequest">,
-  input: CreateSignedQueuedWithdrawalRequestInput
+  input: CreateSignedQueuedWithdrawalRequestInput,
+  finalizedCreation?: QueuedCreationEvidence
 ): Promise<QueuedWithdrawalMutationResult & { alreadyFinalized: boolean }> {
-  let parTransaction: ParsedTransaction | null = null;
+  let parTransaction: QueuedCreationEvidence | null =
+    finalizedCreation === undefined ? null : finalizedCreation;
   if (input.mechanism === "operator_redemption") {
     try {
-      const rpc = createClusterRpc();
-      // SAFETY: submit verified the signature against the retained unsigned build.
-      parTransaction = await getTransaction(rpc, input.signature as Signature, "finalized");
+      parTransaction = await readQueuedCreation(input, finalizedCreation);
       if (parTransaction !== null) {
         if (!parTransaction.executionResultKnown) {
           throw internalError(
@@ -1020,13 +1070,15 @@ export async function recordSignedWalletQueuedRequest(
   }
   try {
     return {
-      ...(await repository.createSignedRequest(input)),
+      ...(await repository.createSignedRequest(
+        finalizedCreation === undefined ? input : { ...input, chainFinalized: true }
+      )),
       alreadyFinalized: parTransaction !== null && parTransaction.err === null,
     };
   } catch (error) {
     if (!(error instanceof QueuedWithdrawalLeaseConflictError)) throw error;
     let transaction = parTransaction;
-    if (input.mechanism === "solver_queue") {
+    if (input.mechanism === "solver_queue" && transaction === null) {
       try {
         // SAFETY: submit verified this signature and every byte against the stored
         // unsigned build before constructing the persistence input.
@@ -1050,6 +1102,7 @@ export async function recordSignedWalletQueuedRequest(
     }
     const recorded = await repository.createSignedRequest({
       ...input,
+      chainFinalized: finalizedCreation !== undefined,
       recoverFinalizedWalletBuild: true,
     });
     return { ...recorded, alreadyFinalized: true };
@@ -1059,7 +1112,7 @@ export async function recordSignedWalletQueuedRequest(
 async function assertParCreationNotClosed(
   env: Env,
   input: CreateSignedQueuedWithdrawalRequestInput,
-  transaction: ParsedTransaction
+  transaction: Pick<ParsedTransaction, "blockTime">
 ): Promise<void> {
   const rpc = createClusterRpc();
   const client = resolveVaultParRedemptionClient(env, input.provider, createVaultDeadline());

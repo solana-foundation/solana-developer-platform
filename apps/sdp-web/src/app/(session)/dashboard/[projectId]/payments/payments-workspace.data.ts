@@ -44,7 +44,7 @@ import {
   dashboardRequestUnderOwnKey,
   MOVEMENT_READ_PATHS,
 } from "@/lib/dashboard-fetch";
-import { apiErrorCode } from "@/lib/idempotency";
+import { apiErrorCode, apiErrorReason } from "@/lib/idempotency";
 import {
   type PaymentApiErrorBody as ApiErrorBody,
   getPaymentApiError as getApiError,
@@ -466,15 +466,20 @@ export async function estimateTransferBatch(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
   });
-  const body = (await response.json().catch(() => ({}))) as PaymentTransferBatchEstimateEnvelope;
   if (!response.ok) {
-    throw new Error(
-      getApiError(
-        body,
-        t("DashboardPayments.workspace.batchEstimateRequestFailed", { status: response.status })
-      )
+    const message = t("DashboardPayments.workspace.batchEstimateRequestFailed", {
+      status: response.status,
+    });
+    const text = await readRefusalText(response, message);
+    throw new TransferBatchRequestError(
+      getApiError(parseRefusalBody(text), message),
+      response.status,
+      isReplayed(response),
+      apiErrorCode(text),
+      apiErrorReason(text)
     );
   }
+  const body = (await response.json().catch(() => ({}))) as PaymentTransferBatchEstimateEnvelope;
   if (!body.data?.estimate) {
     throw new Error(t("DashboardPayments.workspace.batchEstimateMissing"));
   }
@@ -500,12 +505,21 @@ export class TransferBatchRequestError extends Error {
   /** sdp-api's error code, or `null` when the body names none. */
   readonly code: string | null;
 
-  constructor(message: string, status: number, replayed: boolean, code: string | null) {
+  readonly reason: string | null;
+
+  constructor(
+    message: string,
+    status: number,
+    replayed: boolean,
+    code: string | null,
+    reason: string | null = null
+  ) {
     super(message);
     this.name = "TransferBatchRequestError";
     this.status = status;
     this.replayed = replayed;
     this.code = code;
+    this.reason = reason;
   }
 }
 
@@ -579,7 +593,8 @@ async function readTransferBatchAnswer(
       ),
       response.status,
       isReplayed(response),
-      code
+      code,
+      apiErrorReason(text)
     );
   }
   const body = (await response.json().catch(() => ({}))) as PaymentTransferBatchEnvelope;

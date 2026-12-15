@@ -155,6 +155,7 @@ function preparedFeePayer(fee: VaultFeeMode): ReturnType<typeof address> | undef
 
 function storedFeeMode(fee: VaultFeeMode): "wallet" | "partner" | "sponsored" {
   switch (fee.kind) {
+    case "provider-executed":
     case "wallet-pays":
       return "wallet";
     case "caller-provided":
@@ -494,6 +495,7 @@ export async function buildWalletDepositTransaction(
           built,
           transactionId,
           preparedFeePayer(fee) ?? address(input.ownerAddress),
+          fee,
           input.allowedTransactionVersion
         );
         plan = binding.plan;
