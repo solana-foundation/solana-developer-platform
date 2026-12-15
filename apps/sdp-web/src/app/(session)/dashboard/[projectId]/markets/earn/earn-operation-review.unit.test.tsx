@@ -776,12 +776,32 @@ describe("Earn operation review", () => {
       },
     });
     render(<EarnOperationReview operation={quoted} shareMint="shares" canAct />);
+    expect(screen.getByText("estimatedShares")).toBeDefined();
     expect(screen.getByText("9.99 shareUnit")).toBeDefined();
+    expect(screen.getByText("sharesForDeposit")).toBeDefined();
     expect(screen.getByText(/^9\.5 /).textContent).not.toContain("share");
-    cleanup();
-    render(<EarnOperationReview operation={quoted} canAct />);
-    expect(screen.queryByText("9.99 shareUnit")).toBeNull();
-    expect(screen.getByText(/^9\.99 /)).toBeDefined();
+  });
+
+  it.each([undefined, "other-mint"])(
+    "labels a deposit estimate as proceeds when the share mint is %s",
+    (shareMint) => {
+      render(<EarnOperationReview operation={operation()} shareMint={shareMint} canAct />);
+      expect(screen.getByText("estimate")).toBeDefined();
+      expect(screen.queryByText("estimatedShares")).toBeNull();
+      expect(screen.queryByText("9.99 shareUnit")).toBeNull();
+      expect(screen.queryByText("sharesForDeposit")).toBeNull();
+      expect(screen.getByText(/^9\.99 /)).toBeDefined();
+    }
+  );
+
+  it("keeps the deposit estimate unavailable when the quote is missing", () => {
+    const deposit = operation();
+    deposit.terms.estimate = null;
+    render(<EarnOperationReview operation={deposit} shareMint="shares" canAct />);
+    expect(screen.getByText("estimatedShares").nextElementSibling?.textContent).toBe(
+      "quoteUnavailable"
+    );
+    expect(screen.queryByText("sharesForDeposit")).toBeNull();
   });
 
   it("ends a finished operation with one exit: done when completed, close otherwise", () => {

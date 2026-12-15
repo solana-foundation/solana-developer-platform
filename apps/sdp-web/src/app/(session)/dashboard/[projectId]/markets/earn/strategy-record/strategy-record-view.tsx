@@ -29,8 +29,8 @@ import {
   earnProviderLabel,
   formatProviderApy,
   formatShareAmount,
+  formatSignedPositionAmount,
   formatTickerAmount,
-  netReturnReading,
   tokenSymbol,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import {
@@ -1223,23 +1223,6 @@ function ApyFact({
   );
 }
 
-/**
- * A signed amount with its ticker: net principal turns negative once payouts exceed deposits,
- * and reads with a minus.
- */
-function signedTickerAmount(value: string, mint: string, locale: string): string {
-  const { loss, amount = value } = netReturnReading(value);
-  const formatted = formatTickerAmount(amount, mint, locale);
-  return loss ? `−${formatted}` : formatted;
-}
-
-/** Wallet copy names a loss directly. The position shows its minus sign. */
-function earnedReading(value: string, mint: string, locale: string) {
-  const { loss, amount = value } = netReturnReading(value);
-  const formatted = formatTickerAmount(amount, mint, locale);
-  return { loss, text: loss || !isPositiveDecimal(amount) ? formatted : `+${formatted}` };
-}
-
 const HERO_FIGURE =
   "flex min-h-11 flex-wrap items-center gap-x-2 text-amount font-medium text-primary tabular-nums [overflow-wrap:anywhere]";
 const POSITION_AMOUNT = "min-w-0 tabular-nums [overflow-wrap:anywhere]";
@@ -1303,7 +1286,7 @@ function PositionValueFigure({
   );
 }
 
-/** Show a signed net change when the API confirms a negative return. */
+/** Keep the signed token amount visible even when the dollar summary reads approximately zero. */
 function EarnedFact({
   position,
   mint,
@@ -1314,10 +1297,11 @@ function EarnedFact({
   const t = useTranslations();
   const locale = useLocale();
   const { earned: figure, deposited, value } = position;
+  const label = t("DashboardMarkets.strategyRecord.netEarnings");
   if (figure.kind === "pending" && deposited.kind === "value" && value.kind === "value") {
     return (
       <RecordFact
-        label={t("DashboardMarkets.strategyRecord.earned")}
+        label={label}
         hint={t("DashboardMarkets.strategyRecord.earnedUpdatingHint", {
           seconds: LIVE_READ_LEDGER_MARGIN_MS / 1_000,
         })}
@@ -1329,20 +1313,14 @@ function EarnedFact({
     );
   }
   const earned =
-    figure.kind === "value" && mint !== undefined
-      ? earnedReading(figure.value, mint, locale)
-      : undefined;
+    figure.kind === "value" ? formatSignedPositionAmount(figure.value, mint, locale) : undefined;
   return (
     <RecordFact
-      hint={earned?.loss ? t("DashboardMarkets.overview.earnedCaption") : undefined}
-      label={t(
-        earned?.loss
-          ? "DashboardMarkets.strategyRecord.netChange"
-          : "DashboardMarkets.strategyRecord.earned"
-      )}
+      hint={earned ? t("DashboardMarkets.overview.earnedCaption", { amount: earned }) : undefined}
+      label={label}
     >
       {earned ? (
-        <span className={POSITION_AMOUNT}>{earned.loss ? `−${earned.text}` : earned.text}</span>
+        <span className="min-w-0 wrap-anywhere tabular-nums">{earned}</span>
       ) : (
         <MissingFigure figure={mintlessFigure(figure)} />
       )}
@@ -1360,10 +1338,14 @@ function DepositedFact({
 }) {
   const t = useTranslations();
   const locale = useLocale();
+  const deposited =
+    figure.kind === "value"
+      ? formatSignedPositionAmount(figure.value, mint, locale, "principal")
+      : undefined;
   return (
     <RecordFact label={t("DashboardMarkets.strategyRecord.deposited")}>
-      {figure.kind === "value" && mint !== undefined ? (
-        <span className={POSITION_AMOUNT}>{signedTickerAmount(figure.value, mint, locale)}</span>
+      {deposited ? (
+        <span className="min-w-0 wrap-anywhere tabular-nums">{deposited}</span>
       ) : (
         <MissingFigure figure={mintlessFigure(figure)} />
       )}
@@ -1473,27 +1455,16 @@ function StrategyRecordWallets({
         {position.wallets.map((wallet) => {
           const since = wallet.since ? formatDate(locale, timeZone, wallet.since) : undefined;
           const clauses: string[] = [];
-          if (wallet.earned !== undefined && mint !== undefined) {
-            const { loss, text } = earnedReading(wallet.earned, mint, locale);
-            if (loss) {
-              clauses.push(
-                since
-                  ? t("DashboardMarkets.strategyRecord.walletLostSince", {
-                      amount: text,
-                      date: since,
-                    })
-                  : t("DashboardMarkets.strategyRecord.walletLostToDate", { amount: text })
-              );
-            } else {
-              clauses.push(
-                since
-                  ? t("DashboardMarkets.strategyRecord.walletEarnedSince", {
-                      amount: text,
-                      date: since,
-                    })
-                  : t("DashboardMarkets.strategyRecord.walletEarnedToDate", { amount: text })
-              );
-            }
+          const amount = formatSignedPositionAmount(wallet.earned, mint, locale);
+          if (amount !== undefined) {
+            clauses.push(
+              since
+                ? t("DashboardMarkets.strategyRecord.walletNetEarningsSince", {
+                    amount,
+                    date: since,
+                  })
+                : t("DashboardMarkets.strategyRecord.walletNetEarnings", { amount })
+            );
           }
           if (wallet.incoming.length > 0) {
             clauses.push(
@@ -1525,7 +1496,9 @@ function StrategyRecordWallets({
                 </span>
               </span>
               {clauses.length > 0 ? (
-                <span className="text-meta text-secondary tabular-nums">{clauses.join(" ")}</span>
+                <span className="wrap-anywhere text-meta text-secondary tabular-nums">
+                  {clauses.join(" ")}
+                </span>
               ) : null}
             </li>
           );

@@ -10,6 +10,7 @@ import { currentClusterScope } from "@sdp/rpc/scope";
 import { parseDecimalAmount } from "@sdp/solana/amount";
 import type { CustodyProvider } from "@sdp/types/custody";
 import { isFireblocksPaymentMint } from "@sdp/types/fireblocks";
+import { normalizeDecimalString } from "@sdp/types/idempotency";
 import type { MovementId } from "@sdp/types/movements";
 import type { SafeProxyProvider } from "@sdp/types/safe-proxy";
 import { type Address, address } from "@solana/kit";
@@ -352,7 +353,8 @@ export function admittedTransferProposer(
         wallet,
         assetId: request.intent.assetId,
         destinationAddress: request.destination,
-        amount: request.amount,
+        // Preparation checks the original precision. Only the provider wire amount is canonical.
+        amount: normalizeDecimalString(request.amount),
         // SDP's memo is a payment note, not an instruction added to the chain.
         note: `SDP ${request.externalId}${request.memo ? `: ${request.memo}` : ""}`,
       });

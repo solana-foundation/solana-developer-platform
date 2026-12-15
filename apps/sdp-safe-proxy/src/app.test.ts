@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { it } from "node:test";
 import {
   SAFE_PROXY_FROM_PROVIDER_HEADER,
@@ -224,7 +225,7 @@ it("signs the Fireblocks target and body exactly as sent", async (t) => {
         claims: {
           ...claims,
           uri: "/v1/transactions",
-          bodyHash: "15a5d74dfb2b0d779b252d5052f9eab821cda5eb8bd4c7ecf3229ce79e84dc81",
+          bodyHash: createHash("sha256").update(TRANSFER_BODY).digest("hex"),
         },
       },
     ]

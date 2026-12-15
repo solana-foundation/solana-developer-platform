@@ -687,7 +687,6 @@ function EarnOperationTerms({
   const locale = useLocale();
   const recovery = movementRecoveryRoute(operation);
   const requestedAmount = requestedOperationAmount(operation, shareMint, locale, t);
-  const deposit = operation.intent.kind === "earn.deposit" ? operation.intent : undefined;
   return (
     <DetailList variant="summary">
       {recovery !== "release_current_redemption" ? (
@@ -706,23 +705,7 @@ function EarnOperationTerms({
       <EarnWithdrawalRouteRow operation={operation} />
       {operation.nextAction?.type !== "select_option" &&
       recovery !== "release_current_redemption" ? (
-        <DetailRow
-          fit="figure"
-          label={
-            deposit ? (
-              <EarnSummaryLabel
-                label={t("DashboardEarn.core.youGet")}
-                hint={t("DashboardEarn.core.youGetHelp")}
-              />
-            ) : (
-              t(recovery ? "DashboardEarn.core.youGetBack" : "DashboardEarn.core.estimate")
-            )
-          }
-        >
-          {operation.terms.estimate
-            ? formatReviewAmount(operation.terms.estimate, shareMint, locale, t)
-            : t("DashboardEarn.core.quoteUnavailable")}
-        </DetailRow>
+        <EarnEstimateRow operation={operation} shareMint={shareMint} />
       ) : null}
       {!recovery ? <EarnOperationLimits operation={operation} shareMint={shareMint} /> : null}
       <EarnOperationCosts operation={operation} />
@@ -772,6 +755,58 @@ function EarnOperationLimits({
         </DetailRow>
       ) : null}
     </>
+  );
+}
+
+/** Pair the quoted shares with the amount going into the strategy, including after a swap. */
+export function EarnEstimateRow({
+  operation,
+  shareMint,
+}: {
+  operation: Operation;
+  shareMint: string | undefined;
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const { estimate, swap, inputAmount } = operation.terms;
+  const amount = estimate
+    ? formatReviewAmount(estimate, shareMint, locale, t)
+    : t("DashboardEarn.core.quoteUnavailable");
+  if (operation.intent.kind !== "earn.deposit" || (estimate && estimate.mint !== shareMint)) {
+    const label = movementRecoveryRoute(operation)
+      ? t("DashboardEarn.core.youGetBack")
+      : t("DashboardEarn.core.estimate");
+    return (
+      <DetailRow fit="figure" label={label}>
+        {amount}
+      </DetailRow>
+    );
+  }
+  if (!estimate) {
+    return (
+      <DetailRow fit="figure" label={t("DashboardEarn.core.estimatedShares")}>
+        {amount}
+      </DetailRow>
+    );
+  }
+  const deposit = swap?.depositAmount ?? inputAmount ?? operation.intent.amount;
+  return (
+    <DetailRow
+      fit="figure"
+      label={
+        <EarnSummaryLabel
+          label={t("DashboardEarn.core.estimatedShares")}
+          hint={t("DashboardEarn.core.estimatedSharesHelp")}
+        />
+      }
+    >
+      <span className="block tabular-nums">{amount}</span>
+      <span className="block text-meta text-secondary tabular-nums">
+        {t("DashboardEarn.core.sharesForDeposit", {
+          amount: formatReviewTokenQuantity(deposit, locale),
+        })}
+      </span>
+    </DetailRow>
   );
 }
 

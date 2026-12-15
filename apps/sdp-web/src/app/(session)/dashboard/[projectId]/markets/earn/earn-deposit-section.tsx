@@ -51,6 +51,7 @@ import {
   walletDisplayName,
 } from "./earn-funding-wallets";
 import {
+  EarnEstimateRow,
   EarnOperationCosts,
   EarnSwapRouteRow,
   useEarnDepositConsentLine,
@@ -589,21 +590,7 @@ function EarnDepositSummary({
   return (
     <>
       {operation ? <EarnSwapRouteRow operation={operation} strategyName={strategy.name} /> : null}
-      {operation ? (
-        <DetailRow
-          fit="figure"
-          label={
-            <EarnSummaryLabel
-              hint={t("DashboardEarn.core.youGetHelp")}
-              label={t("DashboardEarn.core.youGet")}
-            />
-          }
-        >
-          {operation.terms.estimate
-            ? formatReviewAmount(operation.terms.estimate, strategy.shareMint, locale, t)
-            : t("DashboardEarn.core.quoteUnavailable")}
-        </DetailRow>
-      ) : null}
+      {operation ? <EarnEstimateRow operation={operation} shareMint={strategy.shareMint} /> : null}
       <EarnDepositSlippageRow form={form} section={section} strategy={strategy} />
       {operation?.terms.minimum ? (
         <DetailRow

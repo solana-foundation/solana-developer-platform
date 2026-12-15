@@ -11,13 +11,14 @@ import {
   formatDurationSeconds,
   formatEpochSeconds,
   formatIntentAmount,
+  formatNetEarningsUsd,
   formatProviderAmount,
   formatShareAmount,
+  formatSignedPositionAmount,
   formatTickerAmount,
   formatTokenQuantity,
   formatTokenValue,
   formatUsd,
-  netReturnReading,
 } from "./earn-format";
 
 const USDC_MINT = wellKnownMint("USDC", "mainnet-beta") ?? "";
@@ -192,12 +193,33 @@ describe("formatAllocationWeight", () => {
   });
 });
 
-describe("netReturnReading", () => {
-  it("reads a signed net return as a loss or a gain with its amount unsigned", () => {
-    expect(netReturnReading("-12.5")).toEqual({ loss: true, amount: "12.5" });
-    expect(netReturnReading("12.5")).toEqual({ loss: false, amount: "12.5" });
-    expect(netReturnReading("0")).toEqual({ loss: false, amount: "0" });
-    expect(netReturnReading(undefined)).toEqual({ loss: false, amount: undefined });
+describe("net earnings", () => {
+  it.each([
+    ["0", "$0.00", "$0.00"],
+    ["-0.00", "$0.00", "$0.00"],
+    ["-0.000001", "≈$0.00", "−$0.000001"],
+    ["0.009999", "≈$0.00", "+$0.009999"],
+    ["-0.01", "−$0.01", "−$0.01"],
+    ["0.01", "+$0.01", "+$0.01"],
+    ["-12.3456", "−$12.34", "−$12.3456"],
+    ["9007199254740993.129", "+$9,007,199,254,740,993.12", "+$9,007,199,254,740,993.129"],
+  ])("formats %s for the summary and its exact hint", (value, display, exact) => {
+    expect(formatNetEarningsUsd(value, "en-US")).toEqual({ display, exact });
+  });
+
+  it("keeps local decimal separators and the exact signed token value", () => {
+    expect(formatNetEarningsUsd("-0.000000001", "fr")).toEqual({
+      display: "≈$0,00",
+      exact: "−$0,000000001",
+    });
+    expect(formatSignedPositionAmount("-0.000000001", USDC_MINT, "fr")).toBe("−0,000000001 USDC");
+    expect(formatSignedPositionAmount("-0", USDC_MINT, "en")).toBe("0.00 USDC");
+    expect(formatSignedPositionAmount("1", undefined, "en")).toBeUndefined();
+  });
+
+  it.each([undefined, "", "-abc", "--0.01", "1e-6"])("keeps %s unavailable", (value) => {
+    expect(formatNetEarningsUsd(value, "en")).toBeUndefined();
+    expect(formatSignedPositionAmount(value, USDC_MINT, "en")).toBeUndefined();
   });
 });
 
