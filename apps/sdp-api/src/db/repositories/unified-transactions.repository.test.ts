@@ -2,7 +2,7 @@ import {
   PAYMENT_TRANSACTION_KINDS,
   type UnifiedTransactionModule,
 } from "@sdp/types/unified-transactions";
-import { wellKnownMint } from "@sdp/types/well-known-tokens";
+import { SOL_MINT, wellKnownMint } from "@sdp/types/well-known-tokens";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { runWithTenantDatabaseIdentity } from "@/db/identity";
@@ -450,7 +450,7 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
 
   describe("summarize", () => {
     const USDC = wellKnownMint("USDC", "devnet");
-    const SOL = "So11111111111111111111111111111111111111112";
+    const SOL = SOL_MINT;
     const scope = {
       organizationId: TEST_ORG.id,
       projectId: PROJECT,
