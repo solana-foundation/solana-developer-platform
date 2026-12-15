@@ -27,19 +27,15 @@
 import { findDvpNonceTombstonePda, findSwapDvpPda, getCreateDvpInstruction } from "@sdp/dvp";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { getRecentBlockhash, type SolanaRpc } from "@sdp/rpc/solana";
+import { buildTransactionMessage } from "@sdp/solana/transaction-message";
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import {
   type Address,
   address,
-  appendTransactionMessageInstructions,
   compileTransaction,
   createNoopSigner,
-  createTransactionMessage,
   getTransactionEncoder,
   none,
-  pipe,
-  setTransactionMessageFeePayer,
-  setTransactionMessageLifetimeUsingBlockhash,
   some,
 } from "@solana/kit";
 import { findAssociatedTokenPda } from "@solana-program/token-2022";
@@ -541,12 +537,11 @@ export async function createDvpTrade(
     });
 
     const { blockhash, lastValidBlockHeight } = await getRecentBlockhash(rpc, "confirmed");
-    const message = pipe(
-      createTransactionMessage({ version: 0 }),
-      (m) => setTransactionMessageFeePayer(sponsor, m),
-      (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash, lastValidBlockHeight }, m),
-      (m) => appendTransactionMessageInstructions([instruction], m)
-    );
+    const message = buildTransactionMessage({
+      feePayer: sponsor,
+      lifetime: { blockhash, lastValidBlockHeight },
+      instructions: [instruction],
+    });
     const compiled = compileTransaction(message);
     const bytes = new Uint8Array(getTransactionEncoder().encode(compiled));
     await submitSponsoredTransaction({

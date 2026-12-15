@@ -14,6 +14,13 @@ import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { submitPreparedQueuedStrategyAction } from "./strategy-queued-operations.service";
 
+// Seeded rows stand in for confirmed figures: the metrics refresh coverage
+// policy is swapped out so a covered row is not inserted awaiting_metrics.
+vi.mock("@/services/earn/strategy-figure-freshness", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/earn/strategy-figure-freshness")>()),
+  isCoveredByMetricsRefresh: vi.fn(() => false),
+}));
+
 const quoteParRedemption = vi.hoisted(() => vi.fn());
 const buildParRedemptionRequest = vi.hoisted(() => vi.fn());
 const simulateVaultPlan = vi.hoisted(() => vi.fn());
@@ -234,6 +241,7 @@ describe("a par request over held intermediate", () => {
       const positionId = custody ? CUSTODY_POSITION : OWNER_POSITION;
       await db.prepare("DELETE FROM earn_positions WHERE id = ?").bind(positionId).run();
       const strategy = await createPostgresEarnRepository(db).upsertStrategy({
+        observedAt: new Date().toISOString(),
         provider: "hastra",
         providerReference: PRIME_MINT,
         name: "Hastra PRIME",

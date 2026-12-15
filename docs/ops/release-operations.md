@@ -94,10 +94,11 @@ The workflows update images only. Runtime environment variables, Secret Manager 
 
 Configure `PUBLIC_API_ORIGIN` directly on each API service before deployment:
 
-| Environment | Required value               |
-| ----------- | ---------------------------- |
-| Dev         | `https://api-dev.solana.com` |
-| Production  | `https://sdp-api.solana.com` |
+| Environment | Required value                       |
+| ----------- | ------------------------------------ |
+| Dev         | `https://sdp-api-dev.solana.com`     |
+| Stage       | `https://sdp-api-preview.solana.com` |
+| Production  | `https://sdp-api.solana.com`         |
 
 `https://api.solana.com` and beta's `api-devnet.solana.com`, the hosts before `sdp-api` and `sdp-api-devnet`, are retired. Issuance never ran on either, so no on-chain metadata names them.
 
@@ -124,7 +125,7 @@ The workflow:
 Verify the dev deployment before approving a release:
 
 ```bash
-curl --fail-with-body https://api-dev.solana.com/health
+curl --fail-with-body https://sdp-api-dev.solana.com/health
 ```
 
 Also exercise the affected authenticated, webhook, or provider flow; `/health` only proves that the HTTP process is reachable.
@@ -380,6 +381,28 @@ The deploy checks every 30 seconds for up to 25 minutes, longer than a Safe Prox
 
 To unblock a failed deploy, deploy Safe Proxy to that environment (or let its running deploy finish), then re-run the sdp-api deploy.
 
+### Safe Proxy cold starts
+
+On Cloud Run, Safe Proxy opens its listener after validating settings and checking the host project.
+While it loads Google's caller verification keys, `/health` returns 200. The startup probe
+(`/health/ready`), forwarding and credential routes all return 503. One background fetch retries
+after 2, 4, 8 and then 16 seconds between attempts until it succeeds or the instance shuts down.
+Look for `sdp_safe_proxy_identity_keys_retry` and `sdp_safe_proxy_identity_keys_recovered` in the
+revision's logs. On success, readiness returns 200 with the revision and commit, and normal caller
+verification starts. Invalid settings still fail startup.
+
+Keep the startup probe on `/health/ready`. The [Safe Proxy Terraform module](https://github.com/solana-foundation/sdp-infra/blob/main/terraform/modules/safe-proxy/main.tf)
+controls how long Cloud Run waits before stopping an unready instance. Allow 24 attempts at
+10-second intervals so a two-and-a-half-minute egress interruption can clear within one boot.
+Check the deployed revision's probe settings if the instance restarts sooner.
+
+**Why the window matters.** Beta revision `00037-nw8` started at 02:01:07, exited three times
+after exhausting the old five-attempt key fetch, and passed its probe at 02:03:35 on the fourth
+start. IPv4 connections to Google timed out and IPv6 was unreachable. The previous revision
+kept serving throughout. Production saw a shorter failure on December 8. The network cause
+remains unconfirmed. If failures recur, compare Direct VPC egress and Cloud NAT logs across
+affected projects, including whether other destinations failed at the same time.
+
 ### Safe Proxy settings
 
 sdp-infra sets these on the service. The deployed start (`src/server.ts`, the only entry in the image) refuses to start when one is missing or invalid, and naming the setting is all it logs.
@@ -439,7 +462,7 @@ This repository no longer contains a Cloudflare runtime or deployment path. The 
 After this change is merged, a maintainer with access to every historical Cloudflare account and environment must complete the teardown:
 
 1. Open a tracked change with an owner, rollback window, and approvals. Inventory every account and environment, including any legacy QA account. Resolve whether the Workers named `sdp-api`, `sdp-api-dev`, or `sdp-api-production` still exist and enumerate their scheduled triggers, custom-domain routes, `workers.dev` exposure, Hyperdrive configurations, API-key/rate-limit/cache/session KV namespaces, and credentials. Mark every dependency as dedicated or shared before changing it.
-2. Verify both Cloud Run environments, migrations, cron services, certificates, `https://sdp-api.solana.com/health/ready`, `https://api-dev.solana.com/health/ready`, and representative authenticated flows. Confirm the API DNS records resolve to the current GCP ingress, and document any Worker route still associated with those hostnames without changing the DNS records. Record the current production SHA and immutable service/cron digest.
+2. Verify both Cloud Run environments, migrations, cron services, certificates, `https://sdp-api.solana.com/health/ready`, `https://sdp-api-dev.solana.com/health/ready`, and representative authenticated flows. Confirm the API DNS records resolve to the current GCP ingress, and document any Worker route still associated with those hostnames without changing the DNS records. Record the current production SHA and immutable service/cron digest.
 3. Exercise the production rollback before the old platform is removed: deploy a known schema-compatible image from a successful, trusted production release, verify it, then redeploy the recorded current SHA. Do not continue until the API service and cron service are healthy and restored to the recorded current digest.
 4. Observe the legacy Worker routes and direct `workers.dev` endpoints for the agreed rollback window. That window must cover the longest relevant DNS/client cache TTL plus the team's monitoring period. Confirm that no application traffic reaches the Workers; do not delete them before this observation completes.
 5. Remove only the SDP API Worker triggers, custom-domain routes, and `workers.dev` exposure, then delete the inventoried API Workers. Preserve the shared DNS zone, nameservers, API DNS records, and unrelated Cloudflare resources.

@@ -5,6 +5,7 @@ import {
   wisdomTreeWalletRegistrationMessage,
 } from "@sdp/earn/providers/wisdomtree/onboarding";
 import type { CustodyConnectionBindingLifecycle } from "@sdp/types/custody";
+import { EARN_DEPOSIT_INELIGIBLE_MESSAGE } from "@sdp/types/earn-deposit-eligibility";
 import { generateKeyPairSigner, getBase58Decoder, signBytes } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
@@ -623,7 +624,12 @@ describe("wallet onboarding and deposit admission", () => {
         { providerReference: "fund", owner: "owner" },
         { ...scope, database: env }
       )
-    ).rejects.toThrow(/unavailable/);
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      code: "CONFLICT",
+      message: EARN_DEPOSIT_INELIGIBLE_MESSAGE,
+      details: { provider: "wisdomtree", owner: "owner", reason: "deposit_ineligible" },
+    });
     expect(check).not.toHaveBeenCalled();
   });
 });

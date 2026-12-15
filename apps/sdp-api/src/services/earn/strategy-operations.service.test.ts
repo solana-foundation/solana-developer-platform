@@ -785,7 +785,9 @@ describe("custody proposal recovery", () => {
     claim.operation = await advance();
     expect(claim.operation.status).toBe("awaiting_signature");
     expect(mocks.eligibility).not.toHaveBeenCalled();
-    mocks.eligibility.mockRejectedValue(badRequest("Issuer eligibility was withdrawn"));
+    mocks.eligibility.mockRejectedValue(
+      providerEligibility.depositIneligible("wisdomtree", owner, "Issuer eligibility was withdrawn")
+    );
     mocks.readProposal.mockResolvedValueOnce(proposal("signed", signed));
 
     claim.operation = await advance();
@@ -821,6 +823,17 @@ describe("custody proposal recovery", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
+  it("does not turn unrelated conflicts into a permanent deposit refusal", async () => {
+    walletBuild();
+    target.provider = "wisdomtree";
+    claim.attempt.signedTransaction = signed;
+    const failure = conflict("Unrelated state conflict");
+    mocks.eligibility.mockRejectedValueOnce(failure);
+    await expect(advance()).rejects.toBe(failure);
+    expect(mocks.restrict).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
   it("retries a provider outage before broadcast with the original durable signed bytes", async () => {
     useExistingProposal();
     target.provider = "wisdomtree";
@@ -851,7 +864,13 @@ describe("custody proposal recovery", () => {
       walletBuild();
       target.provider = "wisdomtree";
       claim.attempt.signedTransaction = signed;
-      mocks.eligibility.mockRejectedValue(badRequest("Issuer eligibility was withdrawn"));
+      mocks.eligibility.mockRejectedValue(
+        providerEligibility.depositIneligible(
+          "wisdomtree",
+          owner,
+          "Issuer eligibility was withdrawn"
+        )
+      );
       expect(await advance()).toMatchObject({
         status: "awaiting_signature",
         error: { code: "DEPOSIT_REFUSED", message: "Issuer eligibility was withdrawn" },

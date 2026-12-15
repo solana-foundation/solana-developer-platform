@@ -27,7 +27,9 @@ describe("acceptAtMintScale", () => {
    */
   it("refuses a value finer than the mint's atom", () => {
     expect(() => acceptAtMintScale("amount", "1.0000009", 6)).toThrow(SdpKaminoError);
-    expect(() => acceptAtMintScale("amount", "1.0000009", 6)).toThrow(/more precision/);
+    expect(() => acceptAtMintScale("amount", "1.0000009", 6)).toThrow(
+      "Use up to 6 decimal places."
+    );
     // One decimal past the boundary is still past it.
     expect(() => acceptAtMintScale("amount", "0.0000001", 6)).toThrow(SdpKaminoError);
     // A trailing zero does not erase the preceding non-zero sub-atom.
@@ -40,7 +42,7 @@ describe("acceptAtMintScale", () => {
    */
   it("refuses a sub-atom slippage floor rather than letting it become zero", () => {
     expect(() => acceptAtMintScale("minSharesOut", "0.0000000001", 6)).toThrow(
-      /more precision than its mint supports/
+      "Use up to 6 decimal places."
     );
   });
 
@@ -63,7 +65,7 @@ describe("acceptAtMintScale", () => {
   it("handles a zero-decimal mint", () => {
     expect(acceptAtMintScale("amount", "7", 0)).toBe("7");
     expect(acceptAtMintScale("amount", "7.000", 0)).toBe("7");
-    expect(() => acceptAtMintScale("amount", "7.5", 0)).toThrow(/more precision/);
+    expect(() => acceptAtMintScale("amount", "7.5", 0)).toThrow("Enter a whole number.");
   });
 
   it("enforces the on-chain u64 range for every encoded amount field", () => {
@@ -78,15 +80,17 @@ describe("acceptAtMintScale", () => {
         expect.unreachable("should have rejected an amount above u64");
       } catch (error) {
         expect(error).toBeInstanceOf(SdpKaminoError);
-        expect((error as SdpKaminoError).code).toBe("INVALID_AMOUNT");
-        expect((error as Error).message).toMatch(/unsigned 64-bit base-unit/);
+        expect(error).toMatchObject({
+          code: "INVALID_AMOUNT",
+          message: expect.stringMatching(/exceeds the supported limit/),
+        });
       }
     }
 
     // The bound applies after mint scaling, not to the whole-number spelling.
     expect(acceptAtMintScale("amount", "18446744073709.551615", 6)).toBe("18446744073709.551615");
     expect(() => acceptAtMintScale("amount", "18446744073709.551616", 6)).toThrow(
-      /unsigned 64-bit base-unit/
+      /exceeds the supported limit/
     );
   });
 
@@ -94,7 +98,9 @@ describe("acceptAtMintScale", () => {
     const zeroRun = "0".repeat(50_000);
 
     expect(acceptAtMintScale("amount", `1.${zeroRun}`, 6)).toBe("1");
-    expect(() => acceptAtMintScale("amount", `1.${zeroRun}1`, 6)).toThrow(/more precision/);
+    expect(() => acceptAtMintScale("amount", `1.${zeroRun}1`, 6)).toThrow(
+      "Use up to 6 decimal places."
+    );
   });
 
   /**

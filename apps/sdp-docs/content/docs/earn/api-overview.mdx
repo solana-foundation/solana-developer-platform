@@ -29,7 +29,7 @@ Read. Each endpoint links to its full reference.
 Every response puts its payload in `data`, next to a `meta` object with the
 `requestId`. Errors return `{ "error": { "code", "message" } }` with a matching
 HTTP status, plus `details` when there's more to say. See the `409` reasons
-for [a configured deposit limit](/docs/earn/deposits#prepare) and
+for [deposit eligibility and limits](/docs/earn/deposits#prepare) and
 [refresh or cancellation](/docs/earn/integration-details#refresh-and-cancel).
 
 ## How the calls fit together
@@ -110,7 +110,7 @@ One wallet's holding in one strategy. The positions endpoints return these:
 | Field | What it tells you |
 | --- | --- |
 | `id` | Pass it as `positionId` when you withdraw. |
-| `shares` | Strategy shares held. `withdrawableShares` is what you can withdraw now. |
+| `shares` | Strategy shares held. `withdrawableShares` estimates how many you can withdraw now, subject to [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). |
 | `tokenValue` | The live value in the deposit token, `tokenMint`. |
 | `costBasisKnown` | `false` when SDP doesn't know what was paid, so earnings are unknown. |
 | `costBasis` | The net principal in `tokenMint`: deposits minus payouts. `null` while SDP can't state it exactly. |

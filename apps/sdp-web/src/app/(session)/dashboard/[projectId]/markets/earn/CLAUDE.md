@@ -171,9 +171,13 @@ or a dash; Earned and Deposited, which the API withholds while a movement
 settles, read Waiting for settlement while one waits on its provider
 (`settlingStrategyKeys`). While a targeted read withholds the summary, Deposited
 sums the strategy's open positions' own `costBasis` (`withheldCostBasis`), which
-the summary's total equals, so it shows as soon as a deposit lands. Earned waits
-for the next full read: the summary counts a holding two positions claim at its
-value once, and the API holds `earned` back for 30 s after a movement anyway.
+the summary's total equals, so it shows as soon as a deposit lands. Once Position
+and Deposited are visible, Earned says Updating until a full read states it.
+The summary counts a shared holding only once, even if two positions claim it.
+Position amounts show up to six decimal places (`formatPositionAmount`) so a
+balance of 1.999999 beside a deposit of 2.00 doesn't suggest a full cent lost.
+A negative return reads as Net change with its minus sign. Its hint explains
+how fees, rounding and changes in value affect the figure.
 
 Withdrawal requests lists the strategy's custody requests only
 (`strategyRecordRequests`), each in the state the API last recorded
@@ -243,8 +247,11 @@ Questions promises a swap.
   its way out. Redeem counts wYLDS, named by the copy since the token list
   doesn't, and has no All: Max sends the free amount. The summary
   (`earn-withdraw-summary.tsx`) draws the prepared route's rows: an instant
-  exit's proceeds, tolerance and minimum received; a queued exit's dates in
-  UTC, a missing one read as unknown.
+  exit's estimated proceeds and, only when enforced, its tolerance and
+  minimum. Use discovery's `withdrawalSlippage` for current strategies and
+  the provider policy for older positions. Show gross token balances before
+  fees. Invalidate an unprepared Max when its share quantity or unit changes.
+  A queued exit shows dates in UTC and labels missing dates as unknown.
 - A deposit's tolerance follows how it funds (`defaultDepositSlippageBps`):
   Jupiter's default for a swap, else `depositSlippage.defaultToleranceBps`,
   else none sent. A choice holds only while the deposit funds the same way.
@@ -259,11 +266,13 @@ Questions promises a swap.
 - The consent line (`useEarnDepositConsent`) names Clerk's organization and
   the country its mainnet access request recorded, read once per organization.
   It holds Deposit while it reads and falls back to general words.
-- `useEarnDepositEligibility` checks the selected custody wallet when discovery
-  declares a deposit eligibility gate,
-  before Review, with separate checking, unapproved and unavailable states.
-  Never carry another wallet's verdict or treat the read as transfer authority;
-  the API rechecks preparation and broadcast. Exits do not read eligibility.
+- `useEarnDepositEligibility` checks the selected custody wallet before Review
+  when discovery declares an eligibility gate. A confirmed freeze applies to
+  that wallet and fund. Offer Check again and issuer contact guidance, keeping
+  onboarding for wallets that still need approval. A `deposit_ineligible`
+  refusal clears stale approval and triggers a fresh wallet check. Failed
+  checks block Review. The API rechecks at preparation and broadcast.
+  Exits do not read eligibility.
 - `earn-movements.tsx` shows the amount asked until SDP verifies what was
   delivered, and its Status word says which. Queue acceptance or Solana
   submission never means payout.
@@ -438,15 +447,16 @@ movement reference. Pass `afterMovementIds` into positions and retain the
 returned minimum-slot read context until both snapshots succeed. Coalesce
 completions and refresh only affected positions and wallets. That targeted read
 cannot certify the portfolio summary, so `useEarnVaultPositions` withholds it
-until the next poll (15 s once any position exists) and carries the last
-certified one as `lastCertifiedSummary`; it never adds a read (the record
-states its strategy's Deposited from the positions meanwhile, see Strategy
-record). The API also
-withholds `earned` for 30 s after a movement settles, and only then does a
-token total keep its `costBasis` and `tokenValue`. `holdingsEarnedPending`
-reads both waits, and a null `costBasis` in the carried summary as one too (it
-predates the movement behind the targeted read), so earned alone shows
-refreshing. The ledger states no `costBasis` while a movement is unsettled, so
+until the next poll and carries the last certified one as `lastCertifiedSummary`.
+The API withholds `earned` for 30 s after settlement (`LIVE_READ_LEDGER_MARGIN_MS`).
+When a full read has the principal and live value but lacks earnings, the
+matching completed operation's `updatedAt` helps time the next one or two
+polls (11–15 s instead of the usual 15 s). The timestamp only schedules the
+read. Never compute earnings from the two figures on screen.
+
+`holdingsEarnedPending` also treats a missing `costBasis` in the carried summary
+as pending because that summary predates the movement. The ledger states no
+`costBasis` while a movement is unsettled, so
 a strategy with a custody movement SDP is moving (queued, signing or
 confirming, per `earnCustodyStrategiesInFlight`) waits too. `useHoldingsSummary`
 keeps it waiting until the next read lands, because the feed can report the
