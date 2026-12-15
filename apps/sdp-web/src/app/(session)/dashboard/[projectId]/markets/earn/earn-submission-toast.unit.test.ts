@@ -1,9 +1,11 @@
-import type { Operation } from "@sdp/types/operations";
+import { type Operation, PRE_SUBMISSION_OPERATION_STATUSES } from "@sdp/types/operations";
 import { describe, expect, it } from "vitest";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
+import { formatDateTimeWithZone } from "@/lib/date-format";
 import { testEarnOperation } from "@/test/earn-operations";
 import {
+  type EarnSubmissionToastFormat,
   type EarnSubmissionWatch,
   earnSubmissionToast,
   isEarnSubmissionMoving,
@@ -14,11 +16,15 @@ import type { EarnSectionOutcome } from "./earn-transaction-section";
 const t = (key: MessageKey, values?: TranslationValues) =>
   values === undefined ? key : `${key}${JSON.stringify(values, Object.keys(values).sort())}`;
 
+const FORMAT: EarnSubmissionToastFormat = { t, locale: "en-US", timeZone: "America/New_York" };
+
 const CONFIRMING = { type: "wait", reason: "Confirming" } as const;
 
-const LIVE: EarnSubmissionWatch = { live: true, readFailed: false };
-const COLD: EarnSubmissionWatch = { live: false, readFailed: false };
-const READ_FAILED: EarnSubmissionWatch = { live: true, readFailed: true };
+const NOW = Date.parse("2026-12-15T17:00:00.000Z");
+
+const LIVE: EarnSubmissionWatch = { live: true, readFailed: false, now: NOW };
+const COLD: EarnSubmissionWatch = { live: false, readFailed: false, now: NOW };
+const READ_FAILED: EarnSubmissionWatch = { live: true, readFailed: true, now: NOW };
 
 function submitted(changes: Partial<Operation> = {}): Operation {
   return testEarnOperation({ status: "submitted", nextAction: CONFIRMING, ...changes });
@@ -73,6 +79,11 @@ describe("isEarnSubmissionMoving", () => {
       moving: false,
     },
     { name: "completed", operation: submitted({ status: "completed" }), moving: false },
+    {
+      name: "reporting an error while it still runs",
+      operation: submitted({ error: { code: "SERVICE_UNAVAILABLE", message: "Not confirmed." } }),
+      moving: false,
+    },
   ])("reads $name as moving: $moving", ({ operation, moving }) => {
     expect(isEarnSubmissionMoving(operation)).toBe(moving);
   });
@@ -80,7 +91,7 @@ describe("isEarnSubmissionMoving", () => {
 
 describe("earnSubmissionToast", () => {
   it("loads while SDP moves the work and its watch is live", () => {
-    expect(earnSubmissionToast(submitted(), depositing, LIVE, t)).toEqual({
+    expect(earnSubmissionToast(submitted(), depositing, LIVE, FORMAT)).toEqual({
       kind: "loading",
       title: "Depositing 250 USDC",
       note: "Veda counts it once it reads it onchain. You can leave this page.",
@@ -90,7 +101,7 @@ describe("earnSubmissionToast", () => {
   });
 
   it("stops loading once the watch goes cold, and stays until it is updated or closed", () => {
-    expect(earnSubmissionToast(submitted(), depositing, COLD, t)).toMatchObject({
+    expect(earnSubmissionToast(submitted(), depositing, COLD, FORMAT)).toMatchObject({
       kind: "info",
       title: "Depositing 250 USDC",
       final: false,
@@ -98,7 +109,7 @@ describe("earnSubmissionToast", () => {
   });
 
   it("stops loading once its reads stop, and says the status could not be refreshed", () => {
-    expect(earnSubmissionToast(submitted(), depositing, READ_FAILED, t)).toEqual({
+    expect(earnSubmissionToast(submitted(), depositing, READ_FAILED, FORMAT)).toEqual({
       kind: "warning",
       title: "Depositing 250 USDC",
       note: t("DashboardEarn.core.refreshFailed"),
@@ -107,19 +118,28 @@ describe("earnSubmissionToast", () => {
     });
     // A person's next step still reads as it did: the custody provider's own instructions.
     const waiting = submitted({ status: "awaiting_signature", nextAction: FIREBLOCKS });
-    expect(earnSubmissionToast(waiting, depositing, READ_FAILED, t).note).toBe(
+    expect(earnSubmissionToast(waiting, depositing, READ_FAILED, FORMAT).note).toBe(
       FIREBLOCKS.instructions
     );
+    // Nor does work still waiting on dispatch load again.
+    const dispatching = submitted({
+      status: "queued",
+      nextAction: { type: "wait", reason: "Waiting for custody provider execution" },
+    });
+    expect(earnSubmissionToast(dispatching, depositing, READ_FAILED, FORMAT)).toMatchObject({
+      kind: "warning",
+      note: t("DashboardEarn.core.refreshFailed"),
+    });
   });
 
   it("stays still while the provider settles the work, which can take days", () => {
     const settling = submitted({ status: "settling" });
-    expect(earnSubmissionToast(settling, depositing, LIVE, t).kind).toBe("info");
+    expect(earnSubmissionToast(settling, depositing, LIVE, FORMAT).kind).toBe("info");
   });
 
   it("states the custody provider's own instructions and links its https handoff", () => {
     const waiting = submitted({ status: "awaiting_signature", nextAction: FIREBLOCKS });
-    expect(earnSubmissionToast(waiting, depositing, LIVE, t)).toEqual({
+    expect(earnSubmissionToast(waiting, depositing, LIVE, FORMAT)).toEqual({
       kind: "info",
       title: "Depositing 250 USDC",
       note: "Approve the deposit in the Fireblocks console.",
@@ -140,15 +160,104 @@ describe("earnSubmissionToast", () => {
       status: "awaiting_signature",
       nextAction: { ...FIREBLOCKS, handoffUrl },
     });
-    expect(earnSubmissionToast(waiting, depositing, LIVE, t).action).toBeUndefined();
+    expect(earnSubmissionToast(waiting, depositing, LIVE, FORMAT).action).toBeUndefined();
   });
+
+  it("dates the custody approval in the viewer's zone while its window is open", () => {
+    const expiresAt = "2026-12-15T17:01:00.000Z";
+    const waiting = submitted({
+      status: "awaiting_signature",
+      nextAction: { ...FIREBLOCKS, expiresAt },
+    });
+    const deadline = formatDateTimeWithZone(FORMAT.locale, FORMAT.timeZone, expiresAt);
+    if (deadline === null) throw new Error("The deadline should format");
+    expect(earnSubmissionToast(waiting, depositing, LIVE, FORMAT)).toMatchObject({
+      kind: "info",
+      note: FIREBLOCKS.instructions,
+      detail: t("DashboardCustody.approveBy", { deadline }),
+      action: { href: FIREBLOCKS.handoffUrl },
+    });
+  });
+
+  it("stops asking once the approval window closes, by the clock when reads have stopped", () => {
+    const lapsed = submitted({
+      status: "awaiting_signature",
+      nextAction: { ...FIREBLOCKS, expiresAt: new Date(NOW).toISOString() },
+    });
+    for (const watch of [LIVE, READ_FAILED]) {
+      expect(earnSubmissionToast(lapsed, depositing, watch, FORMAT)).toEqual({
+        kind: "warning",
+        title: "Depositing 250 USDC",
+        note: t("DashboardCustody.approvalWindowClosed"),
+        detail: undefined,
+        action: undefined,
+        final: false,
+      });
+    }
+  });
+
+  it("offers nothing time-limited before the browser's clock reads", () => {
+    const unread: EarnSubmissionWatch = { ...LIVE, now: null };
+    const waiting = submitted({
+      status: "awaiting_signature",
+      nextAction: { ...FIREBLOCKS, expiresAt: "2026-12-15T17:01:00.000Z" },
+    });
+    expect(earnSubmissionToast(waiting, depositing, unread, FORMAT)).toEqual({
+      kind: "info",
+      title: "Depositing 250 USDC",
+      note: undefined,
+      detail: undefined,
+      action: undefined,
+      final: false,
+    });
+    // An approval without a deadline has nothing to wait for.
+    const open = submitted({ status: "awaiting_signature", nextAction: FIREBLOCKS });
+    expect(earnSubmissionToast(open, depositing, unread, FORMAT).note).toBe(
+      FIREBLOCKS.instructions
+    );
+  });
+
+  it.each(PRE_SUBMISSION_OPERATION_STATUSES)(
+    "says what dispatch waits on, not the deposit note, while %s",
+    (status) => {
+      const reason = "Waiting for custody provider execution";
+      const dispatching = submitted({ status, nextAction: { type: "wait", reason } });
+      expect(earnSubmissionToast(dispatching, depositing, LIVE, FORMAT)).toMatchObject({
+        kind: "loading",
+        note: reason,
+        detail: undefined,
+      });
+    }
+  );
+
+  // A disputed custody receipt holds the work settling, with support's instructions.
+  it.each(["awaiting_signature", "submitted", "settling"] as const)(
+    "warns with the error over the wait it leaves, never loading, while %s",
+    (status) => {
+      const reason = "Contact support and keep tracking this operation.";
+      const message = "The provider has not confirmed dispatch.";
+      const unconfirmed = submitted({
+        status,
+        error: { code: "SERVICE_UNAVAILABLE", message },
+        nextAction: { type: "wait", reason },
+      });
+      expect(earnSubmissionToast(unconfirmed, depositing, LIVE, FORMAT)).toEqual({
+        kind: "warning",
+        title: "Depositing 250 USDC",
+        note: message,
+        detail: reason,
+        action: undefined,
+        final: false,
+      });
+    }
+  );
 
   it("asks for the owner's wallet signature", () => {
     const waiting = submitted({
       status: "awaiting_signature",
       nextAction: OWNER_SIGNATURE,
     });
-    expect(earnSubmissionToast(waiting, depositing, LIVE, t)).toMatchObject({
+    expect(earnSubmissionToast(waiting, depositing, LIVE, FORMAT)).toMatchObject({
       kind: "info",
       note: t("DashboardEarn.core.walletSignature"),
       action: undefined,
@@ -172,7 +281,7 @@ describe("earnSubmissionToast", () => {
       title: "Deposit confirmed",
       note: "250 USDC is in Prime USDC, from Treasury.",
     };
-    const shown = earnSubmissionToast(landed, confirmed, COLD, t);
+    const shown = earnSubmissionToast(landed, confirmed, COLD, FORMAT);
     expect(shown).toMatchObject({
       kind: "success",
       title: "Deposit confirmed",
@@ -187,7 +296,7 @@ describe("earnSubmissionToast", () => {
   it("links nothing for landed work that carries no signature", () => {
     const landed = submitted({ status: "completed", nextAction: null, result: null });
     const confirmed: EarnSectionOutcome = { tone: "landed", title: "Deposit confirmed" };
-    expect(earnSubmissionToast(landed, confirmed, LIVE, t).action).toBeUndefined();
+    expect(earnSubmissionToast(landed, confirmed, LIVE, FORMAT).action).toBeUndefined();
   });
 
   it("ends a failure with the API's reason and work that never moved with a warning", () => {
@@ -196,7 +305,7 @@ describe("earnSubmissionToast", () => {
       title: "Deposit failed",
       note: "The vault refused the deposit.",
     };
-    expect(earnSubmissionToast(submitted({ status: "failed" }), failed, LIVE, t)).toEqual({
+    expect(earnSubmissionToast(submitted({ status: "failed" }), failed, LIVE, FORMAT)).toEqual({
       kind: "error",
       title: "Deposit failed",
       note: "The vault refused the deposit.",
@@ -209,7 +318,7 @@ describe("earnSubmissionToast", () => {
       note: "Nothing moved.",
     };
     expect(
-      earnSubmissionToast(submitted({ status: "cancelled" }), cancelled, LIVE, t)
+      earnSubmissionToast(submitted({ status: "cancelled" }), cancelled, LIVE, FORMAT)
     ).toMatchObject({ kind: "warning", final: true });
   });
 });

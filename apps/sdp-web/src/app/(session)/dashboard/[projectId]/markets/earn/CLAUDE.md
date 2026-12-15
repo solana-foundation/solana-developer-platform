@@ -302,10 +302,15 @@ one sonner toast current by id (`earnSubmissionToast`), worded by
 `earn-section-outcome.ts` from the movement's word, as Activity's. It loads only
 while SDP's own pipeline moves the work (`isEarnSubmissionMoving`) and the
 observer still watches it (`EARN_OPERATION_WATCH_WINDOW_MS`). Waiting on a
-custody approval (the provider's instructions, and its handoff when https), a
-wallet signature or the provider's settlement, or once the watch goes cold, it
-says the same in a toast that stays until it is updated or closed: sonner never
-times out or closes a loading toast. Once the observer stops reading the work
+custody approval (the provider's instructions, its deadline in the viewer's
+zone, and its handoff when https), a wallet signature or the provider's
+settlement, or once the watch goes cold, it says the same in a toast that stays
+until it is updated or closed: sonner never times out or closes a loading toast.
+The browser's clock (`useClientNow`), not a read, closes an approval at its
+deadline (`approvalWindowClosed`, no link), since the toast outlives its watch.
+A `wait` before dispatch is confirmed, or with an error, shows its reason
+instead of the deposit or payout note, and an error on unfinished work warns
+with its message over that reason. Once the observer stops reading the work
 (three reads omitted it) or its reads fail, that toast says what the record does
 (`refreshFailed`) instead of loading. Landed, failed or ended is its last toast,
 on the toaster's timer, with View transaction once it landed. Leaving the

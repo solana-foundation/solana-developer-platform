@@ -2,7 +2,7 @@
 
 import type { Operation } from "@sdp/types/operations";
 import { act, cleanup, render } from "@testing-library/react";
-import { toast } from "sonner";
+import { type ExternalToast, toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
 import { EARN_OPERATION_WATCH_WINDOW_MS } from "@/lib/earn-operation-observer";
@@ -76,6 +76,12 @@ function watch(projectId = PROJECT) {
 function renderWatch() {
   announceEarnSubmission(submission);
   return render(watch());
+}
+
+/** What a toast's description reads, its lines run together. */
+function descriptionText(description: ExternalToast["description"]): string | null {
+  const shown = typeof description === "function" ? description() : description;
+  return render(<>{shown}</>).container.textContent;
 }
 
 describe("Earn submission toast", () => {
@@ -170,6 +176,40 @@ describe("Earn submission toast", () => {
         id: TOAST_ID,
         description: "Approve the deposit in the Fireblocks console.",
         action: expect.objectContaining({ label: "Open Fireblocks" }),
+      })
+    );
+    expect(earnSubmissionsForTest()[0]?.moving).toBe(false);
+  });
+
+  it("dates the custody approval, then closes it at its deadline by the clock alone", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse("2026-12-15T17:00:00.000Z"));
+    observed = testEarnOperation({
+      status: "awaiting_signature",
+      nextAction: {
+        type: "sign_in_provider",
+        provider: "Fireblocks",
+        providerTransactionId: "provider-transaction",
+        expiresAt: "2026-12-15T17:01:00.000Z",
+        instructions: "Approve the deposit in the Fireblocks console.",
+        handoffUrl: "https://custody.example/transactions/provider-transaction",
+      },
+    });
+    renderWatch();
+    const open = vi.mocked(toast.info).mock.lastCall?.[1];
+    expect(open?.action).toEqual(expect.objectContaining({ label: "Open Fireblocks" }));
+    expect(descriptionText(open?.description)).toMatch(
+      /^Approve the deposit in the Fireblocks console\.Approve by .+\.$/
+    );
+
+    // No read changes the work: the browser's clock alone closes the window.
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
+      "Depositing 250 USDC",
+      expect.objectContaining({
+        id: TOAST_ID,
+        description: "The approval window has closed. SDP is checking the original request.",
+        action: undefined,
       })
     );
     expect(earnSubmissionsForTest()[0]?.moving).toBe(false);
