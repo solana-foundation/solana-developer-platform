@@ -1269,6 +1269,8 @@ export function createOperationsRepository(db: DatabaseClient) {
       return db.transaction(async (tx) => {
         const row = await requireRecord(tx, scope, id, true);
         const attempt = await currentAttempt(tx, scope, row.operation);
+        if (attempt?.executionLane === "async" && row.operation.cancelRequestedAt !== null)
+          return row.operation;
         if (attempt?.executionLane === "async" && row.operation.canCancel) {
           return recordCancellationWithin(tx, scope, id);
         }
