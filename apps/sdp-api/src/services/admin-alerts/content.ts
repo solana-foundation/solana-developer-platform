@@ -158,8 +158,9 @@ export const adminAlertDetailsSchema = z.object({
 
 export type AdminAlertDetails = z.infer<typeof adminAlertDetailsSchema>;
 
-/** A money digest's details: its counts and window are required, so a partial one fails loudly. */
+/** A money digest's details: its project, counts and window are required, so a partial one fails loudly. */
 const moneyAlertDetailsSchema = adminAlertDetailsSchema.extend({
+  project: alertProjectSchema,
   counts: moneyMovementCountsSchema,
   windowStart: z.string(),
   windowEnd: z.string(),
@@ -179,16 +180,57 @@ export interface AdminAlertEmail {
   content: EmailContent;
 }
 
-/** Each count's label, in the order an email lists them. */
-const MONEY_COUNT_LABELS = [
-  ["transfers", "Transfers"],
-  ["batches", "Batch payouts"],
-  ["recurringCollections", "Recurring collections"],
-  ["paymentRequestSettlements", "Payment request settlements"],
-  ["deposits", "Deposits"],
-  ["offramps", "Off-ramps"],
-  ["onramps", "On-ramps"],
-] as const satisfies readonly (readonly [keyof MoneyMovementCounts, string])[];
+/** How an email names each kind of payment, in the order it lists them. */
+const MONEY_KINDS = [
+  ["transfers", { label: "Transfers", one: "transfer", many: "transfers" }],
+  ["batches", { label: "Batch payouts", one: "batch payout", many: "batch payouts" }],
+  [
+    "recurringCollections",
+    { label: "Recurring payments", one: "recurring payment", many: "recurring payments" },
+  ],
+  [
+    "paymentRequestSettlements",
+    { label: "Payments to requests", one: "payment to a request", many: "payments to requests" },
+  ],
+  ["deposits", { label: "Deposits", one: "deposit", many: "deposits" }],
+  ["offramps", { label: "Off-ramps", one: "off-ramp", many: "off-ramps" }],
+  ["onramps", { label: "On-ramps", one: "on-ramp", many: "on-ramps" }],
+] as const satisfies readonly (readonly [
+  keyof MoneyMovementCounts,
+  { label: string; one: string; many: string },
+])[];
+
+/**
+ * A payment digest's heading and summary: "New transfer" for one, "3 new transfers" for several
+ * of one kind, "New payment activity" when kinds are mixed (the rows then list each kind). The
+ * digest counts payments as they start, not as they settle, so the words never claim one
+ * completed: the dashboard holds its status.
+ */
+function describeMoney(
+  counts: MoneyMovementCounts,
+  place: string
+): { heading: string; summary: string } {
+  const present = MONEY_KINDS.filter(([key]) => counts[key] > 0);
+  const total = present.reduce((sum, [key]) => sum + counts[key], 0);
+  if (present.length === 1) {
+    const [key, words] = present[0];
+    const count = counts[key];
+    if (count === 1) {
+      return {
+        heading: `New ${words.one}`,
+        summary: `A new ${words.one} started in ${place}. The dashboard shows its status.`,
+      };
+    }
+    return {
+      heading: `${count} new ${words.many}`,
+      summary: `${count} new ${words.many} started in ${place}. The dashboard shows their status.`,
+    };
+  }
+  return {
+    heading: "New payment activity",
+    summary: `${total} new payments started in ${place}. The dashboard shows their status.`,
+  };
+}
 
 const ENVIRONMENT_LABELS = {
   production: "Mainnet",
@@ -255,11 +297,14 @@ function role(value: AdminAlertDetails["role"]): string {
   return ROLE_LABELS[value];
 }
 
-/** The alert's heading (also its subject) and the one sentence under it. */
+/**
+ * The alert's heading (also its subject) and the one sentence under it. The subject ends with the
+ * organization, or with `subjectScope` where the alert names a narrower place.
+ */
 function describe(
   kind: AdminAlertKind,
   details: AdminAlertDetails
-): { heading: string; summary: string } {
+): { heading: string; summary: string; subjectScope?: string } {
   const subject = details.subject ?? "Someone";
   const organization = details.organizationName;
   switch (kind) {
@@ -328,11 +373,11 @@ function describe(
             heading: "Mainnet disabled",
             summary: `${organization} can no longer use mainnet projects.`,
           };
-    case "money_movement":
-      return {
-        heading: "Money movement",
-        summary: `New money movement started in ${details.project?.name ?? organization}.`,
-      };
+    case "money_movement": {
+      // A payment names its project, where the admin will look, in the subject too.
+      const { counts, project } = moneyAlertDetailsSchema.parse(details);
+      return { ...describeMoney(counts, project.name), subjectScope: project.name };
+    }
     case "custody_policy_refused":
       throw new Error("A custody policy alert renders through policyAlertEmail");
     default: {
@@ -377,10 +422,10 @@ function detailRows(
   const rows = locationRows(details);
   if (kind === "money_movement") {
     const money = moneyAlertDetailsSchema.parse(details);
-    for (const [key, label] of MONEY_COUNT_LABELS) {
+    for (const [key, { label }] of MONEY_KINDS) {
       if (money.counts[key] > 0) rows.push({ label, value: String(money.counts[key]) });
     }
-    rows.push({ label: "Started", value: utcWindow(money.windowStart, money.windowEnd) });
+    rows.push({ label: "When", value: utcWindow(money.windowStart, money.windowEnd) });
     return rows;
   }
   if (kind === "member_role_changed") {
@@ -404,7 +449,7 @@ function alertNote(
 ): string {
   switch (audience) {
     case "admin":
-      return `You get this email because you are an admin of ${organization}. If you did not expect this change, review your organization's members and API keys.${optOutSentence(kind)}`;
+      return `You get this email because you are an admin of ${organization}. If you did not expect ${kind === "money_movement" ? "this activity" : "this change"}, review your organization's members and API keys.${optOutSentence(kind)}`;
     case "affected":
       return `You get this email because this change removed your admin access to ${organization}. If you did not expect it, contact another admin of ${organization}.`;
     default: {
@@ -435,10 +480,10 @@ export function adminAlertEmail(input: {
   if (kind === "custody_policy_refused") {
     return policyAlertEmail(policyAlertDetailsSchema.parse(details), input);
   }
-  const { heading, summary } = describe(kind, details);
+  const { heading, summary, subjectScope } = describe(kind, details);
   const closing = emailClosing(input);
   return {
-    subject: `${heading} in ${details.organizationName}`,
+    subject: `${heading} in ${subjectScope ?? details.organizationName}`,
     content: {
       preheader: summary,
       heading,

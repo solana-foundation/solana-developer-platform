@@ -58,13 +58,22 @@ export function isUnsuccessfulOperationStatus(status: OperationStatus): boolean 
   return UNSUCCESSFUL_OPERATION_STATUS_SET.has(status);
 }
 
+/** Work is accepted but submission to the chain is still unconfirmed. */
+export const PRE_SUBMISSION_OPERATION_STATUSES = [
+  "queued",
+  "awaiting_signature",
+] as const satisfies readonly OperationStatus[];
+
+export function isAwaitingSubmission(status: OperationStatus): boolean {
+  return PRE_SUBMISSION_OPERATION_STATUSES.some((value) => value === status);
+}
+
 /**
  * Accepted work SDP's own pipeline is moving (queue, custody signature, confirmation), as
  * opposed to waiting on the user (`prepared`) or on a provider (`settling`, which can take days).
  */
 export const SDP_PROGRESS_OPERATION_STATUSES = [
-  "queued",
-  "awaiting_signature",
+  ...PRE_SUBMISSION_OPERATION_STATUSES,
   "submitted",
 ] as const satisfies readonly OperationStatus[];
 
@@ -367,6 +376,13 @@ export const operationNextActionSchema = z.discriminatedUnion("type", [
       type: z.literal("sign_in_provider"),
       provider: identifier,
       providerTransactionId: identifier,
+      expiresAt: z
+        .string()
+        .datetime()
+        .optional()
+        .describe(
+          "Custody approval deadline in UTC. After this time, keep polling the same operation while SDP requests cancellation where possible."
+        ),
       instructions: z.string().min(1).max(2000),
       handoffUrl: z.url().nullable(),
     })
@@ -420,7 +436,7 @@ export const operationSchema = z.strictObject({
   canCancel: z
     .boolean()
     .describe(
-      "Whether this preparation can still be cancelled, before any submission is accepted. It doesn't grant permission, and cancelling can't revoke a transaction the wallet already has."
+      "Whether the caller can cancel the preparation or request best-effort cancellation of an open async custody execution. Requires the operation's management grant. A pending request can still execute."
     ),
   cancelRequestedAt: z.string().datetime().nullable(),
   error: z.strictObject({ code: identifier, message: z.string().min(1).max(2000) }).nullable(),

@@ -463,12 +463,15 @@ beforeEach(async () => {
     };
     return {
       kind: "built",
-      quote: swap && {
-        sharesOut: "9.2",
-        providerFee: "0.000004",
-        shareDecimals: 6,
-        blockingIssues: [],
-      },
+      quote:
+        swap || input.fee?.kind === "provider-executed"
+          ? {
+              sharesOut: "9.2",
+              providerFee: "0.000004",
+              shareDecimals: 6,
+              blockingIssues: [],
+            }
+          : undefined,
       swap,
       built: await createPostgresEarnWalletTransactionsRepository(getDb(binding)).create({
         id: generateEarnWalletTransactionId(),
@@ -1958,6 +1961,32 @@ describe("Earn core operation HTTP flow", () => {
       expect(mocks.broadcast).not.toHaveBeenCalled();
     }
   );
+
+  it("keeps the vault fee without pricing the custodian's network fee", async () => {
+    const walletId = "cwlt_provider_execution";
+    await seedManagedCustodyWallet(getDb(env), {
+      organizationId: tenant.org.id,
+      projectId: tenant.project.id,
+      provider: "fireblocks",
+      id: walletId,
+      walletId: "fb_7",
+      publicKey: owner,
+    });
+    const operation = await readOperation(
+      await request(
+        "earn/deposit",
+        "POST",
+        { strategyId, source: { walletId }, amount: { mint: TOKEN, value: "10" } },
+        "async-fees"
+      )
+    );
+    expect(operation).toMatchObject({
+      nextAction: { type: "submit" },
+      terms: { fees: null, providerFee: { mint: TOKEN, value: "0.000004" } },
+    });
+    expect(mocks.build.mock.calls[0]?.[1].fee?.kind).toBe("provider-executed");
+    expect(clusterRpc.calls.filter(({ method }) => method === "getFeeForMessage")).toHaveLength(0);
+  });
 
   it("keeps the prepared owner transaction when the network fee is unavailable", async () => {
     clusterRpc.answer("getFeeForMessage", { context: { slot: 40 }, value: null });

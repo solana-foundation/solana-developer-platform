@@ -228,6 +228,9 @@ describe("Earn core client", () => {
     await client.submit("operation/with space", action, "stable-submit-key");
     await client.submit("operation/with space", action, "stable-submit-key");
     expect(transport.mock.calls[0]?.[0]).toBe("/v1/operations/operation%2Fwith%20space/submit");
+    const headers = new Headers(transport.mock.calls[0]?.[1]?.headers);
+    expect(headers.get("sdp-operation-features")).toBe("custody-deadline");
+    expect(headers.get("Idempotency-Key")).toBe("stable-submit-key");
     expect(transport.mock.calls[0]?.[1]).toEqual(transport.mock.calls[1]?.[1]);
   });
 

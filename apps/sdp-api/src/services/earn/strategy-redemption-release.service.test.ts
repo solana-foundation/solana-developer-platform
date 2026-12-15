@@ -24,6 +24,7 @@ import type { EarnWalletWithdrawalRequestTransactionRow } from "@/db/repositorie
 import * as queueRepositories from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import type { OperationClaim, OperationScope } from "@/db/repositories/operations.repository";
 import { conflict } from "@/lib/errors";
+import * as custodyReceipts from "@/services/custody/signing/async-transaction-receipt";
 import * as operationServices from "@/services/operations.service";
 import { env } from "@/test/helpers/env";
 import type { OperationObservationRpc } from "./operation-observation-rpc";
@@ -98,6 +99,7 @@ function receiptWithLogs(logs = cancelledLogs(50_000_000n)): Receipt {
 }
 
 beforeEach(async () => {
+  vi.spyOn(custodyReceipts, "isAsyncCustodySignature").mockResolvedValue(false);
   absence = {
     unsentVerdict: vi.fn<OperationObservationRpc["unsentVerdict"]>().mockResolvedValue("expired"),
   };
@@ -206,6 +208,8 @@ beforeEach(async () => {
       signedTransaction: signed,
       signature: getSignatureFromTransaction(authorized),
       lastValidBlockHeight: "100",
+      executionLane: "sync",
+      executionRefusal: null,
       dispatchStartedAt: null,
       executionRequestedAt: timestamp,
       auditIntentId: "audit",
@@ -262,6 +266,52 @@ describe("current Hastra redemption release", () => {
       );
     }
   );
+
+  it("settles the exact async release using the verified logs after history is pruned", async () => {
+    claim.attempt.executionLane = "async";
+    const read = vi.fn(async () => null);
+    vi.mocked(env.db.queryOne).mockResolvedValueOnce({
+      id: "catx_release",
+      organization_id: scope.organizationId,
+      project_id: scope.projectId,
+      environment: scope.environment,
+      custody_wallet_id: "wallet",
+      external_id: claim.attempt.id,
+      movement: "earn.queued_withdraw_cancel",
+      principal: claim.attempt.principal,
+      binding: {
+        provider: "fireblocks",
+        walletId: "vault",
+        sourceAddress: build.owner_address,
+        account: { mode: "managed" },
+      },
+      unsigned_transaction: build.unsigned_transaction,
+      fingerprint: "immutable",
+      resolved_lookup_accounts: {},
+      status: "completed",
+      provider_transaction_id: "release",
+      provider_status: "COMPLETED",
+      signature: claim.attempt.signature,
+      error: null,
+      version: 1,
+      approval_deadline: timestamp,
+      cancel_state: "not_requested",
+      cancel_attempt: 0,
+      cancel_requested_at: null,
+      created_at: timestamp,
+      updated_at: timestamp,
+      verification_status: "verified",
+      verified_transaction: signed,
+      executed_block_height: "100",
+      finalized_context: { slot: "110", blockTime: "1800000100", logs: cancelledLogs(50_000_000n) },
+    });
+    const result = await scoped(() =>
+      advanceCurrentRedemptionRelease(env, scope, claim, absence, read)
+    );
+    expect(result.status).toBe("completed");
+    expect(repository.recordCurrentRedemptionReleaseFinalized).toHaveBeenCalledOnce();
+    expect(read).not.toHaveBeenCalled();
+  });
 
   it("never treats a cancellation event amount as a payout", async () => {
     const result = await scoped(() =>
@@ -404,6 +454,19 @@ describe("current Hastra redemption release", () => {
     );
     expect(result.status).toBe("settling");
     expect(absence.unsentVerdict).not.toHaveBeenCalled();
+  });
+
+  it("never expires a finalized provider-owned release when RPC history temporarily misses it", async () => {
+    vi.mocked(custodyReceipts.isAsyncCustodySignature).mockResolvedValue(true);
+    const recordAbsent = vi.spyOn(repository, "recordCurrentRedemptionReleaseAbsent");
+    build.release_absence_observed_at = new Date(Date.now() - 31_000).toISOString();
+    expect(
+      await scoped(() =>
+        advanceCurrentRedemptionRelease(env, scope, claim, absence, async () => null, expiredHeight)
+      )
+    ).toMatchObject({ status: "settling" });
+    expect(absence.unsentVerdict).not.toHaveBeenCalled();
+    expect(recordAbsent).not.toHaveBeenCalled();
   });
 
   it("fails a release missing twice only once every endpoint's floored history proves it absent", async () => {

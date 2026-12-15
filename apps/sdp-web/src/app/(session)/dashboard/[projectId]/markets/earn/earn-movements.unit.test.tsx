@@ -419,12 +419,13 @@ describe("Activity rows", () => {
   });
 
   it("opens a movement under way in its review in one click, and draws no review in its row", () => {
-    const pending = withdrawal("pending", "settling");
+    const pending = withdrawal("pending", "settling", { canCancel: true });
     feed.operations = [pending];
     const { onReview } = renderActivity();
 
     expect(screen.queryByText(/Progress continues/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+    expect(within(row("pending")).queryByRole("button", { name: "Cancel" })).toBeNull();
     const opener = within(row("pending")).getByRole("button", {
       name: "Review Withdrawal, Treasury vault",
     });

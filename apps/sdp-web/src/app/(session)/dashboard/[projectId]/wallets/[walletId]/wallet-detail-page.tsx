@@ -125,7 +125,7 @@ function toWalletPageView(
     createdAt: wallet.createdAt ?? null,
     isRuntimeExecutionAllowed: wallet.isRuntimeExecutionAllowed,
     supportsSignerCheck: provider
-      ? getCustodyProviderEntry(provider).supportsSigning
+      ? getCustodyProviderEntry(provider).technicalCapabilities.supportsSynchronousSigning
       : !wallet.provider,
     connection:
       connection === null ? null : { label: connection.label, href: connection.href ?? null },

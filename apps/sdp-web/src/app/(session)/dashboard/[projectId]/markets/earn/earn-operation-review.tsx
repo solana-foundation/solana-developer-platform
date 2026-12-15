@@ -18,6 +18,8 @@ import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "rea
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { useTimeZone } from "@/i18n/time-zone";
+import { formatDateTimeWithZone } from "@/lib/date-format";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { isEarnOperationTerminal, useEarnOperation } from "@/lib/earn-operations";
 import { useClientNow } from "@/lib/use-client-now";
@@ -323,7 +325,6 @@ export function useEarnOperationReview(
     pressing,
     error,
     expired,
-    terminal: operation !== undefined && isEarnOperationTerminal(operation),
     renewalStage: review.stage,
     act: review.act,
     /** Prepares another route's terms through the same version-bound refresh. */
@@ -369,7 +370,7 @@ export function EarnOperationReview({
     reviewVisible: canAct,
   });
   const operation = review.operation ?? initial;
-  const { busy, error, expired, readError, terminal } = review;
+  const { busy, error, expired, readError } = review;
   const statusKey = `DashboardEarn.core.status.${operation.status}` as const;
   const statusTone = EARN_OPERATION_STATUS_TONE[operation.status];
   // A deposit about to be submitted states who runs the strategy and what the organization
@@ -413,7 +414,7 @@ export function EarnOperationReview({
           onChoose={(optionId) => void review.chooseRoute(optionId)}
         />
       ) : null}
-      <EarnOperationStatus operation={operation} expired={expired} terminal={terminal} />
+      <EarnOperationStatus operation={operation} expired={expired} />
       {operation.error ? <Callout variant="danger">{operation.error.message}</Callout> : null}
       {error ? <Callout variant="danger">{error}</Callout> : null}
       {readError ? (
@@ -903,33 +904,49 @@ export function EarnOperationCosts({ operation }: { operation: Operation }) {
   );
 }
 
+export function CustodyApprovalPrompt({
+  action,
+}: {
+  action: Extract<Operation["nextAction"], { type: "sign_in_provider" }>;
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const zone = useTimeZone();
+  const now = useClientNow(1_000);
+  const { expiresAt } = action;
+  // Wait for the browser clock before exposing a time-limited approval link.
+  if (expiresAt !== undefined) {
+    if (now === null) return null;
+    if (isStoredDeadlineReached(expiresAt, now))
+      return <Callout variant="warning">{t("DashboardCustody.approvalWindowClosed")}</Callout>;
+  }
+  const deadline = formatDateTimeWithZone(locale, zone, expiresAt);
+  return (
+    <Callout variant="info">
+      <p>{action.instructions}</p>
+      {deadline && <p>{t("DashboardCustody.approveBy", { deadline })}</p>}
+      {action.handoffUrl && new URL(action.handoffUrl).protocol === "https:" ? (
+        <a className="underline" href={action.handoffUrl} target="_blank" rel="noopener noreferrer">
+          {t("DashboardEarn.core.openProvider", { provider: action.provider })}
+        </a>
+      ) : null}
+    </Callout>
+  );
+}
+
 export function EarnOperationStatus({
   operation,
   expired,
-  terminal,
 }: {
   operation: Operation;
   expired: boolean;
-  terminal: boolean;
 }) {
   const t = useTranslations();
   const nextAction = operation.nextAction;
   return (
     <>
       {nextAction?.type === "sign_in_provider" ? (
-        <Callout variant="info">
-          <p>{nextAction.instructions}</p>
-          {nextAction.handoffUrl && new URL(nextAction.handoffUrl).protocol === "https:" ? (
-            <a
-              className="underline"
-              href={nextAction.handoffUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {t("DashboardEarn.core.openProvider", { provider: nextAction.provider })}
-            </a>
-          ) : null}
-        </Callout>
+        <CustodyApprovalPrompt action={nextAction} />
       ) : null}
       {nextAction?.type === "wait" ? (
         <EarnOperationPending
@@ -943,7 +960,7 @@ export function EarnOperationStatus({
       {operation.status === "settling" ? (
         <p className="text-meta text-secondary">{t("DashboardEarn.core.settlementNote")}</p>
       ) : null}
-      {expired && !terminal ? (
+      {expired && operation.status === "prepared" ? (
         <Callout variant="warning">{t("DashboardEarn.core.expired")}</Callout>
       ) : null}
     </>

@@ -35,6 +35,7 @@ import {
   renewEarnObservation,
 } from "@/db/repositories/earn-observation-claims";
 import { mapSettledWithConcurrency } from "@/lib/concurrency";
+import { conflict } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { describeError, logEvent } from "@/runtime/money-path-events";
 import {
@@ -45,6 +46,7 @@ import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import { broadcastVaultTransaction } from "@/services/earn/vault-execution.service";
 import { describeVaultSimulationError } from "@/services/earn/vault-simulation-error";
 import type { Env } from "@/types/env";
+import { custodyRecoverySignatures } from "./async-custody-observation";
 import { earnTokenBalanceEvidence } from "./token-balance-evidence";
 import {
   matchesEarnRecoveryTransaction,
@@ -278,8 +280,19 @@ export async function reconcileEarnVaultMovementBatch(
   // alone spent a discarded chain call every minute AND let its failure fail a
   // tick that had done its entire job. Gate the READ, so the failure
   // accounting below is correct by construction.
+  const { providerSignatures, legacySignatures } = await custodyRecoverySignatures(
+    env,
+    rows.flatMap((row, index) =>
+      statuses[index] == null && row.status !== "confirmed" && row.signature !== null
+        ? [{ organizationId: row.organization_id, signature: row.signature }]
+        : []
+    )
+  );
   const needsBlockHeight = rows.some(
-    (row, index) => (statuses[index] ?? null) === null && row.status !== "confirmed"
+    (row, index) =>
+      (statuses[index] ?? null) === null &&
+      row.status !== "confirmed" &&
+      !providerSignatures.has(signatures[index])
   );
   let finalized: ChainHeight | null = null;
   if (needsBlockHeight) {
@@ -301,7 +314,15 @@ export async function reconcileEarnVaultMovementBatch(
   const expiry =
     finalized === null
       ? { statuses, unproven: new Set<number>() }
-      : await proveExpiredMovements(rpc, environment, rows, signatures, statuses, finalized);
+      : await proveExpiredMovements(
+          rpc,
+          environment,
+          rows,
+          signatures,
+          statuses,
+          finalized,
+          providerSignatures
+        );
   if (expiry.unproven.size > 0) stats.statusReadFailures = 1;
   const currentBlockHeight = finalized?.blockHeight ?? null;
 
@@ -311,7 +332,11 @@ export async function reconcileEarnVaultMovementBatch(
       {
         snapshot,
         status: expiry.statuses[index] ?? null,
-        currentBlockHeight: expiry.unproven.has(index) ? null : currentBlockHeight,
+        observeOnly: legacySignatures.has(signatures[index]),
+        currentBlockHeight:
+          expiry.unproven.has(index) || providerSignatures.has(signatures[index])
+            ? null
+            : currentBlockHeight,
       },
     ])
   );
@@ -344,6 +369,7 @@ export async function reconcileEarnVaultMovementBatch(
               rpc,
               // A previous miss cannot expire or resend a row that advanced while
               // awaiting its claim, including a newly recorded first absence.
+              observeOnly: observation.observeOnly,
               currentBlockHeight: unchangedEarnRecoveryState(observation.snapshot, movement)
                 ? observation.currentBlockHeight
                 : null,
@@ -407,7 +433,8 @@ function proveExpiredMovements(
   rows: readonly EarnMovementRow[],
   signatures: readonly Signature[],
   statuses: ReadonlyArray<SignatureStatusInfo | null>,
-  finalized: ChainHeight
+  finalized: ChainHeight,
+  providerSignatures: ReadonlySet<string>
 ): Promise<{ statuses: Array<SignatureStatusInfo | null>; unproven: Set<number> }> {
   return proveExpiredAbsence(
     rpc,
@@ -420,6 +447,7 @@ function proveExpiredMovements(
       return signature !== undefined &&
         (statuses[index] ?? null) === null &&
         row.status !== "confirmed" &&
+        !providerSignatures.has(signature) &&
         lastValidBlockHeight !== null
         ? { signature, lastValidBlockHeight: BigInt(lastValidBlockHeight) }
         : null;
@@ -440,6 +468,7 @@ function proveExpiredMovements(
 interface ChainObservation {
   rpc: SolanaRpc;
   currentBlockHeight: bigint | null;
+  observeOnly?: boolean;
   /** An expiry check may already have fetched this movement's finalized receipt. */
   receipt?: FetchedTransaction;
   /** Fast observation leaves optional holding closure to normal live hydration. */
@@ -544,14 +573,15 @@ async function reconcileMovement(
     );
   }
 
+  if (chain.currentBlockHeight === null) return "unchanged";
+  // Provider-owned entries receive a null height in the shared recovery snapshot.
   if (
     chain.currentBlockHeight !== null &&
     chain.currentBlockHeight > BigInt(lastValidBlockHeight)
   ) {
     return reconcileExpiredMovement(env, ledger, movement, chain);
   }
-  if (chain.currentBlockHeight === null) return "unchanged";
-
+  if (chain.observeOnly !== false) return "unchanged";
   await broadcastVaultTransaction({
     deadline: createVaultDeadline(),
     bytes: Uint8Array.from(Buffer.from(signedTransaction, "base64")),
@@ -647,6 +677,32 @@ function usesProviderOrderSettlement(env: Env, movement: EarnMovementRow): boole
   }
   const client = resolveRecordedVaultWithdrawClient(env, movement.provider, createVaultDeadline());
   return client === null || supportsVaultProviderOrderWithdraw(client);
+}
+
+/**
+ * Consume an already verified receipt in the transaction that inserts the movement.
+ * No RPC runs under the ledger locks. Payout and Kamino receipt repair can fill
+ * missing amounts later, but a provider order still needs proof of delivery.
+ */
+export async function recordVerifiedCustodyMovement(
+  env: Env,
+  ledger: EarnMovementsLedger,
+  movement: EarnMovementRow
+): Promise<EarnMovementRow> {
+  const identity = { movementId: movement.id, organizationId: movement.organization_id };
+  const observedAt = new Date().toISOString();
+  const providerOrder = usesProviderOrderSettlement(env, movement);
+  const advanced = await ledger.advanceVaultMovement({
+    ...identity,
+    toStatus: providerOrder ? "confirmed" : "finalized",
+    confirmedAt: observedAt,
+    settledAt: providerOrder ? undefined : observedAt,
+  });
+  if (advanced === null) throw conflict("Verified custody movement changed before settlement");
+  if (!providerOrder) return advanced;
+  const recorded = await ledger.recordVaultMovementChainFinalization({ ...identity, observedAt });
+  if (recorded === null) throw conflict("Could not record provider order chain finality");
+  return recorded;
 }
 
 async function markSubmitted(
