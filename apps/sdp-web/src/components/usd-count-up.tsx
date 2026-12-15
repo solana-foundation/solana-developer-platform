@@ -4,29 +4,44 @@ import { isDecimalString, scaleDecimalAmountByBps } from "@sdp/solana/amount";
 import { useReducedMotion } from "motion/react";
 import { useLayoutEffect, useState } from "react";
 import { formatUsd } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
+import { formatTotalBalance } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import { useLocale } from "@/i18n/provider";
 import { easeOutCubic } from "@/lib/easing";
 
 /** How long the count runs. */
 const COUNT_UP_MS = 800;
 
+type UsdFigure = string | number | null | undefined;
+
+/** Whether the figure has digits to count: a decimal string, or a finite display total. */
+function isCountable(value: UsdFigure): value is string | number {
+  return typeof value === "number" ? Number.isFinite(value) : isDecimalString(value ?? "");
+}
+
 /**
- * A dollar total as a decimal string. A display total (`resolveTotalBalance`) is a sum of
- * numbers, rounded to the cent as `formatCurrencyAmount` rounds its rows, so the total and the
- * rows under it agree; a missing one (null, or a non-finite sum) reads "—".
+ * The figure as its rows show it. A display total (`resolveTotalBalance`, a number) formats
+ * through `formatTotalBalance`, the locale's currency style and rounding its rows use, so a total
+ * of one row reads exactly as that row; a decimal string (Earn's figures) through `formatUsd`.
+ * A missing figure reads "—".
  */
-function usdFigure(value: string | number | null | undefined): string | undefined {
-  if (typeof value === "string") return value;
-  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
-  return value.toFixed(2);
+function formatFigure(value: UsdFigure, locale: string): string {
+  if (typeof value === "number") return formatTotalBalance(value, locale);
+  if (value === null) return formatTotalBalance(null, locale);
+  return formatUsd(value, locale);
+}
+
+/** A share of the figure, rounded down to the cent or the string's own scale, never past it. */
+function shareOf(value: string | number, bps: number): string | number {
+  if (typeof value === "string") return scaleDecimalAmountByBps(value, bps);
+  return Math.floor((value * bps) / 100) / 100;
 }
 
 /**
  * A dollar figure that counts up from zero once, when it mounts with a figure to show, then
  * stands: a later figure, a refresh's included, replaces it at once. Keep it mounted while the
  * figure refreshes (hide it rather than swap it out) and it never counts again. Each frame shows
- * an exact share of the figure, rounded down to its own scale (`scaleDecimalAmountByBps`), so
- * the count never passes it, never goes through `Number`, and ends on the figure itself. Under
+ * an exact share of the figure, rounded down to its own scale (`scaleDecimalAmountByBps`, or the
+ * cent for a display total), so the count never passes it and ends on the figure itself. Under
  * reduced motion the figure shows at once. Assistive tech reads the figure once; the moving
  * digits are hidden from it.
  *
@@ -38,13 +53,12 @@ function usdFigure(value: string | number | null | undefined): string | undefine
  * null reads "—".
  * @returns The figure.
  */
-export function UsdCountUp({ value: figureValue }: { value: string | number | null | undefined }) {
-  const value = usdFigure(figureValue);
+export function UsdCountUp({ value }: { value: UsdFigure }) {
   const locale = useLocale();
   const reducedMotion = useReducedMotion();
   // How far through the count it has run (0 to 1), or null once the figure stands. Decided at
   // mount: the count is the figure's entrance, so a figure that arrives later just shows.
-  const [counting] = useState(() => value !== undefined && isDecimalString(value));
+  const [counting] = useState(() => isCountable(value));
   const [progress, setProgress] = useState<number | null>(counting ? 0 : null);
   // A layout effect, so under reduced motion the figure replaces the zero before the first paint
   // (the server cannot know the preference, so the first render always starts at zero).
@@ -74,12 +88,12 @@ export function UsdCountUp({ value: figureValue }: { value: string | number | nu
     };
   }, [counting, reducedMotion]);
 
-  const figure = formatUsd(value, locale);
-  if (progress === null || value === undefined || !isDecimalString(value)) return figure;
+  const figure = formatFigure(value, locale);
+  if (progress === null || !isCountable(value)) return figure;
   return (
     <>
       <span aria-hidden="true">
-        {formatUsd(scaleDecimalAmountByBps(value, Math.floor(progress * 10_000)), locale)}
+        {formatFigure(shareOf(value, Math.floor(progress * 10_000)), locale)}
       </span>
       <span className="sr-only">{figure}</span>
     </>
@@ -103,7 +117,7 @@ export function UsdTotal({
   pending,
   pendingLabel,
 }: {
-  value: string | number | null | undefined;
+  value: UsdFigure;
   pending: boolean;
   pendingLabel: string;
 }) {

@@ -26,6 +26,7 @@ import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 
 const EMPTY: ReadonlyMap<string, string> = new Map();
 const NO_HOLDINGS: ReadonlyMap<string, EarnReceiptHolding> = new Map();
+const NO_QUOTES: ReadonlyMap<string, number> = new Map();
 /** The API's page ceiling: one custody wallet's holdings almost always fit in one page. */
 const WALLET_HOLDINGS_PAGE_SIZE = 100;
 
@@ -223,18 +224,23 @@ export function receiptHoldingValue(
  *
  * @param balances - The wallet's balances.
  * @param holdings - From {@link useWalletEarnHoldings}.
+ * @param quotes - Market prices by mint read alongside these balances (another wallet's rows in
+ * the same read), for a deposit token this list does not hold. A quote, never an assumed $1.
  * @returns The balances, with `usdValue` set on the receipt tokens it can state.
  */
 export function withReceiptHoldingValues(
   balances: readonly CustodyWalletTokenBalance[],
-  holdings: ReadonlyMap<string, EarnReceiptHolding>
+  holdings: ReadonlyMap<string, EarnReceiptHolding>,
+  quotes: ReadonlyMap<string, number> = NO_QUOTES
 ): CustodyWalletTokenBalance[] {
   return balances.map((balance) => {
     if (typeof balance.usdValue === "number") return balance;
     const holding = holdings.get(balance.mint);
     const value = receiptHoldingValue(holding, balance.uiAmount);
     if (value === undefined || holding === undefined) return balance;
-    const unitPrice = balances.find((row) => row.mint === holding.tokenMint)?.usdPrice;
+    const unitPrice =
+      balances.find((row) => row.mint === holding.tokenMint)?.usdPrice ??
+      quotes.get(holding.tokenMint);
     if (typeof unitPrice !== "number" || !Number.isFinite(unitPrice)) return balance;
     // `receiptHoldingValue` vouched for `value` as a decimal, and the price is finite. The
     // product is exact; it turns into a number only for the display total.
@@ -469,17 +475,49 @@ export function useProjectValuedBalances(
  */
 export function useWalletValuedBalances(
   custodyWalletId: string,
-  balances: readonly CustodyWalletTokenBalance[]
+  balances: readonly CustodyWalletTokenBalance[],
+  quotes: ReadonlyMap<string, number> = NO_QUOTES
 ): ValuedBalances {
   const projectId = useEarnOpenProjectId();
-  const unpriced = unpricedMintsSignature(balances) !== "";
-  const { holdings, pending } = useEarnHoldingsRead(
-    projectId && unpriced ? earnQueryKeys.walletHoldings(projectId, custodyWalletId) : null,
+  const unpricedMints = unpricedMintsSignature(balances);
+  const { holdings, pending, revalidate } = useEarnHoldingsRead(
+    projectId && unpricedMints ? earnQueryKeys.walletHoldings(projectId, custodyWalletId) : null,
     () => readWalletPositions(custodyWalletId),
     receiptHoldingsFromPositions,
     balances
   );
-  return { balances: withReceiptHoldingValues(balances, holdings), valuing: pending };
+  // The key is the wallet's, shared with its page, so a new receipt token (a first deposit into
+  // another strategy) does not change it: read again when the unpriced tokens change, as the
+  // project's read does through its key.
+  const readFor = useRef(unpricedMints);
+  useEffect(() => {
+    const previous = readFor.current;
+    readFor.current = unpricedMints;
+    if (previous !== "" && unpricedMints !== "" && previous !== unpricedMints) void revalidate();
+  }, [unpricedMints, revalidate]);
+  return { balances: withReceiptHoldingValues(balances, holdings, quotes), valuing: pending };
+}
+
+/**
+ * Market prices by mint from balances read together (every wallet's, in one read), so a wallet
+ * that deposited all of a token can value its receipt tokens at the quote another wallet's row
+ * carries, as the project's aggregate does.
+ *
+ * @param balancesByWallet - Each wallet's balances from the one read.
+ * @returns Each priced mint mapped to its quoted USD price.
+ */
+export function marketQuotes(
+  balancesByWallet: Readonly<Record<string, readonly CustodyWalletTokenBalance[]>> | undefined
+): ReadonlyMap<string, number> {
+  const quotes = new Map<string, number>();
+  for (const balances of Object.values(balancesByWallet ?? {})) {
+    for (const balance of balances) {
+      if (typeof balance.usdPrice === "number" && Number.isFinite(balance.usdPrice)) {
+        quotes.set(balance.mint, balance.usdPrice);
+      }
+    }
+  }
+  return quotes;
 }
 
 /** The held tokens with no price, sorted and joined: empty when every holding is priced. */
@@ -499,6 +537,8 @@ interface EarnHoldingsRead {
   holdings: ReadonlyMap<string, EarnReceiptHolding>;
   /** A read is keyed and has neither answered nor failed yet. */
   pending: boolean;
+  /** Reads the holdings again. */
+  revalidate: () => Promise<unknown>;
 }
 
 function useEarnHoldings(
@@ -551,5 +591,9 @@ function useEarnHoldingsRead(
     if (stale === "" || (previous === "" && stale.startsWith(UNREAD_SIGNATURE))) return;
     void mutate();
   }, [stale, mutate]);
-  return { holdings, pending: key !== null && data === undefined && error === undefined };
+  return {
+    holdings,
+    pending: key !== null && data === undefined && error === undefined,
+    revalidate: mutate,
+  };
 }

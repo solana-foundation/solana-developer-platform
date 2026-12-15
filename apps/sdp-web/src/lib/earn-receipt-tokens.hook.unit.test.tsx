@@ -277,4 +277,31 @@ describe("valued balances", () => {
     await waitFor(() => expect(result.current.valuing).toBe(false));
     expect(result.current.balances[1]?.usdValue).toBeUndefined();
   });
+
+  it("values a wallet's receipt tokens at another wallet's quote when it holds no deposit token", async () => {
+    servePositions("15");
+    const { result } = renderHook(
+      () => useWalletValuedBalances("cwlt_one", [shares("15")], new Map([["UsdcMint", 0.999]])),
+      { wrapper: FreshSWRCache }
+    );
+    await waitFor(() => expect(result.current.valuing).toBe(false));
+    expect(result.current.balances[0]?.usdValue).toBeCloseTo(14.985);
+  });
+
+  it("reads the wallet's positions again when a new unpriced token appears", async () => {
+    const positions = servePositions("15", "15");
+    const { result, rerender } = renderHook(
+      ({ balances }) => useWalletValuedBalances("cwlt_one", balances),
+      { wrapper: FreshSWRCache, initialProps: { balances: [usdc, shares("15")] } }
+    );
+    await waitFor(() => expect(result.current.valuing).toBe(false));
+    rerender({
+      balances: [
+        usdc,
+        shares("15"),
+        { token: "Other", mint: "OtherShareMint", amount: "3", uiAmount: "3", decimals: 6 },
+      ],
+    });
+    await waitFor(() => expect(positions).toHaveBeenCalledTimes(2));
+  });
 });

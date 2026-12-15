@@ -145,7 +145,8 @@ async function AvailableBalance({ apiClientPromise }: { apiClientPromise: ApiCli
       {t("DashboardPayments.commandCenter.totalBalance")}
     </h2>
   );
-  if (!result.ok || !result.data) {
+  // Without the wallets, Earn receipt tokens cannot be valued: the total would be short.
+  if (!result.ok || !result.data || !wallets.ok || !wallets.data) {
     return (
       <section className="min-w-0" data-payments-overview-section="balance">
         {heading}
@@ -161,7 +162,7 @@ async function AvailableBalance({ apiClientPromise }: { apiClientPromise: ApiCli
       {heading}
       <PaymentsBalance
         aggregateBalances={result.data.balances ?? []}
-        wallets={wallets.data ?? []}
+        wallets={wallets.data}
         issuedTokensByMint={issuedTokensByMint}
       />
     </section>

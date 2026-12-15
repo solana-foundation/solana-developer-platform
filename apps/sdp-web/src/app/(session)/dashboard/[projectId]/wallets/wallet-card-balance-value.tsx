@@ -1,11 +1,12 @@
 "use client";
 
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
+import { useMemo } from "react";
 import useSWR from "swr";
 import { resolveTotalBalance } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import { UsdTotal } from "@/components/usd-count-up";
 import { useTranslations } from "@/i18n/provider";
-import { useWalletValuedBalances } from "@/lib/earn-receipt-tokens";
+import { marketQuotes, useWalletValuedBalances } from "@/lib/earn-receipt-tokens";
 import { custodyQueryKeys } from "./custody-query-key";
 import {
   BALANCE_REFRESH_INTERVAL_MS,
@@ -69,7 +70,10 @@ export function WalletCardBalanceValue({
   const read = batchFailed
     ? (fallbackBalances ?? batchBalances?.[walletId] ?? initialBalances)
     : (batchBalances?.[walletId] ?? initialBalances);
-  const { balances, valuing } = useWalletValuedBalances(custodyWalletId, read);
+  // Quotes from every wallet's rows, so a wallet that deposited all its USDC still values its
+  // receipt tokens, and the cards add up to the Overview's total.
+  const quotes = useMemo(() => marketQuotes(batchBalances), [batchBalances]);
+  const { balances, valuing } = useWalletValuedBalances(custodyWalletId, read, quotes);
   const hasError = batchFailed && (fallbackBalances === undefined || Boolean(fallbackError));
   const totalBalance = resolveTotalBalance(balances);
 

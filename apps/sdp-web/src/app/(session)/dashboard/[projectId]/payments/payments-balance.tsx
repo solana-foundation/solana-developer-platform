@@ -1,7 +1,7 @@
 "use client";
 
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
-import type { PaymentsDashboardWallet } from "@sdp/types/payments";
+import { assertNever, type PaymentsDashboardWallet } from "@sdp/types/payments";
 import { Badge } from "@sdp/ui/badge";
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { BalanceTokenName } from "@/components/balance-token-name";
@@ -46,7 +46,6 @@ export function PaymentsBalance({
   issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
 }) {
   const t = useTranslations();
-  const locale = useLocale();
   const { balances: valued, valuing } = useProjectValuedBalances(aggregateBalances, wallets);
   // A receipt token's own symbol is whatever its mint reports; Earn names it by its strategy.
   const receiptTokens = useEarnReceiptTokens();
@@ -64,9 +63,44 @@ export function PaymentsBalance({
         />
         {valuing ? null : <UnpricedHoldingsHint balances={valued} />}
       </p>
-      {valuing && topBalances.length > 0 ? (
+      <PaymentsBalanceRows
+        state={balanceRowsState(valuing, topBalances.length)}
+        rows={topBalances}
+        issuedTokensByMint={issuedTokensByMint}
+        receiptTokens={receiptTokens}
+      />
+    </>
+  );
+}
+
+type BalanceRowsState = "valuing" | "rows" | "empty";
+
+/** What the rows under the total show: placeholders while Earn positions value, the rows, or nothing. */
+function balanceRowsState(valuing: boolean, rowCount: number): BalanceRowsState {
+  if (rowCount === 0) return "empty";
+  return valuing ? "valuing" : "rows";
+}
+
+function PaymentsBalanceRows({
+  state,
+  rows,
+  issuedTokensByMint,
+  receiptTokens,
+}: {
+  state: BalanceRowsState;
+  rows: CustodyWalletTokenBalance[];
+  issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
+  receiptTokens: ReadonlyMap<string, string>;
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  switch (state) {
+    case "empty":
+      return null;
+    case "valuing":
+      return (
         <ul aria-hidden="true" className="mt-8 space-y-4">
-          {topBalances.map((balance) => (
+          {rows.map((balance) => (
             <li key={balance.mint} className="flex min-w-0 items-center gap-4">
               <SkeletonBlock className="size-9 shrink-0 rounded-full" />
               <span className="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -77,10 +111,12 @@ export function PaymentsBalance({
             </li>
           ))}
         </ul>
-      ) : topBalances.length > 0 ? (
+      );
+    case "rows":
+      return (
         // 52px pitch: a 36px mark beside a 16px name over its 13px amount, 16px apart.
         <ul className="mt-8 space-y-4">
-          {topBalances.map((balance) => {
+          {rows.map((balance) => {
             const resolved = resolveTokenByMint(
               balance.mint,
               issuedTokensByMint,
@@ -130,7 +166,8 @@ export function PaymentsBalance({
             );
           })}
         </ul>
-      ) : null}
-    </>
-  );
+      );
+    default:
+      return assertNever(state);
+  }
 }

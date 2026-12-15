@@ -246,6 +246,89 @@ function BalanceRowsPlaceholder({ count }: { count: number }) {
   );
 }
 
+type OverviewRowsState = "valuing" | "rows" | "empty";
+
+/** What the rows under the total show: placeholders while Earn positions value, the rows, or nothing. */
+function overviewRowsState(valuing: boolean, rowCount: number): OverviewRowsState {
+  if (rowCount === 0) return "empty";
+  return valuing ? "valuing" : "rows";
+}
+
+function OverviewBalanceRows({
+  state,
+  rows: topBalances,
+  issuedTokensByMint,
+  receiptTokens,
+}: {
+  state: OverviewRowsState;
+  rows: CustodyWalletTokenBalance[];
+  issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
+  receiptTokens: ReadonlyMap<string, string>;
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const href = useProjectHref();
+  switch (state) {
+    case "empty":
+      return null;
+    case "valuing":
+      return <BalanceRowsPlaceholder count={topBalances.length} />;
+    case "rows":
+      return (
+        // 52px rows: a 36px mark beside a 16px name over its 14px amount, 8px apart.
+        <ul className="mt-8 space-y-2">
+          {topBalances.map((balance) => {
+            const resolved = resolveTokenByMint(
+              balance.mint,
+              issuedTokensByMint,
+              receiptTokens.get(balance.mint) ?? balance.token
+            );
+            const label = balanceTokenLabel(resolved.tokenName);
+            const usdValue = resolveUsdBalanceValue(balance);
+            return (
+              <li key={`${balance.token}-${balance.mint}`}>
+                <Link
+                  href={href(tokenActivityHref(balance.mint))}
+                  className="-mx-2 flex min-w-0 items-center gap-4 rounded-control px-2 py-1 transition-colors hover:bg-fill-subtle focus-visible:outline-2 focus-visible:-outline-offset-2"
+                >
+                  <TokenMark
+                    mint={resolved.mint}
+                    symbol={resolved.tokenName}
+                    logoUrl={resolved.metadataImageUrl}
+                    size="lg"
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="truncate text-field text-primary" title={resolved.tokenName}>
+                        {label}
+                      </span>
+                      {resolved.tokenId ? (
+                        <Badge variant="outline" className="shrink-0">
+                          {t("Shared.SharedComponents.sdpMintedToken")}
+                        </Badge>
+                      ) : null}
+                      <UnknownMintBadge mint={balance.mint} issued={Boolean(resolved.tokenId)} />
+                    </span>
+                    <span className="block text-body text-secondary tabular-nums">
+                      {formatTokenAmount(balance.uiAmount, locale)}
+                    </span>
+                  </span>
+                  {usdValue === null ? null : (
+                    <span className="shrink-0 text-field text-primary tabular-nums">
+                      {formatCurrencyAmount(usdValue, locale)}
+                    </span>
+                  )}
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      );
+    default:
+      return assertNever(state);
+  }
+}
+
 /**
  * The populated left column, the same grammar as the Payments overview: the total at 40px, the
  * top holdings on 52px rows, and a census of wallets and tokens over today's volume.
@@ -355,58 +438,12 @@ function BalanceSummary({
           </p>
         </>
       )}
-      {valuing ? (
-        <BalanceRowsPlaceholder count={Math.min(topBalances.length, BALANCE_ROW_COUNT)} />
-      ) : topBalances.length > 0 ? (
-        // 52px rows: a 36px mark beside a 16px name over its 14px amount, 8px apart.
-        <ul className="mt-8 space-y-2">
-          {topBalances.map((balance) => {
-            const resolved = resolveTokenByMint(
-              balance.mint,
-              issuedTokensByMint,
-              receiptTokens.get(balance.mint) ?? balance.token
-            );
-            const label = balanceTokenLabel(resolved.tokenName);
-            const usdValue = resolveUsdBalanceValue(balance);
-            return (
-              <li key={`${balance.token}-${balance.mint}`}>
-                <Link
-                  href={href(tokenActivityHref(balance.mint))}
-                  className="-mx-2 flex min-w-0 items-center gap-4 rounded-control px-2 py-1 transition-colors hover:bg-fill-subtle focus-visible:outline-2 focus-visible:-outline-offset-2"
-                >
-                  <TokenMark
-                    mint={resolved.mint}
-                    symbol={resolved.tokenName}
-                    logoUrl={resolved.metadataImageUrl}
-                    size="lg"
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span className="truncate text-field text-primary" title={resolved.tokenName}>
-                        {label}
-                      </span>
-                      {resolved.tokenId ? (
-                        <Badge variant="outline" className="shrink-0">
-                          {t("Shared.SharedComponents.sdpMintedToken")}
-                        </Badge>
-                      ) : null}
-                      <UnknownMintBadge mint={balance.mint} issued={Boolean(resolved.tokenId)} />
-                    </span>
-                    <span className="block text-body text-secondary tabular-nums">
-                      {formatTokenAmount(balance.uiAmount, locale)}
-                    </span>
-                  </span>
-                  {usdValue === null ? null : (
-                    <span className="shrink-0 text-field text-primary tabular-nums">
-                      {formatCurrencyAmount(usdValue, locale)}
-                    </span>
-                  )}
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
+      <OverviewBalanceRows
+        state={overviewRowsState(valuing, topBalances.length)}
+        rows={topBalances}
+        issuedTokensByMint={issuedTokensByMint}
+        receiptTokens={receiptTokens}
+      />
       <div className="mt-9 border-t border-border-default pt-6">
         {/*
           Wallets and tokens over today's volume at every width. No column holds all three on one

@@ -2,6 +2,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
+import { formatCurrencyAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import { setReducedMotion, stubMatchMedia } from "@/test/media-queries";
 import { UsdCountUp, UsdTotal } from "./usd-count-up";
 
@@ -71,14 +72,26 @@ describe("UsdCountUp", () => {
     expect(container.textContent).toBe("$1,250.50");
   });
 
-  it("takes a display total in dollars, rounded to the cent", () => {
+  it("formats a display total as its rows do, half cents included", () => {
     setReducedMotion(true);
+    for (const total of [199.8793976, 1.005, 0.125]) {
+      const { container } = render(
+        <EnglishTestI18n>
+          <UsdCountUp value={total} />
+        </EnglishTestI18n>
+      );
+      expect(container.textContent).toBe(formatCurrencyAmount(total, "en"));
+      cleanup();
+    }
+  });
+
+  it("reads a missing display total as a dash", () => {
     const { container } = render(
       <EnglishTestI18n>
-        <UsdCountUp value={199.8793976} />
+        <UsdCountUp value={null} />
       </EnglishTestI18n>
     );
-    expect(container.textContent).toBe("$199.88");
+    expect(container.textContent).toBe("—");
   });
 });
 
