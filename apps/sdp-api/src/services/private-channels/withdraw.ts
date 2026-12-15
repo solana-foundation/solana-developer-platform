@@ -164,6 +164,9 @@ async function broadcastWithdrawal(
       feePayer: signer,
       lifetime: { blockhash, lastValidBlockHeight },
       instructions: [burnIx],
+      // The Private Channels gateway, not Solana, receives this one; it stays v0
+      // until the gateway is confirmed to accept v1.
+      version: 0,
     });
 
     const signed = await signTransactionMessageWithSigners(message);

@@ -1,5 +1,8 @@
 import { sumDecimalAmounts } from "@sdp/payments/decimal";
-import { buildTransactionMessage } from "@sdp/solana/transaction-message";
+import {
+  buildTransactionMessage,
+  transactionVersionForSigners,
+} from "@sdp/solana/transaction-message";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import type { Address, Instruction, TransactionSigner } from "@solana/kit";
 import {
@@ -114,7 +117,7 @@ export async function buildInstructionGroups(params: {
 }
 
 /**
- * Assembles a version-0 transaction message for one chunk's instructions.
+ * Assembles a transaction message for one chunk's instructions.
  *
  * @param params.instructions - Flattened instructions for the chunk.
  * @param params.sourceSigner - Signer for the source wallet.
@@ -136,6 +139,7 @@ function buildBatchTransactionMessage(params: {
         lastValidBlockHeight: params.lifetime.lastValidBlockHeight,
       },
       instructions: params.instructions,
+      version: transactionVersionForSigners([params.sourceSigner]),
     }),
     (m) => addSignersToTransactionMessage([params.sourceSigner], m)
   );

@@ -765,9 +765,10 @@ describe("createDvpTrade", () => {
     const message = getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
     expect(Object.keys(transaction.signatures)).toEqual([sponsor.address]);
     expect(message.staticAccounts[0]).toBe(sponsor.address);
+    // Only the sponsor signs a create, and it signs v1.
     expect(message).toMatchObject({
-      version: 0,
-      instructions: [{ accountIndices: expect.arrayContaining([0]) }],
+      version: 1,
+      instructionPayloads: [{ instructionAccountIndices: expect.arrayContaining([0]) }],
     });
     expect(trade.createSignature).toBe(getSignatureFromTransaction(transaction));
     expect(sponsorshipService.resolveProjectSponsorshipScope).toHaveBeenCalledWith(env, {

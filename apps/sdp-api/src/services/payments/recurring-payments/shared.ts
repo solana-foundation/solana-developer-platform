@@ -10,7 +10,10 @@ import {
 } from "@sdp/rpc/solana";
 import { withTransientRpcRetry } from "@sdp/rpc/transient";
 import { assertValidAddress } from "@sdp/solana/address";
-import { buildTransactionMessage } from "@sdp/solana/transaction-message";
+import {
+  buildTransactionMessage,
+  transactionVersionForSigners,
+} from "@sdp/solana/transaction-message";
 import type { ApiKeyWalletScope, SdpEnvironment } from "@sdp/types/api-keys";
 import type { MovementOf } from "@sdp/types/movements";
 import type { PreparedPaymentSubscriptionTransaction } from "@sdp/types/payments";
@@ -202,6 +205,8 @@ export async function buildPreparedSubscriptionTransaction(
     feePayer,
     lifetime: { blockhash, lastValidBlockHeight },
     instructions,
+    // The subscriber's own wallets sign; nothing says which versions they accept.
+    version: transactionVersionForSigners(requiredSigners),
   });
   const compiled = compileTransaction(message);
   const signers = new Set<string>([...requiredSigners.map(String), String(feePayer)]);
@@ -321,6 +326,7 @@ export async function sendSubscriptionInstructions(input: {
       feePayer,
       lifetime: { blockhash, lastValidBlockHeight },
       instructions: input.instructions,
+      version: transactionVersionForSigners([signer]),
     }),
     (m) => addSignersToTransactionMessage([signer], m)
   );

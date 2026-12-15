@@ -3,14 +3,19 @@ import { operationIntentSchema } from "@sdp/types/operations";
 import { z } from "zod";
 
 /** Strategy selection and a funding source prepare one deposit intent. */
-export const prepareEarnDepositSchema = operationIntentSchema.options[0].omit({ kind: true });
+// Stored intents read maxSupportedTransactionVersion; requests take it once every serving revision
+// can read it back (operations are parsed strictly).
+export const prepareEarnDepositSchema = operationIntentSchema.options[0].omit({
+  kind: true,
+  maxSupportedTransactionVersion: true,
+});
 
 /**
  * The position supplies the strategy and owner for every exit. A request may name an exit;
  * a recovery is never named up front.
  */
 export const prepareEarnWithdrawalSchema = operationIntentSchema.options[1]
-  .omit({ kind: true })
+  .omit({ kind: true, maxSupportedTransactionVersion: true })
   .extend({
     route: z
       .enum(EARN_WITHDRAWAL_EXIT_ROUTE_IDS)

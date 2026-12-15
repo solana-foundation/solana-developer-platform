@@ -191,6 +191,7 @@ describe("vault execution validation", () => {
         prepared: {
           plan: walletPlan,
           lookupTables: {},
+          version: 0,
           blockhash,
           lastValidBlockHeight: 100n,
         },
@@ -209,6 +210,7 @@ describe("vault execution validation", () => {
       prepared: {
         plan: walletPlan,
         lookupTables: {},
+        version: 0,
         blockhash,
         lastValidBlockHeight: 100n,
       },
@@ -246,6 +248,7 @@ describe("vault execution validation", () => {
         prepared: {
           plan: walletPlan,
           lookupTables: {},
+          version: 0,
           blockhash,
           lastValidBlockHeight: 100n,
         },
@@ -267,6 +270,7 @@ describe("vault execution validation", () => {
       prepared: {
         plan: walletPlan,
         lookupTables: {},
+        version: 0,
         blockhash,
         lastValidBlockHeight: 100n,
       },
@@ -488,6 +492,26 @@ describe("vault execution validation", () => {
   });
 });
 
+function tableResponse(addresses: readonly string[]) {
+  return {
+    context: { slot: 1n },
+    value: [
+      {
+        owner: "AddressLookupTab1e1111111111111111111111111",
+        executable: false,
+        lamports: 1n,
+        data: {
+          program: "address-lookup-table",
+          parsed: {
+            type: "lookupTable",
+            info: { addresses },
+          },
+          space: BigInt(56 + 32 * addresses.length),
+        },
+      },
+    ],
+  };
+}
 describe("vault lookup-table reads", () => {
   const lookupTable = "11111111111111111111111111111113";
   const planWithLookupTable: EarnVaultTransactionPlan = {
@@ -510,27 +534,6 @@ describe("vault lookup-table reads", () => {
       owner: ownerAddress,
       fee: { kind: "wallet-pays" },
     });
-  }
-
-  function tableResponse(addresses: readonly string[]) {
-    return {
-      context: { slot: 1n },
-      value: [
-        {
-          owner: "AddressLookupTab1e1111111111111111111111111",
-          executable: false,
-          lamports: 1n,
-          data: {
-            program: "address-lookup-table",
-            parsed: {
-              type: "lookupTable",
-              info: { addresses },
-            },
-            space: BigInt(56 + 32 * addresses.length),
-          },
-        },
-      ],
-    };
   }
 
   describe("sponsored swap simulation", () => {
@@ -589,7 +592,7 @@ describe("vault lookup-table reads", () => {
       if (!probe.ok) throw new Error(probe.error);
       expect(rpc.simulateTransaction.mock.calls[0]?.[1].innerInstructions).toBeUndefined();
       const { lookupTables, blockhash, lastValidBlockHeight } = probe.prepared;
-      const reads = { lookupTables, blockhash, lastValidBlockHeight };
+      const reads = { lookupTables, blockhash, lastValidBlockHeight, version: 0 as const };
       const result = await simulateSwap(
         [
           { index: 0n, instructions: [{ programIdIndex: 6n }] },
@@ -761,6 +764,80 @@ describe("vault lookup-table reads", () => {
   });
 });
 
+describe("v1 vault transactions", () => {
+  const lookupTable = "11111111111111111111111111111113";
+
+  function simulateAt(
+    simulatedPlan: EarnVaultTransactionPlan,
+    allowedVersion: 0 | 1
+  ): ReturnType<typeof simulateVaultPlan> {
+    return simulateVaultPlan({
+      deadline: createVaultDeadline(),
+      expectedAssetIdentity: simulatedPlan.assetIdentity,
+      plan: simulatedPlan,
+      owner: ownerAddress,
+      fee: { kind: "caller-provided", feePayer: feePayerAddress },
+      allowedVersion,
+    });
+  }
+
+  function simulatedMessage() {
+    const transaction = getTransactionDecoder().decode(
+      Buffer.from(simulatedWire.at(-1) ?? "", "base64")
+    );
+    return getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
+  }
+
+  it("simulates and compiles v1 without reading the plan's lookup tables", async () => {
+    const tabled = { ...planForOwner(ownerAddress), lookupTables: [lookupTable] };
+    const simulation = await simulateAt(tabled, 1);
+    if (!simulation.ok) throw new Error(simulation.error);
+    expect(simulation.prepared).toMatchObject({ version: 1, lookupTables: {} });
+    expect(lookupTableSend).not.toHaveBeenCalled();
+    expect(simulatedMessage().version).toBe(1);
+    const unsigned = compileUnsignedVaultTransaction({
+      deadline: createVaultDeadline(),
+      expectedAssetIdentity: tabled.assetIdentity,
+      plan: tabled,
+      owner: ownerAddress,
+      feePayer: feePayerAddress,
+      prepared: simulation.prepared,
+    });
+    const message = getCompiledTransactionMessageDecoder().decode(
+      getTransactionDecoder().decode(unsigned.bytes).messageBytes
+    );
+    expect(message.version).toBe(1);
+  });
+
+  it("fits a plan over the v0 limit into one v1 transaction", async () => {
+    const large: EarnVaultTransactionPlan = {
+      ...planForOwner(ownerAddress),
+      instructions: [
+        {
+          programAddress: "11111111111111111111111111111111",
+          accounts: [{ address: ownerAddress, role: AccountRole.READONLY_SIGNER }],
+          data: Buffer.alloc(1_300).toString("base64"),
+        },
+      ],
+    };
+    await expect(simulateAt(large, 0)).rejects.toBeInstanceOf(VaultTransactionTooLargeError);
+    await expect(simulateAt(large, 1)).resolves.toMatchObject({
+      ok: true,
+      prepared: { version: 1 },
+    });
+  });
+
+  it("stays v0, with its lookup tables, unless every signer takes v1", async () => {
+    lookupTableSend.mockResolvedValue(tableResponse([plan.assetIdentity.depositTokenMint]));
+    const tabled = { ...planForOwner(ownerAddress), lookupTables: [lookupTable] };
+    const simulation = await simulateAt(tabled, 0);
+    if (!simulation.ok) throw new Error(simulation.error);
+    expect(simulation.prepared.version).toBe(0);
+    expect(lookupTableSend).toHaveBeenCalledOnce();
+    expect(simulatedMessage().version).toBe(0);
+  });
+});
+
 describe("strategy execution preparation", () => {
   it("reuses the swap probe's blockhash even when no lookup tables were needed", async () => {
     const input = {
@@ -772,10 +849,10 @@ describe("strategy execution preparation", () => {
     };
     const probe = await simulateVaultPlan(input);
     if (!probe.ok) throw new Error(probe.error);
-    const { lookupTables, blockhash, lastValidBlockHeight } = probe.prepared;
+    const { lookupTables, blockhash, lastValidBlockHeight, version } = probe.prepared;
     const final = await simulateVaultPlan({
       ...input,
-      swapProbe: { lookupTables, blockhash, lastValidBlockHeight },
+      swapProbe: { lookupTables, blockhash, lastValidBlockHeight, version },
     });
     expect(final).toMatchObject({ ok: true, prepared: { blockhash, lastValidBlockHeight } });
     expect(lookupTableSend).not.toHaveBeenCalled();

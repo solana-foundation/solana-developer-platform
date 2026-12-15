@@ -21,7 +21,10 @@ import {
 } from "@sdp/rpc/solana";
 import { parseDecimalAmount } from "@sdp/solana/amount";
 import type { SponsoredSubmitter } from "@sdp/solana/token-2022";
-import { buildTransactionMessageWithFeePayerSigner } from "@sdp/solana/transaction-message";
+import {
+  buildTransactionMessageWithFeePayerSigner,
+  transactionVersionForSigners,
+} from "@sdp/solana/transaction-message";
 import {
   type Address,
   appendTransactionMessageInstructions,
@@ -1101,6 +1104,7 @@ export class MosaicService {
       feePayer,
       lifetime: latestBlockhash,
       instructions,
+      version: transactionVersionForSigners([feePayer, options.updateAuthority]),
     });
   }
 

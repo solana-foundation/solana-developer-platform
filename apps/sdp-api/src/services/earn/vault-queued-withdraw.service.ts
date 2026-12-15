@@ -11,6 +11,7 @@ import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { getTransaction, type ParsedTransaction } from "@sdp/rpc/solana";
 import { compareDecimalAmounts } from "@sdp/solana/amount";
+import type { SdpTransactionVersion } from "@sdp/solana/transaction-message";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { address, type Signature } from "@solana/kit";
 import { getDb } from "@/db/client";
@@ -433,6 +434,7 @@ async function compileWalletPlan(input: {
   memo: { kind: "strategy-withdrawal-request" | "strategy-withdrawal-cancel"; id: string };
   feePayer?: string;
   fee?: VaultFeeMode;
+  allowedTransactionVersion?: SdpTransactionVersion;
 }) {
   const deadline = createVaultDeadline();
   const fee: VaultFeeMode =
@@ -454,6 +456,7 @@ async function compileWalletPlan(input: {
       plan,
       owner,
       fee,
+      allowedVersion: input.allowedTransactionVersion,
     });
     if (!simulation.ok)
       throw badRequest(
@@ -491,6 +494,7 @@ export async function buildWalletQueuedWithdrawalRequest(
     feePayer?: string;
     custodyWalletId?: string;
     fee?: VaultFeeMode;
+    allowedTransactionVersion?: SdpTransactionVersion;
     /** A verified discovery selector is claimed only after signed submission. */
     discoveredStrategyId?: string;
   }
@@ -509,6 +513,7 @@ export async function buildWalletQueuedWithdrawalRequest(
     memo: { kind: "strategy-withdrawal-request", id: transactionId },
     fee: input.fee,
     feePayer,
+    allowedTransactionVersion: input.allowedTransactionVersion,
   });
   const built: WalletQueuedWithdrawalBuiltTransaction = {
     id: transactionId,
@@ -589,6 +594,7 @@ export async function buildWalletQueuedWithdrawalRecovery(
     feePayer?: string;
     custodyWalletId?: string;
     fee?: VaultFeeMode;
+    allowedTransactionVersion?: SdpTransactionVersion;
   }
 ): Promise<WalletQueuedWithdrawalBuiltTransaction> {
   const { environment, cluster } = currentClusterScope();
@@ -634,6 +640,7 @@ export async function buildWalletQueuedWithdrawalRecovery(
     memo: { kind: "strategy-withdrawal-cancel", id: transactionId },
     fee: input.fee,
     feePayer,
+    allowedTransactionVersion: input.allowedTransactionVersion,
   });
   // Persist a live observation, not cancellation intent. The signed action's
   // existing compare-and-set still decides whether submission can proceed.
@@ -688,6 +695,7 @@ export async function buildCurrentRedemptionRelease(
     feePayer?: string;
     custodyWalletId?: string;
     fee?: VaultFeeMode;
+    allowedTransactionVersion?: SdpTransactionVersion;
   }
 ): Promise<WalletQueuedWithdrawalBuiltTransaction> {
   const { position, request } = input;
@@ -718,6 +726,7 @@ export async function buildCurrentRedemptionRelease(
     memo: { kind: "strategy-withdrawal-cancel", id: transactionId },
     fee: input.fee,
     feePayer,
+    allowedTransactionVersion: input.allowedTransactionVersion,
   });
   return createPostgresEarnVaultWithdrawalRequestsRepository(getDb(env)).createWalletTransaction({
     id: transactionId,

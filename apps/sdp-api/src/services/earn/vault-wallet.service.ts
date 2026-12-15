@@ -6,6 +6,7 @@ import {
 import { notImplemented } from "@sdp/earn/errors";
 import type { EarnVaultDepositQuote, EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
+import type { SdpTransactionVersion } from "@sdp/solana/transaction-message";
 import {
   type EarnProviderId,
   earnDepositSlippagePolicy,
@@ -121,6 +122,11 @@ export interface WalletBuildContext {
   custodyWalletId?: string;
   /** Trusted fee mode resolved through the shared sponsorship boundary. */
   fee?: VaultFeeMode;
+  /**
+   * The highest transaction version every signer takes: the custody wallet's
+   * provider, or what the caller said its wallets sign. Defaults to 0.
+   */
+  allowedTransactionVersion?: SdpTransactionVersion;
 }
 
 /** Custody and owner-signed strategy plans share one fee and rent decision. */
@@ -487,7 +493,8 @@ export async function buildWalletDepositTransaction(
         const binding = bindDirectDeposit(
           built,
           transactionId,
-          preparedFeePayer(fee) ?? address(input.ownerAddress)
+          preparedFeePayer(fee) ?? address(input.ownerAddress),
+          input.allowedTransactionVersion
         );
         plan = binding.plan;
         compactedLocally = binding.compact;
@@ -537,9 +544,10 @@ export async function buildWalletDepositTransaction(
         plan,
         ownerAddress: input.ownerAddress,
         fee,
+        allowedVersion: input.allowedTransactionVersion,
       });
-      const { lookupTables, blockhash, lastValidBlockHeight } = probe.prepared;
-      swapProbe = { lookupTables, blockhash, lastValidBlockHeight };
+      const { lookupTables, blockhash, lastValidBlockHeight, version } = probe.prepared;
+      swapProbe = { lookupTables, blockhash, lastValidBlockHeight, version };
       plan = withComputeUnitLimit(plan, bufferedComputeUnitLimit(probe.unitsConsumed));
     }
 
@@ -558,6 +566,7 @@ export async function buildWalletDepositTransaction(
       owner: address(input.ownerAddress),
       fee,
       swapProbe,
+      allowedVersion: input.allowedTransactionVersion,
       sponsoredSwapPrograms: swapLeg && sponsored ? client.sponsoredPrograms(cluster) : undefined,
     }).catch((error: unknown) => {
       // A provider can require the same table even with a full memo. Only
@@ -643,6 +652,7 @@ async function probeSwapComputeUnits(input: {
   plan: EarnVaultTransactionPlan;
   ownerAddress: string;
   fee: VaultFeeMode;
+  allowedVersion: SdpTransactionVersion | undefined;
 }) {
   const probe = await simulateVaultPlan({
     deadline: input.deadline,
@@ -650,6 +660,7 @@ async function probeSwapComputeUnits(input: {
     plan: withComputeUnitLimit(input.plan, MAX_COMPUTE_UNIT_LIMIT),
     owner: address(input.ownerAddress),
     fee: input.fee,
+    allowedVersion: input.allowedVersion,
   });
   if (!probe.ok) throwDepositSimulationRefusal(probe, true, "probe");
   return probe;
@@ -763,6 +774,7 @@ export async function buildWalletWithdrawalTransaction(
       plan,
       owner: address(input.ownerAddress),
       fee,
+      allowedVersion: input.allowedTransactionVersion,
     });
     if (!simulation.ok) {
       getLogger().error(

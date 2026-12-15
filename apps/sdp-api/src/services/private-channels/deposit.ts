@@ -23,7 +23,10 @@
 
 import { getRecentBlockhash, sendTransaction } from "@sdp/rpc/solana";
 import { parseDecimalAmount } from "@sdp/solana/amount";
-import { buildTransactionMessageWithFeePayerSigner } from "@sdp/solana/transaction-message";
+import {
+  buildTransactionMessageWithFeePayerSigner,
+  transactionVersionForSigners,
+} from "@sdp/solana/transaction-message";
 import {
   getDepositInstructionAsync,
   PRIVATE_CHANNEL_ESCROW_PROGRAM_ADDRESS,
@@ -152,6 +155,7 @@ async function broadcastDeposit(input: {
     feePayer: signer,
     lifetime: { blockhash, lastValidBlockHeight },
     instructions: [depositIx],
+    version: transactionVersionForSigners([signer]),
   });
 
   // The custody wallet is the only signer (payer + user); fully sign and broadcast.

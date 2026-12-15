@@ -9,7 +9,10 @@ import {
 } from "@sdp/rpc/solana";
 import { assertValidAddress } from "@sdp/solana/address";
 import { formatDecimalAmount, parseTokenAmount } from "@sdp/solana/amount";
-import { buildTransactionMessage } from "@sdp/solana/transaction-message";
+import {
+  buildTransactionMessage,
+  transactionVersionForSigners,
+} from "@sdp/solana/transaction-message";
 import type { Action } from "@sdp/types/actions";
 import {
   isRampTransferType,
@@ -905,6 +908,7 @@ async function executeSponsoredTransfer(
       feePayer,
       lifetime: { blockhash, lastValidBlockHeight },
       instructions,
+      version: transactionVersionForSigners([signer]),
     }),
     (m) => addSignersToTransactionMessage([signer], m)
   );

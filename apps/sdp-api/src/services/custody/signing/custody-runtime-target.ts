@@ -1,7 +1,9 @@
 import { proposesInsteadOfSigning } from "@sdp/custody/client";
 import type { CreatedWallet } from "@sdp/custody/provider";
 import { SigningError } from "@sdp/custody/signing";
+import { declareSignerTransactionVersion } from "@sdp/solana/transaction-message";
 import {
+  CUSTODY_PROVIDER_MAX_TRANSACTION_VERSION,
   CUSTODY_PROVIDERS,
   type CustodyConnectionCheckStatus,
   type CustodyConnectionLifecycle,
@@ -705,12 +707,16 @@ export class CustodyRuntimeTargets {
       credential,
     };
     // A new signer per resolution, under the wallet row's address: Kit refuses two signer objects
-    // for one address in a transaction, so a flow uses the one it resolved.
-    return makeSigner({
-      wallet: { walletId: target.wallet.walletId, address: target.wallet.publicKey },
-      admit: admissionCheck(decide, context),
-      timeoutMs: custodySigningTimeoutMs(this.env),
-    });
+    // for one address in a transaction, so a flow uses the one it resolved. It carries the highest
+    // transaction version its provider signs, which the shared message builder reads.
+    return declareSignerTransactionVersion(
+      await makeSigner({
+        wallet: { walletId: target.wallet.walletId, address: target.wallet.publicKey },
+        admit: admissionCheck(decide, context),
+        timeoutMs: custodySigningTimeoutMs(this.env),
+      }),
+      CUSTODY_PROVIDER_MAX_TRANSACTION_VERSION[target.provider]
+    );
   }
 
   /**

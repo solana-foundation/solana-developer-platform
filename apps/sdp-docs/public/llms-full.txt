@@ -36293,6 +36293,16 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
+          - **`maxSupportedTransactionVersion`** · `number`
+
+            Optional. The highest Solana transaction version the signing wallets accept: 0 (the default) or 1. With 1, SDP returns a v1 transaction when one fits and a v0 transaction otherwise. Ignored for an SDP custody wallet, whose provider decides.
+
+            Any of:
+
+            - **number** · always `0`
+
+            - **number** · always `1`
+
         - **kind: "earn.withdraw"**
 
           - **`kind`** · `string` · required · always `earn.withdraw`
@@ -36332,6 +36342,16 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`slippageBps`** · `integer` · min 0 · max 500
 
           - **`feePayer`** · `string` · min length 1 · max length 256
+
+          - **`maxSupportedTransactionVersion`** · `number`
+
+            Optional. The highest Solana transaction version the signing wallets accept: 0 (the default) or 1. With 1, SDP returns a v1 transaction when one fits and a v0 transaction otherwise. Ignored for an SDP custody wallet, whose provider decides.
+
+            Any of:
+
+            - **number** · always `0`
+
+            - **number** · always `1`
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -36996,6 +37016,16 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
+          - **`maxSupportedTransactionVersion`** · `number`
+
+            Optional. The highest Solana transaction version the signing wallets accept: 0 (the default) or 1. With 1, SDP returns a v1 transaction when one fits and a v0 transaction otherwise. Ignored for an SDP custody wallet, whose provider decides.
+
+            Any of:
+
+            - **number** · always `0`
+
+            - **number** · always `1`
+
         - **kind: "earn.withdraw"**
 
           - **`kind`** · `string` · required · always `earn.withdraw`
@@ -37035,6 +37065,16 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`slippageBps`** · `integer` · min 0 · max 500
 
           - **`feePayer`** · `string` · min length 1 · max length 256
+
+          - **`maxSupportedTransactionVersion`** · `number`
+
+            Optional. The highest Solana transaction version the signing wallets accept: 0 (the default) or 1. With 1, SDP returns a v1 transaction when one fits and a v0 transaction otherwise. Ignored for an SDP custody wallet, whose provider decides.
+
+            Any of:
+
+            - **number** · always `0`
+
+            - **number** · always `1`
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -37738,6 +37778,16 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
+          - **`maxSupportedTransactionVersion`** · `number`
+
+            Optional. The highest Solana transaction version the signing wallets accept: 0 (the default) or 1. With 1, SDP returns a v1 transaction when one fits and a v0 transaction otherwise. Ignored for an SDP custody wallet, whose provider decides.
+
+            Any of:
+
+            - **number** · always `0`
+
+            - **number** · always `1`
+
         - **kind: "earn.withdraw"**
 
           - **`kind`** · `string` · required · always `earn.withdraw`
@@ -37777,6 +37827,16 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
           - **`slippageBps`** · `integer` · min 0 · max 500
 
           - **`feePayer`** · `string` · min length 1 · max length 256
+
+          - **`maxSupportedTransactionVersion`** · `number`
+
+            Optional. The highest Solana transaction version the signing wallets accept: 0 (the default) or 1. With 1, SDP returns a v1 transaction when one fits and a v0 transaction otherwise. Ignored for an SDP custody wallet, whose provider decides.
+
+            Any of:
+
+            - **number** · always `0`
+
+            - **number** · always `1`
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -38364,6 +38424,16 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
+          - **`maxSupportedTransactionVersion`** · `number`
+
+            Optional. The highest Solana transaction version the signing wallets accept: 0 (the default) or 1. With 1, SDP returns a v1 transaction when one fits and a v0 transaction otherwise. Ignored for an SDP custody wallet, whose provider decides.
+
+            Any of:
+
+            - **number** · always `0`
+
+            - **number** · always `1`
+
         - **kind: "earn.withdraw"**
 
           - **`kind`** · `string` · required · always `earn.withdraw`
@@ -38403,6 +38473,16 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
           - **`slippageBps`** · `integer` · min 0 · max 500
 
           - **`feePayer`** · `string` · min length 1 · max length 256
+
+          - **`maxSupportedTransactionVersion`** · `number`
+
+            Optional. The highest Solana transaction version the signing wallets accept: 0 (the default) or 1. With 1, SDP returns a v1 transaction when one fits and a v0 transaction otherwise. Ignored for an SDP custody wallet, whose provider decides.
+
+            Any of:
+
+            - **number** · always `0`
+
+            - **number** · always `1`
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -38935,6 +39015,16 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
+          - **`maxSupportedTransactionVersion`** · `number`
+
+            Optional. The highest Solana transaction version the signing wallets accept: 0 (the default) or 1. With 1, SDP returns a v1 transaction when one fits and a v0 transaction otherwise. Ignored for an SDP custody wallet, whose provider decides.
+
+            Any of:
+
+            - **number** · always `0`
+
+            - **number** · always `1`
+
         - **kind: "earn.withdraw"**
 
           - **`kind`** · `string` · required · always `earn.withdraw`
@@ -38974,6 +39064,16 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`slippageBps`** · `integer` · min 0 · max 500
 
           - **`feePayer`** · `string` · min length 1 · max length 256
+
+          - **`maxSupportedTransactionVersion`** · `number`
+
+            Optional. The highest Solana transaction version the signing wallets accept: 0 (the default) or 1. With 1, SDP returns a v1 transaction when one fits and a v0 transaction otherwise. Ignored for an SDP custody wallet, whose provider decides.
+
+            Any of:
+
+            - **number** · always `0`
+
+            - **number** · always `1`
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -39519,6 +39619,16 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
+          - **`maxSupportedTransactionVersion`** · `number`
+
+            Optional. The highest Solana transaction version the signing wallets accept: 0 (the default) or 1. With 1, SDP returns a v1 transaction when one fits and a v0 transaction otherwise. Ignored for an SDP custody wallet, whose provider decides.
+
+            Any of:
+
+            - **number** · always `0`
+
+            - **number** · always `1`
+
         - **kind: "earn.withdraw"**
 
           - **`kind`** · `string` · required · always `earn.withdraw`
@@ -39558,6 +39668,16 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
           - **`slippageBps`** · `integer` · min 0 · max 500
 
           - **`feePayer`** · `string` · min length 1 · max length 256
+
+          - **`maxSupportedTransactionVersion`** · `number`
+
+            Optional. The highest Solana transaction version the signing wallets accept: 0 (the default) or 1. With 1, SDP returns a v1 transaction when one fits and a v0 transaction otherwise. Ignored for an SDP custody wallet, whose provider decides.
+
+            Any of:
+
+            - **number** · always `0`
+
+            - **number** · always `1`
 
           - **`route`** · `string` · min length 1 · max length 256
 
@@ -40117,6 +40237,16 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
+          - **`maxSupportedTransactionVersion`** · `number`
+
+            Optional. The highest Solana transaction version the signing wallets accept: 0 (the default) or 1. With 1, SDP returns a v1 transaction when one fits and a v0 transaction otherwise. Ignored for an SDP custody wallet, whose provider decides.
+
+            Any of:
+
+            - **number** · always `0`
+
+            - **number** · always `1`
+
         - **kind: "earn.withdraw"**
 
           - **`kind`** · `string` · required · always `earn.withdraw`
@@ -40156,6 +40286,16 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
           - **`slippageBps`** · `integer` · min 0 · max 500
 
           - **`feePayer`** · `string` · min length 1 · max length 256
+
+          - **`maxSupportedTransactionVersion`** · `number`
+
+            Optional. The highest Solana transaction version the signing wallets accept: 0 (the default) or 1. With 1, SDP returns a v1 transaction when one fits and a v0 transaction otherwise. Ignored for an SDP custody wallet, whose provider decides.
+
+            Any of:
+
+            - **number** · always `0`
+
+            - **number** · always `1`
 
           - **`route`** · `string` · min length 1 · max length 256
 

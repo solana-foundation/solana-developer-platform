@@ -1,4 +1,7 @@
-import { buildTransactionMessageWithFeePayerSigner } from "@sdp/solana/transaction-message";
+import {
+  buildTransactionMessageWithFeePayerSigner,
+  transactionVersionForSigners,
+} from "@sdp/solana/transaction-message";
 import {
   getMintDetails,
   getRemoveAuthorityTransaction,
@@ -36,6 +39,7 @@ export async function buildAuthorityTransaction(
         feePayer: input.payer,
         lifetime: blockhash,
         instructions: [instruction],
+        version: transactionVersionForSigners([input.payer, input.currentAuthority]),
       });
     }
   }

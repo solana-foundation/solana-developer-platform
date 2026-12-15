@@ -262,7 +262,13 @@ describe("sponsored queued withdrawal packet size", () => {
           plan,
           owner: OWNER,
           feePayer: SPONSOR,
-          prepared: { plan, lookupTables: {}, blockhash: BLOCKHASH, lastValidBlockHeight: 200n },
+          prepared: {
+            plan,
+            lookupTables: {},
+            version: 0,
+            blockhash: BLOCKHASH,
+            lastValidBlockHeight: 200n,
+          },
         })
       );
     } catch (error) {

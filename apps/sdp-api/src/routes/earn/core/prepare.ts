@@ -6,6 +6,8 @@ import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { getTransactionNetworkFee } from "@sdp/rpc/solana";
 import { formatDecimalAmount } from "@sdp/solana/amount";
+import type { SdpTransactionVersion } from "@sdp/solana/transaction-message";
+import { CUSTODY_PROVIDER_MAX_TRANSACTION_VERSION } from "@sdp/types/custody";
 import {
   EARN_WITHDRAWAL_ROUTE_UNAVAILABLE,
   type EarnWithdrawalExitRouteId,
@@ -342,9 +344,22 @@ async function strategySigning(
   movement: MovementOf<"earn">,
   provider: EarnProviderId | undefined,
   swapFundedDeposit = false
-): Promise<{ custodyWalletId?: string; fee?: VaultFeeMode; feePayer?: string }> {
-  if (source.wallet === null) return { feePayer: intent.feePayer };
+): Promise<{
+  custodyWalletId?: string;
+  fee?: VaultFeeMode;
+  feePayer?: string;
+  allowedTransactionVersion: SdpTransactionVersion;
+}> {
+  // The caller's own wallets sign: their version is the one the caller declared, v0 unless it
+  // did. A custody wallet signs through its provider, so SDP knows; the sponsor signs either.
+  if (source.wallet === null)
+    return {
+      feePayer: intent.feePayer,
+      allowedTransactionVersion: intent.maxSupportedTransactionVersion ?? 0,
+    };
   const custodyWalletId = source.wallet.id;
+  const allowedTransactionVersion =
+    CUSTODY_PROVIDER_MAX_TRANSACTION_VERSION[source.wallet.provider];
   const fee = await resolveVaultSponsorship(c.env, {
     movement,
     provider,
@@ -353,7 +368,7 @@ async function strategySigning(
     walletId: custodyWalletId,
     deadline: createVaultDeadline(),
   });
-  return { custodyWalletId, fee };
+  return { custodyWalletId, fee, allowedTransactionVersion };
 }
 
 async function prepareDepositAction(

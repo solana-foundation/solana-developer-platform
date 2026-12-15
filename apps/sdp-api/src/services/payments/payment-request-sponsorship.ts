@@ -4,7 +4,10 @@ import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { getRecentBlockhash } from "@sdp/rpc/solana";
 import { assertValidAddress } from "@sdp/solana/address";
-import { buildTransactionMessage } from "@sdp/solana/transaction-message";
+import {
+  buildTransactionMessage,
+  transactionVersionForSigners,
+} from "@sdp/solana/transaction-message";
 import {
   isPayablePaymentRequestStatus,
   isPaymentRequestPayableAt,
@@ -468,6 +471,8 @@ async function buildPaymentTransaction(params: {
     feePayer,
     lifetime: { blockhash, lastValidBlockHeight },
     instructions,
+    // The payer's own wallet signs; nothing says which versions it accepts.
+    version: transactionVersionForSigners([params.payer]),
   });
   const txBytes = new Uint8Array(getTransactionEncoder().encode(compileTransaction(message)));
   return getBase64Decoder().decode(txBytes);
