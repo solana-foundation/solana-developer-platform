@@ -94,6 +94,7 @@ export interface OperationAttempt {
   signature: string | null;
   lastValidBlockHeight: string | null;
   executionLane: (typeof CUSTODY_EXECUTION_LANES)[number];
+  executionRefusal: Operation["error"];
   dispatchStartedAt: string | null;
   executionRequestedAt: string | null;
   /** Audit admission is linked atomically with this action's queue request. */
@@ -244,6 +245,7 @@ const attemptRowSchema = z.object({
   signature: z.string().nullable(),
   last_valid_block_height: z.string().nullable(),
   execution_lane: z.enum(CUSTODY_EXECUTION_LANES),
+  execution_refusal: operationSchema.shape.error,
   dispatch_started_at: z.string().nullable(),
   execution_requested_at: z.string().nullable(),
   audit_intent_id: z.string().nullable(),
@@ -407,6 +409,7 @@ function parseAttempt(value: unknown): OperationAttempt {
     signature: row.signature,
     lastValidBlockHeight: row.last_valid_block_height,
     executionLane: row.execution_lane,
+    executionRefusal: row.execution_refusal,
     dispatchStartedAt: row.dispatch_started_at,
     executionRequestedAt: row.execution_requested_at,
     auditIntentId: row.audit_intent_id,
@@ -1113,19 +1116,26 @@ export function createOperationsRepository(db: DatabaseClient) {
         const row = await requireClaim(tx, scope, claim);
         const attempt = await currentAttempt(tx, scope, row.operation);
         if (attempt === null) throw internalError("Operation attempt is missing");
+        const error = operationSchema.shape.error.parse(refusal ?? null);
         const updated = await tx.queryOne(
-          `UPDATE operation_attempts SET observation_only = TRUE WHERE id = ? AND ${scopeSql} RETURNING *`,
-          [attempt.id, ...scopeValues(scope)]
+          `UPDATE operation_attempts SET observation_only = TRUE,
+            execution_refusal = CASE WHEN execution_lane = 'async'
+              THEN COALESCE(execution_refusal, ?::jsonb) ELSE execution_refusal END
+           WHERE id = ? AND ${scopeSql} RETURNING *`,
+          [sqlJson(error), attempt.id, ...scopeValues(scope)]
         );
-        if (refusal !== undefined) {
-          const error = operationSchema.shape.error.parse(refusal);
+        if (error !== null) {
+          // Only an owner's explicit cancellation sets cancel_requested_at.
+          // A revoked approval must disappear even if the next provider read fails.
           await tx.execute(
             `UPDATE operations SET error=?::jsonb, updated_at=sdp_iso_now(),
-              cancel_requested_at = CASE WHEN ? = 'async' THEN COALESCE(cancel_requested_at, sdp_iso_now()) ELSE cancel_requested_at END
+              next_action = CASE WHEN ? = 'async' AND next_action ->> 'type' = 'sign_in_provider'
+                THEN ?::jsonb ELSE next_action END
             WHERE id=? AND ${scopeSql}`,
             [
               JSON.stringify(error),
               attempt.executionLane,
+              JSON.stringify({ type: "wait", reason: "Waiting for custody cancellation" }),
               claim.operation.id,
               ...scopeValues(scope),
             ]
@@ -1166,6 +1176,9 @@ export function createOperationsRepository(db: DatabaseClient) {
       const { operation } = await requireClaim(tx, scope, claim);
       if (operation.cancelRequestedAt !== null)
         throw conflict("Custody execution was cancelled before dispatch");
+      const attempt = await currentAttempt(tx, scope, operation);
+      if (attempt === null || attempt.executionRefusal !== null)
+        throw conflict("Custody execution is no longer authorized");
     },
 
     /** The first reservation atomically assigns the async lane. A second one must roll back. */

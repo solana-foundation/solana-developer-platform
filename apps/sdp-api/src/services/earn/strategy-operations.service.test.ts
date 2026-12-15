@@ -341,6 +341,7 @@ beforeEach(async () => {
       signature: null,
       lastValidBlockHeight: null,
       executionLane: "sync",
+      executionRefusal: null,
       dispatchStartedAt: null,
       executionRequestedAt: null,
       auditIntentId: null,
@@ -575,7 +576,8 @@ describe("asynchronous operation execution", () => {
 
   it("keeps the original async deposit refusal while observing and cancelling a pending request", async () => {
     const refusal = { code: "DEPOSIT_REFUSED", message: "Strategy no longer accepts deposits" };
-    claim.operation.error = refusal;
+    claim.attempt.executionRefusal = refusal;
+    claim.operation.error = { code: "SERVICE_UNAVAILABLE", message: "Provider read timed out" };
     claim.attempt.observationOnly = true;
     const row = pendingAsyncRow();
     const handle = asyncProvider(row);
@@ -900,7 +902,8 @@ describe("asynchronous operation execution", () => {
 
   it("alerts when a refused execution lands after cancellation was requested", async () => {
     const fatal = vi.spyOn(getLogger(), "fatal").mockImplementation(() => {});
-    claim.operation.error = { code: "SIGNING_REJECTED", message: "Access withdrawn" };
+    claim.attempt.executionRefusal = { code: "SIGNING_REJECTED", message: "Access withdrawn" };
+    claim.operation.error = { code: "SERVICE_UNAVAILABLE", message: "Provider read timed out" };
     claim.operation.cancelRequestedAt = claim.operation.updatedAt;
     asyncProvider({
       ...pendingAsyncRow(),

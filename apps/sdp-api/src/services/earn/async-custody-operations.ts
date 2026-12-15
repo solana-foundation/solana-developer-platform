@@ -65,11 +65,7 @@ export async function advanceAsyncEarnOperation(input: {
     unsignedTransaction: built.unsigned_transaction,
     approvalDeadline: () => earnApprovalDeadline(claim),
     admit: input.admit,
-    recordedRefusal:
-      claim.operation.error?.code === "DEPOSIT_REFUSED" ||
-      claim.operation.error?.code === "SIGNING_REJECTED"
-        ? claim.operation.error
-        : null,
+    recordedRefusal: claim.attempt.executionRefusal,
     reserve: async (transaction, executionId) => {
       switch (built.movement) {
         case "earn.deposit":

@@ -209,6 +209,7 @@ beforeEach(async () => {
       signature: getSignatureFromTransaction(authorized),
       lastValidBlockHeight: "100",
       executionLane: "sync",
+      executionRefusal: null,
       dispatchStartedAt: null,
       executionRequestedAt: timestamp,
       auditIntentId: "audit",
