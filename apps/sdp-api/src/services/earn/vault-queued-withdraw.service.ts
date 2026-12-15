@@ -38,7 +38,7 @@ import {
 } from "@/lib/idempotency";
 import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
-import { verifyEarnTransactionSubmission } from "./async-custody";
+import { type EarnTransactionDispatch, verifyEarnTransactionSubmission } from "./async-custody";
 import { mustObserveCustodySignature } from "./async-custody-observation";
 import {
   resolveVaultParRedemptionClient,
@@ -834,19 +834,15 @@ const QUEUED_ACTION_MOVEMENTS = {
 
 export async function submitWalletQueuedWithdrawalAction(
   env: Env,
-  input: {
+  input: EarnTransactionDispatch & {
     actor: QueuedWithdrawalActor;
     transactionId: string;
-    signedTransaction: string;
     clientRequestId: string;
     action: "request" | "cancel";
     custodyWalletId?: string | null;
     allowDiscoveredPosition?: boolean;
     /** Only the durable operation worker may consume operation-only builds. */
     allowOperationBuild?: boolean;
-    /** Observation recovery may persist bytes already seen on chain. */
-    broadcast?: boolean;
-    asyncExecutionId?: string;
   }
 ): Promise<QueuedWithdrawalMutationResult> {
   const build = await requireWalletBuild(env, input);

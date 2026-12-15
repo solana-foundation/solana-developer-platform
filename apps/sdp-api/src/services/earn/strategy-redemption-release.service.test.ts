@@ -436,6 +436,36 @@ describe("current Hastra redemption release", () => {
     expect(absent).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])(
+    "uses complete wallet logs or retries missing logs (cached %s)",
+    async (cached) => {
+      const logs = cancelledLogs(50_000_000n);
+      const read = vi.fn(async () => receiptWithLogs(logs));
+      const walletReceipt = { slot: "392", blockTime: "1800000100", logs: cached ? logs : [] };
+      const result = await scoped(() =>
+        advanceCurrentRedemptionRelease(env, scope, { ...claim, walletReceipt }, absence, read)
+      );
+      expect(result.status).toBe("completed");
+      expect(read).toHaveBeenCalledTimes(cached ? 0 : 1);
+    }
+  );
+
+  it("cannot expire an observed wallet release when the provider logs disappear", async () => {
+    build.release_absence_observed_at = new Date(Date.now() - 31_000).toISOString();
+    const result = await scoped(() =>
+      advanceCurrentRedemptionRelease(
+        env,
+        scope,
+        { ...claim, walletReceipt: { slot: "392", blockTime: null } },
+        absence,
+        async () => null,
+        expiredHeight
+      )
+    );
+    expect(result.status).toBe("settling");
+    expect(absence.unsentVerdict).not.toHaveBeenCalled();
+  });
+
   it("records the first finalized miss after expiry without failing", async () => {
     const absent = vi
       .spyOn(repository, "recordCurrentRedemptionReleaseAbsent")

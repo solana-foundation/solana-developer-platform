@@ -100,7 +100,9 @@ On a replayed preparation, read `GET /v1/operations/{operationId}` for the
 current state. When `nextAction.type` is `sign_transaction`, have the
 customer's wallet [sign](https://solana.com/docs/core/transactions) the exact
 v0 transaction in `nextAction.transaction` before the network passes
-`lastValidBlockHeight`. SDP broadcasts it after you submit.
+`lastValidBlockHeight`. SDP broadcasts it after you submit. If the
+[wallet already broadcast it](/docs/earn/integration-details#wallet-broadcasts),
+skip to step 3.
 
 Send the signed transaction, base64-encoded, to
 `POST /v1/operations/{operationId}/submit` with the operation's `actionId` and

@@ -1066,13 +1066,21 @@ carry the exact-claim FK onto (vault, owner) the way custody movements do onto
   non-custodial answer — the chain cannot attribute fungible shares to SDP
   movements — and the per-wallet read surface (PRO-1724) inherits it as a
   documented property, not a bug.
-- **A partner that broadcasts itself and never submits leaves the movement
-  unledgered.** The contract requires submission through SDP; the memo-bound
-  build id makes such a transaction attributable after the fact, but nothing
-  writes the row.
-- **An unconsumed build is inert garbage** that expires with its blockhash; rows
-  accumulate until a cleanup sweep exists. Nothing reads them but their own
-  submit.
+- **Direct owner broadcasts originally required a later submission** to enter
+  the ledger. The wallet broadcast addendum below supersedes this limitation.
+
+### Wallet broadcasts (2026-12-15)
+
+New owner preparations schedule a bounded check of finalized wallet history.
+A memo or provider event signer locates candidates. Only the exact prepared
+message with every required signature can claim the current action. An accepted
+submission wins. Otherwise the worker records the receipt under an irreversible
+observation restriction and uses the ordinary settlement rules. A failed
+transaction cannot create a movement. A missed scan never proves nonexecution.
+
+Idle scans cost no RPC calls. A nonempty batch reads one finalized chain height,
+one signature page per distinct address and cursor, and up to three candidate
+receipts per preparation. Preparation, polling and submission add no RPC calls.
 
 ## Addendum — 2026-08-31 Wallets: per-owner reads and the earned figure (PRO-1772)
 

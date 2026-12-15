@@ -37,24 +37,30 @@ import type { Env } from "@/types/env";
  */
 export const MAX_CUSTODY_EXECUTION_FEE_LAMPORTS = 1_000_000;
 
+type ReceiptEvidence = "receipt" | "timestamp" | "events";
+
+export function hasFinalizedEvidence(context: CustodyFinalizedContext, evidence: ReceiptEvidence) {
+  return (
+    (evidence === "receipt" || context.blockTime !== null) &&
+    (evidence !== "events" || (context.logs !== undefined && context.logs.length > 0))
+  );
+}
+
 /** Reads finalized chain bytes for accounting only. These bytes must never enter an SDP broadcaster. */
 export async function verifiedAsyncTransactionReceipt(
   env: Env,
   row: CustodyAsyncTransactionRow,
-  evidence: "receipt" | "timestamp" | "events" = "receipt"
+  evidence: ReceiptEvidence = "receipt"
 ) {
   if (row.status !== "completed" || row.signature === null)
     throw conflict("Custody execution has not completed");
   if (row.verification_status === "refused") throw custodyExecutionRefused();
   if (row.verification_status === "failed")
     throw transactionFailed("The custody transaction failed on chain");
-  const complete = (context: CustodyFinalizedContext) =>
-    (evidence === "receipt" || context.blockTime !== null) &&
-    (evidence !== "events" || (context.logs !== undefined && context.logs.length > 0));
   if (
     row.verification_status === "verified" &&
     row.finalized_context !== null &&
-    complete(row.finalized_context)
+    hasFinalizedEvidence(row.finalized_context, evidence)
   )
     return {
       transaction: row.verified_transaction,
@@ -81,13 +87,17 @@ export async function verifiedAsyncTransactionReceipt(
     );
   const { wire } = fresh;
   const { blockHeight, context } = await fresh.finalizedContext(evidence);
-  if (!complete(context)) throw serviceUnavailable("Waiting for finalized custody evidence");
+  if (!hasFinalizedEvidence(context, evidence))
+    throw serviceUnavailable("Waiting for finalized custody evidence");
   const recorded = await repository.verified(row, wire, blockHeight, context);
   if (recorded.verification_status !== "verified")
     throw conflict("Finalized custody evidence disagrees with the recorded receipt");
   if (recorded.verified_transaction !== wire || recorded.executed_block_height !== blockHeight)
     throw conflict("Finalized custody receipt changed");
-  if (recorded.finalized_context === null || !complete(recorded.finalized_context))
+  if (
+    recorded.finalized_context === null ||
+    !hasFinalizedEvidence(recorded.finalized_context, evidence)
+  )
     throw serviceUnavailable("Waiting for finalized execution context");
   return {
     transaction: recorded.verified_transaction,
@@ -153,7 +163,7 @@ export async function inspectFinalizedCustodyExecution(row: CustodyAsyncTransact
     kind: "matched" as const,
     feeLamports: receipt.meta.fee.toString(),
     wire,
-    async finalizedContext(evidence: "receipt" | "timestamp" | "events") {
+    async finalizedContext(evidence: ReceiptEvidence) {
       const block = await rpc
         .getBlock(receipt.slot, {
           commitment: "finalized",

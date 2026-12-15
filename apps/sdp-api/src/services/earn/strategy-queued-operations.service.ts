@@ -31,6 +31,7 @@ import {
 import { badRequest, conflict, internalError, notFound } from "@/lib/errors";
 import { logEvent } from "@/runtime/money-path-events";
 import type { Env } from "@/types/env";
+import type { EarnTransactionDispatch } from "./async-custody";
 import { isEarnDirectWithdrawalConfigured, resolveEarnExecutionClient } from "./execution-registry";
 import { earnRuntime } from "./runtime";
 import { StrategyOutputTooSmallError, strategyOutputFloor } from "./strategy-terms";
@@ -714,15 +715,11 @@ export async function requirePreparedQueuedStrategyTransaction(
  */
 export async function submitPreparedQueuedStrategyAction(
   env: Env,
-  input: {
+  input: EarnTransactionDispatch & {
     actor: QueuedWithdrawalActor;
     custodyWalletId: string | null;
     transactionId: string;
-    signedTransaction: string;
     clientRequestId: string;
-    /** False only when operation recovery has already observed this signature. */
-    broadcast?: boolean;
-    asyncExecutionId?: string;
   }
 ) {
   const build = await requirePreparedQueuedStrategyTransaction(

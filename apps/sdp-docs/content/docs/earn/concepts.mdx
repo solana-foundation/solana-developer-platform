@@ -23,7 +23,8 @@ transaction works. Some real-world-asset funds accept only
 
 The wallet must sign the transaction exactly as SDP built it, or SDP rejects it.
 SDP broadcasts nothing until you call `/submit`, and then only the transaction
-you reviewed.
+you reviewed. If the [wallet broadcasts it](/docs/earn/integration-details#wallet-broadcasts),
+SDP can track it after finalization.
 
 `completed` means SDP verified the outcome. For a withdrawal, that's a payout
 or a [recovery](/docs/earn/integration-details#recover-expired-withdrawal-escrow),

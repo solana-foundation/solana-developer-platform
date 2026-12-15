@@ -1,4 +1,5 @@
 import { SigningError } from "@sdp/custody/signing";
+import * as kaminoReceipt from "@sdp/kamino/deposit-receipt";
 import { RpcUnavailableError } from "@sdp/rpc/errors";
 import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
@@ -25,6 +26,7 @@ import {
   wellKnownMint,
 } from "@sdp/types/well-known-tokens";
 import {
+  AccountRole,
   address,
   appendTransactionMessageInstruction,
   blockhash,
@@ -33,6 +35,9 @@ import {
   createTransactionMessage,
   generateKeyPair,
   getAddressFromPublicKey,
+  getBase58Decoder,
+  getSignatureFromTransaction,
+  getTransactionDecoder,
   getTransactionEncoder,
   partiallySignTransaction,
   pipe,
@@ -83,10 +88,12 @@ import type {
   WalletWithdrawalBuildInput,
 } from "@/services/earn/vault-wallet.service";
 import * as vaultWallet from "@/services/earn/vault-wallet.service";
+import { observeEarnWalletBroadcasts } from "@/services/earn/wallet-broadcasts";
+import { reconcileEarnVaultMovements } from "@/services/jobs/reconcile-earn-vault-movements";
 import * as operationsService from "@/services/operations.service";
 import * as sponsorshipService from "@/services/sponsorship.service";
 import { clerkHeaders } from "@/test/helpers/clerk";
-import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
+import { epochInfoResult, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
 import {
@@ -94,6 +101,7 @@ import {
   spyOnCustodyTransactionHandle,
 } from "@/test/helpers/custody-runtime-targets";
 import { keychainTestSigner } from "@/test/helpers/custody-signer";
+import { deferred } from "@/test/helpers/deferred";
 import {
   type EarnAuthzTenant,
   type EarnTestApiKey,
@@ -353,11 +361,18 @@ let unsigned: string;
 let signed: string;
 let requestEnv: Env = env;
 
-async function transaction(message: string) {
+async function transaction(
+  message: string,
+  { eventSigner, feePayer }: { eventSigner?: CryptoKeyPair; feePayer?: CryptoKeyPair } = {}
+) {
+  const payer = feePayer ? await getAddressFromPublicKey(feePayer.publicKey) : address(owner);
+  const extraSigner = eventSigner
+    ? await getAddressFromPublicKey(eventSigner.publicKey)
+    : feePayer && address(owner);
   const compiled = compileTransaction(
     pipe(
       createTransactionMessage({ version: 0 }),
-      (value) => setTransactionMessageFeePayer(address(owner), value),
+      (value) => setTransactionMessageFeePayer(payer, value),
       (value) =>
         setTransactionMessageLifetimeUsingBlockhash(
           { blockhash: blockhash("11111111111111111111111111111111"), lastValidBlockHeight: 100n },
@@ -366,17 +381,23 @@ async function transaction(message: string) {
       (value) =>
         appendTransactionMessageInstruction(
           {
-            programAddress: MEMO_PROGRAM_ADDRESS,
-            accounts: [],
+            programAddress: eventSigner ? address(VAULT) : MEMO_PROGRAM_ADDRESS,
+            accounts: extraSigner
+              ? [{ address: extraSigner, role: AccountRole.READONLY_SIGNER }]
+              : [],
             data: new TextEncoder().encode(message),
           },
           value
         )
     )
   );
-  const authorized = await partiallySignTransaction([keyPair], compiled);
+  const prepared = eventSigner ? await partiallySignTransaction([eventSigner], compiled) : compiled;
+  const authorized = await partiallySignTransaction(
+    feePayer ? [keyPair, feePayer] : [keyPair],
+    prepared
+  );
   return {
-    unsigned: Buffer.from(getTransactionEncoder().encode(compiled)).toString("base64"),
+    unsigned: Buffer.from(getTransactionEncoder().encode(prepared)).toString("base64"),
     signed: Buffer.from(getTransactionEncoder().encode(authorized)).toString("base64"),
   };
 }
@@ -478,6 +499,7 @@ beforeEach(async () => {
         denomination: input.tokenMint,
         amountRequested: swap?.minOutAmount ?? input.amount,
         minSharesOut: "1",
+        feePayer: input.feePayer,
         createsShareAccount: false,
         unsignedTransaction: unsigned,
         lastValidBlockHeight: "100",
@@ -563,6 +585,12 @@ const action = (operation: Operation, signedTransaction = signed) => ({
   version: operation.version,
   signedTransaction,
 });
+
+function reconcile(environment: SdpEnvironment = "sandbox") {
+  return runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
+    runInClusterScope({ projectId: null, environment }, () => reconcileOperations(env))
+  );
+}
 
 async function unfinishedCounts() {
   return getDb(env).queryOne<{ movements: number; positions: number }>(
@@ -1027,11 +1055,7 @@ describe("Earn core operation HTTP flow", () => {
     );
     expect(accepted.status, await accepted.clone().text()).toBe(202);
     await apply();
-    await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
-      runInClusterScope({ projectId: null, environment: "production" }, () =>
-        reconcileOperations(env)
-      )
-    );
+    await reconcile("production");
     // Exposed owner-signed bytes can still land outside SDP. Refuse sending,
     // retain the original attempt and observe it until nonexecution is proven.
     expect(await readOperation(await request(`operations/${operation.id}`))).toMatchObject({
@@ -1088,11 +1112,7 @@ describe("Earn core operation HTTP flow", () => {
     await interleaveLateCatalogueAboveFloor();
     vi.mocked(catalogue.isStrategyRowOnShelf).mockRestore();
     vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
-    await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
-      runInClusterScope({ projectId: null, environment: "production" }, () =>
-        reconcileOperations(env)
-      )
-    );
+    await reconcile("production");
     expect(await readOperation(await request(`operations/${operation.id}`))).toMatchObject({
       error: { code: "DEPOSIT_REFUSED" },
     });
@@ -1220,11 +1240,7 @@ describe("Earn core operation HTTP flow", () => {
       "submit-hidden-ondo-withdrawal"
     );
     expect(accepted.status, await accepted.clone().text()).toBe(202);
-    await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
-      runInClusterScope({ projectId: null, environment: "production" }, () =>
-        reconcileOperations(env)
-      )
-    );
+    await reconcile("production");
     expect((await readOperation(await request(`operations/${operation.id}`))).status).toBe(
       "submitted"
     );
@@ -1274,9 +1290,7 @@ describe("Earn core operation HTTP flow", () => {
     // in the real shared admission the worker re-checks before signing.
     vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
     vi.spyOn(earnShelf, "isEarnProviderOnShelf").mockReturnValue(false);
-    await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
-      runInClusterScope({ projectId: null, environment: "sandbox" }, () => reconcileOperations(env))
-    );
+    await reconcile();
     expect(await readOperation(await request(`operations/${operation.id}`))).toMatchObject({
       status: "awaiting_signature",
       error: { code: "DEPOSIT_REFUSED" },
@@ -1988,6 +2002,465 @@ describe("Earn core operation HTTP flow", () => {
     expect(clusterRpc.calls.filter(({ method }) => method === "getFeeForMessage")).toHaveLength(1);
   });
 
+  describe("owner broadcasts without /submit", () => {
+    function history(
+      bytes = signed,
+      failed = false,
+      memo: string | null = "[25] reviewed strategy deposit"
+    ) {
+      const signature = getSignatureFromTransaction(
+        getTransactionDecoder().decode(Uint8Array.from(Buffer.from(bytes, "base64")))
+      );
+      const err = failed ? "AccountNotFound" : null;
+      clusterRpc.answer("getEpochInfo", epochInfoResult({ absoluteSlot: 500, blockHeight: 300 }));
+      clusterRpc.answer("getSignaturesForAddress", [
+        {
+          signature,
+          err,
+          slot: 392,
+          confirmationStatus: "finalized",
+          memo,
+          blockTime: Math.floor(Date.now() / 1000),
+        },
+      ]);
+      clusterRpc.answer("getTransaction", {
+        slot: 392,
+        transaction: [bytes, "base64"],
+        meta: { err },
+      });
+      return signature;
+    }
+
+    async function scan(
+      environment: SdpEnvironment = "sandbox",
+      run = observeEarnWalletBroadcasts
+    ) {
+      await getDb(env).execute(
+        "UPDATE operations SET wallet_scan_due_at = now() WHERE wallet_scan_due_at IS NOT NULL"
+      );
+      return runWithSystemDatabaseIdentity("cron:reconcile-earn-vault-movements", () =>
+        runInClusterScope({ projectId: null, environment }, () => run(env))
+      );
+    }
+
+    it("recovers a finalized deposit once, including a late submit, without send authority", async () => {
+      const operation = await prepare();
+      const signature = history();
+      const start = clusterRpc.calls.length;
+      await scan("production");
+      expect(clusterRpc.calls).toHaveLength(start);
+      await scan();
+      await scan();
+      expect(clusterRpc.calls.slice(start).map(({ method }) => method)).toEqual([
+        "getEpochInfo",
+        "getSignaturesForAddress",
+        "getTransaction",
+      ]);
+      const wrong = await request(
+        `operations/${operation.id}/submit`,
+        "POST",
+        action(operation, (await transaction("different")).signed),
+        "wrong"
+      );
+      expect(wrong.status).toBe(400);
+      const late = await request(
+        `operations/${operation.id}/submit`,
+        "POST",
+        action(operation),
+        "late"
+      );
+      expect(late.status, await late.clone().text()).toBe(202);
+      await reconcile();
+      const observed = await readOperation(await request(`operations/${operation.id}`));
+      expect(observed.resourceRef?.kind).toBe("earn.movement");
+      expect(observed.result?.signature).toBe(signature);
+      expect(
+        await getDb(env).queryMany(
+          `SELECT observation_only, signature, dispatch_started_at, audit_intent_id
+           FROM operation_attempts WHERE operation_id = ?`,
+          [operation.id]
+        )
+      ).toEqual([
+        { observation_only: true, signature, dispatch_started_at: null, audit_intent_id: null },
+      ]);
+      expect(await getDb(env).queryMany("SELECT status, signature FROM earn_movements")).toEqual([
+        { status: "finalized", signature },
+      ]);
+      // Only the provider's observed debit contributes to cost basis.
+      vi.spyOn(kaminoReceipt, "readKaminoDepositReceipt").mockResolvedValue({
+        amount: "9.99",
+        sharesOut: "8",
+      });
+      await scan("sandbox", reconcileEarnVaultMovements);
+      expect(await readOperation(await request(`operations/${operation.id}`))).toMatchObject({
+        status: "completed",
+        result: { settledAmount: { value: "9.99", mint: TOKEN } },
+      });
+      const page = await request(`operations?ownerAddress=${owner}&status=movement`);
+      expect(
+        z.object({ data: operationsPageSchema }).parse(await page.json()).data.operations
+      ).toMatchObject([{ id: operation.id, status: "completed", result: { signature } }]);
+      expect(mocks.sign).not.toHaveBeenCalled();
+      expect(mocks.broadcast).not.toHaveBeenCalled();
+    });
+
+    it("records a finalized send after losing execute permission without another status check", async () => {
+      const operation = await prepare();
+      await getDb(env).execute("UPDATE api_keys SET grants = '{earn.read}' WHERE id = ?", [
+        apiKey.id,
+      ]);
+      const signature = history();
+      await scan("sandbox", reconcileEarnVaultMovements);
+      await reconcile();
+      vi.spyOn(kaminoReceipt, "readKaminoDepositReceipt").mockResolvedValue(null);
+      await scan("sandbox", reconcileEarnVaultMovements);
+      expect(clusterRpc.calls.some(({ method }) => method === "getSignatureStatuses")).toBe(false);
+      expect(await readOperation(await request(`operations/${operation.id}`))).toMatchObject({
+        result: { signature },
+      });
+      expect(await getDb(env).queryMany("SELECT status FROM earn_movements")).toEqual([
+        { status: "finalized" },
+      ]);
+      expect(mocks.sign).not.toHaveBeenCalled();
+      expect(mocks.broadcast).not.toHaveBeenCalled();
+    });
+
+    it("records an external withdrawal in the existing holding without submitting it", async () => {
+      const positionId = await seedTokenPosition(TOKEN);
+      const operation = await readOperation(
+        await request(
+          "earn/withdraw",
+          "POST",
+          { positionId, amount: { kind: "shares", value: "1" } },
+          "owner-send"
+        )
+      );
+      const signature = history();
+      await scan();
+      await reconcile();
+      const observed = await readOperation(await request(`operations/${operation.id}`));
+      expect(observed.result).toMatchObject({ signature, positionId });
+      expect(await getDb(env).queryMany("SELECT status, direction FROM earn_movements")).toEqual([
+        { status: "finalized", direction: "withdrawal" },
+      ]);
+      expect(mocks.broadcast).not.toHaveBeenCalled();
+    });
+
+    async function prepareQueuedBroadcast() {
+      mocks.withdrawalChoices = true;
+      const positionId = await seedTokenPosition(TOKEN);
+      const build = await createPostgresEarnVaultWithdrawalRequestsRepository(
+        getDb(env)
+      ).createWalletTransaction({
+        id: "earn_wallet_withdrawal_request_transaction_observed",
+        organizationId: tenant.org.id,
+        projectId: tenant.project.id,
+        environment: "sandbox",
+        provider: "kamino",
+        positionId,
+        operationOnly: true,
+        action: "request",
+        ownerAddress: owner,
+        vaultAddress: VAULT,
+        tokenMint: TOKEN,
+        shareMint: SHARE,
+        requestAddress: VAULT,
+        shares: "1",
+        quotedAssets: "0.99",
+        shareDecimals: 6,
+        assetDecimals: 6,
+        discountBps: 25,
+        maturityTimestamp: "1700000060",
+        deadlineTimestamp: "1700000120",
+        unsignedTransaction: unsigned,
+        lastValidBlockHeight: "100",
+        currentBlockHeight: "50",
+      });
+      mocks.queuedBuild.mockResolvedValue({
+        id: build.id,
+        unsignedTransaction: unsigned,
+        lastValidBlockHeight: "100",
+        build,
+      });
+      const operation = await readOperation(
+        await request(
+          "earn/withdraw",
+          "POST",
+          { positionId, amount: { kind: "shares", value: "1" }, route: "solver_queue" },
+          "queue-send"
+        )
+      );
+      return { operation, build, positionId };
+    }
+
+    it("retries a redemption whose finalized history has no creation time", async () => {
+      const { operation, build } = await prepareQueuedBroadcast();
+      vi.spyOn(queuedOperations, "requirePreparedQueuedStrategyTransaction").mockResolvedValue({
+        ...build,
+        mechanism: "operator_redemption",
+      });
+      const signature = history();
+      clusterRpc.answer("getSignaturesForAddress", [
+        {
+          signature,
+          err: null,
+          slot: 392,
+          confirmationStatus: "finalized",
+          memo: null,
+          blockTime: null,
+        },
+      ]);
+      await expect(scan()).rejects.toThrow("Earn wallet history scan failed");
+      expect(await getDb(env).queryMany("SELECT id FROM operation_attempts")).toEqual([]);
+      history();
+      await scan();
+      expect(await readOperation(await request(`operations/${operation.id}`))).toMatchObject({
+        status: "queued",
+      });
+      expect(mocks.broadcast).not.toHaveBeenCalled();
+    });
+
+    it("records the queue action without crediting its estimated payout", async () => {
+      const { operation, positionId } = await prepareQueuedBroadcast();
+      const signature = history();
+      await scan();
+      await reconcile();
+      const observed = await readOperation(await request(`operations/${operation.id}`));
+      expect(observed.resourceRef?.kind).toBe("earn.withdrawal_request");
+      expect(observed.result).toMatchObject({ signature, positionId, settledAmount: null });
+      expect(
+        await getDb(env).queryMany(
+          "SELECT status, signature FROM earn_vault_withdrawal_request_actions"
+        )
+      ).toEqual([{ status: "finalized", signature }]);
+      expect(await unfinishedCounts()).toEqual({ movements: 0, positions: 1 });
+      expect(mocks.broadcast).not.toHaveBeenCalled();
+    });
+
+    async function duringVerification<T>(start: () => Promise<T>, compete: () => Promise<void>) {
+      const checking = deferred<void>();
+      const resume = deferred<void>();
+      const verify = vaultWallet.verifySignedWalletTransaction;
+      vi.spyOn(vaultWallet, "verifySignedWalletTransaction").mockImplementationOnce(
+        async (...args) => {
+          checking.resolve();
+          await resume.promise;
+          return verify(...args);
+        }
+      );
+      const running = start();
+      await Promise.race([
+        checking.promise,
+        running.then(() => {
+          throw new Error("Operation finished before signature verification");
+        }),
+      ]);
+      try {
+        await compete();
+      } finally {
+        resume.resolve();
+      }
+      return running;
+    }
+
+    it("lets a normal submission win while the observer checks a signature", async () => {
+      const operation = await prepare();
+      history();
+      await duringVerification(scan, async () => {
+        const submitted = await request(
+          `operations/${operation.id}/submit`,
+          "POST",
+          action(operation),
+          "race"
+        );
+        expect(submitted.status, await submitted.clone().text()).toBe(202);
+      });
+      await reconcile();
+      expect(
+        await getDb(env).queryMany(
+          "SELECT observation_only, audit_intent_id FROM operation_attempts"
+        )
+      ).toEqual([{ observation_only: false, audit_intent_id: expect.any(String) }]);
+      expect(await unfinishedCounts()).toEqual({ movements: 1, positions: 1 });
+    });
+
+    it("never searches custody preparations or takes a live submission lease", async () => {
+      const walletId = await seedOperationCustodyWallet("no_scan");
+      const custody = await readOperation(
+        await request(
+          "earn/deposit",
+          "POST",
+          { ...depositBody("10"), source: { walletId } },
+          "custody-only"
+        )
+      );
+      expect(custody.nextAction?.type).toBe("submit");
+      const start = clusterRpc.calls.length;
+      await scan();
+      expect(clusterRpc.calls).toHaveLength(start);
+      const prepared = await prepare();
+      history();
+      const submitted = await duringVerification(
+        async () =>
+          request(`operations/${prepared.id}/submit`, "POST", action(prepared), "leasing"),
+        async () => {
+          const reads = clusterRpc.calls.length;
+          await scan();
+          expect(clusterRpc.calls).toHaveLength(reads);
+        }
+      );
+      expect(submitted.status).toBe(202);
+      await reconcile();
+      expect(mocks.broadcast).toHaveBeenCalledTimes(1);
+    });
+
+    it("finds a provider-signed transaction without a memo and verifies its extra signer", async () => {
+      const prepared = await transaction("provider payload", {
+        eventSigner: await generateKeyPair(),
+      });
+      unsigned = prepared.unsigned;
+      const operation = await prepare();
+      const signature = history(prepared.signed, false, null);
+      await scan();
+      await reconcile();
+      expect(await readOperation(await request(`operations/${operation.id}`))).toMatchObject({
+        result: { signature },
+      });
+      expect(mocks.broadcast).not.toHaveBeenCalled();
+    });
+
+    it("uses the partner's transaction ID even when history omits the memo", async () => {
+      const feePayer = await generateKeyPair();
+      const prepared = await transaction("sdp:e:sd:2D9p25XZ1fPMznwiL3xSuQ", { feePayer });
+      unsigned = prepared.unsigned;
+      const operation = await readOperation(
+        await request(
+          "earn/deposit",
+          "POST",
+          {
+            ...depositBody("10"),
+            feePayer: await getAddressFromPublicKey(feePayer.publicKey),
+          },
+          "partner"
+        )
+      );
+      const signature = history(prepared.signed, false, null);
+      await scan();
+      await reconcile();
+      expect(await readOperation(await request(`operations/${operation.id}`))).toMatchObject({
+        result: { signature },
+      });
+      expect(mocks.broadcast).not.toHaveBeenCalled();
+    });
+
+    it("continues past a full page of unrelated signatures after expiry", async () => {
+      const operation = await prepare();
+      history();
+      const page = Array.from({ length: 256 }, (_, i) => ({
+        signature: getBase58Decoder().decode(new Uint8Array(64).fill(i)),
+        err: null,
+        slot: 900 - i,
+        confirmationStatus: "finalized",
+        memo: "[5] other",
+        blockTime: null,
+      }));
+      clusterRpc.answer("getSignaturesForAddress", page);
+      const start = clusterRpc.calls.length;
+      await scan();
+      expect(clusterRpc.calls.slice(start).map(({ method }) => method)).toEqual([
+        "getEpochInfo",
+        "getSignaturesForAddress",
+      ]);
+      expect(
+        await getDb(env).queryOne("SELECT wallet_scan_before FROM operations WHERE id = ?", [
+          operation.id,
+        ])
+      ).toEqual({ wallet_scan_before: page.at(-1)?.signature });
+      const signature = history();
+      await scan();
+      await reconcile();
+      expect(await getDb(env).queryMany("SELECT signature FROM earn_movements")).toEqual([
+        { signature },
+      ]);
+      expect(mocks.broadcast).not.toHaveBeenCalled();
+    });
+
+    it("requires a valid signature even when the exact message and history ID match", async () => {
+      const operation = await prepare();
+      const forged = Buffer.from(signed, "base64");
+      forged[1] = forged.readUInt8(1) ^ 1;
+      history(forged.toString("base64"));
+      await scan();
+      const start = clusterRpc.calls.length;
+      await scan();
+      expect(clusterRpc.calls).toHaveLength(start);
+      expect(await readOperation(await request(`operations/${operation.id}`))).toEqual(operation);
+      expect(await getDb(env).queryMany("SELECT id FROM operation_attempts")).toEqual([]);
+    });
+
+    it("shares the wallet lookup and keeps watching when a signature has yet to land", async () => {
+      const operation = await prepare();
+      const other = await transaction("second deposit");
+      unsigned = other.unsigned;
+      await request("earn/deposit", "POST", depositBody("1"), "second");
+      const start = clusterRpc.calls.length;
+      clusterRpc.answer("getEpochInfo", epochInfoResult({ absoluteSlot: 100, blockHeight: 75 }));
+      clusterRpc.answer("getSignaturesForAddress", []);
+      await scan();
+      expect(clusterRpc.calls.slice(start).map(({ method }) => method)).toEqual([
+        "getEpochInfo",
+        "getSignaturesForAddress",
+      ]);
+      expect(await readOperation(await request(`operations/${operation.id}`))).toEqual(operation);
+      history();
+      await scan();
+      await reconcile();
+      expect(await getDb(env).queryMany("SELECT operation_id FROM operation_attempts")).toEqual([
+        { operation_id: operation.id },
+      ]);
+      expect(mocks.broadcast).not.toHaveBeenCalled();
+    });
+
+    it("ignores an unrelated signed message with the same history memo and still accepts /submit", async () => {
+      const operation = await prepare();
+      history((await transaction("unrelated")).signed);
+      await scan();
+      expect(await getDb(env).queryMany("SELECT id FROM operation_attempts")).toEqual([]);
+      expect(await readOperation(await request(`operations/${operation.id}`))).toEqual(operation);
+      const response = await request(
+        `operations/${operation.id}/submit`,
+        "POST",
+        action(operation),
+        "usual"
+      );
+      expect(response.status).toBe(202);
+      await scan();
+      await reconcile();
+      expect(mocks.broadcast).toHaveBeenCalledTimes(1);
+    });
+
+    it("retries missing receipts and never books a failed transaction as a deposit", async () => {
+      const operation = await prepare();
+      history(signed, true);
+      clusterRpc.answer("getTransaction", null);
+      await expect(scan()).rejects.toThrow("Earn wallet history scan failed");
+      expect(await getDb(env).queryMany("SELECT id FROM operation_attempts")).toEqual([]);
+      const signature = history(signed, true);
+      await scan();
+      await reconcile();
+      expect(await readOperation(await request(`operations/${operation.id}`))).toMatchObject({
+        status: "failed",
+        error: { code: "TRANSACTION_FAILED" },
+        nextAction: null,
+      });
+      expect(
+        await getDb(env).queryMany("SELECT signature, observation_only FROM operation_attempts")
+      ).toEqual([{ signature, observation_only: true }]);
+      expect(await unfinishedCounts()).toEqual({ movements: 0, positions: 0 });
+      expect(mocks.broadcast).not.toHaveBeenCalled();
+    });
+  });
+
   it("prepares and submits with only an API key and owner signature, without registering a wallet", async () => {
     const operation = await prepare();
     expect(operation.status).toBe("prepared");
@@ -2049,9 +2522,7 @@ describe("Earn core operation HTTP flow", () => {
     expect((await readOperation(detail)).status).toBe("queued");
     expect(mocks.broadcast).not.toHaveBeenCalled();
 
-    await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
-      runInClusterScope({ projectId: null, environment: "sandbox" }, () => reconcileOperations(env))
-    );
+    await reconcile();
     const progressed = await readOperation(await request(`operations/${operation.id}`));
     expect(progressed.status).toBe("submitted");
     expect(progressed.resourceRef?.kind).toBe("earn.movement");
@@ -2261,9 +2732,7 @@ describe("Earn core operation HTTP flow", () => {
     );
     expect(accepted.status, await accepted.clone().text()).toBe(202);
     expect((await readOperation(accepted)).status).toBe("queued");
-    await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
-      runInClusterScope({ projectId: null, environment: "sandbox" }, () => reconcileOperations(env))
-    );
+    await reconcile();
     expect((await readOperation(await request(`operations/${operation.id}`))).status).toBe(
       "submitted"
     );
@@ -2980,9 +3449,7 @@ describe("Earn core operation HTTP flow", () => {
         )
       ).status
     ).toBe(202);
-    await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
-      runInClusterScope({ projectId: null, environment: "sandbox" }, () => reconcileOperations(env))
-    );
+    await reconcile();
     expect((await readOperation(await request(`operations/${fresh.id}`))).status).toBe("submitted");
     expect((await readOperation(await request(`operations/${refused.id}`))).status).toBe("failed");
     expect(
@@ -2994,12 +3461,6 @@ describe("Earn core operation HTTP flow", () => {
   });
 
   describe("unsent and refused submissions in the real operation store", () => {
-    const reconcile = () =>
-      runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
-        runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
-          reconcileOperations(env)
-        )
-      );
     const stored = (id: string) =>
       getDb(env).queryOne<{ status: string; fence: number }>(
         "SELECT status, fence FROM operations WHERE id = ?",
@@ -3168,9 +3629,7 @@ describe("Earn core operation HTTP flow", () => {
     expect(mocks.broadcast).not.toHaveBeenCalled();
     expect(mocks.sign).not.toHaveBeenCalled();
     audit.mockRestore();
-    await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
-      runInClusterScope({ projectId: null, environment: "sandbox" }, () => reconcileOperations(env))
-    );
+    await reconcile();
     expect(mocks.broadcast).not.toHaveBeenCalled();
     expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
     const retry = await request(
@@ -3239,9 +3698,7 @@ describe("Earn core operation HTTP flow", () => {
       "execute-projected"
     );
     expect(accepted.status, await accepted.clone().text()).toBe(202);
-    await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
-      runInClusterScope({ projectId: null, environment: "sandbox" }, () => reconcileOperations(env))
-    );
+    await reconcile();
     const submitted = await readOperation(await request(`operations/${operation.id}`));
     expect(submitted.resourceRef?.kind).toBe("earn.movement");
     // The movement finalizes before the operation row catches up.
@@ -3552,9 +4009,7 @@ describe("Earn core operation HTTP flow", () => {
       "execute-movement"
     );
     expect(accepted.status, await accepted.clone().text()).toBe(202);
-    await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
-      runInClusterScope({ projectId: null, environment: "sandbox" }, () => reconcileOperations(env))
-    );
+    await reconcile();
     const submitted = await readOperation(await request(`operations/${operation.id}`));
     expect(submitted.resourceRef?.kind).toBe("earn.movement");
     const movementId = encodeURIComponent(submitted.resourceRef?.id ?? "");

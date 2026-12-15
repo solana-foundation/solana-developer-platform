@@ -120,11 +120,12 @@ For an SDP custody wallet, follow the
 the signature from your custody provider.
 
 For an owner address, `nextAction.transaction` is a v0 transaction. The owner
-signs it without changing it, and so does the `feePayer` if you set one. Don't
-broadcast it yourself. Send the signed transaction, base64-encoded, to
+signs it without changing it, and so does the `feePayer` if you set one.
+Send the signed transaction, base64-encoded, to
 `POST /v1/operations/{operationId}/submit` with the operation's `actionId` and
 `version`. SDP checks that it matches the prepared transaction, then
-broadcasts it.
+broadcasts it. If the [wallet broadcasts it directly](/docs/earn/integration-details#wallet-broadcasts),
+keep polling the same operation.
 
 If the customer doesn't sign, nothing happens and you don't need to call SDP.
 The operation stays `prepared` and still appears under `status=active`. Once

@@ -60,7 +60,10 @@ import {
 import { createOperationWorkerBudget, type OperationWorkerBudget } from "./operation-worker-budget";
 import { epochSecondsIso } from "./provider-lifecycle-time";
 import { earnRuntime } from "./runtime";
-import { resolveEarnOperationBuild } from "./strategy-operation-build.service";
+import {
+  resolveEarnOperationBuild,
+  verifyEarnOperationSignature,
+} from "./strategy-operation-build.service";
 import {
   advanceCurrentRedemptionRelease,
   projectCurrentRedemptionRelease,
@@ -685,22 +688,22 @@ async function advanceActiveEarnOperation(
   observations: OperationObservationRpc
 ): Promise<Operation> {
   const workerBudget = createOperationWorkerBudget();
-  if (claim.operation.resourceRef?.kind === "earn.redemption_release")
-    return advanceCurrentRedemptionRelease(env, scope, claim, observations);
   const service = createOperationsService(env);
   const update = (change: OperationUpdate) => service.transition(scope, claim, change);
-  if (
-    claim.operation.resourceRef?.kind === "earn.movement" ||
-    claim.operation.resourceRef?.kind === "earn.withdrawal_request" ||
-    claim.operation.resourceRef?.kind === "earn.withdrawal_recovery"
-  ) {
-    const projected = await projectEarnOperation(env, scope, claim.operation);
-    return update({
-      status: projected.status,
-      nextAction: projected.nextAction,
-      resourceRef: projected.resourceRef,
-      error: projected.error,
-    });
+  switch (claim.operation.resourceRef?.kind) {
+    case "earn.redemption_release":
+      return advanceCurrentRedemptionRelease(env, scope, claim, observations);
+    case "earn.movement":
+    case "earn.withdrawal_request":
+    case "earn.withdrawal_recovery": {
+      const projected = await projectEarnOperation(env, scope, claim.operation);
+      return update({
+        status: projected.status,
+        nextAction: projected.nextAction,
+        resourceRef: projected.resourceRef,
+        error: projected.error,
+      });
+    }
   }
   const {
     target: built,
@@ -1029,12 +1032,8 @@ async function advanceActiveEarnOperation(
       }
     }
     if (signedTransaction === null) throw internalError("Custody signing returned no transaction");
-    const signed = await verifySignedWalletTransaction(built, signedTransaction);
-    attempt = await service.recordSignedAttempt(scope, claim, {
-      signedTransaction: signed.signedTransactionBase64,
-      signature: signed.signature,
-      lastValidBlockHeight: built.last_valid_block_height,
-    });
+    const signed = await verifyEarnOperationSignature(built, signedTransaction);
+    attempt = await service.recordSignedAttempt(scope, claim, signed);
     signedTransaction = attempt.signedTransaction;
   }
   if (signedTransaction === null && transactionScope.custodyWalletId !== null) {
@@ -1057,7 +1056,9 @@ async function advanceActiveEarnOperation(
   // A late owner signature after cancellation is retained for observation,
   // never used as permission to initiate a fresh broadcast.
   const broadcast = !observeOnly;
-  if (!broadcast) {
+  // A verified finalized receipt survives RPC pruning. A later cache miss
+  // cannot make those same bytes absent or eligible for another send.
+  if (!broadcast && claim.walletReceipt === undefined) {
     await service.repository.restrictToObservation(scope, claim);
     const unsent = await observeUnsentSignature({
       scope,
@@ -1127,17 +1128,17 @@ export async function submitEarnOperation(
       throw badRequest("Custody transactions are signed through their configured provider");
     }
     if (transactionScope.custodyWalletId === null && input.signedTransaction !== undefined) {
-      const signed = await verifySignedWalletTransaction(target, input.signedTransaction);
-      verifiedSigned = {
-        signedTransaction: signed.signedTransactionBase64,
-        signature: signed.signature,
-        lastValidBlockHeight: target.last_valid_block_height,
-      };
+      verifiedSigned = await verifyEarnOperationSignature(target, input.signedTransaction);
     } else if (
       transactionScope.custodyWalletId === null &&
       claim.attempt.signedTransaction === null
     ) {
       throw badRequest("Sign the advertised transaction before submitting");
+    }
+    if (claim.walletReceipt !== undefined) {
+      if (verifiedSigned?.signedTransaction !== claim.attempt.signedTransaction)
+        throw conflict("Wallet transaction already observed with different signed bytes");
+      return await projectEarnOperation(env, scope, claim.operation);
     }
     if (claim.operation.cancelRequestedAt !== null)
       await service.repository.restrictToObservation(scope, claim);

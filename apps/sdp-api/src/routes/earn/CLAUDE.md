@@ -118,6 +118,12 @@ no SDP wallet record or provider connection. Return the unsigned transaction,
 then accept its base64 `signedTransaction` through `/submit`. Verify every
 required signature against the prepared owner and unchanged message.
 
+For a direct wallet broadcast, the vault reconciler checks finalized history
+for the current exposed action. A memo or event signer only narrows the search.
+Verify the exact signed bytes, then bind an observation-only attempt under
+the same operation lock as `/submit`. Never sign or resend a discovered
+transaction. A history miss leaves the operation and submission path alone.
+
 `source: { walletId }` is an optional convenience for an existing connected
 wallet; it delegates signing to that wallet's configured provider. Sources
 contain exactly one identity. Never infer source authority from a provider

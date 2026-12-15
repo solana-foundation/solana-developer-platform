@@ -6,15 +6,9 @@ import type { DatabaseClient as AppDb } from "@/db/client";
  * Unsigned wallet transactions shared by owner signing and configured custody
  * signers. Core operations hold custody builds until worker execution.
  *
- * NOT part of the movement ledger, and deliberately a separate repository: a
- * row here records that SDP built something signable, never that money moved.
- * The submit step is what turns one of these into an `earn_movements` row, and
- * that consumption (the `movement_id` stamp) is written by the LEDGER
- * repository inside the movement's own transaction, so the "one build lands at
- * most once" rule lives with the single ledger writer rather than here.
- *
- * An unconsumed row is inert: nothing broadcasts it, and the transaction it
- * holds expires with its recorded blockhash window.
+ * A build alone never proves money moved. Both an accepted submission and
+ * a verified owner broadcast use the same ledger writer. It stamps
+ * `movement_id` inside the movement transaction so each build lands once.
  */
 
 const EARN_WALLET_TRANSACTION_ID_PREFIX = "earn_wallet_transaction_";

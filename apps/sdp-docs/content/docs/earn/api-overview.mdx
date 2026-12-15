@@ -167,8 +167,8 @@ and every call after that returns its new state:
 
 | `status` | Meaning |
 | --- | --- |
-| `prepared` | Built and waiting for a signature or a route choice. |
-| `queued` | SDP accepted the operation for execution. |
+| `prepared` | Waiting for a signature, a route choice or detection of a [wallet broadcast](/docs/earn/integration-details#wallet-broadcasts). |
+| `queued` | SDP accepted the operation for execution or is recording a verified wallet broadcast. |
 | `awaiting_signature` | Follow `nextAction` for any approval step and keep polling. |
 | `submitted` | Broadcast and waiting to confirm. For a queued withdrawal, its request is confirming. |
 | `settling` | Confirmed. SDP is tracking the outcome. An expired solver request stays here until its outcome is verified. |
