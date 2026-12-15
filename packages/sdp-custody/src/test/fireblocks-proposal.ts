@@ -24,7 +24,7 @@ import {
 } from "@solana/kit";
 import { z } from "zod";
 import { asyncTransactionAdditionalBytes, createCustodyClient } from "#/client";
-import { AsyncCreateNotSentError, ProviderCallError, UnattributedCallError } from "#/outcome";
+import { AsyncCreateNotSentError, UnattributedCallError } from "#/outcome";
 import { inClusterScope } from "#/test/cluster-scope";
 import { TEST_PROVIDER_ORIGIN, wireSender } from "#/test/wire-sender";
 
@@ -90,17 +90,41 @@ export async function assertFireblocksPacketRefusal(
       getTransactionSizeLimit(transaction),
     "Expected the provider's nonce allowance to exceed the final packet limit"
   );
+  await assertRejectedBeforePreflight(transaction, wallet, plan.cluster);
+}
+
+/** Only fixtures with independently required co-signers belong in this assertion. */
+export async function assertFireblocksPlanSignerRefusal(plan: ProposalPlan, owner: string) {
+  const { wallet, transaction } = await compileFireblocksFixture(plan, owner, {});
+  await assertFireblocksSignerRefusal(transaction, wallet, plan.cluster);
+}
+
+export async function assertFireblocksSignerRefusal(
+  transaction: Parameters<TransactionPartialSigner["signTransactions"]>[0][number],
+  wallet: TransactionPartialSigner,
+  cluster: SolanaCluster
+) {
+  assert(Object.keys(transaction.signatures).length > 1, "Expected a co-signed build");
+  assert(wallet.address in transaction.signatures);
+  await assertRejectedBeforePreflight(transaction, wallet, cluster);
+}
+
+async function assertRejectedBeforePreflight(
+  transaction: Parameters<TransactionPartialSigner["signTransactions"]>[0][number],
+  wallet: TransactionPartialSigner,
+  cluster: SolanaCluster
+) {
   let requests = 0;
   const { asyncTransaction } = createCustodyClient(
     "fireblocks",
     async () => {
       requests++;
-      throw new Error("An oversized request must not reach the provider");
+      throw new Error("An unsupported build must not reach the provider");
     },
     { admit: async () => {}, onCall: () => {} }
   );
   assert(asyncTransaction);
-  await inClusterScope(plan.cluster, () =>
+  await inClusterScope(cluster, () =>
     assert.rejects(
       () =>
         asyncTransaction.create({
@@ -115,7 +139,7 @@ export async function assertFireblocksPacketRefusal(
         error.cause.kind === "rejected"
     )
   );
-  assert.equal(requests, 0, "Oversized requests must fail before provider preflight or POST");
+  assert.equal(requests, 0, "Unsupported builds must fail before provider preflight or POST");
 }
 
 async function compileFireblocksFixture(
@@ -156,7 +180,7 @@ async function compileFireblocksFixture(
   return { wallet, transaction };
 }
 
-/** Exercises provider-owned execution, including refusal of transactions requiring another signer. */
+/** Supported builds must reach the provider and return a verifiable signature. */
 export async function assertFireblocksTransaction(
   transaction: Parameters<TransactionPartialSigner["signTransactions"]>[0][number],
   wallet: TransactionPartialSigner,
@@ -199,27 +223,12 @@ export async function assertFireblocksTransaction(
       approvalDeadline: new Date(Date.now() + 60_000),
     };
     await inClusterScope(cluster, async () => {
-      if (
-        Object.keys(transaction.signatures).length !== 1 ||
-        transaction.signatures[wallet.address] !== null
-      ) {
-        await assert.rejects(
-          () => asyncTransaction.create(request),
-          (error) =>
-            (error instanceof ProviderCallError && error.kind === "rejected") ||
-            // The client classifies every pre-POST refusal as one that provably
-            // sent nothing, wrapping the adapter's rejected verdict.
-            (error instanceof AsyncCreateNotSentError &&
-              error.cause instanceof UnattributedCallError &&
-              error.cause.kind === "rejected")
-        );
-        assert.equal(
-          requests.length,
-          0,
-          "Durable-nonce replacement must not invalidate another signature"
-        );
-        return;
-      }
+      assert.deepEqual(
+        Object.keys(transaction.signatures),
+        [wallet.address],
+        "A supported Fireblocks build must require only the vault signature"
+      );
+      assert.equal(transaction.signatures[wallet.address], null);
       const created = await asyncTransaction.create(request);
       const read = await asyncTransaction.read(
         { by: "provider_id", id: created.providerId },
