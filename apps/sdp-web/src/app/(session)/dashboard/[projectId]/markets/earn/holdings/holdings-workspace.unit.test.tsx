@@ -1582,9 +1582,7 @@ describe("EarnHoldingsWorkspace", () => {
     expect(screen.getByText("stablecoins to deposit").previousElementSibling?.textContent).toBe(
       "$40.00"
     );
-    expect(
-screen.getByLabelText("USD stablecoins you can deposit into a strategy.")
-    ).toBeTruthy();
+    expect(screen.getByLabelText("USD stablecoins you can deposit into a strategy.")).toBeTruthy();
     expect(screen.queryByText("$1,040.00")).toBeNull();
   });
 
