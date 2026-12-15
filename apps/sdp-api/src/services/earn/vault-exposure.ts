@@ -48,7 +48,7 @@ import type { Env } from "@/types/env";
  *    check serialized at the write, on committed rows, can refuse the second.
  *    The lock is transaction-scoped, so it is held for the write and released
  *    with it, and the aggregate runs on the same connection
- *    (`earn_vault_deposit_exposure`, migration 0101) so nothing waits on a
+ *    (`earn_vault_deposit_exposure`) so nothing waits on a
  *    second pooled connection while holding the lock.
  *
  * Both halves emit the same event with a `stage`, so shadow data can tell an
@@ -71,14 +71,6 @@ import type { Env } from "@/types/env";
  *   position in the vault.
  */
 
-/**
- * The one sentence a refused caller reads on the 409. Fixed on purpose: no
- * `projected`, `exposure` or `limit`, see "Figures stay internal" above.
- */
-const VAULT_EXPOSURE_CAP_MESSAGE =
-  "This deposit would take SDP's total holdings in the vault past its exposure cap. " +
-  "The vault is exit-only for new money until other positions leave; existing positions are unaffected.";
-
 /** Which step evaluated: the admission gate before the build, or the ledger write under its lock. */
 export type VaultExposureStage = "admission" | "ledger_write";
 
@@ -89,13 +81,13 @@ export interface VaultExposureKey {
 }
 
 export interface VaultExposureEvaluation {
-  /** True when admitting `amount` would push gross deposits past the cap. */
+  /** True when admitting `amount` would push net deposits past the cap. */
   wouldBlock: boolean;
-  /** Which bound decided, in words: for the event and the refusal message. */
+  /** Which bound decided the verdict, for the internal event. */
   reason: string;
   /** The binding ceiling in deposit-token units; null when the vault is uncapped. */
   limit: string | null;
-  /** Gross deposits across organizations before this deposit, in deposit-token units. */
+  /** Net deposits across organizations before this deposit, in deposit-token units. */
   exposure: string;
   /** `exposure + amount`, the figure compared against `limit`. */
   projected: string;
@@ -189,18 +181,8 @@ export function strategyTvlForExposure(
  * SDP-wide exposure to one vault, in deposit-token units, read from the ledger
  * on every call.
  *
- * SDP-wide exposure is a cross-tenant fact: under the request's tenant
- * identity row-level security would hide every other organization's deposits
- * and the cap would only ever see the caller's own. The aggregate widens its
- * own read in SQL (`earn_vault_deposit_exposure`, migration 0101: a
- * transaction-local set_config that the function restores before returning),
- * so the same figure comes back on a pooled connection and inside a
- * tenant-stamped ledger transaction. It collapses into one number; no other
- * tenant's row reaches the caller, and the caller's identity is untouched.
- *
- * Negative sums cannot come out of the current query (it sums deposits only)
- * but are clamped and logged anyway: a negative figure is ledger drift, and a
- * cap must never be loosened by it.
+ * The database floors each position at zero. Log a negative result as
+ * ledger drift and never let it increase the allowance beyond the cap.
  */
 async function readVaultExposure(db: AppDb, key: VaultExposureKey): Promise<string> {
   const value = await createPostgresEarnMovementsRepository(db).sumVaultDepositExposure(key);
@@ -298,12 +280,7 @@ export async function assessVaultExposure(input: {
  */
 function admitOrRefuse(verdict: VaultExposureVerdict): VaultExposureVerdict {
   if (verdict.evaluation.wouldBlock && verdict.enforced) {
-    // Only the vault the caller already named. The figures behind the verdict
-    // are the cross-tenant aggregate; they are on the evaluated event, not in
-    // a body one tenant can read (SOLA9-9).
-    throw vaultExposureCapExceeded(VAULT_EXPOSURE_CAP_MESSAGE, {
-      vaultAddress: verdict.key.vaultAddress,
-    });
+    throw vaultExposureCapExceeded(verdict.key.vaultAddress);
   }
   return verdict;
 }

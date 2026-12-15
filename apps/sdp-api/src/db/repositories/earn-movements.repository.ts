@@ -383,25 +383,9 @@ export interface EarnMovementsRepository {
     changedSince: string;
   }): Promise<Map<string, PositionLedgerTotals>>;
   /**
-   * SDP-wide money INTO one vault, summed across every organization on the
-   * environment (ADR 0004 layer 1, PRO-1934): non-failed vault deposits
-   * (`requested`, `submitted`, `confirmed`, `finalized`) in the vault's
-   * deposit-token units. In-flight deposits count on purpose, so a burst of
-   * concurrent deposits cannot each see the pre-burst figure. Never negative.
-   *
-   * Withdrawals are deliberately NOT subtracted: a vault exit is ledgered in
-   * SHARES (`denomination` = the share mint, and `amount_settled` is stamped
-   * from `amount_requested` on finalization, also shares), so the ledger holds
-   * no token-denominated figure for money OUT, and this table's own rule is
-   * that no read sums across denominations. The result is therefore GROSS
-   * inflow: an over-estimate of exposure that only ever errs toward refusing a
-   * deposit, never toward admitting one, which is the ADR's fail-closed side.
-   * Recording the observed token payout at exit settlement is the follow-up
-   * that turns this into a net figure (the earnings read has the same gap,
-   * `withdrawals_not_valued`).
-   *
-   * Cross-tenant by design; the caller runs it under the system database
-   * identity and folds the answer into one aggregate.
+   * Net deposits across all organizations in one vault (ADR 0004).
+   * Only observed token payouts reduce a position's settled deposits.
+   * Pending deposits reserve their full amount until settlement or failure.
    */
   sumVaultDepositExposure(params: {
     environment: SdpEnvironment;
@@ -1485,14 +1469,8 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
     },
 
     async sumVaultDepositExposure(params) {
-      // One definition of SDP-wide exposure, in SQL (migration 0101): the
-      // function widens its own read to the system isolation identity for the
-      // duration of the aggregate, so the same figure comes back whether the
-      // caller is the admission gate on a pooled connection or the ledger
-      // write inside a tenant-stamped transaction. Postgres numeric is exact
-      // and every summed row shares the vault's deposit-token denomination, so
-      // the text rendering loses nothing. Served by
-      // idx_earn_movements_vault_exposure (migration 0100).
+      // The function scopes its own cross-tenant read. Both admission checks
+      // use the same exact numeric result, even inside a tenant transaction.
       const row = await db
         .prepare(`SELECT earn_vault_deposit_exposure(?, ?, ?)::text AS exposure`)
         .bind(params.environment, params.provider, params.vaultAddress)

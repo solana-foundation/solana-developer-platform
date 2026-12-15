@@ -54,54 +54,59 @@ Three layers, each bounding one thing. All three refuse or interpose on
 
 | Layer                    | Owner                                           | Bounds                                                                                     | On breach                                                                                                       |
 | ------------------------ | ----------------------------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| 1. Vault exposure        | SDP, platform-wide                              | Ledgered SDP holdings in one vault, as a share of the vault's TVL plus an absolute ceiling | Soft: alert at 80%. Hard: deposit refused with a typed 409, surfaced first as a preview `blockingIssues` entry. |
+| 1. Vault exposure        | SDP, platform-wide                              | Net deposits in one vault, subject to a TVL share and an absolute ceiling                  | An enforced cap refuses new deposits over the limit.                                                            |
 | 2. Org velocity defaults | SDP sets tier defaults; org may request a raise | Per-org rolling 24h deposit volume; per-transaction large-deposit line                     | Existing approval flow: 202 `SIGNING_PENDING`, approver clears in the dashboard. Never denied.                  |
 | 3. Org-configured policy | The org                                         | Whatever the org expresses via wallet policy or control profile                            | Existing deny / review / approval semantics.                                                                    |
 
 ### Layer 1: vault exposure
 
-Measured against the **vault's total TVL**, not the org's balance. If a vault
-holds 50M and the cap is 10%, SDP customers may collectively hold 5M in it.
-Sizing against TVL also bounds the full-utilization exit risk (EARN-015): SDP
-stays a small enough fraction of any vault that its customers can always leave.
+**Count what customers deposited through SDP, less the payouts SDP can
+verify.** The cap covers all organizations in one environment, provider and
+vault. It limits new deposits. Withdrawals always bypass it.
 
-- Exposure is computed across all orgs on the environment from the movement
-  ledger, not from positions: positions are read live from chain and never
-  persisted as balances, so the ledger is the only durable SDP-wide figure.
-  Implementation note (PRO-1934): the figure is the sum of non-failed vault
-  deposits (in-flight included, on purpose) in deposit-token units. Exits are
-  ledgered in shares, so they are NOT subtracted; the result is gross inflow,
-  an over-estimate that only ever errs toward refusing a deposit. Recording
-  the token payout at exit settlement is the follow-up that makes it net.
-  Amounts and caps are in the vault's deposit-token units rather than USD (no
-  price oracle; V1 vaults are dollar stablecoins), and the share bound compares
-  them against the catalogue's USD TVL on that same dollar-for-dollar basis.
-- The shared wallet builder checks exposure after resolving the amount in the
-  vault's deposit token and before building the vault instructions. For a
-  swap-funded deposit, both checks use the swap's minimum output. The early
-  check reads the latest ledger, but two deposits admitted a moment
-  apart each see the same headroom. The LATE half decides again for custody
-  deposits and wallet submits inside the ledger transaction that
-  records the deposit's `requested` row
-  (`ledgerVaultExposureGate`, `services/earn/vault-exposure.ts`): the ledger
-  takes a per-vault transaction advisory lock that serializes every writer to
-  the vault across processes, re-checks the idempotency replay under it (a
-  same-key twin is a replay, never a refusal), then re-reads the aggregate on
-  committed rows, and a
-  blocking verdict under enforcement is the same typed 409 with nothing
-  recorded and nothing broadcast. The aggregate itself is a SQL function
-  (`earn_vault_deposit_exposure`, migration 0101) that widens its own read to
-  the system isolation identity for the duration of the sum, so the
-  tenant-stamped transaction needs no second connection while it holds the
-  lock. Both halves emit the evaluated event with a `stage`.
-  The figures themselves (`exposure`, `projected`, `limit`) appear ONLY on
-  that event: the 409's `details` carry just `vaultAddress` and the preview's
-  `blockingIssues` message is a fixed sentence, because the aggregate is every
-  tenant's holdings and must not reach any single tenant (SOLA9-9).
-- Config lives in `apps/sdp-api/src/services/earn/vault-exposure-caps.ts`,
-  keyed by cluster, provider and vault address, and inherits the CODEOWNERS gate from PRO-1869. A missing entry
-  means the platform default applies; `null` means uncapped (explicit, so a
-  reviewer sees it).
+For example, deposit 100 USDC and withdraw 40. Exposure falls to 60 once SDP
+verifies the payout. If the next payout is 70 including yield, exposure falls
+to zero. A new deposit of 50 counts as 50. The extra 10 cannot offset another
+position or a later deposit on the same position.
+
+- A deposit reserves its amount at the ledger write. Failed deposits drop
+  out. Use the settled amount when known, including a Kamino receipt in
+  place of the requested maximum. Both checks use the minimum swap output
+  for a swap-funded deposit.
+- Each finalized withdrawal reduces only that position's deposits in the
+  same mint that settled before the withdrawal request. Count the observed
+  `token_amount_settled` once. For a queued exit, verify it against the
+  fulfilled request's own payout, since a solver can pay several requests
+  in one transaction. Quotes, shares and escrow recoveries release nothing.
+- If the exit starts before SDP sees the deposit settle, the deposit stays
+  counted even after both finalize. The same applies if their times tie or
+  either timestamp is unreadable. This can overstate exposure after a fast
+  exit, but an older withdrawal can never clear a pending deposit.
+- **Cutover (PRO-1939).** Migration 0280 applies the rule to existing ledger
+  rows immediately, including for the previous API revision. An unknown
+  payout releases nothing, however old it is. A later verified repair counts
+  at the original exit, so it cannot consume a new deposit. No backfill runs.
+
+This measures net deposits. Live holdings can differ because payouts include
+yield, losses can leave a residual after a full exit, and customers can move
+shares outside SDP. The TVL check compares deposit-token units with the
+catalogue's USD TVL at a dollar per token. The default uses the lower of the
+TVL share and the absolute ceiling when TVL is available.
+
+The builder checks before building vault instructions. The worker checks
+again before recording a new deposit for broadcast. Under a transaction
+advisory lock for that vault it checks for a replay, then reads committed
+exposure on the same connection. Both checks call
+`earn_vault_deposit_exposure`. The function restores the caller's tenant
+identity after the aggregate. A refusal never prevents SDP from recording a
+transaction it already observed on chain.
+
+Both stages log `exposure`, `projected` and `limit` internally. The enforced
+`409 VAULT_EXPOSURE_CAP` includes only `vaultAddress` in its details (SOLA9-9).
+
+- [Vault caps](../../apps/sdp-api/src/services/earn/vault-exposure-caps.ts)
+  use cluster, provider and vault address under the PRO-1869 CODEOWNERS gate.
+  A missing entry uses the platform default. An explicit `null` removes the cap.
 - The [mainnet deposit floor](../../packages/sdp-earn/src/providers/AGENTS.md#minimum-mainnet-deposit-tvl)
   applies even when the cap runs in shadow mode. Withdrawals skip both checks.
   See the [cap alert runbook](https://github.com/solana-foundation/sdp-infra/blob/main/docs/runbooks/earn-volume-caps.md#where-the-event-comes-from)
@@ -201,11 +206,11 @@ preparation and rolls back a failed transactional read to a savepoint.
 - Treasury operators see a 202 and an approval in the dashboard on outlier
   deposits instead of a refusal. The dashboard must handle a 202 on an earn
   deposit; that is verified in the implementation ticket, not assumed.
-- One vault's failure costs ledgered SDP customers at most a known number.
+- The vault cap bounds net deposits at admission. It cannot guarantee exit liquidity.
 - Caps add two ledger aggregates per ledgered deposit (admission and the ledger
   write), indexed for the aggregate. Admissions read the ledger fresh so an
-  enforced verdict never rests on a cached figure; only previews use the short
-  in-process cache. The ledger write re-decides under a per-vault lock, so
+  enforced verdict never rests on a cached figure. The ledger write checks
+  again under a per-vault lock, so
   concurrent ledgered deposits cannot together overshoot the cap; the cost is
   that a deposit admitted at build time can still be refused at its write when
   the vault filled in between. On the wallet path that refusal

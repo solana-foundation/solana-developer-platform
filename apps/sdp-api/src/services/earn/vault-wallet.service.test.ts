@@ -363,7 +363,7 @@ describe("shared asynchronous strategy ledger writer", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it.each([
-    ["an enforced cap", () => vaultExposureCapExceeded("Vault is exit-only")],
+    ["an enforced cap", () => vaultExposureCapExceeded(VAULT)],
     ["unreadable exposure", () => serviceUnavailable("Vault exposure is unavailable")],
   ])("records observed deposit bytes despite %s without broadcasting", async (_name, refusal) => {
     const built = await buildDepositRow(depositInput());
