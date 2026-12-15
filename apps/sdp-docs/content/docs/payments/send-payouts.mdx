@@ -144,7 +144,7 @@ Two layers keep a worker that dies mid-run from paying anyone twice:
 1. **Idempotency keys**: `POST /v1/payments/transfers/execute` requires an `Idempotency-Key`. Give each recipient row one stable key and reuse it for retries. A retry with the same key and request returns the original transfer. Reusing the key for a different request returns `422 IDEMPOTENCY_KEY_REUSED`, and a retry while the original is still running returns `409 IDEMPOTENCY_KEY_IN_FLIGHT`.
 2. **Application mapping**: store each row's transfer `id` before you move to the next row. On restart, retry with the row's same key, or skip rows that already have a transfer `id`.
 
-A new key is a new payment, even with an identical body. The `signature` is unique across SDP transfers once set: use it to cross-check another indexer, not to retry.
+A new key is a new payment, even with an identical body. Within your project, a transfer SDP sent is the only operation with its `signature`: use it to cross-check another indexer, not to retry.
 
 <Tabs items={["curl", "TypeScript", "Java"]}>
 <Tab value="curl">

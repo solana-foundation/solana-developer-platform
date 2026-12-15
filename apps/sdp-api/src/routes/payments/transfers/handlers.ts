@@ -129,6 +129,7 @@ import {
   resolveOutboundPaymentOperation,
 } from "@/services/payment-operation.service";
 import { readSolanaCryptoWalletAddress } from "@/services/payments/counterparty-account-resolution";
+import { createDepositSyncsRepository, requestDepositSync } from "@/services/payments/deposit-sync";
 import { fireblocksProposalBindingSchema } from "@/services/payments/fireblocks-proposal-binding";
 import {
   isFireblocksTransfer,
@@ -1506,6 +1507,28 @@ function transferRowMatchesFilters(
   return true;
 }
 
+/**
+ * A read that can list deposits asks the deposit sync to record new ones (ADR 0015): one
+ * statement that marks the project's wallets, or the named one, and reads no chain. `list` is
+ * the plain list's filters; the live wallet read always asks.
+ */
+async function askForDeposits(
+  c: AppContext,
+  organizationId: string,
+  custodyWalletId: string | undefined,
+  list?: { direction: TransferDirection | undefined; types: ReadonlySet<TransferType> }
+): Promise<void> {
+  // A list of sends, or of other types of transfer, has no deposits to ask for.
+  if (list !== undefined && (list.direction === "outbound" || !list.types.has("transfer"))) {
+    return;
+  }
+  await requestDepositSync(createDepositSyncsRepository(c.env), {
+    organizationId,
+    projectId: requireProjectId(c),
+    ...(custodyWalletId === undefined ? {} : { custodyWalletId }),
+  });
+}
+
 interface ObservedTransferTarget {
   sourceAddress: string;
   custodyWalletId: string;
@@ -1661,6 +1684,7 @@ export async function listTransfers(c: AppContext) {
     // Metered per tenant and actor, failing closed: this path fans out to the
     // billed RPC and must not run unmetered through a limiter outage.
     await enforceMeteredQuota(c, { name: "observed-transfers", actorMax: 30, orgMax: 120 });
+    await askForDeposits(c, auth.organizationId, observedTarget.custodyWalletId);
 
     const {
       sourceAddress,
@@ -1803,6 +1827,10 @@ export async function listTransfers(c: AppContext) {
     total = persistedResult.total + filteredObservedRows.length;
     transferRows = merged.slice(offset, offset + pageSize);
   } else {
+    await askForDeposits(c, auth.organizationId, custodyWalletId, {
+      direction,
+      types: transferTypeSet,
+    });
     // DB-only path: exact rows are filtered by the canonical SDP Wallet ID.
     const queryStartedAt = performance.now();
     const result = await repo.listTransfers({

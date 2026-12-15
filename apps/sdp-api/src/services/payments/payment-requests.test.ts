@@ -343,6 +343,8 @@ describe("reconcilePaymentRequest", () => {
     expect(await listPaymentRequestAudits(request.id, "settle")).toHaveLength(1);
   });
 
+  // An SDP operation that owns the signature is not this payment, and the request never takes
+  // its transaction: the operation-signature index refuses a second operation row.
   it("does not link a request to a conflicting transfer with the same signature", async () => {
     const request = await createRequest({ token: SOL_MINT, expiresAt: null });
     const transfer = await recordInboundTransferFixture("xfr_conflicting_signature", SIGNATURE);
@@ -352,7 +354,9 @@ describe("reconcilePaymentRequest", () => {
       .run();
     mockSettlementSucceeds(null);
 
-    await expect(reconcileOnSandbox(request)).rejects.toThrow("does not match payment request");
+    await expect(reconcileOnSandbox(request)).rejects.toThrow(
+      "idx_payment_transfers_operation_signature"
+    );
     expect(await listInboundTransfers()).toMatchObject([
       { id: transfer.id, custody_wallet_id: null, status: "confirmed" },
     ]);
@@ -1558,6 +1562,58 @@ describe("settlement convergence", () => {
     const settled = await reconcileOnSandbox(request);
 
     expect(settled).toMatchObject({ status: "paid", fulfilled_by_transfer_id: recorded.id });
+    expect(await listInboundTransfers()).toHaveLength(1);
+  });
+});
+
+describe("settlement with recorded deposits", () => {
+  installSettlementHooks();
+
+  async function recordDeposit(id: string, amount: string, instructionIndex: number) {
+    await getDb(env).execute(
+      `INSERT INTO payment_transfers (id, organization_id, project_id, custody_wallet_id, wallet_id,
+         source_address, destination_address, token, amount, type, direction, status, signature,
+         observed_at, instruction_index, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, 'transfer', 'inbound', 'finalized', ?,
+         now(), ?, sdp_iso_now(), sdp_iso_now())`,
+      [
+        id,
+        tenant.organizationId,
+        tenant.projectId,
+        tenant.custodyWalletId,
+        tenant.walletId,
+        TEST_CUSTODY_PUBLIC_KEY,
+        SOL_MINT,
+        amount,
+        SIGNATURE,
+        instructionIndex,
+      ]
+    );
+  }
+
+  it("settles on its own movement when the transaction recorded another deposit first", async () => {
+    const request = await createRequest({ token: SOL_MINT, expiresAt: null });
+    await recordDeposit("xfr_other_movement", "0.25", 0);
+    mockSettlementSucceeds(null);
+
+    const settled = await reconcileOnSandbox(request);
+
+    expect(settled.status).toBe("paid");
+    expect(settled.fulfilled_by_transfer_id).not.toBe("xfr_other_movement");
+    expect((await listInboundTransfers()).map((row) => row.amount).sort()).toEqual(["0.25", "1.5"]);
+  });
+
+  it("adopts the recorded deposit that is exactly the payment", async () => {
+    const request = await createRequest({ token: SOL_MINT, expiresAt: null });
+    await recordDeposit("xfr_recorded_payment", "1.50", 1);
+    mockSettlementSucceeds(null);
+
+    const settled = await reconcileOnSandbox(request);
+
+    expect(settled).toMatchObject({
+      status: "paid",
+      fulfilled_by_transfer_id: "xfr_recorded_payment",
+    });
     expect(await listInboundTransfers()).toHaveLength(1);
   });
 });

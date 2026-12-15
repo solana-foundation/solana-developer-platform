@@ -1,0 +1,379 @@
+/**
+ * Records deposits into project wallets in the ledger (ADR 0015).
+ *
+ * A wallet is synced when a reader wants it (`GET /v1/transactions` marks the project's wallets)
+ * and its last sync is older than `staleAfterMs`, or when the chain watcher sees it change. Each
+ * sync reads the wallet's and its token accounts' finalized signatures since the last one it
+ * finished, reads each new successful transaction once, and records every inbound movement into
+ * the wallet as a `payment_transfers` row with `observed_at`. A movement whose transaction an SDP
+ * operation owns is left to that operation, and a recorded deposit an operation claims later is
+ * deleted. Observations only: nothing here signs, sends, settles a request or notifies.
+ */
+
+// biome-ignore lint/style/noRestrictedImports: the deposit sync reads wallet signature history through the Helius-first pool
+import { createClusterHistoryRpc } from "@sdp/rpc/factory";
+import { currentClusterScope } from "@sdp/rpc/scope";
+import { getSignaturesForAddress, type SolanaRpc } from "@sdp/rpc/solana";
+import { type Address, address, type Signature, signature } from "@solana/kit";
+import { getDb } from "@/db/client";
+import { generatePaymentTransferId } from "@/db/repositories/payments.repository";
+import {
+  type AddressScan,
+  type ClaimedWalletSync,
+  createPostgresWalletDepositSyncsRepository,
+  type DepositSyncState,
+  type ObservedDepositInput,
+  type WalletDepositSyncsRepository,
+  type WalletScan,
+} from "@/db/repositories/wallet-deposit-syncs.repository.postgres";
+import { mapWithConcurrency } from "@/lib/concurrency";
+import { getSplTokenAccountAddresses } from "@/routes/payments/token-accounts";
+import {
+  MAX_TOKEN_ACCOUNT_SIGNATURE_LOOKUPS,
+  type ObservedMovement,
+  type ObservedTransferContext,
+  readObservedMovements,
+  SIGNATURE_HISTORY_LOOKUP_CONCURRENCY,
+} from "@/routes/payments/transfers/observed-transfers";
+import { getLogger } from "@/runtime/logger";
+import type { Env } from "@/types/env";
+
+export const DEPOSIT_SYNC_LIMITS = {
+  /** A wanted wallet is synced again once its last sync is older than this. */
+  staleAfterMs: 60_000,
+  /**
+   * A wallet synced within this long reads as `current`. Above `staleAfterMs` plus the cron's
+   * minute, so a wallet someone keeps reading stays current between syncs.
+   */
+  currentWithinMs: 2 * 60_000,
+  /** A read keeps its wallets wanted this long. */
+  wantedForMs: 10 * 60_000,
+  /** How long a worker holds a wallet; every page commit checks it still does. */
+  leaseMs: 2 * 60_000,
+  /** Wallets one claim takes per environment, oldest sync first. */
+  walletsPerRun: 12,
+  /** How long one cron run keeps claiming due wallets, under the minute between runs. */
+  runBudgetMs: 45_000,
+  /** Wallets synced at once. */
+  walletConcurrency: 3,
+  /** Wallets one read marks. */
+  maxWalletsPerRead: 200,
+  /** `getSignaturesForAddress` page size. */
+  pageSize: 100,
+  /** Pages one sync reads per address; an unfinished interval resumes on the next sync. */
+  pagesPerAddress: 3,
+  /** Transactions one sync reads per wallet. */
+  bodiesPerSync: 300,
+  /** Signatures a wallet's first sync reads per address: the history the live read showed. */
+  firstSyncSignatures: 200,
+} as const;
+
+type SignatureEntry = Awaited<ReturnType<typeof getSignaturesForAddress>>[number];
+
+export function createDepositSyncsRepository(env: Env): WalletDepositSyncsRepository {
+  return createPostgresWalletDepositSyncsRepository(getDb(env));
+}
+
+/**
+ * Mark a project's wallets as wanted and say how fresh their recorded deposits are. One
+ * statement; reads no chain.
+ */
+export function requestDepositSync(
+  repo: WalletDepositSyncsRepository,
+  params: { organizationId: string; projectId: string; custodyWalletId?: string }
+): Promise<DepositSyncState> {
+  return repo.markWanted({
+    ...params,
+    staleBeforeMs: DEPOSIT_SYNC_LIMITS.staleAfterMs,
+    currentWithinMs: DEPOSIT_SYNC_LIMITS.currentWithinMs,
+    maxWallets: DEPOSIT_SYNC_LIMITS.maxWalletsPerRead,
+  });
+}
+
+/** The cron's run: sync the current environment's wanted wallets that are due. */
+export async function syncDueWalletDeposits(env: Env): Promise<void> {
+  const repo = createDepositSyncsRepository(env);
+  const startedAt = Date.now();
+  // Claim in batches until nothing is due or the run's budget is spent, so throughput follows
+  // demand rather than a fixed count per minute.
+  while (Date.now() - startedAt < DEPOSIT_SYNC_LIMITS.runBudgetMs) {
+    const claims = await repo.claimDue({
+      environment: currentClusterScope().environment,
+      wantedSinceMs: DEPOSIT_SYNC_LIMITS.wantedForMs,
+      staleBeforeMs: DEPOSIT_SYNC_LIMITS.staleAfterMs,
+      leaseMs: DEPOSIT_SYNC_LIMITS.leaseMs,
+      limit: DEPOSIT_SYNC_LIMITS.walletsPerRun,
+    });
+    if (claims.length === 0) return;
+    await mapWithConcurrency(claims, DEPOSIT_SYNC_LIMITS.walletConcurrency, (claim) =>
+      syncClaimedWallet(repo, claim)
+    );
+  }
+}
+
+/**
+ * A wake: sync one wallet now, unless another worker holds it. A chain change syncs it whatever
+ * its last sync; a read's wake (`dueOnly`) skips a wallet that synced within `staleAfterMs`.
+ */
+export async function syncWalletDeposits(
+  env: Env,
+  custodyWalletId: string,
+  options: { dueOnly?: boolean } = {}
+): Promise<void> {
+  const repo = createDepositSyncsRepository(env);
+  const claim = await repo.claimWallet({
+    environment: currentClusterScope().environment,
+    custodyWalletId,
+    leaseMs: DEPOSIT_SYNC_LIMITS.leaseMs,
+    ...(options.dueOnly ? { dueBeforeMs: DEPOSIT_SYNC_LIMITS.staleAfterMs } : {}),
+  });
+  if (claim !== null) await syncClaimedWallet(repo, claim);
+}
+
+/**
+ * Sync one claimed wallet and release it. A failure backs the wallet off and keeps every page
+ * already committed; the scan resumes where it stopped.
+ */
+export async function syncClaimedWallet(
+  repo: WalletDepositSyncsRepository,
+  claim: ClaimedWalletSync,
+  rpc: SolanaRpc = createClusterHistoryRpc()
+): Promise<void> {
+  try {
+    const outcome = await scanWallet(repo, claim, rpc);
+    if (outcome.kind === "lost") {
+      getLogger().warn(
+        { event: "sdp_api_deposit_sync_lost", custodyWalletId: claim.custodyWalletId },
+        "deposit sync lost its lease"
+      );
+      return;
+    }
+    const released = await repo.deleteClaimedDeposits(claim);
+    await repo.release({ claim, outcome: { kind: outcome.complete ? "synced" : "partial" } });
+    getLogger().info(
+      {
+        event: "sdp_api_deposit_sync",
+        custodyWalletId: claim.custodyWalletId,
+        complete: outcome.complete,
+        signatures: outcome.signatures,
+        transactions: outcome.transactions,
+        deposits: outcome.deposits,
+        gaps: outcome.gaps,
+        releasedToOperations: released,
+      },
+      "deposit sync finished"
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    await repo.release({ claim, outcome: { kind: "failed", error: message } });
+    getLogger().warn(
+      { error: message, custodyWalletId: claim.custodyWalletId },
+      "deposit sync failed"
+    );
+  }
+}
+
+type ScanOutcome =
+  | { kind: "lost" }
+  | {
+      kind: "done";
+      complete: boolean;
+      signatures: number;
+      transactions: number;
+      deposits: number;
+      gaps: number;
+    };
+
+async function scanWallet(
+  repo: WalletDepositSyncsRepository,
+  claim: ClaimedWalletSync,
+  rpc: SolanaRpc
+): Promise<ScanOutcome> {
+  const owner = address(claim.address);
+  const tokenAccounts = await getSplTokenAccountAddresses(rpc, owner);
+  const addresses: Address[] = [
+    owner,
+    ...tokenAccounts.slice(0, MAX_TOKEN_ACCOUNT_SIGNATURE_LOOKUPS),
+  ];
+  const context: ObservedTransferContext = {
+    organizationId: claim.organizationId,
+    projectId: claim.projectId,
+    walletIdsByAddress: new Map(
+      [owner, ...tokenAccounts].map((account) => [account, claim.walletId])
+    ),
+  };
+  const run: ScanRun = {
+    scan: { ...claim.scan },
+    budget: DEPOSIT_SYNC_LIMITS.bodiesPerSync,
+    read: new Set(),
+    signatures: 0,
+    transactions: 0,
+    deposits: 0,
+    gaps: 0,
+  };
+  let complete = true;
+  for (const account of addresses) {
+    const result = await scanAddress(repo, claim, rpc, context, run, String(account));
+    if (result === "lost") return { kind: "lost" };
+    if (result === "unfinished") complete = false;
+  }
+  return {
+    kind: "done",
+    complete,
+    signatures: run.signatures,
+    transactions: run.transactions,
+    deposits: run.deposits,
+    gaps: run.gaps,
+  };
+}
+
+interface ScanRun {
+  scan: WalletScan;
+  /** Transaction bodies this sync may still read. */
+  budget: number;
+  /** Signatures read this sync: a transfer shows in the owner's and its token account's history. */
+  read: Set<string>;
+  signatures: number;
+  transactions: number;
+  deposits: number;
+  /** Pages cut short at a body the node did not have yet. */
+  gaps: number;
+}
+
+/**
+ * Read one address from its newest finalized signature back to the last one finished, a page
+ * at a time. Each page's deposits and the position after it commit together, so a crash
+ * resumes at the next page. The finished point moves only when the interval is read through.
+ */
+async function scanAddress(
+  repo: WalletDepositSyncsRepository,
+  claim: ClaimedWalletSync,
+  rpc: SolanaRpc,
+  context: ObservedTransferContext,
+  run: ScanRun,
+  account: string
+): Promise<"finished" | "unfinished" | "lost"> {
+  let state: AddressScan = run.scan[account] ?? {
+    until: null,
+    upper: null,
+    before: null,
+    first: true,
+    read: 0,
+  };
+  for (let pages = 0; pages < DEPOSIT_SYNC_LIMITS.pagesPerAddress; pages++) {
+    const page = await getSignaturesForAddress(rpc, address(account), {
+      commitment: "finalized",
+      limit: DEPOSIT_SYNC_LIMITS.pageSize,
+      until: state.until === null ? undefined : signature(state.until),
+      before: state.before === null ? undefined : signature(state.before),
+    });
+    run.signatures += page.length;
+    const unread = page.filter(
+      (entry) => entry.err === null && !run.read.has(String(entry.signature))
+    );
+    // Stop before a page the budget cannot cover, unless nothing was read yet: every sync moves.
+    if (unread.length > run.budget && run.transactions > 0) return "unfinished";
+    const bodies = await readBodies(unread, context);
+    // A finalized signature the node has no body for yet is a gap, never an empty transaction:
+    // the page is taken up to it, and the next sync resumes there without backing off.
+    const gap = page.findIndex((entry) => bodies.get(String(entry.signature)) === null);
+    const taken = gap === -1 ? page : page.slice(0, gap);
+    if (gap !== -1) run.gaps++;
+    const deposits = taken.flatMap((entry) =>
+      (bodies.get(String(entry.signature)) ?? []).flatMap((movement) => toDeposit(movement, claim))
+    );
+    const readNow = taken.filter((entry) => bodies.has(String(entry.signature)));
+    run.budget -= readNow.length;
+    run.transactions += readNow.length;
+    for (const entry of readNow) run.read.add(String(entry.signature));
+
+    const next = nextAddressScan(state, page, taken.length, gap !== -1);
+    if (next === null) return "unfinished";
+    state = next.state;
+    run.scan = { ...run.scan, [account]: state };
+    if (!(await repo.commitPage({ claim, deposits, scan: run.scan }))) return "lost";
+    run.deposits += deposits.length;
+    if (next.done) return "finished";
+    if (gap !== -1) return "unfinished";
+  }
+  return "unfinished";
+}
+
+/**
+ * Where an address's scan stands after one page, of which the first `taken` signatures were read
+ * (all of it unless `cut` at a gap). The interval is done only when an uncut page reaches its end
+ * or the address's first interval reaches its cap; null when nothing of the page was taken.
+ */
+export function nextAddressScan(
+  state: AddressScan,
+  page: readonly { signature: string | Signature }[],
+  taken: number,
+  cut: boolean
+): { state: AddressScan; done: boolean } | null {
+  const last = page[taken - 1];
+  if (cut && last === undefined) return null;
+  const upper = state.upper ?? (page[0] === undefined ? state.until : String(page[0].signature));
+  const read = state.read + taken;
+  const done =
+    last === undefined ||
+    (!cut &&
+      (page.length < DEPOSIT_SYNC_LIMITS.pageSize ||
+        (state.first && read >= DEPOSIT_SYNC_LIMITS.firstSyncSignatures)));
+  return done
+    ? { state: { until: upper, upper: null, before: null, first: false, read: 0 }, done }
+    : {
+        state: {
+          until: state.until,
+          upper,
+          before: String(last.signature),
+          first: state.first,
+          read,
+        },
+        done,
+      };
+}
+
+/**
+ * Each successful signature's movements, read once with bounded concurrency; null for a signature
+ * the node has no body for yet.
+ */
+async function readBodies(
+  entries: readonly SignatureEntry[],
+  context: ObservedTransferContext
+): Promise<Map<string, ObservedMovement[] | null>> {
+  const read = await mapWithConcurrency(
+    [...entries],
+    SIGNATURE_HISTORY_LOOKUP_CONCURRENCY,
+    async (entry) => [String(entry.signature), await readObservedMovements(entry, context)] as const
+  );
+  return new Map(read);
+}
+
+/** One movement as a deposit to record, or none when it is not money arriving in this wallet. */
+export function toDeposit(
+  movement: ObservedMovement,
+  claim: Pick<ClaimedWalletSync, "walletId">
+): ObservedDepositInput[] {
+  const { row, position } = movement;
+  if (row.direction !== "inbound" || row.status === "failed" || row.wallet_id !== claim.walletId) {
+    return [];
+  }
+  const [outer, inner] = position.split(".").map((part) => Number.parseInt(part, 10));
+  if (!Number.isInteger(outer) || row.signature === null || row.source_address === null) return [];
+  if (row.destination_address === null || row.amount === null) return [];
+  return [
+    {
+      id: generatePaymentTransferId(),
+      signature: row.signature,
+      instructionIndex: outer,
+      innerInstructionIndex: inner === undefined || !Number.isInteger(inner) ? null : inner,
+      sourceAddress: row.source_address,
+      destinationAddress: row.destination_address,
+      token: row.token,
+      amount: row.amount,
+      slot: row.slot,
+      fee: row.fee,
+      occurredAt: row.created_at,
+    },
+  ];
+}

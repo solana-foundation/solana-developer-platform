@@ -1,0 +1,150 @@
+# ADR 0015: Activity is one ledger, and deposits are recorded into it
+
+- **Status:** Accepted
+- **Date:** 2026-12-15
+- **Deciders:** SDP engineering
+- **Related:** `apps/sdp-api/src/services/payments/deposit-sync.ts`; `apps/sdp-api/src/cron/wallet-deposits.ts`; `GET /v1/transactions`; `GET /v1/transactions/summary`; `unified_transactions` view
+
+## Context
+
+Home's Recent activity merged three reads: persisted Payments transfers,
+each wallet's chain history read live through `includeObserved=true`, and
+Issuance activity. Transactions and `GET /v1/transactions` read the
+`unified_transactions` view instead. The two disagreed:
+
+- A deposit SDP did not send (an external transfer into a project wallet)
+  existed only in the live read. Transactions and the API never listed it.
+- An Earn deposit's receipt token arrived in the same transaction as the Earn
+  movement, so Home showed it a second time as an incoming payment.
+- Home's live read fanned out to the RPC per wallet on every load, under a
+  metered quota, and missed every module Home did not merge.
+- Home's today's volume read each wallet live too: the newest 20 transfers per
+  wallet, both directions, anything on chain. It counted sends signed outside
+  SDP and any token sent to the wallet, stopped short of a busy day, and
+  showed nothing when one wallet's read was slow.
+- Payment-request settlement took the first transfer recorded under the
+  payer's signature. Any other inbound row under that signature made a valid
+  payment fail with a conflict.
+
+## Decision
+
+1. **The ledger is the one activity read.** Home's Recent activity is the
+   first rows of `GET /v1/transactions`, read by the same caller with the same
+   permissions, so Home, Transactions and API clients see the same ids, kinds
+   and order. Every row opens `/payments/transactions/[id]`, which keeps the
+   Explorer link and links to its module's own record.
+2. **Deposits are recorded, not synthesized.** A finalized, successful inbound
+   SOL or token transfer into a custody wallet (its address, or its own
+   associated token account) is written to `payment_transfers` as an inbound
+   `transfer` with `observed_at` set. It reads as kind `deposit` with a stable
+   `xfr_` id. Only SOL, the well-known tokens, and tokens the project already
+   deals in (issued by its organization through SDP, or named by one of its
+   payments, payouts or payment requests) are recorded: anyone can send a
+   wallet a token, and an airdropped one is not the project's activity. The
+   wallet's balance and live read still show it. Outbound sends signed outside SDP stay in the wallet's live
+   activity read and are not recorded yet.
+3. **One row per movement.** An observed row's identity is its custody wallet,
+   signature, outer instruction index and inner instruction index (null for a
+   top-level instruction), enforced by a unique index. A replay adds nothing;
+   two identical transfers in one transaction are two rows.
+4. **A module's operation owns its transaction.** A movement is not recorded
+   when the project's ledger already holds an SDP operation with that
+   signature (an Earn deposit, a send between project wallets, an issuance, a
+   ramp delivery). When the operation is recorded later, the next sync of
+   that wallet deletes the deposit, for deposits recorded in the last 7 days.
+   A payment request adopts the recorded deposit that matches it exactly
+   (wallet, destination, mint, amount) and settles on it, so that deposit is
+   never deleted; it never takes another movement in the same transaction.
+5. **The existing crons keep it fresh; reads only ask.** A list that can
+   include deposits (`GET /v1/transactions`, `GET /v1/payments/transfers`,
+   with or without `includeObserved`) marks up to 200 of the project's
+   wallets as wanted, least recently synced first, in one statement with no
+   chain I/O. The same statement names the wallets that are due on the
+   `sdp_deposit_sync_wanted` channel, and the worker syncs them within
+   seconds; a wallet synced in the last 60 s is skipped. The
+   `sync-wallet-deposits` cron drains the rest each minute, claiming due
+   wallets in batches for up to 45 s. The chain watcher wakes a watched
+   wallet's sync 14 s and 30 s after it changes, whatever its last sync.
+   Every claim takes a lease, and every page commit checks it, so two
+   workers never sync one wallet at once.
+6. **Each address is scanned between two signatures.** For the wallet and
+   its first 24 token accounts, a sync reads `getSignaturesForAddress` at
+   `finalized` from the newest signature back to the last one it finished
+   (`until`). A scan that runs out of budget saves where it stopped and
+   resumes there; the checkpoint moves only when the whole interval is read.
+   A transaction body the node does not have yet cuts the page at that
+   signature: the sync records what came before, leaves the rest for the
+   next sync, and does not back off. The first interval of an address reads
+   its newest 200 signatures, the same history the live read showed; once an
+   address has been read, later intervals are read in full. Older history is
+   not imported.
+7. **Freshness is part of the answer.** `GET /v1/transactions` returns
+   `depositSync` when the list can include deposits. It is `updating` while
+   a marked wallet has not been read in the last two minutes or is part way
+   through a read, and `current` otherwise, with the time of the oldest last
+   read. Two minutes is above the minute cadence, so the status holds steady
+   while someone keeps reading. The dashboard says "Updating activity" and
+   reads every 4 s while it is `updating`, for at most two minutes.
+8. **Totals come from the ledger.** `GET /v1/transactions/summary` sums the
+   rows a list with the same filters returns, per token, exactly, in the
+   database, over at most 31 days, counting `succeeded` rows by default. Home's
+   today's volume is that summary for Payments from the viewer's local
+   midnight: SDP's payments and the deposits it recorded, the rows Recent
+   activity lists. A send signed outside SDP is not SDP activity and is not
+   counted. While `depositSync` is `updating` the volume is a floor.
+
+## Consequences
+
+- Transactions and the API list deposits, and Home lists Earn, DvP, Private
+  Channels and Rings activity it used to miss.
+- Home reads no chain. While someone reads, a wallet is synced about once a
+  minute, and a sync with nothing new costs one token-account read and one
+  signature read per address. Today's volume is one summary query instead of
+  a live read per wallet, covers the whole day, and starts at the viewer's
+  midnight rather than UTC's.
+- A deposit appears within seconds of the first read that finds its wallet
+  due, and about a minute after it lands while a reader stays. A late
+  deposit can sort before a cursor already consumed; clients restart from
+  the first page.
+- A wallet's first sync shows at most its newest 200 transactions per
+  address. Older history stays readable through the wallet's live activity
+  read.
+- A recorded deposit an operation claims later is deleted, so its id stops
+  resolving; a deposit a payment request adopts keeps its id and becomes
+  `request_deposit`.
+- Rollback: the previous revision lists recorded deposits as persisted
+  transfers and skips their signatures in its live read, so nothing is shown
+  twice. It settles a payment request on the first row under its signature,
+  so a request whose transaction also holds another recorded deposit can be
+  refused until the new revision is back.
+
+## Operations
+
+- Cron `sync-wallet-deposits` (cluster scope, `observes`), its wake lane
+  `sync-wallet-deposits:wanted`, and the chain-watcher wake.
+- State per wallet in `wallet_deposit_syncs`: `synced_at`, `scan`,
+  `failures`, `retry_at`, `last_error`, and the lease.
+- Log events: `sdp_api_deposit_sync` (per finished sync: signatures,
+  transactions, deposits, gaps, deposits released to operations),
+  `sdp_api_deposit_sync_failed` and `sdp_api_deposit_sync_lost`.
+
+## Rollout
+
+1. Migrations only (0299 to 0303): observation columns, the movement identity
+   index, a plain signature index, signature uniqueness among SDP operations,
+   then the drop of the global `payment_transfers` signature constraint. Until
+   that drop, a recorded deposit could hold a signature an SDP operation needs
+   (a ramp delivery, a payment request), so no deposit is written before it.
+2. The sync, the API fields, the dashboard and the docs, with 0304
+   (`wallet_deposit_syncs`).
+
+Rolling back step 2 stops recording and leaves recorded rows readable. Step 1
+is not rolled back: the dropped constraint guarded nothing any code relies on.
+
+## Later
+
+- A history reader built on `getTransactionsForAddress` where the provider
+  supports it, behind the same scan.
+- Import of history older than a wallet's first sync.
+- Recording outbound sends signed outside SDP, then retiring
+  `includeObserved`.

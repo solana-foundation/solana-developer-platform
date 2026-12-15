@@ -7,14 +7,14 @@
       "Wallets": 6,
       "Integrations": 1,
       "Issuance": 37,
-      "Payments": 41,
+      "Payments": 42,
       "Counterparties": 12,
       "Asset Profiles": 7,
       "Earn": 10
     },
     "modules": {
       "wallets": 6,
-      "payments": 41,
+      "payments": 42,
       "counterparties": 12,
       "issuance": 37
     }
@@ -665,7 +665,7 @@
           {
             "key": "includeObserved",
             "label": "includeObserved",
-            "description": "When custodyWalletId is supplied, also include RPC-observed activity for that exact wallet row's address. Observed rows have custodyWalletId null.",
+            "description": "When custodyWalletId is supplied, also include on-chain activity for that wallet that SDP has not recorded, such as sends it did not make. Observed rows have custodyWalletId null.",
             "defaultValue": "false",
             "required": false,
             "kind": "select",
@@ -4119,7 +4119,132 @@
                 "moduleStatus": "pending"
               }
             ],
-            "nextCursor": "example"
+            "nextCursor": "example",
+            "depositSync": {
+              "status": "current",
+              "syncedAt": "2026-01-01T00:00:00.000Z"
+            }
+          }
+        },
+        "takesIdempotencyKey": false,
+        "releaseModule": "payments",
+        "shadowedBy": []
+      },
+      {
+        "id": "summarize-unified-transactions",
+        "operationId": "summarizeUnifiedTransactions",
+        "title": "Summarize transactions",
+        "method": "GET",
+        "path": "/v1/transactions/summary?module={module}&kind={kind}&status={status}&custodyWalletId={custodyWalletId}&counterpartyId={counterpartyId}&token={token}&createdAtFrom={createdAtFrom}&createdAtTo={createdAtTo}",
+        "pathFields": [
+          {
+            "key": "module",
+            "label": "module",
+            "required": false,
+            "kind": "select",
+            "options": [
+              {
+                "label": "payments",
+                "value": "payments"
+              },
+              {
+                "label": "earn",
+                "value": "earn"
+              },
+              {
+                "label": "dvp",
+                "value": "dvp"
+              },
+              {
+                "label": "private_channels",
+                "value": "private_channels"
+              },
+              {
+                "label": "issuance",
+                "value": "issuance"
+              },
+              {
+                "label": "rings",
+                "value": "rings"
+              }
+            ]
+          },
+          {
+            "key": "kind",
+            "label": "kind",
+            "required": false
+          },
+          {
+            "key": "status",
+            "label": "status",
+            "description": "Which transactions to count. Defaults to `succeeded`: the ones that moved value.",
+            "defaultValue": "succeeded",
+            "required": false,
+            "kind": "select",
+            "options": [
+              {
+                "label": "pending",
+                "value": "pending"
+              },
+              {
+                "label": "succeeded",
+                "value": "succeeded"
+              },
+              {
+                "label": "failed",
+                "value": "failed"
+              },
+              {
+                "label": "canceled",
+                "value": "canceled"
+              }
+            ]
+          },
+          {
+            "key": "custodyWalletId",
+            "label": "custodyWalletId",
+            "required": false
+          },
+          {
+            "key": "counterpartyId",
+            "label": "counterpartyId",
+            "required": false
+          },
+          {
+            "key": "token",
+            "label": "token",
+            "required": false
+          },
+          {
+            "key": "createdAtFrom",
+            "label": "createdAtFrom",
+            "description": "Inclusive lower timestamp bound. Required: for today in the viewer's time zone, pass their local midnight.",
+            "defaultValue": "2026-01-01T00:00:00.000Z",
+            "required": true
+          },
+          {
+            "key": "createdAtTo",
+            "label": "createdAtTo",
+            "description": "Inclusive upper timestamp bound. Defaults to now. The range spans at most 31 days.",
+            "required": false
+          }
+        ],
+        "bodyFields": [],
+        "expectedResponse": {
+          "data": {
+            "totals": [
+              {
+                "token": "example",
+                "amount": "example",
+                "transactionCount": 1
+              }
+            ],
+            "transactionCount": 1,
+            "withoutAmountCount": 1,
+            "depositSync": {
+              "status": "current",
+              "syncedAt": "2026-01-01T00:00:00.000Z"
+            }
           }
         },
         "takesIdempotencyKey": false,
@@ -8957,7 +9082,7 @@
           {
             "key": "includeObserved",
             "label": "includeObserved",
-            "description": "When custodyWalletId is supplied, also include RPC-observed activity for that exact wallet row's address. Observed rows have custodyWalletId null.",
+            "description": "When custodyWalletId is supplied, also include on-chain activity for that wallet that SDP has not recorded, such as sends it did not make. Observed rows have custodyWalletId null.",
             "defaultValue": "false",
             "required": false,
             "kind": "select",
@@ -9651,7 +9776,114 @@
                 "moduleStatus": "pending"
               }
             ],
-            "nextCursor": "example"
+            "nextCursor": "example",
+            "depositSync": {
+              "status": "current",
+              "syncedAt": "2026-01-01T00:00:00.000Z"
+            }
+          }
+        },
+        "takesIdempotencyKey": false
+      },
+      "GET /v1/transactions/summary": {
+        "id": "summarize-unified-transactions",
+        "operationId": "summarizeUnifiedTransactions",
+        "title": "Summarize transactions",
+        "method": "GET",
+        "path": "/v1/transactions/summary?module={module}&kind={kind}&status={status}&custodyWalletId={custodyWalletId}&counterpartyId={counterpartyId}&token={token}&createdAtFrom={createdAtFrom}&createdAtTo={createdAtTo}",
+        "pathFields": [
+          {
+            "key": "module",
+            "label": "module",
+            "required": false,
+            "kind": "select",
+            "options": [
+              {
+                "label": "payments",
+                "value": "payments"
+              },
+              {
+                "label": "earn",
+                "value": "earn"
+              }
+            ]
+          },
+          {
+            "key": "kind",
+            "label": "kind",
+            "required": false
+          },
+          {
+            "key": "status",
+            "label": "status",
+            "description": "Which transactions to count. Defaults to `succeeded`: the ones that moved value.",
+            "defaultValue": "succeeded",
+            "required": false,
+            "kind": "select",
+            "options": [
+              {
+                "label": "pending",
+                "value": "pending"
+              },
+              {
+                "label": "succeeded",
+                "value": "succeeded"
+              },
+              {
+                "label": "failed",
+                "value": "failed"
+              },
+              {
+                "label": "canceled",
+                "value": "canceled"
+              }
+            ]
+          },
+          {
+            "key": "custodyWalletId",
+            "label": "custodyWalletId",
+            "required": false
+          },
+          {
+            "key": "counterpartyId",
+            "label": "counterpartyId",
+            "required": false
+          },
+          {
+            "key": "token",
+            "label": "token",
+            "required": false
+          },
+          {
+            "key": "createdAtFrom",
+            "label": "createdAtFrom",
+            "description": "Inclusive lower timestamp bound. Required: for today in the viewer's time zone, pass their local midnight.",
+            "defaultValue": "2026-01-01T00:00:00.000Z",
+            "required": true
+          },
+          {
+            "key": "createdAtTo",
+            "label": "createdAtTo",
+            "description": "Inclusive upper timestamp bound. Defaults to now. The range spans at most 31 days.",
+            "required": false
+          }
+        ],
+        "bodyFields": [],
+        "expectedResponse": {
+          "data": {
+            "totals": [
+              {
+                "token": "example",
+                "amount": "example",
+                "transactionCount": 1
+              }
+            ],
+            "transactionCount": 1,
+            "withoutAmountCount": 1,
+            "depositSync": {
+              "status": "current",
+              "syncedAt": "2026-01-01T00:00:00.000Z"
+            }
           }
         },
         "takesIdempotencyKey": false
@@ -9933,7 +10165,7 @@
           {
             "key": "includeObserved",
             "label": "includeObserved",
-            "description": "When custodyWalletId is supplied, also include RPC-observed activity for that exact wallet row's address. Observed rows have custodyWalletId null.",
+            "description": "When custodyWalletId is supplied, also include on-chain activity for that wallet that SDP has not recorded, such as sends it did not make. Observed rows have custodyWalletId null.",
             "defaultValue": "false",
             "required": false,
             "kind": "select",
@@ -10593,7 +10825,110 @@
                 "moduleStatus": "pending"
               }
             ],
-            "nextCursor": "example"
+            "nextCursor": "example",
+            "depositSync": {
+              "status": "current",
+              "syncedAt": "2026-01-01T00:00:00.000Z"
+            }
+          }
+        },
+        "takesIdempotencyKey": false
+      },
+      "GET /v1/transactions/summary": {
+        "id": "summarize-unified-transactions",
+        "operationId": "summarizeUnifiedTransactions",
+        "title": "Summarize transactions",
+        "method": "GET",
+        "path": "/v1/transactions/summary?module={module}&kind={kind}&status={status}&custodyWalletId={custodyWalletId}&counterpartyId={counterpartyId}&token={token}&createdAtFrom={createdAtFrom}&createdAtTo={createdAtTo}",
+        "pathFields": [
+          {
+            "key": "module",
+            "label": "module",
+            "required": false,
+            "kind": "select",
+            "options": [
+              {
+                "label": "payments",
+                "value": "payments"
+              }
+            ]
+          },
+          {
+            "key": "kind",
+            "label": "kind",
+            "required": false
+          },
+          {
+            "key": "status",
+            "label": "status",
+            "description": "Which transactions to count. Defaults to `succeeded`: the ones that moved value.",
+            "defaultValue": "succeeded",
+            "required": false,
+            "kind": "select",
+            "options": [
+              {
+                "label": "pending",
+                "value": "pending"
+              },
+              {
+                "label": "succeeded",
+                "value": "succeeded"
+              },
+              {
+                "label": "failed",
+                "value": "failed"
+              },
+              {
+                "label": "canceled",
+                "value": "canceled"
+              }
+            ]
+          },
+          {
+            "key": "custodyWalletId",
+            "label": "custodyWalletId",
+            "required": false
+          },
+          {
+            "key": "counterpartyId",
+            "label": "counterpartyId",
+            "required": false
+          },
+          {
+            "key": "token",
+            "label": "token",
+            "required": false
+          },
+          {
+            "key": "createdAtFrom",
+            "label": "createdAtFrom",
+            "description": "Inclusive lower timestamp bound. Required: for today in the viewer's time zone, pass their local midnight.",
+            "defaultValue": "2026-01-01T00:00:00.000Z",
+            "required": true
+          },
+          {
+            "key": "createdAtTo",
+            "label": "createdAtTo",
+            "description": "Inclusive upper timestamp bound. Defaults to now. The range spans at most 31 days.",
+            "required": false
+          }
+        ],
+        "bodyFields": [],
+        "expectedResponse": {
+          "data": {
+            "totals": [
+              {
+                "token": "example",
+                "amount": "example",
+                "transactionCount": 1
+              }
+            ],
+            "transactionCount": 1,
+            "withoutAmountCount": 1,
+            "depositSync": {
+              "status": "current",
+              "syncedAt": "2026-01-01T00:00:00.000Z"
+            }
           }
         },
         "takesIdempotencyKey": false

@@ -1,3 +1,4 @@
+import { compareDecimalAmounts } from "@sdp/payments/decimal";
 import { SdpRpcError } from "@sdp/rpc/errors";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { getSignatureStatuses, getSignaturesForAddress, type SignatureInfo } from "@sdp/rpc/solana";
@@ -764,23 +765,16 @@ async function recordInboundTransfer(
   custodyWalletId: string,
   found: FoundPayment
 ): Promise<PaymentTransferRow> {
-  const [existing] = await paymentsRepo.listTransfersBySignatures({
+  // The payer's transaction can move other funds too, and the deposit sync may already have
+  // recorded this payment's own movement (ADR 0015). Settle on the row that is exactly this
+  // payment, adopting a recorded deposit, and never on another movement under the signature.
+  const recorded = await paymentsRepo.listTransfersBySignatures({
     signatures: [found.signature],
     organizationId: row.organization_id,
     projectId,
   });
+  const existing = recorded.find((transfer) => isThisPayment(transfer, row));
   if (existing) {
-    if (
-      existing.custody_wallet_id !== row.custody_wallet_id ||
-      existing.wallet_id !== row.wallet_id ||
-      existing.destination_address !== row.destination_address ||
-      existing.token !== row.token ||
-      existing.amount !== row.amount ||
-      existing.type !== "transfer" ||
-      existing.direction !== "inbound"
-    ) {
-      throw new AppError("CONFLICT", "Recorded transfer does not match payment request");
-    }
     const finalized = await paymentsRepo.updateTransfer({
       transferId: existing.id,
       organizationId: row.organization_id,
@@ -823,4 +817,26 @@ async function recordInboundTransfer(
     throw internalError("Failed to record inbound transfer for payment request settlement");
   }
   return transfer;
+}
+
+/** Whether a recorded transfer is this payment request's own inbound movement. */
+function isThisPayment(transfer: PaymentTransferRow, row: PaymentRequestRow): boolean {
+  return (
+    transfer.custody_wallet_id === row.custody_wallet_id &&
+    transfer.wallet_id === row.wallet_id &&
+    transfer.destination_address === row.destination_address &&
+    transfer.token === row.token &&
+    transfer.type === "transfer" &&
+    transfer.direction === "inbound" &&
+    transfer.amount !== null &&
+    sameAmount(transfer.amount, row.amount)
+  );
+}
+
+function sameAmount(left: string, right: string): boolean {
+  try {
+    return compareDecimalAmounts(left, right) === 0;
+  } catch {
+    return false;
+  }
 }

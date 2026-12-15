@@ -1,0 +1,102 @@
+import type { Action } from "@sdp/types/actions";
+import { beforeEach, describe, expect, it } from "vitest";
+import { z } from "zod";
+import { getDb } from "@/db/client";
+import { app } from "@/index";
+import { env } from "@/test/helpers/env";
+import {
+  installPaymentsRouteTestHooks,
+  TEST_API_KEY,
+  TEST_CUSTODY_WALLET_ID,
+  TEST_PROJECT,
+} from "@/test/helpers/payments-routes";
+
+// Listing deposits asks for them to be fresh (ADR 0015): the read marks the project's wallets
+// wanted, with no chain I/O, and says how fresh the recorded deposits are.
+
+const bodySchema = z.object({
+  data: z.object({
+    depositSync: z
+      .object({ status: z.enum(["current", "updating"]), syncedAt: z.string().nullable() })
+      .optional(),
+  }),
+});
+
+async function grantKey(grants: Action[]): Promise<void> {
+  await getDb(env)
+    .prepare("UPDATE api_keys SET grants = ? WHERE id = ?")
+    .bind(grants, TEST_API_KEY.id)
+    .run();
+}
+
+async function list(query = "") {
+  const response = await app.request(
+    `/v1/transactions${query}`,
+    { headers: { Authorization: `Bearer ${TEST_API_KEY.raw}` } },
+    env
+  );
+  expect(response.status).toBe(200);
+  return bodySchema.parse(await response.json()).data;
+}
+
+async function wantedWallets(): Promise<string[]> {
+  const rows = await getDb(env).queryMany<{ custody_wallet_id: string }>(
+    "SELECT custody_wallet_id FROM wallet_deposit_syncs WHERE project_id = ? AND wanted_at IS NOT NULL",
+    [TEST_PROJECT.id]
+  );
+  return rows.map((row) => row.custody_wallet_id);
+}
+
+describe("GET /v1/transactions: deposit freshness", () => {
+  installPaymentsRouteTestHooks();
+  beforeEach(async () => {
+    await getDb(env).execute("DELETE FROM wallet_deposit_syncs WHERE project_id = ?", [
+      TEST_PROJECT.id,
+    ]);
+  });
+
+  it("marks the project's wallets wanted and says deposits are updating", async () => {
+    await grantKey(["transactions.read", "transfers.read"]);
+
+    const data = await list();
+
+    expect(data.depositSync).toEqual({ status: "updating", syncedAt: null });
+    expect(await wantedWallets()).toContain(TEST_CUSTODY_WALLET_ID);
+  });
+
+  it("says deposits are current once each wallet synced within the minute", async () => {
+    await grantKey(["transactions.read", "transfers.read"]);
+    await list();
+    await getDb(env).execute(
+      "UPDATE wallet_deposit_syncs SET synced_at = now() WHERE project_id = ?",
+      [TEST_PROJECT.id]
+    );
+
+    const data = await list();
+
+    expect(data.depositSync?.status).toBe("current");
+    expect(data.depositSync?.syncedAt).toMatch(/Z$/);
+  });
+
+  it("asks for nothing when the caller cannot read deposits", async () => {
+    await grantKey(["transactions.read", "transfer_batches.read"]);
+
+    expect((await list()).depositSync).toBeUndefined();
+    expect(await wantedWallets()).toEqual([]);
+  });
+
+  it("asks for nothing when the list cannot include deposits", async () => {
+    await grantKey(["transactions.read", "transfers.read"]);
+
+    expect((await list("?module=payments&kind=pay")).depositSync).toBeUndefined();
+    expect(await wantedWallets()).toEqual([]);
+  });
+
+  it("marks only the named wallet of the project, and none outside it", async () => {
+    await grantKey(["transactions.read", "transfers.read"]);
+
+    await list("?custodyWalletId=cwlt_not_in_this_project");
+
+    expect(await wantedWallets()).toEqual([]);
+  });
+});

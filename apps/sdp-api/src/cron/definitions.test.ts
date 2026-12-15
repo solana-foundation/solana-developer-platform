@@ -40,8 +40,9 @@ describe("CRON_DEFINITIONS", () => {
         "track-pending-withdrawals",
         "track-pending-deposits",
         "poll-rings-indexing",
+        "sync-wallet-deposits",
       ].map((name) => scopeByName.get(name))
-    ).toEqual(["cluster", "cluster", "cluster", "cluster", "cluster"]);
+    ).toEqual(["cluster", "cluster", "cluster", "cluster", "cluster", "cluster"]);
     expect(scopeByName.get("refresh-earn-compositions")).toBe("global");
   });
 

@@ -113,7 +113,7 @@ two 0007s), so cite the file name and the bold bullet, for example
 
 - **Condition:** reads, builds and sends use `createClusterRpc()`, or
   `createClusterRpc({ timeoutMs })` for a client handed to a helper that sends
-  without a signal; wallet signature history for observed transfers uses
+  without a signal; wallet signature history for observed transfers and the deposit sync uses
   `createClusterHistoryRpc()`; Helius DAS goes through
   `api/services/helius-das.service.ts`. Packages take an explicit `rpc`
   parameter and build no client, transport, timeout or read-sharing wrapper of

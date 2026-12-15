@@ -15568,6 +15568,7 @@ Source: https://platform.solana.com/docs/reference/api/payments
 | --- | --- | --- |
 | `GET` | `/v1/payments/wallets/{walletId}/balances` | [Get wallet balances](/docs/reference/api/payments/get-payment-wallet-balances.md) |
 | `GET` | `/v1/transactions` | [List transactions](/docs/reference/api/payments/list-unified-transactions.md) |
+| `GET` | `/v1/transactions/summary` | [Summarize transactions](/docs/reference/api/payments/summarize-unified-transactions.md) |
 
 ## Transfers
 
@@ -15877,6 +15878,8 @@ Requires `transactions.read`. Every row also needs the `read` action of the modu
 
 `createdAtFrom` and `createdAtTo` are inclusive. Include `Z` or an explicit UTC offset, such as `2026-12-01T08:00:00-05:00`. Responses use UTC with milliseconds.
 
+A deposit into one of the project's wallets that SDP did not send is a Payments `deposit` row once SDP records it. SDP records deposits in SOL, in well-known tokens such as USDC, and in tokens the project already uses: one its organization issued through SDP, or one a payment, payout or payment request of the project names. A deposit in any other token is not recorded. Listing deposits asks SDP to read the project's wallets for new ones, at most once a minute per wallet, and `depositSync` says how fresh that read is. A deposit can appear on a later read and sort before a cursor you already passed, so read from the first page again after `depositSync.status` was `updating`. A project with more than 200 wallets has them read in turns; pass `custodyWalletId` for one wallet. A wallet's first read covers the newest 200 transactions of its address and of each of its token accounts.
+
 `search` matches transaction id, module id, or signature as a prefix, not a substring. The endpoint is metered (60/min per credential, 240/min per organization); exceeding the quota returns `429`, and `503` indicates the quota backend was unavailable.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transactions.read` action.
@@ -16115,6 +16118,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 
     - **`nextCursor`** · `string | null` · required
 
+    - **`depositSync`** · `object`
+
+      Freshness of the deposits in this response. Present when it can include deposits: a caller in a project with `transfers.read`, and no `module` or `kind` filter that leaves deposits out.
+
+      - **`status`** · `string` · required · one of `current`, `updating`
+
+        `updating` while a listed wallet has not been read for deposits in the last two minutes, or is part way through a read; `current` otherwise. While it is `updating`, a deposit can still appear: read again later, a list from its first page.
+
+      - **`syncedAt`** · `string | null` · required · format `date-time`
+
+        When the least recently synced wallet was last synced, or null until every wallet has synced once.
+
 - **`400`** Bad Request
 
   - **`error`** · `object` · required
@@ -16208,7 +16223,200 @@ r = requests.get("https://sdp-api.solana.com/v1/transactions",
         "moduleStatus": "pending"
       }
     ],
-    "nextCursor": "example"
+    "nextCursor": "example",
+    "depositSync": {
+      "status": "current",
+      "syncedAt": "2026-01-01T00:00:00.000Z"
+    }
+  }
+}
+```
+
+```json tab="403"
+{
+  "error": {
+    "code": "INSUFFICIENT_PERMISSIONS",
+    "message": "Missing action: transactions.read",
+    "details": {
+      "action": "transactions.read"
+    }
+  },
+  "meta": {
+    "requestId": "req_example"
+  }
+}
+```
+
+Error responses use the [standard error shape](/docs/reference/conventions/errors).
+
+---
+
+### Summarize transactions
+Source: https://platform.solana.com/docs/reference/api/payments/summarize-unified-transactions
+
+> Totals what the project's transactions moved, per token, over a range of at most 31 days: the same rows GET /v1/transactions lists with these filters, summed exactly.
+
+`GET /v1/transactions/summary`
+
+By default it counts `succeeded` transactions, the ones that moved value. Amounts of different tokens are never added together; price each token to compare them. A transaction with no disclosed amount, such as a confidential payment, is counted in `transactionCount` and `withoutAmountCount` but in no total.
+
+For today's volume in the viewer's time zone, pass their local midnight as `createdAtFrom`. Include `Z` or an explicit UTC offset.
+
+Requires `transactions.read`, and each row needs the same `read` action as in the list; rows the caller cannot read are left out. When the range can include deposits, `depositSync` says how fresh they are, as in the list: while it is `updating`, a total can still grow. Metered with the list (60/min per credential, 240/min per organization).
+
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `transactions.read` action.
+
+## Query parameters
+
+- **`module`** · `string` · one of `payments`, `earn`, `dvp`, `private_channels`, `issuance`, `rings`
+
+- **`kind`** · `string`
+
+- **`status`** · `string` · one of `pending`, `succeeded`, `failed`, `canceled` · default `succeeded`
+
+  Which transactions to count. Defaults to `succeeded`: the ones that moved value.
+
+- **`custodyWalletId`** · `string` · max length 128
+
+- **`counterpartyId`** · `string` · max length 128
+
+- **`token`** · `string` · max length 128
+
+- **`createdAtFrom`** · `string` · required · format `date-time`
+
+  Inclusive lower timestamp bound. Required: for today in the viewer's time zone, pass their local midnight.
+
+- **`createdAtTo`** · `string` · format `date-time`
+
+  Inclusive upper timestamp bound. Defaults to now. The range spans at most 31 days.
+
+## Responses
+
+- **`200`** Totals per token
+
+  - **`data`** · `object` · required
+
+    - **`totals`** · `object[]` · required
+
+      Per token, the counted transactions with a disclosed amount. Amounts of different tokens never add: price each token to compare them.
+
+      - **`token`** · `string` · required
+
+        The token's mint address.
+
+      - **`amount`** · `string` · required
+
+        What these transactions moved, summed exactly, as a decimal in token units.
+
+      - **`transactionCount`** · `integer` · required · min 0
+
+    - **`transactionCount`** · `integer` · required · min 0
+
+      Every transaction counted, with or without a disclosed amount.
+
+    - **`withoutAmountCount`** · `integer` · required · min 0
+
+      Counted transactions with no amount to add, such as a confidential payment. They are in `transactionCount` and in no total.
+
+    - **`depositSync`** · `object`
+
+      Freshness of the deposits in this response. Present when it can include deposits: a caller in a project with `transfers.read`, and no `module` or `kind` filter that leaves deposits out.
+
+      - **`status`** · `string` · required · one of `current`, `updating`
+
+        `updating` while a listed wallet has not been read for deposits in the last two minutes, or is part way through a read; `current` otherwise. While it is `updating`, a deposit can still appear: read again later, a list from its first page.
+
+      - **`syncedAt`** · `string | null` · required · format `date-time`
+
+        When the least recently synced wallet was last synced, or null until every wallet has synced once.
+
+- **`400`** Bad Request
+
+  - **`error`** · `object` · required
+
+    Standard error payload.
+
+    - **`code`** · `string` · required
+
+      Machine-readable error code.
+
+    - **`message`** · `string` · required
+
+      Human-readable error message.
+
+    - **`details`** · `object`
+
+      Optional error details for debugging. A custody provider error carries `provider`, `operation` and, for a `CONFLICT`, `reason`.
+
+      - **`*`** · `any`
+
+  - **`meta`** · `object`
+
+    - **`requestId`** · `string` · min length 1 · example `req_example`
+
+      Request identifier for tracing.
+
+- **`401`** Unauthorized
+
+  Same fields as `400`.
+
+- **`403`** Forbidden. Requires the `transactions.read` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+
+  Same fields as `400`.
+
+- **`429`** Too Many Requests
+
+  Same fields as `400`.
+
+- **`500`** Internal Server Error
+
+  Same fields as `400`.
+
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
+## Example request
+
+```bash tab="cURL"
+curl 'https://sdp-api.solana.com/v1/transactions/summary?createdAtFrom=2026-01-01T00%3A00%3A00.000Z' \
+  -H "Authorization: Bearer $SDP_API_KEY"
+```
+
+```ts tab="TypeScript"
+const res = await fetch("https://sdp-api.solana.com/v1/transactions/summary?createdAtFrom=2026-01-01T00%3A00%3A00.000Z", {
+  method: "GET",
+  headers: {
+    Authorization: `Bearer ${process.env.SDP_API_KEY}`
+  }
+});
+```
+
+```python tab="Python"
+import os, requests
+
+r = requests.get("https://sdp-api.solana.com/v1/transactions/summary?createdAtFrom=2026-01-01T00%3A00%3A00.000Z",
+  headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
+```
+
+## Example responses
+
+```json tab="200"
+{
+  "data": {
+    "totals": [
+      {
+        "token": "example",
+        "amount": "example",
+        "transactionCount": 1
+      }
+    ],
+    "transactionCount": 1,
+    "withoutAmountCount": 1,
+    "depositSync": {
+      "status": "current",
+      "syncedAt": "2026-01-01T00:00:00.000Z"
+    }
   }
 }
 ```
@@ -16337,7 +16545,7 @@ Create transfer request payload for a source custody wallet. This endpoint does 
 
       - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
 
-        Dashboard transaction kind derived from the transfer type and originating Payments resource.
+        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send.
 
       - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -16770,11 +16978,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### List transfers
 Source: https://platform.solana.com/docs/reference/api/payments/list-payment-transfers
 
-> Lists persisted payment transfers for the authenticated scope.
+> Lists persisted payment transfers for the authenticated scope, including deposits SDP recorded into your wallets (kind: deposit).
 
 `GET /v1/payments/transfers`
 
-Set custodyWalletId to select one exact SDP wallet; observed address history is opt-in with includeObserved=true.
+A list that can include deposits asks SDP to read the wallets for new ones, at most once a minute per wallet, so a deposit can appear on a later read. Set custodyWalletId to select one exact SDP wallet; on-chain activity SDP has not recorded, such as sends it did not make, is opt-in with includeObserved=true.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transfers.read` action.
 
@@ -16830,7 +17038,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
 - **`includeObserved`** · `string` · one of `true`, `false` · default `false` · example `false`
 
-  When custodyWalletId is supplied, also include RPC-observed activity for that exact wallet row's address. Observed rows have custodyWalletId null.
+  When custodyWalletId is supplied, also include on-chain activity for that wallet that SDP has not recorded, such as sends it did not make. Observed rows have custodyWalletId null.
 
 - **`sortBy`** · `string` · one of `createdAt`, `updatedAt`, `amount`, `status` · default `createdAt` · example `createdAt`
 
@@ -16890,7 +17098,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
     - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
 
-      Dashboard transaction kind derived from the transfer type and originating Payments resource.
+      Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send.
 
     - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -17360,7 +17568,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
       - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
 
-        Dashboard transaction kind derived from the transfer type and originating Payments resource.
+        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send.
 
       - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -18255,7 +18463,7 @@ Create an outbound transfer batch.
 
       - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
 
-        Dashboard transaction kind derived from the transfer type and originating Payments resource.
+        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send.
 
       - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -18929,7 +19137,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
       - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
 
-        Dashboard transaction kind derived from the transfer type and originating Payments resource.
+        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send.
 
       - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -19786,7 +19994,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
       - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
 
-        Dashboard transaction kind derived from the transfer type and originating Payments resource.
+        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send.
 
       - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -22666,7 +22874,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`kind`** · `string` · required · one of `pay`, `confidential_pay`, `batch_pay`, `recurring_pay`, `deposit`, `request_deposit`, `onramp`, `offramp`
 
-        Dashboard transaction kind derived from the transfer type and originating Payments resource.
+        Transaction kind derived from the transfer type and originating Payments resource. `deposit` is an inbound transfer SDP did not send.
 
       - **`direction`** · `string` · required · one of `inbound`, `outbound` · example `outbound`
 
@@ -41483,7 +41691,7 @@ A source wallet with no associated token account for the mint is refused earlier
 
 A recorded failure (such as `400 TRANSACTION_FAILED`, or `422 CUSTODY_POLICY_REFUSED` when the wallet's policy at its custody provider refused to sign) replays the same error; use a new key to try again. Replays are snapshots, so read the transfer with `GET` for its current status. See [Idempotency](/docs/developing-with-sdp/idempotency) for the full contract.
 
-Persist the returned `Transfer.id` as your local primary key. Once populated, the on-chain `signature` is also unique across SDP transfers and can deduplicate records across SDP and another chain indexer.
+Persist the returned `Transfer.id` as your local primary key. Within your project, a transfer SDP sent is the only operation with its `signature`, so the signature cross-checks another chain indexer. Deposits can share a signature, so key every record by `id`.
 
 See [Payouts and disbursements](/docs/payments/send-payouts#dedup-and-retries-for-single-transfers) for the same pattern applied to a run of transfers.
 
@@ -41757,7 +41965,7 @@ Two layers keep a worker that dies mid-run from paying anyone twice:
 1. **Idempotency keys**: `POST /v1/payments/transfers/execute` requires an `Idempotency-Key`. Give each recipient row one stable key and reuse it for retries. A retry with the same key and request returns the original transfer. Reusing the key for a different request returns `422 IDEMPOTENCY_KEY_REUSED`, and a retry while the original is still running returns `409 IDEMPOTENCY_KEY_IN_FLIGHT`.
 2. **Application mapping**: store each row's transfer `id` before you move to the next row. On restart, retry with the row's same key, or skip rows that already have a transfer `id`.
 
-A new key is a new payment, even with an identical body. The `signature` is unique across SDP transfers once set: use it to cross-check another indexer, not to retry.
+A new key is a new payment, even with an identical body. Within your project, a transfer SDP sent is the only operation with its `signature`: use it to cross-check another indexer, not to retry.
 
 **curl**
 
@@ -41894,7 +42102,7 @@ To accept a payment, the payer sends tokens to one of your custody wallets and y
 
 In the dashboard, open **Payments** > **Requests**, click **New**, and set the amount, token, destination wallet and when the link expires. You get a link and a Solana Pay QR code that anyone can pay, and SDP pays the network fee for the payer's transaction. Each request gets its own Solana Pay reference, which SDP watches to see when the request is paid.
 
-When a request is paid, SDP records an inbound `finalized` transfer with `kind: request_deposit`, which `GET /v1/payments/transfers?direction=inbound` returns. Create one in the dashboard or with `POST /v1/payments/requests`, and cancel it with `POST /v1/payments/requests/{paymentRequestId}/cancel`.
+When a request is paid, SDP records an inbound `finalized` transfer with `kind: request_deposit`, which `GET /v1/payments/transfers?direction=inbound` returns. If SDP already recorded the payment as a deposit, that transfer becomes the request's, with the same `id`. Create one in the dashboard or with `POST /v1/payments/requests`, and cancel it with `POST /v1/payments/requests/{paymentRequestId}/cancel`.
 
 When creating a link through the API, give `expiresAt` an explicit time zone,
 such as `2026-12-31T17:00:00-05:00`. SDP returns the same instant in UTC as
@@ -41912,16 +42120,16 @@ as `null`. A request that was awaiting payment appears as expired in the list.
 
 Give the payer a custody wallet's Solana address. Copy it from **Payments** > **Deposit**, or read `publicKey` from [`GET /v1/wallets/{walletId}`](/docs/reference/api/wallets) (add `includeBalance=false` to skip the balance read). The payer sends an ordinary SOL or SPL transfer from any wallet. To offer a QR code, build a Solana Pay URL from the address, token mint and amount yourself.
 
-SDP does not record these payments. You see them through `GET /v1/payments/transfers` with that wallet's `custodyWalletId` and `includeObserved=true`, which reads the wallet's recent on-chain history. These observed rows carry no memo or reference, and they never reach `finalized`; see [Observed transfers](/docs/payments/accept-indexing#observed-transfers).
+SDP records each of these payments as an inbound `finalized` transfer with `kind: deposit` the next time it reads the wallet. Listing transfers or transactions asks for that read. `GET /v1/payments/transfers` with that wallet's `custodyWalletId` returns them. Deposits carry no memo or reference; see [Recorded deposits](/docs/payments/accept-indexing#recorded-deposits).
 
 ### Match payments to orders
 
-An observed payment's on-record keys are the wallet it landed in and its `destination`. To tell payments apart, give each order (or each customer) its own receiving wallet. One wallet per merchant, seller or ledger account works when you don't need to match single payments, such as treasury or settlement flows. To correlate by memo or Solana Pay reference instead, read the transaction from Solana RPC by its `signature`.
+A deposit's on-record keys are the wallet it landed in and its `destination`. To tell payments apart, give each order (or each customer) its own receiving wallet. One wallet per merchant, seller or ledger account works when you don't need to match single payments, such as treasury or settlement flows. To correlate by memo or Solana Pay reference instead, read the transaction from Solana RPC by its `signature`.
 
 ## What SDP gives you
 
 - **Payment links**: payment requests, from the dashboard or `POST /v1/payments/requests`, recorded as inbound transfers once paid.
-- **Observed payments**: a wallet's recent on-chain activity, from `GET /v1/payments/transfers?custodyWalletId=…&includeObserved=true`. See [Indexing and reconciliation](/docs/payments/accept-indexing).
+- **Deposits**: transfers into a wallet that SDP did not send, from `GET /v1/payments/transfers?custodyWalletId=…&direction=inbound`. See [Indexing and reconciliation](/docs/payments/accept-indexing).
 - **Status reads**: `GET /v1/payments/transfers/{transferId}` for one recorded transfer. See [Verifying a payment](/docs/payments/accept-verification).
 - **Balances**: `GET /v1/payments/wallets/{walletId}/balances`, where `walletId` is the provider wallet id (`walletId` from `GET /v1/wallets`). See [Wallet balances](/docs/wallet-operations/balances).
 
@@ -41937,8 +42145,8 @@ A minimal accept flow on per-order wallets:
 1. At checkout, create a custody wallet for the order, or take one from a pool you keep. Store its `id`, its `publicKey`, the token and the expected amount on your `orders` row.
 2. Show the payer the address, token and amount, or a Solana Pay QR code you build from them.
 3. The payer's wallet sends the transfer.
-4. Your worker polls each open order's wallet with `custodyWalletId` and `includeObserved=true`, and looks for an inbound transfer whose `token` and `amount` fit the order. Observed reads have their own quota, so space the polls out.
-5. Check with Solana RPC that the transfer's `signature` is `finalized`, then mark the order paid. Store the `signature` so a rerun of the worker never applies the payment twice.
+4. Your worker polls each open order's wallet with `custodyWalletId` and `direction=inbound`, and looks for a deposit whose `token` and `amount` fit the order. SDP reads a wallet at most once a minute, so poll no faster.
+5. Mark the order paid and store the transfer's `id` (and its `signature` for reference), so a rerun of the worker never applies the payment twice. A deposit is already `finalized`; verify it with Solana RPC only if your process requires it.
 
 Treat your `orders` table as the checkout state machine and SDP as the wallet and settlement backend.
 
@@ -41969,7 +42177,7 @@ A wallet transfer, sent or received, has one of these statuses:
 
 `POST /v1/payments/transfers/execute` waits for finality, so a successful request usually answers `finalized`. If the wait runs out, it answers `processing`, and SDP moves the transfer to `confirmed`, `finalized` or `failed` as the chain settles. A `processing` transfer that never got a `signature` fails after 5 minutes, unless it is waiting on a custody approval.
 
-Inbound payments differ. A paid payment request is recorded at `finalized`. An observed row (from `includeObserved=true`) shows `confirmed` or `failed` and never `finalized`, because SDP rebuilds it from chain history on each read. Check its finality yourself; see [Independent verification](#independent-verification).
+Inbound payments differ. A paid payment request and a recorded deposit are both recorded at `finalized`. An observed send (from `includeObserved=true`) shows `confirmed` or `failed` and never `finalized`, because SDP rebuilds it from chain history on each read. Check its finality yourself; see [Independent verification](#independent-verification).
 
 `finalized` and `failed` are final. Transfers that other modules create document their own lifecycle.
 
@@ -41990,7 +42198,7 @@ Start from these ranges:
 - **Background reconciliation** (no one is waiting): every 15–30 seconds, or on each worker tick.
 - **After the fact**: one read when your application needs the answer, with no loop.
 
-Every poll counts against your key's [rate limit](/docs/reference/conventions/rate-limits). Reads with `includeObserved=true` also count against their own quota of 30 a minute per API key, so spread them across your open orders.
+Every poll counts against your key's [rate limit](/docs/reference/conventions/rate-limits). SDP reads each wallet for new deposits at most once a minute, so poll an order's wallet no faster.
 
 ## Independent verification
 
@@ -42022,9 +42230,9 @@ When `status` is `failed`:
 ### Indexing and reconciliation
 Source: https://platform.solana.com/docs/payments/accept-indexing
 
-> List transfers, read a wallet's observed payments, dedupe, and reconcile against your own ledger.
+> List transfers and recorded deposits, dedupe, and reconcile against your own ledger.
 
-`GET /v1/payments/transfers` lists the transfers SDP has recorded in your project, including what you sent (single, batch and recurring) and paid payment requests. Filter by direction, status, token, wallet, counterparty and date. To also see payments SDP never recorded, such as a customer's direct transfer to your address, pass one wallet's `custodyWalletId` with `includeObserved=true`.
+`GET /v1/payments/transfers` lists the transfers SDP has recorded in your project: what you sent (single, batch and recurring), paid payment requests, and deposits into your wallets that SDP did not send, such as a customer's direct transfer to your address. Filter by direction, status, token, wallet, counterparty and date.
 
 ## Listing inbound transfers
 
@@ -42052,7 +42260,7 @@ const { data, meta } = await res.json();
 // meta: { total, page, pageSize, hasMore, requestId }
 ```
 
-Without `includeObserved`, this returns recorded inbound transfers only, such as paid payment requests.
+This returns recorded inbound transfers: paid payment requests and [recorded deposits](#recorded-deposits).
 
 ### Query parameters
 
@@ -42061,7 +42269,7 @@ Without `includeObserved`, this returns recorded inbound transfers only, such as
 | `direction` | `inbound` \| `outbound` | Inbound is a payment into one of your wallets. |
 | `status` | string | One or more of `processing`, `confirmed`, `finalized`, `failed`, comma-separated. |
 | `custodyWalletId` | string | One wallet's SDP `id` (`cwlt_…` from `GET /v1/wallets`). |
-| `includeObserved` | boolean | Default `false`. With `custodyWalletId`, adds the wallet's recent on-chain activity; see [Observed transfers](#observed-transfers). |
+| `includeObserved` | boolean | Default `false`. With `custodyWalletId`, adds the wallet's recent on-chain activity SDP has not recorded, such as sends it did not make; see [Observed transfers](#observed-transfers). |
 | `token` | string | A well-known symbol (`SOL`, `USDC`) or a mint address. A well-known token matches either form. |
 | `counterpartyId` | string | Transfers tied to one counterparty (`cpty_…`). |
 | `search` | string | 3 or more characters, matched against ids, signatures, addresses, memo and counterparty names. |
@@ -42071,9 +42279,22 @@ Without `includeObserved`, this returns recorded inbound transfers only, such as
 
 [List transfers](/docs/reference/api/payments/list-payment-transfers) has every parameter.
 
+## Recorded deposits
+
+SDP records a SOL or token transfer into one of your wallets that it did not send, once the transaction is `finalized`:
+
+- It records SOL, well-known tokens such as USDC, and tokens your project already uses: one your organization issued through SDP, or one a payment, payout or payment request of the project names. Anyone can send a wallet a token, so a deposit in any other token is not recorded. Your wallet's balance still shows it.
+- It is an inbound `transfer` with `kind: deposit`, `status: finalized` and an `id` starting with `xfr_`. `GET /v1/payments/transfers/{transferId}` finds it, and [`GET /v1/transactions`](/docs/reference/api/payments/list-unified-transactions) lists it.
+- `counterpartyId` is set when exactly one of your counterparties holds the sender's address. There is no `memo`.
+- A transfer that is part of an SDP operation, such as a send between your wallets or a ramp delivery, is that operation's row, not a deposit. SDP can record a deposit before the operation it belongs to; when the operation is recorded, it replaces the deposit, and the deposit's `id` is no longer found. When a payment request settles on a recorded deposit, the same `id` becomes `kind: request_deposit`.
+- Listing transfers or transactions asks SDP to read the wallets for new deposits, as does an open balance stream for a wallet. SDP reads a wallet at most once a minute, so a deposit appears on a later read. A list across a project with more than 200 wallets reads them in turns; pass `custodyWalletId` for one wallet's deposits.
+- `GET /v1/transactions` returns `depositSync`. It is `updating` while a listed wallet has not been read in the last two minutes or is part way through a read, and `current` otherwise.
+- [`GET /v1/transactions/summary`](/docs/reference/api/payments/summarize-unified-transactions) totals the same rows per token over a range of up to 31 days, such as today's deposits from your midnight. It returns the same `depositSync`: while it is `updating`, a total can still grow.
+- A wallet's first read covers the newest 200 transactions of its address and of each of its token accounts. Older history is not imported.
+
 ## Observed transfers
 
-With `custodyWalletId` and `includeObserved=true`, the list adds what the wallet's recent on-chain history shows and SDP has no record of:
+With `custodyWalletId` and `includeObserved=true`, the list also adds what the wallet's recent on-chain history shows and SDP has not recorded: sends SDP did not make, and deposits it has not recorded yet.
 
 - SDP builds these rows from the wallet's latest signatures (at most 200) on each read, and does not store them. Use them for recent activity, not history.
 - Their `id` starts with `xfr_observed_`. It stays the same across reads, but `GET /v1/payments/transfers/{transferId}` does not find it.
@@ -42082,16 +42303,16 @@ With `custodyWalletId` and `includeObserved=true`, the list adds what the wallet
 
 ## Deduplication
 
-- **Recorded transfers**: key them by `id` (`xfr_…`), which exists before any `signature` does. Once set, `signature` is unique across SDP's recorded transfers, so it also dedupes against another chain indexer.
+- **Recorded transfers**: key them by `id` (`xfr_…`), which exists before any `signature` does. A transfer SDP sent is the only operation row for its `signature`, but one transaction can hold several deposits, so key deposits by `id`, not `signature`.
 - **Observed rows**: key them by `id`, not `signature`. One transaction can produce more than one row.
 
 ## Reconciling an order
 
-For a customer's direct payment, the on-record keys are the receiving wallet and `destination`: observed rows carry no memo or reference. Give each order its own receiving wallet (see [Accept payments](/docs/payments/accept-overview#match-payments-to-orders)), then for each open order:
+For a customer's direct payment, the on-record keys are the receiving wallet and `destination`: deposits carry no memo or reference. Give each order its own receiving wallet (see [Accept payments](/docs/payments/accept-overview#match-payments-to-orders)), then for each open order:
 
-1. **Read** every page of the wallet's inbound activity, while `meta.hasMore` is `true`: `GET /v1/payments/transfers?custodyWalletId=<cwlt_…>&includeObserved=true&direction=inbound&pageSize=100`.
+1. **Read** every page of the wallet's inbound activity, while `meta.hasMore` is `true`: `GET /v1/payments/transfers?custodyWalletId=<cwlt_…>&direction=inbound&pageSize=100`.
 2. **Match** a transfer whose `token` and `amount` fit the order.
-3. **Check finality**: observed rows stop at `confirmed`, so check with Solana RPC (`getSignatureStatuses`) that the `signature` is `finalized` before any irreversible step.
+3. **Check finality**: a recorded deposit is already `finalized`. Verify it independently with Solana RPC if your process requires it.
 4. **Apply** the payment once: mark the order paid, store the `signature`, and start downstream work (email, shipment, ledger entry).
 5. **Leave unmatched transfers** for the next pass, or flag them for review after a grace period.
 
@@ -42104,9 +42325,8 @@ A worker that checks each open order's wallet on every tick:
 **TypeScript**
 
 ```typescript title="reconcile-tick.ts"
-// Observed reads have their own quota (30 a minute per API key), and each
-// page is one read. Past it, the worker waits out Retry-After and reads the
-// same page again, so no order is skipped.
+// Each page is one read against the key's rate limit. Past it, the worker
+// waits out Retry-After and reads the same page again, so no order is skipped.
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function reconcileTick(openOrders: Order[]) {
@@ -42115,7 +42335,6 @@ async function reconcileTick(openOrders: Order[]) {
     while (true) {
       const url = new URL("https://sdp-api.solana.com/v1/payments/transfers");
       url.searchParams.set("custodyWalletId", order.custodyWalletId);
-      url.searchParams.set("includeObserved", "true");
       url.searchParams.set("direction", "inbound");
       url.searchParams.set("pageSize", "100");
       url.searchParams.set("page", String(page));
@@ -42130,10 +42349,9 @@ async function reconcileTick(openOrders: Order[]) {
       const { data, meta } = await res.json();
 
       for (const tr of data) {
-        if (tr.status === "failed" || (await alreadyApplied(tr.id))) continue;
+        // A deposit is recorded finalized; a payment still settling is picked up on a later tick.
+        if (tr.status !== "finalized" || (await alreadyApplied(tr.id))) continue;
         if (tr.token !== order.mint || !sameAmount(tr.amount, order.amount)) continue;
-        // Observed rows stop at "confirmed": check finality with your own RPC.
-        if (!(await isFinalized(tr.signature))) continue;
         await markOrderPaid(order, tr); // stores tr.id and tr.signature
         continue orders; // paid: apply it once, then move to the next order
       }
@@ -42144,7 +42362,7 @@ async function reconcileTick(openOrders: Order[]) {
 }
 ```
 
-Stop polling an order's wallet once the order is paid or expired, so the quota goes to open orders. `sameAmount` compares decimal strings by value: `"100"` and `"100.00"` are the same amount.
+Stop polling an order's wallet once the order is paid or expired, so your rate limit goes to open orders. `sameAmount` compares decimal strings by value: `"100"` and `"100.00"` are the same amount.
 
 ## Related
 

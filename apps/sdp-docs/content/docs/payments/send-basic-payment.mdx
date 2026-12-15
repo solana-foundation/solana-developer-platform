@@ -212,7 +212,7 @@ A source wallet with no associated token account for the mint is refused earlier
 
 A recorded failure (such as `400 TRANSACTION_FAILED`, or `422 CUSTODY_POLICY_REFUSED` when the wallet's policy at its custody provider refused to sign) replays the same error; use a new key to try again. Replays are snapshots, so read the transfer with `GET` for its current status. See [Idempotency](/docs/developing-with-sdp/idempotency) for the full contract.
 
-Persist the returned `Transfer.id` as your local primary key. Once populated, the on-chain `signature` is also unique across SDP transfers and can deduplicate records across SDP and another chain indexer.
+Persist the returned `Transfer.id` as your local primary key. Within your project, a transfer SDP sent is the only operation with its `signature`, so the signature cross-checks another chain indexer. Deposits can share a signature, so key every record by `id`.
 
 See [Payouts and disbursements](/docs/payments/send-payouts#dedup-and-retries-for-single-transfers) for the same pattern applied to a run of transfers.
 

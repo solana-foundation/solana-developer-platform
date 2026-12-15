@@ -1,4 +1,5 @@
 import { utcTimestampSchema } from "@sdp/types/timestamps";
+import type { UnifiedTransactionsTokenTotal } from "@sdp/types/unified-transactions";
 import {
   UNIFIED_TRANSACTION_MODULES,
   type UnifiedTransactionModule,
@@ -21,7 +22,7 @@ import {
 } from "@/lib/keyset-cursor";
 import { unifiedTransactionSchema } from "@/routes/transactions/schemas";
 import type {
-  ListUnifiedTransactionsInput,
+  UnifiedTransactionsFilterInput,
   UnifiedTransactionsRepository,
   UnifiedTransactionsRepositoryDb,
 } from "./unified-transactions.repository";
@@ -86,7 +87,7 @@ function readJsonOrNull(value: string): unknown {
  * The rows the caller may see: its permitted modules, the Payments kinds it
  * may read, and no ramp transfer of a provider the release channel leaves out.
  */
-function permittedRowClauses(input: ListUnifiedTransactionsInput): {
+function permittedRowClauses(input: UnifiedTransactionsFilterInput): {
   clauses: string[];
   values: unknown[];
 } {
@@ -105,38 +106,65 @@ function permittedRowClauses(input: ListUnifiedTransactionsInput): {
   return { clauses, values };
 }
 
+/** The rows a list or a summary covers: the organization, what the caller may see, its filters. */
+function filterClauses(input: UnifiedTransactionsFilterInput): {
+  clauses: string[];
+  values: unknown[];
+} {
+  const clauses = ["organization_id = ?"];
+  const values: unknown[] = [input.organizationId];
+  const permitted = permittedRowClauses(input);
+  clauses.push(...permitted.clauses);
+  values.push(...permitted.values);
+  if (input.projectId !== null) {
+    clauses.push("project_id = ?");
+    values.push(input.projectId);
+  }
+  const equalFilters = [
+    ["module", input.module],
+    ["kind", input.kind],
+    ["status", input.status],
+    ["custody_wallet_id", input.custodyWalletId],
+    ["counterparty_id", input.counterpartyId],
+  ] as const;
+  for (const [column, value] of equalFilters) {
+    if (value !== undefined) {
+      clauses.push(`${column} = ?`);
+      values.push(value);
+    }
+  }
+  if (input.token !== undefined) {
+    const aliases = tokenFilterAliases(input.token);
+    clauses.push(`token IN (${buildInClause(aliases.length)})`);
+    values.push(...aliases);
+  }
+  appendStoredTimestampRange(
+    "created_at",
+    { from: input.createdAtFrom, to: input.createdAtTo },
+    clauses,
+    values
+  );
+  // Skip unreadable dates and instants outside the API year range.
+  clauses.push(storedTimestampWireRangeSql("created_at"));
+  return { clauses, values };
+}
+
+/** A stored amount the summary can add: a plain non-negative decimal, with its token known. */
+const ADDABLE_AMOUNT = "(token IS NOT NULL AND amount ~ '^[0-9]+([.][0-9]+)?$')";
+
+const summaryRowSchema = z.object({
+  token: z.string().nullable(),
+  amount: z.string().nullable(),
+  counted: z.coerce.number().int(),
+  added: z.coerce.number().int(),
+});
+
 export function createPostgresUnifiedTransactionsRepository(
   db: UnifiedTransactionsRepositoryDb
 ): UnifiedTransactionsRepository {
   return {
     async list(input) {
-      const clauses = ["organization_id = ?"];
-      const values: unknown[] = [input.organizationId];
-      const permitted = permittedRowClauses(input);
-      clauses.push(...permitted.clauses);
-      values.push(...permitted.values);
-      if (input.projectId !== null) {
-        clauses.push("project_id = ?");
-        values.push(input.projectId);
-      }
-      const equalFilters = [
-        ["module", input.module],
-        ["kind", input.kind],
-        ["status", input.status],
-        ["custody_wallet_id", input.custodyWalletId],
-        ["counterparty_id", input.counterpartyId],
-      ] as const;
-      for (const [column, value] of equalFilters) {
-        if (value !== undefined) {
-          clauses.push(`${column} = ?`);
-          values.push(value);
-        }
-      }
-      if (input.token !== undefined) {
-        const aliases = tokenFilterAliases(input.token);
-        clauses.push(`token IN (${buildInClause(aliases.length)})`);
-        values.push(...aliases);
-      }
+      const { clauses, values } = filterClauses(input);
       if (input.search !== undefined) {
         // Prefix match, not contains: every searchable column is an
         // identifier pasted from its start. This is still a scan — the
@@ -151,19 +179,11 @@ export function createPostgresUnifiedTransactionsRepository(
         );
         values.push(pattern, pattern, pattern);
       }
-      appendStoredTimestampRange(
-        "created_at",
-        { from: input.createdAtFrom, to: input.createdAtTo },
-        clauses,
-        values
-      );
       const cursor = input.cursor === undefined ? null : parseCursor(input.cursor);
       const order = cursor?.order ?? "instant";
       const orderKey = order === "legacy" ? "created_at" : CREATED_INSTANT;
       // Old cursors finish the walk in the original order because a different
-      // order can place previously returned rows after their cursor. Skip
-      // unreadable dates and instants outside the API year range in either order.
-      clauses.push(storedTimestampWireRangeSql("created_at"));
+      // order can place previously returned rows after their cursor.
       if (cursor !== null) {
         appendCursorClauses(cursor, clauses, values);
       }
@@ -200,6 +220,34 @@ export function createPostgresUnifiedTransactionsRepository(
           order
         ),
       };
+    },
+
+    async summarize(input) {
+      const { clauses, values } = filterClauses(input);
+      // CASE, not a FILTER clause, so an amount that is not a decimal is never cast.
+      const statement = `SELECT token,
+          trim_scale(SUM(CASE WHEN ${ADDABLE_AMOUNT} THEN amount::numeric END))::text AS amount,
+          COUNT(*) AS counted,
+          COUNT(*) FILTER (WHERE ${ADDABLE_AMOUNT}) AS added
+        FROM unified_transactions WHERE ${clauses.join(" AND ")}
+        GROUP BY token ORDER BY token NULLS LAST`;
+      const result = await db.transaction(async (tx) => {
+        // As for a list page: the union view's JIT compile costs more than a bounded range reads.
+        await tx.execute("SET LOCAL jit = off");
+        return tx.queryMany(statement, values);
+      });
+      const rows = result.map((row) => summaryRowSchema.parse(row));
+      const totals: UnifiedTransactionsTokenTotal[] = [];
+      let transactionCount = 0;
+      let withoutAmountCount = 0;
+      for (const row of rows) {
+        transactionCount += row.counted;
+        withoutAmountCount += row.counted - row.added;
+        if (row.token !== null && row.amount !== null && row.added > 0) {
+          totals.push({ token: row.token, amount: row.amount, transactionCount: row.added });
+        }
+      }
+      return { totals, transactionCount, withoutAmountCount };
     },
   };
 }

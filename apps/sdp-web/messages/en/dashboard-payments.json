@@ -1228,6 +1228,7 @@
       "loadFailed": "Unable to load transactions",
       "module": "Module",
       "noTransactionsFound": "No transactions found",
+      "updatingActivity": "Updating activity",
       "viewInModule": "View in {module}",
       "modules": {
         "payments": "Payments",

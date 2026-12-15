@@ -308,13 +308,6 @@ function dedupeTransfers(transfers: PaymentTransferSummary[]): PaymentTransferSu
 }
 
 /**
- * How long Home waits for one wallet's transfers. Observed history reads the chain and
- * one slow wallet used to hold the whole list back on every refresh; past this, the
- * list goes out without that wallet and says so. Only a caller that can say so opts in.
- */
-export const WALLET_TRANSFERS_DEADLINE_MS = 2_500;
-
-/**
  * Transfers across the organization's wallets, and how many wallets are missing from
  * them. A wallet that failed or missed its deadline is not loaded, which is not the
  * same as having no transfers, so a caller must say the list is partial.
@@ -328,47 +321,9 @@ export type DashboardPaymentTransfersResult = FetchResult<PaymentTransferSummary
   walletsNotLoaded: number | null;
 };
 
-/**
- * One wallet's transfers, or "timed_out" once the deadline passes. The request is
- * aborted then, so it stops holding a connection it can no longer answer on.
- */
-async function fetchWalletTransfersWithinDeadline(
-  request: SdpApiClient["request"],
-  pageSize: number,
-  deadlineMs: number,
-  options: { custodyWalletId: string; includeObserved: boolean }
-): Promise<FetchResult<PaymentTransferSummary[]> | "timed_out"> {
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<"timed_out">((resolve) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      resolve("timed_out");
-    }, deadlineMs);
-  });
-  try {
-    return await Promise.race([
-      fetchPaymentTransfers(request, pageSize, { ...options, signal: controller.signal }),
-      deadline,
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-export interface DashboardPaymentTransfersOptions {
-  /**
-   * Give up on a wallet's transfers after this long. Without it every wallet is waited
-   * on: a caller that drops a slow wallet must be able to tell the reader the list is
-   * partial, and only Home activity does.
-   */
-  walletDeadlineMs?: number;
-}
-
 export async function fetchDashboardPaymentTransfers(
   request: SdpApiClient["request"],
-  pageSize = 20,
-  options: DashboardPaymentTransfersOptions = {}
+  pageSize = 20
 ): Promise<DashboardPaymentTransfersResult> {
   // The persisted history does not read the wallet list, so it starts
   // alongside it rather than behind it. Only the per-wallet observed reads
@@ -379,7 +334,6 @@ export async function fetchDashboardPaymentTransfers(
     request,
     walletsResult,
     pageSize,
-    options,
     persistedTransfers
   );
 }
@@ -388,7 +342,6 @@ export async function fetchDashboardPaymentTransfersForWallets(
   request: SdpApiClient["request"],
   walletsResult: FetchResult<PaymentsDashboardWallet[]>,
   pageSize = 20,
-  options: DashboardPaymentTransfersOptions = {},
   /**
    * Persisted-history read already started by the caller, so it can overlap
    * the wallet list. One is started here when not handed one, keeping every
@@ -415,15 +368,10 @@ export async function fetchDashboardPaymentTransfersForWallets(
         const address = wallet.publicKey.trim();
         const includeObserved = address.length > 0 && !observedAddresses.has(address);
         if (includeObserved) observedAddresses.add(address);
-        const walletOptions = { custodyWalletId: wallet.id, includeObserved };
-        return options.walletDeadlineMs === undefined
-          ? fetchPaymentTransfers(request, pageSize, walletOptions)
-          : fetchWalletTransfersWithinDeadline(
-              request,
-              pageSize,
-              options.walletDeadlineMs,
-              walletOptions
-            );
+        return fetchPaymentTransfers(request, pageSize, {
+          custodyWalletId: wallet.id,
+          includeObserved,
+        });
       })
     ),
   ]);
@@ -436,11 +384,6 @@ export async function fetchDashboardPaymentTransfersForWallets(
     if (result.status !== "fulfilled") {
       walletsNotLoaded += 1;
       lastError = result.reason instanceof Error ? result.reason.message : undefined;
-      continue;
-    }
-
-    if (result.value === "timed_out") {
-      walletsNotLoaded += 1;
       continue;
     }
 

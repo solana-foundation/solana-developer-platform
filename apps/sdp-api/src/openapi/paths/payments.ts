@@ -180,7 +180,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "List transfers",
     operationId: "listPaymentTransfers",
     description:
-      "Lists persisted payment transfers for the authenticated scope. Set custodyWalletId to select one exact SDP wallet; observed address history is opt-in with includeObserved=true.",
+      "Lists persisted payment transfers for the authenticated scope, including deposits SDP recorded into your wallets (`kind: deposit`). A list that can include deposits asks SDP to read the wallets for new ones, at most once a minute per wallet, so a deposit can appear on a later read. Set custodyWalletId to select one exact SDP wallet; on-chain activity SDP has not recorded, such as sends it did not make, is opt-in with includeObserved=true.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: paymentListTransfersQuerySchema,

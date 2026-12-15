@@ -191,7 +191,41 @@ export type UnifiedTransaction = {
   };
 }[UnifiedTransactionModule];
 
+/**
+ * How fresh the deposits in a transactions list are. `updating`: a listed wallet has not been read
+ * for deposits in the last two minutes, or is part way through a read, so a deposit can still
+ * appear; read the first page again later.
+ */
+export const DEPOSIT_SYNC_STATUSES = ["current", "updating"] as const;
+export type DepositSyncStatus = (typeof DEPOSIT_SYNC_STATUSES)[number];
+
+export interface UnifiedTransactionsDepositSync {
+  status: DepositSyncStatus;
+  /** When the least recently read wallet was last read; null until every wallet has been. */
+  syncedAt: string | null;
+}
+
 export interface UnifiedTransactionsListResponse {
   transactions: UnifiedTransaction[];
   nextCursor: string | null;
+  /** Present when the list can include deposits: a project caller who may read them, with no filter leaving them out. */
+  depositSync?: UnifiedTransactionsDepositSync;
+}
+
+/** What the transactions a summary counts moved in one token, summed exactly. */
+export interface UnifiedTransactionsTokenTotal {
+  token: string;
+  /** A decimal string in the token's units. */
+  amount: string;
+  transactionCount: number;
+}
+
+export interface UnifiedTransactionsSummaryResponse {
+  /** Per token, the transactions with a disclosed amount; tokens never add to each other. */
+  totals: UnifiedTransactionsTokenTotal[];
+  /** Every transaction counted, with or without a disclosed amount. */
+  transactionCount: number;
+  /** Counted transactions with no amount to add, such as a confidential payment. */
+  withoutAmountCount: number;
+  depositSync?: UnifiedTransactionsDepositSync;
 }

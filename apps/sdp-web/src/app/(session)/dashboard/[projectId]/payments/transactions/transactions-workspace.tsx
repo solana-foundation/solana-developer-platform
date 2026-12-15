@@ -23,6 +23,11 @@ import type { MessageKey } from "@/i18n/messages";
 import { useTranslations } from "@/i18n/provider";
 import { replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
+import {
+  DEPOSIT_SYNC_DEDUPING_MS,
+  isUpdatingDeposits,
+  useDepositSyncRefresh,
+} from "./deposit-sync-watch";
 import { TransactionContext } from "./transaction-filters-context";
 import {
   fetchTransactionsPageFromDashboard,
@@ -125,14 +130,21 @@ export function TransactionsWorkspace({
   );
 
   const apiQuery = transactionsApiQuery(filters);
+  const seed = apiQuery === initialQuery ? initialResult : undefined;
+  // The first page reads again while SDP is still recording deposits, so one that lands shows
+  // up; a later page keeps its place.
+  const depositRefresh = useDepositSyncRefresh(0, seed);
+  const firstPage = filters.cursor === undefined;
   const { data, error, isValidating } = useSWR<TransactionsPageResult, Error>(
     paymentsQueryKeys.transactions({ query: apiQuery }),
     ([, query]: readonly [string, string]) => fetchTransactionsPageFromDashboard(query),
     {
-      fallbackData: apiQuery === initialQuery ? initialResult : undefined,
+      fallbackData: seed,
       revalidateOnMount: false,
       keepPreviousData: true,
       revalidateOnFocus: false,
+      refreshInterval: (latest) => (firstPage ? depositRefresh(latest) : 0),
+      dedupingInterval: DEPOSIT_SYNC_DEDUPING_MS,
     }
   );
 
@@ -378,6 +390,7 @@ export function TransactionsWorkspace({
             result={data}
             issuedTokensByMint={issuedTokensByMint}
             counterpartyNames={counterpartyNames}
+            updating={firstPage && isUpdatingDeposits(data)}
           />
         )}
       </DashboardWorkspaceOverviewPanel>

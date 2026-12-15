@@ -2,17 +2,12 @@
 
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import { assertNever, type PaymentsDashboardWallet } from "@sdp/types/payments";
-import { parseStoredTimestamp } from "@sdp/types/timestamps";
-import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { Badge } from "@sdp/ui/badge";
 import { Button } from "@sdp/ui/button";
-import { StatusText } from "@sdp/ui/status-text";
-import { TableCell } from "@sdp/ui/table";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@sdp/ui/tooltip";
-import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import { CoinsIcon, KeyIcon, ReceiptIcon, WalletIcon } from "lucide-react";
 import Link from "next/link";
 import { Fragment } from "react";
+import useSWR from "swr";
 import { DashboardQuickStart } from "@/components/dashboard-quick-start";
 import {
   dashboardOverviewColumnsClassName,
@@ -25,54 +20,52 @@ import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import { useCanWrite, useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
-import { useTimeZone } from "@/i18n/time-zone";
 import { readApiErrorMessage } from "@/lib/api-error";
 import {
   DASHBOARD_PAYMENTS_SUBNAV_HREFS,
   DASHBOARD_SIDE_NAV_HREFS,
 } from "@/lib/dashboard-navigation-loading";
-import { formatDateTime } from "@/lib/date-format";
 import {
   useEarnReceiptTokens,
   useProjectEarnHoldings,
   withReceiptHoldingValues,
-  withReceiptTokenNames,
 } from "@/lib/earn-receipt-tokens";
-import { explorerAddressUrl, explorerTxUrl } from "@/lib/explorer";
 import { useProjectHref } from "@/lib/use-dashboard-project";
-import { useSolanaCluster } from "@/lib/use-solana-cluster";
-import { formatRelativeTime } from "./activity-format-utils";
 import { countHeldTokens } from "./home-balance-breakdown";
 import { resolveHomeHeroState } from "./home-first-run";
 import {
-  filterHomeActivityRowsByFlags,
-  type HomeActivityExplorerRef,
-  type HomeActivityRow,
   priceTodaysVolume,
   type TodaysVolume,
   type TodaysVolumeFigure,
+  todaysVolumeFromSummary,
 } from "./home-page.data";
-import { buildTokenSymbolsByMint } from "./home-token-symbols";
-import { type HomeBalances, useHomeActivitySnapshot, useHomeBalances } from "./home-workspace.data";
+import { type HomeBalances, useHomeBalances, useTodaysVolumeSummary } from "./home-workspace.data";
 import { OverviewNetwork } from "./overview-network";
 import { useOverviewNetwork } from "./overview-network.data";
 import { payLineKey } from "./payments/payments-command-center.utils";
 import {
   balanceTokenLabel,
   formatCurrencyAmount,
-  formatDisplayAmount,
   formatTokenAmount,
   normalizeAggregateBalances,
   resolveTokenByMint,
   resolveTotalBalance,
-  resolveTransferTokenLabel,
   resolveUsdBalanceValue,
   selectTopAggregateBalanceRows,
-  shortenAddress,
-  statusMessageKey,
 } from "./payments/payments-overview.utils";
 import type { PaymentsIssuedTokenSymbol } from "./payments/payments-page.data";
-import { PAYMENT_STATUS_TONE } from "./payments/payments-presentation";
+import { paymentsQueryKeys } from "./payments/payments-query-key";
+import {
+  DEPOSIT_SYNC_DEDUPING_MS,
+  isUpdatingDeposits,
+  useDepositSyncRefresh,
+} from "./payments/transactions/deposit-sync-watch";
+import {
+  fetchTransactionsPageFromDashboard,
+  type TransactionsPageResult,
+} from "./payments/transactions/transactions-page.data";
+import { TransactionsTable } from "./payments/transactions/transactions-results";
+import type { TransactionCounterpartyOption } from "./payments/transactions/transactions-workspace";
 import { UnpricedHoldingsHint } from "./payments/unpriced-holdings-hint";
 import { tokenActivityHref } from "./tokens/holdings-links";
 
@@ -83,44 +76,13 @@ interface HomeWorkspaceProps {
   balances: CustodyWalletTokenBalance[];
   walletCount: number;
   issuedTokens: PaymentsIssuedTokenSymbol[];
+  /** Contacts that name a row's counterparty, as on Transactions; a row without one shows its id. */
+  counterparties?: readonly TransactionCounterpartyOption[];
   /** When the server read the balances; null when there is nothing to keep current. */
   balancesReadAtMs: number | null;
 }
 
 const BALANCE_ROW_COUNT = 3;
-
-function explorerHref(ref: HomeActivityExplorerRef, cluster: SolanaCluster): string {
-  return ref.kind === "tx"
-    ? explorerTxUrl(ref.value, cluster)
-    : explorerAddressUrl(ref.value, cluster);
-}
-
-/** The row's address shortened to 6…4, linked to Solana Explorer on the active cluster. */
-function ActivityAddress({ row, cluster }: { row: HomeActivityRow; cluster: SolanaCluster }) {
-  const t = useTranslations();
-  if (row.address === "—" || row.address.trim() === "") {
-    return <span className="text-tertiary">{t("Shared.homeWorkspace.noAddress")}</span>;
-  }
-  const label = shortenAddress(row.address);
-  if (!row.explorer) {
-    return (
-      <span className="font-mono" title={row.address}>
-        {label}
-      </span>
-    );
-  }
-  return (
-    <a
-      href={explorerHref(row.explorer, cluster)}
-      target="_blank"
-      rel="noreferrer"
-      title={row.address}
-      className="font-mono underline-offset-4 hover:underline"
-    >
-      {label}
-    </a>
-  );
-}
 
 /**
  * The zero state's left column: the balance it will fill, and the one thing everything else
@@ -439,70 +401,42 @@ function OverviewActions({ tiles }: { tiles: readonly OverviewTile[] }) {
   );
 }
 
-/** The exact instant behind a relative activity label, in the viewer's zone. */
-function ActivityTimestamp({ timestampMs, locale }: { timestampMs: number; locale: string }) {
-  const timeZone = useTimeZone();
-  return (
-    <time dateTime={new Date(timestampMs).toISOString()}>
-      {formatDateTime(locale, timeZone, timestampMs)}
-    </time>
-  );
-}
+/** The newest rows of the ledger: Home lists what Transactions lists first, read the same way. */
+const RECENT_TRANSACTIONS_QUERY = "limit=10";
+/** Once a minute while nothing is updating, as Home read activity before. */
+const RECENT_TRANSACTIONS_REFRESH_MS = 60_000;
 
-function activityStatusLabel(
-  row: HomeActivityRow,
-  t: ReturnType<typeof useTranslations>,
-  locale: string
-): string {
-  const status = t(statusMessageKey(row.status));
-  // The type leads ("Send completed", "Deploy failed"): a payment's amount is unsigned, so the
-  // status alone would not say which way the money moved.
-  return t("Shared.homeWorkspace.activityStatus", {
-    type: row.type,
-    status: status.toLocaleLowerCase(locale),
-  });
-}
-
-function activityAmountLabel(
-  row: HomeActivityRow,
-  t: ReturnType<typeof useTranslations>,
-  locale: string
-): { text: string; missing: boolean } {
-  if (row.amount === "—") {
-    return {
-      text: t(
-        row.sourceKind === "issuance"
-          ? "Shared.homeWorkspace.notMinted"
-          : "Shared.homeWorkspace.notSent"
-      ),
-      missing: true,
-    };
-  }
-  return { text: formatDisplayAmount(row.amount, "", locale).trim(), missing: false };
-}
-
+/**
+ * Recent activity: the first rows of `/v1/transactions`, drawn as Transactions draws them, under
+ * the same cache entry its list would use for the same query. While SDP is still recording a
+ * wallet's deposits the list says so and reads again, and never claims there is nothing.
+ */
 function RecentActivity({
-  rows,
-  error,
-  notice,
+  enabled,
   emptyMessage,
-  symbolsByMint,
   issuedTokensByMint,
+  counterpartyNames,
   showSeeAll,
 }: {
-  rows: HomeActivityRow[];
-  error: string | null;
-  notice: string | null;
+  enabled: boolean;
   emptyMessage: string;
-  symbolsByMint: Record<string, string>;
   issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
+  counterpartyNames: ReadonlyMap<string, string>;
   showSeeAll: boolean;
 }) {
   const t = useTranslations();
-  const locale = useLocale();
-  const cluster = useSolanaCluster();
   const href = useProjectHref();
-  const names = withReceiptTokenNames(symbolsByMint, useEarnReceiptTokens());
+  const refresh = useDepositSyncRefresh(RECENT_TRANSACTIONS_REFRESH_MS);
+  const { data, error } = useSWR<TransactionsPageResult, Error>(
+    enabled ? paymentsQueryKeys.transactions({ query: RECENT_TRANSACTIONS_QUERY }) : null,
+    ([, query]: readonly [string, string]) => fetchTransactionsPageFromDashboard(query),
+    {
+      refreshInterval: (latest) => refresh(latest),
+      dedupingInterval: DEPOSIT_SYNC_DEDUPING_MS,
+    }
+  );
+  const updating = isUpdatingDeposits(data);
+  const rows = data?.transactions ?? [];
   return (
     <section
       aria-labelledby="overview-activity-title"
@@ -516,166 +450,51 @@ function RecentActivity({
         {showSeeAll ? (
           <Button asChild variant="outline" size="sm">
             <Link href={href(DASHBOARD_PAYMENTS_SUBNAV_HREFS.transactions)}>
-              {t("Shared.homeWorkspace.seeAllPayments")}
+              {t("Shared.homeWorkspace.seeAllActivity")}
             </Link>
           </Button>
         ) : null}
       </div>
-      {notice && !error ? <p className="mt-2 text-body text-tertiary">{notice}</p> : null}
-      {error ? (
-        <p className="mt-4 text-body text-error">{error}</p>
+      {updating && rows.length > 0 ? (
+        <p className="mt-2 text-meta text-tertiary" role="status">
+          {t("DashboardPayments.transactions.updatingActivity")}
+        </p>
+      ) : null}
+      {error !== undefined && data === undefined ? (
+        <p className="mt-4 text-body text-error">
+          {readApiErrorMessage(error) || t("Shared.homeWorkspace.activityUnavailable")}
+        </p>
       ) : rows.length === 0 ? (
-        <p className="mt-4 text-body text-tertiary">{emptyMessage}</p>
+        <p className="mt-4 text-body text-tertiary" role={updating ? "status" : undefined}>
+          {data === undefined
+            ? t("Shared.homeWorkspace.loadingRecentActivity")
+            : updating
+              ? t("DashboardPayments.transactions.updatingActivity")
+              : emptyMessage}
+        </p>
       ) : (
-        <TooltipProvider>
-          <Table className="mt-3 min-w-0 rounded-none border-0 -mx-3 [&_table]:table-fixed">
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-[15%]">{t("Shared.homeWorkspace.time")}</TableHead>
-                <TableHead className="w-[85%] md:hidden">
-                  {t("Shared.homeWorkspace.activity")}
-                </TableHead>
-                <TableHead className="hidden w-[27%] md:table-cell">
-                  {t("Shared.homeWorkspace.type")}
-                </TableHead>
-                <TableHead className="hidden w-[18%] md:table-cell">
-                  {t("Shared.homeWorkspace.token")}
-                </TableHead>
-                <TableHead className="hidden w-[17%] text-right md:table-cell">
-                  {t("Shared.homeWorkspace.amount")}
-                </TableHead>
-                <TableHead className="hidden pl-6 md:table-cell">
-                  {t("Shared.homeWorkspace.address")}
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((row) => {
-                const createdAtMs = parseStoredTimestamp(row.createdAt);
-                const hasTimestamp = !Number.isNaN(createdAtMs);
-                const timeLabel = formatRelativeTime(row.createdAt, locale);
-                // `row.token` is resolved against issued tokens only; the balances carry the
-                // symbols for everything else.
-                const tokenSymbol = resolveTransferTokenLabel(row.tokenMint, names) ?? row.token;
-                const resolvedToken = row.tokenMint
-                  ? resolveTokenByMint(row.tokenMint, issuedTokensByMint, tokenSymbol)
-                  : null;
-                const issued = Boolean(row.tokenMint && row.tokenMint in issuedTokensByMint);
-                const status = activityStatusLabel(row, t, locale);
-                const tone = PAYMENT_STATUS_TONE[row.status];
-                const amount = activityAmountLabel(row, t, locale);
-                return (
-                  <TableRow key={row.id}>
-                    <TableCell className="text-primary">
-                      {hasTimestamp ? (
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <span>{timeLabel}</span>
-                          </TooltipTrigger>
-                          <TooltipContent side="top" className="text-xs">
-                            <ActivityTimestamp timestampMs={createdAtMs} locale={locale} />
-                          </TooltipContent>
-                        </Tooltip>
-                      ) : (
-                        timeLabel
-                      )}
-                    </TableCell>
-                    <TableCell className="min-w-0 md:hidden">
-                      <div className="flex min-w-0 items-center justify-between gap-3">
-                        <StatusText tone={tone} className="truncate">
-                          {status}
-                        </StatusText>
-                        <span className="inline-flex shrink-0 items-center gap-1.5 text-primary tabular-nums">
-                          {amount.missing ? amount.text : `${amount.text} ${tokenSymbol}`}
-                          {amount.missing ? null : (
-                            <UnknownMintBadge mint={row.tokenMint} issued={issued} />
-                          )}
-                        </span>
-                      </div>
-                    </TableCell>
-                    <TableCell className="hidden md:table-cell">
-                      <StatusText tone={tone} className="block truncate">
-                        {status}
-                      </StatusText>
-                    </TableCell>
-                    <TableCell className="hidden md:table-cell">
-                      <span className="flex min-w-0 items-center gap-2 text-primary">
-                        <TokenMark
-                          mint={resolvedToken ? resolvedToken.mint : null}
-                          symbol={tokenSymbol}
-                          logoUrl={resolvedToken?.metadataImageUrl}
-                          size="xs"
-                        />
-                        <span className="truncate" title={tokenSymbol}>
-                          {tokenSymbol}
-                        </span>
-                        <UnknownMintBadge mint={row.tokenMint} issued={issued} />
-                      </span>
-                    </TableCell>
-                    <TableCell className="hidden text-right md:table-cell">
-                      <span
-                        className={
-                          amount.missing
-                            ? "block truncate text-tertiary"
-                            : "block truncate text-primary tabular-nums"
-                        }
-                      >
-                        {amount.text}
-                      </span>
-                    </TableCell>
-                    <TableCell className="hidden truncate pl-6 text-primary md:table-cell">
-                      <ActivityAddress row={row} cluster={cluster} />
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </TooltipProvider>
+        <div className="mt-3">
+          <TransactionsTable
+            transactions={rows}
+            issuedTokensByMint={issuedTokensByMint}
+            counterpartyNames={counterpartyNames}
+          />
+        </div>
       )}
     </section>
   );
 }
 
 /**
- * Recent activity and today's volume, from the one read that builds both. Before the first wallet
- * neither section is on screen, so `enabled` is false and nothing is read.
+ * Today's volume, totalled by the ledger: the same payments and deposits Recent activity lists.
+ * Before the first wallet the census is not on screen, so `enabled` is false and nothing is read.
  */
-function useHomeActivity(
-  enabled: boolean,
-  balances: CustodyWalletTokenBalance[],
-  issuanceEnabled: boolean,
-  isWalletEmptyState: boolean
-) {
-  const t = useTranslations();
-  const { data: activitySnapshot, error: activityRequestError } = useHomeActivitySnapshot(enabled);
-  const activityRows = filterHomeActivityRowsByFlags(activitySnapshot?.activityRows ?? [], {
-    issuance: issuanceEnabled,
-  });
-  const symbolsByMint = buildTokenSymbolsByMint(activityRows, balances);
-  const activityError = activityRequestError
-    ? readApiErrorMessage(activityRequestError) || t("Shared.homeWorkspace.activityUnavailable")
-    : (activitySnapshot?.activityError ?? null);
-  const activityNotice = activitySnapshot?.activityNotice ?? null;
-  const emptyActivityMessage = isWalletEmptyState
-    ? t("Shared.homeWorkspace.createFirstWalletActivity")
-    : activitySnapshot
-      ? t("Shared.homeWorkspace.noRecentActivity")
-      : t("Shared.homeWorkspace.loadingRecentActivity");
-
+function useTodaysVolume(enabled: boolean) {
+  const { data, error } = useTodaysVolumeSummary(enabled);
   return {
-    activityRows,
-    symbolsByMint,
-    activityError,
-    activityNotice,
-    emptyActivityMessage,
-    todaysVolume: activitySnapshot?.todaysVolume ?? null,
-    // The list may be missing a wallet; a total over the rest would understate the day, so the
-    // route sends none and the census shows a dash.
-    todaysVolumeUnavailable:
-      Boolean(activityRequestError) ||
-      activitySnapshot === undefined ||
-      Boolean(activitySnapshot.todaysVolumeError),
+    todaysVolume: data === undefined ? null : todaysVolumeFromSummary(data),
+    // A failed read shows a dash, never a measured $0.00.
+    todaysVolumeUnavailable: Boolean(error) || data === undefined,
   };
 }
 
@@ -707,9 +526,11 @@ function useOverviewBalances(
 export function HomeWorkspace({
   wallets,
   issuedTokens,
+  counterparties = [],
   balancesReadAtMs,
   ...serverBalances
 }: HomeWorkspaceProps) {
+  const t = useTranslations();
   const { totalBalance, totalBalanceError, balances, walletCount, stale } = useOverviewBalances(
     serverBalances,
     balancesReadAtMs,
@@ -728,15 +549,10 @@ export function HomeWorkspace({
     issuedTokens.map((token) => [token.mintAddress, token])
   );
   const network = useOverviewNetwork();
-  const {
-    activityRows,
-    symbolsByMint,
-    activityError,
-    activityNotice,
-    emptyActivityMessage,
-    todaysVolume,
-    todaysVolumeUnavailable,
-  } = useHomeActivity(!firstRun, balances, flags.issuance, wallets.length === 0);
+  const { todaysVolume, todaysVolumeUnavailable } = useTodaysVolume(!firstRun);
+  const counterpartyNames = new Map(
+    counterparties.map((counterparty) => [counterparty.id, counterparty.name])
+  );
 
   const canCreateWallet = flags.custody && capabilities.canManageCustody;
   const tiles: OverviewTile[] = [
@@ -812,12 +628,14 @@ export function HomeWorkspace({
       <OverviewNetwork {...network} />
       {firstRun ? null : (
         <RecentActivity
-          rows={activityRows}
-          error={activityError}
-          notice={activityNotice}
-          emptyMessage={emptyActivityMessage}
-          symbolsByMint={symbolsByMint}
+          enabled={!firstRun}
+          emptyMessage={t(
+            wallets.length === 0
+              ? "Shared.homeWorkspace.createFirstWalletActivity"
+              : "Shared.homeWorkspace.noRecentActivity"
+          )}
           issuedTokensByMint={issuedTokensByMint}
+          counterpartyNames={counterpartyNames}
           showSeeAll={flags.payments}
         />
       )}

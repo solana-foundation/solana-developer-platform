@@ -32,6 +32,8 @@ async function seedTransfer(input: {
   custodyWalletId: string | null;
   counterpartyId: string | null;
   createdAt?: string;
+  token?: string;
+  amount?: string;
 }): Promise<void> {
   if (input.counterpartyId !== null) {
     await getDb(env).execute(
@@ -47,7 +49,7 @@ async function seedTransfer(input: {
          (id, organization_id, project_id, wallet_id, custody_wallet_id, source_address,
           destination_address, token, amount, type, direction, status, counterparty_id,
           created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'source', 'destination', ?, '10', ?, 'outbound', ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, 'source', 'destination', ?, ?, ?, 'outbound', ?, ?, ?, ?)`
     )
     .bind(
       input.id,
@@ -55,7 +57,8 @@ async function seedTransfer(input: {
       PROJECT,
       WALLET,
       input.custodyWalletId,
-      wellKnownMint("USDC", "devnet"),
+      input.token ?? wellKnownMint("USDC", "devnet"),
+      input.amount ?? "10",
       input.type,
       input.status,
       input.counterpartyId,
@@ -443,5 +446,126 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
         limit: 25,
       })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  describe("summarize", () => {
+    const USDC = wellKnownMint("USDC", "devnet");
+    const SOL = "So11111111111111111111111111111111111111112";
+    const scope = {
+      organizationId: TEST_ORG.id,
+      projectId: PROJECT,
+      modules: ["payments"] as UnifiedTransactionModule[],
+      excludedRampProviders: [],
+      paymentKinds: PAYMENT_TRANSACTION_KINDS,
+      status: "succeeded" as const,
+      createdAtFrom: "2026-09-15T00:00:00.000Z",
+    };
+
+    it("sums each token exactly over the succeeded rows in range", async () => {
+      const rows = [
+        { id: "xfr_sum_a", amount: "10.1", token: USDC, status: "confirmed" },
+        { id: "xfr_sum_b", amount: "0.2", token: USDC, status: "finalized" },
+        { id: "xfr_sum_c", amount: "1.000000001", token: SOL, status: "completed" },
+        { id: "xfr_sum_pending", amount: "99", token: USDC, status: "processing" },
+        { id: "xfr_sum_failed", amount: "99", token: USDC, status: "failed" },
+        {
+          id: "xfr_sum_yesterday",
+          amount: "99",
+          token: USDC,
+          status: "confirmed",
+          createdAt: "2026-09-14T23:59:59.999Z",
+        },
+        // Stored with its offset: 23:30 the day before in UTC, so outside the range.
+        {
+          id: "xfr_sum_offset",
+          amount: "99",
+          token: USDC,
+          status: "confirmed",
+          createdAt: "2026-09-15T01:30:00.000+02:00",
+        },
+      ];
+      for (const row of rows) {
+        await seedTransfer({
+          type: "transfer",
+          custodyWalletId: CUSTODY_WALLET,
+          counterpartyId: null,
+          ...row,
+        });
+      }
+
+      const summary = await createPostgresUnifiedTransactionsRepository(getDb(env)).summarize(
+        scope
+      );
+
+      // 10.1 + 0.2 is exactly 10.3: the database adds decimals, not floats.
+      expect(summary.totals).toHaveLength(2);
+      expect(summary.totals).toEqual(
+        expect.arrayContaining([
+          { token: SOL, amount: "1.000000001", transactionCount: 1 },
+          { token: USDC, amount: "10.3", transactionCount: 2 },
+        ])
+      );
+      expect(summary).toMatchObject({ transactionCount: 3, withoutAmountCount: 0 });
+    });
+
+    it("counts a row it cannot add without adding it", async () => {
+      await seedTransfer({
+        id: "xfr_sum_amount",
+        type: "transfer",
+        status: "confirmed",
+        custodyWalletId: CUSTODY_WALLET,
+        counterpartyId: null,
+        amount: "5",
+      });
+      await seedTransfer({
+        id: "xfr_sum_unreadable",
+        type: "transfer",
+        status: "confirmed",
+        custodyWalletId: CUSTODY_WALLET,
+        counterpartyId: null,
+        amount: "encrypted",
+      });
+
+      const summary = await createPostgresUnifiedTransactionsRepository(getDb(env)).summarize(
+        scope
+      );
+
+      expect(summary).toEqual({
+        totals: [{ token: USDC, amount: "5", transactionCount: 1 }],
+        transactionCount: 2,
+        withoutAmountCount: 1,
+      });
+    });
+
+    it("covers the rows the list does for the same filters", async () => {
+      await seedTransfer({
+        id: "xfr_sum_wallet",
+        type: "transfer",
+        status: "confirmed",
+        custodyWalletId: CUSTODY_WALLET,
+        counterpartyId: null,
+        amount: "3",
+      });
+      await seedTransfer({
+        id: "xfr_sum_other_wallet",
+        type: "transfer",
+        status: "confirmed",
+        custodyWalletId: OTHER_CUSTODY_WALLET,
+        counterpartyId: null,
+        amount: "4",
+      });
+      const repository = createPostgresUnifiedTransactionsRepository(getDb(env));
+      const filters = { ...scope, custodyWalletId: OTHER_CUSTODY_WALLET };
+
+      const [summary, list] = await Promise.all([
+        repository.summarize(filters),
+        repository.list({ ...filters, limit: 100 }),
+      ]);
+
+      expect(list.rows.map((row) => row.id)).toEqual(["xfr_sum_other_wallet"]);
+      expect(summary.totals).toEqual([{ token: USDC, amount: "4", transactionCount: 1 }]);
+      const none = await repository.summarize({ ...scope, modules: ["earn"] });
+      expect(none).toEqual({ totals: [], transactionCount: 0, withoutAmountCount: 0 });
+    });
   });
 });

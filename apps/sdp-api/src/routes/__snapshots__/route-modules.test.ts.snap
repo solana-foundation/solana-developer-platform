@@ -190,6 +190,7 @@ exports[`API route ownership > lists every route with its owner 1`] = `
   "payments GET /v1/payments/transfers/:transferId",
   "payments GET /v1/payments/wallets/:walletId/balances",
   "payments GET /v1/transactions",
+  "payments GET /v1/transactions/summary",
   "payments PATCH /v1/counterparties/:counterpartyId",
   "payments PATCH /v1/counterparties/:counterpartyId/accounts/:counterpartyAccountId",
   "payments POST /pay/:token/tx",

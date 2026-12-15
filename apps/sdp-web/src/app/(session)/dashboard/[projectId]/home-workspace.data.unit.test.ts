@@ -9,39 +9,20 @@ import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
 import { SANDBOX_PROJECT } from "@/test/projects";
 import { restoreWindowLocation, setWindowPathname } from "@/test/window-location";
 import {
-  fetchHomeActivity,
+  fetchTodaysVolume,
   type HomeBalances,
-  useHomeActivitySnapshot,
+  startOfViewersDay,
   useHomeBalances,
+  useTodaysVolumeSummary,
 } from "./home-workspace.data";
 
-const ACTIVITY_PATH = "/api/dashboard/home/activity";
-const ADDRESS = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
+const SUMMARY_PATH = "/api/dashboard/payments/transactions/summary";
 const USDC_MINT = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
-const SNAPSHOT = {
-  activityRows: [
-    {
-      id: "payment-xfr_1",
-      createdAt: "2026-10-23T12:00:00.000Z",
-      type: "Send",
-      token: "USDC",
-      tokenMint: null,
-      amount: "12.5",
-      status: "completed",
-      address: ADDRESS,
-      explorer: { kind: "address", value: ADDRESS },
-      sourceKind: "payments",
-    },
-  ],
-  activityError: null,
-  activityNotice: null,
-  todaysVolume: {
-    transferCount: 1,
-    amountByMint: { [USDC_MINT]: "125" },
-    complete: true,
-    coversDay: true,
-  },
-  todaysVolumeError: null,
+const SUMMARY = {
+  totals: [{ token: USDC_MINT, amount: "125", transactionCount: 1 }],
+  transactionCount: 1,
+  withoutAmountCount: 0,
+  depositSync: { status: "current", syncedAt: "2026-10-23T11:59:00.000Z" },
 };
 
 function respond(status: number, body: unknown) {
@@ -63,33 +44,41 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("fetchHomeActivity", () => {
-  it("returns the list and today's volume from one answer", async () => {
-    respond(200, { data: SNAPSHOT });
+describe("startOfViewersDay", () => {
+  it("is the viewer's local midnight, as an instant", () => {
+    const now = new Date(2026, 9, 23, 15, 30);
+    const start = new Date(startOfViewersDay(now));
 
-    await expect(fetchHomeActivity()).resolves.toEqual(SNAPSHOT);
+    expect(start.getTime()).toBe(new Date(2026, 9, 23).getTime());
+    expect(startOfViewersDay(now)).toMatch(/Z$/);
+  });
+});
+
+describe("fetchTodaysVolume", () => {
+  it("asks the ledger for today's payments from the viewer's midnight", async () => {
+    const fetchMock = respond(200, { data: SUMMARY });
+
+    await expect(fetchTodaysVolume()).resolves.toEqual(SUMMARY);
+    const url = new URL(String(fetchMock.mock.calls[0]?.[0]), "http://localhost");
+    expect(url.pathname).toBe(SUMMARY_PATH);
+    expect(url.searchParams.get("module")).toBe("payments");
+    expect(url.searchParams.get("createdAtFrom")).toBe(startOfViewersDay());
   });
 
-  it("rejects an answer without the volume instead of reading it as a $0.00 day", async () => {
-    respond(200, { data: { activityRows: [], activityError: null, activityNotice: null } });
+  it("rejects an answer without totals instead of reading it as a $0.00 day", async () => {
+    respond(200, { data: { transactionCount: 0 } });
 
-    await expect(fetchHomeActivity()).rejects.toThrow();
-  });
-
-  it("rejects a row the route could not have built", async () => {
-    respond(200, { data: { ...SNAPSHOT, activityRows: [{ id: "payment-xfr_1" }] } });
-
-    await expect(fetchHomeActivity()).rejects.toThrow();
+    await expect(fetchTodaysVolume()).rejects.toThrow();
   });
 
   it("rejects a failed read without the route's text, so each section words its own", async () => {
     respond(500, { error: "client unavailable" });
 
-    await expect(fetchHomeActivity()).rejects.toMatchObject({ message: "" });
+    await expect(fetchTodaysVolume()).rejects.toMatchObject({ message: "" });
   });
 });
 
-describe("useHomeActivitySnapshot", () => {
+describe("useTodaysVolumeSummary", () => {
   const wrapper = ({ children }: { children: ReactNode }) =>
     createElement(
       SWRConfig,
@@ -97,12 +86,12 @@ describe("useHomeActivitySnapshot", () => {
       children
     );
   const reads = (fetchMock: ReturnType<typeof respond>) =>
-    fetchMock.mock.calls.filter(([path]) => path === ACTIVITY_PATH).length;
+    fetchMock.mock.calls.filter(([path]) => path.startsWith(SUMMARY_PATH)).length;
 
   it("reads on mount, then once a minute", async () => {
     vi.useFakeTimers();
-    const fetchMock = respond(200, { data: SNAPSHOT });
-    renderHook(() => useHomeActivitySnapshot(true), { wrapper });
+    const fetchMock = respond(200, { data: SUMMARY });
+    renderHook(() => useTodaysVolumeSummary(true), { wrapper });
 
     await vi.advanceTimersByTimeAsync(0);
     expect(reads(fetchMock)).toBe(1);
@@ -112,10 +101,30 @@ describe("useHomeActivitySnapshot", () => {
     expect(reads(fetchMock)).toBe(2);
   });
 
+  it("reads every few seconds while deposits are updating", async () => {
+    vi.useFakeTimers();
+    const fetchMock = respond(200, {
+      data: { ...SUMMARY, depositSync: { status: "updating", syncedAt: null } },
+    });
+    // Under the dashboard's 10 s dedupe, as Home runs it. Reading `data`, as Home does, is what
+    // re-renders the hook onto the faster cadence.
+    const dashboardWrapper = ({ children }: { children: ReactNode }) =>
+      createElement(
+        SWRConfig,
+        { value: { ...DASHBOARD_SWR_CONFIG, provider: () => new Map() } },
+        children
+      );
+    renderHook(() => useTodaysVolumeSummary(true).data, { wrapper: dashboardWrapper });
+
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(reads(fetchMock)).toBe(4);
+  });
+
   it("reads nothing while disabled, however long the page stays open", async () => {
     vi.useFakeTimers();
-    const fetchMock = respond(200, { data: SNAPSHOT });
-    renderHook(() => useHomeActivitySnapshot(false), { wrapper });
+    const fetchMock = respond(200, { data: SUMMARY });
+    renderHook(() => useTodaysVolumeSummary(false), { wrapper });
 
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(reads(fetchMock)).toBe(0);

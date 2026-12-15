@@ -4,6 +4,7 @@ import {
   PAYMENT_TRANSACTION_KINDS,
   type PaymentTransactionKind,
   UNIFIED_TRANSACTION_SDP_MODULES,
+  type UnifiedTransactionModule,
 } from "@sdp/types/unified-transactions";
 import type { Context } from "hono";
 import { z } from "zod";
@@ -16,6 +17,7 @@ import { success } from "@/lib/response";
 import { callerMayPerform } from "@/middleware/require-action";
 import { isModulePublishedInChannel, isRampProviderInChannel } from "@/middleware/require-module";
 import type { ValidatedContext } from "@/middleware/validate";
+import { createDepositSyncsRepository, requestDepositSync } from "@/services/payments/deposit-sync";
 import type { Env } from "@/types/env";
 import {
   PAYMENT_TRANSACTION_KIND_ACTIONS,
@@ -23,13 +25,26 @@ import {
   permittedUnifiedTransactionModules,
   UNIFIED_TRANSACTION_MODULE_ACTIONS,
 } from "./module-permissions";
-import type { UnifiedTransactionsQuery, unifiedTransactionsQuerySchema } from "./schemas";
+import type {
+  UnifiedTransactionsQuery,
+  UnifiedTransactionsSummaryQuery,
+  unifiedTransactionsQuerySchema,
+  unifiedTransactionsSummaryQuerySchema,
+} from "./schemas";
 
-export async function listUnifiedTransactions(
-  c: ValidatedContext<{ query: typeof unifiedTransactionsQuerySchema }>
-) {
+/** The filters both reads share, as each query schema parses them. */
+interface LedgerFilters {
+  module?: UnifiedTransactionModule;
+  kind?: string;
+  custodyWalletId?: string;
+}
+
+/**
+ * What the caller may read of the ledger, and how fresh its deposits are. Null when it may read
+ * none of it. Refuses a `module` or Payments `kind` filter the caller cannot read.
+ */
+async function resolveLedgerAccess(c: Context<{ Bindings: Env }>, query: LedgerFilters) {
   const auth = getAuth(c);
-  const query: UnifiedTransactionsQuery = c.req.valid("query");
   if (query.module !== undefined) {
     const sdpModule = UNIFIED_TRANSACTION_SDP_MODULES[query.module];
     if (!isModulePublishedInChannel(c, sdpModule)) {
@@ -53,18 +68,30 @@ export async function listUnifiedTransactions(
   }
   // Rows of a module the release channel leaves out are not listed, private previews included:
   // the published response schema names only the channel's modules (ADR 0005).
-  const permittedModules = grantedModules.filter(
+  const modules = grantedModules.filter(
     (module) =>
       isModulePublishedInChannel(c, UNIFIED_TRANSACTION_SDP_MODULES[module]) &&
       (module !== "payments" || paymentKinds.length > 0)
   );
-  if (permittedModules.length === 0) {
-    return success(c, { transactions: [], nextCursor: null });
-  }
-  const repository = createPostgresUnifiedTransactionsRepository(getDb(c.env));
-  const result = await repository.list({
-    ...query,
-    modules: permittedModules,
+  if (modules.length === 0) return null;
+  // Reading deposits asks for them to be fresh: the deposit sync records them (ADR 0015). Only
+  // the project's own wallets are marked, and only for a caller that may read deposits.
+  const depositSync =
+    auth.projectId !== null &&
+    modules.includes("payments") &&
+    paymentKinds.includes("deposit") &&
+    (query.module === undefined || query.module === "payments") &&
+    (query.kind === undefined || query.kind === "deposit")
+      ? await requestDepositSync(createDepositSyncsRepository(c.env), {
+          organizationId: auth.organizationId,
+          projectId: auth.projectId,
+          ...(query.custodyWalletId === undefined
+            ? {}
+            : { custodyWalletId: query.custodyWalletId }),
+        })
+      : undefined;
+  return {
+    modules,
     paymentKinds,
     // Ramp transfers are Payments rows, so an excluded provider is filtered by its stored provider.
     excludedRampProviders: RAMP_PROVIDERS.filter(
@@ -72,8 +99,44 @@ export async function listUnifiedTransactions(
     ),
     organizationId: auth.organizationId,
     projectId: auth.projectId,
+    depositSync,
+  };
+}
+
+export async function listUnifiedTransactions(
+  c: ValidatedContext<{ query: typeof unifiedTransactionsQuerySchema }>
+) {
+  const query: UnifiedTransactionsQuery = c.req.valid("query");
+  const access = await resolveLedgerAccess(c, query);
+  if (access === null) {
+    return success(c, { transactions: [], nextCursor: null });
+  }
+  const { depositSync, ...scope } = access;
+  const repository = createPostgresUnifiedTransactionsRepository(getDb(c.env));
+  const result = await repository.list({ ...query, ...scope });
+  return success(c, {
+    transactions: result.rows,
+    nextCursor: result.nextCursor,
+    ...(depositSync === undefined ? {} : { depositSync }),
   });
-  return success(c, { transactions: result.rows, nextCursor: result.nextCursor });
+}
+
+/**
+ * Totals per token over the same rows a list with these filters returns, summed in the database,
+ * so a day's volume never pages through the ledger or reads chain.
+ */
+export async function summarizeUnifiedTransactions(
+  c: ValidatedContext<{ query: typeof unifiedTransactionsSummaryQuerySchema }>
+) {
+  const query: UnifiedTransactionsSummaryQuery = c.req.valid("query");
+  const access = await resolveLedgerAccess(c, query);
+  if (access === null) {
+    return success(c, { totals: [], transactionCount: 0, withoutAmountCount: 0 });
+  }
+  const { depositSync, ...scope } = access;
+  const repository = createPostgresUnifiedTransactionsRepository(getDb(c.env));
+  const summary = await repository.summarize({ ...query, ...scope });
+  return success(c, { ...summary, ...(depositSync === undefined ? {} : { depositSync }) });
 }
 
 function isActionInChannel(c: Context<{ Bindings: Env }>, action: Action): boolean {

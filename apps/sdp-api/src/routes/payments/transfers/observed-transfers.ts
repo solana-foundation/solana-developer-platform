@@ -85,13 +85,22 @@ interface ParsedTransactionResponse {
   } | null;
 }
 
-interface ObservedTransferContext {
+export interface ObservedTransferContext {
   organizationId: string;
   projectId: string;
   walletIdsByAddress: Map<string, string>;
 }
 
 type SignatureHistoryEntry = Awaited<ReturnType<typeof getSignaturesForAddress>>[number];
+
+/**
+ * One movement a parsed transaction made to or from a wallet: its row, and the instruction that
+ * made it, as `outer` or `outer.inner` (`flattenParsedInstructions`).
+ */
+export interface ObservedMovement {
+  row: TransferRow;
+  position: string;
+}
 
 /**
  * The wallet a token account belongs to. An owner match counts only for the owner's associated
@@ -489,7 +498,7 @@ function buildObservedTransferRows(
   signatureInfo: SignatureHistoryEntry,
   context: ObservedTransferContext,
   tokenAccounts: TransactionTokenAccounts
-): TransferRow[] {
+): ObservedMovement[] {
   if (!parsedTransaction) {
     return [];
   }
@@ -509,7 +518,7 @@ function buildObservedTransferRows(
   const accountKeys = (parsedTransaction.transaction?.message?.accountKeys ?? [])
     .map((accountKey) => resolveParsedAccountKey(accountKey))
     .filter((accountKey): accountKey is string => Boolean(accountKey));
-  const observedRows: TransferRow[] = [];
+  const observedRows: ObservedMovement[] = [];
 
   for (const { instruction, position } of flattenParsedInstructions(parsedTransaction)) {
     const parsedType = instruction.parsed?.type;
@@ -540,53 +549,56 @@ function buildObservedTransferRows(
         destinationWalletId && !sourceWalletId ? "inbound" : "outbound";
 
       observedRows.push({
-        id: observedTransferRowId({
-          walletId,
-          signature,
-          position,
+        position,
+        row: {
+          id: observedTransferRowId({
+            walletId,
+            signature,
+            position,
+            direction,
+          }),
+          organization_id: context.organizationId,
+          project_id: context.projectId,
+          wallet_id: walletId,
+          custody_wallet_id: null,
+          counterparty_id: null,
+          source_address: sourceAddress,
+          destination_address: destinationAddress,
+          token: SOL_MINT,
+          amount: formatDecimalAmount(lamports, 9),
+          memo: null,
+          type: "transfer",
+          kind: observedTransferKind(direction),
           direction,
-        }),
-        organization_id: context.organizationId,
-        project_id: context.projectId,
-        wallet_id: walletId,
-        custody_wallet_id: null,
-        counterparty_id: null,
-        source_address: sourceAddress,
-        destination_address: destinationAddress,
-        token: SOL_MINT,
-        amount: formatDecimalAmount(lamports, 9),
-        memo: null,
-        type: "transfer",
-        kind: observedTransferKind(direction),
-        direction,
-        status,
-        provider: null,
-        provider_reference: null,
-        provider_observed_at: null,
-        delivery_mode: null,
-        fiat_currency: null,
-        fiat_amount: null,
-        ramps_memo: {},
-        provider_data: {},
-        signature,
-        serialized_tx: null,
-        signed_transaction: null,
-        last_valid_block_height: null,
-        submission_started_at: null,
-        slot,
-        block_time: timestamp,
-        fee: observedFee(parsedTransaction, sourceAddress, accountKeys[0]),
-        error: null,
-        initiated_by_key_id: null,
-        initiated_by_principal: null,
-        idempotency_key: null,
-        idempotency_fingerprint: null,
-        confirmed_at: null,
-        finalization_last_polled_at: null,
-        audit_intent_id: null,
-        created_at: timestamp,
-        updated_at: timestamp,
-        proposal: null,
+          status,
+          provider: null,
+          provider_reference: null,
+          provider_observed_at: null,
+          delivery_mode: null,
+          fiat_currency: null,
+          fiat_amount: null,
+          ramps_memo: {},
+          provider_data: {},
+          signature,
+          serialized_tx: null,
+          signed_transaction: null,
+          last_valid_block_height: null,
+          submission_started_at: null,
+          slot,
+          block_time: timestamp,
+          fee: observedFee(parsedTransaction, sourceAddress, accountKeys[0]),
+          error: null,
+          initiated_by_key_id: null,
+          initiated_by_principal: null,
+          idempotency_key: null,
+          idempotency_fingerprint: null,
+          confirmed_at: null,
+          finalization_last_polled_at: null,
+          audit_intent_id: null,
+          created_at: timestamp,
+          updated_at: timestamp,
+          proposal: null,
+        },
       });
       continue;
     }
@@ -634,53 +646,56 @@ function buildObservedTransferRows(
       const sourceAddress = readInstructionInfoString(info, "mintAuthority") ?? mint;
       const destinationAddress = destinationOwner ?? destinationTokenAccount;
       observedRows.push({
-        id: observedTransferRowId({
-          walletId: destinationWalletId,
-          signature,
-          position,
+        position,
+        row: {
+          id: observedTransferRowId({
+            walletId: destinationWalletId,
+            signature,
+            position,
+            direction,
+          }),
+          organization_id: context.organizationId,
+          project_id: context.projectId,
+          wallet_id: destinationWalletId,
+          custody_wallet_id: null,
+          counterparty_id: null,
+          source_address: sourceAddress,
+          destination_address: destinationAddress,
+          token: mint,
+          amount: resolvedUiAmount,
+          memo: null,
+          type: "transfer",
+          kind: observedTransferKind(direction),
           direction,
-        }),
-        organization_id: context.organizationId,
-        project_id: context.projectId,
-        wallet_id: destinationWalletId,
-        custody_wallet_id: null,
-        counterparty_id: null,
-        source_address: sourceAddress,
-        destination_address: destinationAddress,
-        token: mint,
-        amount: resolvedUiAmount,
-        memo: null,
-        type: "transfer",
-        kind: observedTransferKind(direction),
-        direction,
-        status,
-        provider: null,
-        provider_reference: null,
-        provider_observed_at: null,
-        delivery_mode: null,
-        fiat_currency: null,
-        fiat_amount: null,
-        ramps_memo: {},
-        provider_data: {},
-        signature,
-        serialized_tx: null,
-        signed_transaction: null,
-        last_valid_block_height: null,
-        submission_started_at: null,
-        slot,
-        block_time: timestamp,
-        fee: observedFee(parsedTransaction, sourceAddress, accountKeys[0]),
-        error: null,
-        initiated_by_key_id: null,
-        initiated_by_principal: null,
-        idempotency_key: null,
-        idempotency_fingerprint: null,
-        confirmed_at: null,
-        finalization_last_polled_at: null,
-        audit_intent_id: null,
-        created_at: timestamp,
-        updated_at: timestamp,
-        proposal: null,
+          status,
+          provider: null,
+          provider_reference: null,
+          provider_observed_at: null,
+          delivery_mode: null,
+          fiat_currency: null,
+          fiat_amount: null,
+          ramps_memo: {},
+          provider_data: {},
+          signature,
+          serialized_tx: null,
+          signed_transaction: null,
+          last_valid_block_height: null,
+          submission_started_at: null,
+          slot,
+          block_time: timestamp,
+          fee: observedFee(parsedTransaction, sourceAddress, accountKeys[0]),
+          error: null,
+          initiated_by_key_id: null,
+          initiated_by_principal: null,
+          idempotency_key: null,
+          idempotency_fingerprint: null,
+          confirmed_at: null,
+          finalization_last_polled_at: null,
+          audit_intent_id: null,
+          created_at: timestamp,
+          updated_at: timestamp,
+          proposal: null,
+        },
       });
       continue;
     }
@@ -742,53 +757,56 @@ function buildObservedTransferRows(
     const destinationAddress = destinationOwner ?? destinationTokenAccount;
 
     observedRows.push({
-      id: observedTransferRowId({
-        walletId,
-        signature,
-        position,
+      position,
+      row: {
+        id: observedTransferRowId({
+          walletId,
+          signature,
+          position,
+          direction,
+        }),
+        organization_id: context.organizationId,
+        project_id: context.projectId,
+        wallet_id: walletId,
+        custody_wallet_id: null,
+        counterparty_id: null,
+        source_address: sourceAddress,
+        destination_address: destinationAddress,
+        token: mint,
+        amount: resolvedUiAmount,
+        memo: null,
+        type: "transfer",
+        kind: observedTransferKind(direction),
         direction,
-      }),
-      organization_id: context.organizationId,
-      project_id: context.projectId,
-      wallet_id: walletId,
-      custody_wallet_id: null,
-      counterparty_id: null,
-      source_address: sourceAddress,
-      destination_address: destinationAddress,
-      token: mint,
-      amount: resolvedUiAmount,
-      memo: null,
-      type: "transfer",
-      kind: observedTransferKind(direction),
-      direction,
-      status,
-      provider: null,
-      provider_reference: null,
-      provider_observed_at: null,
-      delivery_mode: null,
-      fiat_currency: null,
-      fiat_amount: null,
-      ramps_memo: {},
-      provider_data: {},
-      signature,
-      serialized_tx: null,
-      signed_transaction: null,
-      last_valid_block_height: null,
-      submission_started_at: null,
-      slot,
-      block_time: timestamp,
-      fee: observedFee(parsedTransaction, sourceAddress, accountKeys[0]),
-      error: null,
-      initiated_by_key_id: null,
-      initiated_by_principal: null,
-      idempotency_key: null,
-      idempotency_fingerprint: null,
-      confirmed_at: null,
-      finalization_last_polled_at: null,
-      audit_intent_id: null,
-      created_at: timestamp,
-      updated_at: timestamp,
-      proposal: null,
+        status,
+        provider: null,
+        provider_reference: null,
+        provider_observed_at: null,
+        delivery_mode: null,
+        fiat_currency: null,
+        fiat_amount: null,
+        ramps_memo: {},
+        provider_data: {},
+        signature,
+        serialized_tx: null,
+        signed_transaction: null,
+        last_valid_block_height: null,
+        submission_started_at: null,
+        slot,
+        block_time: timestamp,
+        fee: observedFee(parsedTransaction, sourceAddress, accountKeys[0]),
+        error: null,
+        initiated_by_key_id: null,
+        initiated_by_principal: null,
+        idempotency_key: null,
+        idempotency_fingerprint: null,
+        confirmed_at: null,
+        finalization_last_polled_at: null,
+        audit_intent_id: null,
+        created_at: timestamp,
+        updated_at: timestamp,
+        proposal: null,
+      },
     });
   }
 
@@ -911,5 +929,30 @@ export async function buildObservedTransfersForSignatures(
     }
   );
 
-  return settled.flatMap((result) => (result.status === "fulfilled" ? result.value : []));
+  return settled.flatMap((result) =>
+    result.status === "fulfilled" ? result.value.map((movement) => movement.row) : []
+  );
+}
+
+/**
+ * The movements one finalized signature made to or from the context's wallets, read through the
+ * same parser and body cache as the live wallet read. Unlike the live read it reports a body it
+ * could not read, so a durable scan never steps past a transaction it did not see.
+ *
+ * @param signatureInfo - The finalized signature-history entry.
+ * @param context - The project and the addresses that belong to its wallets.
+ * @returns The movements, or null when the node has no body for the signature yet.
+ * @throws When the RPC read fails.
+ */
+export async function readObservedMovements(
+  signatureInfo: SignatureHistoryEntry,
+  context: ObservedTransferContext
+): Promise<ObservedMovement[] | null> {
+  const parsedTransaction = await fetchParsedTransaction(
+    signatureInfo.signature,
+    signatureInfo.confirmationStatus === "finalized"
+  );
+  if (!parsedTransaction) return null;
+  const tokenAccounts = await readTransactionTokenAccounts(parsedTransaction);
+  return buildObservedTransferRows(parsedTransaction, signatureInfo, context, tokenAccounts);
 }

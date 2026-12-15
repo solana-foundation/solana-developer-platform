@@ -1,11 +1,13 @@
 import { timestampInputSchema, utcTimestampSchema } from "@sdp/types/timestamps";
 import {
+  DEPOSIT_SYNC_STATUSES,
   UNIFIED_TRANSACTION_MODULE_CONTRACTS,
   UNIFIED_TRANSACTION_MODULES,
   UNIFIED_TRANSACTION_STATUSES,
   type UnifiedTransaction,
   type UnifiedTransactionModule,
   type UnifiedTransactionsListResponse,
+  type UnifiedTransactionsSummaryResponse,
 } from "@sdp/types/unified-transactions";
 import { z } from "zod";
 
@@ -79,19 +81,61 @@ export const unifiedTransactionSchema = z.discriminatedUnion("module", [
   moduleSchemas.rings,
 ]) satisfies z.ZodType<UnifiedTransaction>;
 
+export const depositSyncSchema = z
+  .object({
+    status: z
+      .enum(DEPOSIT_SYNC_STATUSES)
+      .describe(
+        "`updating` while a listed wallet has not been read for deposits in the last two minutes, or is part way through a read; `current` otherwise. While it is `updating`, a deposit can still appear: read again later, a list from its first page."
+      ),
+    syncedAt: utcTimestampSchema
+      .nullable()
+      .describe(
+        "When the least recently synced wallet was last synced, or null until every wallet has synced once."
+      ),
+  })
+  .describe(
+    "Freshness of the deposits in this response. Present when it can include deposits: a caller in a project with `transfers.read`, and no `module` or `kind` filter that leaves deposits out."
+  );
+
 export const unifiedTransactionsListResponseSchema = z.object({
   transactions: z.array(unifiedTransactionSchema),
   nextCursor: z.string().nullable(),
+  depositSync: depositSyncSchema.optional(),
 }) satisfies z.ZodType<UnifiedTransactionsListResponse>;
+
+/** A Payments `kind` filter names one of the module's kinds, and only with `module`. */
+function refineKind(
+  query: { module?: UnifiedTransactionModule; kind?: string },
+  context: z.RefinementCtx
+): void {
+  if (query.kind === undefined) return;
+  if (query.module === undefined) {
+    context.addIssue({ code: "custom", message: "kind requires module", path: ["kind"] });
+    return;
+  }
+  const kinds: readonly string[] = UNIFIED_TRANSACTION_MODULE_CONTRACTS[query.module].kinds;
+  if (!kinds.includes(query.kind)) {
+    context.addIssue({ code: "custom", message: "kind is not valid for module", path: ["kind"] });
+  }
+}
+
+const filterFields = {
+  module: z.enum(UNIFIED_TRANSACTION_MODULES).optional(),
+  kind: z.string().optional(),
+  custodyWalletId: z.string().max(128).optional(),
+  counterpartyId: z.string().max(128).optional(),
+  token: z.string().max(128).optional(),
+};
 
 export const unifiedTransactionsQuerySchema = z
   .object({
-    module: z.enum(UNIFIED_TRANSACTION_MODULES).optional(),
-    kind: z.string().optional(),
+    module: filterFields.module,
+    kind: filterFields.kind,
     status: z.enum(UNIFIED_TRANSACTION_STATUSES).optional(),
-    custodyWalletId: z.string().max(128).optional(),
-    counterpartyId: z.string().max(128).optional(),
-    token: z.string().max(128).optional(),
+    custodyWalletId: filterFields.custodyWalletId,
+    counterpartyId: filterFields.counterpartyId,
+    token: filterFields.token,
     search: z
       .string()
       .trim()
@@ -106,16 +150,80 @@ export const unifiedTransactionsQuerySchema = z
     cursor: z.string().optional(),
     limit: z.coerce.number().int().min(1).max(100).default(50),
   })
+  .superRefine(refineKind);
+
+export type UnifiedTransactionsQuery = z.infer<typeof unifiedTransactionsQuerySchema>;
+
+/** The longest range one summary covers. */
+export const SUMMARY_MAX_RANGE_DAYS = 31;
+const SUMMARY_MAX_RANGE_MS = SUMMARY_MAX_RANGE_DAYS * 24 * 60 * 60 * 1000;
+
+export const unifiedTransactionsSummaryQuerySchema = z
+  .object({
+    module: filterFields.module,
+    kind: filterFields.kind,
+    status: z
+      .enum(UNIFIED_TRANSACTION_STATUSES)
+      .default("succeeded")
+      .describe("Which transactions to count. Defaults to `succeeded`: the ones that moved value."),
+    custodyWalletId: filterFields.custodyWalletId,
+    counterpartyId: filterFields.counterpartyId,
+    token: filterFields.token,
+    createdAtFrom: timestampInputSchema.describe(
+      "Inclusive lower timestamp bound. Required: for today in the viewer's time zone, pass their local midnight."
+    ),
+    createdAtTo: timestampInputSchema
+      .describe(
+        `Inclusive upper timestamp bound. Defaults to now. The range spans at most ${SUMMARY_MAX_RANGE_DAYS} days.`
+      )
+      .optional(),
+  })
   .superRefine((query, context) => {
-    if (query.kind === undefined) return;
-    if (query.module === undefined) {
-      context.addIssue({ code: "custom", message: "kind requires module", path: ["kind"] });
-      return;
-    }
-    const kinds: readonly string[] = UNIFIED_TRANSACTION_MODULE_CONTRACTS[query.module].kinds;
-    if (!kinds.includes(query.kind)) {
-      context.addIssue({ code: "custom", message: "kind is not valid for module", path: ["kind"] });
+    refineKind(query, context);
+    const fromMs = Date.parse(query.createdAtFrom);
+    const toMs = query.createdAtTo === undefined ? Date.now() : Date.parse(query.createdAtTo);
+    if (toMs < fromMs) {
+      context.addIssue({
+        code: "custom",
+        message: "createdAtTo is before createdAtFrom",
+        path: ["createdAtTo"],
+      });
+    } else if (toMs - fromMs > SUMMARY_MAX_RANGE_MS) {
+      context.addIssue({
+        code: "custom",
+        message: `The range spans more than ${SUMMARY_MAX_RANGE_DAYS} days`,
+        path: ["createdAtFrom"],
+      });
     }
   });
 
-export type UnifiedTransactionsQuery = z.infer<typeof unifiedTransactionsQuerySchema>;
+export type UnifiedTransactionsSummaryQuery = z.infer<typeof unifiedTransactionsSummaryQuerySchema>;
+
+export const unifiedTransactionsSummaryResponseSchema = z.object({
+  totals: z
+    .array(
+      z.object({
+        token: z.string().describe("The token's mint address."),
+        amount: z
+          .string()
+          .describe("What these transactions moved, summed exactly, as a decimal in token units."),
+        transactionCount: z.number().int().nonnegative(),
+      })
+    )
+    .describe(
+      "Per token, the counted transactions with a disclosed amount. Amounts of different tokens never add: price each token to compare them."
+    ),
+  transactionCount: z
+    .number()
+    .int()
+    .nonnegative()
+    .describe("Every transaction counted, with or without a disclosed amount."),
+  withoutAmountCount: z
+    .number()
+    .int()
+    .nonnegative()
+    .describe(
+      "Counted transactions with no amount to add, such as a confidential payment. They are in `transactionCount` and in no total."
+    ),
+  depositSync: depositSyncSchema.optional(),
+}) satisfies z.ZodType<UnifiedTransactionsSummaryResponse>;
