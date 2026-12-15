@@ -174,6 +174,7 @@ async function syncProviderCatalogue(
     await writeCatalogueLane(repo, client, {
       environment: "production",
       snapshots: production.snapshots,
+      observedAt: production.observedAt,
       delistScope: undefined,
     });
   }
@@ -277,6 +278,7 @@ async function syncNonProductionEnvironment(
     await writeCatalogueLane(repo, client, {
       environment,
       snapshots: ownRows,
+      observedAt: own.observedAt,
       delistScope: environmentCluster,
     });
   }
@@ -291,6 +293,7 @@ async function syncNonProductionEnvironment(
       await writeCatalogueLane(repo, client, {
         environment,
         snapshots: [],
+        observedAt: production.observedAt,
         delistScope: "mainnet-beta",
         allowEmptyKeepSet: true,
       });
@@ -347,6 +350,8 @@ async function syncNonProductionEnvironment(
   await writeCatalogueLane(repo, client, {
     environment,
     snapshots: mirrorRows,
+    // The mirror carries production's snapshot, so it carries that read's stamp.
+    observedAt: production.observedAt,
     delistScope: "mainnet-beta",
     keepWithoutUpsert: collidedReferences,
     // Production answered reliably this pass, so an empty mainnet shelf is a
@@ -360,9 +365,15 @@ async function syncNonProductionEnvironment(
   return "complete";
 }
 
+/**
+ * `observedAt` is when the provider read STARTED, never when it returned: the
+ * repository applies a write only if its stamp is at least as new as the row's,
+ * so a slow read must not claim to be newer than a faster one that began after
+ * it (the metrics refresh stamps the same way).
+ */
 type CatalogueFetch =
-  | { ok: true; snapshots: ProviderStrategySnapshot[] }
-  | { ok: false; steadyState: boolean };
+  | { ok: true; snapshots: ProviderStrategySnapshot[]; observedAt: string }
+  | { ok: false; steadyState: boolean; observedAt: string };
 
 type CataloguePassOutcome = "complete" | "incomplete";
 
@@ -386,6 +397,7 @@ async function fetchAcceptedSnapshots(
 
   let snapshots: ProviderStrategySnapshot[];
   const startedAt = Date.now();
+  const observedAt = new Date(startedAt).toISOString();
   try {
     snapshots = await runInEnvironmentClusterScope(ctx.environment, () =>
       client.listStrategies(ctx)
@@ -396,17 +408,16 @@ async function fetchAcceptedSnapshots(
         { ...logContext, code: err.code },
         "syncEarnCatalogue: provider catalogue skipped"
       );
-      return { ok: false, steadyState: true };
+      return { ok: false, steadyState: true, observedAt };
     }
     logVendorCallFailure(client.provider, "listStrategies", err, startedAt);
     getLogger().error(
       { ...logContext, error: err instanceof Error ? err.message : String(err) },
       "syncEarnCatalogue: failed to list provider strategies"
     );
-    return { ok: false, steadyState: false };
+    return { ok: false, steadyState: false, observedAt };
   }
 
-  const observedAt = new Date().toISOString();
   const accepted: ProviderStrategySnapshot[] = [];
   for (const snapshot of snapshots) {
     // A snapshot outside the provider's declared support envelope is provider
@@ -430,7 +441,7 @@ async function fetchAcceptedSnapshots(
         snapshot.currentApy === undefined ? undefined : (snapshot.rateObservedAt ?? observedAt),
     });
   }
-  return { ok: true, snapshots: accepted };
+  return { ok: true, snapshots: accepted, observedAt };
 }
 
 /**
@@ -441,6 +452,8 @@ async function fetchAcceptedSnapshots(
 interface CatalogueLane {
   environment: SdpEnvironment;
   snapshots: readonly ProviderStrategySnapshot[];
+  /** When the read behind `snapshots` started; stamps every write of the lane. */
+  observedAt: string;
   delistScope: SolanaCluster | undefined;
   /**
    * References this lane's truth source lists but the lane must not WRITE —
@@ -527,6 +540,7 @@ async function writeCatalogueLane(
       // The repository keeps operator pauses/deprecations sticky.
       status: "active" as const,
       environment: dedupedLane.environment,
+      observedAt: dedupedLane.observedAt,
     };
   });
 
@@ -695,6 +709,7 @@ async function deprecateUnlistedFromCatalogue(
       hostCluster: lane.delistScope,
       listedProviderReferences,
       allowEmptyKeepSet: lane.allowEmptyKeepSet,
+      observedAt: lane.observedAt,
     });
     if (delisted.length > 0) {
       getLogger().info(

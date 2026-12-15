@@ -4,21 +4,13 @@ import {
   sumDecimalAmounts,
 } from "@sdp/payments/decimal";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import { LIVE_READ_LEDGER_MARGIN_MS } from "@sdp/types/earn-core";
 import type {
   EarnMovementsRepository,
   EarnPositionRow,
   PositionLedgerTotals,
 } from "@/db/repositories/earn-movements.repository";
 import { internalError } from "@/lib/errors";
-
-/**
- * How long before a live read began a ledger change still withholds
- * `earned`. A movement that settled in that window, or during the read, may
- * be missing from a balance an endpoint a few slots behind served, and
- * counting it would invent a loss or a gain. The margin also absorbs clock
- * skew between the API and the database that stamps `updated_at`.
- */
-export const LIVE_READ_LEDGER_MARGIN_MS = 30_000;
 
 /**
  * A holding's settled principal as two unsigned ledger sums in its deposit

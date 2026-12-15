@@ -1,8 +1,9 @@
-import { deriveAblListAddress, PACKET_DATA_SIZE } from "@sdp/issuance/mosaic/service";
+import { deriveAblListAddress } from "@sdp/issuance/mosaic/service";
 import { MintMetadataUpdateError } from "@sdp/issuance/mosaic/types";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { getAccountInfo, type ParsedTransaction, simulateTransaction } from "@sdp/rpc/solana";
 import { verifyTransactionLanded } from "@sdp/rpc/verified-confirmation";
+import { SDP_TRANSACTION_SIZE_LIMIT_BYTES } from "@sdp/solana/transaction-message";
 import { SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
 import type { Address, TransactionSigner } from "@solana/kit";
 import type { Context } from "hono";
@@ -820,7 +821,7 @@ export const prepareDeploy = async (c: ValidatedBodyContext<typeof legacyDeployT
   // after the create tx confirms. Lighter templates / short URIs keep the
   // single-tx fast path.
   let metadataUriFollowUp: { required: true; uri: string } | undefined;
-  if (Buffer.from(prepared.serializedTx, "base64").length > PACKET_DATA_SIZE) {
+  if (Buffer.from(prepared.serializedTx, "base64").length > SDP_TRANSACTION_SIZE_LIMIT_BYTES) {
     prepared = await mosaic.prepareCreateToken({
       ...prepareOptions,
       metadata: buildMetadata(""),

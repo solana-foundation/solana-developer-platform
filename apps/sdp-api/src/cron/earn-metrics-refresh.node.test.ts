@@ -114,6 +114,8 @@ describe("refreshEarnStrategyMetrics", () => {
           currentApy: "0.051",
           rateObservedAt: expect.any(String),
           riskMetadata: { tvlUsd: 1_000_000 },
+          observedAt: expect.any(String),
+          confirmableStrategyId: null,
         },
         {
           provider: "kamino",
@@ -122,14 +124,38 @@ describe("refreshEarnStrategyMetrics", () => {
           currentApy: "0.062",
           rateObservedAt: expect.any(String),
           riskMetadata: { tvlUsd: 1_000_000 },
+          observedAt: expect.any(String),
+          confirmableStrategyId: null,
         },
       ]);
     }
   );
 
+  it("stamps figures with when the provider read started, not when it returned", async () => {
+    const readStartedAt = Date.parse("2026-12-14T12:00:00.000Z");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(readStartedAt);
+      mocks.providerClients.kamino = liveMetricsProvider("kamino", async () => {
+        // The response comes back fifteen seconds later.
+        vi.setSystemTime(readStartedAt + 15_000);
+        return [metrics("vault-a", "0.051")];
+      });
+      await refreshIn("production");
+    } finally {
+      vi.useRealTimers();
+    }
+    const [update] = mocks.updateStrategyMetrics.mock.calls[0] ?? [];
+    expect(update).toMatchObject({
+      observedAt: new Date(readStartedAt).toISOString(),
+      rateObservedAt: new Date(readStartedAt).toISOString(),
+    });
+  });
+
   it("emits a figure anomaly on a 10x APY jump against the stored row, and still writes it (PRO-1867)", async () => {
     mocks.listStrategyFigures.mockResolvedValue([
       {
+        id: "strategy-a",
         provider_reference: "vault-a",
         host_cluster: "mainnet-beta",
         status: "active",
@@ -162,6 +188,39 @@ describe("refreshEarnStrategyMetrics", () => {
     );
   });
 
+  it("names a stored row as confirmable only when it read the row before the provider", async () => {
+    const order: string[] = [];
+    mocks.listStrategyFigures.mockImplementation(async () => {
+      order.push("stored");
+      return [
+        {
+          id: "strategy-a",
+          provider_reference: "vault-a",
+          host_cluster: "mainnet-beta",
+          status: "active",
+          current_apy: "0.05",
+          tvl_usd: 20_000_000,
+        },
+      ];
+    });
+    mocks.providerClients.kamino = liveMetricsProvider("kamino", async () => {
+      order.push("provider");
+      return [metrics("vault-a", "0.05"), metrics("vault-new", "0.05")];
+    });
+
+    await refreshIn("production");
+
+    expect(order).toEqual(["stored", "provider"]);
+    const [updates] = mocks.updateStrategyMetricsBatch.mock.calls[0] ?? [];
+    expect(updates).toEqual([
+      expect.objectContaining({
+        providerReference: "vault-a",
+        confirmableStrategyId: "strategy-a",
+      }),
+      expect.objectContaining({ providerReference: "vault-new", confirmableStrategyId: null }),
+    ]);
+  });
+
   it("never lets a stored-figure read failure cost the refresh its write", async () => {
     mocks.listStrategyFigures.mockRejectedValue(new Error("unreadable"));
     mocks.providerClients.kamino = liveMetricsProvider("kamino", async () => [
@@ -172,6 +231,10 @@ describe("refreshEarnStrategyMetrics", () => {
 
     expect(mocks.logEvent).not.toHaveBeenCalled();
     expect(mocks.updateStrategyMetrics).toHaveBeenCalledTimes(1);
+    // Without the stored rows it cannot confirm a pending one.
+    expect(mocks.updateStrategyMetrics).toHaveBeenCalledWith(
+      expect.objectContaining({ confirmableStrategyId: null })
+    );
   });
 
   it("guards the Token-2022 deposit mints once, after the provider passes (PRO-1962)", async () => {

@@ -44,7 +44,7 @@ const SURFPOOL_SHIM = resolve(
   HERE,
   "../../../../../packages/sdp-api-integration/scripts/kora-surfpool-shim.mjs"
 );
-const LEGACY_KORA_IMAGE = "ghcr.io/solana-foundation/kora:e9bc391";
+const DEPLOYED_KORA_IMAGE = "ghcr.io/solana-foundation/kora:f0377c0";
 
 const BASE58_ENTRY = /"([1-9A-HJ-NP-Za-km-z]{32,44})"/g;
 
@@ -159,17 +159,10 @@ describe("Kora harness allowed_tokens matches the devnet Earn deposit set", () =
 });
 
 describe("Kora harness image and transfer-hook policy stay compatible", () => {
-  it("requires allow_all when the default image changes from the legacy pin", () => {
-    const image = harnessDefaultKoraImage();
-    const policy = harnessTransferHookPolicy();
-
-    if (image === LEGACY_KORA_IMAGE) {
-      expect(policy, `${LEGACY_KORA_IMAGE} rejects transfer_hook_policy`).toBeUndefined();
-      return;
-    }
-
-    expect(policy, `set transfer_hook_policy when bumping ${image} from ${LEGACY_KORA_IMAGE}`).toBe(
-      "allow_all"
-    );
+  it("runs the deployed image with the deployed transfer-hook policy", () => {
+    // sdp-infra deploys f0377c0 (digest 93a21864…) with `allow_all`; without it
+    // that image refuses sponsored PYUSD/USDG movements (PRO-1962).
+    expect(harnessDefaultKoraImage()).toBe(DEPLOYED_KORA_IMAGE);
+    expect(harnessTransferHookPolicy()).toBe("allow_all");
   });
 });

@@ -7,6 +7,10 @@ import { JUPITER_LEND_MARKETS } from "@sdp/types/jupiter-lend-programs";
 import { EARN_PROVIDERS, earnStrategyParticipation } from "@sdp/types/provider-access";
 import { describe, expect, it } from "vitest";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
+import {
+  EARN_CATALOGUE_FIGURES_MAX_AGE_MS,
+  EARN_LIVE_METRICS_MAX_AGE_MS,
+} from "@/services/earn/strategy-figure-freshness";
 import { earnShelfAdmission, mapToEarnStrategy } from "./strategy-catalogue";
 
 const hastraRow: EarnStrategyRow = {
@@ -21,6 +25,9 @@ const hastraRow: EarnStrategyRow = {
   share_mint: "3b8X44fLF9ooXaUm3hhSgjpmVs6rZZ3pPoGnGahc3Uu7",
   apy_type: "variable",
   current_apy: null,
+  metrics_observed_at: null,
+  catalogue_observed_at: null,
+  figures_status: "observed",
   liquidity_term: "delayed",
   redemption_delay_days: null,
   risk_metadata: {},
@@ -94,6 +101,7 @@ describe("mapToEarnStrategy sponsorship metadata", () => {
 });
 
 describe("earnShelfAdmission", () => {
+  const NOW = Date.parse("2026-12-14T12:00:00.000Z");
   // A real shelf entry, so the TVL classification is reached without mocking
   // the shelf: the row is listed and only its TVL figure decides.
   const entry = earnShelfEntries("mainnet-beta").find(({ provider }) => provider === "kamino");
@@ -103,16 +111,17 @@ describe("earnShelfAdmission", () => {
     provider: entry.provider,
     provider_reference: entry.providerReference,
     risk_metadata: riskMetadata,
+    metrics_observed_at: new Date(NOW).toISOString(),
   });
 
   it("admits a figure at or above the floor", () => {
-    expect(earnShelfAdmission(row({ tvlUsd: 10_000_000 }))).toBe("listed");
-    expect(earnShelfAdmission(row({ tvlUsd: 10_000_000.01 }))).toBe("listed");
+    expect(earnShelfAdmission(row({ tvlUsd: 10_000_000 }), NOW)).toBe("listed");
+    expect(earnShelfAdmission(row({ tvlUsd: 10_000_000.01 }), NOW)).toBe("listed");
   });
 
   it("classifies a comparable figure below the floor as low_tvl", () => {
-    expect(earnShelfAdmission(row({ tvlUsd: 9_999_999.99 }))).toBe("low_tvl");
-    expect(earnShelfAdmission(row({ tvlUsd: 0 }))).toBe("low_tvl");
+    expect(earnShelfAdmission(row({ tvlUsd: 9_999_999.99 }), NOW)).toBe("low_tvl");
+    expect(earnShelfAdmission(row({ tvlUsd: 0 }), NOW)).toBe("low_tvl");
   });
 
   it.each([
@@ -129,7 +138,55 @@ describe("earnShelfAdmission", () => {
     // compare — never `low_tvl`.
     1e30,
   ])("classifies a figure admission cannot compare as missing_tvl: %j", (tvlUsd) => {
-    expect(earnShelfAdmission(row({ tvlUsd }))).toBe("missing_tvl");
+    expect(earnShelfAdmission(row({ tvlUsd }), NOW)).toBe("missing_tvl");
+  });
+
+  it("refuses a figure older than its source's refresh bound as stale_tvl", () => {
+    // Kamino's figures come from the five-minute metrics refresh on mainnet.
+    const observed = (ageMs: number) => ({
+      ...row({ tvlUsd: 50_000_000 }),
+      metrics_observed_at: new Date(NOW - ageMs).toISOString(),
+    });
+    expect(earnShelfAdmission(observed(EARN_LIVE_METRICS_MAX_AGE_MS), NOW)).toBe("listed");
+    expect(earnShelfAdmission(observed(EARN_LIVE_METRICS_MAX_AGE_MS + 1), NOW)).toBe("stale_tvl");
+    expect(
+      earnShelfAdmission({ ...row({ tvlUsd: 50_000_000 }), metrics_observed_at: null }, NOW)
+    ).toBe("stale_tvl");
+  });
+
+  it("refuses a row awaiting its first metrics refresh as stale_tvl", () => {
+    expect(
+      earnShelfAdmission(
+        {
+          ...row({ tvlUsd: 50_000_000 }),
+          metrics_observed_at: new Date(NOW).toISOString(),
+          figures_status: "awaiting_metrics",
+        },
+        NOW
+      )
+    ).toBe("stale_tvl");
+  });
+
+  it("gives a row only the catalogue rewrites the catalogue's bound", () => {
+    // Veda reports no live metrics, so its figures refresh with the hourly sync.
+    const vedaEntry = earnShelfEntries("mainnet-beta").find(({ provider }) => provider === "veda");
+    if (vedaEntry === undefined) throw new Error("Expected a mainnet Veda shelf entry");
+    const observed = (ageMs: number) => ({
+      ...row({ tvlUsd: 50_000_000 }),
+      provider: vedaEntry.provider,
+      provider_reference: vedaEntry.providerReference,
+      metrics_observed_at: new Date(NOW - ageMs).toISOString(),
+    });
+    expect(earnShelfAdmission(observed(EARN_CATALOGUE_FIGURES_MAX_AGE_MS), NOW)).toBe("listed");
+    expect(earnShelfAdmission(observed(EARN_CATALOGUE_FIGURES_MAX_AGE_MS + 1), NOW)).toBe(
+      "stale_tvl"
+    );
+  });
+
+  it("reports a stale figure as stale_tvl even when it is below the floor", () => {
+    expect(earnShelfAdmission({ ...row({ tvlUsd: 1_000 }), metrics_observed_at: null }, NOW)).toBe(
+      "stale_tvl"
+    );
   });
 
   it("exempts a devnet shelf row from the floor", () => {

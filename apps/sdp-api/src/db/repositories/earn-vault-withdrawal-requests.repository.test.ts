@@ -186,6 +186,7 @@ describe("Earn queued withdrawal repository", () => {
     it("scopes discovery builds to the wallet's organization, project and environment even for system writers", async () => {
       const db = getDb(env);
       const strategy = await createPostgresEarnRepository(db).upsertStrategy({
+        observedAt: new Date().toISOString(),
         provider: "veda",
         providerReference: VAULT,
         name: "Custody discovery",

@@ -4,16 +4,18 @@ import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { getRecentBlockhash, sendTransaction } from "@sdp/rpc/solana";
 import { withTransientRpcRetry } from "@sdp/rpc/transient";
+import {
+  buildTransactionMessage,
+  SDP_TRANSACTION_SIZE_LIMIT_BYTES,
+} from "@sdp/solana/transaction-message";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
   type Address,
   type AddressesByLookupTableAddress,
   address,
-  appendTransactionMessageInstructions,
   type Blockhash,
   compileTransaction,
   compressTransactionMessageUsingAddressLookupTables,
-  createTransactionMessage,
   fetchAddressesForLookupTables,
   getBase64EncodedWireTransaction,
   getCompiledTransactionMessageDecoder,
@@ -23,8 +25,6 @@ import {
   type Instruction,
   blockhash as parseBlockhash,
   pipe,
-  setTransactionMessageFeePayer,
-  setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
 import { partiallySignTransactionMessageWithSigners } from "@solana/signers";
 import { assertSponsoredSwapPrograms } from "./sponsored-swap";
@@ -210,20 +210,15 @@ function applyLookupTables<TMessage>(
 }
 
 /**
- * Solana's serialized transaction packet limit, including signatures and the
- * message: https://solana.com/docs/core/transactions/transaction-structure
- *
- * Vault exits deliberately fail closed here after lookup-table compression. If
- * a real provider plan exceeds this limit, supporting it requires a deliberate
- * multi-transaction design with ordered persistence, submission and
- * reconciliation. Do not silently split the plan or revive child records here.
- */
-const SOLANA_TRANSACTION_SIZE_LIMIT_BYTES = 1232;
-
-/**
  * Typed oversize refusal lets atomic swap-funded deposits retry a more
  * compact route without matching error text. A plan that still cannot fit
  * is refused before signing; it is never split into separate transactions.
+ *
+ * Vault exits deliberately fail closed on `SDP_TRANSACTION_SIZE_LIMIT_BYTES`
+ * after lookup-table compression. If a real provider plan exceeds it,
+ * supporting it requires a deliberate multi-transaction design with ordered
+ * persistence, submission and reconciliation. Do not silently split the plan
+ * or revive child records here.
  */
 export class VaultTransactionTooLargeError extends Error {
   constructor(
@@ -232,7 +227,7 @@ export class VaultTransactionTooLargeError extends Error {
   ) {
     super(
       `Vault transaction is ${bytes} bytes; Solana allows at most ` +
-        `${SOLANA_TRANSACTION_SIZE_LIMIT_BYTES}` +
+        `${SDP_TRANSACTION_SIZE_LIMIT_BYTES}` +
         (extraSigner === "sponsored"
           ? ". Sponsorship adds 96 bytes (one signature slot plus one account key) " +
             "that the provider did not know about when it sized this plan."
@@ -260,7 +255,7 @@ function assertVaultTransactionFits(
   bytes: Uint8Array,
   extraSigner: "sponsored" | "caller-provided" | false
 ): void {
-  if (bytes.length <= SOLANA_TRANSACTION_SIZE_LIMIT_BYTES) return;
+  if (bytes.length <= SDP_TRANSACTION_SIZE_LIMIT_BYTES) return;
   throw new VaultTransactionTooLargeError(bytes.length, extraSigner);
 }
 
@@ -285,12 +280,8 @@ function vaultTransactionMessage(
   lookupTables: AddressesByLookupTableAddress
 ) {
   const instructions = planInstructions(plan).map(toKitInstruction);
-  return pipe(
-    createTransactionMessage({ version: 0 }),
-    (m) => setTransactionMessageFeePayer(feePayer, m),
-    (m) => setTransactionMessageLifetimeUsingBlockhash(lifetime, m),
-    (m) => appendTransactionMessageInstructions(instructions, m),
-    (m) => applyLookupTables(m, lookupTables)
+  return pipe(buildTransactionMessage({ feePayer, lifetime, instructions }), (m) =>
+    applyLookupTables(m, lookupTables)
   );
 }
 
@@ -308,7 +299,7 @@ export function bindDirectDeposit(
   const table = plan.lookupTableIfOversized;
   const fits = (bound: EarnVaultTransactionPlan) =>
     getTransactionMessageSize(vaultTransactionMessage(bound, feePayer, SIZING_LIFETIME, {})) <=
-    SOLANA_TRANSACTION_SIZE_LIMIT_BYTES;
+    SDP_TRANSACTION_SIZE_LIMIT_BYTES;
   if (
     table === undefined ||
     plan.providerTransaction !== undefined ||

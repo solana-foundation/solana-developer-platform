@@ -4,6 +4,7 @@ import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { getRecentBlockhash } from "@sdp/rpc/solana";
 import { assertValidAddress } from "@sdp/solana/address";
+import { buildTransactionMessage } from "@sdp/solana/transaction-message";
 import {
   isPayablePaymentRequestStatus,
   isPaymentRequestPayableAt,
@@ -15,11 +16,9 @@ import {
   AccountRole,
   type Address,
   address,
-  appendTransactionMessageInstructions,
   type Blockhash,
   compileTransaction,
   createNoopSigner,
-  createTransactionMessage,
   getBase64Decoder,
   getBase64Encoder,
   getCompiledTransactionMessageDecoder,
@@ -27,9 +26,6 @@ import {
   getTransactionDecoder,
   getTransactionEncoder,
   type Instruction,
-  pipe,
-  setTransactionMessageFeePayer,
-  setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
 import { getTransferSolInstruction } from "@solana-program/system";
 import type { Context } from "hono";
@@ -468,12 +464,11 @@ async function buildPaymentTransaction(params: {
     instructions = [createDestinationAtaInstruction, withReference(transferInstruction)];
   }
 
-  const message = pipe(
-    createTransactionMessage({ version: 0 }),
-    (m) => setTransactionMessageFeePayer(feePayer, m),
-    (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash, lastValidBlockHeight }, m),
-    (m) => appendTransactionMessageInstructions(instructions, m)
-  );
+  const message = buildTransactionMessage({
+    feePayer,
+    lifetime: { blockhash, lastValidBlockHeight },
+    instructions,
+  });
   const txBytes = new Uint8Array(getTransactionEncoder().encode(compileTransaction(message)));
   return getBase64Decoder().decode(txBytes);
 }

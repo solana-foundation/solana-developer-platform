@@ -49,6 +49,13 @@ import {
   earnPositionsQuerySchema,
 } from "./read-schemas";
 
+// Seeded rows stand in for confirmed figures: the metrics refresh coverage
+// policy is swapped out so a covered row is not inserted awaiting_metrics.
+vi.mock("@/services/earn/strategy-figure-freshness", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/earn/strategy-figure-freshness")>()),
+  isCoveredByMetricsRefresh: vi.fn(() => false),
+}));
+
 const { readVaultPositions } = vi.hoisted(() => ({ readVaultPositions: vi.fn() }));
 vi.mock("@/services/earn/execution-registry", async (original) => ({
   ...(await original<typeof import("@/services/earn/execution-registry")>()),
@@ -220,6 +227,7 @@ async function seedWallet(scope = { organizationId: tenant.org.id, projectId: te
 
 async function seedStrategy(reference: string, overrides: Partial<UpsertEarnStrategyInput> = {}) {
   const row = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
+    observedAt: new Date().toISOString(),
     provider: "veda",
     providerReference: reference,
     name: "Indexed strategy",
@@ -298,6 +306,7 @@ describe("Earn core read contracts", () => {
 
   it("returns stable strategy IDs, narrowed filters and actual rate provenance", async () => {
     const row = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
+      observedAt: new Date().toISOString(),
       provider: "veda",
       providerReference: "core-strategy",
       name: "Core strategy",
@@ -345,6 +354,7 @@ describe("Earn core read contracts", () => {
     const ids = new Map<string, string>();
     for (const reference of ["shelf-kamino-vault", "off-shelf-kamino-vault"]) {
       const row = await repo.upsertStrategy({
+        observedAt: new Date().toISOString(),
         provider: "kamino",
         providerReference: reference,
         name: reference,
@@ -401,6 +411,8 @@ describe("Earn core read contracts", () => {
       riskMetadata: { participation },
     });
     await createPostgresEarnRepository(getDb(env)).updateStrategyMetrics({
+      observedAt: new Date().toISOString(),
+      confirmableStrategyId: null,
       provider: "veda",
       providerReference: row.provider_reference,
       environment: "sandbox",
@@ -419,6 +431,7 @@ describe("Earn core read contracts", () => {
     const repo = createPostgresEarnRepository(getDb(env));
     const seed = async (reference: string, hostCluster: "devnet" | "mainnet-beta") => {
       const row = await repo.upsertStrategy({
+        observedAt: new Date().toISOString(),
         provider: "kamino",
         providerReference: reference,
         name: reference,
@@ -462,6 +475,7 @@ describe("Earn core read contracts", () => {
     const repo = createPostgresEarnRepository(getDb(env));
     const seed = async (reference: string, tvlUsd: number) => {
       const row = await repo.upsertStrategy({
+        observedAt: new Date().toISOString(),
         provider: "kamino",
         providerReference: reference,
         name: reference,

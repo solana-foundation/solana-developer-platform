@@ -95,6 +95,22 @@ export const EARN_STRATEGY_STATUSES = ["active", "paused", "deprecated"] as cons
 export type EarnStrategyStatus = (typeof EARN_STRATEGY_STATUSES)[number];
 
 /**
+ * Whether a stored strategy's figures (rate, TVL, holders) can be admitted on.
+ *
+ * - `awaiting_metrics`: inserted by the catalogue for a row the metrics refresh
+ *   covers. Its figures are the catalogue's and take no mainnet deposits.
+ * - `observed`: figures from a stamped read, admitted while recent.
+ *
+ * Transitions: a catalogue insert enters `awaiting_metrics` (covered row) or
+ * `observed`; `awaiting_metrics` moves to `observed` only through a metrics
+ * write whose read started after the row entered `awaiting_metrics`. A
+ * catalogue rewrite never confirms a row; a write from another cluster lane
+ * replaces the row and its state.
+ */
+export const EARN_STRATEGY_FIGURE_STATUSES = ["awaiting_metrics", "observed"] as const;
+export type EarnStrategyFigureStatus = (typeof EARN_STRATEGY_FIGURE_STATUSES)[number];
+
+/**
  * Curator/risk metadata surfaced on the strategy catalogue. Curators publish
  * heterogeneous risk frameworks, so this stays an open shape with a few
  * well-known fields the dashboard can render consistently.

@@ -62,7 +62,11 @@ deposit it doesn't admit returns `403 FORBIDDEN` with `details.reason` set to
 `details.jurisdictionReason` values.
 
 Mainnet strategies also require at least $10M in the latest stored
-provider-reported USD TVL. Missing or invalid TVL refuses new deposits.
+provider-reported USD TVL. Missing, invalid or out-of-date TVL refuses new
+deposits: a figure counts for 15 minutes on the five-minute metrics refresh
+and 2 hours otherwise. Refusals carry `details.catalogueReason` (`stale_tvl`
+for an out-of-date figure); see
+[minimum mainnet vault size](/docs/earn/strategies#minimum-mainnet-vault-size).
 Preparation, submit and pre-broadcast worker admission recheck this policy.
 
 Preparation and submit refuse with `400 BAD_REQUEST` and
