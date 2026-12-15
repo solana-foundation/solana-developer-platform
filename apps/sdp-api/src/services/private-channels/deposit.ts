@@ -24,7 +24,7 @@
 import { getRecentBlockhash, sendTransaction } from "@sdp/rpc/solana";
 import { parseDecimalAmount } from "@sdp/solana/amount";
 import {
-  buildTransactionMessageWithFeePayerSigner,
+  buildMeasuredTransactionMessageWithFeePayerSigner,
   transactionVersionForSigners,
 } from "@sdp/solana/transaction-message";
 import {
@@ -151,7 +151,7 @@ async function broadcastDeposit(input: {
     getRecentBlockhash(input.projectRpc.rpc, "confirmed"),
   ]);
 
-  const message = buildTransactionMessageWithFeePayerSigner({
+  const message = await buildMeasuredTransactionMessageWithFeePayerSigner(input.projectRpc.rpc, {
     feePayer: signer,
     lifetime: { blockhash, lastValidBlockHeight },
     instructions: [depositIx],

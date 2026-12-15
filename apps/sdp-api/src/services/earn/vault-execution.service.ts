@@ -7,6 +7,9 @@ import { withTransientRpcRetry } from "@sdp/rpc/transient";
 import {
   type BlockhashLifetime,
   buildTransactionMessage,
+  type ComputeBudgetLimits,
+  computeBudgetFromSimulation,
+  MAX_COMPUTE_BUDGET,
   type SdpTransactionVersion,
 } from "@sdp/solana/transaction-message";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
@@ -127,6 +130,8 @@ export interface VaultSimulationReads extends BlockhashLifetime {
 
 export interface PreparedVaultPlanExecution extends VaultSimulationReads {
   plan: EarnVaultTransactionPlan;
+  /** v1 only: the limits measured by the simulation, which the compiled message carries. */
+  computeBudget?: ComputeBudgetLimits;
 }
 
 function assertExpectedPlan(
@@ -288,11 +293,13 @@ function vaultTransactionMessage(
   feePayer: Address,
   lifetime: BlockhashLifetime,
   lookupTables: AddressesByLookupTableAddress,
-  version: SdpTransactionVersion
+  version: SdpTransactionVersion,
+  computeBudget?: ComputeBudgetLimits
 ) {
   const instructions = planInstructions(plan).map(toKitInstruction);
-  return pipe(buildTransactionMessage({ feePayer, lifetime, instructions, version }), (m) =>
-    version === 1 ? m : applyLookupTables(m, lookupTables)
+  return pipe(
+    buildTransactionMessage({ feePayer, lifetime, instructions, version, computeBudget }),
+    (m) => (version === 1 ? m : applyLookupTables(m, lookupTables))
   );
 }
 
@@ -419,14 +426,15 @@ export function compileUnsignedVaultTransaction(
   // two-slot assertion below would refuse a legitimate build. Normalized here
   // so the invariant cannot depend on every caller pre-normalizing.
   const feePayer = input.feePayer === input.owner ? undefined : input.feePayer;
-  const { lookupTables, blockhash, lastValidBlockHeight, version } = input.prepared;
+  const { lookupTables, blockhash, lastValidBlockHeight, version, computeBudget } = input.prepared;
   const transaction = compileTransaction(
     vaultTransactionMessage(
       input.plan,
       feePayer ?? input.owner,
       { blockhash, lastValidBlockHeight },
       lookupTables,
-      version
+      version,
+      computeBudget
     )
   );
   // Ordered and exact, never a bare set: kit places the fee payer at static
@@ -630,12 +638,14 @@ export async function simulateVaultPlan(
         getRecentBlockhash(rpc, "confirmed")
       ),
   ]);
+  // v1 is simulated at the maximum limits; the compiled message carries what it measured.
   const message = vaultTransactionMessage(
     input.plan,
     feePayer,
     { blockhash, lastValidBlockHeight },
     lookupTables,
-    version
+    version,
+    version === 1 ? MAX_COMPUTE_BUDGET : undefined
   );
 
   // `sigVerify: false` + `replaceRecentBlockhash` so an unsigned message can be
@@ -676,7 +686,14 @@ export async function simulateVaultPlan(
   const unitsConsumed = result.value.unitsConsumed;
   return {
     ok: true,
-    prepared: { plan: input.plan, lookupTables, blockhash, lastValidBlockHeight, version },
+    prepared: {
+      plan: input.plan,
+      lookupTables,
+      blockhash,
+      lastValidBlockHeight,
+      version,
+      ...(version === 1 ? { computeBudget: computeBudgetFromSimulation(result.value) } : {}),
+    },
     ...(unitsConsumed === undefined ? {} : { unitsConsumed: BigInt(unitsConsumed) }),
   };
 }

@@ -1,5 +1,5 @@
 import {
-  buildTransactionMessage,
+  buildMeasuredTransactionMessage,
   transactionVersionForSigners,
 } from "@sdp/solana/transaction-message";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
@@ -388,7 +388,7 @@ async function executeDvpFunding(
     { programAddress: tokenProgram }
   );
   const { blockhash, lastValidBlockHeight } = await getRecentBlockhash(rpc, "confirmed");
-  const message = buildTransactionMessage({
+  const message = await buildMeasuredTransactionMessage(rpc, {
     feePayer: sponsor,
     lifetime: { blockhash, lastValidBlockHeight },
     instructions: [instruction],

@@ -22,7 +22,7 @@ import {
 import { parseDecimalAmount } from "@sdp/solana/amount";
 import type { SponsoredSubmitter } from "@sdp/solana/token-2022";
 import {
-  buildTransactionMessageWithFeePayerSigner,
+  buildMeasuredTransactionMessageWithFeePayerSigner,
   transactionVersionForSigners,
 } from "@sdp/solana/transaction-message";
 import {
@@ -1100,7 +1100,7 @@ export class MosaicService {
     ];
 
     const { value: latestBlockhash } = await this.rpc.getLatestBlockhash().send();
-    return buildTransactionMessageWithFeePayerSigner({
+    return buildMeasuredTransactionMessageWithFeePayerSigner(this.rpc, {
       feePayer,
       lifetime: latestBlockhash,
       instructions,

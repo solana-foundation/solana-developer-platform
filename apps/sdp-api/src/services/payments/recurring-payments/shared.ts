@@ -11,6 +11,7 @@ import {
 import { withTransientRpcRetry } from "@sdp/rpc/transient";
 import { assertValidAddress } from "@sdp/solana/address";
 import {
+  buildMeasuredTransactionMessage,
   buildTransactionMessage,
   transactionVersionForSigners,
 } from "@sdp/solana/transaction-message";
@@ -28,7 +29,6 @@ import {
   type Instruction,
   type MaybeAccount,
   partiallySignTransactionMessageWithSigners,
-  pipe,
   type Signature,
   type TransactionSigner,
 } from "@solana/kit";
@@ -321,14 +321,14 @@ export async function sendSubscriptionInstructions(input: {
     { custodyWalletId: input.sourceWallet.id }
   );
   const feePayer = input.feePayer ?? (await feePayment.getFeePayer());
-  const message = pipe(
-    buildTransactionMessage({
+  const message = addSignersToTransactionMessage(
+    [signer],
+    await buildMeasuredTransactionMessage(rpc, {
       feePayer,
       lifetime: { blockhash, lastValidBlockHeight },
       instructions: input.instructions,
       version: transactionVersionForSigners([signer]),
-    }),
-    (m) => addSignersToTransactionMessage([signer], m)
+    })
   );
   const partiallySigned = await partiallySignTransactionMessageWithSigners(message);
   const txBytes = new Uint8Array(getTransactionEncoder().encode(partiallySigned));

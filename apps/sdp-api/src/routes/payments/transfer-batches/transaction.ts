@@ -1,5 +1,6 @@
 import { sumDecimalAmounts } from "@sdp/payments/decimal";
 import {
+  buildMeasuredTransactionMessage,
   buildTransactionMessage,
   transactionVersionForSigners,
 } from "@sdp/solana/transaction-message";
@@ -182,6 +183,44 @@ function buildCandidateChunk(
     }),
     amount: sumDecimalAmounts(groups.map((group) => group.amount)),
   };
+}
+
+/**
+ * Sets each v1 chunk's compute-unit and loaded-account limits from its own simulation, after
+ * packing (the limits never change a v1 message's size). One `simulateTransaction` per v1
+ * chunk, in parallel; v0 chunks are returned as they are, with no RPC.
+ *
+ * @param rpc - Solana RPC client.
+ * @param chunks - Packed chunks.
+ * @param params.sourceSigner - Signer for the source wallet.
+ * @param params.feePayer - Fee payer address.
+ * @param params.lifetime - Blockhash lifetime shared by the chunks.
+ * @returns The chunks, each v1 message rebuilt with its measured limits.
+ */
+export function measureChunks(
+  rpc: Parameters<typeof buildMeasuredTransactionMessage>[0],
+  chunks: TransactionChunk[],
+  params: { sourceSigner: TransactionSigner; feePayer: Address; lifetime: RecentBlockhash }
+): Promise<TransactionChunk[]> {
+  const version = transactionVersionForSigners([params.sourceSigner]);
+  if (version === 0) return Promise.resolve(chunks);
+  return Promise.all(
+    chunks.map(async (chunk) => ({
+      ...chunk,
+      message: addSignersToTransactionMessage(
+        [params.sourceSigner],
+        await buildMeasuredTransactionMessage(rpc, {
+          feePayer: params.feePayer,
+          lifetime: {
+            blockhash: params.lifetime.blockhash,
+            lastValidBlockHeight: params.lifetime.lastValidBlockHeight,
+          },
+          instructions: chunk.instructions,
+          version,
+        })
+      ),
+    }))
+  );
 }
 
 /**

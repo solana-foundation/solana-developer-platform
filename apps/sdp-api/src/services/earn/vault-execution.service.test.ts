@@ -809,6 +809,20 @@ describe("v1 vault transactions", () => {
     expect(message.version).toBe(1);
   });
 
+  it("carries the limits its own simulation measured into the compiled v1 message", async () => {
+    simulateSend.mockResolvedValueOnce({
+      value: { err: null, logs: [], unitsConsumed: 50_000n, loadedAccountsDataSize: 200_000 },
+    });
+    const simulation = await simulateAt(planForOwner(ownerAddress), 1);
+    if (!simulation.ok) throw new Error(simulation.error);
+    expect(simulation.prepared.computeBudget).toEqual({
+      computeUnitLimit: 61_000,
+      loadedAccountsDataSizeLimit: 256_384,
+    });
+    // One simulation measures and checks the program; no second round trip.
+    expect(simulateSend).toHaveBeenCalledOnce();
+  });
+
   it("fits a plan over the v0 limit into one v1 transaction", async () => {
     const large: EarnVaultTransactionPlan = {
       ...planForOwner(ownerAddress),

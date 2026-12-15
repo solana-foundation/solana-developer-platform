@@ -12,7 +12,9 @@ import {
   type Instruction,
 } from "@solana/kit";
 import {
+  buildMeasuredTransactionMessage,
   buildTransactionMessage,
+  computeBudgetFromSimulation,
   declareSignerTransactionVersion,
   transactionVersionForSigners,
 } from "./transaction-message";
@@ -114,5 +116,90 @@ describe("transactionVersionForSigners", () => {
   it("counts a caller's wallet at the version the caller declared", () => {
     assert.equal(transactionVersionForSigners([OWNER]), 0);
     assert.equal(transactionVersionForSigners([OWNER], { callerWalletVersion: 1 }), 1);
+  });
+});
+
+describe("measured limits", () => {
+  function simulatingRpc(value: {
+    err: unknown;
+    unitsConsumed?: bigint;
+    loadedAccountsDataSize?: number;
+  }): { calls: unknown[]; rpc: Parameters<typeof buildMeasuredTransactionMessage>[0] } {
+    const calls: unknown[] = [];
+    return {
+      calls,
+      rpc: {
+        simulateTransaction(transaction: string, config: unknown) {
+          calls.push({ transaction, config });
+          return { send: async () => ({ value }) };
+        },
+      },
+    };
+  }
+
+  it("adds a 20% margin to what the simulation used", () => {
+    assert.deepEqual(
+      computeBudgetFromSimulation({ unitsConsumed: 10_000n, loadedAccountsDataSize: 100_000 }),
+      { computeUnitLimit: 13_000, loadedAccountsDataSizeLimit: 136_384 }
+    );
+    assert.equal(computeBudgetFromSimulation({ unitsConsumed: null }), undefined);
+    assert.deepEqual(computeBudgetFromSimulation({ unitsConsumed: 2_000_000n }), {
+      computeUnitLimit: 1_400_000,
+      loadedAccountsDataSizeLimit: 64 * 1024 * 1024,
+    });
+  });
+
+  it("simulates a v1 message once and sets its measured limits", async () => {
+    const { rpc, calls } = simulatingRpc({
+      err: null,
+      unitsConsumed: 10_000n,
+      loadedAccountsDataSize: 100_000,
+    });
+    const message = await buildMeasuredTransactionMessage(rpc, {
+      feePayer: FEE_PAYER,
+      lifetime: LIFETIME,
+      instructions: [memo],
+      version: 1,
+    });
+    assert.equal(calls.length, 1);
+    const config = (message as { config?: Record<string, unknown> }).config;
+    assert.equal(config?.computeUnitLimit, 13_000);
+    assert.equal(config?.loadedAccountsDataSizeLimit, 136_384);
+  });
+
+  it("keeps the defaults when the simulation fails, and never simulates v0", async () => {
+    const failing = simulatingRpc({ err: { InstructionError: [0, "Custom"] } });
+    const v1 = await buildMeasuredTransactionMessage(failing.rpc, {
+      feePayer: FEE_PAYER,
+      lifetime: LIFETIME,
+      instructions: [memo],
+      version: 1,
+    });
+    assert.equal((v1 as { config?: Record<string, unknown> }).config?.computeUnitLimit, 200_000);
+    const quiet = simulatingRpc({ err: null, unitsConsumed: 1n });
+    await buildMeasuredTransactionMessage(quiet.rpc, {
+      feePayer: FEE_PAYER,
+      lifetime: LIFETIME,
+      instructions: [memo],
+      version: 0,
+    });
+    assert.equal(quiet.calls.length, 0);
+  });
+
+  it("keeps the defaults when the RPC cannot simulate", async () => {
+    const message = await buildMeasuredTransactionMessage(
+      {
+        simulateTransaction() {
+          return {
+            send: () => Promise.reject(new Error("method not found")),
+          };
+        },
+      },
+      { feePayer: FEE_PAYER, lifetime: LIFETIME, instructions: [memo], version: 1 }
+    );
+    assert.equal(
+      (message as { config?: Record<string, unknown> }).config?.computeUnitLimit,
+      200_000
+    );
   });
 });

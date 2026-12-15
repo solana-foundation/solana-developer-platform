@@ -16,7 +16,9 @@ import {
   type Address,
   address,
   appendTransactionMessageInstructions,
+  compileTransaction,
   createTransactionMessage,
+  getBase64EncodedWireTransaction,
   type Instruction,
   pipe,
   setTransactionMessageComputeUnitLimit,
@@ -40,6 +42,18 @@ interface TransactionMessageInput<TInstructions extends readonly Instruction[]> 
   instructions: TInstructions;
   /** Defaults to 0. Pass {@link transactionVersionForSigners} of the message's signers. */
   version?: SdpTransactionVersion;
+  /**
+   * v1 only: limits measured for this transaction, from
+   * {@link buildMeasuredTransactionMessage} or a simulation the caller already ran. They take
+   * precedence over Compute Budget instructions among `instructions`.
+   */
+  computeBudget?: ComputeBudgetLimits;
+}
+
+/** The two limits a v1 message must carry. */
+export interface ComputeBudgetLimits {
+  computeUnitLimit: number;
+  loadedAccountsDataSizeLimit: number;
 }
 
 /** Build a message whose fee payer signs elsewhere (custody, a sponsor or the caller). */
@@ -50,7 +64,7 @@ export function buildTransactionMessage<const TInstructions extends readonly Ins
     emptyMessage(input.version),
     (m) => setTransactionMessageFeePayer(input.feePayer, m),
     (m) => setTransactionMessageLifetimeUsingBlockhash(input.lifetime, m),
-    (m) => appendInstructions(input.instructions, m, input.version)
+    (m) => appendInstructions(input.instructions, m, input.version, input.computeBudget)
   );
 }
 
@@ -62,7 +76,7 @@ export function buildTransactionMessageWithFeePayerSigner<
     emptyMessage(input.version),
     (m) => setTransactionMessageFeePayerSigner(input.feePayer, m),
     (m) => setTransactionMessageLifetimeUsingBlockhash(input.lifetime, m),
-    (m) => appendInstructions(input.instructions, m, input.version)
+    (m) => appendInstructions(input.instructions, m, input.version, input.computeBudget)
   );
 }
 
@@ -86,9 +100,14 @@ function emptyMessage(version: SdpTransactionVersion = 0) {
 function appendInstructions<
   TMessage extends Parameters<typeof appendTransactionMessageInstructions>[1],
   const TInstructions extends readonly Instruction[],
->(instructions: TInstructions, message: TMessage, version: SdpTransactionVersion = 0) {
+>(
+  instructions: TInstructions,
+  message: TMessage,
+  version: SdpTransactionVersion = 0,
+  measured?: ComputeBudgetLimits
+) {
   if (version === 0) return appendTransactionMessageInstructions(instructions, message);
-  const budget = readComputeBudget(instructions);
+  const budget = { ...readComputeBudget(instructions), ...measured };
   const rest = instructions.filter(
     (instruction) => instruction.programAddress !== COMPUTE_BUDGET_PROGRAM_ADDRESS
   ) as unknown as TInstructions;
@@ -163,6 +182,120 @@ function readComputeBudget(instructions: readonly Instruction[]): ComputeBudget 
 /** v0 charges price × limit micro-lamports; v1 takes the same total, rounded up, in lamports. */
 function priorityFeeLamports(microLamportsPerComputeUnit: bigint, computeUnitLimit: number) {
   return (microLamportsPerComputeUnit * BigInt(computeUnitLimit) + 999_999n) / 1_000_000n;
+}
+
+/** The highest limits a transaction may request: what v1 is simulated at before measuring. */
+export const MAX_COMPUTE_BUDGET: ComputeBudgetLimits = {
+  computeUnitLimit: MAX_COMPUTE_UNIT_LIMIT,
+  loadedAccountsDataSizeLimit: MAX_LOADED_ACCOUNTS_DATA_SIZE_BYTES,
+};
+
+/** Headroom over a simulation for state that moves before the transaction lands. */
+const COMPUTE_UNIT_MARGIN = 1.2;
+const COMPUTE_UNIT_FLOOR = 1_000;
+const LOADED_ACCOUNTS_DATA_MARGIN = 1.2;
+const LOADED_ACCOUNTS_DATA_FLOOR_BYTES = 16 * 1024;
+
+/**
+ * Limits for a transaction from its simulation at {@link MAX_COMPUTE_BUDGET}: what it used, with
+ * a 20% margin, capped at the maximum. A simulation that reports no compute units yields none.
+ */
+export function computeBudgetFromSimulation(simulation: {
+  unitsConsumed?: bigint | number | null;
+  loadedAccountsDataSize?: number | null;
+}): ComputeBudgetLimits | undefined {
+  if (simulation.unitsConsumed === undefined || simulation.unitsConsumed === null) return undefined;
+  const units = Number(simulation.unitsConsumed);
+  const loaded = simulation.loadedAccountsDataSize;
+  return {
+    computeUnitLimit: Math.min(
+      MAX_COMPUTE_UNIT_LIMIT,
+      Math.ceil(units * COMPUTE_UNIT_MARGIN) + COMPUTE_UNIT_FLOOR
+    ),
+    loadedAccountsDataSizeLimit:
+      loaded === undefined || loaded === null
+        ? MAX_LOADED_ACCOUNTS_DATA_SIZE_BYTES
+        : Math.min(
+            MAX_LOADED_ACCOUNTS_DATA_SIZE_BYTES,
+            Math.ceil(loaded * LOADED_ACCOUNTS_DATA_MARGIN) + LOADED_ACCOUNTS_DATA_FLOOR_BYTES
+          ),
+  };
+}
+
+/** Any Solana RPC client that can simulate: the cluster's and an SDK's alike. */
+interface SimulationRpc {
+  simulateTransaction(
+    transaction: ReturnType<typeof getBase64EncodedWireTransaction>,
+    config: {
+      encoding: "base64";
+      sigVerify: false;
+      replaceRecentBlockhash: true;
+      commitment: "confirmed";
+    }
+  ): {
+    send(): Promise<{
+      value: {
+        err: unknown;
+        unitsConsumed?: bigint | number | null;
+        loadedAccountsDataSize?: number | null;
+      };
+    }>;
+  };
+}
+
+/**
+ * Simulate a v1 message at the maximum limits and return the limits it needs. One
+ * `simulateTransaction`. Measuring only tightens limits, so any failure (a simulation error or
+ * an RPC that cannot answer) yields none: the message keeps its defaults, and whatever is wrong
+ * surfaces where it is sent, exactly as it would without measuring.
+ */
+async function measureComputeBudget(
+  rpc: SimulationRpc,
+  message: Parameters<typeof compileTransaction>[0]
+): Promise<ComputeBudgetLimits | undefined> {
+  try {
+    const { value } = await rpc
+      .simulateTransaction(getBase64EncodedWireTransaction(compileTransaction(message)), {
+        encoding: "base64",
+        sigVerify: false,
+        replaceRecentBlockhash: true,
+        commitment: "confirmed",
+      })
+      .send();
+    return value.err === null ? computeBudgetFromSimulation(value) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * {@link buildTransactionMessage}, with a v1 message's limits measured by simulation. v0 is
+ * built as given, with no RPC.
+ */
+export async function buildMeasuredTransactionMessage<
+  const TInstructions extends readonly Instruction[],
+>(rpc: SimulationRpc, input: TransactionMessageInput<TInstructions> & { feePayer: Address }) {
+  if (input.version !== 1) return buildTransactionMessage(input);
+  const computeBudget = await measureComputeBudget(
+    rpc,
+    buildTransactionMessage({ ...input, computeBudget: MAX_COMPUTE_BUDGET })
+  );
+  return buildTransactionMessage({ ...input, computeBudget });
+}
+
+/** {@link buildTransactionMessageWithFeePayerSigner}, measured as {@link buildMeasuredTransactionMessage} is. */
+export async function buildMeasuredTransactionMessageWithFeePayerSigner<
+  const TInstructions extends readonly Instruction[],
+>(
+  rpc: SimulationRpc,
+  input: TransactionMessageInput<TInstructions> & { feePayer: TransactionSigner }
+) {
+  if (input.version !== 1) return buildTransactionMessageWithFeePayerSigner(input);
+  const computeBudget = await measureComputeBudget(
+    rpc,
+    buildTransactionMessageWithFeePayerSigner({ ...input, computeBudget: MAX_COMPUTE_BUDGET })
+  );
+  return buildTransactionMessageWithFeePayerSigner({ ...input, computeBudget });
 }
 
 const signerVersions = new WeakMap<object, SdpTransactionVersion>();

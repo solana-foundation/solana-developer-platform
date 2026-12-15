@@ -10,7 +10,7 @@ import {
 import { assertValidAddress } from "@sdp/solana/address";
 import { formatDecimalAmount, parseTokenAmount } from "@sdp/solana/amount";
 import {
-  buildTransactionMessage,
+  buildMeasuredTransactionMessage,
   transactionVersionForSigners,
 } from "@sdp/solana/transaction-message";
 import type { Action } from "@sdp/types/actions";
@@ -34,7 +34,6 @@ import {
   addSignersToTransactionMessage,
   getTransactionEncoder,
   type Instruction,
-  pipe,
   type Signature,
   type TransactionSigner,
 } from "@solana/kit";
@@ -903,14 +902,14 @@ async function executeSponsoredTransfer(
   const instructions = await params.buildInstructions({ signer, feePayer, rpc });
   const { blockhash, lastValidBlockHeight } = await getRecentBlockhash(rpc, "confirmed");
 
-  const message = pipe(
-    buildTransactionMessage({
+  const message = addSignersToTransactionMessage(
+    [signer],
+    await buildMeasuredTransactionMessage(rpc, {
       feePayer,
       lifetime: { blockhash, lastValidBlockHeight },
       instructions,
       version: transactionVersionForSigners([signer]),
-    }),
-    (m) => addSignersToTransactionMessage([signer], m)
+    })
   );
 
   const partiallySigned = await signWithFreshBlockhash({

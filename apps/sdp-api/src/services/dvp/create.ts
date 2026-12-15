@@ -28,7 +28,7 @@ import { findDvpNonceTombstonePda, findSwapDvpPda, getCreateDvpInstruction } fro
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { getRecentBlockhash, type SolanaRpc } from "@sdp/rpc/solana";
 import {
-  buildTransactionMessage,
+  buildMeasuredTransactionMessage,
   transactionVersionForSigners,
 } from "@sdp/solana/transaction-message";
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
@@ -540,7 +540,7 @@ export async function createDvpTrade(
     });
 
     const { blockhash, lastValidBlockHeight } = await getRecentBlockhash(rpc, "confirmed");
-    const message = buildTransactionMessage({
+    const message = await buildMeasuredTransactionMessage(rpc, {
       feePayer: sponsor,
       lifetime: { blockhash, lastValidBlockHeight },
       instructions: [instruction],
