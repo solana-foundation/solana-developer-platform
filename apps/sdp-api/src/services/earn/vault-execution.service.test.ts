@@ -92,6 +92,8 @@ function depositFee(kind: VaultFeeMode["kind"], payer: Address): VaultFeeMode {
   switch (kind) {
     case "wallet-pays":
       return { kind };
+    case "provider-executed":
+      return { kind, additionalTransactionBytes: 204 };
     case "caller-provided":
       return { kind, feePayer: payer };
     case "sponsored":
@@ -562,13 +564,15 @@ describe("vault lookup-table reads", () => {
     };
   }
 
-  describe.each(["wallet-pays", "caller-provided", "sponsored"] as const)(
+  describe.each(["wallet-pays", "caller-provided", "sponsored", "provider-executed"] as const)(
     "%s direct deposits",
     (kind) => {
       // With the fixture's accounts and memo, these payloads reach 1,232
       // bytes exactly. A second fee payer costs 32 key and 64 signature bytes.
-      const extra = kind === "wallet-pays" ? 0 : 96;
-      const payer = kind === "wallet-pays" ? ownerAddress : feePayerAddress;
+      const ownerPays = kind === "wallet-pays" || kind === "provider-executed";
+      const payer = ownerPays ? ownerAddress : feePayerAddress;
+      const overhead = kind === "provider-executed" ? 204 : 0;
+      const extra = ownerPays ? overhead : 96;
       it.each([
         { dataBytes: 608 - extra, compact: false, reads: 0 },
         { dataBytes: 609 - extra, compact: true, reads: 0 },
@@ -595,10 +599,12 @@ describe("vault lookup-table reads", () => {
             ],
           };
           const id = "earn_wallet_transaction_00000000-0000-4000-8000-000000000001";
+          const fee = depositFee(kind, payer);
           const { plan: bound, compact: usedCompactMemo } = execution.bindDirectDeposit(
             deposit,
             id,
-            payer
+            payer,
+            fee
           );
           expect(usedCompactMemo).toBe(compact);
           expect(bound.instructions).toEqual(
@@ -612,20 +618,19 @@ describe("vault lookup-table reads", () => {
             plan: bound,
             owner: ownerAddress,
           };
-          const fee = depositFee(kind, payer);
           const simulation = await simulateVaultPlan({ ...input, fee });
           if (!simulation.ok) throw new Error(simulation.error);
           const unsigned = compileUnsignedVaultTransaction({
             ...input,
-            feePayer: kind === "wallet-pays" ? undefined : payer,
+            feePayer: ownerPays ? undefined : payer,
             prepared: simulation.prepared,
           });
           expect(lookupTableSend).toHaveBeenCalledTimes(reads);
           expect(simulatedWire).toEqual([Buffer.from(unsigned.bytes).toString("base64")]);
           if (dataBytes + extra === 608 || dataBytes + extra === 663)
-            expect(unsigned.bytes.length).toBe(1232);
+            expect(unsigned.bytes.length + overhead).toBe(1232);
           expect(Object.keys(getTransactionDecoder().decode(unsigned.bytes).signatures)).toEqual(
-            kind === "wallet-pays" ? [ownerAddress] : [payer, ownerAddress]
+            ownerPays ? [ownerAddress] : [payer, ownerAddress]
           );
         }
       );

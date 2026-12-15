@@ -239,6 +239,10 @@ export class VaultTransactionTooLargeError extends Error {
   }
 }
 
+function providerTransactionAllowance(fee: VaultFeeMode): number {
+  return fee.kind === "provider-executed" ? fee.additionalTransactionBytes : 0;
+}
+
 /**
  * Refuse an oversized transaction, and on the sponsored path refuse it BEFORE
  * the paymaster is contacted.
@@ -250,10 +254,6 @@ export class VaultTransactionTooLargeError extends Error {
  * would spend a budget reservation (`signAsFeePayer` admits before it signs, and
  * nothing after that releases it) on a plan that can never be sent.
  */
-function providerTransactionAllowance(fee: VaultFeeMode): number {
-  return fee.kind === "provider-executed" ? fee.additionalTransactionBytes : 0;
-}
-
 function assertVaultTransactionFits(
   bytes: Uint8Array,
   extraSigner: "sponsored" | "caller-provided" | false,
@@ -298,13 +298,14 @@ function vaultTransactionMessage(
 export function bindDirectDeposit(
   plan: EarnVaultTransactionPlan,
   requestId: string,
-  feePayer: Address
+  feePayer: Address,
+  fee: VaultFeeMode
 ): { plan: EarnVaultTransactionPlan; compact: boolean } {
   const full = appendVaultRequestMemo(plan, "strategy-deposit", requestId);
   const table = plan.lookupTableIfOversized;
   const fits = (bound: EarnVaultTransactionPlan) =>
     getTransactionMessageSize(vaultTransactionMessage(bound, feePayer, SIZING_LIFETIME, {})) <=
-    SDP_TRANSACTION_SIZE_LIMIT_BYTES;
+    SDP_TRANSACTION_SIZE_LIMIT_BYTES - providerTransactionAllowance(fee);
   if (
     table === undefined ||
     plan.providerTransaction !== undefined ||

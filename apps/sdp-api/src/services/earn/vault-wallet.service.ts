@@ -481,7 +481,8 @@ export async function buildWalletDepositTransaction(
         const binding = bindDirectDeposit(
           built,
           transactionId,
-          preparedFeePayer(fee) ?? address(input.ownerAddress)
+          preparedFeePayer(fee) ?? address(input.ownerAddress),
+          fee
         );
         plan = binding.plan;
         compactedLocally = binding.compact;
