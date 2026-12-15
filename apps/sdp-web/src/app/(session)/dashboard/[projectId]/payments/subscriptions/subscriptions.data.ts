@@ -48,9 +48,17 @@ export function parseCollectionAttemptsPage(
   return parsed.success ? parsed.data : 1;
 }
 
-export type SubscriptionsFetchResult<T> =
-  | { ok: true; data: T }
-  | { ok: false; status: number | null; error: string };
+/** A read's outcome: its data, or the status and message it failed with. */
+function subscriptionsFetchResultSchema<Data extends z.ZodType>(data: Data) {
+  return z.discriminatedUnion("ok", [
+    z.object({ ok: z.literal(true), data }),
+    z.object({ ok: z.literal(false), status: z.number().nullable(), error: z.string() }),
+  ]);
+}
+
+export type SubscriptionsFetchResult<T> = z.infer<
+  ReturnType<typeof subscriptionsFetchResultSchema<z.ZodType<T>>>
+>;
 
 const planDestinationSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("counterparty_account"), counterpartyAccountId: z.string() }),
