@@ -332,7 +332,7 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
       amount: { mint: tokenMint, value: parsed.data.amount },
       slippageBps: tolerance.bps,
     });
-    void section.run(fingerprint, intent);
+    void section.run(fingerprint, intent, eligibility.recheckOnRefusal);
   }
 
   return {
@@ -732,6 +732,9 @@ function EarnDepositEligibilityNotice({
       break;
     case "unavailable":
       message = "DashboardEarn.core.eligibilityUnavailable";
+      break;
+    case "fund_frozen":
+      message = "DashboardEarn.core.eligibilityFundFrozen";
       break;
     case "not_approved":
       message = "DashboardEarn.core.eligibilityNotApproved";

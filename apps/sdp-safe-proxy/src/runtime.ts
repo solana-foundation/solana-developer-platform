@@ -11,6 +11,7 @@ import { inReleaseChannel, positiveInteger, readEnv } from "./utils";
 
 /** What an entry point decides: who may call, where it listens, and which credential store it holds. */
 export interface Runtime {
+  loadCallerKeys: ((signal: AbortSignal) => Promise<void>) | null;
   caller: MiddlewareHandler<AppEnv>;
   listensOn: { port: number; hostname?: string };
   build: { revision: string; commit: string };
@@ -43,7 +44,9 @@ export async function startSafeProxy(runtime: () => Promise<Runtime>): Promise<v
   });
   const started = await runtime();
 
+  let ready = started.loadCallerKeys === null;
   const app = createApp({
+    isReady: () => ready,
     caller: started.caller,
     credentials: {
       fireblocks: inReleaseChannel("fireblocks", "managed") ? await fireblocksCredentials() : null,
@@ -55,5 +58,18 @@ export async function startSafeProxy(runtime: () => Promise<Runtime>): Promise<v
   });
 
   const server = serve({ fetch: app.fetch, ...started.listensOn });
-  process.on("SIGTERM", () => server.close());
+  const shutdown = new AbortController();
+  process.once("SIGTERM", () => {
+    shutdown.abort();
+    server.close();
+  });
+
+  if (started.loadCallerKeys) {
+    try {
+      await started.loadCallerKeys(shutdown.signal);
+      ready = !shutdown.signal.aborted;
+    } catch (error) {
+      if (!shutdown.signal.aborted) throw error;
+    }
+  }
 }

@@ -96,7 +96,7 @@ Release channel names describe maturity rather than network, because one
 deployment serves both devnet and mainnet projects. They also avoid
 environment names: `dev` and `stage` already name SDP environments, so
 `SDP_RELEASE_CHANNEL=dev` on production would read as a dev box. `preview`
-already names the beta API (api-preview.solana.com), and `edge` and `canary`
+already appears in the stage API hostname (`api-preview.solana.com`), and `edge` and `canary`
 already have other meanings in this repository. "Release channel" follows Rust
 and Chrome; "edition" usually names a commercial tier, and "channel" alone
 already names the Private Channels module.

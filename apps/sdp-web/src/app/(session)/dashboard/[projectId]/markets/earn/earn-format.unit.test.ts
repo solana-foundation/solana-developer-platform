@@ -11,6 +11,7 @@ import {
   formatDurationSeconds,
   formatEpochSeconds,
   formatIntentAmount,
+  formatPositionAmount,
   formatProviderAmount,
   formatShareAmount,
   formatTokenQuantity,
@@ -87,6 +88,13 @@ describe("Earn display formatting", () => {
   it("truncates rather than rounding a balance up", () => {
     // Rounding up would offer an amount the provider then refuses.
     expect(formatProviderAmount("1.9999999", "en-US")).toBe("1.999999");
+  });
+
+  it("preserves sub-cent differences on the record without overstating balances", () => {
+    expect(formatPositionAmount("10.9999999", USDC_MINT, "en-US")).toBe("10.999999 USDC");
+    expect(formatPositionAmount("1000.0000", USDC_MINT, "en-US", true)).toBe("1,000.00");
+    expect(formatPositionAmount("0.0000001", USDC_MINT, "de-DE")).toBe("<0,000001 USDC");
+    expect(formatPositionAmount("0", USDC_MINT, "en-US")).toBe("0.00 USDC");
   });
 
   it("groups digits per the caller's locale", () => {

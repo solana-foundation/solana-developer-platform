@@ -31,6 +31,7 @@ import {
   TokenAmountError,
   tokenAmountRefusalMessage,
 } from "@sdp/solana/amount";
+import { JUPITER_AGGREGATOR_PROGRAM_ID } from "@sdp/types/jupiter-swap-programs";
 import { type OndoDeployment, ondoDeployment, ondoDepositMints } from "@sdp/types/ondo-programs";
 import { CLUSTER_BY_SDP_ENVIRONMENT, type SolanaCluster } from "@sdp/types/well-known-tokens";
 import { isAddress } from "@solana/kit";
@@ -71,8 +72,6 @@ const TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const COMPUTE_BUDGET_PROGRAM_ID = "ComputeBudget111111111111111111111111111111";
 // biome-ignore lint/security/noSecrets: public on-chain program id, not a secret.
 const ASSOCIATED_TOKEN_PROGRAM_ID = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
-// biome-ignore lint/security/noSecrets: public on-chain program id, not a secret.
-const JUPITER_AGGREGATOR_PROGRAM_ID = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
 
 /**
  * Static compute-unit ceiling for a swap plan.

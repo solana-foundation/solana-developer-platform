@@ -170,10 +170,17 @@ describe("Recurring Payment exact source selection", () => {
 
   it("saves a pending payment with a Connection wallet even when signing is unavailable", async () => {
     const unavailable = { ...source, isRuntimeExecutionAllowed: false };
+    const asyncWallet: PaymentsDashboardWallet = {
+      ...source,
+      id: "async",
+      provider: "fireblocks",
+      label: "Async only",
+    };
+    const inventory = [unavailable, asyncWallet];
     const writes: unknown[] = [];
     vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input).includes("/wallets?"))
-        return Response.json({ data: { wallets: [unavailable] } });
+        return Response.json({ data: { wallets: inventory } });
       if (String(input).includes("/accounts?"))
         return Response.json({ data: { accounts: [account] } });
       if (init?.method === "POST") writes.push(JSON.parse(String(init.body)));
@@ -187,7 +194,7 @@ describe("Recurring Payment exact source selection", () => {
     });
     render(
       <RecurringPaymentCreateWorkspace
-        wallets={[unavailable]}
+        wallets={inventory}
         walletsError={null}
         issuedTokenSymbolsByMint={{}}
         issuedTokensByMint={{}}
@@ -200,6 +207,7 @@ describe("Recurring Payment exact source selection", () => {
     await user.click(screen.getByRole("button", { name: /Receiver/ }));
     // The contact's only Solana address is the destination; no field asks for it.
     await user.click(screen.getByRole("button", { name: "Source wallet" }));
+    expect(screen.queryByRole("button", { name: /Async only/ })).toBeNull();
     await user.click(screen.getByRole("button", { name: /Treasury/ }));
     expect(screen.getByText(/Signing is disabled for this wallet\./)).toBeTruthy();
     await user.type(screen.getByRole("spinbutton", { name: "Amount" }), "1");
@@ -429,7 +437,7 @@ describe("Recurring Payment lifecycle actions", () => {
     "Privy blocked signing due to a wallet policy. Review the policy in Privy or adjust the request.";
   const pausedCopy = {
     destination_unavailable:
-      "SDP paused this schedule because its recipient or account is no longer available. Cancel it and create a new schedule with an active recipient.",
+      "SDP paused this schedule because its recipient or account is no longer available or the account's address changed. Cancel it and create a new schedule with an active recipient.",
     failed_attempts: `SDP paused this schedule because its runs kept failing: one run failed ${RECURRING_PAYMENT_COLLECTION_CONFIG.maxFailedAttemptsBeforePause} times. Nothing runs while it is paused. Fix the cause, then resume it, or cancel it.`,
     custody_policy_refused:
       "SDP paused this schedule because the custody provider's policy refused it. Nothing runs while it is paused. Review the wallet's policy and payment details, then resume or cancel it.",

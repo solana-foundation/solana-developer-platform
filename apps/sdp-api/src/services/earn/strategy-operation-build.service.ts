@@ -85,7 +85,7 @@ export async function resolveEarnOperationBuild(
       target,
       transactionScope,
       currentRelease,
-      submit: async (signedTransaction: string, broadcast: boolean) => {
+      submit: async (signedTransaction: string, broadcast: boolean, asyncExecutionId?: string) => {
         if (currentRelease)
           return submitCurrentRedemptionRelease(env, {
             scope,
@@ -93,6 +93,7 @@ export async function resolveEarnOperationBuild(
             attemptId: claim.attempt.id,
             signedTransaction,
             broadcast,
+            asyncExecutionId,
           });
         const principal = claim.attempt.principal;
         const submitted = await submitPreparedQueuedStrategyAction(env, {
@@ -101,6 +102,7 @@ export async function resolveEarnOperationBuild(
           custodyWalletId: transactionScope.custodyWalletId,
           clientRequestId: claim.attempt.id,
           broadcast,
+          asyncExecutionId,
           actor: {
             ...scope,
             userId: principal.kind === "member" ? principal.userId : null,
@@ -130,7 +132,7 @@ export async function resolveEarnOperationBuild(
     target,
     transactionScope,
     currentRelease: false,
-    submit: async (signedTransaction: string, broadcast: boolean) => {
+    submit: async (signedTransaction: string, broadcast: boolean, asyncExecutionId?: string) => {
       const principal = claim.attempt.principal;
       const submitted = await submitPreparedStrategyTransaction(env, {
         ...transactionScope,
@@ -138,6 +140,7 @@ export async function resolveEarnOperationBuild(
         signedTransaction,
         requestId: claim.attempt.id,
         broadcast,
+        asyncExecutionId,
         userId: principal.kind === "member" ? principal.userId : null,
         apiKeyId: principal.kind === "api_key" ? principal.apiKeyId : null,
       });

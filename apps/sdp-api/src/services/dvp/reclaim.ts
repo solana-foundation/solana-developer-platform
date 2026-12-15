@@ -1,3 +1,4 @@
+import { buildTransactionMessage } from "@sdp/solana/transaction-message";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 /**
  * Pulling a funded leg back out of an open trade, to the party that funded it.
@@ -16,15 +17,10 @@ import { confirmTransaction, getRecentBlockhash, type SolanaRpc } from "@sdp/rpc
 import { DVP_LEG_REFUSAL, type DvpTradeSide, type DvpTradeStatus } from "@sdp/types/dvp";
 import {
   type Address,
-  appendTransactionMessageInstructions,
   createNoopSigner,
-  createTransactionMessage,
   getBase58Decoder,
   getTransactionEncoder,
-  pipe,
   type Signature,
-  setTransactionMessageFeePayer,
-  setTransactionMessageLifetimeUsingBlockhash,
   signature,
 } from "@solana/kit";
 import { partiallySignTransactionMessageWithSigners } from "@solana/signers";
@@ -161,12 +157,11 @@ export async function reclaimDvpTradeLeg(
   );
 
   const { blockhash, lastValidBlockHeight } = await getRecentBlockhash(rpc, "confirmed");
-  const message = pipe(
-    createTransactionMessage({ version: 0 }),
-    (m) => setTransactionMessageFeePayer(sponsor, m),
-    (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash, lastValidBlockHeight }, m),
-    (m) => appendTransactionMessageInstructions(instructions, m)
-  );
+  const message = buildTransactionMessage({
+    feePayer: sponsor,
+    lifetime: { blockhash, lastValidBlockHeight },
+    instructions,
+  });
   const partiallySigned = await partiallySignTransactionMessageWithSigners(message);
   const walletSignatureBytes = partiallySigned.signatures[party];
   if (walletSignatureBytes === null || walletSignatureBytes === undefined) {

@@ -85,24 +85,27 @@ sandbox mainnet previews update with the hourly catalogue pass. Failed reads
 retain the last successful figure, so this is a cached policy rather than an
 instantaneous on-chain TVL guarantee.
 
-A strategy below the floor, or without a valid figure, is absent from default
+A figure counts only while it is recent: 15 minutes for a figure on the
+five-minute refresh, 2 hours for one on the hourly pass. Past that, the
+strategy leaves default discovery and refuses new deposits until a refresh
+succeeds.
+
+A strategy below the floor, or without a valid, current figure, is absent from default
 discovery. With `includeCatalogueOnly=true`, it can appear with
 `capabilities.deposit: false` and `depositUnavailableReason: "catalogue_only"`.
 
-Preparation, submit and the worker's pre-broadcast admission check the latest
-stored figure again. Preparation and submit refuse with `400 BAD_REQUEST`
+SDP checks the latest stored figure at preparation, submit and before
+broadcasting or requesting provider execution. Preparation and submit refuse with `400 BAD_REQUEST`
 and `details.reason: "catalogue_only"`. `details.catalogueReason` says why:
 `off_shelf` (the strategy is not on SDP's Earn shelf), `missing_tvl` (no valid
-stored figure) or `low_tvl` (the latest figure is below the floor).
+stored figure), `stale_tvl` (the latest figure is older than its refresh bound)
+or `low_tvl` (the latest figure is below the floor).
 
-An accepted deposit that later loses eligibility records `DEPOSIT_REFUSED` and
-SDP will not broadcast it. Exposed signed bytes remain under observation until
-their outcome is known.
-
-A refusal recorded while custody approval is still pending stays the reported
-reason unless a recovery error replaces it. For example, a cancellation timeout
-can replace `DEPOSIT_REFUSED` with `SERVICE_UNAVAILABLE`; if the provider later
-reports the proposal cancelled, the operation can finish with `SIGNING_REJECTED`.
+A refusal at the worker check reports `DEPOSIT_REFUSED`. SDP stops new sends
+and tracks any exposed transaction until the outcome is known. During
+[async custody approval](/docs/earn/integration-details#async-custody-execution),
+SDP checks the caller's permission without repeating deposit eligibility.
+A temporary recovery error alone does not trigger cancellation.
 
 A later successful snapshot at or above the floor
 restores eligibility if the strategy still meets the other deposit checks.

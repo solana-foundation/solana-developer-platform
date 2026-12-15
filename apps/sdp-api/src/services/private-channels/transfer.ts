@@ -1,5 +1,6 @@
 import { getRecentBlockhash, sendTransaction } from "@sdp/rpc/solana";
 import { AmountError, parseDecimalAmount } from "@sdp/solana/amount";
+import { buildTransactionMessageWithFeePayerSigner } from "@sdp/solana/transaction-message";
 import type { PrivateChannelInstance, PrivateChannelTransfer } from "@sdp/types/private-channels";
 import {
   PRIVATE_CHANNEL_EVENT_STATUSES,
@@ -8,15 +9,10 @@ import {
 import {
   type Address,
   address,
-  appendTransactionMessageInstructions,
-  createTransactionMessage,
   getSignatureFromTransaction,
   getTransactionEncoder,
   signature as parseSignature,
-  pipe,
   type Signature,
-  setTransactionMessageFeePayerSigner,
-  setTransactionMessageLifetimeUsingBlockhash,
   type TransactionSigner,
 } from "@solana/kit";
 import { signTransactionMessageWithSigners } from "@solana/signers";
@@ -201,12 +197,11 @@ async function broadcastTransfer(
     // SPC accepts and then discards `commitment` (one sequencer, no fork choice),
     // so the level here is inert; it is passed only to match the other SPC paths.
     const { blockhash, lastValidBlockHeight } = await getRecentBlockhash(gatewayRpc, "confirmed");
-    const message = pipe(
-      createTransactionMessage({ version: 0 }),
-      (m) => setTransactionMessageFeePayerSigner(signer, m),
-      (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash, lastValidBlockHeight }, m),
-      (m) => appendTransactionMessageInstructions(instructions, m)
-    );
+    const message = buildTransactionMessageWithFeePayerSigner({
+      feePayer: signer,
+      lifetime: { blockhash, lastValidBlockHeight },
+      instructions,
+    });
     const signed = await signTransactionMessageWithSigners(message);
     await input.onSigned(getSignatureFromTransaction(signed));
     const signedBytes = new Uint8Array(getTransactionEncoder().encode(signed));

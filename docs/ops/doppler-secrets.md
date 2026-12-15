@@ -88,6 +88,22 @@ doppler run --config "${DOPPLER_CONFIG}" -- <command>
 
 Keep the CI service account scoped to read-only `dev_ci` access. There is no long-lived token to rotate; changing the identity means updating `DOPPLER_CI_IDENTITY_ID` and verifying a secret-aware CI run.
 
+## Dashboard API hosts
+
+Set both `SDP_API_BASE_URL` (server) and `NEXT_PUBLIC_SDP_API_BASE_URL` (browser)
+in the Solana Foundation `sdp-web` Vercel project. Preview and the custom
+`dev` environment share the server setting. Check the browser setting in each.
+
+| Vercel environment               | API origin                       | Expected release channel |
+| -------------------------------- | -------------------------------- | ------------------------ |
+| Preview and dev                  | `https://sdp-api-dev.solana.com` | `experimental`           |
+| Stage (`app-preview.solana.com`) | `https://api-preview.solana.com` | `stable`                 |
+
+Before switching an environment, verify HTTPS on `/health/ready` returns
+`status: ready` and the expected `releaseChannel`. Rebuild the affected
+deployments so Next.js picks up the browser URL. Keep branch-specific
+ephemeral API overrides in place.
+
 ## Cloud Run Boundary
 
 The Cloud Run deploy workflows authenticate to Google Cloud using `DEPLOY_WIF_PROVIDER` and `DEPLOY_SA`. Push-triggered deployments build an image, push it to Artifact Registry, execute the migration job, update the API service, and update the cron service image. A manual production deployment instead resolves an existing SHA-tagged image to its immutable digest and never runs migrations.

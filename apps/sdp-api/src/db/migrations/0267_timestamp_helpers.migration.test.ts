@@ -122,12 +122,19 @@ describe("0267 timestamp helpers", () => {
     for (const { stored, normalized, reached, explicitOffset } of cases) {
       expect(normalizeStoredTimestamp(stored)).toBe(normalized);
       expect(isStoredDeadlineReached(stored, cutoffMs)).toBe(reached);
+      expect(isStoredDeadlineReached(new Date(normalized), cutoffMs)).toBe(reached);
       if (explicitOffset) {
         expect(timestampInputSchema.parse(stored)).toBe(normalized);
       } else {
         expect(timestampInputSchema.safeParse(stored).success).toBe(false);
       }
     }
+  });
+
+  it("denies admission on unreadable deadlines and permits an absent cutoff", () => {
+    expect(isStoredDeadlineReached(new Date(Number.NaN), 0)).toBe(true);
+    expect(isStoredDeadlineReached("unreadable", 0)).toBe(true);
+    expect(isStoredDeadlineReached(null, 0)).toBe(false);
   });
 
   it("leaves bad stored dates out of tolerant reads while the strict parser still rejects them", async () => {

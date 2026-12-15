@@ -1354,6 +1354,7 @@ describe("Earn withdraw outcome", () => {
           type: "sign_in_provider",
           provider: "Fireblocks",
           providerTransactionId: "provider-transaction",
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
           instructions: "Approve the withdrawal in the Fireblocks console.",
           handoffUrl: "https://custody.example/transactions/provider-transaction",
         },

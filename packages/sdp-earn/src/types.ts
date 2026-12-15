@@ -938,19 +938,17 @@ export interface EarnVaultDirectProvider extends EarnVaultProvider {
     input: EarnVaultPositionInput
   ): Promise<EarnVaultPositionSnapshot[]>;
   /**
-   * Every on-chain program this client may emit an instruction for on
-   * `cluster`, as plain base58 strings.
+   * Programs this client targets on `cluster`, including provider-specific
+   * inner calls, as plain base58 strings. The API owns funding swaps.
    *
    * Exists so sponsorship is inheritable rather than bespoke. A sponsored
    * transaction is rejected outright by the paymaster unless every program it
    * touches is allowlisted in the paymaster's own config, which lives in
    * another repository and cannot import this one. Declaring the set HERE, next
    * to the code that emits the instructions, lets an allowlist be asserted a
-   * superset of every provider's declaration: the local harness config on every
-   * CI run, and the deployed config through the live Kora smoke suite. A new
-   * provider is covered by both the moment it implements this method, so a
-   * forgotten allowlist entry surfaces in a test rather than in a customer's
-   * first deposit.
+   * superset of every provider's declaration. The local harness and live
+   * Kora smoke suite check devnet. Verify mainnet independently before
+   * enabling each path.
    *
    * Synchronous and pure: this is a static declaration about code, never a
    * chain read. Cluster-parameterised because a program id may differ per
@@ -999,6 +997,8 @@ export interface EarnProviderRedemptionModesProvider extends EarnVaultWithdrawPr
 }
 
 export interface EarnDepositEligibilityInput {
+  /** Only immediately before buildVaultDeposit, which checks its own destination. */
+  phase?: "before_build";
   /** API-resolved customer identity, never supplied directly by an API caller. */
   customer?: { moderatorReference: string; customerReference: string };
   /** The strategy's `providerReference` (for WisdomTree, the fund's mint). */
