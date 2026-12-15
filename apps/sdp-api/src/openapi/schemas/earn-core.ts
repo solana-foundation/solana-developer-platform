@@ -67,7 +67,7 @@ export const earnDiscoveryResponseSchema = successResponseSchema(
               .optional()
               .openapi({
                 description:
-                  "`catalogue_only` means the strategy is closed to deposits. `adapter_unavailable` means SDP can't build the deposit. `region_unavailable` means the project's jurisdiction prevents deposits.",
+                  "`catalogue_only` means the strategy is closed to deposits. `adapter_unavailable` means SDP can't build the deposit. `region_unavailable` means the organization's jurisdiction is missing or excluded, or SDP hasn't reviewed the strategy's terms.",
               }),
           }),
         })

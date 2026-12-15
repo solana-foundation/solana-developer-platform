@@ -7,7 +7,7 @@ import { earnNotImplementedErrorResponseSchema } from "@/openapi/schemas/earn";
 import { EARN_OWNER_ADDRESS_EXAMPLE } from "@/openapi/schemas/earn-examples";
 import { errorResponses, jsonContent } from "./helpers";
 
-/** Preparation and submission both check the project's declared jurisdiction. */
+/** Preparation and submission both check the organization's declared jurisdiction. */
 export const depositRegionRefusal =
   "For `region_unavailable`, check `details.jurisdictionReason` against the [deposit rules](/docs/earn/strategies#pick-one-that-accepts-deposits).";
 
