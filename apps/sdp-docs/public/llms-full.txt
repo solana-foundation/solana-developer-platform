@@ -41278,9 +41278,9 @@ Specify the source, destination, token, and amount.
 
 **UI**
 
-Go to **Payments** in the sidebar. The overview shows your **Available balance**, recent **Activity**, and the **Move money** actions.
+Go to **Payments** in the sidebar. The overview shows your **Total balance**, recent **Activity**, and the **Move money** actions.
 
-![Payments overview with the available balance, the Move money actions and recent activity](/images/payments/payments-overview.png)
+![Payments overview with the total balance, the Move money actions and recent activity](/images/payments/payments-overview.png)
 
 Click **Pay**. The **Single** tab opens on the **Details** step, "Who are you paying?". Fill in:
 
