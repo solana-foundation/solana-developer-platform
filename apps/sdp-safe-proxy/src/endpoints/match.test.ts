@@ -6,6 +6,7 @@ import {
   DURABLE_NONCE_BODY,
   fromVault,
   SIGN_ONLY_BODY,
+  TRANSFER,
   TRANSFER_BODY,
 } from "@/test/helpers/fireblocks-bodies";
 import { matchEndpoint } from "./match";
@@ -32,6 +33,38 @@ const REFUSED_PROGRAM_CALLS = [
   [
     "a second nested key that differs from signOnly only in case",
     '"operation":"PROGRAM_CALL","extraParameters":{"signOnly":true,"SignOnly":false}',
+  ],
+] as const;
+
+const { source, destination } = TRANSFER;
+const REFUSED_TRANSFERS = [
+  ["no source", { source: undefined }],
+  ["a source other than a vault account", { source: { ...source, type: "EXCHANGE_ACCOUNT" } }],
+  [
+    "a destination other than a one-time address",
+    { destination: { ...destination, type: "VAULT_ACCOUNT" } },
+  ],
+  ["an undeclared top-level key", { feeLevel: "HIGH" }],
+  ["an undeclared key in source", { source: { ...source, name: "vault-e74" } }],
+  ["an undeclared key in destination", { destination: { ...destination, tag: "7" } }],
+  [
+    "an undeclared key in the one-time address",
+    {
+      destination: { ...destination, oneTimeAddress: { ...destination.oneTimeAddress, tag: "7" } },
+    },
+  ],
+  ["a gross amount", { treatAsGrossAmount: true }],
+  ["zero amount", { amount: "0.00" }],
+  ["a malformed decimal", { amount: "1.2.3" }],
+  ["an amount that is not a decimal", { amount: "1e3" }],
+  [
+    "a destination that is not a Solana address",
+    {
+      destination: {
+        ...destination,
+        oneTimeAddress: { address: "1".repeat(33) },
+      },
+    },
   ],
 ] as const;
 
@@ -64,13 +97,15 @@ const cases = [
   [
     "refuses a second key that differs from the ruled field only in case",
     ...TRANSACTIONS,
-    fromVault('"operation":"TRANSFER","Operation":"PROGRAM_CALL"'),
+    fromVault(
+      '"operation":"PROGRAM_CALL","extraParameters":{"signOnly":true},"Operation":"TRANSFER"'
+    ),
     "body_not_allowed",
   ],
   [
     "refuses a ruled body not in the exact form JSON.stringify writes",
     ...TRANSACTIONS,
-    fromVault('"operation":"BURN","operation":"TRANSFER"'),
+    fromVault('"operation":"BURN","operation":"PROGRAM_CALL","extraParameters":{"signOnly":true}'),
     "body_not_allowed",
   ],
   [
@@ -97,18 +132,6 @@ const cases = [
     "body_not_allowed",
   ],
   [
-    "refuses TRANSFER with no vault source",
-    ...TRANSACTIONS,
-    '{"operation":"TRANSFER"}',
-    "body_not_allowed",
-  ],
-  [
-    "refuses TRANSFER from a source other than a vault account",
-    ...TRANSACTIONS,
-    '{"operation":"TRANSFER","source":{"type":"EXCHANGE_ACCOUNT","id":"41"}}',
-    "body_not_allowed",
-  ],
-  [
     "matches a sign-only PROGRAM_CALL to its own endpoint",
     ...TRANSACTIONS,
     SIGN_ONLY_BODY,
@@ -126,6 +149,24 @@ const cases = [
     '{"operation":"PROGRAM_CALL","extraParameters":{"signOnly":false,"useDurableNonce":true}}',
     "body_not_allowed",
   ],
+  ...REFUSED_TRANSFERS.map(
+    ([what, change]) =>
+      [
+        `refuses TRANSFER with ${what}`,
+        ...TRANSACTIONS,
+        JSON.stringify({ ...TRANSFER, ...change }),
+        "body_not_allowed",
+      ] as const
+  ),
+  ...[".5", "5.", `${"0".repeat(120)}5.25`].map(
+    (amount) =>
+      [
+        `matches TRANSFER with amount ${amount}`,
+        ...TRANSACTIONS,
+        JSON.stringify({ ...TRANSFER, amount }),
+        "/v1/transactions for api",
+      ] as const
+  ),
   [
     "matches TRANSFER to its own endpoint",
     ...TRANSACTIONS,

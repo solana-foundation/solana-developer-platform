@@ -429,6 +429,8 @@ export function createFloorMemo(unscopedKey: string): FloorMemo {
 }
 
 export interface ActionMemo<T> {
+  /** Whether a value is kept for this input: an earlier send left it unsettled. */
+  has(input: string): boolean;
   /**
    * The value this input was first sent with, or `build()`'s, remembered.
    * Call it once per send, right before it.
@@ -469,6 +471,10 @@ export function createActionMemo<T>(storeKey: string, schema: z.ZodType<T>): Act
     }
   };
   return {
+    has(input) {
+      return store.has(storageFingerprint(input));
+    },
+
     valueFor(input, build) {
       const fingerprint = storageFingerprint(input);
       const mint = () => JSON.stringify(build());

@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forwardedRequest } from "@/test/rewrite";
-import { SENTRY_TUNNEL_MAX_BYTES, SENTRY_TUNNEL_PATH } from "./sentry-tunnel";
+import { SENTRY_TUNNEL_MAX_BYTES, SENTRY_TUNNEL_PATH, sentryBrowserTunnel } from "./sentry-tunnel";
 import {
   routeSentryTunnel,
   sentryEnvelopeUrl,
@@ -19,6 +19,22 @@ function tunnelRequest(
     headers: init.headers ?? { "content-length": "100" },
   });
 }
+
+describe("sentryBrowserTunnel", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("sends directly to Sentry on Vercel previews", () => {
+    vi.stubEnv("NEXT_PUBLIC_VERCEL_ENV", "preview");
+    expect(sentryBrowserTunnel()).toBeUndefined();
+  });
+
+  it("keeps the same-origin tunnel in production", () => {
+    vi.stubEnv("NEXT_PUBLIC_VERCEL_ENV", "production");
+    expect(sentryBrowserTunnel()).toBe(SENTRY_TUNNEL_PATH);
+  });
+});
 
 describe("sentryEnvelopeUrl", () => {
   it("builds the envelope endpoint for a SaaS DSN", () => {

@@ -381,7 +381,7 @@ The dashboard starts a key that holds any `execute` action on **Selected wallets
 
 ## Recurring payments outlive the key
 
-A recurring payment is collected on schedule as its own mandate, not as the key or member that activated it. SDP checks that the payment is active, that it pays from its own source wallet, that its counterparty and account are active in the project, and that the organization may move money. Revoking or narrowing the key that activated it doesn't stop it, so rotating a key never interrupts a customer's schedule.
+A recurring payment is collected on schedule as its own mandate, not as the key or member that activated it. SDP checks that the payment is active, that it pays from its own source wallet, that its counterparty and account are active in the project and still pay the same address, and that the organization may move money. Revoking or narrowing the key that activated it doesn't stop it, so rotating a key never interrupts a customer's schedule.
 
 Archiving the counterparty archives its active accounts too, and new transfers
 and batches can't use them. Archival that commits before a new collection is
@@ -389,6 +389,10 @@ admitted prevents it from signing and pauses the recurring payment with
 `pausedReason: "destination_unavailable"`. A collection admitted earlier may
 still finish or recover, and earlier requests still replay their recorded
 outcomes.
+
+A schedule pays only the address it recorded when it was created. After you
+change the address of an account a schedule pays, activating the schedule answers
+`409`, and an active schedule pauses the same way at its next collection.
 
 The dashboard shows the pause reason and offers Cancel. Paused schedules can't
 be edited, so cancel the schedule and create a new one with an active recipient.
@@ -543,7 +547,7 @@ Access is checked before the key on every request, so a retry passes exactly the
 | Original was refused with `400`, `401`, `403`, `409` or `429` before it wrote anything | Nothing was stored. Fix the cause and retry with the same key; the request runs again. |
 | A transfer or transfer batch failed after writing its record (for example `400 TRANSACTION_FAILED`, or `409` for a signer mismatch) | Stored: the same error, with `Idempotent-Replayed: true`. After 24 hours the record answers with the same status and code. The key is spent: send the request again with a new key to try again. |
 | A recipient is archived before recurring-payment activation | A fresh activation returns `404` before writing an attempt or signing. A completed activation still replays its saved response. Recovery can confirm saved transactions, but refuses to sign a new step for an unavailable recipient. |
-| A recurring-payment action failed | An action refused before it sent anything leaves the schedule as it was, except that a collection with an unavailable counterparty or account pauses it with `pausedReason: "destination_unavailable"` and returns `409` without signing. If a cancel sent its transaction and confirming it then failed, SDP keeps the attempt and the schedule stays `canceling` until the attempt is recovered; poll `GET /v1/payments/recurring-payments/{id}`. A `400`, `401`, `403`, `409` or `429` (such as `TRANSACTION_FAILED`) is not stored, and a `5xx` is not replayed, so a same-key retry runs the action again. Any other `4xx`, such as `422 SIGNING_REJECTED` or `404`, is stored and replayed with `Idempotent-Replayed: true` for 24 hours; send a new key to try again sooner. |
+| A recurring-payment action failed | An action refused before it sent anything leaves the schedule as it was, except that a collection with an unavailable counterparty or account, or an account whose address changed, pauses it with `pausedReason: "destination_unavailable"` and returns `409` without signing. If a cancel sent its transaction and confirming it then failed, SDP keeps the attempt and the schedule stays `canceling` until the attempt is recovered; poll `GET /v1/payments/recurring-payments/{id}`. A `400`, `401`, `403`, `409` or `429` (such as `TRANSACTION_FAILED`) is not stored, and a `5xx` is not replayed, so a same-key retry runs the action again. Any other `4xx`, such as `422 SIGNING_REJECTED` or `404`, is stored and replayed with `Idempotent-Replayed: true` for 24 hours; send a new key to try again sooner. |
 | A recurring-payment action meets another key's unfinished attempt on the schedule | Cancel and collect return `409` (already processing), not stored; read the schedule with `GET`. An interrupted collect finishes on its own from the transaction SDP saved before sending it. Resume sends nothing on chain and commits in one step, so it is never left half-done. An interrupted activate or cancel is resumed in the background from the last step SDP recorded; SDP first reads each step it may already have sent from the chain, and a step is not sent again when the chain shows it landed. An interrupted `PATCH` resumes only when that `PATCH` is retried with its key (see below). A `PATCH` may finish that attempt and then applies its own change. |
 | A keyed recurring-payment cancel, resume or `PATCH` changes nothing (such as canceling a canceled schedule) | It still records its attempt, so a same-key retry, even after 24 hours, is answered from it and never runs over a later change. |
 | Original returned a `5xx` | Once the request commits its resource, the error is stored and replayed. Read current state with `GET` before making a deliberate new request. Before commitment, routes with durable recovery may rerun the same key and recover the original record. A same-key retry of a payment request cancel also runs again, and so does a `POST /v1/wallets` whose provider dedupes on the request ID (see [Creating wallets](#creating-wallets)). |
@@ -1708,14 +1712,23 @@ all API keys in the project share the allowance. Each successful preparation
 counts in `amount.mint` units, including swap-funded and unsigned deposits.
 Replaying a preparation with the same `Idempotency-Key` adds no volume.
 
-The vault exposure cap measures the amount going into the vault, in its
-deposit token. For a swap-funded deposit, that's `terms.swap.depositAmount`.
-
 A deposit that would exceed an enforced partner limit returns
 `409 PARTNER_DEPOSIT_LIMIT` before you receive a transaction to sign.
 Retry with the same `Idempotency-Key` and body once capacity is available.
 A usage lookup failure returns `503` when SDP enforces the limit. Preparation
 continues if the limit runs in shadow mode. Withdrawals bypass the limit.
+
+The vault exposure cap counts deposits across all organizations in the vault's
+deposit token. For a swap-funded deposit, that's `terms.swap.depositAmount`.
+Pending deposits count in full. Once SDP verifies a finalized withdrawal
+payout in that token, it subtracts the payout from the same position's
+deposits that settled before the withdrawal request. The result stops at
+zero. Recovering shares frees no room.
+
+If your deposit would exceed an enforced vault cap, preparation returns
+`409 VAULT_EXPOSURE_CAP`. Try a smaller amount or wait for capacity.
+SDP [checks again](/docs/earn/integration-details#retries-and-idempotency)
+before broadcasting or requesting provider execution. You can still withdraw.
 
 ## Review
 
@@ -20351,7 +20364,7 @@ Creates an outbound recurring payment intent. Activation and collection are adde
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable` · example `null`
 
-        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project. Resume requires an active recipient and clears the reason.
+        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project, or the account's address no longer matches `destinationAddress`. Resume requires an active recipient whose account still has that address, and clears the reason.
 
       - **`metadataUri`** · `string | null` · required
 
@@ -20723,7 +20736,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable` · example `null`
 
-        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project. Resume requires an active recipient and clears the reason.
+        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project, or the account's address no longer matches `destinationAddress`. Resume requires an active recipient whose account still has that address, and clears the reason.
 
       - **`metadataUri`** · `string | null` · required
 
@@ -21069,7 +21082,7 @@ Updates a recurring payment. Pending payments are edited directly. Active metada
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable` · example `null`
 
-        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project. Resume requires an active recipient and clears the reason.
+        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project, or the account's address no longer matches `destinationAddress`. Resume requires an active recipient whose account still has that address, and clears the reason.
 
       - **`metadataUri`** · `string | null` · required
 
@@ -21442,7 +21455,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable` · example `null`
 
-        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project. Resume requires an active recipient and clears the reason.
+        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project, or the account's address no longer matches `destinationAddress`. Resume requires an active recipient whose account still has that address, and clears the reason.
 
       - **`metadataUri`** · `string | null` · required
 
@@ -21639,7 +21652,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/activate-payment
 
 A fresh activation signs the terms it read: when an edit lands while it runs, or `expectedUpdatedAt` names an earlier version, it returns `409` `RECURRING_PAYMENT_CHANGED` before claiming the schedule or signing.
 
-Both the counterparty and its account must be active before a fresh activation; an unavailable recipient returns `404` before claiming the schedule or signing. Recovery can confirm saved transactions, but cannot sign a new step for an unavailable recipient.
+Both the counterparty and its account must be active before a fresh activation; an unavailable recipient returns `404` before claiming the schedule or signing. If the account's address changed after the schedule was created, a fresh activation returns `409` `CONFLICT` before claiming or signing; cancel the schedule and create a new one for the new address. Recovery can confirm saved transactions, but cannot sign a new step for an unavailable recipient.
 
 The source wallet gives the Subscriptions program's authority for that token an approval of 0, and each collection approves exactly its own amount in the same transaction as the pull, so the token program's `Approve` instruction appears in activation and collection transactions. If your custody provider's wallet policy allowlists programs or instructions, allow `Approve` to that authority, or the provider refuses the collection and SDP pauses the recurring payment with `pausedReason` `custody_policy_refused`.
 
@@ -21775,7 +21788,7 @@ Optional precondition for activating a recurring payment.
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable` · example `null`
 
-        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project. Resume requires an active recipient and clears the reason.
+        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project, or the account's address no longer matches `destinationAddress`. Resume requires an active recipient whose account still has that address, and clears the reason.
 
       - **`metadataUri`** · `string | null` · required
 
@@ -22128,7 +22141,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable` · example `null`
 
-        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project. Resume requires an active recipient and clears the reason.
+        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project, or the account's address no longer matches `destinationAddress`. Resume requires an active recipient whose account still has that address, and clears the reason.
 
       - **`metadataUri`** · `string | null` · required
 
@@ -22350,7 +22363,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/collect-payment-
 
 `POST /v1/payments/recurring-payments/{id}/collect`
 
-When admitting a new collection, SDP requires an active counterparty and account in the schedule's project. Archival that commits before admission prevents a new collection from signing. If either recipient record is archived or unavailable, the schedule pauses with `pausedReason` `destination_unavailable` and the request returns `409` without signing. That `409`, and every later collect or resume while the recipient stays unavailable, tells the caller to cancel the schedule and create a new one. A collection admitted earlier may still finish or recover.
+When admitting a new collection, SDP requires an active counterparty and account in the schedule's project, and the account's address must still be the schedule's `destinationAddress`. Archival or an address change that commits before admission prevents a new collection from signing. If either recipient record is archived or unavailable, or the account's address changed, the schedule pauses with `pausedReason` `destination_unavailable` and the request returns `409` without signing. That `409`, and every later collect or resume while the recipient stays unavailable, tells the caller to cancel the schedule and create a new one. A collection admitted earlier may still finish or recover.
 
 If submission cannot be confirmed immediately, a `200` response returns the same transfer as `processing` with its known signature; reconciliation settles it, and the next due time advances only after exact on-chain confirmation.
 
@@ -22478,7 +22491,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable` · example `null`
 
-        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project. Resume requires an active recipient and clears the reason.
+        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project, or the account's address no longer matches `destinationAddress`. Resume requires an active recipient whose account still has that address, and clears the reason.
 
       - **`metadataUri`** · `string | null` · required
 
@@ -23238,7 +23251,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`pausedReason`** · `string | null` · required · one of `custody_policy_refused`, `failed_attempts`, `destination_unavailable` · example `null`
 
-        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project. Resume requires an active recipient and clears the reason.
+        Why SDP paused the recurring payment, set exactly while `status` is `paused`: `custody_policy_refused` when the custody provider's policy refused to sign a collection, `failed_attempts` when one due period failed 5 times, or `destination_unavailable` when its counterparty or account is archived or unavailable in the project, or the account's address no longer matches `destinationAddress`. Resume requires an active recipient whose account still has that address, and clears the reason.
 
       - **`metadataUri`** · `string | null` · required
 
@@ -32013,7 +32026,7 @@ Source: https://platform.solana.com/docs/reference/api/counterparties/update-cou
 
 `PATCH /v1/counterparties/{counterpartyId}/accounts/{counterpartyAccountId}`
 
-At least one field must be provided. Changing details to an address already on another of the counterparty's active accounts answers 409 `CONFLICT`.
+At least one field must be provided. Changing details to an address already on another of the counterparty's active accounts answers 409 `CONFLICT`. A recurring payment pays only the address it recorded when it was created. After you change the address of an account a recurring payment pays, activating that schedule answers `409`, and an active one pauses at its next collection with `pausedReason` `destination_unavailable`; cancel it and create a new one for the new address.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `counterparties.execute` action.
 
@@ -36279,13 +36292,15 @@ Where an issuer requires wallet eligibility, SDP checks the sender at preparatio
 
 For custody wallets, feeSponsored describes a direct deposit. Funding swaps qualify separately. Sponsorship covers the network fee and eligible account rent. Trading fees still apply. Check terms.fees for the payer when quoted. Sponsored swaps use only approved venues. If no eligible route fits, preparation fails without switching the fee to the wallet. If SDP can't verify the route, preparation returns 503.
 
-If either instruction fails on-chain, both roll back. The network can still charge its transaction fee. A funding swap on devnet returns 400 BAD_REQUEST with details.reason swap_requires_mainnet before contacting Jupiter. Other swap funding refusals can report invalid_swap_amount, swap_route_unavailable, atomic_swap_route_unavailable, atomic_swap_deposit_too_large, or slippage_exceeded in details.reason. Use a valid token amount, select a different funding token, or use the strategy's deposit token. For a slippage refusal, get a fresh quote. Provider outages return 503. The vault exposure cap measures the amount going into the vault, in the strategy's deposit token.
+If either instruction fails on-chain, both roll back. The network can still charge its transaction fee. A funding swap on devnet returns 400 BAD_REQUEST with details.reason swap_requires_mainnet before contacting Jupiter. Other swap funding refusals can report invalid_swap_amount, swap_route_unavailable, atomic_swap_route_unavailable, atomic_swap_deposit_too_large, or slippage_exceeded in details.reason. Use a valid token amount, select a different funding token, or use the strategy's deposit token. For a slippage refusal, get a fresh quote. Provider outages return 503.
+
+The vault exposure cap counts deposits across all organizations, including pending deposits, in the strategy's deposit token. Once SDP verifies a finalized payout in that token, it reduces only deposits on that position that settled before the withdrawal request, down to zero. If a deposit would exceed an enforced cap, preparation returns 409 VAULT_EXPOSURE_CAP. SDP checks again before broadcasting or requesting provider execution. A refusal then reports DEPOSIT_REFUSED on the operation. You can still withdraw.
 
 On a production project, a deposit the organization's declared jurisdiction doesn't admit returns 403 FORBIDDEN with details.reason region_unavailable. details.jurisdictionReason says why: jurisdiction_undeclared (the organization declared no jurisdiction), jurisdiction_prohibited (the provider's terms exclude it), jurisdiction_sanctioned, or terms_unreviewed (SDP has not reviewed the provider's terms). Withdrawals never check jurisdiction.
 
 When SDP configures a deposit limit for a project and input mint, the allowance covers all API keys in the project. Each committed owner-address preparation counts once in the rolling window, even if it is never signed. Idempotent replay does not add volume. A deposit that would exceed an enforced limit returns 409 PARTNER_DEPOSIT_LIMIT before SDP returns a transaction to sign. If SDP cannot read usage for an enforced limit, preparation returns 503. With a shadow limit, preparation continues.
 
-Use the funding token's precision. Invalid amounts and deposits below the provider minimum or above the vault's remaining capacity return 400 BAD_REQUEST. Kamino checks the deposit after fees and share rounding. Jupiter Lend requires at least 0.00001 USDC or USDT. A protected deposit must yield a positive minimum share amount.
+Use the funding token's precision. Invalid amounts and deposits below the provider minimum or above the provider's remaining capacity return 400 BAD_REQUEST. Kamino checks the deposit after fees and share rounding. Jupiter Lend requires at least 0.00001 USDC or USDT. A protected deposit must yield a positive minimum share amount.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
