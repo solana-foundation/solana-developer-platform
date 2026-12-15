@@ -24945,11 +24945,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Create subscription plan
 Source: https://platform.solana.com/docs/reference/api/payments/create-payment-subscription-plan
 
-> Creates a draft subscription plan: its owner wallet, token, amount, period, and optionally its destination (an address-book entry), collector wallet and metadata.
+> Creates a draft subscription plan with its owner wallet, token, amount and period.
 
 `POST /v1/payments/subscription-plans`
 
-A draft changes nothing on chain. Activate it to create it on chain.
+It can also set a destination, collector wallet and metadata. A draft changes nothing on chain until you activate it.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
@@ -25580,11 +25580,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Activate subscription plan
 Source: https://platform.solana.com/docs/reference/api/payments/activate-payment-subscription-plan
 
-> Creates the draft plan on chain, signed by its owner wallet with SDP sponsoring the fee, and makes it active once SDP reads the plan back with the same terms, destination and collector.
+> Creates the draft plan on chain, signed by its owner wallet with SDP paying the fee.
 
 `POST /v1/payments/subscription-plans/{planId}/activate`
 
-The plan needs a destination and a collecting wallet (`pullerWalletId`) other than its owner first: the owner wallet's signatures stay approved by people, while the collecting wallet signs each period, so its custody needs a rule that signs Subscriptions program collections without approval. An `active` plan answers as it is, so a retry is safe; while an earlier activation is still landing the answer is 409, and you retry once it settles.
+It becomes `active` once SDP reads it back. It needs a destination and a collecting wallet (`pullerWalletId`) other than its owner.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
@@ -25724,7 +25724,7 @@ Takes no fields.
 
       ISO 8601 timestamp.
 
-- **`400`** Bad Request
+- **`400`** The plan needs a destination and a collecting wallet other than its owner. That wallet's custody needs a rule that signs Subscriptions program collections without approval.
 
   - **`error`** · `object` · required
 
@@ -25762,7 +25762,7 @@ Takes no fields.
 
   Same fields as `400`.
 
-- **`409`** Conflict
+- **`409`** An earlier activation is still landing. Retry once it settles.
 
   Same fields as `400`.
 
@@ -25851,14 +25851,11 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscription-plans/psp
 }
 ```
 
-```json tab="403"
+```json tab="400"
 {
   "error": {
-    "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: subscriptions.execute",
-    "details": {
-      "action": "subscriptions.execute"
-    }
+    "code": "BAD_REQUEST",
+    "message": "Invalid request"
   },
   "meta": {
     "requestId": "req_example"
@@ -26130,7 +26127,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/update-payment-s
 
 `PATCH /v1/payments/subscription-plans/{planId}`
 
-An `active` plan's terms are fixed on chain, so it accepts only `status: "archived"`. A plan being activated (`activating` or `activation_sent`) may still land on chain, so archiving it answers 409 until that activation settles. A plan a recurring payment created answers 404.
+An `active` plan's terms are fixed on chain, so it accepts only `status: "archived"`.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
@@ -26338,11 +26335,11 @@ A `draft` plan may change its destination, puller and metadata. Any plan that is
 
   Same fields as `400`.
 
-- **`404`** Not Found
+- **`404`** A plan a recurring payment created answers 404.
 
   Same fields as `400`.
 
-- **`409`** Conflict
+- **`409`** The plan's activation may still land on chain. Archive it once that activation settles.
 
   Same fields as `400`.
 
@@ -26469,11 +26466,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Create subscription
 Source: https://platform.solana.com/docs/reference/api/payments/create-payment-subscription
 
-> Creates a direct subscription to an active plan, tied to a counterparty.
+> Creates a direct subscription to an active plan for a counterparty.
 
 `POST /v1/payments/subscriptions`
 
-The customer must still sign the Solana subscription authorization transaction. The subscriber must be the customer's own wallet: a subscriber that is one of the organization's SDP wallets answers 409, because to pay on a schedule from an SDP wallet you create a recurring payment, which keeps the wallet's token approval bounded.
+The subscriber, the customer's own wallet, must still sign the subscription authorization transaction.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
@@ -26637,7 +26634,7 @@ Creates a pending SDP subscription record tied to a counterparty. Lifecycle, sch
 
   Same fields as `400`.
 
-- **`409`** Use a recurring payment for a subscriber wallet managed by your organization in SDP.
+- **`409`** The subscriber is one of the organization's SDP wallets. Pay from an SDP wallet through a recurring payment.
 
   Same fields as `400`.
 
@@ -27002,11 +26999,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Build unsigned subscription authorization transaction
 Source: https://platform.solana.com/docs/reference/api/payments/build-payment-subscription-authorization-unsigned-transaction
 
-> Builds the transaction the subscriber signs to authorize the subscription: it sets up the subscriber's per-mint authority when they have none, then subscribes to the plan.
+> Builds the transaction the subscriber signs to authorize the subscription; SDP pays the fee and rent.
 
 `POST /v1/payments/subscriptions/{subscriptionId}/authorize/build-unsigned-transaction`
 
-SDP derives every account and pays the fee and rent, so the subscriber needs no SOL. The plan must be `active` and the subscription `pending_authorization`. While the build's blockhash is live, the same build is answered again. A subscriber that is one of the organization's SDP wallets answers 409: pay from an SDP wallet through a recurring payment.
+The plan must be `active` and the subscription `pending_authorization`. A live build is answered again.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
@@ -27020,7 +27017,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
 - **`Idempotency-Key`** · `string`
 
-  Use 1–255 printable ASCII characters per request. Reuse the same key and credential on retries. Changing the request within 24 hours returns `422`. A `5xx` replays the original error. Check the outcome before using a new key. For `409 IDEMPOTENCY_KEY_OUTCOME_UNKNOWN`, verify the outcome before starting a new request. [Retry and recovery rules](/docs/developing-with-sdp/idempotency)
+  Use 1–255 printable ASCII characters per request. Reuse the same key and credential on retries. Changing the request within 24 hours returns `422`. Retry a `5xx` with the same key. Once an interrupted request's lease and renewal window expire, the same key can run it again. [Retry and recovery rules](/docs/developing-with-sdp/idempotency)
 
 ## Request body
 
@@ -27206,7 +27203,7 @@ Takes no fields: SDP derives every account.
 
   Same fields as `400`.
 
-- **`409`** Conflict
+- **`409`** The subscriber is one of the organization's SDP wallets. Pay from an SDP wallet through a recurring payment.
 
   Same fields as `400`.
 
@@ -27329,11 +27326,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Submit subscriber transaction
 Source: https://platform.solana.com/docs/reference/api/payments/submit-payment-subscription-transaction
 
-> Submits a prepared transaction the subscriber signed.
+> Submits a transaction the subscriber signed.
 
 `POST /v1/payments/subscriptions/{subscriptionId}/prepared-transactions/{transactionId}/submit`
 
-SDP checks it is exactly the built transaction with a valid subscriber signature, adds its fee-payer signature, broadcasts it and waits briefly for it to confirm. Once an authorization confirms and SDP reads the subscription back from chain, the subscription is `active` and its first collection is due. A transaction still landing when the wait ends stays `submitted`, and SDP finishes it in the background. Resubmitting the same signed bytes answers the build as it stands. A build whose blockhash passed answers 409: build again.
+SDP checks it matches the build, adds its fee-payer signature and broadcasts it. A confirmed authorization makes the subscription `active`, with its first collection due.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
@@ -27537,7 +27534,7 @@ A prepared transaction the subscriber signed.
 
   Same fields as `400`.
 
-- **`409`** Conflict
+- **`409`** The build's blockhash expired. Build the transaction again.
 
   Same fields as `400`.
 
@@ -27666,11 +27663,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Build unsigned subscription cancel transaction
 Source: https://platform.solana.com/docs/reference/api/payments/build-payment-subscription-cancel-unsigned-transaction
 
-> Builds the transaction the subscriber signs to cancel an active or paused subscription; submit it like an authorization, and SDP pays the fee.
+> Builds the transaction the subscriber signs to cancel an active or paused subscription.
 
 `POST /v1/payments/subscriptions/{subscriptionId}/cancel/build-unsigned-transaction`
 
-The cancel takes effect at the end of the current period: until then SDP may still collect that period and the subscriber may resume, and the subscription is `canceling`. After it, the subscription is `canceled` and the subscriber cannot subscribe to the plan again. A subscription a recurring payment owns answers 404.
+It stays `canceling` until the current period ends, then becomes `canceled` and SDP stops collecting.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
@@ -27684,7 +27681,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
 - **`Idempotency-Key`** · `string`
 
-  Use 1–255 printable ASCII characters per request. Reuse the same key and credential on retries. Changing the request within 24 hours returns `422`. A `5xx` replays the original error. Check the outcome before using a new key. For `409 IDEMPOTENCY_KEY_OUTCOME_UNKNOWN`, verify the outcome before starting a new request. [Retry and recovery rules](/docs/developing-with-sdp/idempotency)
+  Use 1–255 printable ASCII characters per request. Reuse the same key and credential on retries. Changing the request within 24 hours returns `422`. Retry a `5xx` with the same key. Once an interrupted request's lease and renewal window expire, the same key can run it again. [Retry and recovery rules](/docs/developing-with-sdp/idempotency)
 
 ## Request body
 
@@ -27866,7 +27863,7 @@ Takes no fields: SDP derives every account.
 
   Same fields as `400`.
 
-- **`404`** Not Found
+- **`404`** A subscription a recurring payment owns answers 404.
 
   Same fields as `400`.
 
@@ -27993,11 +27990,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Build unsigned subscription resume transaction
 Source: https://platform.solana.com/docs/reference/api/payments/build-payment-subscription-resume-unsigned-transaction
 
-> Builds the transaction the subscriber signs to resume a canceling subscription before its cancel takes effect; submit it like an authorization.
+> Builds the transaction the subscriber signs to resume a canceling subscription before its current period ends.
 
 `POST /v1/payments/subscriptions/{subscriptionId}/resume/build-unsigned-transaction`
 
-Once the period has ended the program refuses a resume, and this answers 409. A subscription a recurring payment owns answers 404.
+Submit it like an authorization.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
@@ -28011,7 +28008,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
 - **`Idempotency-Key`** · `string`
 
-  Use 1–255 printable ASCII characters per request. Reuse the same key and credential on retries. Changing the request within 24 hours returns `422`. A `5xx` replays the original error. Check the outcome before using a new key. For `409 IDEMPOTENCY_KEY_OUTCOME_UNKNOWN`, verify the outcome before starting a new request. [Retry and recovery rules](/docs/developing-with-sdp/idempotency)
+  Use 1–255 printable ASCII characters per request. Reuse the same key and credential on retries. Changing the request within 24 hours returns `422`. Retry a `5xx` with the same key. Once an interrupted request's lease and renewal window expire, the same key can run it again. [Retry and recovery rules](/docs/developing-with-sdp/idempotency)
 
 ## Request body
 
@@ -28193,11 +28190,11 @@ Takes no fields: SDP derives every account.
 
   Same fields as `400`.
 
-- **`404`** Not Found
+- **`404`** A subscription a recurring payment owns answers 404.
 
   Same fields as `400`.
 
-- **`409`** Conflict
+- **`409`** The period has ended, so the program refuses the resume.
 
   Same fields as `400`.
 
@@ -28320,11 +28317,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Cancel subscription
 Source: https://platform.solana.com/docs/reference/api/payments/cancel-payment-subscription
 
-> Stops the subscription for the merchant: SDP never collects from it again, and any build not yet submitted expires.
+> Stops the subscription for the merchant: SDP never collects from it again, and unsubmitted builds expire.
 
 `POST /v1/payments/subscriptions/{subscriptionId}/cancel`
 
-It signs nothing: the subscriber's delegation stays on chain until they cancel it, and the program still lets the plan's owner wallet or its collector wallet pull from it, though SDP sends no collection for a canceled subscription. A canceled subscription answers as it is. A subscription a recurring payment owns answers 404.
+It signs nothing; the subscriber's delegation stays on chain until they cancel it.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
@@ -28338,7 +28335,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
 - **`Idempotency-Key`** · `string`
 
-  Use 1–255 printable ASCII characters per request. Reuse the same key and credential on retries. Changing the request within 24 hours returns `422`. A `5xx` replays the original error. Check the outcome before using a new key. For `409 IDEMPOTENCY_KEY_OUTCOME_UNKNOWN`, verify the outcome before starting a new request. [Retry and recovery rules](/docs/developing-with-sdp/idempotency)
+  Use 1–255 printable ASCII characters per request. Reuse the same key and credential on retries. Changing the request within 24 hours returns `422`. Retry a `5xx` with the same key. Once an interrupted request's lease and renewal window expire, the same key can run it again. [Retry and recovery rules](/docs/developing-with-sdp/idempotency)
 
 ## Request body
 
@@ -28478,7 +28475,7 @@ Takes no fields.
 
   Same fields as `400`.
 
-- **`404`** Not Found
+- **`404`** A subscription a recurring payment owns answers 404.
 
   Same fields as `400`.
 
@@ -28581,11 +28578,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Collect subscription
 Source: https://platform.solana.com/docs/reference/api/payments/collect-payment-subscription
 
-> Collects the subscription's due period now, the same pull SDP's collection job makes on schedule: the plan's collector wallet signs, SDP sponsors the fee, and the program pulls at most the plan amount into the plan's destination.
+> Collects the subscription's due period now, as SDP's scheduled job does.
 
 `POST /v1/payments/subscriptions/{subscriptionId}/collect`
 
-Only a due `active` or `canceling` subscription can be collected; a `canceling` one until its cancel takes effect. A period that went uncollected is gone, not owed. Requires an Idempotency-Key: a retry is answered from the attempt it wrote and never pulls a second period. A subscription a recurring payment owns, or one paid from an SDP wallet, answers 409.
+The plan's collector wallet signs and the program pulls at most the plan amount. Only a due `active` or `canceling` subscription is collected.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
@@ -28867,7 +28864,7 @@ Takes no fields: the plan fixes the amount, the collector wallet and the destina
 
   Same fields as `400`.
 
-- **`409`** Conflict
+- **`409`** A recurring payment owns the subscription, or an SDP wallet pays it. Collect through the recurring payment.
 
   Same fields as `400`.
 
@@ -28997,11 +28994,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Unpause subscription
 Source: https://platform.solana.com/docs/reference/api/payments/unpause-payment-subscription
 
-> Resumes collections on a subscription SDP paused.
+> Resumes collections on a subscription SDP paused after failed collections, a custody refusal or an unavailable destination.
 
 `POST /v1/payments/subscriptions/{subscriptionId}/unpause`
 
-Its `pausedReason` says why: `failed_attempts` (five failed collections in a row, across periods, until one succeeds), `custody_policy_refused` (the collector's custody policy refused to sign), `custody_approval_required` (the same limit, reached when the collector's custody did not sign in time because it was waiting for a person to approve) or `destination_unavailable` (the plan's destination was archived). One paused for its destination answers 409 while that destination stays unavailable: archive the plan and create a new one. The next collection is due at once. An `active` subscription answers as it is. A subscription the subscriber canceled is not paused; it cannot be unpaused.
+The next collection is due at once. An `active` subscription answers as it is.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
@@ -29159,7 +29156,7 @@ Takes no fields.
 
   Same fields as `400`.
 
-- **`409`** Conflict
+- **`409`** The plan's destination is still unavailable: archive the plan and create a new one. A subscription the subscriber canceled cannot be unpaused.
 
   Same fields as `400`.
 
