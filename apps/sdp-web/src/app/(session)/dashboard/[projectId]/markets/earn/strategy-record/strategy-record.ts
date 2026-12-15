@@ -497,7 +497,7 @@ function recordWallets(
     return {
       walletId,
       value,
-      earned: signedSum(held.map((position) => position.earned)),
+      earned: refreshing ? undefined : signedSum(held.map((position) => position.earned)),
       since: earliestDate(held.map((position) => position.createdAt)),
       incoming: incoming.get(walletId) ?? [],
     };
@@ -536,11 +536,11 @@ function strategyTokenTotal(
  * balances still settle.
  */
 function withheldCostBasis(
-  reads: Pick<StrategyRecordReads, "summary" | "lastCertifiedSummary" | "refreshing">,
+  reads: Pick<StrategyRecordReads, "summary" | "lastCertifiedSummary">,
   open: readonly StrategyRecordPositionInput[],
   tokenMint: string | undefined
 ): string | undefined {
-  if (reads.summary !== undefined || reads.refreshing) return undefined;
+  if (reads.summary !== undefined) return undefined;
   if (reads.lastCertifiedSummary?.costBasisCoverage !== "complete") return undefined;
   const held = open.filter((position) => position.tokenMint === tokenMint);
   return signedSum(held.map((position) => position.costBasis));
@@ -568,6 +568,7 @@ function ledgerFigures(
   tokenMint: string | undefined
 ): { earned: RecordFigure<string>; deposited: RecordFigure<string> } {
   if (reads.positionsError) return { earned: UNREAD, deposited: UNREAD };
+  if (reads.refreshing) return { earned: PENDING, deposited: PENDING };
   const total = strategyTokenTotal(reads.summary, strategy, tokenMint);
   const costBasis = total?.costBasis ?? withheldCostBasis(reads, open, tokenMint);
   const key = earnStrategyReferenceKey(strategy.provider, strategy.providerReference);

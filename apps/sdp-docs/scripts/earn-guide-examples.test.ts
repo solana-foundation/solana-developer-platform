@@ -2,7 +2,19 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { describe, it } from "node:test";
 import { runInNewContext } from "node:vm";
-import { operationIntentSchema, submitOperationSchema } from "@sdp/types/operations";
+import { EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES } from "@sdp/types/earn";
+import { EARN_WITHDRAWAL_EXIT_ROUTE_IDS } from "@sdp/types/earn-withdrawal-routes";
+import {
+  OPERATION_STATUSES,
+  operationIntentSchema,
+  operationNextActionSchema,
+  submitOperationSchema,
+} from "@sdp/types/operations";
+import { z } from "zod";
+
+const withdrawal = operationIntentSchema.options[1].omit({ kind: true }).extend({
+  route: z.enum(EARN_WITHDRAWAL_EXIT_ROUTE_IDS).optional(),
+});
 
 /**
  * Every JSON block on these pages is titled: a request body, parsed by the
@@ -36,15 +48,15 @@ const examples = [
       {
         path: "/v1/earn/withdraw",
         title: "withdrawal.json",
-        schema: operationIntentSchema.options[1].omit({ kind: true }),
+        schema: withdrawal,
       },
       {
         path: "/v1/earn/withdraw",
         title: "withdrawal-route.json",
-        schema: operationIntentSchema.options[1].omit({ kind: true }),
+        schema: withdrawal,
       },
     ],
-    responses: ["Prepared withdrawal terms (trimmed)"],
+    responses: ["Withdrawal terms after refresh (trimmed)"],
   },
 ] as const;
 
@@ -69,6 +81,33 @@ describe("Earn core guide examples", () => {
         // Replace only the documented placeholder; keep the base64 validator active.
         schema.parse(JSON.parse(body.replaceAll("<base64-signed-transaction>", "AQ==")));
       }
+    });
+  }
+});
+
+describe("Earn lifecycle tables", () => {
+  for (const [page, column, values] of [
+    ["api-overview", "`status`", OPERATION_STATUSES],
+    [
+      "integration-details",
+      "`nextAction.type`",
+      [...operationNextActionSchema.options.map((action) => action.shape.type.value), "null"],
+    ],
+    ["withdrawals", "Route `id`", EARN_WITHDRAWAL_EXIT_ROUTE_IDS],
+    ["withdrawals", "Request status", EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES],
+  ] as const) {
+    it(`keeps ${column} in sync with the API`, async () => {
+      const guide = await readFile(
+        new URL(`../content/docs/earn/${page}.mdx`, import.meta.url),
+        "utf8"
+      );
+      const table = guide.split(/\r?\n\r?\n/).find((block) => block.startsWith(`| ${column} |`));
+      assert.ok(table, `Expected a ${column} table`);
+      const names = table
+        .split(/\r?\n/)
+        .slice(2)
+        .map((row) => row.split("|")[1]?.trim().replaceAll("`", ""));
+      assert.deepEqual(names.sort(), [...values].sort());
     });
   }
 });

@@ -55,6 +55,7 @@ import { currentMandateActivator } from "@/lib/money-principal";
 import { createTenantScope } from "@/lib/tenant-scope";
 import { getLogger } from "@/runtime/logger";
 import { logEvent } from "@/runtime/money-path-events";
+import { assertSynchronousCustodyWallet } from "@/services/custody/execution-mode";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
 import { isDefiniteSubmissionError } from "@/services/sponsorship-submission";
@@ -1063,18 +1064,22 @@ export async function resumeRecurringPayment(input: {
 
   // An archived recipient never comes back on this schedule: say what to do
   // rather than 404 on the counterparty the caller never named (HOO-2634).
+  // Neither does an account whose address changed: the schedule pays only the
+  // address it recorded, so resuming would only pause again at collection.
+  let resolvedAddress: string;
   try {
-    await resolveSolanaCounterpartyAccount({
+    ({ destinationAddress: resolvedAddress } = await resolveSolanaCounterpartyAccount({
       env: input.env,
       organizationId: input.organizationId,
       projectId: input.projectId,
       counterpartyId: recurringPayment.counterparty_id,
       counterpartyAccountId: recurringPayment.counterparty_account_id,
-    });
+    }));
   } catch (error) {
     if (error instanceof AppError && error.code === "NOT_FOUND") throw recipientUnavailable();
     throw error;
   }
+  if (resolvedAddress !== recurringPayment.destination_address) throw recipientUnavailable();
   await assertRecurringPaymentTerms({
     token: recurringPayment.token,
     amount: recurringPayment.amount,
@@ -1082,11 +1087,14 @@ export async function resumeRecurringPayment(input: {
     projectId: input.projectId,
     env: input.env,
   });
-  await new CustodyRuntimeTargets(getDb(input.env), input.env).admitRuntimeExecution({
+  // Resume signs nothing itself, but re-enables collections that require a synchronous signer.
+  const wallet = {
     organizationId: input.organizationId,
     projectId: input.projectId,
     custodyWalletId: input.sourceWallet.id,
-  });
+  };
+  await assertSynchronousCustodyWallet(input.env, wallet);
+  await new CustodyRuntimeTargets(getDb(input.env), input.env).admitRuntimeExecution(wallet);
   await input.admitStart();
 
   const activatedBy = currentMandateActivator();

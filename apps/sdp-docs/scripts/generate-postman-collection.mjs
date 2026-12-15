@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { NON_FINAL_MONEY_MOVEMENT_STATUSES } from "@sdp/types/payments";
+import { docsUrl } from "@/lib/site";
 import { getOperationFamily, POSTMAN_COLLECTION_FILENAME } from "./lib/public-openapi.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -340,7 +341,11 @@ function createRequestItem(spec, baseUrl, routePath, method, operation) {
     method: method.toUpperCase(),
     header: getRequestHeaders(operation, routePath, method),
     url: buildRequestUrl(baseUrl, routePath),
-    description: operation.description || operation.summary || "",
+    // Postman opens outside the docs origin, so relative guide links won't resolve.
+    description: (operation.description || operation.summary || "").replaceAll(
+      "](/docs/",
+      `](${docsUrl}/`
+    ),
   };
 
   const body = getRequestBody(spec, operation);

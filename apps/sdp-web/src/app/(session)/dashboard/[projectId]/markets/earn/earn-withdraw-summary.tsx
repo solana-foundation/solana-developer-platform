@@ -115,7 +115,7 @@ function InstantSummary(props: SummaryProps) {
       <DetailRow fit="wrap" label={t("DashboardEarn.core.paidOut")}>
         {t("DashboardEarn.core.paidOutSameTransaction")}
       </DetailRow>
-      <EarnOperationCosts operation={props.operation} />
+      <EarnOperationCosts operation={props.operation} position={props.position} />
     </>
   );
 }
@@ -126,7 +126,7 @@ function QuotedSummary(props: SummaryProps) {
     <>
       <ExpectedProceedsRows {...props} />
       {props.showPaidTo ? <PaidToRow {...props} /> : null}
-      <EarnOperationCosts operation={props.operation} />
+      <EarnOperationCosts operation={props.operation} position={props.position} />
     </>
   );
 }
@@ -232,7 +232,7 @@ function DelayedSummary(props: SummaryProps) {
         </DetailRow>
       ) : null}
       {props.showPaidTo ? <PaidToRow {...props} /> : null}
-      <EarnOperationCosts operation={operation} />
+      <EarnOperationCosts operation={operation} position={props.position} />
     </>
   );
 }
@@ -252,7 +252,7 @@ function RecoverySummary({ operation, position, strategy, walletName }: SummaryP
       <DetailRow fit="wrap" label={t("DashboardEarn.core.returnedTo")}>
         {walletName(position.custodyWalletId)}
       </DetailRow>
-      <EarnOperationCosts operation={operation} />
+      <EarnOperationCosts operation={operation} position={position} />
     </>
   );
 }

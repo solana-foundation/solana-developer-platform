@@ -18,7 +18,9 @@ import { EmbeddedYieldDashboard } from "./embedded-yield-dashboard";
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 const ambient = vi.hoisted(() => ({ environment: "sandbox" as SdpEnvironment }));
-vi.mock("@/contexts/dashboard-workspace-context", () => ({
+// The real module's other exports stay, so a token mark's optional workspace read finds none.
+vi.mock("@/contexts/dashboard-workspace-context", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/contexts/dashboard-workspace-context")>()),
   useDashboardWorkspace: () => ({ sdpEnvironment: ambient.environment }),
 }));
 

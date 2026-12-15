@@ -50,7 +50,7 @@ export function registerProjectPaths(registry: OpenAPIRegistry) {
     tags: ["Projects"],
     summary: "Get project",
     operationId: "getProject",
-    description: "Gets project details.",
+    description: "Returns the project's details.",
     security: [{ clerkBearerAuth: [] }],
     request: {
       params: z.object({
@@ -152,7 +152,7 @@ export function registerProjectAdministrationPaths(registry: OpenAPIRegistry) {
     tags: ["Projects"],
     summary: "Create project API key",
     operationId: "createProjectApiKey",
-    description: "Creates an API key scoped to the project. The full key is returned once.",
+    description: "Creates a key for this project. Save the full key now. You can only see it once.",
     security: [{ clerkBearerAuth: [] }],
     request: {
       params: z.object({

@@ -3230,7 +3230,7 @@ describe("Earn core operation HTTP flow", () => {
     expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
   });
 
-  it("answers a same-key preparation after HTTP key loss with the operation a read returns", async () => {
+  it("replays the saved preparation, then recovers the current operation after key expiry", async () => {
     const operation = await prepare();
     const accepted = await request(
       `operations/${operation.id}/submit`,
@@ -3250,15 +3250,15 @@ describe("Earn core operation HTTP flow", () => {
       "UPDATE earn_movements SET status = 'finalized', confirmed_at = ?, chain_finalized_at = ?, settled_at = ? WHERE id = ?",
       [finalizedAt, finalizedAt, finalizedAt, submitted.resourceRef?.id]
     );
-    await expireIdempotencyKey("prepare-one");
+    const cached = await request("earn/deposit", "POST", depositBody("10"), "prepare-one");
+    expect(cached.status).toBe(202);
+    expect(cached.headers.get("Idempotent-Replayed")).toBe("true");
+    expect(await readOperation(cached)).toEqual(operation);
 
-    const replay = await request(
-      "earn/deposit",
-      "POST",
-      { strategyId, source: { ownerAddress: owner }, amount: { mint: TOKEN, value: "10" } },
-      "prepare-one"
-    );
+    await expireIdempotencyKey("prepare-one");
+    const replay = await request("earn/deposit", "POST", depositBody("10"), "prepare-one");
     expect(replay.status, await replay.clone().text()).toBe(200);
+    expect(replay.headers.get("Idempotent-Replayed")).toBe("true");
     const detail = await readOperation(await request(`operations/${operation.id}`));
     expect(detail.status).toBe("completed");
     expect(detail.result).not.toBeNull();

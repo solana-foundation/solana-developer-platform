@@ -11,7 +11,7 @@ export function registerIntegrationPaths(registry: OpenAPIRegistry) {
     summary: "List integrations",
     operationId: "listIntegrations",
     description:
-      "Lists the providers this deployment publishes for your environment, whether you can use each one, and how each custody provider reaches you. Earn lists only the providers SDP offers. Availability is decided by the same rule that gates each provider's entry point, so a provider reported available is never refused for availability there, and one reported unavailable is refused with 403, or 503 when the deployment does not hold its credentials.",
+      "Lists providers for your environment and shows which you can use. Check `modes` and `setup` for custody providers and `available` for other providers.",
     security: [{ apiKeyAuth: [] }],
     responses: {
       200: {
