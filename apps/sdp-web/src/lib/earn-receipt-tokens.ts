@@ -616,8 +616,8 @@ interface EarnHoldingsRead {
   holdings: ReadonlyMap<string, EarnReceiptHolding>;
   /** A read is keyed and has neither answered nor failed yet. */
   pending: boolean;
-  /** Reads the holdings again. */
-  revalidate: () => Promise<unknown>;
+  /** Reads the holdings again; resolves when that read settles. */
+  revalidate: () => Promise<void>;
 }
 
 function useEarnHoldings(
@@ -664,23 +664,31 @@ function useEarnHoldingsRead(
     balances ?? [],
     cachedHoldings
   );
-  const revalidatedFor = useRef("");
+  const revalidate = useCallback(async () => {
+    await mutate();
+  }, [mutate]);
+  // The stale signature the last re-read answered for. State, not a ref, so the render that first
+  // sees a new mismatch already holds the total, before the effect starts its read.
+  const [revalidatedFor, setRevalidatedFor] = useState("");
   useEffect(() => {
-    const previous = revalidatedFor.current;
-    if (stale === previous) return;
-    revalidatedFor.current = stale;
+    if (stale === revalidatedFor) return;
+    setRevalidatedFor(stale);
     // A first failure records the balances it failed on; only a later change reads again.
-    if (stale === "" || (previous === "" && stale.startsWith(UNREAD_SIGNATURE))) return;
+    if (stale === "" || (revalidatedFor === "" && stale.startsWith(UNREAD_SIGNATURE))) return;
     void mutate();
-  }, [stale, mutate]);
+  }, [stale, revalidatedFor, mutate]);
+  // A mismatch no read has answered yet; one a read answered and left unmatched (shares in a
+  // pending withdrawal) stops holding once that read lands.
+  const rereadDue = stale !== "" && stale !== revalidatedFor;
   return {
     holdings,
-    // Also while a read is on its way for a token the holdings do not value yet (a first deposit
-    // into another strategy keeps the wallet's key), so the total never shows short of it.
+    // Also while a read is due or on its way for a token the holdings do not value at its
+    // current shares (a new receipt token, or a top-up), so the total never shows short of it.
     pending:
       key !== null &&
       error === undefined &&
-      (data === undefined || (isValidating && valuesShortOf(balances, cachedHoldings))),
-    revalidate: mutate,
+      (data === undefined ||
+        ((rereadDue || isValidating) && valuesShortOf(balances, cachedHoldings))),
+    revalidate,
   };
 }

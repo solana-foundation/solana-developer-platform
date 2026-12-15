@@ -373,14 +373,24 @@ describe("valued balances", () => {
       }
     );
     servePositions("15").mockReturnValueOnce(second);
+    const frames: { balances: CustodyWalletTokenBalance[]; valuing: boolean }[] = [];
     const { result, rerender } = renderHook(
-      ({ balances }) => useWalletValuedBalances("cwlt_one", balances),
+      ({ balances }) => {
+        const valued = useWalletValuedBalances("cwlt_one", balances);
+        frames.push(valued);
+        return valued;
+      },
       { wrapper: DashboardSWR, initialProps: { balances: [usdc, shares("15")] } }
     );
     await waitFor(() => expect(result.current.valuing).toBe(false));
+    const shownBefore = frames.length;
 
     rerender({ balances: [usdc, shares("20")] });
-    await waitFor(() => expect(result.current.valuing).toBe(true));
+    // No render shows the total without the receipt, not even the one before the read starts.
+    expect(
+      frames.slice(shownBefore).filter((frame) => !frame.valuing && !frame.balances[1]?.usdValue)
+    ).toEqual([]);
+    expect(result.current.valuing).toBe(true);
     await act(async () => release());
     await waitFor(() => expect(result.current.valuing).toBe(false));
     expect(result.current.balances[1]?.usdValue).toBe(20);
