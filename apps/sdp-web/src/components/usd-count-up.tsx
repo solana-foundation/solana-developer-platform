@@ -12,6 +12,9 @@ import {
 import { useLocale } from "@/i18n/provider";
 import { easeOutCubic } from "@/lib/easing";
 
+/** What the placeholder is as wide as: a typical total, drawn invisibly in the figure's font. */
+const PLACEHOLDER_DIGITS = "$000.00";
+
 /** How long the count runs. */
 const COUNT_UP_MS = 800;
 
@@ -109,7 +112,7 @@ export function UsdCountUp({ value }: { value: UsdFigure }) {
 /**
  * A dollar total that holds its place while a part of it is still reading, then counts up whole:
  * a total shown before its last part lands would jump when that part arrives. The placeholder
- * is a span sized in the figure's own font, so it sits in any line (a `<p>`, a table cell)
+ * is invisible sample digits in the figure's own font, so it sits in any line (a `<p>`, a table cell)
  * without moving what follows when the figure replaces it.
  *
  * @param props - The total's props.
@@ -130,11 +133,14 @@ export function UsdTotal({
   if (!pending) return <UsdCountUp value={value} />;
   return (
     <>
+      {/* Transparent sample digits size the block in the figure's own font, with no lengths. */}
       <span
         aria-hidden="true"
-        className="inline-block h-[0.9em] w-[4.5em] animate-pulse rounded-md bg-fill-strong align-[-0.1em] motion-reduce:animate-none"
+        className="animate-pulse rounded-md bg-fill-strong text-transparent select-none motion-reduce:animate-none"
         data-usd-total="pending"
-      />
+      >
+        {PLACEHOLDER_DIGITS}
+      </span>
       <span className="sr-only">{pendingLabel}</span>
     </>
   );

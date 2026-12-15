@@ -106,7 +106,7 @@ describe("UsdTotal", () => {
 
   it("holds its place while a part is reading, then counts up whole", () => {
     const { container, rerender } = render(total(true));
-    expect(container.textContent).toBe("Loading…");
+    expect(container.querySelector(".sr-only")?.textContent).toBe("Loading…");
     expect(container.querySelector('[data-usd-total="pending"]')).not.toBeNull();
 
     // The figure mounts once the total is whole, so it counts from zero rather than jumping.
