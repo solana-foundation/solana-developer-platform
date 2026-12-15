@@ -27,6 +27,7 @@ const feePaymentPort = z.custom<FeePaymentPort>(
     typeof value.providerId === "string" &&
     "getFeePayer" in value &&
     typeof value.getFeePayer === "function" &&
+    // biome-ignore lint/security/noSecrets: FeePaymentPort method name
     "signAsFeePayer" in value &&
     typeof value.signAsFeePayer === "function" &&
     "getSponsorshipConfiguration" in value &&

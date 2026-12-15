@@ -10,6 +10,7 @@ import { createVaultDeadline } from "./vault-deadline";
 import {
   isEarnPositionFeeSponsored,
   resolveVaultSponsorship,
+  vaultFeeModeSchema,
   vaultRentPayer,
 } from "./vault-sponsorship";
 
@@ -74,6 +75,18 @@ beforeEach(() => {
 });
 
 describe("resolveVaultSponsorship", () => {
+  it("checks provider packet allowances and caller fee payer addresses", () => {
+    const provider = { kind: "provider-executed", additionalTransactionBytes: 204 };
+    expect(vaultFeeModeSchema.parse(provider)).toEqual(provider);
+    for (const bytes of [-1, 0.1, undefined])
+      expect(
+        vaultFeeModeSchema.safeParse({ ...provider, additionalTransactionBytes: bytes }).success
+      ).toBe(false);
+    expect(
+      vaultFeeModeSchema.safeParse({ kind: "caller-provided", feePayer: "invalid" }).success
+    ).toBe(false);
+  });
+
   it("projects Fireblocks and owner positions as wallet-paid even when their strategy is eligible", async () => {
     const { env } = scope(MAINNET_KORA);
     await runInClusterScope({ projectId: "prj_1", environment: "production" }, async () => {
