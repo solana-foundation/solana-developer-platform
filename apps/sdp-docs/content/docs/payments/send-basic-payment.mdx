@@ -13,7 +13,7 @@ Pass `sourceCustodyWalletId` as the wallet's SDP `id` (`cwlt_…` from `GET /v1/
 
 ## Prerequisites
 
-- A custody wallet that holds the tokens you want to send, with a custody signer configured so SDP can sign for it.
+- A funded custody wallet that supports synchronous signing or a BYOK connection that supports [provider-submitted transfers](/docs/payments/concepts#transfer-execution). An async-only wallet on the synchronous path returns `400 BAD_REQUEST` with `details.reason` set to `async_custody_required`.
 - In the dashboard: a role that can send payments, and a contact to pay. Add contacts under **Payments** > **Contacts**.
 - With the API: a key holding the `transfers.execute` grant whose [wallet access](/docs/developing-with-sdp/manage-api-keys#wallet-access) includes the source wallet. SDP checks the grant at the route and the key's access to the wallet again when it signs.
 
@@ -68,7 +68,7 @@ const body = {
 
 <Step number={2} title="Execute the transfer">
 
-Submit the transfer. SDP signs with the source custody wallet and submits the transaction.
+Submit the transfer. For synchronous signing, SDP requests the signature and submits the transaction. For provider-submitted transfers, the provider handles approval and submission.
 
 <StepPanel>
 <Tabs items={["UI", "API"]} groupId="how-it-works">

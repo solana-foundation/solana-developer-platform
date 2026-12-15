@@ -134,6 +134,13 @@ export interface CustodyVault {
   hasSolanaWallet: boolean;
 }
 
+/** Only a match permits automatic accounting. A review can acknowledge differences
+ * in how the provider submitted the same instructions, never a change of authority. */
+export type AsyncExecutionComparison =
+  | { kind: "matched" }
+  | { kind: "envelope_mismatch"; feePayer: Address | null; lifetime: "blockhash" | null }
+  | { kind: "instruction_mismatch"; hasRequestedInstruction: boolean };
+
 /**
  * One custody provider: stateless functions that build requests and read answers in that
  * provider's vocabulary. A provider that cannot do something has no handler for it.
@@ -171,7 +178,7 @@ export interface CustodyProviderDefinition {
         TransactionMessageWithFeePayer &
         TransactionMessageWithLifetime,
       executed: TransactionMessage & TransactionMessageWithFeePayer & TransactionMessageWithLifetime
-    ): void;
+    ): AsyncExecutionComparison;
     create(send: Send, request: CreateProposalRequest): Promise<AsyncTransaction>;
     read(send: Send, ref: ProposalRef, wallet: WalletRef): Promise<AsyncTransaction | null>;
     cancel(send: Send, providerId: string): Promise<boolean>;

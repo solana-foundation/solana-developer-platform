@@ -26,6 +26,7 @@ import {
   UnattributedCallError,
 } from "#/outcome";
 import type {
+  AsyncExecutionComparison,
   CreateProposalRequest,
   CreateTransferRequest,
   CreateWalletRequest,
@@ -590,9 +591,9 @@ export function verifyAsyncTransactionExecution(
   executed: Parameters<
     NonNullable<CustodyProviderDefinition["asyncTransaction"]>["verifyExecution"]
   >[1]
-): void {
+): AsyncExecutionComparison {
   if (!hasCustodyDefinition(provider)) throw new UnattributedCallError({ kind: "rejected" }, null);
   const definition: CustodyProviderDefinition = CUSTODY_PROVIDER_DEFINITIONS[provider];
   if (!definition.asyncTransaction) throw new UnattributedCallError({ kind: "rejected" }, null);
-  definition.asyncTransaction.verifyExecution(requested, executed);
+  return definition.asyncTransaction.verifyExecution(requested, executed);
 }

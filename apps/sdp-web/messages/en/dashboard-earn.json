@@ -1289,6 +1289,7 @@
       "swapRemainder": "The swap and deposit execute in one transaction. Any extra swap output stays in your wallet.",
       "fees": "Fees",
       "networkFee": "Solana network fee",
+      "providerSetsNetworkFee": "Set by the custody provider",
       "walletPaysNetworkFee": "Paid by the source wallet",
       "partnerPaysNetworkFee": "Paid by a separate fee payer",
       "sdpPaysNetworkFee": "Paid by SDP",

@@ -303,20 +303,67 @@ nonce, or clear the reservation by hand.
 2. Record the evidence and the operator's decision in the incident. Use an
    access-controlled HTTPS link without credentials or signed query strings.
    Keep the original holds if any effect is uncertain.
-3. Choose one attestation from the table. Use the original signature and
+3. Choose one attestation below. Use the original signature and
    exact network fee in lamports from the finalized receipt for either
    receipt decision. Account for any fee even if the intended action had no
    effect on the position.
 
-| Attestation                | Evidence and safeguards                                                                                                                                                                                                                                                                                                                                   | Result                                                                                                                                                                   |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `confirmed_never_sent`     | For `dispatching`, wait until five minutes after the approval deadline. Independently confirm in the bound workspace by external ID that Fireblocks never accepted the request and the sender has stopped. A timeout, expired quote, or missing lookup alone is insufficient. The command repeats the lookup. Any provider record or read error stops it. | Marks the request unsent. The operation fails with `CUSTODY_NOT_SENT`, or ends cancelled for an existing owner cancellation.                                             |
-| `confirmed_no_earn_effect` | For a refused receipt, inspect finalized instructions, inner instructions, balances, shares, request account and events. Independently confirm no deposit, withdrawal, escrow change or redemption release occurred. The command rejects a matching execution, including a fee-only dispute.                                                              | Keeps the original signature and provider completion, records `operator_confirmed_no_effect` and closes the operation as failed.                                         |
-| `confirmed_landed_effect`  | For a refused receipt, confirm the intended effect, including the actual fee. SDP repeats finalized signer, payer, nonce and instruction checks. An operator may acknowledge the exact fee above the automatic ceiling. Changed instructions or authority cannot be waived.                                                                               | Records verified evidence and wakes the same observation-only attempt. The Earn worker must still record the movement, request or release and confirm domain settlement. |
+### Missing dispatch
+
+Use `confirmed_never_sent` only for a `dispatching` request at least five minutes
+past the approval deadline. Confirm that the sender has stopped. Independently
+verify in the bound workspace, by external ID, that Fireblocks never accepted
+the request. A timeout, expired quote or missing lookup alone is insufficient.
+The command repeats the lookup through the original binding. Any provider
+record or read error stops it.
+
+If the original API user was revoked or the credential is inactive, leave the
+reservation and Connection in place. Record the failed read and binding IDs
+in the incident. Escalate to custody on-call and the tenant's workspace
+administrator. Ask them to verify the external ID with Fireblocks support
+and restore read access through the original binding if authorized. Never
+substitute another credential, bypass a revocation or clear a hold manually.
+If access cannot be restored, keep the incident open for an audited recovery
+with the custody and Earn owners. The command cannot retire the dispatch.
+
+**This attestation is final.** The custody row becomes `failed`. The operation
+fails with `CUSTODY_NOT_SENT`, or ends cancelled for an existing owner cancellation.
+The worker stops polling. If the request appears **before** that commit, let
+the worker reconcile it. If it appears **afterwards**, stop new activity on
+the affected wallet and prevent any replacement or reuse of the request
+address. Escalate immediately to custody and Earn on-call and the workspace
+administrator. Preserve provider history, IDs, the audit entry and finalized
+chain evidence. Have the administrator reject a still-pending approval.
+Reconcile any landed effects, exposure, position and request ownership through
+an audited incident repair before resuming. The worker cannot reopen the row.
+
+### Refused receipt
+
+- `confirmed_no_earn_effect` requires independent evidence that no deposit,
+  withdrawal, escrow change or redemption release occurred. Check finalized
+  instructions, inner instructions, balances, shares, request account and
+  events. The command refuses if any approved instruction appears, including
+  among extra instructions or with changed privileges. Acceptance preserves
+  the signature and provider completion, records `operator_confirmed_no_effect`
+  and closes the operation as failed.
+- `confirmed_landed_effect` requires the intended effect, exact fee and matching
+  instructions, account roles and authority. The command verifies the finalized
+  receipt and wakes the same observation-only attempt. The Earn worker still
+  has to record the movement, request or release and confirm settlement.
+
+For a landed effect, `feeLamports` acknowledges the actual fee even above the
+automatic ceiling. If the fee payer changed, add `acknowledgedFeePayer` with
+the **executed** payer address. If the transaction used a recent blockhash in
+place of a durable nonce, add `"acknowledgedLifetime": "blockhash"`. Include
+both fields when both differ. Omit each field when that check matched.
+Missing, incorrect or unnecessary acknowledgements stop the command. The audit
+record includes every acknowledgement. An unreadable receipt stays held.
 
 For a changed transaction with possible financial effects, escalate the incident
 and preserve the holds. Never use a no-effect attestation to make a disputed
 position available. Fireblocks retains control of nonce management throughout.
+
+### Run the resolution command
 
 Prepare a private JSON file using the real values from the incident. This example
 shows a fee-only dispute. Omit `signature` and `feeLamports` for a missing dispatch.
@@ -353,8 +400,7 @@ holds commit together. A closed dispute cannot be resolved twice. Check the
 `maintenance` audit record for the `earn_operation` and follow the original
 operation. Verify exposure and cost basis, queued request or escrow tracking,
 and PDA ownership where applicable. A verified transaction can still have
-outstanding settlement. If the original request appears in Fireblocks, let the
-worker reconcile it.
+outstanding settlement.
 
 ## Legacy obligation check before rollout
 

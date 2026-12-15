@@ -1,5 +1,6 @@
 "use client";
 
+import { CUSTODY_PROVIDER_CAPABILITIES, isCustodyProvider } from "@sdp/types/custody";
 import type { EarnVaultPosition } from "@sdp/types/earn";
 import type { Operation } from "@sdp/types/operations";
 import { useCallback, useEffect } from "react";
@@ -38,9 +39,8 @@ const earnFundingWalletSchema = z.object({
   walletId: z.string(),
   publicKey: z.string(),
   /**
-   * Custody provider name, for display only. Optional and deliberately not an
-   * enum: it labels a badge, and a provider id this build has not heard of must
-   * not fail the row and disable deposits over a caption.
+   * The provider labels the wallet and its fee arrangement. An unfamiliar
+   * provider id must still leave the wallet usable.
    */
   provider: z.string().optional(),
   label: z.string().nullable(),
@@ -450,6 +450,33 @@ export function custodyWalletName(
     : walletDisplayName(wallet, shortenMarketAddress(wallet.publicKey));
 }
 
+function movementSource(
+  operation: Pick<Operation, "intent" | "result">,
+  position: Pick<EarnVaultPosition, "custodyWalletId"> | undefined
+) {
+  return operation.intent.kind === "earn.deposit"
+    ? operation.intent.source
+    : (operation.result?.source ??
+        (position === undefined ? undefined : { walletId: position.custodyWalletId }));
+}
+
+/** Read the existing wallet inventory without starting a balance refresh for a fee label. */
+export function useProviderSetsFee(operation: Operation, position?: EarnVaultPosition) {
+  const source = movementSource(operation, position);
+  const walletId = source && "walletId" in source ? source.walletId : undefined;
+  const { data } = useSWR<FundingWalletSnapshot>(
+    walletId && operation.terms.fees === null ? earnQueryKeys.fundingWallets() : null,
+    null
+  );
+  const provider =
+    operation.nextAction?.type === "sign_in_provider"
+      ? operation.nextAction.provider
+      : data?.wallets.find(({ id }) => id === walletId)?.provider;
+  if (provider === undefined || !isCustodyProvider(provider)) return false;
+  const capabilities = CUSTODY_PROVIDER_CAPABILITIES[provider];
+  return capabilities.supportsAsyncTransactions && !capabilities.supportsSynchronousSigning;
+}
+
 /**
  * The wallet an Earn movement moves, by the one rule Activity and Needs action name it by: a
  * deposit's source, or the source SDP recorded for a withdrawal, else its position's custody
@@ -468,11 +495,7 @@ export function earnMovementWallet(
   walletById: ReadonlyMap<string, EarnFundingWallet>,
   unknown: string
 ): string {
-  const source =
-    operation.intent.kind === "earn.deposit"
-      ? operation.intent.source
-      : (operation.result?.source ??
-        (position === undefined ? undefined : { walletId: position.custodyWalletId }));
+  const source = movementSource(operation, position);
   if (source === undefined) return unknown;
   if ("ownerAddress" in source) return shortenMarketAddress(source.ownerAddress);
   return custodyWalletName(source.walletId, walletById, unknown);
