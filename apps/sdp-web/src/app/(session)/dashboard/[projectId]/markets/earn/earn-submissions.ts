@@ -29,7 +29,8 @@ export interface EarnSubmission {
   readonly names: EarnSubmissionNames;
   /**
    * SDP's own pipeline is moving the work and its watch is live: the toast loads and the record's
-   * verb for it spins. False once it waits on a person or the provider, or the watch goes cold.
+   * verb for it spins. False once it waits on a person or the provider, the watch goes cold, or
+   * its reads stop.
    */
   readonly moving: boolean;
 }

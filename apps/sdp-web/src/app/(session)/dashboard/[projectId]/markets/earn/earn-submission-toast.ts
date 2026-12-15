@@ -25,6 +25,14 @@ export interface EarnSubmissionToast {
   readonly final: boolean;
 }
 
+/** How a submission's watch reads it now. */
+export interface EarnSubmissionWatch {
+  /** Its own watch still reads it, rather than only project-change hints. */
+  readonly live: boolean;
+  /** Its reads stopped, as when the feed no longer lists it, or fail: it shows the last state read. */
+  readonly readFailed: boolean;
+}
+
 const FINAL_KINDS = {
   landed: "success",
   failed: "error",
@@ -62,18 +70,19 @@ function isHttpsUrl(value: string): boolean {
  * The toast for a submission as it stands. It loads only while SDP's own pipeline moves the work
  * and its watch is live; waiting on a person (a custody approval, a wallet signature) or on the
  * provider, or once the watch has gone cold, it says the same in a toast that stays until it is
- * updated or dismissed, since a loading toast can be neither closed nor timed out.
+ * updated or dismissed, since a loading toast can be neither closed nor timed out. Once its reads
+ * stop or fail, that toast says the status could not be refreshed, as the record does.
  *
  * @param operation - The submission's operation, as last observed.
  * @param outcome - Its outcome (`earnDepositOutcome`, `earnWithdrawOutcome`).
- * @param live - Whether its watch still reads it on its own.
+ * @param watch - How its watch reads it now.
  * @param t - Translations.
  * @returns The toast to show.
  */
 export function earnSubmissionToast(
   operation: Operation,
   outcome: EarnSectionOutcome,
-  live: boolean,
+  watch: EarnSubmissionWatch,
   t: Translate
 ): EarnSubmissionToast {
   if (outcome.tone !== "pending") {
@@ -116,8 +125,17 @@ export function earnSubmissionToast(
       final: false,
     };
   }
+  if (watch.readFailed) {
+    return {
+      kind: "warning",
+      title: outcome.title,
+      note: t("DashboardEarn.core.refreshFailed"),
+      action: undefined,
+      final: false,
+    };
+  }
   return {
-    kind: live && isEarnSubmissionMoving(operation) ? "loading" : "info",
+    kind: watch.live && isEarnSubmissionMoving(operation) ? "loading" : "info",
     title: outcome.title,
     note: outcome.note,
     action: undefined,

@@ -19,15 +19,18 @@ const TOAST_ICONS = {
   loading: <ToastDot className="animate-pulse bg-info motion-reduce:animate-none" />,
 };
 
+/** A style that sets CSS custom properties, which React's `CSSProperties` leaves out. */
+type CustomPropertyStyle = CSSProperties & Record<`--${string}`, string>;
+
 /** sonner reads its surface from these properties, never from our tokens on its own: the card
  * paper our popovers sit on, as the design's toast sits on its popover's. */
-const TOASTER_SURFACE = {
+const TOASTER_SURFACE: CustomPropertyStyle = {
   "--normal-bg": "var(--surface-sunken)",
   "--normal-text": "var(--emph-xh)",
   "--normal-border": "var(--border-l)",
   "--border-radius": "var(--corner-card)",
   "--width": "336px",
-} as CSSProperties;
+};
 
 /**
  * The design's toast: a raised card with the state's dot, the title over a quieter note, an
@@ -36,9 +39,9 @@ const TOASTER_SURFACE = {
  */
 const TOAST_CLASS_NAMES = {
   toast:
-    "flex-wrap! items-start! gap-x-2! gap-y-2! font-sans! shadow-ring! [transition-duration:300ms]! [transition-timing-function:cubic-bezier(0.32,0.72,0,1)]!",
+    "flex-wrap! items-start! gap-x-2! gap-y-2! font-sans! shadow-ring! duration-300! [transition-timing-function:cubic-bezier(0.32,0.72,0,1)]!",
   icon: "mt-2! mr-0! ml-0! size-1.5! self-start",
-  content: "gap-1.5! grow-0! basis-[calc(100%-46px)]! min-w-0",
+  content: "gap-1.5! grow-0! basis-[calc(100%-2.875rem)]! min-w-0",
   title: "text-base! leading-6! font-medium! text-primary!",
   description: "text-body! font-normal! text-secondary!",
   actionButton:

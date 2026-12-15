@@ -52,7 +52,8 @@ function showToast(id: string, shown: EarnSubmissionToast, onDismiss: () => void
  * One submission's toast, kept current from the shared operations feed: the observer's batch and
  * the tab's change stream, which this watch retains like an open review does, so it adds no read
  * of its own. It loads while SDP moves the work, says what it waits on, and ends with how the work
- * landed. Leaving the project, or dismissing the toast, ends the watch quietly.
+ * landed; once the observer stops reading the work, it stops loading and says so. Leaving the
+ * project, or dismissing the toast, ends the watch quietly.
  *
  * @param props.submission - The accepted work and the names its toast uses.
  * @param props.projectId - The project the tab shows now.
@@ -70,20 +71,26 @@ export function EarnSubmissionToastWatch({
   const operationId = accepted.id;
   const toastId = earnSubmissionToastId(operationId);
   const elsewhere = submission.projectId !== projectId;
-  const { operation } = useEarnOperation(
+  const { operation, error } = useEarnOperation(
     elsewhere ? undefined : operationId,
     accepted,
     undefined,
     !elsewhere
   );
   const live = useLiveWatch();
+  // The error the record reads as "Status could not be refreshed": the observer stopped reading
+  // the work, or its reads fail.
+  const readFailed = Boolean(error);
   const observed = operation ?? accepted;
   const context = { ...submission.names, locale, t };
   const outcome =
     accepted.intent.kind === "earn.deposit"
       ? earnDepositOutcome(observed, context)
       : earnWithdrawOutcome(observed, context);
-  const shown = outcome === undefined ? undefined : earnSubmissionToast(observed, outcome, live, t);
+  const shown =
+    outcome === undefined
+      ? undefined
+      : earnSubmissionToast(observed, outcome, { live, readFailed }, t);
   const lastShown = useRef<string | null>(null);
   // `shown` is rebuilt every render; its words decide whether sonner hears of it again.
   const shownKey = shown === undefined ? null : JSON.stringify(shown);

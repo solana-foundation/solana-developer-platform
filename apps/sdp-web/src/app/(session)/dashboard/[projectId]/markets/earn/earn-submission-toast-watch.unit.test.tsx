@@ -16,17 +16,6 @@ import {
   resetEarnSubmissionsForTest,
 } from "./earn-submissions";
 
-vi.mock("sonner", () => ({
-  toast: {
-    loading: vi.fn(),
-    info: vi.fn(),
-    success: vi.fn(),
-    warning: vi.fn(),
-    error: vi.fn(),
-    dismiss: vi.fn(),
-  },
-}));
-
 const PROJECT = "prj_test_sandbox";
 const TOAST_ID = "earn-submission-deposit-1";
 const CONFIRMING = { type: "wait", reason: "Confirming" } as const;
@@ -35,16 +24,26 @@ const depositing = () => testEarnOperation({ status: "submitted", nextAction: CO
 
 /** What the shared feed reads for the operation now; the feed itself is not under test. */
 let observed: Operation = depositing();
+/** The read error the shared observer reports for it, if any. */
+let readError: Error | undefined;
 const watched = vi.fn<(id: string | undefined, foreground: boolean | undefined) => void>();
 
 beforeEach(() => {
   observed = depositing();
+  readError = undefined;
+  // sonner keeps its toasts in module state; here each call only records what the toaster shows.
+  vi.spyOn(toast, "loading").mockReturnValue(TOAST_ID);
+  vi.spyOn(toast, "info").mockReturnValue(TOAST_ID);
+  vi.spyOn(toast, "success").mockReturnValue(TOAST_ID);
+  vi.spyOn(toast, "warning").mockReturnValue(TOAST_ID);
+  vi.spyOn(toast, "error").mockReturnValue(TOAST_ID);
+  vi.spyOn(toast, "dismiss").mockReturnValue(TOAST_ID);
   vi.spyOn(earnOperations, "useEarnOperation").mockImplementation(
     (id, _initial, _onUpdated, foreground) => {
       watched(id, foreground);
       return {
         operation: observed,
-        error: undefined,
+        error: readError,
         refresh: async () => undefined,
         update: async () => undefined,
       };
@@ -130,6 +129,24 @@ describe("Earn submission toast", () => {
     expect(toast.info).toHaveBeenCalledExactlyOnceWith(
       "Depositing 250 USDC",
       expect.objectContaining({ id: TOAST_ID, duration: Number.POSITIVE_INFINITY })
+    );
+    expect(earnSubmissionsForTest()[0]?.moving).toBe(false);
+  });
+
+  it("stops loading once the observer stops reading the work, says so, and frees the verb", () => {
+    const { rerender } = renderWatch();
+    expect(earnSubmissionsForTest()[0]?.moving).toBe(true);
+
+    // Three reads that omit the work end its watch: the observer reports it unavailable.
+    readError = new Error("An operation observation is unavailable");
+    rerender(watch());
+    expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
+      "Depositing 250 USDC",
+      expect.objectContaining({
+        id: TOAST_ID,
+        description: "Status could not be refreshed. Showing the last known state.",
+        duration: Number.POSITIVE_INFINITY,
+      })
     );
     expect(earnSubmissionsForTest()[0]?.moving).toBe(false);
   });
