@@ -522,13 +522,18 @@ export function parseSubscriptionPlanDraftError(
   return z.enum(SUBSCRIPTION_PLAN_DRAFT_ERRORS).parse(message);
 }
 
+const subscriptionPlanDraftResultSchema = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), body: createSubscriptionPlanBodySchema }),
+  z.object({ ok: z.literal(false), error: z.enum(SUBSCRIPTION_PLAN_DRAFT_ERRORS) }),
+]);
+
+export type SubscriptionPlanDraftResult = z.infer<typeof subscriptionPlanDraftResultSchema>;
+
 /** The create body for the draft the form describes, or the first field it is missing. */
 export function buildCreateSubscriptionPlanBody(
   fields: SubscriptionPlanDraftFields,
   accounts: readonly SubscriptionCounterpartyAccountView[]
-):
-  | { ok: true; body: CreateSubscriptionPlanBody }
-  | { ok: false; error: SubscriptionPlanDraftError } {
+): SubscriptionPlanDraftResult {
   const result = subscriptionPlanDraftSchema(accounts).safeParse(fields);
   if (result.success) return { ok: true, body: result.data };
   return { ok: false, error: parseSubscriptionPlanDraftError(result.error.issues[0]?.message) };
