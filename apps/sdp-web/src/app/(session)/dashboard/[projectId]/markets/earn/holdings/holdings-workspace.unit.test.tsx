@@ -1583,9 +1583,7 @@ describe("EarnHoldingsWorkspace", () => {
       "$40.00"
     );
     expect(
-      screen.getByLabelText(
-        "USD stablecoins that can fund a strategy directly or through a Mainnet swap."
-      )
+screen.getByLabelText("USD stablecoins you can deposit into a strategy.")
     ).toBeTruthy();
     expect(screen.queryByText("$1,040.00")).toBeNull();
   });
