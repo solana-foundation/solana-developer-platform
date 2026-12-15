@@ -225,7 +225,8 @@ export async function acceptCurrentRedemptionReleaseWithin(
      ON CONFLICT (environment, request_address) DO UPDATE
        SET lease_token = EXCLUDED.lease_token, occupied = TRUE,
            expires_at = EXCLUDED.expires_at, last_valid_block_height = NULL
-     WHERE earn_vault_withdrawal_request_pda_leases.lease_token = EXCLUDED.lease_token
+     WHERE NOT earn_vault_withdrawal_request_pda_leases.custody_held
+       AND (earn_vault_withdrawal_request_pda_leases.lease_token = EXCLUDED.lease_token
        OR (NOT earn_vault_withdrawal_request_pda_leases.occupied
          AND earn_vault_withdrawal_request_pda_leases.last_valid_block_height IS NULL)
        OR (earn_vault_withdrawal_request_pda_leases.occupied AND EXISTS (
@@ -238,7 +239,7 @@ export async function acceptCurrentRedemptionReleaseWithin(
            AND request.token_mint = ? AND request.share_mint = ?
            AND request.request_address = EXCLUDED.request_address
            AND request.mechanism = 'operator_redemption'
-           AND request.status NOT IN (${sqlLiteralList(EARN_TERMINAL_VAULT_WITHDRAWAL_REQUEST_STATUSES)})))
+           AND request.status NOT IN (${sqlLiteralList(EARN_TERMINAL_VAULT_WITHDRAWAL_REQUEST_STATUSES)}))))
      RETURNING lease_token`,
     [
       scope.environment,

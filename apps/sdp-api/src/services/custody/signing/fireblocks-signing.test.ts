@@ -582,6 +582,27 @@ describe("Fireblocks executes asynchronously", () => {
       nextAction: { type: "wait" },
     });
     expect(cancellation.cancelRequestedAt).not.toBeNull();
+    expect(await operations.cancelPreparation(operationScope, claim.operation.id)).toEqual(
+      cancellation
+    );
+    // Simulate the prior revision's cleanup and release takeover after the build expires.
+    expect(
+      await db.execute("DELETE FROM earn_vault_withdrawal_request_reservations WHERE id = ?", [
+        buildId,
+      ])
+    ).toBe(0);
+    expect(
+      await db.execute(
+        "DELETE FROM earn_vault_withdrawal_request_pda_leases WHERE lease_token = ?",
+        [buildId]
+      )
+    ).toBe(0);
+    expect(
+      await db.execute(
+        "UPDATE earn_vault_withdrawal_request_pda_leases SET lease_token = 'replacement', occupied = TRUE WHERE lease_token = ? AND NOT occupied AND last_valid_block_height IS NULL",
+        [buildId]
+      )
+    ).toBe(0);
     const stopping = { ...input, allowCreate: false, cancelRequested: true };
     expect(await advanceAsyncCustodyTransaction(stopping)).toMatchObject({ status: "pending" });
     expect(

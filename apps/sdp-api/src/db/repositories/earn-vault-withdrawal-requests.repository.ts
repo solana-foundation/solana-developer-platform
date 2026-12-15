@@ -740,6 +740,12 @@ async function consumeWalletBuild(
   }
   if (build.action === "request") {
     await db
+      .prepare(
+        "UPDATE earn_vault_withdrawal_request_reservations SET custody_held = FALSE WHERE id = ? AND custody_held"
+      )
+      .bind(build.id)
+      .run();
+    await db
       .prepare(`DELETE FROM earn_vault_withdrawal_request_reservations WHERE id = ?`)
       .bind(build.id)
       .run();
@@ -786,7 +792,7 @@ async function promoteRequestAddressLease(
   const promoted = await db
     .prepare(
       `UPDATE earn_vault_withdrawal_request_pda_leases
-          SET lease_token = ?, expires_at = '9999-12-31T23:59:59.999Z',
+          SET lease_token = ?, custody_held = FALSE, expires_at = '9999-12-31T23:59:59.999Z',
               last_valid_block_height = NULL, occupied = TRUE
         WHERE environment = ? AND request_address = ?
           AND lease_token = ? AND NOT occupied
@@ -1926,7 +1932,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
         const candidates = await tx.queryMany<{ id: string }>(
           `SELECT r.id FROM earn_vault_withdrawal_request_reservations r
            JOIN earn_wallet_withdrawal_request_transactions b ON b.id = r.id
-           WHERE b.environment = ? AND b.consumed_action_id IS NULL AND b.last_valid_block_height < ?
+           WHERE b.environment = ? AND NOT r.custody_held AND b.consumed_action_id IS NULL AND b.last_valid_block_height < ?
            ORDER BY r.id FOR UPDATE OF r SKIP LOCKED`,
           [params.environment, params.currentBlockHeight]
         );

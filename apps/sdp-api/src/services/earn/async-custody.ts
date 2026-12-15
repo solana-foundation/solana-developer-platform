@@ -129,7 +129,7 @@ export function holdQueuedWithdrawalPdaLease(buildId: string) {
   return async (transaction: DatabaseExecutor) => {
     const db = asTransactionalClient(transaction);
     const reservation = await db.queryOne<{ id: string }>(
-      "SELECT id FROM earn_vault_withdrawal_request_reservations WHERE id = ? AND environment = ? FOR UPDATE",
+      "SELECT id FROM earn_vault_withdrawal_request_reservations WHERE id = ? AND environment = ? AND NOT custody_held FOR UPDATE",
       [buildId, currentClusterScope().environment]
     );
     if (reservation === null)
@@ -138,14 +138,14 @@ export function holdQueuedWithdrawalPdaLease(buildId: string) {
       });
     await db.execute(
       `UPDATE earn_vault_withdrawal_request_reservations
-       SET expires_at = ?, last_valid_block_height = NULL WHERE id = ? AND environment = ?`,
+       SET custody_held = TRUE, expires_at = ?, last_valid_block_height = NULL WHERE id = ? AND environment = ?`,
       ["9999-12-31T23:59:59.999Z", buildId, currentClusterScope().environment]
     );
     const changed = await db.execute(
       `UPDATE earn_vault_withdrawal_request_pda_leases
-          SET expires_at = ?, last_valid_block_height = NULL
-        WHERE lease_token = ? AND NOT occupied`,
-      ["9999-12-31T23:59:59.999Z", buildId]
+          SET custody_held = TRUE, expires_at = ?, last_valid_block_height = NULL
+        WHERE lease_token = ? AND environment = ? AND NOT occupied AND NOT custody_held`,
+      ["9999-12-31T23:59:59.999Z", buildId, currentClusterScope().environment]
     );
     if (changed !== 1)
       throw conflict("Queued withdrawal PDA lease is unavailable", {
@@ -161,21 +161,32 @@ export async function finishAsyncEarnExecution(
   claim: OperationClaim,
   row: CustodyAsyncTransactionRow
 ): Promise<void> {
-  if (claim.attempt.buildRef === null) return;
+  if (claim.attempt.buildRef?.kind !== "earn.queued_transaction") return;
+  const safe = await tx.queryOne(
+    `SELECT 1 FROM custody_async_transactions
+       WHERE id = ? AND external_id = ? AND organization_id = ? AND project_id = ? AND environment = ?
+         AND (status IN (${sqlLiteralList(CUSTODY_ASYNC_ENDED_STATUSES)}) OR verification_status = 'failed')`,
+    [row.id, claim.attempt.id, scope.organizationId, scope.projectId, scope.environment]
+  );
+  if (safe === null) return;
+  const key = [claim.attempt.buildRef.id, scope.environment];
+  await tx.execute(
+    `UPDATE earn_vault_withdrawal_request_reservations SET custody_held = FALSE
+     WHERE id = ? AND environment = ? AND custody_held`,
+    key
+  );
+  await tx.execute(
+    "DELETE FROM earn_vault_withdrawal_request_reservations WHERE id = ? AND environment = ?",
+    key
+  );
+  await tx.execute(
+    `UPDATE earn_vault_withdrawal_request_pda_leases SET custody_held = FALSE
+     WHERE lease_token = ? AND environment = ? AND NOT occupied AND custody_held`,
+    key
+  );
   await tx.execute(
     `DELETE FROM earn_vault_withdrawal_request_pda_leases
-      WHERE lease_token = ? AND environment = ? AND NOT occupied AND EXISTS (
-        SELECT 1 FROM custody_async_transactions execution
-        WHERE execution.id = ? AND execution.organization_id = ? AND execution.project_id = ?
-          AND execution.environment = ?
-          AND (execution.status IN (${sqlLiteralList(CUSTODY_ASYNC_ENDED_STATUSES)}) OR execution.verification_status = 'failed'))`,
-    [
-      claim.attempt.buildRef.id,
-      scope.environment,
-      row.id,
-      scope.organizationId,
-      scope.projectId,
-      scope.environment,
-    ]
+      WHERE lease_token = ? AND environment = ? AND NOT occupied`,
+    key
   );
 }
