@@ -2,6 +2,7 @@
 
 import { compareDecimalAmounts, decimalScale, isDecimalString } from "@sdp/solana/amount";
 import type { Counterparty, CounterpartyAccount } from "@sdp/types/counterparties";
+import { CUSTODY_PROVIDER_CAPABILITIES } from "@sdp/types/custody";
 import type {
   PaymentRecurringPaymentSchedulePreset,
   PaymentsDashboardWallet,
@@ -228,9 +229,16 @@ export function useRecurringPaymentCreate({
   const liveCounterparties =
     liveCounterpartiesResult === undefined ? counterpartiesResult : liveCounterpartiesResult;
 
-  const { liveWallets: availableWallets, liveWalletsError } = usePaymentsActionWallets(
-    wallets,
-    walletsError
+  const { liveWallets, liveWalletsError } = usePaymentsActionWallets(wallets, walletsError);
+
+  const availableWallets = useMemo(
+    () =>
+      liveWallets.filter(
+        (wallet) =>
+          wallet.provider === undefined ||
+          CUSTODY_PROVIDER_CAPABILITIES[wallet.provider].supportsSynchronousSigning
+      ),
+    [liveWallets]
   );
 
   const {
