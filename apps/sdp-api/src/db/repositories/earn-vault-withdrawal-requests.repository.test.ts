@@ -1888,6 +1888,32 @@ describe("Earn queued withdrawal repository", () => {
       });
     });
 
+    it("finalizes a verified cancel action while waiting for escrow closure evidence", async () => {
+      const { input } = await recoveryBuild();
+      const verified = { ...input, recoverFinalizedWalletBuild: false, chainFinalized: true };
+      const recorded = await repository.createSignedCancel(verified);
+      expect(recorded.action).toMatchObject({
+        status: "finalized",
+        confirmed_at: expect.any(String),
+        settled_at: expect.any(String),
+        signature: input.signature,
+      });
+      expect(recorded.request).toMatchObject({
+        status: "cancelling",
+        closing_signature: null,
+        cancel_signature: input.signature,
+      });
+      const unsettled = await repository.claimUnsettledActions({
+        environment: "sandbox",
+        limit: 10,
+      });
+      expect(unsettled.map((action) => action.id)).not.toContain(input.actionId);
+      await expect(repository.createSignedCancel(verified)).resolves.toMatchObject({
+        replayed: true,
+        action: { id: input.actionId, status: "finalized" },
+      });
+    });
+
     it("records the exact already-finalized body without reopening the request", async () => {
       const { request, input } = await recoveryBuild();
       await repository.advanceRequest({
