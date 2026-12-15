@@ -630,22 +630,7 @@ function EarnOperationTerms({
       </DetailRow>
       <EarnSwapRouteRow operation={operation} strategyName={strategyName} />
       <EarnWithdrawalRouteRow operation={operation} />
-      {operation.terms.estimate ? (
-        <DetailRow
-          label={
-            deposit ? (
-              <EarnSummaryLabel
-                label={t("DashboardEarn.core.youGet")}
-                hint={t("DashboardEarn.core.youGetHelp")}
-              />
-            ) : (
-              t("DashboardEarn.core.estimate")
-            )
-          }
-        >
-          {formatReviewAmount(operation.terms.estimate, shareMint, locale, t)}
-        </DetailRow>
-      ) : null}
+      <EarnEstimateRow operation={operation} shareMint={shareMint} />
       {tolerance === undefined ? null : (
         <DetailRow label={t("DashboardEarn.core.slippageTolerance")} fit="figure">
           {tolerance}
@@ -673,6 +658,43 @@ function EarnOperationTerms({
       ) : null}
       <EarnOperationCosts operation={operation} />
     </DetailList>
+  );
+}
+
+/** Pair the quoted shares with the amount going into the strategy, including after a swap. */
+export function EarnEstimateRow({
+  operation,
+  shareMint,
+}: {
+  operation: Operation;
+  shareMint: string | undefined;
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const { estimate, swap, inputAmount } = operation.terms;
+  if (!estimate) return null;
+  const amount = formatReviewAmount(estimate, shareMint, locale, t);
+  if (operation.intent.kind !== "earn.deposit" || estimate.mint !== shareMint) {
+    return <DetailRow label={t("DashboardEarn.core.estimate")}>{amount}</DetailRow>;
+  }
+  const deposit = swap?.depositAmount ?? inputAmount ?? operation.intent.amount;
+  return (
+    <DetailRow
+      fit="figure"
+      label={
+        <EarnSummaryLabel
+          label={t("DashboardEarn.core.estimatedShares")}
+          hint={t("DashboardEarn.core.estimatedSharesHelp")}
+        />
+      }
+    >
+      <span className="block tabular-nums">{amount}</span>
+      <span className="block text-meta text-secondary tabular-nums">
+        {t("DashboardEarn.core.sharesForDeposit", {
+          amount: formatReviewTokenQuantity(deposit, locale),
+        })}
+      </span>
+    </DetailRow>
   );
 }
 

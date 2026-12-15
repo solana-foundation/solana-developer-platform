@@ -47,7 +47,7 @@ export function WalletAddressQrButton({
         isOpen={isOpen}
         ariaLabel={t("DashboardCustody.addressQrTitle", { wallet: walletName })}
         onClose={() => setIsOpen(false)}
-        size="sm"
+        size="md"
       >
         {isOpen ? <AddressQrContent address={address} walletName={walletName} /> : null}
       </Modal>
@@ -81,8 +81,10 @@ function AddressQrContent({ address, walletName }: { address: string; walletName
           label={t("DashboardCustody.addressQrLabel", { wallet: walletName })}
         />
       </div>
+      {/* The medium dialog at the meta size fits a 44-character address (about 24em) on one line
+          beside its copy button; a phone breaks it into two even lines rather than overflow. */}
       <div className="flex w-full min-w-0 items-center justify-center gap-1">
-        <span className="min-w-0 break-all text-center text-body text-secondary tabular-nums">
+        <span className="min-w-0 break-all text-balance text-center text-meta text-secondary tabular-nums">
           {address}
         </span>
         <WalletAddressCopyButton address={address} />

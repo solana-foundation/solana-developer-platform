@@ -24,7 +24,10 @@ import {
 } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
-import { generateEarnPositionId } from "@/db/repositories/earn-movements.repository";
+import {
+  createPostgresEarnMovementsRepository,
+  generateEarnPositionId,
+} from "@/db/repositories/earn-movements.repository";
 import { createPostgresEarnOnboardingRepository } from "@/db/repositories/earn-onboarding.repository.postgres";
 import { badRequest, serviceUnavailable, vaultExposureCapExceeded } from "@/lib/errors";
 import { asyncTransactionFingerprint } from "@/services/custody/signing/async-transaction-execution";
@@ -38,6 +41,7 @@ import {
 } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
 import type { Env } from "@/types/env";
+import { reserveAsyncEarnDeposit } from "./async-custody";
 import { JupiterIntermediateAtaRequiredError } from "./jupiter-swap.service";
 import { submitPreparedStrategyTransaction } from "./strategy-transactions.service";
 import * as exposure from "./vault-exposure";
@@ -364,7 +368,7 @@ describe("shared asynchronous strategy ledger writer", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it.each([
-    ["an enforced cap", () => vaultExposureCapExceeded("Vault is exit-only")],
+    ["an enforced cap", () => vaultExposureCapExceeded(VAULT)],
     ["unreadable exposure", () => serviceUnavailable("Vault exposure is unavailable")],
   ])("records observed deposit bytes despite %s without broadcasting", async (_name, refusal) => {
     const built = await buildDepositRow(depositInput());
@@ -490,6 +494,22 @@ describe("shared asynchronous strategy ledger writer", () => {
         JSON.stringify({ slot: "1500", blockTime: "1710000000" }),
       ]
     );
+    const reserve = reserveAsyncEarnDeposit(
+      env,
+      { organizationId: ORG, projectId: PROJECT },
+      built.id
+    );
+    await runInClusterScope({ projectId: PROJECT, environment: "sandbox" }, () =>
+      db.transaction((tx) => reserve(tx, "verified_deposit"))
+    );
+    const ledger = createPostgresEarnMovementsRepository(db);
+    const exposureAmount = () =>
+      ledger.sumVaultDepositExposure({
+        environment: built.environment,
+        provider: built.provider,
+        vaultAddress: built.vault_address,
+      });
+    expect(await exposureAmount()).toBe(built.amount_requested);
     clusterRpc.answer("getBlockHeight", 10_000);
     clusterRpc.respond("getSignatureStatuses", () => signatureStatusesReplyAt(10_000, [null]));
     const readCount = clusterRpc.calls.length;
@@ -497,10 +517,12 @@ describe("shared asynchronous strategy ledger writer", () => {
     const result = await submit();
     expect(result.movement).toMatchObject({ status: "finalized", signature });
     expect(result.movement.settled_at).not.toBeNull();
+    expect(await exposureAmount()).toBe(built.amount_requested);
     await expect(submit()).resolves.toMatchObject({
       replayed: true,
       movement: { id: result.movement.id, status: "finalized", signature },
     });
+    expect(await exposureAmount()).toBe(built.amount_requested);
     expect(clusterRpc.calls).toHaveLength(readCount);
     expect(broadcastVaultTransaction).not.toHaveBeenCalled();
   });

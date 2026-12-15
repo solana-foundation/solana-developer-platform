@@ -1713,14 +1713,23 @@ all API keys in the project share the allowance. Each successful preparation
 counts in `amount.mint` units, including swap-funded and unsigned deposits.
 Replaying a preparation with the same `Idempotency-Key` adds no volume.
 
-The vault exposure cap measures the amount going into the vault, in its
-deposit token. For a swap-funded deposit, that's `terms.swap.depositAmount`.
-
 A deposit that would exceed an enforced partner limit returns
 `409 PARTNER_DEPOSIT_LIMIT` before you receive a transaction to sign.
 Retry with the same `Idempotency-Key` and body once capacity is available.
 A usage lookup failure returns `503` when SDP enforces the limit. Preparation
 continues if the limit runs in shadow mode. Withdrawals bypass the limit.
+
+The vault exposure cap counts deposits across all organizations in the vault's
+deposit token. For a swap-funded deposit, that's `terms.swap.depositAmount`.
+Pending deposits count in full. Once SDP verifies a finalized withdrawal
+payout in that token, it subtracts the payout from the same position's
+deposits that settled before the withdrawal request. The result stops at
+zero. Recovering shares frees no room.
+
+If your deposit would exceed an enforced vault cap, preparation returns
+`409 VAULT_EXPOSURE_CAP`. Try a smaller amount or wait for capacity.
+SDP [checks again](/docs/earn/integration-details#retries-and-idempotency)
+before broadcasting or requesting provider execution. You can still withdraw.
 
 ## Review
 
@@ -36294,13 +36303,15 @@ Where an issuer requires wallet eligibility, SDP checks the sender at preparatio
 
 For custody wallets, feeSponsored describes a direct deposit. Funding swaps qualify separately. Sponsorship covers the network fee and eligible account rent. Trading fees still apply. Check terms.fees for the payer when quoted. Sponsored swaps use only approved venues. If no eligible route fits, preparation fails without switching the fee to the wallet. If SDP can't verify the route, preparation returns 503.
 
-If either instruction fails on-chain, both roll back. The network can still charge its transaction fee. A funding swap on devnet returns 400 BAD_REQUEST with details.reason swap_requires_mainnet before contacting Jupiter. Other swap funding refusals can report invalid_swap_amount, swap_route_unavailable, atomic_swap_route_unavailable, atomic_swap_deposit_too_large, or slippage_exceeded in details.reason. Use a valid token amount, select a different funding token, or use the strategy's deposit token. For a slippage refusal, get a fresh quote. Provider outages return 503. The vault exposure cap measures the amount going into the vault, in the strategy's deposit token.
+If either instruction fails on-chain, both roll back. The network can still charge its transaction fee. A funding swap on devnet returns 400 BAD_REQUEST with details.reason swap_requires_mainnet before contacting Jupiter. Other swap funding refusals can report invalid_swap_amount, swap_route_unavailable, atomic_swap_route_unavailable, atomic_swap_deposit_too_large, or slippage_exceeded in details.reason. Use a valid token amount, select a different funding token, or use the strategy's deposit token. For a slippage refusal, get a fresh quote. Provider outages return 503.
+
+The vault exposure cap counts deposits across all organizations, including pending deposits, in the strategy's deposit token. Once SDP verifies a finalized payout in that token, it reduces only deposits on that position that settled before the withdrawal request, down to zero. If a deposit would exceed an enforced cap, preparation returns 409 VAULT_EXPOSURE_CAP. SDP checks again before broadcasting or requesting provider execution. A refusal then reports DEPOSIT_REFUSED on the operation. You can still withdraw.
 
 On a production project, a deposit the organization's declared jurisdiction doesn't admit returns 403 FORBIDDEN with details.reason region_unavailable. details.jurisdictionReason says why: jurisdiction_undeclared (the organization declared no jurisdiction), jurisdiction_prohibited (the provider's terms exclude it), jurisdiction_sanctioned, or terms_unreviewed (SDP has not reviewed the provider's terms). Withdrawals never check jurisdiction.
 
 When SDP configures a deposit limit for a project and input mint, the allowance covers all API keys in the project. Each committed owner-address preparation counts once in the rolling window, even if it is never signed. Idempotent replay does not add volume. A deposit that would exceed an enforced limit returns 409 PARTNER_DEPOSIT_LIMIT before SDP returns a transaction to sign. If SDP cannot read usage for an enforced limit, preparation returns 503. With a shadow limit, preparation continues.
 
-Use the funding token's precision. Invalid amounts and deposits below the provider minimum or above the vault's remaining capacity return 400 BAD_REQUEST. Kamino checks the deposit after fees and share rounding. Jupiter Lend requires at least 0.00001 USDC or USDT. A protected deposit must yield a positive minimum share amount.
+Use the funding token's precision. Invalid amounts and deposits below the provider minimum or above the provider's remaining capacity return 400 BAD_REQUEST. Kamino checks the deposit after fees and share rounding. Jupiter Lend requires at least 0.00001 USDC or USDT. A protected deposit must yield a positive minimum share amount.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 

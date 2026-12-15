@@ -3,7 +3,8 @@ import { InfoHint } from "@sdp/ui/info-hint";
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { Fragment, type ReactNode } from "react";
 import { TokenMark } from "@/components/token-mark";
-import { useTranslations } from "@/i18n/provider";
+import { useLocale, useTranslations } from "@/i18n/provider";
+import { formatNetEarningsUsd } from "./earn-format";
 import { EARN_SUMMARY_FIGURE, EARN_SUMMARY_LABEL } from "./earn-summary-layout";
 
 /**
@@ -16,6 +17,26 @@ export interface EarnSummaryStat {
   value: ReactNode;
   hint?: string;
   refreshing?: boolean;
+}
+
+/** Keep the Markets and Strategies figures and their accessible hints in sync. */
+export function useNetEarningsStat(
+  earnedUsd: string | undefined,
+  refreshing: boolean
+): EarnSummaryStat {
+  const t = useTranslations();
+  const locale = useLocale();
+  // A refresh withholds the previous amount from the hint as well as the row.
+  const earnings = refreshing ? undefined : formatNetEarningsUsd(earnedUsd, locale);
+  return {
+    id: "earned",
+    label: t("DashboardMarkets.overview.netEarnings"),
+    value: earnings?.display ?? "—",
+    hint: earnings
+      ? t("DashboardMarkets.overview.earnedCaption", { amount: earnings.exact })
+      : t("DashboardMarkets.overview.earnedUnavailable"),
+    refreshing,
+  };
 }
 
 /**

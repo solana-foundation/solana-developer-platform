@@ -688,6 +688,7 @@ describe("Earn deposit section", () => {
       expect(await screen.findByText("Swap 100 USDT to 99.9097 USDC on Jupiter")).toBeDefined();
       expect(screen.getByText("1 USDT ≈ 0.999097 USDC")).toBeDefined();
       expect(screen.getByText("Deposit 99.889719 USDC into Steakhouse USDC")).toBeDefined();
+      expect(screen.getByText("For 99.889719 USDC")).toBeDefined();
       expect(screen.getByRole("button", { name: "Deposit 100 USDT" })).toBeDefined();
       expect(
         screen.getByText(
@@ -972,7 +973,7 @@ describe("Earn deposit review", () => {
     expect(labels).toEqual([
       "Route",
       "Quoted rate",
-      "You get",
+      "Estimated shares",
       "Slippage tolerance",
       "Minimum shares received",
       "Solana network fee",
@@ -985,6 +986,7 @@ describe("Earn deposit review", () => {
       "Deposit 9.98 USDC into Steakhouse USDC",
     ]);
     expect(screen.getByText("9.5 shares")).toBeDefined();
+    expect(screen.getByText("For 9.98 USDC")).toBeDefined();
     expect(screen.getByText("9.4 shares")).toBeDefined();
     const consent = screen.getByText(
       "Kamino runs this strategy, not SDP. By depositing, Acme confirms it is based in the United States and may hold this product there."
@@ -1138,6 +1140,8 @@ describe("Earn deposit review", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
     // The quoted terms read beside the fields, which stay as entered.
     expect(await screen.findByText("9.5 shares")).toBeDefined();
+    expect(screen.getByText("For 10 USDC")).toBeDefined();
+    expect(screen.getByRole("button", { name: /One share can be worth/ })).toBeDefined();
     expect(screen.getByText("9.4 shares")).toBeDefined();
     expect(screen.getByLabelText<HTMLInputElement>("Amount").value).toBe("10");
     mocks.submit.mockResolvedValue(
