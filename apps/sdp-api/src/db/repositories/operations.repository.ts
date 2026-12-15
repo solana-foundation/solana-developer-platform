@@ -1141,13 +1141,15 @@ export function createOperationsRepository(db: DatabaseClient) {
       });
     },
 
-    /** The durable custody claim already exists; hold cancellation's lock across its bounded create. */
-    async withClaimLock<T>(
+    /** Check the current operation lease and cancellation in the same transaction as dispatch. */
+    async assertAsyncDispatchAllowed(
+      tx: DatabaseExecutor,
       scope: OperationScope,
-      claim: OperationClaim,
-      work: (operation: Operation) => Promise<T>
-    ): Promise<T> {
-      return db.transaction(async (tx) => work((await requireClaim(tx, scope, claim)).operation));
+      claim: OperationClaim
+    ): Promise<void> {
+      const { operation } = await requireClaim(tx, scope, claim);
+      if (operation.cancelRequestedAt !== null)
+        throw conflict("Custody execution was cancelled before dispatch");
     },
 
     /**

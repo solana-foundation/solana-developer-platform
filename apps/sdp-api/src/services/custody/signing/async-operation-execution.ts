@@ -18,7 +18,6 @@ import { createOperationsService } from "@/services/operations.service";
 import type { Env } from "@/types/env";
 import { custodyApprovalInstructions } from "./approval-instructions";
 import {
-  AsyncTransactionNotSentError,
   advanceAsyncCustodyTransaction,
   type CustodyAsyncTransactionHandle,
 } from "./async-transaction-execution";
@@ -124,21 +123,11 @@ export async function advanceAsyncOperation(input: {
     // lookup tables close, so they persist beside the prepared build.
     resolvedLookupAccounts = await resolveRequestedLookupTables(input.unsignedTransaction);
   }
-  const dispatchHandle: CustodyAsyncTransactionHandle = {
-    ...handle,
-    create: (...args) =>
-      service.repository.withClaimLock(scope, claim, async (current) => {
-        if (current.cancelRequestedAt !== null)
-          throw new AsyncTransactionNotSentError(
-            conflict("Custody execution was cancelled before dispatch")
-          );
-        return handle.create(...args);
-      }),
-  };
   const progress = () =>
     advanceAsyncCustodyTransaction({
       repository,
-      handle: dispatchHandle,
+      handle,
+      authorizeWithin: (tx) => service.repository.assertAsyncDispatchAllowed(tx, scope, claim),
       externalId: claim.attempt.id,
       transaction: getTransactionDecoder().decode(
         getBase64Encoder().encode(input.unsignedTransaction)

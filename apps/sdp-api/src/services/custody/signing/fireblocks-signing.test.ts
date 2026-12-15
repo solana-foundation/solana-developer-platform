@@ -183,6 +183,7 @@ async function setup(walletId: string) {
     custodyWalletId: walletId,
     transaction: transaction(),
     approvalDeadline: new Date(Date.now() + 60_000),
+    authorizeWithin: async () => {},
     allowCreate: true,
     cancelRequested: false,
     resolvedLookupAccounts: {},
@@ -327,7 +328,7 @@ describe("Fireblocks executes asynchronously", () => {
     const claimed = await input.repository.claim(row);
     assert.isNotNull(claimed);
     expect((await totals()).get(positionId)?.unsettledMovementCount).toBe(1);
-    const dispatching = await input.repository.beginCreate(claimed);
+    const dispatching = await input.repository.beginCreate(claimed, input.authorizeWithin);
     assert.isNotNull(dispatching);
     expect((await totals()).get(positionId)?.unsettledMovementCount).toBe(1);
     await input.repository.observe(dispatching, {
@@ -365,8 +366,13 @@ describe("Fireblocks executes asynchronously", () => {
     ).toBe(1);
   });
 
-  it.each(["cancellation", "lease expiry"] as const)(
-    "refuses an unsent create when %s wins before the operation lock",
+  it.each([
+    "cancellation",
+    "lease expiry",
+    "cancel during preflight",
+    "cancel during POST",
+  ] as const)(
+    "orders %s at the committed dispatch fence without locking over HTTP",
     async (stop) => {
       const db = getDb(env);
       const operations = createOperationsRepository(db);
@@ -410,6 +416,20 @@ describe("Fireblocks executes asynchronously", () => {
       if (stop === "cancellation")
         await operations.cancelPreparation(operationScope, record.operation.id);
       expect(claim.operation.cancelRequestedAt).toBeNull();
+      const previous = providerFetch.getMockImplementation();
+      assert.isDefined(previous);
+      providerFetch.mockImplementation(async (...args) => {
+        const request = new Request(...args);
+        const path = safeProxyRequest(request)?.path;
+        if (
+          (stop === "cancel during preflight" && path?.includes("addresses_paginated")) ||
+          (stop === "cancel during POST" &&
+            path === "/v1/transactions" &&
+            request.method === "POST")
+        )
+          await operations.cancelPreparation(operationScope, record.operation.id);
+        return previous(...args);
+      });
       const advancing = advanceAsyncOperation({
         env,
         scope: operationScope,
@@ -440,12 +460,22 @@ describe("Fireblocks executes asynchronously", () => {
           code: "CONFLICT",
           details: { reason: "stale_operation_claim" },
         });
-      else await advancing;
+      else if (stop === "cancel during POST") {
+        await expect(advancing).resolves.toMatchObject({
+          status: "awaiting_signature",
+          cancelRequestedAt: expect.any(String),
+          nextAction: { type: "wait" },
+        });
+        expect(await input.repository.get(claim.attempt.id)).toMatchObject({ status: "pending" });
+        return;
+      } else await advancing;
       expect(await input.repository.get(claim.attempt.id)).toMatchObject({
         status: "failed",
         error: "not_sent",
       });
-      expect(providerFetch).not.toHaveBeenCalled();
+      expect(providerFetch.mock.calls.some((call) => new Request(...call).method === "POST")).toBe(
+        false
+      );
     }
   );
 
@@ -650,7 +680,7 @@ describe("Fireblocks executes asynchronously", () => {
         error: stop === "cancel" ? "not_sent" : "approval_expired",
       });
       // A suspended original dispatcher loses its CAS and cannot enter create after recovery ends it.
-      expect(await input.repository.beginCreate(claimed)).toBeNull();
+      expect(await input.repository.beginCreate(claimed, input.authorizeWithin)).toBeNull();
       expect(providerFetch).not.toHaveBeenCalled();
     }
   );
@@ -666,10 +696,10 @@ describe("Fireblocks executes asynchronously", () => {
     await expect(retire()).rejects.toThrow(
       "Open async custody execution still needs this Connection"
     );
-    const dispatching = await input.repository.beginCreate(claimed);
+    const dispatching = await input.repository.beginCreate(claimed, input.authorizeWithin);
     assert.isNotNull(dispatching);
     expect(dispatching.status).toBe("dispatching");
-    expect(await input.repository.beginCreate(claimed)).toBeNull();
+    expect(await input.repository.beginCreate(claimed, input.authorizeWithin)).toBeNull();
     await input.repository.refused(claimed, "not_sent");
     await expect(retire()).rejects.toThrow(
       "Open async custody execution still needs this Connection"
@@ -690,7 +720,7 @@ describe("Fireblocks executes asynchronously", () => {
     const prepared = await prepareExecution(input);
     const claimed = await input.repository.claim(prepared);
     assert.isNotNull(claimed);
-    assert.isNotNull(await input.repository.beginCreate(claimed));
+    assert.isNotNull(await input.repository.beginCreate(claimed, input.authorizeWithin));
     vi.spyOn(Date, "now").mockReturnValue(input.approvalDeadline.getTime());
     expect(await advanceAsyncCustodyTransaction({ ...input, cancelRequested: true })).toMatchObject(
       {
@@ -714,11 +744,13 @@ describe("Fireblocks executes asynchronously", () => {
   it("accepts explicit proof that the deadline passed after the fence but before the POST", async () => {
     const input = await setup(BYOK_WALLET);
     const begin = input.repository.beginCreate.bind(input.repository);
-    vi.spyOn(input.repository, "beginCreate").mockImplementationOnce(async (row) => {
-      const dispatching = await begin(row);
-      vi.spyOn(Date, "now").mockReturnValue(input.approvalDeadline.getTime());
-      return dispatching;
-    });
+    vi.spyOn(input.repository, "beginCreate").mockImplementationOnce(
+      async (row, authorizeWithin) => {
+        const dispatching = await begin(row, authorizeWithin);
+        vi.spyOn(Date, "now").mockReturnValue(input.approvalDeadline.getTime());
+        return dispatching;
+      }
+    );
     expect(await advanceAsyncCustodyTransaction(input)).toMatchObject({
       status: "failed",
       error: "approval_expired",

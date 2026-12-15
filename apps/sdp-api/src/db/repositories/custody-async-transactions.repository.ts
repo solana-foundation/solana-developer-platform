@@ -166,15 +166,22 @@ export class CustodyAsyncTransactionsRepository {
   }
 
   /** Commit immediately before the provider POST. A lost claim can never send. */
-  async beginCreate(row: CustodyAsyncTransactionRow): Promise<CustodyAsyncTransactionRow | null> {
-    return this.advanceDispatch(row, "claimed");
+  async beginCreate(
+    row: CustodyAsyncTransactionRow,
+    authorizeWithin: (tx: DatabaseExecutor) => Promise<void>
+  ): Promise<CustodyAsyncTransactionRow | null> {
+    return this.db.transaction(async (tx) => {
+      await authorizeWithin(tx);
+      return this.advanceDispatch(row, "claimed", tx);
+    });
   }
 
   private async advanceDispatch(
     row: CustodyAsyncTransactionRow,
-    from: keyof typeof CUSTODY_ASYNC_DISPATCH_TARGET
+    from: keyof typeof CUSTODY_ASYNC_DISPATCH_TARGET,
+    tx: DatabaseExecutor = this.db
   ): Promise<CustodyAsyncTransactionRow | null> {
-    const changed = await this.db.queryOne<Record<string, unknown>>(
+    const changed = await tx.queryOne<Record<string, unknown>>(
       `UPDATE custody_async_transactions SET status = ?, version = version + 1, updated_at = now()
        WHERE organization_id = ? AND project_id = ? AND environment = ?
        AND external_id = ? AND version = ? AND status = ? RETURNING *`,

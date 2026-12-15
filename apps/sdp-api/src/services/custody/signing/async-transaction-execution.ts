@@ -50,7 +50,7 @@ export interface CustodyAsyncTransactionHandle {
     externalId: string,
     transaction: Transaction,
     approvalDeadline: Date,
-    /** Called immediately before a provider mutation, never during preflight or operation-lock acquisition. */
+    /** Called immediately before a provider mutation, after all network preflight. */
     beforeDispatch: () => Promise<void>
   ): Promise<AsyncTransaction>;
   read(
@@ -84,6 +84,8 @@ export async function advanceAsyncCustodyTransaction(input: {
   externalId: string;
   transaction: Transaction;
   approvalDeadline: Date;
+  /** Runs inside the dispatch transaction. Never hold the lock over provider calls. */
+  authorizeWithin: (tx: DatabaseExecutor) => Promise<void>;
   allowCreate: boolean;
   cancelRequested: boolean;
   /** Lookup-table contents kept beside the row, for verifying the requested message after its tables close. */
@@ -126,7 +128,8 @@ export async function advanceAsyncCustodyTransaction(input: {
       return requireRow(repo, input.externalId);
     }
     const claimed = await repo.claim(row);
-    if (claimed !== null) return submitClaimedTransaction(repo, input.handle, claimed);
+    if (claimed !== null)
+      return submitClaimedTransaction(repo, input.handle, claimed, input.authorizeWithin);
     row = await requireRow(repo, input.externalId);
   }
   switch (row.status) {
@@ -156,7 +159,8 @@ export async function advanceAsyncCustodyTransaction(input: {
 async function submitClaimedTransaction(
   repository: CustodyAsyncTransactionsRepository,
   handle: CustodyAsyncTransactionHandle,
-  row: CustodyAsyncTransactionRow
+  row: CustodyAsyncTransactionRow,
+  authorizeWithin: (tx: DatabaseExecutor) => Promise<void>
 ) {
   // Only act on the exact version this dispatcher won. An observation or cancellation
   // that wins concurrently must survive even a definitive refusal from this caller.
@@ -169,7 +173,7 @@ async function submitClaimedTransaction(
       decode(row),
       row.approval_deadline,
       async () => {
-        const dispatching = await repository.beginCreate(row);
+        const dispatching = await repository.beginCreate(row, authorizeWithin);
         if (dispatching === null)
           throw new AsyncTransactionNotSentError(conflict("Custody dispatch claim changed"));
         owned = dispatching;
