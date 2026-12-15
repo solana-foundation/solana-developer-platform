@@ -1,22 +1,18 @@
 ---
 title: Go to mainnet
-description: Request mainnet access, connect your own custody account, and go live.
+description: Request mainnet access, set up production credentials and test a payment.
 icon: Rocket
 breadcrumbParent: /docs
 ---
 
-You build in the Devnet sandbox at platform-devnet.solana.com. Mainnet runs on
-[platform.solana.com](https://platform.solana.com/dashboard), with its own
-accounts, organizations, and API keys. The SDP team must approve your
-organization there before it can use mainnet.
+Mainnet needs a separate account, organization and API key. Start with
+[the sandbox](/docs/guides/setup-organization) to test without real funds.
 
 ## 1. Request mainnet access
 
-On platform.solana.com, click **Create account** and create your organization,
-as you did in the sandbox; see [Set up your workspace](/docs/guides/setup-organization).
-Until SDP approves it, the organization opens on a page that says it isn't on
-mainnet yet. An **organization admin** clicks **Request mainnet access** there;
-anyone else asks an admin.
+On [platform.solana.com](https://platform.solana.com/dashboard), click
+**Create account** and create your organization. An organization admin
+must click **Request mainnet access**.
 
 Select your organization's registered **Country or region** and click
 **Continue**. Contact the SDP team to change it after submission.
@@ -25,31 +21,29 @@ Select your organization's registered **Country or region** and click
 
 Under **About you**, say whether you have a contact at the Solana Foundation. If
 you choose **Yes**, enter their `@solana.org` email. Optionally describe what
-you're building in up to 150 characters, then click **Continue**. The SDP team
-reads both when it reviews your request.
+you're building in up to 150 characters. Click **Continue**.
 
 [![The About you step, with Yes selected for a Solana Foundation contact and a short description of what the organization is building](/images/go-to-mainnet/02b-about-you.png)](/docs/images/go-to-mainnet/02b-about-you.png)
 
 Read the **Terms and Conditions** to the end, accept them on your organization's
-behalf, and click **Send request**. **Request sent** confirms submission; the
-page says the request is in review until approval.
+behalf and click **Send request**. **Request sent** means review is pending.
 
 [![Request sent confirmation, with SDP review still pending](/images/go-to-mainnet/request-sent.png)](/docs/images/go-to-mainnet/request-sent.png)
 
-If you see **Request not sent**, click **Send request again**; your details are
-saved. If requests aren't open, contact the SDP team.
+If you see **Request not sent**, click **Send request again**. SDP saves
+your details. If requests aren't open, contact the SDP team.
 
 ## 2. Open your production project
 
-SDP emails you once mainnet is on. Sign in to platform.solana.com again: the
-dashboard opens your production project (by default, **Default Production
-Project**) on `mainnet-beta`. Wallets, provider connections, and API keys from
-the sandbox don't carry over; set them up again here.
+After approval, sign in again and open **Default Production Project** on
+`mainnet-beta`. Sandbox wallets, provider connections and API keys don't
+carry over.
 
 ## 3. Connect your custody provider account
 
-Production runs on your own provider account. Open **Wallets**, click
-**Create wallet**, and choose a provider.
+For custody wallets, production requires your own provider account.
+Open **Wallets**, click **Create wallet** and choose a provider.
+If your integration doesn't use custody, [create a production key](#4-create-a-production-api-key).
 
 <CustodyProviderGuides />
 
@@ -71,10 +65,9 @@ the summary. Click **Create key**.
 
 [![API key review showing Production, selected permissions, and the Treasury wallet](/images/go-to-mainnet/05-production-api-key.png)](/docs/images/go-to-mainnet/05-production-api-key.png)
 
-Copy the key to your secret manager; it's shown once. Replace your backend's
-sandbox key, and point it at `https://sdp-api.solana.com` instead of
-`https://sdp-api-devnet.solana.com`. See
-[API key grants and wallet access](/docs/developing-with-sdp/manage-api-keys).
+Save the key in your secret manager. It's shown once. Configure your
+production backend with this key and `https://sdp-api.solana.com`.
+See [API key grants and wallet access](/docs/developing-with-sdp/manage-api-keys).
 
 ## 5. Fund your wallet with mainnet USDC
 
@@ -86,10 +79,11 @@ is `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`.
 Use `"token": "USDC"` in transfer requests so SDP selects the mint for your network.
 Replace any hardcoded devnet mint addresses.
 
-SDP sponsors network fees and recipient token-account rent for transfers it
-signs from your Privy wallet. Fund it with USDC; no SOL is needed for those fees.
-Sponsorship limits apply. If sponsorship is unavailable, SDP refuses the transfer
-instead of charging your wallet.
+For eligible Privy transfers, SDP covers the network fee and rent for new
+recipient token accounts. If sponsorship is unavailable, the transfer
+fails without charging your wallet. For provider-submitted transfers,
+check the [fee requirements](/docs/payments/concepts#fees-and-sponsorship)
+before sending.
 
 Send a [small first payment](/docs/payments/send-basic-payment) and
 [verify its status](/docs/payments/accept-verification) before increasing volume.

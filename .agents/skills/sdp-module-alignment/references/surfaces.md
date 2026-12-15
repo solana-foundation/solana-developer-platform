@@ -39,7 +39,7 @@ What a module exposes beyond its code, and where it runs. `api/` =
   check:links` on both `experimental` and `stable`; `pnpm --filter sdp-docs
   build`.
 - **Done:** links clean on both channels; no page states a fixed host for the
-  module ("the project's environment decides", never "sdp-api-preview is devnet").
+  module ("the project's environment decides", never "api-preview is devnet").
 
 ## D3 Partner material, examples and skills
 
@@ -89,5 +89,5 @@ What a module exposes beyond its code, and where it runs. `api/` =
 - **Condition:** every claim about where the module runs is a live probe from
   today, not a note: `curl -s -o /dev/null -w '%{http_code}'
   https://sdp-api-dev.solana.com/v1/<module>/<list-route>` and the same on
-  `sdp-api-preview` and `sdp-api`. Loki (`sdp_cron_run`, vendor-call events) confirms
+  `api-preview` and `sdp-api`. Loki (`sdp_cron_run`, vendor-call events) confirms
   crons tick per environment after a flip.

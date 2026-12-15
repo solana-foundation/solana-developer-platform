@@ -44,6 +44,9 @@ import {
 import { errorResponses, jsonContent, requiredIdempotencyHeaders } from "./helpers";
 
 const TAG = "Private Channels";
+const movementConflict = {
+  409: "Reusing an `Idempotency-Key` with a different request returns `CONFLICT`. Retry with the original request.",
+};
 
 export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
   registry.registerPath({
@@ -52,6 +55,7 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     tags: [TAG],
     summary: "Get the active Private Channels instance for the project",
     operationId: "getPrivateChannelInstance",
+    description: "Returns the project's active instance or `null` if none is connected.",
     security: [{ apiKeyAuth: [] }],
     responses: {
       200: {
@@ -71,7 +75,7 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     summary: "Update the active Private Channels instance",
     operationId: "updatePrivateChannelInstance",
     description:
-      "Server-probes the proposed gateway, auth service, and escrow deployment before replacing the active instance configuration.",
+      "Checks the gateway, authentication service and escrow deployment before replacing the active configuration.",
     security: [{ apiKeyAuth: [] }],
     request: {
       body: { content: jsonContent(privateChannelInstanceUpdateSchema) },
@@ -94,7 +98,7 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     summary: "Connect a Private Channels instance",
     operationId: "connectPrivateChannelInstance",
     description:
-      "Server-probes both the gateway (/health + /ready) and the chain RPC (getVersion) before persisting. Returns 409 with `requiresReactivateConfirmation` if the gateway URL matches a previously-connected inactive row.",
+      "Checks the gateway, RPC connection and escrow deployment before saving the instance. For a previously disconnected gateway, check `requiresReactivateConfirmation` on a 409 response.",
     security: [{ apiKeyAuth: [] }],
     request: {
       body: {
@@ -116,12 +120,13 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     method: "get",
     path: "/v1/private-channels/instance/overview",
     tags: [TAG],
-    summary: "Post-connect instance overview (gateway health + chain reads)",
+    summary: "Get instance health and on-chain state",
     operationId: "getPrivateChannelOverview",
+    description: "Returns gateway health and on-chain state for the active instance.",
     security: [{ apiKeyAuth: [] }],
     responses: {
       200: {
-        description: "Active instance + overview snapshot.",
+        description: "Current instance and health checks.",
         content: jsonContent(
           successResponseSchema(
             z.object({
@@ -141,10 +146,11 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     tags: [TAG],
     summary: "Disconnect the active Private Channels instance",
     operationId: "disconnectPrivateChannelInstance",
+    description: "Marks the current instance inactive so you can reconnect it later.",
     security: [{ apiKeyAuth: [] }],
     responses: {
       200: {
-        description: "The row that was disconnected (is_active=false).",
+        description: "The disconnected instance.",
         content: jsonContent(
           successResponseSchema(z.object({ instance: privateChannelInstanceSchema }))
         ),
@@ -159,7 +165,8 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     tags: [TAG],
     summary: "Delete the active Private Channels instance",
     operationId: "deletePrivateChannelInstance",
-    description: "Hard-deletes the active row. Downstream FKs cascade.",
+    description:
+      "Permanently deletes the active instance and its dependent records. The project activity feed retains past events.",
     security: [{ apiKeyAuth: [] }],
     responses: {
       200: {
@@ -174,10 +181,10 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     method: "post",
     path: "/v1/private-channels/instance-connection/probe",
     tags: [TAG],
-    summary: "Probe a candidate SPC configuration",
+    summary: "Test a Private Channels connection",
     operationId: "probePrivateChannelConnection",
     description:
-      "Full pre-connect probe: gateway `/health` + `/ready`, project RPC connectivity, and escrow deployment verification when both deployment addresses are supplied. Legacy payloads may omit both addresses for connectivity-only probing. Connect always verifies the deployment. The endpoint returns 200 with the raw probe result; only a malformed body is 400.",
+      "Tests the gateway and project RPC connection. Supply both deployment addresses to check escrow too. Inspect the result even on a 200 response.",
     security: [{ apiKeyAuth: [] }],
     request: {
       body: { content: jsonContent(privateChannelProbeBodySchema) },
@@ -198,7 +205,7 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     summary: "Probe a candidate gateway's health",
     operationId: "getPrivateChannelHealth",
     description:
-      "Pre-connect test of a caller-supplied gateway URL. Always 200 with a discriminated PrivateChannelHealth DTO (ready/degraded/unreachable); only a missing gatewayUrl is 400.",
+      "Tests a gateway URL before connection. Inspect the response for `ready`, `degraded` or `unreachable`, even on a 200.",
     security: [{ apiKeyAuth: [] }],
     request: { query: privateChannelHealthQuerySchema },
     responses: {
@@ -217,7 +224,7 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     summary: "Read an owner's channel token balance",
     operationId: "getPrivateChannelBalance",
     description:
-      "Reads an owner's token balance on the channel via the gateway (per wallet+mint; shared across the wallet's channels). `owner` accepts a walletId, wallet public key, or raw address; `mint` defaults to the instance cluster's USDC mint. A never-credited owner reads as a zero balance. Accepts a Clerk JWT or an API key; a wallet-scoped key may only read wallets it is bound to.",
+      "Returns the owner's token balance across channels, or zero if never credited. Pass a wallet ID, public key or address. The mint defaults to USDC. Wallet-scoped keys can only read their assigned wallets.",
     security: [{ apiKeyAuth: [] }, { clerkBearerAuth: [] }],
     request: { query: privateChannelBalanceQuerySchema },
     responses: {
@@ -235,8 +242,7 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     tags: [TAG],
     summary: "List token eligibility for the active instance",
     operationId: "listPrivateChannelTokenEligibility",
-    description:
-      "Combines SDP's token registry with the active instance's on-chain allowed-mint accounts.",
+    description: "Lists registered tokens and whether the active instance allows each mint.",
     security: [{ apiKeyAuth: [] }],
     responses: {
       200: {
@@ -254,7 +260,7 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     summary: "Create a deposit into the channel escrow",
     operationId: "createPrivateChannelDeposit",
     description:
-      "Builds an escrow deposit from a connected wallet, requests signing through its provider, and broadcasts it to the instance chain (devnet), crediting `recipient` (defaults to the depositor) in the channel. Returns the deposit with its current status (submitted/confirmed, or failed). The credit (`credited`) is detected asynchronously via the gateway balance. Accepts a Clerk JWT or an API key. The source `walletId` must be a connected wallet enrolled under the project's Private Channels principal on this instance (and, for a wallet-scoped API key, one the key is bound to), and `recipient` must be an address verified on it. The `Idempotency-Key` header is REQUIRED: an identical retry returns the original deposit without a second escrow transfer, while reusing the key for a different request returns 409. New execution requires `private_channels.execute`, re-read at execution, authorization for one unambiguous source connected wallet, and runtime admission before signing setup or an SPC session. Every POST, including a matching replay, requires current `private_channels.execute` and authorization for the original source. A matching recorded result returns without a new signer or runtime admission; read-only access remains on the history GET endpoints. Separately authorized recovery of an abandoned operation may update its recorded state without a new provider signature.",
+      "Requests the wallet provider's signature and sends a deposit to escrow. The recipient defaults to the depositor and must be verified. Poll for `credited` to confirm the channel balance changed.",
     security: [{ apiKeyAuth: [] }, { clerkBearerAuth: [] }],
     request: {
       headers: requiredIdempotencyHeaders,
@@ -265,7 +271,11 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
         description: "The created deposit, or the original one when the key is replayed.",
         content: jsonContent(successResponseSchema(privateChannelDepositSchema)),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 503]),
+      ...errorResponses(
+        errorResponseSchema,
+        [400, 401, 403, 404, 409, 422, 500, 503],
+        movementConflict
+      ),
     },
   });
 
@@ -292,7 +302,7 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     tags: [TAG],
     summary: "Get a deposit",
     operationId: "getPrivateChannelDeposit",
-    description: "Reads one deposit for the project (poll this for status transitions).",
+    description: "Returns a deposit's current status. Poll to track the credit.",
     security: [{ apiKeyAuth: [] }],
     request: { params: privateChannelDepositIdParamSchema },
     responses: {
@@ -311,7 +321,7 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     summary: "Create a withdrawal from the channel balance",
     operationId: "createPrivateChannelWithdrawal",
     description:
-      "Requests signing through the connected wallet's provider for a burn of its channel-chain balance and broadcasts it to the gateway; the operator later releases the matching real USDC on devnet to `destination` (defaults to the owner). Returns the withdrawal with its current status (submitted/burn_confirmed, or failed). The release (`released`) is detected asynchronously from the devnet release on the instance ATA. Accepts a Clerk JWT or an API key. The burn owner named by `walletId` must be a connected wallet enrolled under the project's Private Channels principal on this instance (and, for a wallet-scoped API key, one the key is bound to), and the balance is checked before the burn is broadcast. The `Idempotency-Key` header is REQUIRED: a burn cannot be undone, so an identical retry returns the original withdrawal, while reusing the key for a different request returns 409. New execution requires `private_channels.execute`, re-read at execution, authorization for one unambiguous source connected wallet, and runtime admission before signing setup or an SPC session. Every POST, including a matching replay, requires current `private_channels.execute` and authorization for the original source. A matching recorded result returns without a new signer or runtime admission; read-only access remains on the history GET endpoints. Separately authorized recovery of an abandoned operation may update its recorded state without a new provider signature.",
+      "Requests the provider's signature to burn the channel balance. The burn is irreversible. Poll for `released` to confirm the operator sent USDC to the destination, which defaults to the owner.",
     security: [{ apiKeyAuth: [] }, { clerkBearerAuth: [] }],
     request: {
       headers: requiredIdempotencyHeaders,
@@ -322,7 +332,11 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
         description: "The created withdrawal, or the original one when the key is replayed.",
         content: jsonContent(successResponseSchema(privateChannelWithdrawalSchema)),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 503]),
+      ...errorResponses(
+        errorResponseSchema,
+        [400, 401, 403, 404, 409, 422, 500, 503],
+        movementConflict
+      ),
     },
   });
 
@@ -349,7 +363,7 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     tags: [TAG],
     summary: "Get a withdrawal",
     operationId: "getPrivateChannelWithdrawal",
-    description: "Reads one withdrawal for the project (poll this for status transitions).",
+    description: "Returns a withdrawal's current status. Poll to track the release.",
     security: [{ apiKeyAuth: [] }],
     request: { params: privateChannelWithdrawalIdParamSchema },
     responses: {
@@ -368,7 +382,7 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     summary: "List eligible verified-wallet transfer recipients",
     operationId: "listPrivateChannelTransferRecipients",
     description:
-      "Accepts a Clerk JWT or an API key. Requires the project's default principal to have access to the active channel. Returns every verified wallet in that channel, one entry per wallet, including the project's own. A transfer to the same wallet it is sent from is rejected on create.",
+      "Lists verified wallets in a channel the project's default principal can access. The project's own wallets appear first. The source and destination must differ.",
     security: [{ apiKeyAuth: [] }, { clerkBearerAuth: [] }],
     request: {
       params: privateChannelTransferChannelIdParamSchema,
@@ -386,10 +400,10 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     method: "post",
     path: "/v1/private-channels/channels/{channelId}/transfers",
     tags: [TAG],
-    summary: "Create a verified principal-to-principal channel transfer",
+    summary: "Transfer between verified wallets",
     operationId: "createPrivateChannelTransfer",
     description:
-      "Accepts a Clerk JWT or an API key (a wallet-scoped key must be bound to the source wallet). Requests signing through the provider for the project's default principal's verified connected wallet and sends only to an opaque verified-wallet recipient returned by the channel recipient endpoint. Records the transfer as `pending` before broadcast, `submitted` once SPC accepts it, then `confirmed` once a signature-status read shows it executed. `failed` covers preparation errors, ingress rejection and execution errors, and may be retried by the caller. Returns once the confirm read resolves; a transfer still `submitted` in the response means that read returned no verdict. The `Idempotency-Key` header is REQUIRED: an identical retry returns the original transfer instead of spending the balance again, while reusing the key for a different request returns 409. New execution requires `private_channels.execute`, re-read at execution, authorization for one unambiguous source connected wallet, and runtime admission before signing setup or an SPC session. Every POST, including a matching replay, requires current `private_channels.execute` and authorization for the original source. A matching recorded result returns without a new signer or runtime admission; read-only access remains on the history GET endpoints. Separately authorized recovery of an abandoned operation may update its recorded state without a new provider signature.",
+      "Requests the provider's signature and transfers funds between verified wallets. Use `recipientVerifiedWalletId` from the recipients list. A `submitted` transfer can still complete, so poll before retrying.",
     security: [{ apiKeyAuth: [] }, { clerkBearerAuth: [] }],
     request: {
       headers: requiredIdempotencyHeaders,
@@ -402,7 +416,11 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
           "The stored transfer: confirmed, failed, still submitted, or the original one when the key is replayed.",
         content: jsonContent(successResponseSchema(privateChannelTransferSchema)),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 503]),
+      ...errorResponses(
+        errorResponseSchema,
+        [400, 401, 403, 404, 409, 422, 500, 503],
+        movementConflict
+      ),
     },
   });
 
@@ -412,8 +430,7 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     tags: [TAG],
     summary: "List private-channel transfers for the project",
     operationId: "listPrivateChannelTransfers",
-    description:
-      "Lists retained project transfer history, newest first, optionally filtered by channel id. Capped at the 200 most recent transfers.",
+    description: "Lists up to 200 recent project transfers, newest first. Filter by channel ID.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: privateChannelTransferListQuerySchema,
@@ -433,7 +450,7 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     tags: [TAG],
     summary: "Get a private-channel transfer",
     operationId: "getPrivateChannelTransfer",
-    description: "Reads one retained transfer within the request's project scope.",
+    description: "Returns a transfer and its current status within this project.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: privateChannelTransferIdParamSchema,
@@ -454,7 +471,7 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     summary: "List channels for the connected instance",
     operationId: "listPrivateChannels",
     description:
-      "Lists logical channels for the project's active instance (newest first). Ensures the auto-provisioned `default` channel exists.",
+      "Lists channels for the active instance, newest first. Creates the default channel if it's missing.",
     security: [{ apiKeyAuth: [] }],
     responses: {
       200: {
@@ -492,6 +509,7 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     tags: [TAG],
     summary: "Get a channel",
     operationId: "getPrivateChannel",
+    description: "Returns a channel by ID for the connected instance.",
     security: [{ apiKeyAuth: [] }],
     request: { params: privateChannelIdParamSchema },
     responses: {
@@ -510,7 +528,7 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     summary: "List activity events for a channel",
     operationId: "listPrivateChannelEvents",
     description:
-      "Lists channel activity newest first by `occurredAt`. Includes instance-level lifecycle events (channel_id null) for the active instance. Event timestamps use UTC with milliseconds. Paginate with the opaque `before` cursor from `nextCursor`.",
+      "Lists channel activity and events for the active instance, newest first. Pass `nextCursor` as `before` for the next page.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: privateChannelIdParamSchema,
@@ -532,7 +550,7 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     summary: "List display-name references for events",
     operationId: "listPrivateChannelEventReferences",
     description:
-      "Flat id→name dictionary for enriching Private Channels event feeds: channel names, connected wallet labels (by pubkey and wallet id), principal names (by private-channel-principal id), issued-token symbols (by mint address), and instance gateway URLs. Channels, principals, and instances follow the same viewer rules as the events feed. Token symbols are project-wide, and wallet labels follow the same `wallets.read` action and selected-wallet scope as the wallet endpoints.",
+      "Maps event IDs and addresses to channel names, wallets, principals, tokens and gateways. Wallet labels require `wallets.read` and respect the key's wallet scope.",
     security: [{ apiKeyAuth: [] }],
     responses: {
       200: {
@@ -550,7 +568,7 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     summary: "List activity events for the project",
     operationId: "listProjectPrivateChannelEvents",
     description:
-      "Lists project activity across instances and channels, newest first by `occurredAt`. Retained history stays readable after an instance is deleted. Event timestamps use UTC with milliseconds. Paginate with the opaque `before` cursor from `nextCursor`.",
+      "Lists project events across all channels and instances, newest first. History includes deleted instances. Pass `nextCursor` as `before` to continue.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: privateChannelEventsQuerySchema,
@@ -604,7 +622,7 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     summary: "Verify a connected wallet with the SPC auth service",
     operationId: "verifyPrivateChannelWallet",
     description:
-      "Runs the SPC challenge → sign → verify handshake for a connected wallet (any SDP provider), then records the verification for the selected project principal (or the default principal when omitted). Requires current `private_channels.execute` and authorization for the specific connected wallet. The exact wallet is admitted before an SPC session or challenge is created. Each request signs a fresh challenge; the resulting verification record is idempotent per (principal, instance, wallet).",
+      "Asks the provider to sign a fresh challenge and verifies the connected wallet. Records verification for the selected principal or the project's default principal.",
     security: [{ apiKeyAuth: [] }, { clerkBearerAuth: [] }],
     request: {
       params: privateChannelVerifyWalletParamSchema,
@@ -628,7 +646,7 @@ export function registerPrivateChannelsPaths(registry: OpenAPIRegistry) {
     summary: "Revoke a verified wallet",
     operationId: "deletePrivateChannelVerifiedWallet",
     description:
-      "Revokes a wallet verification for the project's default principal with the SPC auth service and removes the SDP mirror row.",
+      "Revokes wallet verification for the project's default principal and removes the local record.",
     security: [{ apiKeyAuth: [] }, { clerkBearerAuth: [] }],
     request: { params: privateChannelDeleteWalletParamSchema },
     responses: {

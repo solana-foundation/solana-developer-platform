@@ -265,7 +265,7 @@ const rampDeliveryMismatchSchema = z
   .object({
     reason: z.enum(RAMP_DELIVERY_MISMATCH_REASONS).openapi({
       description:
-        "Why the chain contradicts the provider: `provider_report_mismatch` (its report contradicts SDP's record), `transaction_failed`, `predates_transfer` (the transaction landed before the transfer), `not_delivered` (nothing of the quoted asset reached the quoted wallet), `amount_mismatch`, or `transaction_not_found` (no finalized transaction an hour after the report; SDP keeps checking, and a later delivery completes the transfer).",
+        "Why the provider report disagrees with the transfer or on-chain delivery. `transaction_not_found` means no finalized transaction after one hour. SDP keeps checking for late delivery.",
       example: "amount_mismatch",
     }),
     checkedAt: isoDateTimeSchema.openapi({
@@ -322,7 +322,7 @@ export const transferSchema = z
       .openapi({
         [CUSTODY_PROVIDER_GATE]: "fireblocks",
         description:
-          "Native Fireblocks transfer tracking. A processing payment may await approval in Fireblocks; network fees are paid by its source vault. SDP rechecks the initiating principal on a minute schedule, prioritizing recorded access changes, and requests cancellation if access is lost before signing. Connection health checks do not trigger cancellation. Failed cancellation attempts retry at least five minutes apart while status checks continue. Queued work and provider delays can extend recovery latency. A cancellation request remains processing until Fireblocks confirms its outcome and can race execution. A missing transaction ID means submission is still being reconciled. Do not create a replacement payment while its outcome is unknown.",
+          "The source vault pays fees. A missing transaction ID means submission is unresolved. A transfer awaiting approval can still complete after a cancellation request. Wait for a final status before sending a replacement.",
       }),
     id: transferIdParamSchema,
     organizationId: orgIdParamSchema,
@@ -483,7 +483,7 @@ export const createTransferBatchRequestSchema = createTransferBatchSchemaBase
     }),
     externalId: withOpenApi(createTransferBatchSchemaBase.shape.externalId, {
       description:
-        "Your ID for this payout run, unique per project and source wallet. Derive it from your own data so a restarted worker computes the same value (for example `payroll-2026-05`); never generate it at random, which gives no protection. Sending the same request again with this `externalId`, from the same credential, under any Idempotency-Key returns the existing batch; a different request with it returns `409 TRANSFER_BATCH_RUN_EXISTS` with the existing batch's `batchId` in `error.details`. Neither pays anyone again. New recipients go in a new run with a new `externalId`. Required: it is what stops a resend under a new Idempotency-Key from paying the same recipients twice.",
+        "Stable payout ID, unique per project and source wallet. Reusing it with the same credential and request returns the batch even under a new key. Other requests return `409 TRANSFER_BATCH_RUN_EXISTS` with `error.details.batchId`.",
       example: "payroll_2026_06_30",
     }),
     sourceCustodyWalletId: withOpenApi(createTransferBatchSchemaBase.shape.sourceCustodyWalletId, {
@@ -797,7 +797,7 @@ export const createPaymentRequestRequestSchema = createPaymentRequestSchemaBase
     }),
     expiresAt: withOpenApi(createPaymentRequestSchemaBase.shape.expiresAt, {
       description:
-        "When the link stops returning sponsored transactions, even if signing began earlier. A transaction already issued can still land after expiry. Send a timestamp with Z or an explicit UTC offset. SDP returns it in UTC with milliseconds. Null or omitted means the request never expires.",
+        "When the link stops issuing transactions. An issued transaction can still land later. Include Z or a UTC offset. Omit or set to null for no expiry.",
       example: "2026-12-01T00:00:00.000Z",
     }),
   })
@@ -920,7 +920,7 @@ export const createRecurringPaymentRequestSchema = createRecurringPaymentSchemaB
 
 const expectedUpdatedAtField = withOpenApi(expectedUpdatedAtSchema.optional(), {
   description:
-    "Optional `updatedAt` of the version you reviewed, from the last read of this recurring payment. When the recurring payment has changed since, the request returns `409` `RECURRING_PAYMENT_CHANGED` with the current `updatedAt` in `error.details` and changes nothing: read it again and review the current terms.",
+    "Pass the exact `updatedAt` you reviewed. If it changed, `409 RECURRING_PAYMENT_CHANGED` returns the current value in `error.details` without applying the change.",
 });
 
 export const updateRecurringPaymentRequestSchema = updateRecurringPaymentSchemaBase
@@ -930,7 +930,7 @@ export const updateRecurringPaymentRequestSchema = updateRecurringPaymentSchemaB
       updateRecurringPaymentSchemaBase.shape.sourceCustodyWalletId,
       {
         description:
-          "Optional exact replacement SDP Wallet ID (`id` from `GET /v1/wallets`). Provider `walletId`, wallet addresses, and the legacy `sourceWalletId` selector are not accepted. A new source must support synchronous signing. Active replacements require write access to both the old and new source wallets.",
+          "Replacement wallet's `id` from `GET /v1/wallets`. It must support synchronous signing. For an active payment you need write access to both wallets.",
         example: "cwlt_example",
       }
     ),
@@ -1058,7 +1058,7 @@ const paymentRecurringPaymentSchema = z
       .enum(RECURRING_PAYMENT_PAUSE_REASONS)
       .nullable()
       .openapi({
-        description: `Why SDP paused the recurring payment, set exactly while \`status\` is \`paused\`: \`custody_policy_refused\` when the custody provider's policy refused to sign a collection, \`failed_attempts\` when one due period failed ${RECURRING_PAYMENT_COLLECTION_CONFIG.maxFailedAttemptsBeforePause} times, or \`destination_unavailable\` when its counterparty or account is archived or unavailable in the project. Resume requires an active recipient and clears the reason.`,
+        description: `Set only while paused. \`destination_unavailable\` means the recipient is unavailable or the account address no longer matches \`destinationAddress\`. A signing policy refusal sets \`custody_policy_refused\`. After ${RECURRING_PAYMENT_COLLECTION_CONFIG.maxFailedAttemptsBeforePause} failed attempts in one period, SDP sets \`failed_attempts\`. Resuming clears the reason.`,
         example: null,
       }),
     metadataUri: z.string().nullable().openapi({ description: "Optional plan metadata URI." }),
@@ -1080,7 +1080,7 @@ const paymentRecurringPaymentTokenApprovalSchema = z
   .object({
     status: z.enum(RECURRING_PAYMENT_TOKEN_APPROVAL_STATUSES).openapi({
       description:
-        "`revoked` once the approval has been revoked since the cancel. `kept` while other live recurring payments on the same wallet and token, in this or another project, still use it; `sharedWith` lists the ones in this project. It is revoked once the last of them ends. `revoking` when nothing else uses it but the revoke has not confirmed yet, for example while a collection that was already processing settles; the background sweep finishes it.",
+        "`kept` means another schedule uses this wallet and token, possibly in another project. After the last schedule ends, `revoking` means revocation is pending and `revoked` confirms it.",
       example: "kept",
     }),
     delegate: solanaAddressSchema.openapi({
@@ -1347,7 +1347,7 @@ const paymentSubscriptionSchema = z
     authorizationSignature: z
       .string()
       .nullable()
-      .openapi({ description: "Customer authorization transaction signature." }),
+      .openapi({ description: "Subscriber's authorization signature." }),
     status: paymentSubscriptionStatusSchema,
     currentPeriodStartAt: isoDateTimeSchema.nullable(),
     nextCollectionDueAt: isoDateTimeSchema.nullable(),

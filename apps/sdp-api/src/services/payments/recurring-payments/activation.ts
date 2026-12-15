@@ -72,6 +72,7 @@ import {
   parseNullableStoredSignature,
   ResumedStepUnsettledError,
   readRecurringPaymentStepIfResumed,
+  recipientUnavailable,
   recurringPaymentErrorMessage,
   recurringPaymentLease,
   refuseWhileSubscriptionAuthorityRevokes,
@@ -745,7 +746,7 @@ export async function activateRecurringPayment(input: {
     input.recurringPayment.status
   );
   const admitActivation = async () => {
-    await resolveSolanaCounterpartyAccount({
+    const resolved = await resolveSolanaCounterpartyAccount({
       use: RECURRING_PAYMENT_ACCOUNT_USE,
       env: input.env,
       organizationId: input.organizationId,
@@ -753,6 +754,12 @@ export async function activateRecurringPayment(input: {
       counterpartyId: input.recurringPayment.counterparty_id,
       counterpartyAccountId: input.recurringPayment.counterparty_account_id,
     });
+    // The plan pays the address the schedule recorded at creation. An account
+    // edited since then would activate a plan for an address it no longer
+    // uses, which then pauses at its first collection: refuse before signing.
+    if (resolved.destinationAddress !== input.recurringPayment.destination_address) {
+      throw recipientUnavailable();
+    }
     await input.admitStart();
   };
   if (!recoveringStaleActivation) {
