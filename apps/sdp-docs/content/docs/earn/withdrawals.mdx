@@ -49,8 +49,9 @@ withdrawal limits affect what you can take out now.
 Show `terms.inputAmount` as the amount the transaction spends. For a share
 redemption, a requested token amount sizes the shares. Use `terms.estimate`
 for estimated proceeds. It already accounts for any quoted
-`terms.providerFee` or queue discount. A `null` `minimum` means the
-transaction doesn't guarantee a payout amount.
+`terms.providerFee` or queue discount. Only a `terms.providerFee.value` of
+`"0"` means no provider fee. A missing fee means the amount is unknown.
+A `null` `minimum` means the transaction doesn't guarantee a payout amount.
 
 Use `all` to exit a whole position. A partial exit can leave shares worth
 too little to redeem. When SDP quotes `terms.minimumRemainingShares`, warn

@@ -1393,7 +1393,7 @@ and every call after that returns its new state:
 | `status` | Where it is, in the table below. |
 | `nextAction` | What to do next: sign, choose a route, or wait. See [next actions](/docs/earn/integration-details#next-actions). |
 | `actionId`, `version` | The exact transaction you were shown. Send both back with `/submit` or `/refresh`. |
-| `terms` | What the customer agrees to: `inputAmount`, the quoted `estimate`, any included `providerFee`, the selected route's `minimumRemainingShares` when available, the enforced `minimum` (`null` when the strategy takes no floor), the [Solana network fee and its payer](/docs/earn/integration-details#fees-and-rates), and route `options` for a withdrawal. For a swap-funded deposit, `swap` gives the quoted output and the amount encoded in the deposit. |
+| `terms` | What the customer agrees to: `inputAmount`, the quoted `estimate`, the [`providerFee`](/docs/earn/integration-details#fees-and-rates) when known (zero means no charge for this action), the selected route's `minimumRemainingShares` when available, the enforced `minimum` (`null` when the strategy takes no floor), the [Solana network fee and its payer](/docs/earn/integration-details#fees-and-rates), and route `options` for a withdrawal. For a swap-funded deposit, `swap` gives the quoted output and the amount encoded in the deposit. |
 | `canCancel` | Whether `/cancel` works right now. |
 | `resourceRef` | The record SDP tracks, or `null` until there is one. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
 | `result` | Once SDP tracks a transaction: `positionId` and `signature`. A solver-queue withdrawal includes `withdrawalRequest` with its [stored state and dates](/docs/earn/withdrawals#track-a-queued-request). `settledAmount` and `settlementOutcome` stay `null` until the operation is final. |
@@ -1715,9 +1715,10 @@ after SDP quotes and simulates the transaction. Show your customer:
 - `terms.estimate`: the quoted shares, or `null` without a quote.
 - `terms.minimum`: the fewest shares the transaction accepts, or `null` when
   the strategy takes no floor.
-- When quoted, `terms.providerFee` is part of the deposit. A funding swap
-  still expresses this charge in the strategy's deposit token. The share
-  estimate already accounts for it.
+- The deposit includes any `terms.providerFee` in the strategy's deposit
+  token, even with a funding swap. The share estimate already accounts for
+  it. Show “No fee” only for a value of `"0"`. If the field is missing,
+  show “Unavailable”.
 - `terms.fees` contains the [network fee and who pays it](/docs/earn/integration-details#fees-and-rates)
   when Solana can price the prepared transaction. Account rent is separate.
 
@@ -1978,8 +1979,9 @@ withdrawal limits affect what you can take out now.
 Show `terms.inputAmount` as the amount the transaction spends. For a share
 redemption, a requested token amount sizes the shares. Use `terms.estimate`
 for estimated proceeds. It already accounts for any quoted
-`terms.providerFee` or queue discount. A `null` `minimum` means the
-transaction doesn't guarantee a payout amount.
+`terms.providerFee` or queue discount. Only a `terms.providerFee.value` of
+`"0"` means no provider fee. A missing fee means the amount is unknown.
+A `null` `minimum` means the transaction doesn't guarantee a payout amount.
 
 Use `all` to exit a whole position. A partial exit can leave shares worth
 too little to redeem. When SDP quotes `terms.minimumRemainingShares`, warn
@@ -2220,7 +2222,9 @@ each transaction. Show the customer the reason if the amount is refused.
    changes before retrying.
 3. Show the [deposit terms](/docs/earn/deposits#review). Include the network fee
    and payer from `terms.fees` when quoted, plus any amounts in `terms.swap`.
-   Show estimated shares and any included `terms.providerFee` separately.
+   Show estimated shares and the provider fee separately. Only a
+   `terms.providerFee.value` of `"0"` means no fee for this action.
+   A missing fee means the charge is unknown.
    Have the wallet sign `nextAction.transaction` and submit it.
 4. Poll the operation until it's `completed`, `failed` or `cancelled`. Once
    it's `completed`, show the customer's positions from
@@ -2571,8 +2575,14 @@ never replace its missing value with zero.
 | --- | --- |
 | Solana network fee | `terms.fees` quotes the prepared transaction in SOL. The entry's `kind` names its payer: `network_wallet` for the source wallet, `network_partner` for the separate `feePayer`, or `network_sponsored` for SDP. |
 | Account rent | Rent can apply if the transaction creates accounts. The network fee excludes rent. A full Kamino withdrawal leaves the empty share account open, so don't promise its rent back. |
-| Provider costs | `terms.providerFee` is an estimated charge in deposit tokens, included in the deposit or already deducted from withdrawal proceeds. An absent field means the charge is unknown. A queue discount also lowers proceeds. Other costs, including management and performance charges, can affect the rate. |
+| Provider fee | `terms.providerFee` estimates the charge for this action in deposit tokens. The deposit includes it. A withdrawal estimate already deducts it. |
 | SDP pricing | Not part of the Earn response. Confirm SDP pricing separately, and don't read a missing field as zero. |
+
+Show “No fee” only when `terms.providerFee.value` is `"0"`. If the field
+is missing, show “Unavailable”. Use the current action's quote after a
+refresh or route change. A sponsored network fee or a zero queue discount
+says nothing about the provider fee. Swap costs, queue discounts and fees
+that affect the exchange rate are separate.
 
 `terms.fees: null` means the prepared action has no network fee quote. Refreshing a
 custody preparation returns a new action and fee quote when available. The SOL
@@ -36218,7 +36228,7 @@ On a production project, a deposit the organization's declared jurisdiction does
 
 When SDP configures a deposit limit for a project and input mint, the allowance covers all API keys in the project. Each committed owner-address preparation counts once in the rolling window, even if it is never signed. Idempotent replay does not add volume. A deposit that would exceed an enforced limit returns 409 PARTNER_DEPOSIT_LIMIT before SDP returns a transaction to sign. If SDP cannot read usage for an enforced limit, preparation returns 503. With a shadow limit, preparation continues.
 
-Show terms.estimate as estimated shares. When quoted, terms.providerFee is included in the deposit amount and denominated in the deposit token, even with a funding swap. Use the funding token's precision. Invalid amounts and deposits below the provider minimum or above the vault's remaining capacity return 400 BAD_REQUEST. Kamino checks the deposit after fees and share rounding. Jupiter Lend requires at least 0.00001 USDC or USDT. A protected deposit must yield a positive minimum share amount.
+Show terms.estimate as estimated shares. The deposit includes any terms.providerFee in deposit tokens, even with a funding swap. Only an explicit zero means no provider fee. An omitted fee is unknown. Use the funding token's precision. Invalid amounts and deposits below the provider minimum or above the vault's remaining capacity return 400 BAD_REQUEST. Kamino checks the deposit after fees and share rounding. Jupiter Lend requires at least 0.00001 USDC or USDT. A protected deposit must yield a positive minimum share amount.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -36408,7 +36418,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
         - **`providerFee`** · `object`
 
-          Estimated provider charge in deposit tokens, included in the deposit or already deducted from withdrawal proceeds. Omitted when unquoted.
+          Estimated provider fee for this action in deposit tokens. The deposit includes it or the withdrawal estimate already deducts it. A value of "0" means no provider fee for this action. An omitted field means the fee is unknown. Excludes swap costs, queue discounts, network fees, rent and fees built into the rate.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -36927,7 +36937,7 @@ The position sets the strategy and the owner. amount.kind is all, shares, token 
 
 For direct custody withdrawals, the position's feeSponsored indicates whether SDP can pay the network fee and eligible account rent. Check terms.fees for the payer when quoted.
 
-A token amount sizes the shares to redeem. Show terms.estimate as estimated proceeds, already net of any quoted terms.providerFee or queue discount. Only result.settledAmount with settlementOutcome delivered reports a verified payout. Use all to exit the whole position. A positive remainder below terms.minimumRemainingShares may be too small to withdraw on this route.
+A token amount sizes the shares to redeem. Show terms.estimate as estimated proceeds, already net of any quoted terms.providerFee or queue discount. Only an explicit zero in terms.providerFee.value means no provider fee. An omitted fee is unknown. Only result.settledAmount with settlementOutcome delivered reports a verified payout. Use all to exit the whole position. A positive remainder below terms.minimumRemainingShares may be too small to withdraw on this route.
 
 Withdrawal limits vary by route. Kamino checks each redemption after fees against the vault's current minimum. Idle funds and the first reserve count together. Jupiter Lend requires a payout of at least 0.00001 USDC or USDT. SDP checks that available funds cover the highest payout Jupiter Lend's rounded rates allow. A queue can require a minimum number of shares. If every route refuses the amount, preparation returns 400 BAD_REQUEST with the reasons.
 
@@ -37131,7 +37141,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
         - **`providerFee`** · `object`
 
-          Estimated provider charge in deposit tokens, included in the deposit or already deducted from withdrawal proceeds. Omitted when unquoted.
+          Estimated provider fee for this action in deposit tokens. The deposit includes it or the withdrawal estimate already deducts it. A value of "0" means no provider fee for this action. An omitted field means the fee is unknown. Excludes swap costs, queue discounts, network fees, rent and fees built into the rate.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -37891,7 +37901,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`providerFee`** · `object`
 
-          Estimated provider charge in deposit tokens, included in the deposit or already deducted from withdrawal proceeds. Omitted when unquoted.
+          Estimated provider fee for this action in deposit tokens. The deposit includes it or the withdrawal estimate already deducts it. A value of "0" means no provider fee for this action. An omitted field means the fee is unknown. Excludes swap costs, queue discounts, network fees, rent and fees built into the rate.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -38535,7 +38545,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`providerFee`** · `object`
 
-          Estimated provider charge in deposit tokens, included in the deposit or already deducted from withdrawal proceeds. Omitted when unquoted.
+          Estimated provider fee for this action in deposit tokens. The deposit includes it or the withdrawal estimate already deducts it. A value of "0" means no provider fee for this action. An omitted field means the fee is unknown. Excludes swap costs, queue discounts, network fees, rent and fees built into the rate.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -39124,7 +39134,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
         - **`providerFee`** · `object`
 
-          Estimated provider charge in deposit tokens, included in the deposit or already deducted from withdrawal proceeds. Omitted when unquoted.
+          Estimated provider fee for this action in deposit tokens. The deposit includes it or the withdrawal estimate already deducts it. A value of "0" means no provider fee for this action. An omitted field means the fee is unknown. Excludes swap costs, queue discounts, network fees, rent and fees built into the rate.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -39726,7 +39736,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
         - **`providerFee`** · `object`
 
-          Estimated provider charge in deposit tokens, included in the deposit or already deducted from withdrawal proceeds. Omitted when unquoted.
+          Estimated provider fee for this action in deposit tokens. The deposit includes it or the withdrawal estimate already deducts it. A value of "0" means no provider fee for this action. An omitted field means the fee is unknown. Excludes swap costs, queue discounts, network fees, rent and fees built into the rate.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -40342,7 +40352,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
         - **`providerFee`** · `object`
 
-          Estimated provider charge in deposit tokens, included in the deposit or already deducted from withdrawal proceeds. Omitted when unquoted.
+          Estimated provider fee for this action in deposit tokens. The deposit includes it or the withdrawal estimate already deducts it. A value of "0" means no provider fee for this action. An omitted field means the fee is unknown. Excludes swap costs, queue discounts, network fees, rent and fees built into the rate.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 

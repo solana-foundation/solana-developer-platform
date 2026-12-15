@@ -164,7 +164,7 @@ describe("durable operations repository", () => {
       depositAmount: { mint: "deposit-token", value: "0.998" },
     };
     deposit.prepared.terms.swap = swap;
-    const providerFee = { mint: "deposit-token", value: "0.000004" };
+    const providerFee = { mint: "deposit-token", value: "0" };
     deposit.prepared.terms.providerFee = providerFee;
     const repo = repository();
     const { record } = await repo.createOrReplay(deposit);

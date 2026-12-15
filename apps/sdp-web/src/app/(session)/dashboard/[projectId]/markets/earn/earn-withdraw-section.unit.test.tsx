@@ -960,6 +960,7 @@ describe("Earn withdraw review", () => {
       "Minimum received",
       "Paid to",
       "Paid out",
+      "Provider fee",
       "Solana network fee",
       "Account rent",
     ]);
@@ -968,6 +969,7 @@ describe("Earn withdraw review", () => {
     expect(row("Minimum received")).toBe("9.94 USDC");
     expect(row("Paid to")).toBe("Treasury");
     expect(row("Paid out")).toBe("In the same transaction");
+    expect(row("Provider fee")).toBe("Unavailable");
     expect(screen.getByText("0.000005 SOL")).toBeDefined();
     expect(screen.getByText("Paid by the source wallet")).toBeDefined();
     expect(row("Account rent")).toBe("May apply if this transaction creates accounts");
@@ -1005,8 +1007,8 @@ describe("Earn withdraw review", () => {
     expect(await screen.findByRole("button", { name: "Confirm withdrawal" })).toBeDefined();
     expect(row("Shares to redeem")).toBe("6.538246 shares");
     expect(row("Estimated proceeds")).toBe("6.999001 USDC");
-    expect(screen.getByText("0.001 USDC")).toBeDefined();
-    expect(screen.getByText("Deducted from the estimate")).toBeDefined();
+    expect(screen.getByText("Est. 0.001 USDC")).toBeDefined();
+    expect(screen.getByText("Already deducted")).toBeDefined();
     expect(screen.queryByText(/This leaves/)).toBeNull();
     expect(row("Minimum received")).toBeNull();
     expect(mocks.submit).not.toHaveBeenCalled();
@@ -1049,7 +1051,8 @@ describe("Earn withdraw review", () => {
     await screen.findByRole("button", { name: "Confirm withdrawal" });
     expect(row("Estimated proceeds")).toBe("Quote unavailable");
     expect(row("Minimum received")).toBeNull();
-    expect(row("Estimated provider fee")).toBeNull();
+    expect(row("Provider fee")).toBe("Unavailable");
+    expect(screen.queryByText("No fee")).toBeNull();
   });
 
   it("uses the built queue amount in both review and route cards after repricing", async () => {
@@ -1062,7 +1065,7 @@ describe("Earn withdraw review", () => {
     await user.click(screen.getByRole("button", { name: "Other ways to withdraw" }));
     expect(screen.getByText("Est. 9.969999 USDC")).toBeDefined();
     expect(screen.queryByText("Est. 9.97 USDC")).toBeNull();
-    expect(screen.queryByText("Estimated provider fee")).toBeNull();
+    expect(row("Provider fee")).toBe("Unavailable");
   });
 
   it("states a small withdrawal's proceeds and minimum in token units, to the last digit", async () => {
@@ -1145,8 +1148,11 @@ describe("Earn withdraw review", () => {
     vi.setSystemTime(NOW);
     const user = userEvent.setup();
     mocks.refresh.mockResolvedValue(queuedWithdrawal({ actionId: "queued", version: 2 }));
-    await reviewTen(user, withdrawal());
+    const direct = withdrawal();
+    direct.terms.providerFee = { mint: USDC, value: "0.000000" };
+    await reviewTen(user, direct);
     await user.click(await screen.findByRole("button", { name: "Other ways to withdraw" }));
+    expect(row("Provider fee")).toBe("No fee");
     const routes = within(screen.getByRole("group", { name: "Other ways to withdraw" }));
     expect(routes.getByRole("button", { name: /^Withdraw now/ }).getAttribute("aria-pressed")).toBe(
       "true"
@@ -1171,11 +1177,14 @@ describe("Earn withdraw review", () => {
       "Payment can start after",
       "Get shares back after",
       "Paid to",
+      "Provider fee",
       "Solana network fee",
       "Account rent",
     ]);
     expect(row("Estimated proceeds")).toBe("9.97 USDC");
     expect(row("You accept less")).toBe("0.25%");
+    expect(row("Provider fee")).toBe("Unavailable");
+    expect(screen.queryByText("No fee")).toBeNull();
     // Under review, the dates count from now: 3 days, then the 5-day window to fill.
     expect(row("Payment can start after")).toBe(utc("2026-12-13T12:00:00.000Z"));
     expect(row("Get shares back after")).toBe(utc("2026-12-18T12:00:00.000Z"));

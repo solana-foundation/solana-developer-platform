@@ -1253,7 +1253,7 @@ function observeDepositPricing(
   amountBaseUnits: bigint,
   pricedAtSeconds: number
 ) {
-  const allocations = (state.vaultAllocationStrategy ?? []) as Kit2[];
+  const allocations = state.vaultAllocationStrategy as Kit2[];
   const chargedReserves = allocations.filter(
     (allocation) =>
       String(allocation.reserve) !== DEFAULT_PUBLIC_KEY &&

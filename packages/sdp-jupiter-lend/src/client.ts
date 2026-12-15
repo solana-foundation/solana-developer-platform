@@ -434,6 +434,8 @@ export class JupiterLendVaultDirectClient
           return {
             sharesOut: fromAtoms(sharesOut, details.decimals),
             shareDecimals: details.decimals,
+            // Jupiter Lend rounds credited supply but charges no deposit fee.
+            providerFee: "0",
             blockingIssues: [],
           };
         }
@@ -647,6 +649,8 @@ export class JupiterLendVaultDirectClient
             .div(price);
           return {
             ...quote,
+            // The direct redemption pays the converted assets in full.
+            providerFee: "0",
             minimumRemainingShares: fromAtoms(minimumShares, market.decimals),
             blockingIssues: [],
           };

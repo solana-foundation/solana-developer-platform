@@ -154,6 +154,14 @@ afterEach(() => {
 });
 
 describe("Earn operation review", () => {
+  it("never describes a malformed fee as zero", () => {
+    const deposit = operation();
+    deposit.terms.providerFee = { mint: "usdc", value: "bad-data" };
+    render(<EarnOperationReview operation={deposit} canAct />);
+    expect(screen.getByText("unavailable")).toBeDefined();
+    expect(screen.queryByText("noFee")).toBeNull();
+  });
+
   it("lets the same withdrawal choice retry a failed preparation with the same key", async () => {
     mocks.refresh.mockRejectedValueOnce(new Error("Preparation unavailable"));
     mocks.refresh.mockResolvedValueOnce(operation({ actionId: "selected", version: 2 }));
@@ -180,6 +188,7 @@ describe("Earn operation review", () => {
     const choice = routeChoice();
     const updated = vi.fn();
     const view = render(<EarnOperationReview operation={choice} onUpdated={updated} canAct />);
+    expect(screen.queryByText("providerFee")).toBeNull();
     expect(screen.queryByRole("button", { name: "confirmWithdrawal" })).toBeNull();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /^Standard withdrawal/ }));

@@ -204,6 +204,13 @@ beforeEach(() => {
 });
 
 describe("oracle-free Kamino SDK execution", () => {
+  it("refuses a deposit quote when an allocated reserve is missing", async () => {
+    mocks.fetchReserveStates.mockResolvedValue([null]);
+    await expect(
+      quoteKaminoDeposit(runtime, { amount: "7", vault: VAULT, slot: 123n })
+    ).rejects.toMatchObject({ code: "VAULT_UNREADABLE" });
+  });
+
   it("counts only active reserves in the charge included in a 7 USDC deposit", async () => {
     const allocation = (reserve: Address, weight: number, cap: number) => ({
       reserve,
@@ -305,6 +312,13 @@ describe("oracle-free Kamino SDK execution", () => {
         .map((ix) => decodeKvaultWithdrawShares(ix, kvaultProgramId))
         .filter((shares) => shares !== null);
     }
+
+    it("does not quote a zero vault penalty without the global config", async () => {
+      mocks.fetchGlobalConfig.mockResolvedValue(null);
+      await expect(quoteKaminoWithdraw(mainnet, input)).rejects.toMatchObject({
+        code: "VAULT_UNREADABLE",
+      });
+    });
 
     it("charges one fee and checks one minimum when a reserve tops up one idle atom", async () => {
       mocks.getState.mockResolvedValue({

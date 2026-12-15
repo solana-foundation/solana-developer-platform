@@ -322,9 +322,11 @@ describe("JupiterLendVaultDirectClient", () => {
         assetsOut: "0.00001",
         blockingIssues: [],
       });
-      await expect(quote("0.000011")).resolves.toMatchObject({
+      const blocked = await quote("0.000011");
+      expect(blocked).toMatchObject({
         blockingIssues: [{ code: "INSUFFICIENT_WITHDRAWAL_LIQUIDITY" }],
       });
+      expect(blocked.providerFee).toBeUndefined();
       await expect(
         client().readVaultPositions(runtime, {
           owner: owner.toBase58(),
@@ -465,7 +467,12 @@ describe("JupiterLendVaultDirectClient", () => {
           providerReference: market.assetMint,
           amount: "5",
         })
-      ).resolves.toEqual({ sharesOut: "4.75", shareDecimals: 6, blockingIssues: [] });
+      ).resolves.toEqual({
+        sharesOut: "4.75",
+        shareDecimals: 6,
+        providerFee: "0",
+        blockingIssues: [],
+      });
       await expect(
         client().quoteVaultWithdrawal(runtime, {
           providerReference: market.assetMint,
@@ -474,6 +481,7 @@ describe("JupiterLendVaultDirectClient", () => {
       ).resolves.toEqual({
         assetsOut: "4.736839",
         assetDecimals: 6,
+        providerFee: "0",
         minimumRemainingShares: "0.00001",
         blockingIssues: [],
       });

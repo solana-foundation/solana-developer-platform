@@ -806,26 +806,47 @@ export function EarnWithdrawalRemainder({
   );
 }
 
-/** Provider charges are already priced into the quote. Network fees and rent are separate. */
-export function EarnOperationCosts({ operation }: { operation: Operation }) {
+/** Only an explicit zero on this action can establish that there is no provider fee. */
+function ProviderFeeValue({ operation }: { operation: Operation }) {
   const t = useTranslations();
   const locale = useLocale();
   const { providerFee } = operation.terms;
+  const sign = providerFee && compareUnsignedDecimals(providerFee.value, "0");
+  if (!providerFee || sign === undefined) return t("DashboardEarn.unavailable");
+  if (sign === 0) return t("DashboardEarn.core.noFee");
+  return (
+    <>
+      <span className="block tabular-nums">
+        {t("DashboardEarn.core.estimatedAmount", {
+          amount: formatReviewTokenQuantity(providerFee, locale),
+        })}
+      </span>
+      <span className="block text-meta text-secondary">
+        {operation.kind === "earn.deposit"
+          ? t("DashboardEarn.core.feeInDeposit")
+          : t("DashboardEarn.core.feeInProceeds")}
+      </span>
+    </>
+  );
+}
+
+/** Provider charges are already priced into the quote. Network fees and rent are separate. */
+export function EarnOperationCosts({ operation }: { operation: Operation }) {
+  const t = useTranslations();
   if (operation.nextAction?.type === "select_option") return null;
   return (
     <>
-      {providerFee ? (
-        <DetailRow label={t("DashboardEarn.core.providerFee")} fit="figure">
-          <span className="block tabular-nums">
-            {formatReviewTokenQuantity(providerFee, locale)}
-          </span>
-          <span className="block text-meta text-secondary">
-            {operation.kind === "earn.deposit"
-              ? t("DashboardEarn.core.feeInDeposit")
-              : t("DashboardEarn.core.feeInProceeds")}
-          </span>
-        </DetailRow>
-      ) : null}
+      <DetailRow
+        fit="figure"
+        label={
+          <EarnSummaryLabel
+            label={t("DashboardEarn.core.providerFee")}
+            hint={t("DashboardEarn.core.providerFeeHelp")}
+          />
+        }
+      >
+        <ProviderFeeValue operation={operation} />
+      </DetailRow>
       <EarnNetworkFee fees={operation.terms.fees} />
       {operation.status === "prepared" ? (
         <DetailRow label={t("DashboardEarn.core.accountRent")} fit="wrap">

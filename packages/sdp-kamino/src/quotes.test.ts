@@ -31,7 +31,7 @@ describe("deriveKaminoDepositQuote", () => {
       providerFee: "0.000004",
       issues: [],
     });
-    expect(deposit({ crankFundsBaseUnits: 0n })).not.toHaveProperty("providerFee");
+    expect(deposit({ crankFundsBaseUnits: 0n }).providerFee).toBe("0");
     expect(deposit({ minimumDepositBaseUnits: 400_001n })).not.toHaveProperty("providerFee");
   });
 
@@ -168,7 +168,13 @@ function observation(
 describe("deriveKaminoWithdrawQuote", () => {
   it("counts each payout once when every part clears the minimum", () => {
     expect(deriveKaminoWithdrawQuote(observation({ instructionNets: [998_999n, 1_001n] }))).toEqual(
-      { assetsOut: "1", assetDecimals: 6, minimumRemainingShares: "0.001001", issues: [] }
+      {
+        assetsOut: "1",
+        assetDecimals: 6,
+        providerFee: "0",
+        minimumRemainingShares: "0.001001",
+        issues: [],
+      }
     );
   });
 
@@ -240,6 +246,7 @@ describe("deriveKaminoWithdrawQuote", () => {
       observation({ instructionNets: [0n], minimumWithdrawalBaseUnits: 0n })
     );
     expect(quote.assetsOut).toBe("0");
+    expect(quote).not.toHaveProperty("providerFee");
     expect(quote.issues).toEqual([
       {
         code: "ZERO_ASSETS_OUT",

@@ -54,7 +54,9 @@ each transaction. Show the customer the reason if the amount is refused.
    changes before retrying.
 3. Show the [deposit terms](/docs/earn/deposits#review). Include the network fee
    and payer from `terms.fees` when quoted, plus any amounts in `terms.swap`.
-   Show estimated shares and any included `terms.providerFee` separately.
+   Show estimated shares and the provider fee separately. Only a
+   `terms.providerFee.value` of `"0"` means no fee for this action.
+   A missing fee means the charge is unknown.
    Have the wallet sign `nextAction.transaction` and submit it.
 4. Poll the operation until it's `completed`, `failed` or `cancelled`. Once
    it's `completed`, show the customer's positions from

@@ -2322,6 +2322,28 @@ describe("Earn core operation HTTP flow", () => {
     });
   });
 
+  it("keeps an explicit zero provider fee when reading back a prepared withdrawal", async () => {
+    const positionId = await seedTokenPosition(TOKEN);
+    mocks.quoteWithdrawal.mockResolvedValueOnce({
+      assetsOut: "9.9",
+      assetDecimals: 6,
+      providerFee: "0",
+      blockingIssues: [],
+    });
+    const response = await request(
+      "earn/withdraw",
+      "POST",
+      { positionId, amount: { kind: "all" } },
+      "zero-provider-fee"
+    );
+    expect(response.status, await response.clone().text()).toBe(202);
+    const prepared = await readOperation(response);
+    const fee = { mint: TOKEN, value: "0" };
+    expect(prepared.terms.providerFee).toEqual(fee);
+    const reread = await readOperation(await request(`operations/${prepared.id}`));
+    expect(reread.terms.providerFee).toEqual(fee);
+  });
+
   it("reports an unreadable withdrawal balance as a retryable provider outage", async () => {
     const positionId = await seedTokenPosition(TOKEN);
     mocks.readPositions.mockRejectedValueOnce(

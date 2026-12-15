@@ -154,7 +154,7 @@ export function deriveKaminoDepositQuote(estimate: KaminoDepositEstimate): Kamin
   return {
     sharesOut: formatDecimalAmount(estimate.sharesOutBaseUnits, estimate.shareDecimals),
     shareDecimals: estimate.shareDecimals,
-    ...(issue === null && estimate.crankFundsBaseUnits > 0n
+    ...(issue === null
       ? { providerFee: formatDecimalAmount(estimate.crankFundsBaseUnits, estimate.tokenDecimals) }
       : {}),
     issues: issue === null ? [] : [issue],
@@ -252,9 +252,7 @@ export function deriveKaminoWithdrawQuote(
     issues,
   };
   if (issues.length > 0) return quote;
-  if (observation.totalPenaltyBaseUnits > 0n) {
-    quote.providerFee = formatDecimalAmount(observation.totalPenaltyBaseUnits, assetDecimals);
-  }
+  quote.providerFee = formatDecimalAmount(observation.totalPenaltyBaseUnits, assetDecimals);
   const threshold = minimumRemainingShares(observation);
   if (threshold !== undefined) quote.minimumRemainingShares = threshold;
   return quote;

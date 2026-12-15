@@ -239,7 +239,7 @@ function EarnWithdrawalRouteOptions({
                       <span className="min-w-0 text-body wrap-anywhere text-primary tabular-nums">
                         {earnWithdrawalRouteOf(option)?.purpose === "recovery"
                           ? formatReviewAmount(amount, shareMint, locale, t)
-                          : t("DashboardEarn.core.routeEstimate", {
+                          : t("DashboardEarn.core.estimatedAmount", {
                               amount: formatReviewAmount(amount, shareMint, locale, t),
                             })}
                       </span>

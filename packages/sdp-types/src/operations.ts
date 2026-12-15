@@ -226,7 +226,7 @@ export const operationQuoteDetailsSchema = z.strictObject({
   providerFee: operationAmountSchema
     .optional()
     .describe(
-      "Estimated provider charge in deposit tokens, included in the deposit or already deducted from withdrawal proceeds. Omitted when unquoted."
+      'Estimated provider fee for this action in deposit tokens. The deposit includes it or the withdrawal estimate already deducts it. A value of "0" means no provider fee for this action. An omitted field means the fee is unknown. Excludes swap costs, queue discounts, network fees, rent and fees built into the rate.'
     ),
   minimumRemainingShares: operationAmountSchema
     .optional()
