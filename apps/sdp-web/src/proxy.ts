@@ -22,7 +22,6 @@ export const isPublicRoute = createRouteMatcher([
   "/api/workspace-status",
   "/pay/:token",
   "/",
-  "/docs(.*)",
   SDP_TERMS_PATH,
   // Social-card images are fetched by unauthenticated link unfurlers, and the
   // extensionless metadata routes are not excluded by the proxy matcher.

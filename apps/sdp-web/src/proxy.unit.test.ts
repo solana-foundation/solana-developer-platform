@@ -1,4 +1,5 @@
 import { NextFetchEvent } from "next/dist/server/web/spec-extension/fetch-event";
+import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -24,10 +25,11 @@ vi.mock("@clerk/nextjs/server", async (importOriginal) => {
   };
 });
 
+import { PROXIED_PREFIXES, ROOT_ALIASES } from "@/lib/docs-proxy";
 import { SENTRY_TUNNEL_PATH } from "@/lib/sentry-tunnel";
 import { PRODUCTION_PROJECT, SANDBOX_PROJECT } from "@/test/projects";
 import { forwardedRequest } from "@/test/rewrite";
-import { isPublicRoute, proxy, rejectCrossSiteWrite } from "./proxy";
+import { config, isPublicRoute, proxy, rejectCrossSiteWrite } from "./proxy";
 
 describe("public web routes", () => {
   it("keeps the workspace loading transition available during bootstrap", () => {
@@ -355,5 +357,26 @@ describe("requests served by another origin", () => {
 
     expect(response?.status).toBe(405);
     expect(response?.headers.get("x-middleware-rewrite")).toBeNull();
+  });
+});
+
+describe("proxy matcher", () => {
+  // A path the matcher skips never reaches the proxy, so Next would serve its
+  // own 404 instead of the docs app or the tunnel.
+  const offOriginPaths = [
+    SENTRY_TUNNEL_PATH,
+    ...Object.keys(ROOT_ALIASES),
+    ...PROXIED_PREFIXES.flatMap((prefix) => [
+      prefix,
+      `${prefix}/getting-started`,
+      `${prefix}/nested/page.md`,
+      `${prefix}/assets/logo.png`,
+    ]),
+  ];
+
+  it.each(offOriginPaths)("runs the proxy on %s", (pathname) => {
+    expect(
+      unstable_doesMiddlewareMatch({ config, url: `https://dashboard.example.com${pathname}` })
+    ).toBe(true);
   });
 });

@@ -25,11 +25,9 @@ function isCredentialHeader(name: string): boolean {
  * passes to another origin goes through here instead, and carries only the
  * headers named in `forward` and `set` (or an Accept for any type when neither yields one).
  *
- * @param req - The incoming request.
  * @param destination - Where the request goes; another origin than the dashboard's.
  * @param forward - Lowercase names of request headers to pass through unchanged.
  * @param set - Headers to send with fixed values.
- * @returns The rewrite response for the proxy to return.
  * @throws When the destination is the dashboard itself or a credential header is named.
  */
 export function rewriteOffOrigin(

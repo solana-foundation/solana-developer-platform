@@ -1,3 +1,4 @@
+import { getEnvelopeEndpointWithUrlEncodedAuth, makeDsn } from "@sentry/core";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -35,44 +36,28 @@ export function sentryTunnelDestination(): URL | null {
 
 /**
  * The envelope endpoint for a DSN, authenticated by the DSN's public key in the
- * query, as the Sentry SDK builds it.
- *
- * @param dsn - A Sentry DSN, `https://<key>@<host>[/<path>]/<projectId>`.
- * @returns The endpoint, or null when the DSN is malformed.
+ * query, built by the same helpers the Sentry SDK uses. Null when the DSN is
+ * malformed; the checks are repeated here because the SDK's own validation is
+ * dropped from production bundles.
  */
 export function sentryEnvelopeUrl(dsn: string): URL | null {
-  let parsed: URL;
-  try {
-    parsed = new URL(dsn);
-  } catch {
-    return null;
-  }
-  const segments = parsed.pathname.split("/").filter(Boolean);
-  const projectId = segments.pop();
+  const components = makeDsn(dsn);
   if (
-    (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
-    !parsed.username ||
-    !projectId ||
-    !/^\d+$/.test(projectId)
+    components === undefined ||
+    (components.protocol !== "https" && components.protocol !== "http") ||
+    !components.publicKey ||
+    !/^\d+$/.test(components.projectId)
   ) {
     return null;
   }
-  const prefix = segments.map((segment) => `/${segment}`).join("");
-  const endpoint = new URL(
-    `${parsed.protocol}//${parsed.host}${prefix}/api/${projectId}/envelope/`
-  );
-  endpoint.searchParams.set("sentry_version", "7");
-  endpoint.searchParams.set("sentry_key", parsed.username);
-  return endpoint;
+  return new URL(getEnvelopeEndpointWithUrlEncodedAuth(components));
 }
 
 /**
  * Routes a request on the tunnel path: a POST with a declared, bounded body goes
  * to the configured project's envelope endpoint, carrying the body and nothing
  * the browser sent with it. Any other request on the path is refused here.
- *
- * @param req - The incoming request.
- * @returns The response for a request on the tunnel path, or null for any other path.
+ * Null for any other path.
  */
 export function routeSentryTunnel(req: NextRequest): NextResponse | null {
   const { pathname } = req.nextUrl;

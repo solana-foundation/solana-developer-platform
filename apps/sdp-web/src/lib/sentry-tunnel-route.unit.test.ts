@@ -33,6 +33,12 @@ describe("sentryEnvelopeUrl", () => {
     );
   });
 
+  it("sends only the public key from a DSN that carries a secret", () => {
+    expect(sentryEnvelopeUrl("https://k:secret@o1.ingest.sentry.io/2")?.toString()).toBe(
+      "https://o1.ingest.sentry.io/api/2/envelope/?sentry_version=7&sentry_key=k"
+    );
+  });
+
   it("rejects a malformed DSN", () => {
     for (const dsn of [
       "",

@@ -39,15 +39,25 @@ describe("requests to other origins", () => {
     expect(nextConfig.experimental?.proxyClientMaxBodySize).toBeUndefined();
   });
 
+  // A rewrite to the dashboard's own origin keeps its headers, and may build its
+  // URL from the request (`req.nextUrl`, or `new URL("/path", req.url)` with a
+  // literal path). Any other rewrite can leave the origin, so it goes through
+  // rewriteOffOrigin.
   it("are rewritten only by rewriteOffOrigin", () => {
     const srcDir = path.resolve(__dirname);
     const helper = path.join(srcDir, "lib", "off-origin.ts");
+    const sameOrigin =
+      /^NextResponse\.rewrite\(\s*(req\.nextUrl(\.clone\(\))?\s*[,)]|new URL\(\s*(["'`])\/(?!\/)[^"'`$]*\3,\s*req\.(url|nextUrl)\s*\))/;
     const offenders = readdirSync(srcDir, { recursive: true, encoding: "utf8" })
       .filter((file) => /\.(ts|tsx)$/.test(file) && !/\.test\.tsx?$/.test(file))
       .map((file) => path.join(srcDir, file))
-      .filter(
-        (file) => file !== helper && readFileSync(file, "utf8").includes("NextResponse.rewrite(")
-      );
+      .filter((file) => file !== helper)
+      .filter((file) => {
+        const source = readFileSync(file, "utf8");
+        return [...source.matchAll(/NextResponse\.rewrite\(/g)].some(
+          (call) => !sameOrigin.test(source.slice(call.index))
+        );
+      });
 
     expect(offenders).toEqual([]);
   });

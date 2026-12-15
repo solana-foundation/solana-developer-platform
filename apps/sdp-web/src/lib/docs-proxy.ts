@@ -23,7 +23,7 @@ const FORWARDED_HEADERS = [
 ] as const;
 
 /** Root paths agents and tools look for, served from the docs app's canonical copies. */
-const ROOT_ALIASES = {
+export const ROOT_ALIASES = {
   "/postman/collection.json": "/docs/postman/collection.json",
   // Agents look for llms.txt at the site root; the docs app keeps them under /docs/ai.
   "/llms.txt": "/docs/ai/llms.txt",
@@ -38,7 +38,7 @@ function isRootAlias(pathname: string): pathname is keyof typeof ROOT_ALIASES {
 }
 
 /** Path prefixes the docs app serves under the dashboard's origin. */
-const PROXIED_PREFIXES = ["/docs", "/provider-onboarding"] as const;
+export const PROXIED_PREFIXES = ["/docs", "/provider-onboarding"] as const;
 
 /**
  * The docs app origin. Production points at the docs project, not the public
@@ -53,12 +53,7 @@ export function docsProxyOrigin(): string {
   ).replace(/\/$/, "");
 }
 
-/**
- * The docs app path a dashboard path maps to.
- *
- * @param pathname - The dashboard request path.
- * @returns The docs app path, or null when the docs app does not serve it.
- */
+/** The docs app path a dashboard path maps to, or null when the docs app does not serve it. */
 export function docsProxyPath(pathname: string): string | null {
   if (isRootAlias(pathname)) {
     return ROOT_ALIASES[pathname];
@@ -71,10 +66,7 @@ export function docsProxyPath(pathname: string): string | null {
 
 /**
  * Sends a docs request to the docs app without the dashboard's cookies or any
- * other credential.
- *
- * @param req - The incoming request.
- * @returns The rewrite, or null when the path is not a docs path.
+ * other credential. Null when the path is not a docs path.
  */
 export function routeDocsProxy(req: NextRequest): NextResponse | null {
   const path = docsProxyPath(req.nextUrl.pathname);
