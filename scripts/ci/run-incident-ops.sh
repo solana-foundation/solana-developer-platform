@@ -2,6 +2,7 @@
 # Executes an ops Cloud Run job (OPS_JOB: incident-ops or backoffice-ops) with a |-delimited
 # args override. Shared by .github/workflows/incident-*.yml and backoffice-*.yml. Expects:
 #   PROJECT_ID, REGION, OPS_JOB, MIGRATE_JOB, ARGS (validated by the caller)
+# and optionally SUMMARY_FIELDS: the comma-separated output fields the run summary may show.
 set -euo pipefail
 
 : "${PROJECT_ID:?}" "${REGION:?}" "${OPS_JOB:?}" "${MIGRATE_JOB:?}" "${ARGS:?}"
@@ -101,11 +102,25 @@ if [[ -n "${execution:-}" ]]; then
   # The deploy SA reads logs only through the job-scoped log view (sdp-infra
   # grants roles/logging.viewAccessor on it, not project-wide logging.viewer),
   # so the read must name the view; without it this gets PERMISSION_DENIED.
-  gcloud logging read \
+  logs="$(gcloud logging read \
     "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"${OPS_JOB}\" AND labels.\"run.googleapis.com/execution_name\"=\"${execution}\"" \
     --project "${PROJECT_ID}" --bucket=_Default --location=global --view "${OPS_JOB}" \
     --limit 300 --order asc \
-    --format 'value(textPayload)' >> "${GITHUB_STEP_SUMMARY}" || true
+    --format 'value(textPayload)')" || logs=""
+  if [[ -n "${SUMMARY_FIELDS:-}" ]]; then
+    # The run summary is visible to anyone who can read the repository, so a
+    # caller that names its fields publishes only those, from JSON object lines,
+    # and only scalar values. Everything else stays in the execution's logs.
+    printf '%s\n' "${logs}" | jq -R -c --arg fields "${SUMMARY_FIELDS}" '
+      ($fields | split(",")) as $keys
+      | (try fromjson catch null)
+      | select(type == "object")
+      | with_entries(select((.key as $k | $keys | index($k)) and
+          (.value | type | IN("string", "number", "boolean"))))
+      | select(length > 0)' >> "${GITHUB_STEP_SUMMARY}" || true
+  else
+    printf '%s\n' "${logs}" >> "${GITHUB_STEP_SUMMARY}"
+  fi
   printf '```\n' >> "${GITHUB_STEP_SUMMARY}"
 fi
 
