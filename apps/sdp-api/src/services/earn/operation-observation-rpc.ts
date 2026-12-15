@@ -1,8 +1,12 @@
-import { createClusterRpc, getSignatureStatusesFromEveryEndpoint } from "@sdp/rpc/factory";
+import {
+  createClusterRpc,
+  type EveryEndpointSignatureStatus,
+  getSignatureStatusesFromEveryEndpoint,
+} from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { type ChainHeight, getChainHeight, VERDICT_HISTORY_HORIZON_BLOCKS } from "@sdp/rpc/solana";
 import { canonicalJson } from "@sdp/types/idempotency";
-import { signature } from "@solana/kit";
+import { type Signature, signature } from "@solana/kit";
 import type { OperationScope } from "@/db/repositories/operations.repository";
 import { internalError } from "@/lib/errors";
 import { currentMoneyPrincipal } from "@/lib/money-principal";
@@ -133,58 +137,13 @@ export function createOperationObservationRpc(): OperationObservationRpc {
       // The height comes first: once finalized is past the expiry, nothing lands after the
       // status read, and every read below is floored at that slot.
       const finalized = await finalizedHeight(state(scope));
-      if (finalized.blockHeight <= lastValidBlockHeight) return "pending";
-      const [read] = await getSignatureStatusesFromEveryEndpoint([sent], {
-        minContextSlot: finalized.absoluteSlot,
-        commitment: "finalized",
-      });
-      if (read === undefined) throw internalError("Operation signature history is incomplete");
-      const evidence = {
-        environment: scope.environment,
-        signature: value,
-        last_valid_block_height: lastValidBlockHeight.toString(),
-        finalized_block_height: finalized.blockHeight.toString(),
-        min_context_slot: finalized.absoluteSlot.toString(),
-      };
-      switch (read.kind) {
-        case "found":
-          return "landed";
-        case "unresolved":
-          logEvent("warn", {
-            event: "sdp_api_earn_operation_unsent_unresolved",
-            ...evidence,
-            endpoint_failures: read.failures.map((failure) =>
-              failure.reason === "node_behind_floor"
-                ? { reason: failure.reason, context_slot: failure.contextSlot.toString() }
-                : { reason: failure.reason, error_name: failure.errorName }
-            ),
-          });
-          return "pending";
-        case "absent":
-          // Past the horizon a pruned history can miss a landed send: never call that expired.
-          if (finalized.blockHeight - lastValidBlockHeight > VERDICT_HISTORY_HORIZON_BLOCKS) {
-            logEvent("error", {
-              event: "sdp_api_earn_operation_unsent_verdict_unprovable",
-              ...evidence,
-            });
-            return "pending";
-          }
-          // A snapshot-booted or nonhistorical node can return null even inside the horizon.
-          // Never release an attempt's fence on one node's uncorroborated absence.
-          if (read.answeringEndpointCount < 2) {
-            logEvent("warn", {
-              event: "sdp_api_earn_operation_unsent_uncorroborated",
-              ...evidence,
-              answering_endpoint_count: read.answeringEndpointCount,
-            });
-            return "pending";
-          }
-          return "expired";
-        default: {
-          const unknownRead: never = read;
-          throw internalError(`Unknown signature history read: ${unknownRead}`);
-        }
-      }
+      const [verdict] = await unsentVerdictsAtFinalized(
+        scope.environment,
+        [{ signature: sent, lastValidBlockHeight }],
+        finalized
+      );
+      if (verdict === undefined) throw internalError("Operation signature history is incomplete");
+      return verdict;
     },
     async hasSignature(scope, value) {
       signature(value);
@@ -202,4 +161,109 @@ export function createOperationObservationRpc(): OperationObservationRpc {
       return promise;
     },
   };
+}
+
+/** A signature a cheaper read missed, and the last block height its blockhash is valid for. */
+export interface UnsentCandidate {
+  signature: Signature;
+  lastValidBlockHeight: bigint;
+}
+
+/**
+ * {@link OperationObservationRpc.unsentVerdict} for several signatures against a finalized height
+ * the caller already read. Every pool endpoint is read once, at `finalized.absoluteSlot`, for all
+ * the candidates whose blockhash that height shows expired; the rest stay `pending` unread. Each
+ * `expired` needs every endpoint to miss it inside the history horizon, with at least two distinct
+ * endpoints answering. Anything less is `pending`.
+ *
+ * @param environment - The environment the signatures belong to, for the evidence events.
+ * @param candidates - The signatures, at most `getSignatureStatuses`' batch limit.
+ * @param finalized - A finalized height read and the slot it was read at.
+ * @returns Each candidate's verdict, in order.
+ * @throws When the history read does not return one row per signature.
+ */
+export async function unsentVerdictsAtFinalized(
+  environment: OperationScope["environment"],
+  candidates: readonly UnsentCandidate[],
+  finalized: ChainHeight
+): Promise<UnsentTransactionVerdict[]> {
+  const verdicts: UnsentTransactionVerdict[] = candidates.map(() => "pending");
+  const expired = candidates.flatMap((candidate, index) =>
+    finalized.blockHeight > candidate.lastValidBlockHeight ? [{ ...candidate, index }] : []
+  );
+  if (expired.length === 0) return verdicts;
+  const reads = await getSignatureStatusesFromEveryEndpoint(
+    expired.map(({ signature: sent }) => sent),
+    { minContextSlot: finalized.absoluteSlot, commitment: "finalized" }
+  );
+  if (reads.length !== expired.length) {
+    throw internalError("Operation signature history is incomplete");
+  }
+  for (const [position, candidate] of expired.entries()) {
+    const read = reads[position];
+    if (read === undefined) throw internalError("Operation signature history is incomplete");
+    verdicts[candidate.index] = unsentVerdictFromRead(
+      environment,
+      candidate.signature,
+      candidate.lastValidBlockHeight,
+      finalized,
+      read
+    );
+  }
+  return verdicts;
+}
+
+function unsentVerdictFromRead(
+  environment: OperationScope["environment"],
+  sent: Signature,
+  lastValidBlockHeight: bigint,
+  finalized: ChainHeight,
+  read: EveryEndpointSignatureStatus
+): UnsentTransactionVerdict {
+  const evidence = {
+    environment,
+    signature: sent,
+    last_valid_block_height: lastValidBlockHeight.toString(),
+    finalized_block_height: finalized.blockHeight.toString(),
+    min_context_slot: finalized.absoluteSlot.toString(),
+  };
+  switch (read.kind) {
+    case "found":
+      return "landed";
+    case "unresolved":
+      logEvent("warn", {
+        event: "sdp_api_earn_operation_unsent_unresolved",
+        ...evidence,
+        endpoint_failures: read.failures.map((failure) =>
+          failure.reason === "node_behind_floor"
+            ? { reason: failure.reason, context_slot: failure.contextSlot.toString() }
+            : { reason: failure.reason, error_name: failure.errorName }
+        ),
+      });
+      return "pending";
+    case "absent":
+      // Past the horizon a pruned history can miss a landed send: never call that expired.
+      if (finalized.blockHeight - lastValidBlockHeight > VERDICT_HISTORY_HORIZON_BLOCKS) {
+        logEvent("error", {
+          event: "sdp_api_earn_operation_unsent_verdict_unprovable",
+          ...evidence,
+        });
+        return "pending";
+      }
+      // A snapshot-booted or nonhistorical node can return null even inside the horizon.
+      // Never release an attempt's fence on one node's uncorroborated absence.
+      if (read.answeringEndpointCount < 2) {
+        logEvent("warn", {
+          event: "sdp_api_earn_operation_unsent_uncorroborated",
+          ...evidence,
+          answering_endpoint_count: read.answeringEndpointCount,
+        });
+        return "pending";
+      }
+      return "expired";
+    default: {
+      const unknownRead: never = read;
+      throw internalError(`Unknown signature history read: ${unknownRead}`);
+    }
+  }
 }

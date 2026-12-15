@@ -361,7 +361,13 @@ Past expiry, each proof reads floored status once per pool endpoint.
 Direct movement and queued-action signatures share bounded status batches in
 the fast observer. The minute recovery sweep reads one unleased snapshot and
 shares its status, conditional finalized height and expired-absence proof reads
-across the batch. It then acquires the same fenced claims four rows at a time.
+across the batch. A vault movement whose blockhash expired records its first
+finalized miss; a later miss fails it only when every pool endpoint, floored at
+the sweep's finalized slot, misses it with at least two distinct endpoints
+answering (`unsentVerdictsAtFinalized`, one read per endpoint for the batch).
+A single answering endpoint, a status on any endpoint, or an endpoint that
+cannot answer leaves it pending. It
+then acquires the same fenced claims four rows at a time.
 Evidence stays within that invocation and must match the fresh row's exact
 signed transaction; changed state or absence markers invalidate negative
 evidence. Never add signing, rebroadcast or expiry inference to the fast lane:

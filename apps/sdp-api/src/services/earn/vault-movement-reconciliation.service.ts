@@ -41,6 +41,10 @@ import {
   resolveRecordedVaultWithdrawClient,
   resolveVaultDirectClient,
 } from "@/services/earn/execution-registry";
+import {
+  type UnsentTransactionVerdict,
+  unsentVerdictsAtFinalized,
+} from "@/services/earn/operation-observation-rpc";
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import { broadcastVaultTransaction } from "@/services/earn/vault-execution.service";
 import { describeVaultSimulationError } from "@/services/earn/vault-simulation-error";
@@ -162,6 +166,7 @@ async function observeEarnVaultMovement(
   await reconcileMovement(env, ledger, movement, status ?? null, {
     rpc,
     currentBlockHeight: null,
+    unsentVerdict: null,
   });
 
   return (
@@ -303,6 +308,11 @@ export async function reconcileEarnVaultMovementBatch(
       : await proveExpiredMovements(rpc, environment, rows, signatures, statuses, finalized);
   if (expiry.unproven.size > 0) stats.statusReadFailures = 1;
   const currentBlockHeight = finalized?.blockHeight ?? null;
+  const unsent =
+    finalized === null
+      ? { verdicts: [], unreadable: false }
+      : await proveUnsentMovements(environment, rows, signatures, expiry, finalized);
+  if (unsent.unreadable) stats.statusReadFailures = 1;
 
   const observations = new Map(
     rows.map((snapshot, index) => [
@@ -311,6 +321,7 @@ export async function reconcileEarnVaultMovementBatch(
         snapshot,
         status: expiry.statuses[index] ?? null,
         currentBlockHeight: expiry.unproven.has(index) ? null : currentBlockHeight,
+        unsentVerdict: unsent.verdicts[index] ?? null,
       },
     ])
   );
@@ -343,9 +354,12 @@ export async function reconcileEarnVaultMovementBatch(
               rpc,
               // A previous miss cannot expire or resend a row that advanced while
               // awaiting its claim, including a newly recorded first absence.
-              currentBlockHeight: unchangedEarnRecoveryState(observation.snapshot, movement)
-                ? observation.currentBlockHeight
-                : null,
+              ...(unchangedEarnRecoveryState(observation.snapshot, movement)
+                ? {
+                    currentBlockHeight: observation.currentBlockHeight,
+                    unsentVerdict: observation.unsentVerdict,
+                  }
+                : { currentBlockHeight: null, unsentVerdict: null }),
             });
             if (outcome === "settled") stats.settled += 1;
             else if (outcome === "failed") stats.failed += 1;
@@ -436,9 +450,66 @@ function proveExpiredMovements(
   );
 }
 
+/**
+ * Prove unsent every expired row that already recorded one finalized miss and that the re-read at
+ * the finalized slot still misses (`unsentVerdictsAtFinalized`): one floored status read per pool
+ * endpoint for all of them. Only those rows can reach the expiry failure this tick; a row's first
+ * miss needs no proof, since it only records the observation.
+ *
+ * @param environment - The environment the rows belong to.
+ * @param rows - The selected snapshot rows.
+ * @param signatures - Each row's signature, by index.
+ * @param expiry - The re-read statuses and the rows whose re-read failed.
+ * @param finalized - The finalized height read and the slot it was read at.
+ * @returns Each row's verdict by index (`undefined` for rows not proven), and whether the read
+ * failed, which leaves every candidate unproven this tick.
+ */
+async function proveUnsentMovements(
+  environment: SdpEnvironment,
+  rows: readonly EarnMovementRow[],
+  signatures: readonly Signature[],
+  expiry: { statuses: ReadonlyArray<SignatureStatusInfo | null>; unproven: ReadonlySet<number> },
+  finalized: ChainHeight
+): Promise<{ verdicts: Array<UnsentTransactionVerdict | undefined>; unreadable: boolean }> {
+  const candidates = rows.flatMap((row, index) => {
+    const signature = signatures[index];
+    const lastValidBlockHeight = row.last_valid_block_height;
+    return signature !== undefined &&
+      !expiry.unproven.has(index) &&
+      (expiry.statuses[index] ?? null) === null &&
+      row.status !== "confirmed" &&
+      row.unknown_signature_observed_at !== null &&
+      lastValidBlockHeight !== null
+      ? [{ index, signature, lastValidBlockHeight: BigInt(lastValidBlockHeight) }]
+      : [];
+  });
+  const verdicts: Array<UnsentTransactionVerdict | undefined> = [];
+  if (candidates.length === 0) return { verdicts, unreadable: false };
+  try {
+    const proven = await unsentVerdictsAtFinalized(environment, candidates, finalized);
+    for (const [position, { index }] of candidates.entries()) verdicts[index] = proven[position];
+    return { verdicts, unreadable: false };
+  } catch (error) {
+    logEvent("error", {
+      event: "sdp_api_earn_vault_reconciliation_status_read_failed",
+      environment,
+      rows: candidates.length,
+      min_context_slot: finalized.absoluteSlot.toString(),
+      ...describeError(error),
+      error_message: errorMessage(error),
+    });
+    return { verdicts, unreadable: true };
+  }
+}
+
 interface ChainObservation {
   rpc: SolanaRpc;
   currentBlockHeight: bigint | null;
+  /**
+   * The every-endpoint absence proof for an expired row's second finalized miss, or null when this
+   * observation may not expire the row. Only `expired` fails it.
+   */
+  unsentVerdict: UnsentTransactionVerdict | null;
   /** Fast observation leaves optional holding closure to normal live hydration. */
   observationTimeoutMs?: number;
 }
@@ -458,7 +529,12 @@ export function observeEarnVaultMovementStatus(
     createPostgresEarnMovementsRepository(getDb(env)),
     movement,
     status,
-    { rpc, currentBlockHeight: null, observationTimeoutMs: INTERACTIVE_RPC_TIMEOUT_MS }
+    {
+      rpc,
+      currentBlockHeight: null,
+      unsentVerdict: null,
+      observationTimeoutMs: INTERACTIVE_RPC_TIMEOUT_MS,
+    }
   );
 }
 
@@ -600,6 +676,12 @@ async function reconcileExpiredMovement(
     });
     return "unchanged";
   }
+  // A second pooled miss is still not proof: one lagging or pruned endpoint can answer null for a
+  // landed transaction. Fail only when every endpoint, read at the finalized slot past the expiry,
+  // missed it with at least two distinct endpoints answering (`proveUnsentMovements`). An endpoint
+  // that holds it, cannot answer, or answers alone leaves the row for a later tick, where the
+  // finalized history read above takes the landed path once the pool serves it.
+  if (chain.unsentVerdict !== "expired") return "unchanged";
   await failMovement(ledger, movement, "Transaction blockhash expired before confirmation");
   return "failed";
 }
