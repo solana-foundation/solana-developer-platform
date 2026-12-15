@@ -200,7 +200,7 @@ async function submitClaimedTransaction(
     if (error instanceof CustodyApprovalExpiredError)
       await repository.refused(owned, "approval_expired");
     // The durable fence also proves failures before lock acquisition or preflight sent nothing.
-    // Once that fence commits, only an explicit SDK refusal can establish nonexecution.
+    // After dispatch, automated recovery requires a definitive provider outcome.
     else if (error instanceof AsyncCreateNotSentError || owned.status === "claimed")
       await repository.refused(owned, "not_sent");
     else if (error instanceof ProviderCallError && error.outcome === "refused")

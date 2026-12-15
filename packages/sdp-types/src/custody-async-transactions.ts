@@ -36,7 +36,7 @@ export const CUSTODY_ASYNC_TRANSACTION_TRANSITIONS = {
   readonly CustodyAsyncTransactionStatus[]
 >;
 
-/** Only the creator can report a definitive refusal after the dispatch fence. */
+/** After dispatch only a definitive create refusal or audited proof of nonexecution may close the request. */
 export const CUSTODY_ASYNC_CREATE_REFUSABLE_STATUSES = [
   "prepared",
   "claimed",

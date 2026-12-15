@@ -975,6 +975,71 @@ export function createOperationsRepository(db: DatabaseClient) {
       });
     },
 
+    /** Lock only the current, unhanded async attempt for operator resolution.
+     * Call within the system audit transaction, before the execution version CAS.
+     */
+    async claimCustodyResolution(
+      scope: OperationScope,
+      operationId: string,
+      attemptId: string,
+      executionId: string,
+      walletId: string
+    ): Promise<OperationClaim> {
+      const record = await requireRecord(db, scope, operationId, true);
+      const attempt = await currentAttempt(db, scope, record.operation);
+      const { operation, source } = record;
+      if (
+        !("walletId" in source) ||
+        source.walletId !== walletId ||
+        attempt?.id !== attemptId ||
+        attempt.executionLane !== "async" ||
+        !attempt.observationOnly ||
+        attempt.executionRequestedAt === null ||
+        attempt.signedTransaction !== null ||
+        attempt.buildRef === null ||
+        !sameJson(attempt.buildRef, operation.buildRef)
+      )
+        throw conflict("Resolution does not match this accepted custody attempt");
+
+      // The earlier release ended disputed receipts as failed before the domain
+      // acquired them. Only that exact custody refusal can re-enter observation.
+      const priorRefusal =
+        operation.status === "failed" &&
+        operation.error?.code === "CUSTODY_EXECUTION_REFUSED" &&
+        operation.resourceRef?.kind === "custody.async_transaction" &&
+        operation.resourceRef.id === executionId &&
+        sameJson(attempt.resourceRef, operation.resourceRef);
+      if (priorRefusal) {
+        const disputed = await db.queryOne(
+          `SELECT 1 FROM custody_async_transactions
+          WHERE ${scopeSql} AND id = ? AND external_id = ? AND status = 'completed' AND verification_status = 'refused'`,
+          [...scopeValues(scope), executionId, attemptId]
+        );
+        if (disputed === null) throw conflict("Execution is no longer disputed");
+        await db.execute(
+          `UPDATE operation_attempts SET resource_ref = NULL WHERE id = ? AND ${scopeSql}`,
+          [attemptId, ...scopeValues(scope)]
+        );
+      } else if (
+        isTerminalOperationStatus(operation.status) ||
+        operation.resourceRef !== null ||
+        attempt.resourceRef !== null
+      ) {
+        throw conflict("Custody execution was already handed off or closed");
+      }
+      const updated = await db.queryOne(
+        `UPDATE operations SET next_check_at = now(), recovery_check_count = 0,
+          status = CASE WHEN status = 'failed' THEN 'settling' ELSE status END,
+          resource_ref = NULL WHERE id = ? AND ${scopeSql}
+          AND (claim_until IS NULL OR claim_until <= now()) RETURNING ${OPERATION_COLUMNS}`,
+        [operationId, ...scopeValues(scope)]
+      );
+      if (updated === null) throw conflict("Another worker holds this operation");
+      const claim = await leaseRecovery(db, parseRecord(updated));
+      if (claim === null) throw conflict("Custody attempt is not recoverable");
+      return claim;
+    },
+
     /** Lease a previously requested execution or recover its retained effects; never create an attempt. */
     async claimRecovery(scope: OperationScope, id: string): Promise<OperationClaim | null> {
       return db.transaction(async (tx) =>
