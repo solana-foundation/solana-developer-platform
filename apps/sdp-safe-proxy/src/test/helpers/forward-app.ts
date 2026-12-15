@@ -151,6 +151,7 @@ export function createForwardApp(t: TestContext, options: ForwardAppOptions = {}
   }
 
   const app = createApp({
+    isReady: () => true,
     caller:
       options.caller ??
       googleCaller({
