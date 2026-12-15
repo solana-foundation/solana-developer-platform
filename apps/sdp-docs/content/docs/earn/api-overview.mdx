@@ -155,7 +155,7 @@ An operation tracks a deposit or withdrawal. Use `GET` to read its latest state.
 | `nextAction` | Whether to sign, submit, select a route, approve or wait. See [next actions](/docs/earn/integration-details#next-actions). |
 | `actionId`, `version` | The current action. Send both values back with `/submit` or `/refresh`. |
 | `terms` | Review the [amount, quote, minimum, fees and swap](/docs/earn/deposits#review) or [withdrawal options](/docs/earn/withdrawals#how-sdp-picks-the-route). |
-| `canCancel` | Whether you can cancel or request custody cancellation. `cancelRequestedAt` alone doesn't confirm cancellation. |
+| `canCancel` | Whether you can cancel a preparation or request cancellation before custody dispatch or during approval. `cancelRequestedAt` alone doesn't confirm cancellation. |
 | `resourceRef` | The record SDP tracks, or `null` until there is one. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
 | `result` | Check `positionId` and `signature` when available. Queued withdrawals include [`withdrawalRequest`](/docs/earn/withdrawals#track-a-queued-request). Check `settlementOutcome` and `settledAmount` when final. |
 | `error` | Why it failed, or a problem SDP is still working through: a `code` and a `message`. `PROVIDER_SETTLEMENT_MISMATCH` keeps the operation `settling` pending investigation. |

@@ -980,7 +980,7 @@ returns.
 | [`GET /v1/operations/{operationId}`](/docs/reference/api/earn/get-operation) | Reads one operation's status and next action. |
 | [`POST /v1/operations/{operationId}/submit`](/docs/reference/api/earn/submit-operation) | Accepts the signed transaction or starts custody execution. |
 | [`POST /v1/operations/{operationId}/refresh`](/docs/reference/api/earn/refresh-operation) | Updates terms or selects a withdrawal route while refresh is available. |
-| [`POST /v1/operations/{operationId}/cancel`](/docs/reference/api/earn/cancel-operation) | Cancels a preparation or requests custody cancellation while `canCancel` is `true`. |
+| [`POST /v1/operations/{operationId}/cancel`](/docs/reference/api/earn/cancel-operation) | When `canCancel` is true, cancels a preparation or requests cancellation before custody dispatch or during approval. |
 
 ## Guides
 
@@ -1478,7 +1478,7 @@ An operation tracks a deposit or withdrawal. Use `GET` to read its latest state.
 | `nextAction` | Whether to sign, submit, select a route, approve or wait. See [next actions](/docs/earn/integration-details#next-actions). |
 | `actionId`, `version` | The current action. Send both values back with `/submit` or `/refresh`. |
 | `terms` | Review the [amount, quote, minimum, fees and swap](/docs/earn/deposits#review) or [withdrawal options](/docs/earn/withdrawals#how-sdp-picks-the-route). |
-| `canCancel` | Whether you can cancel or request custody cancellation. `cancelRequestedAt` alone doesn't confirm cancellation. |
+| `canCancel` | Whether you can cancel a preparation or request cancellation before custody dispatch or during approval. `cancelRequestedAt` alone doesn't confirm cancellation. |
 | `resourceRef` | The record SDP tracks, or `null` until there is one. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
 | `result` | Check `positionId` and `signature` when available. Queued withdrawals include [`withdrawalRequest`](/docs/earn/withdrawals#track-a-queued-request). Check `settlementOutcome` and `settledAmount` when final. |
 | `error` | Why it failed, or a problem SDP is still working through: a `code` and a `message`. `PROVIDER_SETTLEMENT_MISMATCH` keeps the operation `settling` pending investigation. |
@@ -2186,8 +2186,10 @@ poll the [operation](/docs/earn/api-overview#operation):
   `result.settledAmount` means there's no verified amount, so don't show it as
   zero.
 
-After submission you can't refresh. You can request [async custody cancellation](/docs/earn/integration-details#async-custody-execution) while
-`canCancel` is true. This can't cancel a request already on chain.
+After submission you can't refresh. While `canCancel` is true, you can
+[request cancellation](/docs/earn/integration-details#cancellation) before
+custody dispatch or during approval. Keep polling the same operation. An
+on-chain withdrawal request can still settle.
 
 For `CUSTODY_EXECUTION_REFUSED`, contact support and keep polling. Never
 retry that code or `REDEMPTION_SUPERSEDED` automatically. Only prepare a
@@ -2422,7 +2424,7 @@ creates the request. Keep tracking the operation for the actual payout.
 | `CUSTODY_NOT_SENT` | Preflight failed or its one-minute lease expired before dispatch. Check the error before preparing again. |
 | `TRANSACTION_EXPIRED` before a queued withdrawal proposal | The address reservation expired. Prepare new terms. |
 | `CUSTODY_APPROVAL_EXPIRED` | Stop approving. SDP requests cancellation where possible. Keep polling because execution can still settle. |
-| `CUSTODY_EXECUTION_REFUSED` | Contact support. While `settling`, reservations remain in place. Review can resume settlement or confirm no effect and mark the operation `failed`. Never retry automatically. |
+| `CUSTODY_EXECUTION_REFUSED` | Keep polling and contact support. A finalized receipt can fail checks on instructions, fee payer, lifetime or fees. Reservations stay in place during review. Verified execution resumes settlement. If review confirms no Earn effect, the operation ends `failed`. Never retry automatically. |
 
 A verified custody transaction stays recorded even if the withdrawal later
 ends `cancelled` or a [release](#release-a-pending-redemption) supersedes it.
@@ -2455,8 +2457,8 @@ Check `nextAction` and `canCancel` before changing an operation.
   `select_option`. Once you have a transaction, SDP can't revoke it.
   If you decline to sign, close the prompt.
 - With a custody wallet, you can refresh or cancel before submission.
-- After submission, refresh is unavailable. You can still request
-  [async custody cancellation](#cancellation) while `canCancel` is true.
+- After submission, refresh is unavailable. While `canCancel` is true, you can
+  [request cancellation](#cancellation) before custody dispatch or during approval.
 
 Refresh returns new terms without signing or sending. Pass `optionId` to
 switch routes. It's required for `select_option`. Otherwise, omitting it
@@ -16190,11 +16192,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Execute a provider-signed transfer
 Source: https://platform.solana.com/docs/reference/api/payments/execute-payment-transfer
 
-> Sends a transfer from a wallet through its signing provider.
+> Sends a transfer from a custody wallet.
 
 `POST /v1/payments/transfers/execute`
 
-If the transfer is `processing`, track it by ID. Sending a replacement could pay twice.
+Track a `processing` transfer by ID, including during [provider approval](/docs/payments/concepts#transfer-execution). Sending a replacement could pay twice.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transfers.execute` action.
 
@@ -16510,7 +16512,7 @@ Create transfer request payload for a source custody wallet. This endpoint does 
 
       ISO 8601 timestamp.
 
-- **`400`** A missing associated token account returns `BAD_REQUEST`. For `TRANSACTION_FAILED` due to insufficient funds, fund the source wallet and use a new key after confirming failure.
+- **`400`** A missing associated token account returns `BAD_REQUEST`. For `TRANSACTION_FAILED` due to insufficient funds, fund the source wallet and use a new key after confirming failure. For `async_custody_required`, use a wallet that supports synchronous signing.
 
   - **`error`** · `object` · required
 
@@ -21764,7 +21766,7 @@ Optional precondition for activating a recurring payment.
 
       ISO 8601 timestamp.
 
-- **`400`** Bad Request
+- **`400`** For `async_custody_required`, use a wallet that supports synchronous signing.
 
   - **`error`** · `object` · required
 
@@ -21911,14 +21913,11 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/recurring-payments/prp
 }
 ```
 
-```json tab="403"
+```json tab="400"
 {
   "error": {
-    "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: recurring.execute",
-    "details": {
-      "action": "recurring.execute"
-    }
+    "code": "BAD_REQUEST",
+    "message": "Invalid request"
   },
   "meta": {
     "requestId": "req_example"
@@ -22115,7 +22114,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       ISO 8601 timestamp.
 
-- **`400`** Bad Request
+- **`400`** For `async_custody_required`, use a wallet that supports synchronous signing.
 
   - **`error`** · `object` · required
 
@@ -22257,14 +22256,11 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/recurring-payments/prp
 }
 ```
 
-```json tab="403"
+```json tab="400"
 {
   "error": {
-    "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: recurring.manage",
-    "details": {
-      "action": "recurring.manage"
-    }
+    "code": "BAD_REQUEST",
+    "message": "Invalid request"
   },
   "meta": {
     "requestId": "req_example"
@@ -22795,7 +22791,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       ISO 8601 timestamp.
 
-- **`400`** For `TRANSACTION_FAILED` due to insufficient funds, check `error` on the attempt and transfer, then fund the wallet.
+- **`400`** For `TRANSACTION_FAILED` due to insufficient funds, check `error` on the attempt and transfer, then fund the wallet. For `async_custody_required`, use a wallet that supports synchronous signing.
 
   - **`error`** · `object` · required
 
@@ -23216,7 +23212,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       ISO 8601 timestamp.
 
-- **`400`** Bad Request
+- **`400`** For `async_custody_required`, use a wallet that supports synchronous signing.
 
   - **`error`** · `object` · required
 
@@ -23358,14 +23354,11 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/recurring-payments/prp
 }
 ```
 
-```json tab="403"
+```json tab="400"
 {
   "error": {
-    "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: recurring.execute",
-    "details": {
-      "action": "recurring.execute"
-    }
+    "code": "BAD_REQUEST",
+    "message": "Invalid request"
   },
   "meta": {
     "requestId": "req_example"
@@ -36520,7 +36513,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`canCancel`** · `boolean` · required
 
-        Whether you can cancel a preparation or request cancellation from the custodian. Requires earn.manage. A pending transaction can still execute.
+        Whether you can cancel a preparation or request cancellation before custody dispatch or during approval. Requires earn.manage. A transaction can still execute after a cancellation request.
 
       - **`cancelRequestedAt`** · `string | null` · required · format `date-time`
 
@@ -37253,7 +37246,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`canCancel`** · `boolean` · required
 
-        Whether you can cancel a preparation or request cancellation from the custodian. Requires earn.manage. A pending transaction can still execute.
+        Whether you can cancel a preparation or request cancellation before custody dispatch or during approval. Requires earn.manage. A transaction can still execute after a cancellation request.
 
       - **`cancelRequestedAt`** · `string | null` · required · format `date-time`
 
@@ -38024,7 +38017,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`canCancel`** · `boolean` · required
 
-        Whether you can cancel a preparation or request cancellation from the custodian. Requires earn.manage. A pending transaction can still execute.
+        Whether you can cancel a preparation or request cancellation before custody dispatch or during approval. Requires earn.manage. A transaction can still execute after a cancellation request.
 
       - **`cancelRequestedAt`** · `string | null` · required · format `date-time`
 
@@ -38404,7 +38397,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 ## Responses
 
-- **`200`** Check `result.settlementOutcome` before recording a payout. A `recovered` result means the wallet recovered assets without a payout.
+- **`200`** Check `result.settlementOutcome` before recording a payout. A `recovered` result means the wallet recovered assets without a payout. For `CUSTODY_EXECUTION_REFUSED`, follow the [review steps](/docs/earn/integration-details#execution-outcomes).
 
   - **`data`** · `object` · required
 
@@ -38682,7 +38675,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`canCancel`** · `boolean` · required
 
-        Whether you can cancel a preparation or request cancellation from the custodian. Requires earn.manage. A pending transaction can still execute.
+        Whether you can cancel a preparation or request cancellation before custody dispatch or during approval. Requires earn.manage. A transaction can still execute after a cancellation request.
 
       - **`cancelRequestedAt`** · `string | null` · required · format `date-time`
 
@@ -39283,7 +39276,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`canCancel`** · `boolean` · required
 
-        Whether you can cancel a preparation or request cancellation from the custodian. Requires earn.manage. A pending transaction can still execute.
+        Whether you can cancel a preparation or request cancellation before custody dispatch or during approval. Requires earn.manage. A transaction can still execute after a cancellation request.
 
       - **`cancelRequestedAt`** · `string | null` · required · format `date-time`
 
@@ -39894,7 +39887,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`canCancel`** · `boolean` · required
 
-        Whether you can cancel a preparation or request cancellation from the custodian. Requires earn.manage. A pending transaction can still execute.
+        Whether you can cancel a preparation or request cancellation before custody dispatch or during approval. Requires earn.manage. A transaction can still execute after a cancellation request.
 
       - **`cancelRequestedAt`** · `string | null` · required · format `date-time`
 
@@ -40211,13 +40204,13 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Cancel an operation
 Source: https://platform.solana.com/docs/reference/api/earn/cancel-operation
 
-> Cancels a preparation or asks the custodian to cancel.
+> Cancels a preparation or requests cancellation before custody dispatch or during approval.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `POST /v1/operations/{operationId}/cancel`
 
-Check `canCancel` first. After a [custody cancellation request](/docs/earn/integration-details#cancellation), keep polling for the final outcome.
+Check `canCancel` first. After a [cancellation request](/docs/earn/integration-details#cancellation), keep polling for the outcome.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.manage` action.
 
@@ -40515,7 +40508,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
       - **`canCancel`** · `boolean` · required
 
-        Whether you can cancel a preparation or request cancellation from the custodian. Requires earn.manage. A pending transaction can still execute.
+        Whether you can cancel a preparation or request cancellation before custody dispatch or during approval. Requires earn.manage. A transaction can still execute after a cancellation request.
 
       - **`cancelRequestedAt`** · `string | null` · required · format `date-time`
 
@@ -41307,10 +41300,15 @@ fund transfers, payouts or off-ramp sales.
 
 ## Transfer execution
 
-`POST /v1/payments/transfers/execute` requests a transfer from a custody
-wallet. SDP or the provider submits it. A response can arrive before
-settlement. [Check the status](/docs/payments/accept-verification)
-before marking it paid.
+With synchronous signing, SDP builds the transfer, asks the custody provider
+to sign, and submits it to your project's cluster. An async-only wallet on
+this path returns `400 BAD_REQUEST` with `details.reason` set to
+`async_custody_required`.
+
+A bring-your-own-key (BYOK) connection that supports provider-submitted
+transfers can send direct SOL and canonical USDC payments. The provider
+submits the transaction. Track the same transfer through approval and
+[check its status](/docs/payments/accept-verification) before marking it paid.
 
 ## Fees and sponsorship
 
@@ -41347,10 +41345,13 @@ An outbound transfer starts at `processing`, and a successful `POST` usually ans
 
 ## Recurring payments
 
-Choose a wallet that supports synchronous signing when you create a schedule or
-change its source wallet. An async-only source returns `400 BAD_REQUEST` with
-`details.reason` set to `async_custody_required`. SDP leaves an existing schedule
-unchanged, even if it still awaits activation.
+Recurring payments require a wallet that supports synchronous signing to
+create a schedule, change its source, activate, collect, resume or cancel an
+on-chain subscription. An async-only source returns `400 BAD_REQUEST` with
+`details.reason` set to `async_custody_required`.
+
+For a schedule still awaiting activation, you can switch to a wallet that
+supports synchronous signing or cancel the schedule without a signature.
 
 Unless you set `firstCollectionAt`, the first collection is due one billing
 period after activation. When you edit an active schedule in place, sending
@@ -41383,7 +41384,7 @@ address. SDP derives the associated token account and creates it if needed.
 
 ## Prerequisites
 
-- A funded custody wallet with signing enabled at the provider.
+- A funded custody wallet that supports synchronous signing or a BYOK connection that supports [provider-submitted transfers](/docs/payments/concepts#transfer-execution).
 - In the dashboard: a role that can send payments, and a contact to pay. Add contacts under **Payments** > **Contacts**.
 - With the API: a key holding the `transfers.execute` grant whose [wallet access](/docs/developing-with-sdp/manage-api-keys#wallet-access) includes the source wallet. SDP checks the grant at the route and the key's access to the wallet again when it signs.
 
@@ -41435,8 +41436,9 @@ const body = {
 
 <Step number={2} title="Execute the transfer">
 
-Your custody provider signs the transfer. If approval is required, approve
-it there and track the same transfer until it settles.
+With synchronous signing, SDP asks the provider to sign and submits the
+transfer. For provider-submitted transfers, approve at the provider if
+prompted. Track the same transfer until it settles.
 
 <StepPanel>
 
@@ -44201,7 +44203,10 @@ SDP tries the supported compact form or refuses preparation before requesting ap
 
 Use the operations API for supported async execution. Other endpoints that require an immediate
 custody signature are unavailable for Fireblocks during this rollout. This includes batch
-estimates, execution, retries and new recurring schedules. Sync-only endpoints return
+estimates, execution and retries. Recurring payments also require synchronous signing
+to create a schedule, set its source, activate, collect, resume or cancel an on-chain
+subscription. You can cancel a schedule that still awaits activation without signing.
+Sync-only endpoints return
 `400 BAD_REQUEST` with `details.reason: async_custody_required`.
 
 The **Prove ownership**

@@ -441,7 +441,7 @@ export const operationSchema = z.strictObject({
   canCancel: z
     .boolean()
     .describe(
-      "Whether you can cancel a preparation or request cancellation from the custodian. Requires earn.manage. A pending transaction can still execute."
+      "Whether you can cancel a preparation or request cancellation before custody dispatch or during approval. Requires earn.manage. A transaction can still execute after a cancellation request."
     ),
   cancelRequestedAt: z
     .string()

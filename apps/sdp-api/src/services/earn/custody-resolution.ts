@@ -41,7 +41,12 @@ const receiptReview = {
 export const custodyResolutionSchema = z.discriminatedUnion("attestation", [
   z.strictObject({ ...review, attestation: z.literal("confirmed_never_sent") }),
   z.strictObject({ ...receiptReview, attestation: z.literal("confirmed_no_earn_effect") }),
-  z.strictObject({ ...receiptReview, attestation: z.literal("confirmed_landed_effect") }),
+  z.strictObject({
+    ...receiptReview,
+    attestation: z.literal("confirmed_landed_effect"),
+    acknowledgedFeePayer: identifier.optional(),
+    acknowledgedLifetime: z.literal("blockhash").optional(),
+  }),
 ]);
 
 type Resolution = z.infer<typeof custodyResolutionSchema>;
@@ -85,15 +90,22 @@ async function reviewEvidence(env: Env, input: Resolution, row: CustodyAsyncTran
   if (row.verification_status !== "refused" || row.signature !== input.signature)
     throw conflict("Review requires the exact disputed receipt");
   const fresh = await inspectFinalizedCustodyExecution(row);
+  if (fresh.kind === "unreadable") throw conflict("Cannot resolve an unreadable custody execution");
   if (fresh.kind === "failed" || fresh.feeLamports !== input.feeLamports)
     throw conflict("Finalized transaction or fee differs from the operator evidence");
   if (input.attestation === "confirmed_no_earn_effect") {
-    if (fresh.kind !== "mismatch")
-      throw conflict("Cannot retire an execution matching the approved instructions");
+    if (fresh.kind !== "instruction_mismatch" || fresh.hasRequestedInstruction)
+      throw conflict("Cannot retire an execution containing approved instructions");
     return { kind: "no_effect" as const };
   }
-  if (fresh.kind !== "matched")
-    throw conflict("Cannot account for changed transaction instructions, authority or nonce");
+  if (fresh.kind === "instruction_mismatch")
+    throw conflict("Cannot account for changed transaction instructions or authority");
+  const differences = fresh.kind === "envelope_mismatch" ? fresh : null;
+  if (
+    (input.acknowledgedFeePayer ?? null) !== (differences?.feePayer ?? null) ||
+    (input.acknowledgedLifetime ?? null) !== (differences?.lifetime ?? null)
+  )
+    throw conflict("Acknowledge exactly the finalized fee payer and lifetime differences");
   const { blockHeight, context } = await fresh.finalizedContext(
     row.movement === "earn.queued_withdraw_cancel" ? "events" : "receipt"
   );

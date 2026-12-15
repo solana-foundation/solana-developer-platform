@@ -71,7 +71,7 @@ creates the request. Keep tracking the operation for the actual payout.
 | `CUSTODY_NOT_SENT` | Preflight failed or its one-minute lease expired before dispatch. Check the error before preparing again. |
 | `TRANSACTION_EXPIRED` before a queued withdrawal proposal | The address reservation expired. Prepare new terms. |
 | `CUSTODY_APPROVAL_EXPIRED` | Stop approving. SDP requests cancellation where possible. Keep polling because execution can still settle. |
-| `CUSTODY_EXECUTION_REFUSED` | Contact support. While `settling`, reservations remain in place. Review can resume settlement or confirm no effect and mark the operation `failed`. Never retry automatically. |
+| `CUSTODY_EXECUTION_REFUSED` | Keep polling and contact support. A finalized receipt can fail checks on instructions, fee payer, lifetime or fees. Reservations stay in place during review. Verified execution resumes settlement. If review confirms no Earn effect, the operation ends `failed`. Never retry automatically. |
 
 A verified custody transaction stays recorded even if the withdrawal later
 ends `cancelled` or a [release](#release-a-pending-redemption) supersedes it.
@@ -104,8 +104,8 @@ Check `nextAction` and `canCancel` before changing an operation.
   `select_option`. Once you have a transaction, SDP can't revoke it.
   If you decline to sign, close the prompt.
 - With a custody wallet, you can refresh or cancel before submission.
-- After submission, refresh is unavailable. You can still request
-  [async custody cancellation](#cancellation) while `canCancel` is true.
+- After submission, refresh is unavailable. While `canCancel` is true, you can
+  [request cancellation](#cancellation) before custody dispatch or during approval.
 
 Refresh returns new terms without signing or sending. Pass `optionId` to
 switch routes. It's required for `select_option`. Otherwise, omitting it

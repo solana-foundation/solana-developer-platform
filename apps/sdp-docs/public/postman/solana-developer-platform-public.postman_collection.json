@@ -881,7 +881,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/transfers/execute",
-            "description": "Sends a transfer from a wallet through its signing provider. If the transfer is `processing`, track it by ID. Sending a replacement could pay twice.",
+            "description": "Sends a transfer from a custody wallet. Track a `processing` transfer by ID, including during [provider approval](https://platform.solana.com/docs/payments/concepts#transfer-execution). Sending a replacement could pay twice.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"projectId\": \"prj_example\",\n  \"sourceCustodyWalletId\": \"cwlt_example\",\n  \"destination\": \"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU\",\n  \"token\": \"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v\",\n  \"amount\": \"100.00\"\n}",
@@ -1982,7 +1982,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/operations/{{operationId}}/cancel",
-            "description": "Cancels a preparation or asks the custodian to cancel. Check `canCancel` first. After a [custody cancellation request](https://platform.solana.com/docs/earn/integration-details#cancellation), keep polling for the final outcome.",
+            "description": "Cancels a preparation or requests cancellation before custody dispatch or during approval. Check `canCancel` first. After a [cancellation request](https://platform.solana.com/docs/earn/integration-details#cancellation), keep polling for the outcome.",
             "body": {
               "mode": "raw",
               "raw": "{}",

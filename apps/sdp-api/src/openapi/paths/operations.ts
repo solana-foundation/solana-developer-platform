@@ -72,7 +72,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     responses: {
       200: {
         description:
-          "Check `result.settlementOutcome` before recording a payout. A `recovered` result means the wallet recovered assets without a payout.",
+          "Check `result.settlementOutcome` before recording a payout. A `recovered` result means the wallet recovered assets without a payout. For `CUSTODY_EXECUTION_REFUSED`, follow the [review steps](/docs/earn/integration-details#execution-outcomes).",
         content: jsonContent(operationResponseExample(EARN_OPERATION_EXAMPLES.get)),
       },
       ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503]),
@@ -117,7 +117,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
       refresh:
         "Updates the terms or selects a withdrawal route before submission. You [can't refresh](/docs/earn/integration-details#refresh-and-cancel) once the owner has a transaction to sign.",
       cancel:
-        "Cancels a preparation or asks the custodian to cancel. Check `canCancel` first. After a [custody cancellation request](/docs/earn/integration-details#cancellation), keep polling for the final outcome.",
+        "Cancels a preparation or requests cancellation before custody dispatch or during approval. Check `canCancel` first. After a [cancellation request](/docs/earn/integration-details#cancellation), keep polling for the outcome.",
     };
     registry.registerPath({
       ...common,

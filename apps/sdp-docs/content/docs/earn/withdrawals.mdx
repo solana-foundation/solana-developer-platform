@@ -184,8 +184,10 @@ poll the [operation](/docs/earn/api-overview#operation):
   `result.settledAmount` means there's no verified amount, so don't show it as
   zero.
 
-After submission you can't refresh. You can request [async custody cancellation](/docs/earn/integration-details#async-custody-execution) while
-`canCancel` is true. This can't cancel a request already on chain.
+After submission you can't refresh. While `canCancel` is true, you can
+[request cancellation](/docs/earn/integration-details#cancellation) before
+custody dispatch or during approval. Keep polling the same operation. An
+on-chain withdrawal request can still settle.
 
 For `CUSTODY_EXECUTION_REFUSED`, contact support and keep polling. Never
 retry that code or `REDEMPTION_SUPERSEDED` automatically. Only prepare a

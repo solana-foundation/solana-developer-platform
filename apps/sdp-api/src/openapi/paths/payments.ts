@@ -155,7 +155,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Execute a provider-signed transfer",
     operationId: "executePaymentTransfer",
     description:
-      "Sends a transfer from a wallet through its signing provider. If the transfer is `processing`, track it by ID. Sending a replacement could pay twice.",
+      "Sends a transfer from a custody wallet. Track a `processing` transfer by ID, including during [provider approval](/docs/payments/concepts#transfer-execution). Sending a replacement could pay twice.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: movementKeyHeaders,
@@ -171,7 +171,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         content: jsonContent(transferResponse),
       },
       ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503], {
-        400: "A missing associated token account returns `BAD_REQUEST`. For `TRANSACTION_FAILED` due to insufficient funds, fund the source wallet and use a new key after confirming failure.",
+        400: `A missing associated token account returns \`BAD_REQUEST\`. For \`TRANSACTION_FAILED\` due to insufficient funds, fund the source wallet and use a new key after confirming failure. ${synchronousWalletRequired}`,
         409: "`AMOUNT_BELOW_RENT_MINIMUM` means the SOL payment would leave a new recipient or the source with a positive balance below the rent minimum. Nothing was sent.",
         422: "For `CUSTODY_POLICY_REFUSED`, the provider declined to sign. Check the named provider's wallet policy. For `IDEMPOTENCY_KEY_REUSED`, restore the original request.",
       }),
@@ -454,6 +454,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         content: jsonContent(paymentRecurringPaymentResponse),
       },
       ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503], {
+        400: synchronousWalletRequired,
         404: "Both the counterparty and its account must be active. A missing recipient blocks new signatures. Previously submitted transactions can still confirm.",
         409: "If activation is already processing, poll the schedule for its outcome. For `RECURRING_PAYMENT_CHANGED`, review the updated terms. If the account address changed (`CONFLICT`), cancel the schedule and create one for the new address.",
       }),
@@ -479,7 +480,9 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         description: "Recurring payment canceled",
         content: jsonContent(paymentRecurringPaymentResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503], {
+        400: synchronousWalletRequired,
+      }),
     },
   });
 
@@ -624,7 +627,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         content: jsonContent(paymentRecurringPaymentCollectionResponse),
       },
       ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503], {
-        400: "For `TRANSACTION_FAILED` due to insufficient funds, check `error` on the attempt and transfer, then fund the wallet.",
+        400: `For \`TRANSACTION_FAILED\` due to insufficient funds, check \`error\` on the attempt and transfer, then fund the wallet. ${synchronousWalletRequired}`,
         409: "An unavailable recipient or changed account address pauses the schedule with `pausedReason` set to `destination_unavailable`. Cancel it and create a new schedule. SDP didn't sign a new collection. An earlier one may still settle.",
       }),
     },
@@ -650,6 +653,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         content: jsonContent(paymentRecurringPaymentResponse),
       },
       ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503], {
+        400: synchronousWalletRequired,
         409: "Resume requires an active counterparty and account with the original `destinationAddress`. To pay a new address, cancel the schedule and create a new one.",
       }),
     },
