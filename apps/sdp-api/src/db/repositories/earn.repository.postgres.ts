@@ -817,6 +817,8 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
         const environment = row.environment as SdpEnvironment;
         const tvl = row.tvl_usd === null || row.tvl_usd === undefined ? null : Number(row.tvl_usd);
         return {
+          // SAFETY: `id` and `provider_reference` are NOT NULL TEXT columns of
+          // earn_strategies, selected by name above.
           id: row.id as string,
           provider_reference: row.provider_reference as string,
           // NULL host_cluster reads as the environment's own cluster, the
