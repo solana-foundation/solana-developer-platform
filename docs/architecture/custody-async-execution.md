@@ -124,7 +124,12 @@ Queued redemptions reuse this verified creation evidence; they still read curren
 history before reclaiming a request address. This removes one redundant finalized
 `getTransaction` per async creation/recovery and avoids dependence on pruned creation history.
 The initial receipt verification uses one transaction read and one inclusion-block read;
-cached verification uses neither. Live closure-history reads remain necessary.
+cached verification uses neither. A current redemption release retains the event
+logs on the first finalized read, saving a second transaction read at settlement.
+Missing required timestamps or logs stay retryable. Live closure-history reads remain necessary.
+For missing signatures, each recovery batch checks provider ownership once and
+looks up legacy source wallets in one query. Provider-owned signatures never
+expire by block height. Legacy async-only wallets cannot rebroadcast.
 Legacy validators still receive the prepared build's original block-height cutoff;
 execution height is stored separately. Neither height is an approval deadline
 for the durable request. Recovery checks async signature ownership before any
@@ -214,7 +219,7 @@ async-capable worker to resume accounting.
 
 Stored `sign_in_provider` JSON omits `expiresAt` for previous strict readers.
 Clients negotiate `sdp-operation-features: custody-deadline` on GET to receive
-the field. The dashboard proxy requests it and renders the deadline in the member's
+the field. The dashboard client opts in and the proxy forwards only that explicit request. The browser renders the deadline in the member's
 locale/time zone. Negotiated instruction text omits the duplicate UTC cutoff; legacy
 readers retain it in prose. Browser CORS permits the negotiation header.
 Old and new readers can overlap during deployment.
@@ -226,9 +231,11 @@ A finalized on-chain failure records `failed` and releases pending exposure.
 The same verification rule applies to fees outside the allowed range.
 
 PDA leases survive approval expiry until authoritative nonexecution or request
-recording. Reservation extension and expiry cleanup lock the same reservation row;
-a missing lease refuses before provider create. Refused finalized redemption-release
-transactions retain the occupied-address fence, since release may have executed.
+recording. Postgres protects the reservation and PDA lease from older cleanup
+workers. A pending creation cannot be claimed as a cooldown. A provider request
+to recover expired solver escrow reserves the request row before dispatch.
+A disputed landed release blocks both PDA reuse and historical financial writes
+until reconciliation. Explicit nonexecution releases the corresponding hold.
 Connection deactivation has a database guard while async work is unresolved, so
 a previous secret-retirement worker cannot destroy the recovery credential.
 Terminal operation transitions release eligible leases in the same transaction. Pending deposits and unrecorded successful receipts suppress earned
