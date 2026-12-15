@@ -7,6 +7,10 @@ A payout run pays many recipients at once: marketplace sellers, payroll, affilia
 
 ## Native transfer batches
 
+Batch estimates, execution and retries require a wallet that supports synchronous signing.
+An async-only source returns `400 BAD_REQUEST` with `details.reason` set to
+`async_custody_required`. Use individual transfers with that wallet.
+
 One request creates a durable batch, chunks its recipients into Solana transactions, and returns the batch, recipient, and transfer records:
 
 ```bash

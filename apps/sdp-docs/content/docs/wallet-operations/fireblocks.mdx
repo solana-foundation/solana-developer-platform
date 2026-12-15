@@ -162,7 +162,7 @@ A composed transaction can fit before those additions and still be too large.
 SDP tries the supported compact form or refuses preparation before requesting approval.
 
 Use the operations API for supported async execution. Other endpoints that require an immediate
-custody signature are unavailable for Fireblocks during this rollout. Sync-only endpoints return
+custody signature are unavailable for Fireblocks during this rollout. This includes batch estimates, execution and retries, and creating recurring payments. Sync-only endpoints return
 `400 BAD_REQUEST` with `details.reason: async_custody_required`. The **Prove ownership**
 signing diagnostic is unavailable; it does not create a live memo transaction instead.
 Transactions needing another signer are refused before provider submission because
