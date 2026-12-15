@@ -29,7 +29,7 @@ export default defineConfig({
     // root-level names `@/` reaches are listed ahead of the `src/` alias.
     alias: [
       {
-        find: /^@\/(messages|next\.config|sentry\.(?:edge|server)\.config)(?=\/|$)/,
+        find: /^@\/(messages|playwright|next\.config|sentry\.(?:edge|server)\.config)(?=\/|$)/,
         replacement: `${__dirname}/$1`,
       },
       { find: "@", replacement: path.resolve(__dirname, "src") },
