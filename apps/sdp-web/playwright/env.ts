@@ -10,12 +10,13 @@ const BASE_URL = "http://localhost:3100";
 // app-preview.solana.com) scopes its client cookie to its own domain, so the page under
 // test must live there; a localhost or vercel.app page can never complete the sign-in.
 const GCP_DEPLOYED_WEB_URLS = ["https://app-preview.solana.com"];
-const GCP_EXTERNAL_API_URLS = [
-  "https://api-dev.solana.com",
-  "https://api-stage.solana.com",
+const GCP_DEV_API_URL = "https://sdp-api-dev.solana.com";
+// api-preview serves stage until sdp-api-preview resolves; drop it after the cutover.
+export const GCP_EXTERNAL_API_URLS = [
+  GCP_DEV_API_URL,
+  "https://sdp-api-preview.solana.com",
   "https://api-preview.solana.com",
 ];
-const GCP_DEV_API_URL = GCP_EXTERNAL_API_URLS[0];
 // A deployed dashboard sits behind Vercel Bot Protection; a Vercel Firewall custom
 // rule lets requests carrying this token through (playwright/support/vercel-bypass.ts).
 const vercelBypassTokenSchema = z
@@ -219,7 +220,6 @@ export function getE2EEnv(): E2EEnv {
       NEXT_PUBLIC_SDP_API_BASE_URL: publicApiBaseUrl,
       NEXT_PUBLIC_DISABLE_SENTRY: "1",
       NEXT_PUBLIC_SENTRY_DSN: "",
-      PLAYWRIGHT_DISABLE_SENTRY: "1",
       NODE_ENV: process.env.NODE_ENV ?? "development",
     },
   };

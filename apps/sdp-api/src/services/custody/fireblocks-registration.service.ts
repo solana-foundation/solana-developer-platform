@@ -3,6 +3,7 @@ import { FireblocksApiError } from "@sdp/custody/providers/fireblocks/http";
 import { listFireblocksVaults } from "@sdp/custody/providers/fireblocks/vaults";
 import {
   type ByokCustodyProvider,
+  isCredentialSecretVersionLive,
   isProviderCredentialCreationInProgress,
   type ProviderCredentialStatus,
 } from "@sdp/types/custody";
@@ -405,7 +406,9 @@ async function destroyEveryVersion(
 ): Promise<void> {
   const secretRef = prepareCsrSecretRef(env, providerCredentialId);
   for (const version of await listCredentialVersions(env, secretRef, signal)) {
-    if (version.state !== "destroyed") await destroyCredentialVersion(env, version.ref, signal);
+    if (isCredentialSecretVersionLive(version.state)) {
+      await destroyCredentialVersion(env, version.ref, signal);
+    }
   }
 }
 

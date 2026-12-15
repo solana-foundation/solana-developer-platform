@@ -2,6 +2,7 @@ import {
   FIREBLOCKS_CSR_OPEN_STATUSES,
   PROVIDER_CREDENTIAL_UNENDED_STATUSES,
 } from "@sdp/types/custody";
+import { CUSTODY_ASYNC_OPEN_STATUSES } from "@sdp/types/custody-async-transactions";
 import {
   HELIUS_RINGS_IN_PROGRESS_OPERATION_STATUSES,
   HELIUS_RINGS_SETTLED_OPERATION_STATUSES,
@@ -25,16 +26,15 @@ import { SECRET_CONTAINER_PROVIDERS_SQL } from "./provider-credential-secret-cle
  *   `retire-secrets`, and the row stops naming it.
  * - Fireblocks CSR keys in Safe Proxy: expired, so `retire-secrets` destroys
  *   every version of a CSR no Credential took over.
- * - Ciphertext held in Postgres (`encrypted_db` Credentials, private channel
- *   SPC credentials): erased in place, which is how each of those stores
- *   already ends.
+ * - Private channel SPC credential ciphertext held in Postgres: erased in
+ *   place, which is how that store already ends.
  */
 
 const UNENDED = `(${sqlLiteralList(PROVIDER_CREDENTIAL_UNENDED_STATUSES)})`;
 const OPEN_CSR_KEY = `csr.status IN (${sqlLiteralList(FIREBLOCKS_CSR_OPEN_STATUSES)})
   AND csr.provider_credential_id IS NOT NULL`;
 const LIVE_CSR_KEY = `${OPEN_CSR_KEY} AND sdp_try_parse_timestamp(csr.expires_at) > clock_timestamp()`;
-const CONTAINER_CREDENTIAL = `pc.storage_backend = 'gcp_secret_manager'
+const CONTAINER_CREDENTIAL = `pc.secret_ref IS NOT NULL
   AND pc.provider IN ${SECRET_CONTAINER_PROVIDERS_SQL}`;
 const RINGS_SETTLED = `(${sqlLiteralList(HELIUS_RINGS_SETTLED_OPERATION_STATUSES)})`;
 const RINGS_IN_PROGRESS = `(${sqlLiteralList(HELIUS_RINGS_IN_PROGRESS_OPERATION_STATUSES)})`;
@@ -49,11 +49,10 @@ const RINGS_PREPARATION_WINDOW = "interval '30 minutes'";
 const HOLDS_SECRETS = `(
   EXISTS (SELECT 1 FROM provider_credentials pc
     WHERE pc.organization_id = o.id AND pc.source = 'stored' AND (
-      (pc.storage_backend = 'encrypted_db' AND pc.encrypted_secret_payload IS NOT NULL)
-      OR (${CONTAINER_CREDENTIAL}
+      (${CONTAINER_CREDENTIAL}
         AND (pc.status IN ${UNENDED}
           OR (pc.status = 'retired' AND sdp_try_parse_timestamp(pc.secret_retention_expires_at) > clock_timestamp())))
-      OR (pc.storage_backend = 'gcp_secret_manager' AND pc.provider NOT IN ${SECRET_CONTAINER_PROVIDERS_SQL}
+      OR (pc.secret_ref IS NOT NULL AND pc.provider NOT IN ${SECRET_CONTAINER_PROVIDERS_SQL}
         AND pc.secret_version_ref IS NOT NULL)))
   OR EXISTS (SELECT 1 FROM custody_connections c
     WHERE c.organization_id = o.id AND c.status <> 'deactivated')
@@ -80,7 +79,8 @@ const HAS_UNREADABLE_SECRET_DEADLINE = `(
 // Retirement waits for every piece of work that still needs the org's
 // Credentials or Connections: cancelling or observing a provider proposal,
 // an unfinished Earn operation
-// bound to a provider proposal, and reconciling a Helius Rings
+// bound to a provider proposal, an execution the custody provider may still
+// settle on its own schedule, and reconciling a Helius Rings
 // operation through its pinned connection. A Rings operation with signed bytes
 // or a started submission may be on chain, so it waits until it settles; a
 // signed failure is voided by the Rings poll once its blockhash expires with no
@@ -97,6 +97,9 @@ const AWAITS_CUSTODY_WORK = `(
     JOIN operations op ON op.id = a.operation_id
     WHERE op.organization_id = o.id AND op.status NOT IN ${OPERATION_TERMINAL}
       AND a.proposal_binding IS NOT NULL)
+  OR EXISTS (SELECT 1 FROM custody_async_transactions cat
+    WHERE cat.organization_id = o.id
+      AND cat.status IN (${sqlLiteralList(CUSTODY_ASYNC_OPEN_STATUSES)}))
   OR EXISTS (SELECT 1 FROM helius_rings_operations op
     WHERE op.organization_id = o.id AND op.state NOT IN ${RINGS_SETTLED}
       AND (op.outer_tx_signature IS NOT NULL OR op.signed_transaction IS NOT NULL
@@ -283,34 +286,20 @@ async function retireWithin(
     [organizationId]
   );
 
-  // Ciphertext in Postgres dies with its column. A retired row without
-  // ciphertext carries no retention marker (provider_credentials_secret_location_check).
-  const encrypted = await tx.execute(
-    `UPDATE provider_credentials SET encrypted_secret_payload = NULL,
-       status = CASE WHEN status IN ${UNENDED} THEN 'deactivated'
-                     ELSE status END,
-       deactivated_at = CASE WHEN status IN ${UNENDED}
-                             THEN sdp_iso_now() ELSE deactivated_at END,
-       secret_retention_expires_at = NULL, updated_at = sdp_iso_now()
-     WHERE organization_id = ? AND source = 'stored' AND storage_backend = 'encrypted_db'
-       AND encrypted_secret_payload IS NOT NULL`,
-    [organizationId]
-  );
-
   // Container-scanned Credentials: deactivated with a due retention marker, the
   // state a Credential deactivation leaves. A `creating` row is left to the
   // scan, which abandons it once no Connection references it.
   const contained = await tx.execute(
     `UPDATE provider_credentials SET status = 'deactivated', deactivated_at = sdp_iso_now(),
        secret_retention_expires_at = sdp_iso_now(), updated_at = sdp_iso_now()
-     WHERE organization_id = ? AND source = 'stored' AND storage_backend = 'gcp_secret_manager'
+     WHERE organization_id = ? AND source = 'stored' AND secret_ref IS NOT NULL
        AND provider IN ${SECRET_CONTAINER_PROVIDERS_SQL} AND status IN ${UNENDED}`,
     [organizationId]
   );
   const retiredDue = await tx.execute(
     `UPDATE provider_credentials SET secret_retention_expires_at = sdp_iso_now(),
        updated_at = sdp_iso_now()
-     WHERE organization_id = ? AND source = 'stored' AND storage_backend = 'gcp_secret_manager'
+     WHERE organization_id = ? AND source = 'stored' AND secret_ref IS NOT NULL
        AND provider IN ${SECRET_CONTAINER_PROVIDERS_SQL} AND status = 'retired'
        AND sdp_try_parse_timestamp(secret_retention_expires_at) > clock_timestamp()`,
     [organizationId]
@@ -332,7 +321,7 @@ async function retireWithin(
     secret_version_ref: string;
   }>(
     `SELECT id, secret_ref, secret_version_ref FROM provider_credentials
-     WHERE organization_id = ? AND source = 'stored' AND storage_backend = 'gcp_secret_manager'
+     WHERE organization_id = ? AND source = 'stored' AND secret_ref IS NOT NULL
        AND provider NOT IN ${SECRET_CONTAINER_PROVIDERS_SQL} AND secret_version_ref IS NOT NULL
      ORDER BY id FOR UPDATE`,
     [organizationId]
@@ -341,7 +330,6 @@ async function retireWithin(
     await insertSecretRetirement(tx, {
       organizationId,
       sourceId: row.id,
-      storageBackend: "gcp_secret_manager",
       secretRef: row.secret_ref,
       secretVersionRef: row.secret_version_ref,
       error: "organization_deleted",
@@ -371,7 +359,7 @@ async function retireWithin(
   );
 
   return {
-    credentials: encrypted + contained + retiredDue + uncontained.length,
+    credentials: contained + retiredDue + uncontained.length,
     queuedVersions: uncontained.length,
     connections: custodyConnections + ringsConnections,
     csrKeys,

@@ -57,7 +57,6 @@ async function seedCredential(): Promise<void> {
     projectId: PROJECT_ID,
     provider: "privy",
     label: "Privy credential",
-    stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "encrypted-test-payload" },
     credentialFingerprint: `sha256:${CREDENTIAL_ID}`,
     displayMetadata: {},
     status: "active",

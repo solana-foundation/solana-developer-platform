@@ -884,7 +884,6 @@ describe("CustodyRuntimeTargets", () => {
           projectId: PROJECT_ID,
           provider: "privy",
           label: "Privy rotated",
-          stored: testSecretManagerCredential(rotatedId),
           credentialFingerprint: `sha256:${connection.credentialId}`,
           displayMetadata: {},
           status: "active",
@@ -955,10 +954,7 @@ describe("CustodyRuntimeTargets", () => {
   it("fails a Connection whose credential holds no secret version as an internal error", async () => {
     const connection = await seedConnection(DEFAULT_CONNECTION);
     await getDb(env).execute(
-      `UPDATE provider_credentials
-       SET storage_backend = 'encrypted_db', secret_ref = NULL, secret_version_ref = NULL,
-           encrypted_secret_payload = 'ciphertext'
-       WHERE id = ?`,
+      "UPDATE provider_credentials SET secret_version_ref = NULL WHERE id = ?",
       [connection.credentialId]
     );
     const targets = new CustodyRuntimeTargets(getDb(env), env);
@@ -1336,7 +1332,6 @@ async function seedConnection(
     connectionId: seed.id,
     credentialId: seed.credentialId,
     createdBy: USER_ID,
-    stored: testSecretManagerCredential(seed.credentialId),
     providerAccountFingerprint: `sha256:${seed.credentialId}`,
     wallets: [
       {
@@ -1396,7 +1391,6 @@ async function seedConnectionInLifecycle(
           projectId: PROJECT_ID,
           provider: "privy",
           label: "Privy",
-          stored: testSecretManagerCredential(credentialId),
           credentialFingerprint: `sha256:${credentialId}`,
           displayMetadata: {},
           status: installation.credentialStatus,
@@ -1524,7 +1518,7 @@ async function seedPrivyWallet(mode: CustodyMode): Promise<SeededPrivyWallet> {
         address: CONNECTION_PUBLIC_KEY,
         keys: CONNECTION_KEYS,
         privyWalletId: "cconn_runtime_targets",
-        credentialRef: `projects/sdp-test/secrets/${connection.credentialId}/versions/1`,
+        credentialRef: testSecretManagerCredential(connection.credentialId).secretVersionRef,
       };
     }
     default: {

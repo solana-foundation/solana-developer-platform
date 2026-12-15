@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { OrganizationRole } from "@sdp/types/roles";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -6,12 +7,14 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DashboardUrlStateProvider } from "@/lib/dashboard-url-state";
 import { testApiKey } from "@/test/api-keys";
+import { stubClerkSession } from "@/test/clerk";
 import { dashboardDataResponse, stubDashboardFetch } from "@/test/dashboard-fetch";
 import { resetDashboardNavigation, setDashboardUrl } from "@/test/dashboard-navigation";
 import { EnglishI18n } from "@/test/i18n";
 import { stubMatchMedia } from "@/test/media-queries";
 import { SANDBOX_PROJECT } from "@/test/projects";
 import { FreshSWRCache } from "@/test/swr";
+import { walletsWorkspace } from "@/test/wallets";
 import { restoreWindowLocation, setWindowPathname } from "@/test/window-location";
 import type { ApiKeyListItem } from "./api-keys.data";
 import { ApiKeysWorkspace } from "./api-keys-workspace";
@@ -38,6 +41,18 @@ function renderList(apiKeys: ApiKeyListItem[]) {
   });
 }
 
+function renderEmptyList(role: OrganizationRole) {
+  stubDashboardFetch(({ path }) =>
+    dashboardDataResponse(
+      200,
+      path === "/api/dashboard/wallets" ? { wallets: [] } : { apiKeys: [] }
+    )
+  );
+  render(<ApiKeysWorkspace initialApiKeys={[]} initialWallets={[]} />, {
+    wrapper: walletsWorkspace(role),
+  });
+}
+
 /** The keys the table lists, by the name each row links with. */
 function listedNames(): (string | null)[] {
   return screen.getAllByRole("link").map((link) => link.textContent);
@@ -51,6 +66,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+  vi.restoreAllMocks();
   restoreWindowLocation();
   resetDashboardNavigation();
 });
@@ -118,5 +134,25 @@ describe("ApiKeysWorkspace", () => {
 
     expect(markup).toContain('aria-busy="true"');
     expect(markup).not.toContain("No keys match");
+  });
+
+  it("offers an admin its own Create key on an empty list", async () => {
+    stubClerkSession();
+    renderEmptyList("admin");
+
+    const create = await screen.findByRole("link", { name: "Create key" });
+    expect(create.getAttribute("href")).toBe(`${LIST_URL}/new`);
+  });
+
+  it("tells a member who cannot manage keys that the empty list is read-only", async () => {
+    stubClerkSession();
+    renderEmptyList("member");
+
+    expect(
+      await screen.findByText(
+        "You have read-only access. Ask a teammate who can make changes to add the first one."
+      )
+    ).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Create key" })).toBeNull();
   });
 });

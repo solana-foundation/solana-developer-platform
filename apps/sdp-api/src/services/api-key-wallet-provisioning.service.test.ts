@@ -13,7 +13,6 @@ import {
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
   seedTestPrivyConnection,
-  testSecretManagerCredential,
 } from "@/test/helpers/custody-connections";
 import { privyWalletCreated, stubCustodyProvider } from "@/test/helpers/custody-provider";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
@@ -382,7 +381,6 @@ async function seedFixture(): Promise<void> {
       connectionId: CONNECTION_ID,
       credentialId: CREDENTIAL_ID,
       createdBy: USER_ID,
-      stored: testSecretManagerCredential(CREDENTIAL_ID),
       providerAccountFingerprint: `sha256:${CREDENTIAL_ID}`,
       lastCheckStatus: "success",
       wallets: [
@@ -403,7 +401,6 @@ async function seedFixture(): Promise<void> {
       projectId: FOREIGN_PROJECT_ID,
       provider: "privy",
       label: "Privy",
-      stored: testSecretManagerCredential(FOREIGN_CREDENTIAL_ID),
       credentialFingerprint: `sha256:${FOREIGN_CREDENTIAL_ID}`,
       displayMetadata: {},
       status: "pending",

@@ -80,7 +80,6 @@ async function seedOwnerProjectCustody(): Promise<void> {
       connectionId: "cconn_issuance_project_scope_owner",
       credentialId: "pcred_issuance_project_scope_owner",
       createdBy: USER_ID,
-      stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "ciphertext" },
       providerAccountFingerprint: "sha256:issuance-project-scope-owner",
       lastCheckStatus: "success",
       wallets: [

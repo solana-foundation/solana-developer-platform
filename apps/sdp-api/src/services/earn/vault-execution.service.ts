@@ -4,30 +4,35 @@ import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { getRecentBlockhash, sendTransaction } from "@sdp/rpc/solana";
 import { withTransientRpcRetry } from "@sdp/rpc/transient";
+import { type BlockhashLifetime, buildTransactionMessage } from "@sdp/solana/transaction-message";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
   type Address,
   type AddressesByLookupTableAddress,
   address,
-  appendTransactionMessageInstructions,
-  type Blockhash,
   compileTransaction,
   compressTransactionMessageUsingAddressLookupTables,
-  createTransactionMessage,
   fetchAddressesForLookupTables,
   getBase64EncodedWireTransaction,
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
   getTransactionEncoder,
+  getTransactionMessageSize,
+  getTransactionMessageSizeLimit,
+  getTransactionSize,
+  getTransactionSizeLimit,
   type Instruction,
   blockhash as parseBlockhash,
   pipe,
-  setTransactionMessageFeePayer,
-  setTransactionMessageLifetimeUsingBlockhash,
+  type Transaction,
 } from "@solana/kit";
 import { partiallySignTransactionMessageWithSigners } from "@solana/signers";
+import { assertSponsoredSwapPrograms } from "./sponsored-swap";
 import type { VaultDeadline } from "./vault-deadline";
-import { describeVaultSimulationError } from "./vault-simulation-error";
+import {
+  describeVaultSimulationError,
+  type VaultSimulationVerdict,
+} from "./vault-simulation-error";
 import type { VaultFeeMode } from "./vault-sponsorship";
 
 /**
@@ -110,11 +115,13 @@ export interface VaultPlanExecutionScope extends VaultExecutionScope {
   expectedAssetIdentity: EarnVaultAssetIdentity;
 }
 
-export interface PreparedVaultPlanExecution {
-  plan: EarnVaultTransactionPlan;
+/** RPC reads shared by the compute probe and final simulation of one route. */
+export interface VaultSimulationReads extends BlockhashLifetime {
   lookupTables: AddressesByLookupTableAddress;
-  blockhash: Blockhash;
-  lastValidBlockHeight: bigint;
+}
+
+export interface PreparedVaultPlanExecution extends VaultSimulationReads {
+  plan: EarnVaultTransactionPlan;
 }
 
 function assertExpectedPlan(
@@ -142,13 +149,18 @@ function assertExpectedPlan(
 function immutableVaultTransaction(
   plan: EarnVaultTransactionPlan,
   owner: string,
-  feePayer: string
+  feePayer: string,
+  additionalTransactionBytes = 0
 ) {
   const immutable = plan.providerTransaction;
   if (immutable === undefined) throw new Error("Provider transaction is required");
   const bytes = Uint8Array.from(Buffer.from(immutable.transactionBase64, "base64"));
-  assertVaultTransactionFits(bytes, feePayer === owner ? false : "caller-provided");
   const transaction = getTransactionDecoder().decode(bytes);
+  assertVaultTransactionFits(
+    transaction,
+    feePayer === owner ? false : "caller-provided",
+    additionalTransactionBytes
+  );
   const compiled = getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
   if (compiled.staticAccounts[0] !== feePayer)
     throw new Error("Provider transaction fee payer differs from the admitted payer");
@@ -205,29 +217,25 @@ function applyLookupTables<TMessage>(
 }
 
 /**
- * Solana's serialized transaction packet limit, including signatures and the
- * message: https://solana.com/docs/core/transactions/transaction-structure
- *
- * Vault exits deliberately fail closed here after lookup-table compression. If
- * a real provider plan exceeds this limit, supporting it requires a deliberate
- * multi-transaction design with ordered persistence, submission and
- * reconciliation. Do not silently split the plan or revive child records here.
- */
-const SOLANA_TRANSACTION_SIZE_LIMIT_BYTES = 1232;
-
-/**
  * Typed oversize refusal lets atomic swap-funded deposits retry a more
  * compact route without matching error text. A plan that still cannot fit
  * is refused before signing; it is never split into separate transactions.
+ *
+ * Vault exits deliberately fail closed on Kit's size limit for the message version
+ * after lookup-table compression. If a real provider plan exceeds it,
+ * supporting it requires a deliberate multi-transaction design with ordered
+ * persistence, submission and reconciliation. Do not silently split the plan
+ * or revive child records here.
  */
 export class VaultTransactionTooLargeError extends Error {
   constructor(
     public readonly bytes: number,
+    limit: number,
     extraSigner: "sponsored" | "caller-provided" | false
   ) {
     super(
       `Vault transaction is ${bytes} bytes; Solana allows at most ` +
-        `${SOLANA_TRANSACTION_SIZE_LIMIT_BYTES}` +
+        `${limit}` +
         (extraSigner === "sponsored"
           ? ". Sponsorship adds 96 bytes (one signature slot plus one account key) " +
             "that the provider did not know about when it sized this plan."
@@ -238,6 +246,10 @@ export class VaultTransactionTooLargeError extends Error {
     );
     this.name = "VaultTransactionTooLargeError";
   }
+}
+
+function providerTransactionAllowance(fee: VaultFeeMode): number {
+  return fee.kind === "provider-executed" ? fee.additionalTransactionBytes : 0;
 }
 
 /**
@@ -252,11 +264,14 @@ export class VaultTransactionTooLargeError extends Error {
  * nothing after that releases it) on a plan that can never be sent.
  */
 function assertVaultTransactionFits(
-  bytes: Uint8Array,
-  extraSigner: "sponsored" | "caller-provided" | false
+  transaction: Transaction,
+  extraSigner: "sponsored" | "caller-provided" | false,
+  additionalTransactionBytes = 0
 ): void {
-  if (bytes.length <= SOLANA_TRANSACTION_SIZE_LIMIT_BYTES) return;
-  throw new VaultTransactionTooLargeError(bytes.length, extraSigner);
+  const bytes = getTransactionSize(transaction) + additionalTransactionBytes;
+  const limit = getTransactionSizeLimit(transaction);
+  if (bytes <= limit) return;
+  throw new VaultTransactionTooLargeError(bytes, limit, extraSigner);
 }
 
 /**
@@ -276,17 +291,48 @@ const SIZING_LIFETIME = {
 function vaultTransactionMessage(
   plan: EarnVaultTransactionPlan,
   feePayer: Address,
-  lifetime: { blockhash: Blockhash; lastValidBlockHeight: bigint },
+  lifetime: BlockhashLifetime,
   lookupTables: AddressesByLookupTableAddress
 ) {
   const instructions = planInstructions(plan).map(toKitInstruction);
-  return pipe(
-    createTransactionMessage({ version: 0 }),
-    (m) => setTransactionMessageFeePayer(feePayer, m),
-    (m) => setTransactionMessageLifetimeUsingBlockhash(lifetime, m),
-    (m) => appendTransactionMessageInstructions(instructions, m),
-    (m) => applyLookupTables(m, lookupTables)
+  return pipe(buildTransactionMessage({ feePayer, lifetime, instructions }), (m) =>
+    applyLookupTables(m, lookupTables)
   );
+}
+
+/**
+ * Size the actual payer and signer set. Try the compact binding locally
+ * before reading a fallback table or rebuilding the same deposit. Simulation
+ * and signing still enforce the packet limit on the compressed transaction.
+ */
+export function bindDirectDeposit(
+  plan: EarnVaultTransactionPlan,
+  requestId: string,
+  feePayer: Address,
+  fee: VaultFeeMode
+): { plan: EarnVaultTransactionPlan; compact: boolean } {
+  const full = appendVaultRequestMemo(plan, "strategy-deposit", requestId);
+  const table = plan.lookupTableIfOversized;
+  const allowance = providerTransactionAllowance(fee);
+  const fits = (bound: EarnVaultTransactionPlan) => {
+    const message = vaultTransactionMessage(bound, feePayer, SIZING_LIFETIME, {});
+    return (
+      getTransactionMessageSize(message) + allowance <= getTransactionMessageSizeLimit(message)
+    );
+  };
+  if (
+    table === undefined ||
+    plan.providerTransaction !== undefined ||
+    plan.lookupTables.length > 0 ||
+    fits(full)
+  ) {
+    return { plan: full, compact: false };
+  }
+  const compact = appendVaultRequestMemo(plan, "strategy-deposit", requestId, { compact: true });
+  return {
+    plan: fits(compact) ? compact : { ...compact, lookupTables: [table] },
+    compact: true,
+  };
 }
 
 export interface CompileUnsignedVaultTransactionInput extends VaultPlanExecutionScope {
@@ -380,8 +426,8 @@ export function compileUnsignedVaultTransaction(
         : "Transactions must require exactly the fee-payer and owner signatures"
     );
   }
+  assertVaultTransactionFits(transaction, feePayer === undefined ? false : "caller-provided");
   const bytes = new Uint8Array(getTransactionEncoder().encode(transaction));
-  assertVaultTransactionFits(bytes, feePayer === undefined ? false : "caller-provided");
   return { bytes, lastValidBlockHeight: String(lastValidBlockHeight) };
 }
 
@@ -410,6 +456,21 @@ function planInstructions(plan: EarnVaultTransactionPlan) {
   return plan.instructions;
 }
 
+export type VaultSimulationFailure = Omit<VaultSimulationVerdict, "message" | "raw"> & {
+  ok: false;
+  error: string;
+  /** Absent when the plan was refused before simulation. */
+  raw?: string;
+  logs: readonly string[];
+};
+
+function failedSimulation(
+  { message, ...verdict }: VaultSimulationVerdict,
+  logs: readonly string[]
+): VaultSimulationFailure {
+  return { ok: false, error: message, ...verdict, logs };
+}
+
 /**
  * Simulate before signing.
  *
@@ -423,6 +484,10 @@ export async function simulateVaultPlan(
   input: VaultPlanExecutionScope & {
     plan: EarnVaultTransactionPlan;
     owner: Address;
+    /** Same route, with only the compute-unit limit changed since the probe. */
+    swapProbe?: VaultSimulationReads;
+    /** Provider CPI targets for the final sponsored funding swap. */
+    sponsoredSwapPrograms?: readonly string[];
     /**
      * The SAME fee mode signing will use. Simulation enforces that the fee
      * payer can cover the fee, so simulating as the owner while signing as a
@@ -439,20 +504,7 @@ export async function simulateVaultPlan(
       /** Compute units the simulation consumed, when the RPC reports them. */
       unitsConsumed?: bigint;
     }
-  | {
-      ok: false;
-      /** The customer-facing sentence (`VaultSimulationVerdict.message`). */
-      error: string;
-      fault: "caller" | "sponsor";
-      /** See `VaultSimulationVerdict.sponsorCause`; present on sponsor faults. */
-      sponsorCause?: "balance" | "prefund";
-      /**
-       * The chain's own `TransactionError` variant, for operators and logs.
-       * Absent when the plan was refused before the chain was asked.
-       */
-      raw?: string;
-      logs: readonly string[];
-    }
+  | VaultSimulationFailure
 > {
   assertExpectedPlan(input.plan, input.expectedAssetIdentity);
   if (input.plan.providerTransaction !== undefined) {
@@ -462,7 +514,12 @@ export async function simulateVaultPlan(
         : input.fee.kind === "caller-provided"
           ? input.fee.feePayer
           : input.owner;
-    const transaction = immutableVaultTransaction(input.plan, input.owner, feePayer);
+    const transaction = immutableVaultTransaction(
+      input.plan,
+      input.owner,
+      feePayer,
+      providerTransactionAllowance(input.fee)
+    );
     const result = await input.deadline.run("Simulating the provider vault transaction", () =>
       createClusterRpc()
         .simulateTransaction(getBase64EncodedWireTransaction(transaction), {
@@ -474,18 +531,11 @@ export async function simulateVaultPlan(
         .send()
     );
     if (result.value.err) {
-      const verdict = describeVaultSimulationError(
-        result.value.err,
-        input.fee,
-        result.value.logs === null ? [] : result.value.logs
+      const logs = result.value.logs ?? [];
+      return failedSimulation(
+        describeVaultSimulationError(result.value.err, input.fee, logs),
+        logs
       );
-      return {
-        ok: false,
-        error: verdict.message,
-        fault: verdict.fault,
-        raw: verdict.raw,
-        logs: result.value.logs === null ? [] : result.value.logs,
-      };
     }
     const compiled = getCompiledTransactionMessageDecoder().decode(transaction.messageBytes);
     return {
@@ -523,6 +573,7 @@ export async function simulateVaultPlan(
       : input.fee.kind === "caller-provided"
         ? input.fee.feePayer
         : input.owner;
+  const additionalTransactionBytes = providerTransactionAllowance(input.fee);
   const extraSigner =
     input.fee.kind === "sponsored"
       ? "sponsored"
@@ -538,12 +589,9 @@ export async function simulateVaultPlan(
   // plan that fit the first time.
   if (input.plan.lookupTables.length === 0) {
     assertVaultTransactionFits(
-      new Uint8Array(
-        getTransactionEncoder().encode(
-          compileTransaction(vaultTransactionMessage(input.plan, feePayer, SIZING_LIFETIME, {}))
-        )
-      ),
-      extraSigner
+      compileTransaction(vaultTransactionMessage(input.plan, feePayer, SIZING_LIFETIME, {})),
+      extraSigner,
+      additionalTransactionBytes
     );
   }
 
@@ -552,10 +600,11 @@ export async function simulateVaultPlan(
   // program simulation verdict. Let them reject so callers preserve their
   // idempotency key and return a retryable 5xx instead of a caller-fault 400.
   const [lookupTables, { blockhash, lastValidBlockHeight }] = await Promise.all([
-    resolveLookupTables(input),
-    input.deadline.run("Fetching the vault simulation blockhash", () =>
-      getRecentBlockhash(rpc, "confirmed")
-    ),
+    input.swapProbe?.lookupTables ?? resolveLookupTables(input),
+    input.swapProbe ??
+      input.deadline.run("Fetching the vault simulation blockhash", () =>
+        getRecentBlockhash(rpc, "confirmed")
+      ),
   ]);
   const message = vaultTransactionMessage(
     input.plan,
@@ -570,7 +619,7 @@ export async function simulateVaultPlan(
     partiallySignTransactionMessageWithSigners(message)
   );
   // A plan with lookup tables is sized here, once its tables have compressed it.
-  assertVaultTransactionFits(new Uint8Array(getTransactionEncoder().encode(compiled)), extraSigner);
+  assertVaultTransactionFits(compiled, extraSigner, additionalTransactionBytes);
   const wire = getBase64EncodedWireTransaction(compiled);
   const result = await input.deadline.run("Simulating the vault transaction", () =>
     rpc
@@ -578,6 +627,7 @@ export async function simulateVaultPlan(
         encoding: "base64",
         sigVerify: false,
         replaceRecentBlockhash: true,
+        ...(input.sponsoredSwapPrograms && { innerInstructions: true }),
       })
       .send()
   );
@@ -585,19 +635,18 @@ export async function simulateVaultPlan(
   if (result.value.err) {
     // Logs sharpen the verdict: `Custom: 1` alone is unreadable, while the
     // failing program's own log line says "insufficient lamports" outright.
-    const verdict = describeVaultSimulationError(
-      result.value.err,
-      input.fee,
-      result.value.logs ?? []
-    );
-    return {
-      ok: false,
-      error: verdict.message,
-      fault: verdict.fault,
-      ...(verdict.sponsorCause === undefined ? {} : { sponsorCause: verdict.sponsorCause }),
-      raw: verdict.raw,
-      logs: result.value.logs ?? [],
-    };
+    const logs = result.value.logs ?? [];
+    return failedSimulation(describeVaultSimulationError(result.value.err, input.fee, logs), logs);
+  }
+  if (input.sponsoredSwapPrograms) {
+    assertSponsoredSwapPrograms({
+      transaction: compiled,
+      lookupTables,
+      innerInstructions:
+        "innerInstructions" in result.value ? result.value.innerInstructions : null,
+      providerPrograms: input.sponsoredSwapPrograms,
+      depositTokenMint: input.expectedAssetIdentity.depositTokenMint,
+    });
   }
   const unitsConsumed = result.value.unitsConsumed;
   return {

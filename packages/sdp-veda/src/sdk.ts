@@ -710,6 +710,8 @@ export async function buildVedaDepositPlan(
   );
 }
 
+const ZERO_SHARES_MESSAGE = "Deposit more to receive shares.";
+
 /**
  * Quote a deposit — the READ a slippage floor is derived from.
  *
@@ -763,7 +765,7 @@ export async function previewVedaDeposit(
     shareDecimals,
     issues: quote.issues.map((issue) => ({
       code: String(issue.code),
-      message: String(issue.message),
+      message: issue.code === "ZERO_SHARES" ? ZERO_SHARES_MESSAGE : String(issue.message),
     })),
   };
 }
@@ -902,11 +904,7 @@ export async function previewVedaWithdraw(
     shareMintDecimals(state.shareDecimals, input.vault)
   );
 
-  let quote: {
-    assetsOut: bigint;
-    assetDecimals: unknown;
-    issues: readonly { code: unknown; message: unknown }[];
-  };
+  let quote: WithdrawalPreview;
   try {
     quote = await operation.vaultClient.previewWithdraw({
       asset: operation.assetMint,
@@ -926,11 +924,29 @@ export async function previewVedaWithdraw(
   return {
     assetsOut: formatAtomic(quote.assetsOut, assetDecimals),
     assetDecimals,
-    issues: quote.issues.map((issue) => ({
-      code: String(issue.code),
-      message: String(issue.message),
-    })),
+    issues: withdrawalIssues(quote),
   };
+}
+
+interface WithdrawalPreview {
+  assetsOut: bigint;
+  issues: readonly { code: unknown; message: unknown }[];
+}
+
+// Veda rounds the asset amount down, then rounds again after any queue
+// discount. The SDK allows a zero payout even when the share minimum is met.
+function withdrawalIssues(quote: WithdrawalPreview | QueuedWithdrawalPreview) {
+  if (quote.assetsOut === 0n && quote.issues.length === 0) {
+    const message =
+      "discountBps" in quote && quote.discountBps > 0
+        ? "You'd receive nothing. Try more shares or a lower discount."
+        : "You'd receive nothing. Try withdrawing more shares.";
+    return [{ code: "ZERO_ASSETS_OUT", message }];
+  }
+  return quote.issues.map((issue) => ({
+    code: String(issue.code),
+    message: String(issue.message),
+  }));
 }
 
 /**
@@ -1203,12 +1219,10 @@ function queueTerms(facts: VaultShareFacts, input: VedaQueuedWithdrawalQuoteInpu
 }
 
 /** What this module reads of the SDK's `previewRequestWithdrawal` answer. */
-interface QueuedWithdrawalPreview {
-  assetsOut: bigint;
+interface QueuedWithdrawalPreview extends WithdrawalPreview {
   discountBps: number;
   maturityTimestamp: bigint;
   deadlineTimestamp: bigint;
-  issues: readonly { code: unknown; message: unknown }[];
 }
 
 /** The SDK's request preview, inside an open operation whose accounts are held. */
@@ -1247,10 +1261,7 @@ async function quoteQueuedWithdrawal(
     discountBps: quote.discountBps,
     maturityTimestamp: quote.maturityTimestamp.toString(),
     deadlineTimestamp: quote.deadlineTimestamp.toString(),
-    issues: quote.issues.map((issue) => ({
-      code: String(issue.code),
-      message: String(issue.message),
-    })),
+    issues: withdrawalIssues(quote),
   };
 }
 
@@ -1301,6 +1312,15 @@ export async function buildVedaQueuedWithdrawalRequestPlan(
     throw unreadable(cause);
   }
   const quote = await quoteQueuedWithdrawal(runtime, config, operation, input.vault, terms);
+  // Unlike an instant withdrawal, a queue request has no minimum payout
+  // instruction argument. Check this build's own preview before escrow.
+  const issue = quote.issues[0];
+  if (issue) {
+    throw new SdpVedaError(
+      issue.code === "ZERO_ASSETS_OUT" ? "INVALID_AMOUNT" : "WITHDRAW_REFUSED",
+      issue.message
+    );
+  }
 
   let sdkPlan: { instructions: readonly Kit7[] };
   try {
@@ -1888,7 +1908,7 @@ export function mapVedaSdkError(
         cause,
       });
     case "ZERO_SHARES":
-      return new SdpVedaError("INVALID_AMOUNT", message, { cause });
+      return new SdpVedaError("INVALID_AMOUNT", ZERO_SHARES_MESSAGE, { cause });
     case "NOT_ALLOWED":
     case "SHARE_LOCKED":
     case "RESTRICTED_REDEMPTION":

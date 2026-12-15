@@ -27,6 +27,7 @@ import {
   buildKaminoDepositPlan,
   buildKaminoWithdrawPlan,
   quoteKaminoDeposit,
+  quoteKaminoWithdraw,
   readKaminoPosition,
 } from "./sdk";
 import type { KaminoInstructionPlan, KaminoRuntime } from "./types";
@@ -187,30 +188,24 @@ describe.skipIf(!RPC_URL)("Kamino plans against a local fork", () => {
     expect(deposited.withdrawableShares).toBe(deposited.shares);
 
     const partial = depositedShares / 3n;
+    const partialExit = {
+      vault: VAULT,
+      shares: formatDecimalAmount(partial, quote.shareDecimals),
+      slot: await rpc.getSlot().send(),
+    };
+    expect((await quoteKaminoWithdraw(runtime, partialExit)).issues).toEqual([]);
     await execute(
       runtime,
       owner,
-      await buildKaminoWithdrawPlan(runtime, {
-        vault: VAULT,
-        owner,
-        shares: formatDecimalAmount(partial, quote.shareDecimals),
-        slot: await rpc.getSlot().send(),
-      })
+      await buildKaminoWithdrawPlan(runtime, { ...partialExit, owner })
     );
     const remaining = await position();
     expect(parseDecimalAmount(remaining.shares, quote.shareDecimals)).toBe(
       depositedShares - partial
     );
-    await execute(
-      runtime,
-      owner,
-      await buildKaminoWithdrawPlan(runtime, {
-        vault: VAULT,
-        owner,
-        shares: remaining.shares,
-        slot: await rpc.getSlot().send(),
-      })
-    );
+    const fullExit = { vault: VAULT, shares: remaining.shares, slot: await rpc.getSlot().send() };
+    expect((await quoteKaminoWithdraw(runtime, fullExit)).issues).toEqual([]);
+    await execute(runtime, owner, await buildKaminoWithdrawPlan(runtime, { ...fullExit, owner }));
     expect((await position()).shares).toBe("0");
     const [shareAta] = await findAssociatedTokenPda({
       owner: owner.address,

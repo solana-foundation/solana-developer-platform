@@ -513,6 +513,63 @@ describe("Earn operation review", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
+  it("hides the provider handoff when the approval deadline is unreadable", () => {
+    render(
+      <EarnOperationReview
+        operation={operation({
+          status: "awaiting_signature",
+          nextAction: {
+            type: "sign_in_provider",
+            provider: "fireblocks",
+            providerTransactionId: "original",
+            instructions: "Approve at Fireblocks",
+            expiresAt: "unreadable",
+            handoffUrl: "https://example.com/original",
+          },
+        })}
+        canAct
+      />
+    );
+    expect(screen.getByText("approvalWindowClosed")).toBeDefined();
+    expect(screen.queryByRole("link", { name: "openProvider" })).toBeNull();
+    expect(screen.queryByText("Approve at Fireblocks")).toBeNull();
+  });
+
+  it.each(["2026-12-14T12:00:01.000Z", "2026-12-14 12:00:01"])(
+    "withdraws the provider approval link at %s without a new poll",
+    async (expiresAt) => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date("2026-12-14T12:00:00.000Z"));
+        render(
+          <EarnOperationReview
+            operation={operation({
+              status: "awaiting_signature",
+              nextAction: {
+                type: "sign_in_provider",
+                provider: "fireblocks",
+                providerTransactionId: "original",
+                instructions: "Approve at Fireblocks",
+                expiresAt,
+                handoffUrl: "https://example.com/original",
+              },
+            })}
+            canAct
+          />
+        );
+        expect(screen.getByText("approveBy")).toBeDefined();
+        expect(screen.getByRole("link", { name: "openProvider" })).toBeDefined();
+        await act(async () => vi.advanceTimersByTimeAsync(1_000));
+        expect(screen.queryByRole("link", { name: "openProvider" })).toBeNull();
+        expect(screen.queryByText("Approve at Fireblocks")).toBeNull();
+        expect(screen.getByText("approvalWindowClosed")).toBeDefined();
+        expect(mocks.submit).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
+
   it("refreshes an explicitly replaceable action without submitting it", async () => {
     mocks.refresh.mockResolvedValue(operation({ actionId: "replacement", version: 2 }));
     render(
@@ -571,6 +628,30 @@ describe("Earn operation review", () => {
     );
     expect(screen.queryByRole("button", { name: "refreshTerms" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^submit/ })).toBeNull();
+  });
+
+  it("requests provider cancellation from a pending custody review and keeps its outcome open", async () => {
+    const pending = operation({
+      status: "awaiting_signature",
+      canCancel: true,
+      nextAction: {
+        type: "sign_in_provider",
+        provider: "fireblocks",
+        providerTransactionId: "provider-1",
+        instructions: "Approve",
+        handoffUrl: null,
+      },
+    });
+    mocks.cancel.mockResolvedValue({
+      ...pending,
+      canCancel: false,
+      cancelRequestedAt: "2026-12-11T00:00:00.000Z",
+      nextAction: { type: "wait", reason: "Waiting for provider cancellation" },
+    });
+    render(<EarnOperationReview operation={pending} canAct />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "cancel" })));
+    expect(mocks.cancel).toHaveBeenCalledWith("operation", expect.any(String));
+    expect(mocks.submit).not.toHaveBeenCalled();
   });
 
   it("retries cancellation of an unsubmitted preparation with its saved key", async () => {
@@ -891,7 +972,7 @@ describe("Earn withdrawal recovery dialog", () => {
         kind: "earn.withdraw",
         positionId: "position",
         amount: { kind: "all" },
-        slippageBps: 50,
+        slippageBps: 10,
       },
       nextAction: { type: "select_option" },
       terms: {
@@ -928,7 +1009,7 @@ describe("Earn withdrawal recovery dialog", () => {
     await act(async () => {});
     expect(screen.getByText("preparing")).toBeDefined();
     expect(mocks.withdraw).toHaveBeenCalledExactlyOnceWith(
-      { positionId: "position", amount: { kind: "all" }, slippageBps: 50 },
+      { positionId: "position", amount: { kind: "all" }, slippageBps: 10 },
       expect.any(String)
     );
     // A re-render, as a feed poll causes, sends nothing more.
@@ -999,7 +1080,7 @@ describe("Earn withdrawal recovery dialog", () => {
     expect(mocks.withdraw.mock.calls[1]?.[0]).toEqual({
       positionId: "position",
       amount: { kind: "all" },
-      slippageBps: 50,
+      slippageBps: 10,
       route: "solver_queue",
     });
     // A named route is a different request, so it never reuses the refused one's key.

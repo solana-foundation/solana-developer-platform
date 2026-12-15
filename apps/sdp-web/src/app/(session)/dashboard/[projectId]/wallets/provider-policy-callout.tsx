@@ -61,11 +61,13 @@ export function ProviderPolicyCallout({
   check,
   provider,
   scope,
+  className,
 }: {
   check: ProviderPolicyCheck | undefined;
   provider: CustodyProvider | null;
   /** The surface showing the advisory: one wallet, or the wallets of a connection. */
   scope: "connection" | "wallet";
+  className?: string;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -75,6 +77,7 @@ export function ProviderPolicyCallout({
   const checkedAt = check.checkedAt ? formatDateTime(locale, timeZone, check.checkedAt) : null;
   return (
     <Callout
+      className={className}
       variant={check.status === "present" ? "neutral" : "warning"}
       title={t(`DashboardCustody.${POLICY_TITLE[check.status]}`)}
     >

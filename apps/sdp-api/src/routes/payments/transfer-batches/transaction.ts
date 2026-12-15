@@ -1,18 +1,15 @@
 import { sumDecimalAmounts } from "@sdp/payments/decimal";
+import { buildTransactionMessage } from "@sdp/solana/transaction-message";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import type { Address, Instruction, TransactionSigner } from "@solana/kit";
 import {
   addSignersToTransactionMessage,
-  appendTransactionMessageInstructions,
   compileTransaction,
   createNoopSigner,
-  createTransactionMessage,
   getTransactionSize,
   getTransactionSizeLimit,
   isTransactionWithinSizeLimit,
   pipe,
-  setTransactionMessageFeePayer,
-  setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
 import { getTransferSolInstruction } from "@solana-program/system";
 import {
@@ -132,17 +129,14 @@ function buildBatchTransactionMessage(params: {
   lifetime: RecentBlockhash;
 }) {
   return pipe(
-    createTransactionMessage({ version: 0 }),
-    (m) => setTransactionMessageFeePayer(params.feePayer, m),
-    (m) =>
-      setTransactionMessageLifetimeUsingBlockhash(
-        {
-          blockhash: params.lifetime.blockhash,
-          lastValidBlockHeight: params.lifetime.lastValidBlockHeight,
-        },
-        m
-      ),
-    (m) => appendTransactionMessageInstructions(params.instructions, m),
+    buildTransactionMessage({
+      feePayer: params.feePayer,
+      lifetime: {
+        blockhash: params.lifetime.blockhash,
+        lastValidBlockHeight: params.lifetime.lastValidBlockHeight,
+      },
+      instructions: params.instructions,
+    }),
     (m) => addSignersToTransactionMessage([params.sourceSigner], m)
   );
 }

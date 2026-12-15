@@ -111,7 +111,6 @@ async function seedOrganizationCustody(): Promise<void> {
       connectionId: "cconn_cross_project_owner",
       credentialId: "pcred_cross_project_owner",
       createdBy: USER_ID,
-      stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "ciphertext" },
       providerAccountFingerprint: "sha256:cross-project-owner",
       lastCheckStatus: "success",
       wallets: [

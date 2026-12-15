@@ -1,6 +1,7 @@
 "use client";
 
 import type { EarnVaultPosition } from "@sdp/types/earn";
+import type { Operation } from "@sdp/types/operations";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { useEarnVaultPositions } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
 import { useEarnFundingWallets } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-funding-wallets";
@@ -24,9 +25,12 @@ export function holdingsRefreshRetryDelay(failures: number): number {
 }
 
 /** One coordinator for submission, confirmation, and both sides of a balance refresh. */
-export function useHoldingsBalances(activities: readonly VaultActivity[]) {
+export function useHoldingsBalances(
+  activities: readonly VaultActivity[],
+  operations?: readonly Operation[]
+) {
   const funding = useEarnFundingWallets();
-  const vaults = useEarnVaultPositions();
+  const vaults = useEarnVaultPositions(operations);
   const [submissions, setSubmissions] = useState<readonly SubmissionTarget[]>([]);
   const [refreshes, setRefreshes] = useState<readonly { movementIds: ReadonlySet<string> }[]>([]);
   const [refreshError, setRefreshError] = useState<Error>();

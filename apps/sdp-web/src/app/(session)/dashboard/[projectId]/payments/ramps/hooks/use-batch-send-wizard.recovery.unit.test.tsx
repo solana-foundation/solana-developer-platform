@@ -45,6 +45,8 @@ const alice: CounterpartyAccountSummary = {
 
 /** What the batch POST answers next: a lost answer, a refusal, or the recorded batch. */
 let nextSend: () => Promise<Response>;
+let refuseEstimate: boolean;
+let availableWallets: PaymentsDashboardWallet[];
 const fetchMock = vi.fn<typeof fetch>();
 
 const recordedBatch = () =>
@@ -88,7 +90,7 @@ function renderWizard() {
   return renderHook(
     () =>
       useBatchSendWizard({
-        wallets,
+        wallets: availableWallets,
         walletsError: null,
         issuedTokenSymbolsByMint: {},
         cluster: "devnet",
@@ -123,6 +125,8 @@ function batchSends() {
 }
 
 beforeEach(() => {
+  refuseEstimate = false;
+  availableWallets = wallets;
   window.sessionStorage.clear();
   window.localStorage.clear();
   resetTransferBatchIdempotencyStateForTests();
@@ -130,12 +134,23 @@ beforeEach(() => {
   fetchMock.mockReset().mockImplementation(async (input, init) => {
     const url = String(input);
     if (url === "/api/dashboard/wallets?view=summary&includeBalances=true") {
-      return Response.json({ data: { wallets } });
+      return Response.json({ data: { wallets: availableWallets } });
     }
     if (url.startsWith("/api/dashboard/counterparty/accounts?")) {
       return Response.json({ data: { accounts: [alice], total: 1, page: 1, pageSize: 6 } });
     }
     if (url === `${BATCH_PATH}/estimate`) {
+      if (refuseEstimate)
+        return Response.json(
+          {
+            error: {
+              code: "BAD_REQUEST",
+              message: "Async custody required",
+              details: { reason: "async_custody_required" },
+            },
+          },
+          { status: 400 }
+        );
       return Response.json({
         data: {
           estimate: {
@@ -234,6 +249,26 @@ describe("useBatchSendWizard after a send it could not confirm", () => {
 });
 
 describe("useBatchSendWizard request", () => {
+  it("excludes async-only wallets from new batches", async () => {
+    availableWallets = [...wallets, { ...wallets[0], id: "fb", provider: "fireblocks" }];
+    const { result } = renderWizard();
+    expect(result.current.liveWallets.map((wallet) => wallet.id)).toEqual(["wallet-usdc"]);
+    act(() => result.current.selectWallet("fb"));
+    expect(result.current.canProceed).toBe(false);
+  });
+
+  it("blocks a new send when the estimate refuses an unidentified async source", async () => {
+    refuseEstimate = true;
+    const { result } = renderWizard();
+    act(() => result.current.selectWallet("wallet-usdc"));
+    act(() => result.current.setRecipientAmount(alice, "1.5"));
+    await act(async () => result.current.handlePrimary());
+    await waitFor(() => expect(result.current.estimateError).toBe("Async custody required"));
+    expect(result.current.canProceed).toBe(false);
+    await act(async () => result.current.handlePrimary());
+    expect(batchSends()).toHaveLength(0);
+  });
+
   it("estimates and sends the batch for the URL's Project", async () => {
     setDashboardUrl("/dashboard/prj_batch_url/payments", {});
     const { result } = renderWizard();

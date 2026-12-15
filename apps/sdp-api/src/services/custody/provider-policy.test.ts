@@ -4,10 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { runWithTenantDatabaseIdentity } from "@/db/identity";
 import { CustodyPolicyStore } from "@/services/stores/custody-policy.store";
-import {
-  seedTestPrivyConnection,
-  testSecretManagerCredential,
-} from "@/test/helpers/custody-connections";
+import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -39,7 +36,6 @@ async function seedConnection(
       connectionId,
       credentialId,
       createdBy: options.createdBy,
-      stored: testSecretManagerCredential(credentialId),
       providerAccountFingerprint: `sha256:${name}`,
       lastCheckStatus: "success",
       defaultCustodyWalletId: walletId,

@@ -4,8 +4,10 @@ import { getDb } from "@/db/client";
 import { appendStoredTimestampRange } from "@/db/postgres-utils";
 import { getLogger } from "@/runtime/logger";
 import {
+  ACCOUNT_PII_RETENTION_BATCH_SIZE,
   ACCOUNT_PII_RETENTION_DAYS,
   ACCOUNT_PII_RETENTION_ENFORCED,
+  ACCOUNT_PII_RETENTION_MAX_BATCHES,
 } from "@/services/data-retention-policy";
 import type { Env } from "@/types/env";
 
@@ -14,9 +16,6 @@ const UNSENT_ALERT_STATUSES_SQL = ADMIN_ALERT_UNSENT_STATUSES.map((status) => `'
   ", "
 );
 const DAY_MS = 86_400_000;
-const RETENTION_BATCH_SIZE = 1000;
-const RETENTION_MAX_BATCHES = 20;
-const RETENTION_MAX_ROWS = RETENTION_BATCH_SIZE * RETENTION_MAX_BATCHES;
 const countsSchema = z.object({
   invitations: z.number(),
   alerts: z.number(),
@@ -26,6 +25,7 @@ const countsSchema = z.object({
 /** Report proposed retention candidates; enforce only after policy approval. */
 export async function pruneAccountPii(env: Env, now: Date = new Date()) {
   const db = getDb(env);
+  const maxRows = ACCOUNT_PII_RETENTION_BATCH_SIZE * ACCOUNT_PII_RETENTION_MAX_BATCHES;
   const cutoff = new Date(now.getTime() - ACCOUNT_PII_RETENTION_DAYS * DAY_MS).toISOString();
   const expiryClauses: string[] = [];
   const expiryValues: unknown[] = [];
@@ -70,17 +70,10 @@ export async function pruneAccountPii(env: Env, now: Date = new Date()) {
            SELECT 1 FROM admin_alert_deliveries WHERE ${deliveryEligible}
            LIMIT ?
          ) candidates) AS deliveries`,
-        [
-          ...invitationValues,
-          RETENTION_MAX_ROWS,
-          ...createdValues,
-          RETENTION_MAX_ROWS,
-          ...createdValues,
-          RETENTION_MAX_ROWS,
-        ]
+        [...invitationValues, maxRows, ...createdValues, maxRows, ...createdValues, maxRows]
       )
     );
-    const capped = Object.values(counts).some((count) => count === RETENTION_MAX_ROWS);
+    const capped = Object.values(counts).some((count) => count === maxRows);
     getLogger().info(
       { event: "sdp_account_pii_pruned", mode: "dry-run", ...counts, capped },
       "proposed account PII retention candidates"
@@ -95,7 +88,7 @@ export async function pruneAccountPii(env: Env, now: Date = new Date()) {
     mode: "enforce",
     capped: false,
   };
-  for (let batch = 0; batch < RETENTION_MAX_BATCHES; batch++) {
+  for (let batch = 0; batch < ACCOUNT_PII_RETENTION_MAX_BATCHES; batch++) {
     const changed = await db.transaction(async (tx) => {
       const invitations = await tx.execute(
         `UPDATE invitations SET
@@ -106,7 +99,7 @@ export async function pruneAccountPii(env: Env, now: Date = new Date()) {
            SELECT id FROM invitations WHERE ${invitationEligible}
            ORDER BY sdp_try_parse_timestamp(expires_at), id LIMIT ? FOR UPDATE SKIP LOCKED
          )`,
-        [...invitationValues, RETENTION_BATCH_SIZE]
+        [...invitationValues, ACCOUNT_PII_RETENTION_BATCH_SIZE]
       );
       const alerts = await tx.execute(
         `UPDATE admin_alerts SET details = details || '{"actor":null,"subject":null}'::jsonb
@@ -114,7 +107,7 @@ export async function pruneAccountPii(env: Env, now: Date = new Date()) {
             SELECT id FROM admin_alerts WHERE ${alertEligible}
             ORDER BY sdp_try_parse_timestamp(created_at), id LIMIT ? FOR UPDATE SKIP LOCKED
           )`,
-        [...createdValues, RETENTION_BATCH_SIZE]
+        [...createdValues, ACCOUNT_PII_RETENTION_BATCH_SIZE]
       );
       const deliveries = await tx.execute(
         `UPDATE admin_alert_deliveries SET
@@ -127,14 +120,16 @@ export async function pruneAccountPii(env: Env, now: Date = new Date()) {
             ORDER BY sdp_try_parse_timestamp(created_at), alert_id, user_id
             LIMIT ? FOR UPDATE SKIP LOCKED
          )`,
-        [...createdValues, RETENTION_BATCH_SIZE]
+        [...createdValues, ACCOUNT_PII_RETENTION_BATCH_SIZE]
       );
       return { invitations, alerts, deliveries };
     });
     for (const key of ["invitations", "alerts", "deliveries"] as const) {
       counts[key] += changed[key];
     }
-    counts.capped = Object.values(changed).some((count) => count === RETENTION_BATCH_SIZE);
+    counts.capped = Object.values(changed).some(
+      (count) => count === ACCOUNT_PII_RETENTION_BATCH_SIZE
+    );
     if (!counts.capped) break;
   }
   getLogger().info(

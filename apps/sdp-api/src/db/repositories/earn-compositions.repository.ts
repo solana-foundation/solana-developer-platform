@@ -22,7 +22,7 @@ export function createEarnCompositionsRepository(db: DatabaseClient) {
   return {
     async claim(
       provider: EarnProviderId,
-      environment: SdpEnvironment,
+      environments: readonly SdpEnvironment[],
       clusters: readonly SolanaCluster[]
     ): Promise<CompositionClaim[]> {
       // The upsert reserves each five-minute slot atomically across worker replicas
@@ -34,8 +34,9 @@ export function createEarnCompositionsRepository(db: DatabaseClient) {
         `
         INSERT INTO earn_vault_compositions AS cache
           (provider, provider_reference, host_cluster, last_attempt_slot)
-        SELECT DISTINCT provider, provider_reference, host_cluster, slot FROM (
-          SELECT strategy.provider, strategy.provider_reference, strategy.host_cluster,
+        SELECT provider, provider_reference, host_cluster, slot FROM (
+          -- A mainnet vault and its sandbox preview count once toward the limit.
+          SELECT DISTINCT strategy.provider, strategy.provider_reference, strategy.host_cluster,
             floor(extract(epoch from now()) / ?)::bigint AS slot,
             existing.last_attempt_slot
           FROM earn_strategies strategy
@@ -43,7 +44,7 @@ export function createEarnCompositionsRepository(db: DatabaseClient) {
             ON existing.provider = strategy.provider
             AND existing.provider_reference = strategy.provider_reference
             AND existing.host_cluster = strategy.host_cluster
-          WHERE strategy.provider = ? AND strategy.environment = ?
+          WHERE strategy.provider = ? AND strategy.environment = ANY(?::text[])
             AND strategy.host_cluster = ANY(?::text[]) AND strategy.status <> 'deprecated'
             AND (existing.last_attempt_slot IS NULL OR
               existing.last_attempt_slot < floor(extract(epoch from now()) / ?)::bigint)
@@ -51,6 +52,8 @@ export function createEarnCompositionsRepository(db: DatabaseClient) {
             strategy.provider_reference, strategy.host_cluster
           LIMIT 100
         ) candidates
+        -- Replicas lock the selected batch in primary-key order regardless of age.
+        ORDER BY provider, provider_reference, host_cluster
         ON CONFLICT (provider, provider_reference, host_cluster) DO UPDATE
           SET last_attempt_slot = EXCLUDED.last_attempt_slot
           WHERE cache.last_attempt_slot < EXCLUDED.last_attempt_slot
@@ -58,7 +61,7 @@ export function createEarnCompositionsRepository(db: DatabaseClient) {
         [
           EARN_COMPOSITION_REFRESH_MINUTES * 60,
           provider,
-          environment,
+          [...environments],
           [...clusters],
           EARN_COMPOSITION_REFRESH_MINUTES * 60,
         ]

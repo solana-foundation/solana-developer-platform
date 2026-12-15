@@ -113,11 +113,11 @@ async function seedConnectionWallet(input: {
       .prepare(
         `INSERT INTO provider_credentials (
            id, organization_id, project_id, provider, label, scope, source,
-           storage_backend, secret_ref, secret_version_ref, credential_fingerprint, status,
+           secret_ref, secret_version_ref, credential_fingerprint, status,
            credential_version, created_by
          ) VALUES (
            ?, 'org_test', 'proj_test', 'privy', 'Test', 'project', 'stored',
-           'gcp_secret_manager', ?, ?, ?, 'active', 1, 'user_test'
+           ?, ?, ?, 'active', 1, 'user_test'
          )`
       )
       .bind(

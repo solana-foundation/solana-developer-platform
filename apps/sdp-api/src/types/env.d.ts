@@ -96,10 +96,6 @@ export interface Env extends ManagedRpcEnv {
   SAFE_PROXY_CLOUD_RUN_AUDIENCE?: string;
   SDP_SAFE_PROXY_PORT?: string;
 
-  // Credential secret store selection for BYO custody credentials.
-  // Managed SDP should use GCP Secret Manager. Local deployments default to
-  // encrypted DB storage.
-  CREDENTIAL_SECRET_STORE_BACKEND?: "gcp_secret_manager" | "encrypted_db";
   GCP_SECRET_MANAGER_PROJECT_ID?: string;
   GCP_SECRET_MANAGER_SECRET_PREFIX?: string;
   GCP_SECRET_MANAGER_API_BASE_URL?: string;
@@ -268,6 +264,10 @@ export interface Env extends ManagedRpcEnv {
   DVP_SETTLEMENT_AUTHORITY?: string;
   // Enable Kora for eligible Earn vault fees and rent in the movement's cluster.
   EARN_VAULT_FEE_SPONSORSHIP_ENABLED?: string;
+  // Mainnet opt-ins. A swap into Jupiter Lend requires both Jupiter flags.
+  EARN_JUPITER_LEND_SPONSORSHIP_ENABLED?: string;
+  EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED?: string;
+  EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED?: string;
   // Whether the Earn volume caps (ADR 0004) refuse deposits. Unset or false is
   // shadow mode: evaluate and emit `sdp_api_earn_volume_cap_evaluated`, refuse
   // nothing. See `isEarnVolumeCapsEnforced`.

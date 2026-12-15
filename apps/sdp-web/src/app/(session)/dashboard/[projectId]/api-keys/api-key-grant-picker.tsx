@@ -3,7 +3,6 @@
 import { type Action, actionVerbOf } from "@sdp/types/actions";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
-import { ShieldCheck } from "lucide-react";
 import { useTranslations } from "@/i18n/provider";
 import {
   clearModuleGrants,
@@ -44,9 +43,6 @@ export function ApiKeyGrantPicker({
   onChange: (grants: Action[]) => void;
 }) {
   const t = useTranslations();
-  const rows = grantModuleRows(offered);
-  const notOffered = heldGrantsNotOffered(grants, offered);
-
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -73,7 +69,37 @@ export function ApiKeyGrantPicker({
           </Button>
         </div>
       </div>
-      <div className="mt-4 overflow-hidden rounded-lg border border-border-default">
+      <ApiKeyGrantGrid
+        className="mt-4"
+        offered={offered}
+        grants={grants}
+        touched={touched}
+        onChange={onChange}
+      />
+    </div>
+  );
+}
+
+export function ApiKeyGrantGrid({
+  offered,
+  grants,
+  touched,
+  onChange,
+  className,
+}: {
+  offered: readonly Action[];
+  grants: readonly Action[];
+  touched: boolean;
+  onChange: (grants: Action[]) => void;
+  className?: string;
+}) {
+  const t = useTranslations();
+  const rows = grantModuleRows(offered);
+  const notOffered = heldGrantsNotOffered(grants, offered);
+
+  return (
+    <div className={className}>
+      <div className="overflow-hidden rounded-lg border border-border-default">
         {rows.map(({ module, actions }) => {
           const label = grantModuleLabel(module, t);
           const held = actions.some((action) => grantToggleState(grants, action) !== "off");
@@ -158,10 +184,6 @@ export function ApiKeyGrantPicker({
           {t("DashboardCustody.apiKeyGrantsRequired")}
         </p>
       ) : null}
-      <div className="mt-4 flex items-start gap-3 rounded-lg bg-fill-subtle p-3">
-        <ShieldCheck className="mt-0.5 size-4 shrink-0 text-tertiary" />
-        <p className="text-xs text-secondary">{t("DashboardCustody.apiKeyGrantsNotGrantable")}</p>
-      </div>
     </div>
   );
 }

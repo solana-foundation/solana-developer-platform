@@ -136,7 +136,7 @@ describe("HeliusRingsEventRepository (postgres)", () => {
       label: "Event repository test",
       scope: "project",
       source: "stored",
-      stored: { storageBackend: "encrypted_db", encryptedSecretPayload: "opaque" },
+      stored: { secretRef: `projects/sdp-test/secrets/${credentialId}` },
       credentialFingerprint: null,
       displayMetadata: {},
       version: 1,

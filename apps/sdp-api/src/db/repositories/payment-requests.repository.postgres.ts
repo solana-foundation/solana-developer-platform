@@ -512,18 +512,27 @@ export function createPostgresPaymentRequestsRepository(db: AppDb): PaymentReque
     async storeSponsoredTransactionSignature(params) {
       const changed = await db
         .prepare(
-          // A request that settled or closed while the sponsor signed keeps no signed claim to serve.
-          `UPDATE payment_requests
+          // Check wall time after the row lock. A lock wait can outlive the deadline
+          // even when the transaction started and found a payable row in time.
+          `WITH locked AS MATERIALIZED (
+             SELECT id, ${noExpirySql()} AS unbounded, ${expiryInstantSql()} AS deadline
+               FROM payment_requests
+              WHERE id = ?
+                FOR UPDATE
+           )
+           UPDATE payment_requests
              SET sponsored_tx_signed = ?, updated_at = sdp_iso_now()
-           WHERE id = ?
+            FROM locked
+           WHERE payment_requests.id = locked.id
+             AND (locked.unbounded OR locked.deadline > clock_timestamp())
              AND status = 'awaiting_payment'
              AND sponsored_tx_account = ?
              AND sponsored_tx_unsigned = ?
              AND sponsored_tx_signed IS NULL`
         )
         .bind(
-          params.signedTransaction,
           params.requestId,
+          params.signedTransaction,
           params.account,
           params.unsignedTransaction
         )

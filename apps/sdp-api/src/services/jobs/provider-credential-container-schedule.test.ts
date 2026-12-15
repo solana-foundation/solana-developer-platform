@@ -34,17 +34,17 @@ async function seedContainer(suffix: string, due = NOW): Promise<string> {
   const parent = required(prepareGcpCredentialSecret(env, id).secretRef);
   await getDb(env).execute(
     `INSERT INTO provider_credentials
-       (id, organization_id, project_id, provider, label, scope, source, storage_backend,
+       (id, organization_id, project_id, provider, label, scope, source,
         secret_ref, secret_version_ref, credential_fingerprint, status, created_by,
         secret_next_scan_at)
      VALUES (?, ?, ?, 'privy', 'Schedule prototype', 'project', 'stored',
-             'gcp_secret_manager', ?, ?, ?, 'pending', ?, ?::timestamptz)`,
+             ?, ?, ?, 'pending', ?, ?::timestamptz)`,
     [id, ORG, PROJECT, parent, `${parent}/versions/1`, `sha256:${id}`, USER, due.toISOString()]
   );
   return parent;
 }
 
-describe("single-column container scan scheduling", () => {
+describe("event-driven container cleanup", () => {
   afterEach(() => vi.restoreAllMocks());
   beforeEach(async () => {
     await seedTestDatabase(env);
@@ -64,17 +64,17 @@ describe("single-column container scan scheduling", () => {
     });
   });
 
-  it("scans a due container, skips it before the next interval, then finds a later orphan", async () => {
+  it("reconciles a legacy container once and leaves it idle across later ticks", async () => {
     const safeProxy = stubSafeProxyCredentials();
     const parent = await seedContainer("due");
     const [kept, orphan] = [safeProxy.seedVersion(parent), safeProxy.seedVersion(parent)];
 
     await scanGcpCredentialContainers(env, { now: NOW });
     expect(safeProxy.destroyed).toEqual([orphan]);
-    const late = safeProxy.seedVersion(parent);
-    await scanGcpCredentialContainers(env, { now: later(1) });
-    expect(safeProxy.liveVersions(parent)).toEqual([kept, late]);
-    await scanGcpCredentialContainers(env, { now: later(5) });
+    for (const minutes of [1, 5, 10, 1440]) {
+      expect((await scanGcpCredentialContainers(env, { now: later(minutes) })).scanned).toEqual([]);
+    }
+    expect(safeProxy.spies.list).toHaveBeenCalledOnce();
     expect(safeProxy.liveVersions(parent)).toEqual([kept]);
   });
 
@@ -129,11 +129,8 @@ describe("single-column container scan scheduling", () => {
     }
     expect((await first).failed).toEqual([parent]);
     expect(safeProxy.liveVersions(parent)).toEqual([kept]);
-    const late = safeProxy.seedVersion(parent);
-    await scanGcpCredentialContainers(env, { now: later(6) });
-    expect(safeProxy.liveVersions(parent)).toEqual([kept, late]);
-    await scanGcpCredentialContainers(env, { now: later(10) });
-    expect(safeProxy.liveVersions(parent)).toEqual([kept]);
+    expect((await scanGcpCredentialContainers(env, { now: later(10) })).scanned).toEqual([]);
+    expect(safeProxy.spies.list).toHaveBeenCalledTimes(2);
   });
 
   it("admits one of two workers that both selected the same due owner", async () => {
@@ -237,11 +234,11 @@ describe("single-column container scan scheduling", () => {
     );
     await getDb(env).execute(
       `INSERT INTO provider_credentials
-         (id, organization_id, project_id, provider, label, scope, source, storage_backend,
+         (id, organization_id, project_id, provider, label, scope, source,
           secret_ref, secret_version_ref, credential_fingerprint, status, created_by,
           credential_version, rotated_from_provider_credential_id)
        VALUES ('pcred_scan_schedule_current', ?, ?, 'privy', 'Current', 'project', 'stored',
-               'gcp_secret_manager', ?, ?, 'sha256:pcred_scan_schedule_retired_owner', 'active',
+               ?, ?, 'sha256:pcred_scan_schedule_retired_owner', 'active',
                ?, 2, 'pcred_scan_schedule_retired_owner')`,
       [ORG, PROJECT, parent, `${parent}/versions/2`, USER]
     );

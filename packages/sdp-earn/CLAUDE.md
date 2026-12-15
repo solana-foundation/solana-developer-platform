@@ -80,20 +80,20 @@ DATABASE_URL=postgresql://sdp:sdp@127.0.0.1:5433/sdp pnpm db:seed:local
   unless named in `DOPPLER_PRESERVE_ENV`.
 - **Environment** comes from the credential's project: an API key's, or the
   dashboard session's selected project.
-- **Sponsored vault movements** use `EARN_VAULT_FEE_SPONSORSHIP_ENABLED=true`
-  on the API and operation worker. For local devnet, run `pnpm kora:local:up`, which
-  hands the API `KORA_DEVNET_URL` via `.secrets/kora-local/api.env`. `infra/kora/kora.toml` already carries the Kamino program
-  ids, every devnet Earn deposit mint in `allowed_tokens` (wSOL first) and
-  `allow_create_account = true`, so the harness needs no edit (deployed devnet
-  Kora carries the same allowlist and token set since sdp-infra#64 and
-  PRO-1962, asserted by the `Kora / Live Smoke` shard on secret-bearing CI
-  runs). The harness image (e9bc391) has no `transfer_hook_policy`; the
-  deployed f0377c0 configs set it to `allow_all` so sign-only PYUSD/USDG
-  movements pass, see the comment in the toml before bumping the image. Its
-  `SIGNER_PRIVATE_KEY` does need devnet SOL, because it pays the fee AND the
-  share-ATA rent for real. The flag fails CLOSED, so a value
-  the wrapper drops looks like "sponsorship silently did nothing" rather than an
-  error — if deposits still come out `wallet-pays`, check that first.
+- **Sponsored vault movements** require `EARN_VAULT_FEE_SPONSORSHIP_ENABLED=true`
+  and the cluster's Kora URL on both the API and operation worker. For local
+  devnet, `pnpm kora:local:up` supplies `KORA_DEVNET_URL` through
+  `.secrets/kora-local/api.env`. Fund the local signer with devnet SOL for
+  network fees and account rent. The harness runs the deployed image
+  (`f0377c0`) with `transfer_hook_policy = "allow_all"` for sign-only PYUSD
+  and USDG movements. The Kora live smoke test checks the deployed devnet
+  program and token allowlists.
+- Mainnet tests use three additional flags, all off by default. Jupiter Lend
+  requires `EARN_JUPITER_LEND_SPONSORSHIP_ENABLED`. Its funding swaps also
+  require `EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED`. Kamino funding swaps
+  use `EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED` independently. See
+  [ADR 0002](../../docs/decisions/0002-earn-provider-pluggability.md#sponsorship-scope-and-exit-safety)
+  for supported paths and production approval requirements.
 
 ### 3. Run it
 
@@ -102,10 +102,7 @@ DOPPLER_PRESERVE_ENV=DATABASE_URL,REDIS_URL \
   DATABASE_URL=postgresql://sdp:sdp@127.0.0.1:5433/sdp \
   REDIS_URL=redis://127.0.0.1:6380 \
   pnpm dev:api          # API on :8787
-# add EARN_VAULT_FEE_SPONSORSHIP_ENABLED to BOTH the preserve list and the
-# exports above to sponsor vault movements, or put it in
-# apps/sdp-api/.env.local, which run-with-config.sh overlays on top of Doppler
-# and which its own comment calls the intended local override path.
+# Include each sponsorship flag in both the preserve list and the exports.
 
 DOPPLER_PRESERVE_ENV=NEXT_PUBLIC_SDP_API_BASE_URL \
   NEXT_PUBLIC_SDP_API_BASE_URL=http://127.0.0.1:8787 \
@@ -465,7 +462,7 @@ wrongly. So the volatile figures have a second pass —
 `cron/earn-metrics-refresh.ts`, every 5 minutes — driven by the optional
 `EarnLiveMetricsProvider` capability (`supportsLiveMetrics`).
 
-Two properties keep it from fighting the sync, and both are load-bearing:
+Three properties keep it from fighting the sync, and all are load-bearing:
 
 - **It can only UPDATE.** The normal path sends one atomic
   `updateStrategyMetricsBatch` per provider/environment; it matches on
@@ -477,7 +474,13 @@ Two properties keep it from fighting the sync, and both are load-bearing:
   only catalogued rows land.
 - **It cannot change what a strategy IS.** `UpdateEarnStrategyMetricsInput`
   carries rate observations and volatile risk metadata only. Metadata is
-  merged so `curator` (which the sync derives) survives.
+  merged so `curator` (which the sync derives) survives, and only the figure
+  keys (`EARN_STRATEGY_FIGURE_KEYS`) are written.
+- **Neither pass can move figures backwards.** Both stamp their writes with
+  when the provider read STARTED, and the repository applies a write only if
+  the row holds no figures read later (`metrics_observed_at`, migration 0278).
+  A slow catalogue read that finishes after a refresh keeps the refresh's
+  figures and still applies its catalogue-owned fields.
 
 `ProviderStrategySnapshot.rateObservedAt` records when SDP observed the
 provider-reported APY. The catalogue pass stamps a rate when its snapshot has
@@ -560,8 +563,8 @@ the five-minute pass would re-pay the whole catalogue cost for the rate alone.
   preparation and again before broadcast after async signing, using the recorded
   owner and instrument. Refusals retain exposed signed bytes for observation;
   provider outages retry without sending. Approval polling and settlement reads
-  do not repeat eligibility checks. WisdomTree implements this over its Connect
-  wallet registry. Kamino has live metrics,
+  do not repeat eligibility checks. See [WisdomTree eligibility](../../docs/architecture/wisdomtree-onboarding.md#deposit-boundary-and-request-budget)
+  for its Connect and Solana checks. Kamino has live metrics,
   vault-direct, vault-withdraw (PRO-1702), and both quotes (`@sdp/kamino`);
   Veda implements both instant and queued vault exits (see
   `docs/decisions/0003-veda-vault-withdrawals.md`). Hastra defaults to the
@@ -572,15 +575,10 @@ the five-minute pass would re-pay the whole catalogue cost for the rate alone.
   settlement or recovery semantics of an already recorded DEX movement. A
   deposit-only provider's exit route answers 501, which is a statement about
   SDP's plumbing rather than about anyone's right to their money.
-- **`sponsoredPrograms(cluster)` is a REQUIRED member of
-  `EarnVaultDirectProvider`, not an optional capability** (PRO-1736). It returns
-  every program the client may emit an instruction for, as plain base58 strings,
-  so a paymaster allowlist in another repository can be asserted a superset of it.
-  Consequence worth knowing before you add a provider: a client that implements
-  `buildVaultDeposit` and `readVaultPositions` but omits this one answers FALSE
-  to `supportsVaultDirect`, and its deposit route returns 501. That is deliberate.
-  A client that cannot say which programs it touches cannot be sponsored safely,
-  and failing loudly beats executing unsponsored by surprise.
+- **`EarnVaultDirectProvider.sponsoredPrograms(cluster)` is required** (PRO-1736).
+  Declare provider programs reached through CPI as well as top-level programs.
+  Keep the builder's top-level guard narrow. A client without this method fails
+  `supportsVaultDirect` and its deposit route returns 501.
 
 ## Hard invariants (ADR 0002)
 

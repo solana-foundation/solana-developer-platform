@@ -1,15 +1,16 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 import { SDP_TERMS_PATH } from "@sdp/types/site";
-import type { NextRequest } from "next/server";
+import type { NextFetchEvent, NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { SIGN_IN_PATH, SIGN_UP_PATH, signInHref } from "@/lib/clerk-config";
 import { parseDashboardPathname } from "@/lib/dashboard-project-path";
+import { routeDocsProxy } from "@/lib/docs-proxy";
 import {
   PROJECT_COOKIE_NAME,
   PROJECT_COOKIE_OPTIONS,
   PROJECT_HEADER_NAME,
 } from "@/lib/project-cookie";
-import { SENTRY_TUNNEL_PATH } from "@/lib/sentry-tunnel";
+import { routeSentryTunnel } from "@/lib/sentry-tunnel-route";
 import { WORKSPACE_LOADING_PATH } from "@/lib/workspace-loading";
 
 export const isPublicRoute = createRouteMatcher([
@@ -21,13 +22,11 @@ export const isPublicRoute = createRouteMatcher([
   "/api/workspace-status",
   "/pay/:token",
   "/",
-  "/docs(.*)",
   SDP_TERMS_PATH,
   // Social-card images are fetched by unauthenticated link unfurlers, and the
   // extensionless metadata routes are not excluded by the proxy matcher.
   "/opengraph-image",
   "/twitter-image",
-  SENTRY_TUNNEL_PATH,
 ]);
 
 const isBrowserWriteGated = createRouteMatcher(["/api/dashboard(.*)", "/api/playground(.*)"]);
@@ -84,7 +83,7 @@ function getUnauthenticatedUrl(req: NextRequest): string {
   return new URL(signInHref(`${req.nextUrl.pathname}${req.nextUrl.search}`), req.url).toString();
 }
 
-export const proxy = clerkMiddleware(
+const clerkProxy = clerkMiddleware(
   async (auth, req) => {
     const crossSiteWrite = rejectCrossSiteWrite(req);
     if (crossSiteWrite) {
@@ -137,6 +136,28 @@ export const proxy = clerkMiddleware(
   { signInUrl: SIGN_IN_PATH, signUpUrl: SIGN_UP_PATH }
 );
 
+/**
+ * Requests served by another origin never reach Clerk: the Sentry tunnel and the
+ * docs proxy rebuild them without the session cookie or any other credential
+ * (`rewriteOffOrigin`). Everything else is the dashboard's own.
+ */
+export function proxy(req: NextRequest, event: NextFetchEvent) {
+  return routeSentryTunnel(req) ?? routeDocsProxy(req) ?? clerkProxy(req, event);
+}
+
 export const config = {
-  matcher: ["/((?!.*\\..*|_next).*)", "/", "/(api|trpc)(.*)"],
+  matcher: [
+    "/((?!.*\\..*|_next).*)",
+    "/",
+    "/(api|trpc)(.*)",
+    // Docs paths with a file extension, docs assets included, which the first
+    // pattern skips; the docs proxy must see them to strip the cookie.
+    "/docs/:path*",
+    "/provider-onboarding/:path*",
+    "/postman/collection.json",
+    "/llms.txt",
+    "/llms-full.txt",
+    "/SKILL.md",
+    "/docs.md",
+  ],
 };

@@ -11,6 +11,21 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it.each([null, "other", "custody-deadline"])(
+  "only forwards an explicit custody deadline opt-in (%s)",
+  async (feature) => {
+    const proxy = vi
+      .spyOn(sdpApi, "proxyToSdpApi")
+      .mockResolvedValue(NextResponse.json({ data: {} }));
+    const request = list("");
+    if (feature) request.headers.set("sdp-operation-features", feature);
+    await GET(request);
+    expect(proxy.mock.calls[0]?.[0].upstreamHeaders).toEqual(
+      feature === "custody-deadline" ? { "sdp-operation-features": feature } : undefined
+    );
+  }
+);
+
 it("forwards a View in Earn link's movement lookup to the operations list", async () => {
   const proxy = vi
     .spyOn(sdpApi, "proxyToSdpApi")

@@ -1623,7 +1623,6 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
     expect(consoleError).toHaveBeenCalledWith(
       expect.objectContaining({
         provider: "privy",
-        storageBackend: "gcp_secret_manager",
         requestId: "req_provider_credential_submit",
         reason: "secret_write_outcome_unknown",
       }),

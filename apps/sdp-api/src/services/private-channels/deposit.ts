@@ -23,6 +23,7 @@
 
 import { getRecentBlockhash, sendTransaction } from "@sdp/rpc/solana";
 import { parseDecimalAmount } from "@sdp/solana/amount";
+import { buildTransactionMessageWithFeePayerSigner } from "@sdp/solana/transaction-message";
 import {
   getDepositInstructionAsync,
   PRIVATE_CHANNEL_ESCROW_PROGRAM_ADDRESS,
@@ -31,14 +32,9 @@ import type { PrivateChannelDeposit, PrivateChannelInstance } from "@sdp/types/p
 import {
   type Address,
   address,
-  appendTransactionMessageInstructions,
-  createTransactionMessage,
   getSignatureFromTransaction,
   getTransactionEncoder,
-  pipe,
   type Signature,
-  setTransactionMessageFeePayerSigner,
-  setTransactionMessageLifetimeUsingBlockhash,
   type TransactionSigner,
 } from "@solana/kit";
 import { signTransactionMessageWithSigners } from "@solana/signers";
@@ -152,12 +148,11 @@ async function broadcastDeposit(input: {
     getRecentBlockhash(input.projectRpc.rpc, "confirmed"),
   ]);
 
-  const message = pipe(
-    createTransactionMessage({ version: 0 }),
-    (m) => setTransactionMessageFeePayerSigner(signer, m),
-    (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash, lastValidBlockHeight }, m),
-    (m) => appendTransactionMessageInstructions([depositIx], m)
-  );
+  const message = buildTransactionMessageWithFeePayerSigner({
+    feePayer: signer,
+    lifetime: { blockhash, lastValidBlockHeight },
+    instructions: [depositIx],
+  });
 
   // The custody wallet is the only signer (payer + user); fully sign and broadcast.
   const signed = await signTransactionMessageWithSigners(message);

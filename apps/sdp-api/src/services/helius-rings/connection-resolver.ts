@@ -61,14 +61,15 @@ async function resolveStored(
   env: Env,
   row: ResolvableHeliusRingsConnectionRow
 ): Promise<ResolvedRingsConnection> {
-  const secretStore = createCredentialSecretStore(env, row.credential_storage_backend);
+  if (row.credential_secret_ref === null) {
+    throw new HeliusRingsError("config_error", "Helius Rings connection has no stored secret");
+  }
+  const secretStore = createCredentialSecretStore(env);
   const payload = await secretStore.read({
     orgId: row.organization_id,
     stored: {
-      storageBackend: row.credential_storage_backend,
-      secretRef: row.credential_secret_ref ?? undefined,
+      secretRef: row.credential_secret_ref,
       secretVersionRef: row.credential_secret_version_ref ?? undefined,
-      encryptedSecretPayload: row.credential_encrypted_secret_payload ?? undefined,
     },
   });
   const endpoints = parsePayload(payload);

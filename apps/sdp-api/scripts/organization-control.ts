@@ -7,6 +7,7 @@ import { closeAllRedisClients } from "@/runtime/kv-redis";
 import {
   changeOrganizationControl,
   getOrganizationControl,
+  type OrganizationControl,
   organizationControlChangeSchema,
 } from "@/services/organization-control";
 
@@ -37,7 +38,7 @@ async function main(): Promise<void> {
   const env = getProcessEnv();
   if (operation === "status") {
     if (names.length !== 1) throw new Error("status accepts only --organization-id");
-    console.log(JSON.stringify(await getOrganizationControl(env, organizationId), null, 2));
+    printOutcome(operation, await getOrganizationControl(env, organizationId));
     return;
   }
   const change: Record<string, unknown> = {
@@ -52,12 +53,24 @@ async function main(): Promise<void> {
     if (!/^[0-9]{1,10}$/.test(version)) throw new Error("Invalid --expected-version");
     change.expectedVersion = Number(version);
   }
+  printOutcome(
+    operation,
+    await changeOrganizationControl(env, organizationControlChangeSchema.parse(change))
+  );
+}
+
+/**
+ * Prints the outcome as one JSON line, the only output the workflow publishes
+ * to its run summary (`SUMMARY_FIELDS` in incident-organization-control.yml).
+ */
+function printOutcome(operation: string, control: OrganizationControl): void {
   console.log(
-    JSON.stringify(
-      await changeOrganizationControl(env, organizationControlChangeSchema.parse(change)),
-      null,
-      2
-    )
+    JSON.stringify({
+      organizationId: control.organizationId,
+      operation,
+      status: control.status,
+      version: control.version,
+    })
   );
 }
 

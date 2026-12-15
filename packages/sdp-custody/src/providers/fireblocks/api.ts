@@ -37,22 +37,22 @@ export function fireblocksVaultAddressesPath(vaultAccountId: string, assetId: st
 
 export const FIREBLOCKS_SIGN_ONLY_OPERATION = "PROGRAM_CALL";
 
-/** A transaction SDP compiled, for Fireblocks to sign and never broadcast. */
-export function fireblocksSignOnlyBody(request: {
+/** Fireblocks owns the nonce, fee payment, signing and broadcast of this unsigned transaction. */
+export function fireblocksProgramCallBody(request: {
   externalId: string;
   vaultAccountId: string;
   assetId: string;
   transaction: Transaction;
 }) {
   return {
-    operation: FIREBLOCKS_SIGN_ONLY_OPERATION,
+    operation: "PROGRAM_CALL",
     externalTxId: request.externalId,
     assetId: request.assetId,
     source: { type: "VAULT_ACCOUNT", id: request.vaultAccountId },
     extraParameters: {
       programCallData: getBase64EncodedWireTransaction(request.transaction),
-      signOnly: true,
-      useDurableNonce: false,
+      signOnly: false,
+      useDurableNonce: true,
     },
   };
 }

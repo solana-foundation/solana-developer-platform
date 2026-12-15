@@ -16,10 +16,7 @@ import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { seedProjectApiKey, testApiKey } from "@/test/helpers/api-keys";
 import { recordCallScopes } from "@/test/helpers/cluster-scope";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
-import {
-  seedTestPrivyConnection,
-  testSecretManagerCredential,
-} from "@/test/helpers/custody-connections";
+import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -27,6 +24,13 @@ import { required } from "@/test/helpers/required";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 import type { Env } from "@/types/env";
+
+// Seeded rows stand in for confirmed figures: the metrics refresh coverage
+// policy is swapped out so a covered row is not inserted awaiting_metrics.
+vi.mock("@/services/earn/strategy-figure-freshness", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/earn/strategy-figure-freshness")>()),
+  isCoveredByMetricsRefresh: vi.fn(() => false),
+}));
 
 const buildWithdrawal = vi.hoisted(() => vi.fn());
 const onShelf = vi.hoisted(() => ({ value: true }));
@@ -443,6 +447,7 @@ describe("POST /v1/earn/withdraw exit safety (ADR 0002)", () => {
     // strategy mid-incident cannot trap an existing position (EARN-012).
     await seedAuth();
     await createPostgresEarnRepository(getDb(env)).upsertStrategy({
+      observedAt: new Date().toISOString(),
       provider: "kamino",
       providerReference: VAULT,
       name: "Paused Exit Vault",
@@ -544,7 +549,6 @@ describe("POST /v1/earn/withdraw exit safety (ADR 0002)", () => {
         connectionId: "cconn_earn_vw_prod",
         credentialId: "pcred_earn_vw_prod",
         createdBy: TEST_USER.id,
-        stored: testSecretManagerCredential("pcred_earn_vw_prod"),
         providerAccountFingerprint: "sha256:earn-vw-prod",
         wallets: [
           {
