@@ -526,8 +526,22 @@ for (const scenario of ["review", "deposit", "withdraw", ...rehearsals] as const
       }
       await expect(field).toHaveText(label);
     };
-    await choose(withdraw ? "From the position of" : "From", wallet.label);
-    if (!withdraw) await choose("Pay with", "USDC");
+    if (withdraw) {
+      // A single position has a fixed payout wallet instead of a position picker.
+      const picker = section.getByRole("combobox", { name: "From the position of", exact: true });
+      const paidTo = section.getByRole("term").filter({ hasText: /^Paid to$/ });
+      await expect(picker.or(paidTo)).toBeVisible(visible);
+      if (await picker.isVisible()) {
+        await choose("From the position of", wallet.label);
+      } else {
+        await expect(section.getByRole("definition").filter({ hasText: wallet.label })).toHaveText(
+          wallet.label
+        );
+      }
+    } else {
+      await choose("From", wallet.label);
+      await choose("Pay with", "USDC");
+    }
     await section.getByLabel("Amount", { exact: true }).fill(amounts[kind]);
     const [response] = await Promise.all([
       page.waitForResponse(
