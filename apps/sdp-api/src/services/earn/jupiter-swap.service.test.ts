@@ -346,35 +346,54 @@ describe("fetchJupiterSwapLeg", () => {
     }
   );
 
-  it("refuses an owner-funded ATA on a sponsored build", async () => {
-    fetchMock.mockResolvedValue(okResponse(buildResponse()));
+  async function expectInvalidSponsoredBuild(overrides: Record<string, unknown>) {
+    fetchMock.mockResolvedValue(okResponse(buildResponse(overrides)));
     await expect(
       fetchJupiterSwapLeg(
         swapEnv(),
         createVaultDeadline(),
         request({ sponsored: true, payer: PAYER })
       )
-    ).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
+    ).rejects.toMatchObject({ statusCode: 503, code: "PROVIDER_UNAVAILABLE" });
+  }
+
+  it("refuses an owner-funded ATA on a sponsored build", async () => {
+    await expectInvalidSponsoredBuild({});
   });
 
   it.each([{ accounts: null }, { accounts: [null] }])(
     "refuses malformed sponsored swap accounts (%o)",
     async ({ accounts }) => {
-      fetchMock.mockResolvedValue(
-        okResponse(
-          buildResponse({
-            setupInstructions: [],
-            swapInstruction: { ...swapInstruction(), accounts },
-          })
-        )
+      await expectInvalidSponsoredBuild({
+        setupInstructions: [],
+        swapInstruction: { ...swapInstruction(), accounts },
+      });
+    }
+  );
+
+  it.each([
+    { isSigner: 0, isWritable: true },
+    { isSigner: false, isWritable: "false" },
+    { isSigner: false },
+  ])("rejects malformed account flags in the route tail (%o)", async (flags) => {
+    const accounts = [...sharedRouteAccounts().slice(0, -1), { pubkey: AMM_KEY, ...flags }];
+    await expectInvalidSponsoredBuild({
+      setupInstructions: [],
+      swapInstruction: { ...swapInstruction(), accounts },
+    });
+  });
+
+  it.each([null, { pubkey: PAYER, isSigner: true, isWritable: 1 }])(
+    "rejects a malformed sponsored setup account (%o)",
+    async (payer) => {
+      const setup = ataCreateInstruction(
+        PYUSD,
+        DESTINATION_TOKEN_ACCOUNT,
+        SPL_TOKEN_PROGRAMS["token-2022"],
+        PAYER
       );
-      await expect(
-        fetchJupiterSwapLeg(
-          swapEnv(),
-          createVaultDeadline(),
-          request({ sponsored: true, payer: PAYER })
-        )
-      ).rejects.toMatchObject({ statusCode: 503, code: "PROVIDER_UNAVAILABLE" });
+      const accounts = [payer, ...setup.accounts.slice(1)];
+      await expectInvalidSponsoredBuild({ setupInstructions: [{ ...setup, accounts }] });
     }
   );
 

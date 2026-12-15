@@ -11,7 +11,7 @@ const SPONSORED_VENUES = {
   Perena: "NUMERUNsFCP3kuNmWZuXtm1AaQCPj9uw6Guv2Ekoi5P",
   // biome-ignore lint/security/noSecrets: Public Whirlpool program.
   Whirlpool: "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
-} as const;
+} as const satisfies Record<string, string>;
 
 /** Jupiter `/build` filter for sponsored deposits, including compact retries. */
 export const JUPITER_SWAP_SPONSORED_DEXES = Object.keys(SPONSORED_VENUES).join(",");
