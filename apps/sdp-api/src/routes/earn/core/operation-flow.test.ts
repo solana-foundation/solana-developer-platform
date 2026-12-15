@@ -84,6 +84,7 @@ import type {
 } from "@/services/earn/vault-wallet.service";
 import * as vaultWallet from "@/services/earn/vault-wallet.service";
 import * as operationsService from "@/services/operations.service";
+import * as sponsorshipService from "@/services/sponsorship.service";
 import { clerkHeaders } from "@/test/helpers/clerk";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
@@ -1946,6 +1947,7 @@ describe("Earn core operation HTTP flow", () => {
       requestEnv = {
         ...env,
         EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
+        EARN_SWAP_SPONSORSHIP_ENABLED: String(sourceType === "ownerAddress"),
         KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
       };
       const source =
@@ -1997,6 +1999,41 @@ describe("Earn core operation HTTP flow", () => {
       expect(mocks.broadcast).not.toHaveBeenCalled();
     }
   );
+
+  it("stops a sponsored custody swap when the project sponsor is unavailable", async () => {
+    await seedMainnetTvl(10_000_000);
+    requestEnv = {
+      ...env,
+      EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
+      EARN_SWAP_SPONSORSHIP_ENABLED: "true",
+      KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
+    };
+    const walletId = await seedOperationCustodyWallet("swap", "production");
+    const sponsor = vi
+      .spyOn(sponsorshipService, "createSponsorshipFeePayment")
+      .mockImplementation(() => {
+        throw new AppError("SERVICE_UNAVAILABLE", "Sponsor unavailable");
+      });
+    const response = await request(
+      "earn/deposit",
+      "POST",
+      {
+        strategyId,
+        source: { walletId },
+        amount: { mint: WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address, value: "10" },
+      },
+      "sponsored-swap-deposit"
+    );
+    expect(response.status, await response.clone().text()).toBe(503);
+    expect(sponsor).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ actor: { type: "wallet", id: walletId } }),
+      "earn.deposit",
+      { custodyWalletId: walletId }
+    );
+    expect(mocks.build).not.toHaveBeenCalled();
+    expect(mocks.sign).not.toHaveBeenCalled();
+  });
 
   it("replays a prepared deposit at the limit and refuses new deposits before building", async () => {
     vi.spyOn(partnerDepositLimits, "resolveEarnPartnerDepositLimit").mockReturnValue({

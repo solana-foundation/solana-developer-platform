@@ -264,6 +264,9 @@ export interface Env extends ManagedRpcEnv {
   DVP_SETTLEMENT_AUTHORITY?: string;
   // Enable Kora for eligible Earn vault fees and rent in the movement's cluster.
   EARN_VAULT_FEE_SPONSORSHIP_ENABLED?: string;
+  // Additional mainnet opt-ins. A swap into Jupiter Lend requires both.
+  EARN_JUPITER_LEND_SPONSORSHIP_ENABLED?: string;
+  EARN_SWAP_SPONSORSHIP_ENABLED?: string;
   // Whether the Earn volume caps (ADR 0004) refuse deposits. Unset or false is
   // shadow mode: evaluate and emit `sdp_api_earn_volume_cap_evaluated`, refuse
   // nothing. See `isEarnVolumeCapsEnforced`.

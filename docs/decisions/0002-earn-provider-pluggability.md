@@ -757,13 +757,9 @@ deleted. The objection was that a sponsor would be billed for rent (a) its
 `FeePayerPolicy` might refuse and (b) the sponsorship budget did not account
 for. Both were checked against the pinned Kora build and the deployed configs:
 
-- (a) Kora gates fee-payer-funded ATA creation on exactly one flag,
-  `fee_payer_policy.system.allow_create_account`; its
-  `validate_ata_create_instructions` returns early when that is true. The
-  `spl_token.allow_initialize_account = false` next to it is irrelevant, because
-  Kora validates a pre-execution transaction and the token init is a runtime CPI
-  it never sees. devnet already sets the flag true, CI-sanctioned via
-  `validate-policy.py --allow-spend system.allow_transfer,system.allow_create_account`.
+- (a) Kora requires `fee_payer_policy.system.allow_create_account` for
+  sponsor-funded ATA creation. Kora also checks the programs invoked during
+  simulation, including inner instructions.
 - (b) The budget prices it, because every per-transaction reservation is
   `networkFee + max_allowed_lamports`, whatever the policy reports. devnet
   reserves ~9,905,000 lamports against ~2,039,280 of real ATA rent: a ~5x
@@ -842,35 +838,40 @@ So the exit now closes the account and returns the rent to whoever paid it:
 
 ### Sponsorship scope and exit safety
 
-`isEarnVaultSponsorshipEnabled` requires the deployment flag and a Kora endpoint
-for the movement's cluster. On mainnet this covers direct Kamino custody deposits
-and withdrawals across eligible projects. Preparation and worker signing apply
-the same policy. Each sponsored signature requires custody authorization and a
-reservation under the shared sponsorship budgets. Other exits remain wallet-paid.
+`isEarnVaultSponsorshipEnabled` requires `EARN_VAULT_FEE_SPONSORSHIP_ENABLED`
+and a Kora endpoint for the movement's cluster. On mainnet this covers direct
+Kamino custody deposits and withdrawals. Two additional flags default to off.
 
-`MAINNET_EARN_SPONSORSHIP` declares the verified provider and path pairs. Add a
-pair after confirming Kora can sign the full transaction and any required
-user payment is enforced (PRO-2664). Swap-funded deposits have their own entry.
+- `EARN_JUPITER_LEND_SPONSORSHIP_ENABLED` includes direct custody deposits and
+  withdrawals for every admitted Jupiter Lend market.
+- `EARN_SWAP_SPONSORSHIP_ENABLED` includes atomic swap-funded custody deposits
+  for Kamino and, with the Jupiter Lend flag enabled, Jupiter Lend.
+
+The sponsor pays the network fee and eligible account rent. Trading fees stay
+in the swap. SDP requests only approved Jupiter venues and checks the programs
+invoked in simulation. If no approved route fits, preparation refuses the
+deposit without switching the payer. Owner-address transactions keep the owner
+or caller-provided payer.
+
 The worker compares the recorded funding mint with the prepared deposit mint
-to apply the same decision as preparation.
+and rechecks the same policy and payer before signing. Each sponsored signature
+requires custody authorization and a shared budget reservation. Other mainnet
+exits remain wallet-paid.
 
-Production defaults to wallet-paid. Follow the
+Keep the new flags off in production until Security approves the full Kora
+policy. Before activation, enforce the user payment required by PRO-2664 or
+obtain approval to change that requirement. The local fork exercised Kora's
+free mode only. Follow the
 [Kora Earn runbook](https://github.com/solana-foundation/sdp-infra/blob/main/kora/OPERATIONS.md#earn-mainnet-sponsorship-window)
 to open the window, set a project budget, and restore the recorded settings.
 
 ### How a future provider inherits this
 
-`EarnVaultDirectProvider.sponsoredPrograms(cluster)` is a required method, so a
-client that can build a deposit but cannot say which programs it touches fails
-capability detection and returns 501 rather than silently executing unsponsored.
-Kamino's implementation returns the set `assertPlanTargetsCluster` already
-enforces on its own output, so what is declared to a paymaster cannot drift from
-what is emitted. A unit test asserts the local harness allowlist covers every
-provider the execution registry can build a client for. The deployed allowlists
-need a live `getConfig`, because only the running service knows what it was
-deployed with, so that assertion ships here behind
-`EARN_KORA_SPONSORSHIP_SMOKE` and goes unconditional once sdp-infra#64 reaches
-devnet.
+`EarnVaultDirectProvider.sponsoredPrograms(cluster)` must include the provider's
+inner calls. Jupiter Lend declares both Earn and Liquidity for Kora. Its builder
+accepts only Earn and associated token account instructions at the top level.
+Verify the deployed allowlist with `getConfig` and test signing the full
+transaction, including any account creation.
 
 ## Addendum (2026-08-26) — sandbox mirrors the mainnet catalogue behind a cluster toggle (PRO-1742)
 

@@ -14,6 +14,19 @@ export const JUPITER_LEND_EARN_PROGRAM_IDS = {
   "mainnet-beta": "jup3YeL8QhtSx1e253b2FDvsMNC87fDrgQZivbrndc9",
 } as const satisfies Record<SolanaCluster, string | undefined>;
 
+/**
+ * Jupiter programs Kora sees on deposits and redemptions. Earn calls Liquidity
+ * by CPI and reads the rewards model as account data.
+ */
+export const JUPITER_LEND_SPONSORED_PROGRAMS = {
+  devnet: [],
+  "mainnet-beta": [
+    JUPITER_LEND_EARN_PROGRAM_IDS["mainnet-beta"],
+    // biome-ignore lint/security/noSecrets: public Jupiter Liquidity program address
+    "jupeiUmn818Jg1ekPURTpr4mFo29p46vygyykFJ3wZC",
+  ],
+} as const satisfies Record<SolanaCluster, readonly string[]>;
+
 export const JUPITER_LEND_USDT = {
   symbol: WELL_KNOWN_TOKENS.USDT.symbol,
   cluster: "mainnet-beta",

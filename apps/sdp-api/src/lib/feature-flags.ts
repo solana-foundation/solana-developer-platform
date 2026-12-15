@@ -149,20 +149,32 @@ export function isEarnHastraDexExitConfigured(
 }
 
 /** Deployment configuration used to select the fee payer for Earn. */
-export type EarnVaultSponsorshipEnv = Pick<Env, "EARN_VAULT_FEE_SPONSORSHIP_ENABLED"> &
+export type EarnVaultSponsorshipEnv = Pick<
+  Env,
+  | "EARN_VAULT_FEE_SPONSORSHIP_ENABLED"
+  | "EARN_JUPITER_LEND_SPONSORSHIP_ENABLED"
+  | "EARN_SWAP_SPONSORSHIP_ENABLED"
+> &
   FeePaymentEnv;
 
 type EarnSponsorshipPath = MovementOf<"earn"> | "swap_funded_deposit";
 
 /**
- * Mainnet Earn paths admitted by the reviewed Kora policy. Before adding a
- * path, verify the full transaction against Kora, including rent and any
- * required user payment (PRO-2664).
+ * Mainnet rollout scope. Keep new paths off until Kora covers their full
+ * program set and Security approves the payment policy (PRO-2664).
  */
 const MAINNET_EARN_SPONSORSHIP: readonly {
   provider: EarnProviderId;
   paths: readonly EarnSponsorshipPath[];
-}[] = [{ provider: "kamino", paths: ["earn.deposit", "earn.withdraw"] }];
+  requires?: "EARN_JUPITER_LEND_SPONSORSHIP_ENABLED";
+}[] = [
+  { provider: "kamino", paths: ["earn.deposit", "earn.withdraw", "swap_funded_deposit"] },
+  {
+    provider: "jupiter_lend",
+    paths: ["earn.deposit", "earn.withdraw", "swap_funded_deposit"],
+    requires: "EARN_JUPITER_LEND_SPONSORSHIP_ENABLED",
+  },
+];
 
 /**
  * Select sponsorship in the movement's cluster. A swap-funded deposit has
@@ -181,11 +193,16 @@ export function isEarnVaultSponsorshipEnabled(
   if (scope.provider === undefined) return false;
   if (!isTruthyFlag(env.EARN_VAULT_FEE_SPONSORSHIP_ENABLED)) return false;
   if (!env[KORA_ENV_KEYS[scope.cluster].serviceUrl]?.trim()) return false;
+  if (scope.swapFundedDeposit && scope.movement !== "earn.deposit") return false;
   const path = scope.swapFundedDeposit ? "swap_funded_deposit" : scope.movement;
   if (scope.cluster === "devnet") return path !== "swap_funded_deposit";
+  if (scope.swapFundedDeposit && !isTruthyFlag(env.EARN_SWAP_SPONSORSHIP_ENABLED)) return false;
 
   return MAINNET_EARN_SPONSORSHIP.some(
-    ({ provider, paths }) => provider === scope.provider && paths.includes(path)
+    ({ provider, paths, requires }) =>
+      provider === scope.provider &&
+      paths.includes(path) &&
+      (!requires || isTruthyFlag(env[requires]))
   );
 }
 

@@ -27,6 +27,7 @@ import {
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
 import { partiallySignTransactionMessageWithSigners } from "@solana/signers";
+import { assertSponsoredSwapPrograms } from "./sponsored-swap";
 import type { VaultDeadline } from "./vault-deadline";
 import {
   describeVaultSimulationError,
@@ -472,6 +473,10 @@ export async function simulateVaultPlan(
   input: VaultPlanExecutionScope & {
     plan: EarnVaultTransactionPlan;
     owner: Address;
+    /** Same route, with only the compute-unit limit changed since the probe. */
+    swapProbe?: PreparedVaultPlanExecution;
+    /** Provider CPI targets for the final sponsored funding swap. */
+    sponsoredSwapPrograms?: readonly string[];
     /**
      * The SAME fee mode signing will use. Simulation enforces that the fee
      * payer can cover the fee, so simulating as the owner while signing as a
@@ -580,12 +585,18 @@ export async function simulateVaultPlan(
   // Lookup-table transport failures are infrastructure failures, not a
   // program simulation verdict. Let them reject so callers preserve their
   // idempotency key and return a retryable 5xx instead of a caller-fault 400.
-  const [lookupTables, { blockhash, lastValidBlockHeight }] = await Promise.all([
-    resolveLookupTables(input),
-    input.deadline.run("Fetching the vault simulation blockhash", () =>
-      getRecentBlockhash(rpc, "confirmed")
-    ),
-  ]);
+  const probe = input.swapProbe;
+  if (probe && probe.plan.lookupTables !== input.plan.lookupTables) {
+    throw new Error("Vault lookup tables changed after the swap probe");
+  }
+  const [lookupTables, { blockhash, lastValidBlockHeight }] = probe
+    ? ([probe.lookupTables, probe] as const)
+    : await Promise.all([
+        resolveLookupTables(input),
+        input.deadline.run("Fetching the vault simulation blockhash", () =>
+          getRecentBlockhash(rpc, "confirmed")
+        ),
+      ]);
   const message = vaultTransactionMessage(
     input.plan,
     feePayer,
@@ -607,6 +618,7 @@ export async function simulateVaultPlan(
         encoding: "base64",
         sigVerify: false,
         replaceRecentBlockhash: true,
+        ...(input.sponsoredSwapPrograms && { innerInstructions: true }),
       })
       .send()
   );
@@ -616,6 +628,16 @@ export async function simulateVaultPlan(
     // failing program's own log line says "insufficient lamports" outright.
     const logs = result.value.logs ?? [];
     return failedSimulation(describeVaultSimulationError(result.value.err, input.fee, logs), logs);
+  }
+  if (input.sponsoredSwapPrograms) {
+    assertSponsoredSwapPrograms({
+      transaction: compiled,
+      lookupTables,
+      innerInstructions:
+        "innerInstructions" in result.value ? result.value.innerInstructions : null,
+      providerPrograms: input.sponsoredSwapPrograms,
+      depositTokenMint: input.expectedAssetIdentity.depositTokenMint,
+    });
   }
   const unitsConsumed = result.value.unitsConsumed;
   return {

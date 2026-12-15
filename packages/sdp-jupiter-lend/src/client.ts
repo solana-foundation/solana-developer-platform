@@ -30,7 +30,10 @@ import type {
   EarnVaultWithdrawQuoteProvider,
 } from "@sdp/earn/types";
 import { readStamp } from "@sdp/rpc/read-context";
-import type { JupiterLendMarket } from "@sdp/types/jupiter-lend-programs";
+import {
+  JUPITER_LEND_SPONSORED_PROGRAMS,
+  type JupiterLendMarket,
+} from "@sdp/types/jupiter-lend-programs";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import {
   type AccountInfo,
@@ -43,12 +46,10 @@ import {
 import BN from "bn.js";
 import { fromAtoms, toAtoms } from "./amounts";
 import { SdpJupiterLendError } from "./errors";
-import { assertJupiterLendPlanPrograms, permittedJupiterLendPrograms } from "./guards";
+import { ATA_PROGRAM, assertJupiterLendPlanPrograms } from "./guards";
 import { type AdmittedMarket, LENDING_MARKETS } from "./markets";
 import { canJoinJupiterLendRead, jupiterLendConnection } from "./rpc";
 
-// biome-ignore lint/security/noSecrets: public Solana program address
-const ATA_PROGRAM = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
 // biome-ignore lint/security/noSecrets: public Solana program address
 const TOKEN_PROGRAM = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 const U64_MAX = new BN(1).ushln(64).subn(1);
@@ -253,7 +254,7 @@ export class JupiterLendVaultDirectClient
   }
 
   sponsoredPrograms(cluster: SolanaCluster): readonly string[] {
-    return [...permittedJupiterLendPrograms(cluster)];
+    return [ATA_PROGRAM, ...JUPITER_LEND_SPONSORED_PROGRAMS[cluster]];
   }
 
   private async withConnection<T>(

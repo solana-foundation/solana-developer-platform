@@ -11,6 +11,10 @@ import {
   TokenAmountError,
 } from "@sdp/solana/amount";
 import { HASTRA_DEPLOYMENTS } from "@sdp/types/hastra-programs";
+import {
+  JUPITER_AGGREGATOR_PROGRAM_ID,
+  JUPITER_SWAP_SPONSORED_DEXES,
+} from "@sdp/types/jupiter-swap-programs";
 import { SPL_TOKEN_PROGRAMS, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { isAddress } from "@solana/addresses";
 import { address } from "@solana/kit";
@@ -28,12 +32,8 @@ import type { VaultDeadline } from "./vault-deadline";
  * swap routed through Jupiter's Swap API, PREPENDED into the same transaction
  * as the vault deposit, so the two legs land atomically or not at all.
  *
- * Everything returned here is plain data in the `EarnVaultTransactionPlan`
- * instruction shape, so the existing vault execution seam — simulate with the
- * owner as fee payer, size-check after lookup-table compression, compile or
- * sign — applies to the composed transaction unchanged. Simulation is what
- * makes the composition safe: it executes the swap and the deposit together
- * against live state before anything is signed.
+ * The vault builder checks the size after lookup-table compression and
+ * simulates the swap and deposit together with the resolved fee payer.
  *
  * ── Why the deposit is sized to the swap's WORST-CASE output ────────────────
  * Jupiter's Router builds ExactIn swaps: the input is fixed and the output is
@@ -95,8 +95,6 @@ export const COMPACT_SWAP_ROUTE = { maxAccounts: 24, maxBytes: 700 } as const;
  * like the well-known mint catalogue. If Jupiter ships a new router program,
  * builds fail closed until the id is added here.
  */
-// biome-ignore lint/security/noSecrets: Jupiter aggregator v6 program id, public on-chain address.
-const JUPITER_AGGREGATOR_PROGRAM_ID = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
 // biome-ignore lint/security/noSecrets: SPL Associated Token Account program id, public.
 const ASSOCIATED_TOKEN_PROGRAM_ID = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
 const SYSTEM_PROGRAM_ID = "11111111111111111111111111111111";
@@ -210,8 +208,10 @@ export interface JupiterSwapRequest {
   sourceAmount: string;
   /** The wallet that authorizes the swap and receives its output. */
   owner: string;
-  /** Optional transaction-fee and ATA-rent payer for caller-paid flows. */
+  /** Optional transaction-fee and ATA-rent payer, either a partner or Kora. */
   payer?: string;
+  /** Only SDP sponsorship restricts Jupiter's venue selection. */
+  sponsored?: boolean;
   /** Swap slippage tolerance, basis points. */
   slippageBps: number;
   /** Route account ceiling; see COMPOSED_SWAP_MAX_ACCOUNTS. */
@@ -690,8 +690,8 @@ async function swapLegInstructions(
   quotedOutAtoms: bigint,
   minOutAtoms: bigint
 ): Promise<EarnVaultInstruction[]> {
-  if (!body.swapInstruction) {
-    throw providerUnavailable("Jupiter answered without a swap instruction");
+  if (!body.swapInstruction || !Array.isArray(body.swapInstruction.accounts)) {
+    throw providerUnavailable("Jupiter answered without a valid swap instruction");
   }
   const setupInstructions = body.setupInstructions ?? [];
   const payer = request.payer ?? request.owner;
@@ -733,6 +733,16 @@ async function swapLegInstructions(
       "Jupiter returned auxiliary instructions that this stablecoin swap did not request"
     );
   }
+  // Signer privileges apply across the transaction. Even a read-only
+  // reference in the route would grant the aggregator signer privileges.
+  for (const account of body.swapInstruction.accounts) {
+    if (typeof account?.pubkey !== "string") {
+      throw providerUnavailable("Jupiter returned a malformed swap account");
+    }
+    if (payer !== request.owner && account.pubkey === payer) {
+      throw providerUnavailable("Jupiter included the fee payer in the swap instruction");
+    }
+  }
   validateSwapInstruction(
     body.swapInstruction,
     request,
@@ -745,8 +755,6 @@ async function swapLegInstructions(
   const ownerOnly = new Set([request.owner]);
   return [
     ...setupInstructions.map((instruction) => toEarnVaultInstruction(instruction, setupSigners)),
-    // `payer` changes who funds ATA creation and the transaction fee. It never
-    // becomes swap authority, including in Jupiter's opaque route-account tail.
     toEarnVaultInstruction(body.swapInstruction, ownerOnly),
   ];
 }
@@ -771,6 +779,12 @@ export async function fetchJupiterSwapLeg(
   request: JupiterSwapRequest
 ): Promise<JupiterSwapLeg> {
   const { url, apiKey } = resolveJupiterSwapConfig(env);
+  if (
+    request.sponsored &&
+    (request.payer === undefined || !isAddress(request.payer) || request.payer === request.owner)
+  ) {
+    throw providerUnavailable("A sponsored swap requires a fee payer distinct from the owner");
+  }
   const sourceToken = requireEarnSwapMintMetadata(request.inputMint, "input token");
   const destinationToken = requireEarnSwapMintMetadata(request.outputMint, "output token");
   const sourceDecimals = sourceToken.decimals;
@@ -811,6 +825,7 @@ export async function fetchJupiterSwapLeg(
     wrapAndUnwrapSol: "false",
   });
   if (request.payer !== undefined) query.set("payer", request.payer);
+  if (request.sponsored) query.set("dexes", JUPITER_SWAP_SPONSORED_DEXES);
   if (request.maxBytes !== undefined) query.set("maxBytes", String(request.maxBytes));
 
   const response = await deadline.run("Building the Jupiter swap leg", () =>
@@ -1055,13 +1070,20 @@ async function readJupiterError(response: Response): Promise<string> {
  */
 export function prependSwapLegToVaultPlan(
   plan: EarnVaultTransactionPlan,
-  leg: JupiterSwapLeg
+  leg: JupiterSwapLeg,
+  options?: { includeFallbackTable: boolean }
 ): EarnVaultTransactionPlan {
   if (plan.providerTransaction !== undefined)
     throw badRequest("A provider-signed transaction cannot be composed with a swap.");
+  const tables = new Set([...leg.lookupTableAddresses, ...plan.lookupTables]);
+  // Large reserve lists can crowd out a second signer. Include the vault
+  // table in the compact route's existing batch, once.
+  if (options?.includeFallbackTable && plan.lookupTableIfOversized) {
+    tables.add(plan.lookupTableIfOversized);
+  }
   return {
     ...plan,
     instructions: [...leg.instructions, ...plan.instructions],
-    lookupTables: [...new Set([...leg.lookupTableAddresses, ...plan.lookupTables])],
+    lookupTables: [...tables],
   };
 }

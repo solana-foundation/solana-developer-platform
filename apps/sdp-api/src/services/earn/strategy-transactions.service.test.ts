@@ -77,12 +77,15 @@ describe("prepared strategy custody signing", () => {
   it.each([
     { provider: "plume", movement: "earn.withdraw", swapFundedDeposit: false },
     { provider: "kamino", movement: "earn.deposit", swapFundedDeposit: true },
+    { provider: "jupiter_lend", movement: "earn.deposit", swapFundedDeposit: true },
+    { provider: "jupiter_lend", movement: "earn.withdraw", swapFundedDeposit: false },
   ] as const)("refuses unapproved $provider $movement before sponsor signing", async (path) => {
     const owner = await generateKeyPairSigner();
     const built = await preparedProviderTransaction(owner.address);
     const windowEnv = {
       ...env,
       EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
+      EARN_JUPITER_LEND_SPONSORSHIP_ENABLED: String(path.swapFundedDeposit),
       KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
     };
 

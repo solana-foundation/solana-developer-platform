@@ -1616,9 +1616,10 @@ See [all deposit parameters](/docs/reference/api/earn/prepare-earn-deposit).
 | --- | --- |
 | `strategyId` | From [discovery](/docs/earn/strategies). |
 | `source.ownerAddress` | The wallet that signs and owns the position. |
+| `source.walletId` | For an SDP custody wallet, send this instead of `source.ownerAddress`. SDP selects the fee payer. |
 | `amount` | The `mint` you fund with, and `value` as a decimal string in whole tokens. `"10"` is 10 USDC, not base units. |
 | `slippageBps` | Optional, at the top level. `50` is 0.5%, at most `500`. Sets the share floor, `terms.minimum`, below the quote. Defaults to the strategy's `depositSlippage.defaultToleranceBps`. A strategy whose `depositSlippage` is `null` takes no floor. |
-| `feePayer` | Optional address that pays network fees and rent instead of the owner. It must also sign. |
+| `feePayer` | Optional with `source.ownerAddress` only. This address pays network fees and rent and must also sign. |
 
 Use the funding token's precision. For example, USDC takes up to six decimal
 places. Preparation returns `400 BAD_REQUEST` if the amount is out of range
@@ -1637,9 +1638,14 @@ to `transaction_too_large`. If you set `feePayer`, retry without it.
 On mainnet you can fund an atomically settling deposit with USDC, USDG, PYUSD or
 USDT. Set `amount.mint` to the token you fund with. If it differs from the
 strategy's deposit mint, SDP puts the swap and the deposit in one transaction.
-If a suitable route can't fit, preparation fails before signing. Choose a
-different funding token or use the strategy's deposit token. `slippageBps`
-also caps the swap, which otherwise allows 2 bps (0.02%).
+`slippageBps` also caps the swap, which otherwise allows 2 bps (0.02%).
+
+Sponsored custody swaps use only approved venues. If no eligible route fits,
+preparation fails before signing and SDP won't switch the fee to your wallet.
+For `400 BAD_REQUEST` with `details.reason` set to `swap_route_unavailable`,
+`atomic_swap_route_unavailable` or `atomic_swap_deposit_too_large`, try another
+funding token or deposit in the strategy's own token. If SDP can't verify the
+route, preparation returns `503`. Retry with the same key and body.
 
 If either instruction fails on-chain, Solana rolls back both legs. The network
 can still charge its transaction fee.
@@ -1704,9 +1710,13 @@ after SDP quotes and simulates the transaction. Show your customer:
 
 ## Sign and submit
 
-`nextAction.transaction` is a v0 transaction. The owner signs it without
-changing it, and so does the `feePayer` if you set one. Don't broadcast it
-yourself. Send the signed transaction, base64-encoded, to
+For an SDP custody wallet, follow the
+[`submit` action](/docs/earn/integration-details#next-actions). SDP requests
+the signature from your custody provider.
+
+For an owner address, `nextAction.transaction` is a v0 transaction. The owner
+signs it without changing it, and so does the `feePayer` if you set one. Don't
+broadcast it yourself. Send the signed transaction, base64-encoded, to
 `POST /v1/operations/{operationId}/submit` with the operation's `actionId` and
 `version`. SDP checks that it matches the prepared transaction, then
 broadcasts it.
@@ -1973,8 +1983,9 @@ lists it first, then every other route open right now, each with its
 `settlement` and estimated `amount`. A delayed route's `estimatedSeconds` is the soonest it can
 start paying out, when the provider states one; otherwise it's `null`.
 
-The prepared transaction's [network fee and payer](/docs/earn/integration-details#fees-and-rates)
-are in `terms.fees`. For a delayed exit this prices the transaction that opens
+Check `terms.fees` for the [network fee and payer](/docs/earn/integration-details#fees-and-rates)
+when quoted. The position's `feeSponsored` applies only to direct custody
+withdrawals. For a delayed exit the quote covers the transaction that opens
 the request or order. Final settlement happens later.
 
 A queued withdrawal also carries its terms. `discountBps` is the discount a
@@ -2508,12 +2519,14 @@ caps or an unreadable exposure figure block new deposits.
 
 ## Fees and rates
 
-SDP automatically pays the network fee and eligible account rent for supported
-Earn custody transactions submitted through SDP. The custody wallet pays on
-other routes. Sponsorship is subject to spend limits at signing.
+When enabled, SDP sponsors eligible custody deposits and withdrawals, including
+direct Kamino and Jupiter Lend transactions. The custody wallet pays on other
+routes. SDP checks spend limits at signing.
 
-`feeSponsored` is a discovery hint for a direct custody deposit or withdrawal.
-Show the payer from the prepared operation's `terms.fees[].kind` when quoted.
+`feeSponsored` describes direct custody deposits or withdrawals. A deposit
+with a funding swap qualifies separately. Sponsorship covers the Solana
+network fee and eligible account rent for the whole transaction. Swap trading
+fees still apply. Show the payer from `terms.fees[].kind` when quoted.
 
 For a funding swap, compare `terms.inputAmount` with
 `terms.swap.quotedOutput` to show the quoted conversion. Show
@@ -36167,6 +36180,8 @@ Send strategyId, source.ownerAddress and the amount. The wallet doesn't need to 
 
 Where an issuer requires wallet eligibility, SDP checks the sender at preparation and again before initial broadcast, including after delayed custody approval. If the fund requires an on-chain credential, the sender must hold an active one. A missing, burned or frozen credential blocks a new deposit. So does a freeze on the selected fund for that wallet, whether the issuer reports it or the wallet's fund token account is frozen on-chain. If the wallet is ineligible, preparation returns 409 CONFLICT with details.reason deposit_ineligible. The response identifies the owner and provider without disclosing the underlying restriction. Wait until eligibility changes before retrying with the same Idempotency-Key and body. If SDP cannot verify issuer or chain state, preparation returns 503 and SDP pauses any pending broadcast until it can verify eligibility. Withdrawals skip this check.
 
+For custody wallets, feeSponsored describes a direct deposit. Funding swaps qualify separately. Sponsorship covers the network fee and eligible account rent. Trading fees still apply. Check terms.fees for the payer when quoted. Sponsored swaps use only approved venues. If no eligible route fits, preparation fails without switching the fee to the wallet. If SDP can't verify the route, preparation returns 503.
+
 If either instruction fails on-chain, both roll back. The network can still charge its transaction fee. A funding swap on devnet returns 400 BAD_REQUEST with details.reason swap_requires_mainnet before contacting Jupiter. Other swap funding refusals can report invalid_swap_amount, swap_route_unavailable, atomic_swap_route_unavailable, atomic_swap_deposit_too_large, or slippage_exceeded in details.reason. Use a valid token amount, select a different funding token, or use the strategy's deposit token. For a slippage refusal, get a fresh quote. Provider outages return 503. The vault exposure cap measures the amount going into the vault, in the strategy's deposit token.
 
 On a production project, a deposit the organization's declared jurisdiction doesn't admit returns 403 FORBIDDEN with details.reason region_unavailable. details.jurisdictionReason says why: jurisdiction_undeclared (the organization declared no jurisdiction), jurisdiction_prohibited (the provider's terms exclude it), jurisdiction_sanctioned, or terms_unreviewed (SDP has not reviewed the provider's terms). Withdrawals never check jurisdiction.
@@ -36861,6 +36876,8 @@ Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-withdra
 `POST /v1/earn/withdraw`
 
 The position sets the strategy and the owner. amount.kind is all, shares, token or intermediate. With amount.kind token, an amount above the position's live value, worth less than one share unit, or outside the supported range or precision returns 400 BAD_REQUEST. SDP prepares the best open route itself: the instant exit, else a delayed one (a provider order, a redemption at par or a queued withdrawal). terms.selectedOptionId names it, and intent.route keeps what the request asked for. terms.options lists it first, then every other route open right now, each with its settlement and estimate. To take another route, send its id as route (direct, provider_order, operator_redemption or solver_queue), or for an SDP custody wallet call POST /v1/operations/\{operationId\}/refresh with it as optionId. A named route that's closed returns 400 with its reason, and SDP never swaps in another. When the instant route's build finds the vault can't pay it right now, for any amount.kind but shares, the 400 has details.reason withdrawal_route_unavailable, details.route (the route tried) and details.routes, the other open routes to name instead. An exit SDP can't read returns 503 rather than falling back to a slower one. If SDP can't fit the withdrawal in one Solana transaction, preparation returns 400 BAD_REQUEST with details.reason transaction_too_large before anything is signed. With feePayer set, retry without it. nextAction is select_option only when the position holds a recovery, which pays nothing, so SDP doesn't pick for you. With amount.kind all, an expired solver escrow can offer a recovery option, even at a zero share balance. Recovery prepares a new transaction that returns the escrowed shares. Once it lands, the original withdrawal reads cancelled, with no payout. It checks up to three recorded requests, oldest first, and offers the first live escrow that can still be recovered, skipping closed requests and requests that are no longer expired. If all three are stale and more remain, the recovery option is left out and the other withdrawal routes still work. Preparation returns 503 SERVICE_UNAVAILABLE only when no route is left. A tracked operator_redemption request can offer release_current_redemption, even with no free shares or intermediate token. SDP never selects it for you, even when it's the only option. Selecting it authorizes releasing the wallet's current pending redemption when the transaction executes, including any replacement request. The release leaves the intermediate token available in the wallet, returns no shares, pays out no deposit token and never rewrites an older withdrawal. Its completed result has settlementOutcome recovered and settledAmount null, and position.parIntermediate reports the live balances. A release that never lands fails with TRANSACTION_EXPIRED once its blockhash expires. Preparing never signs or broadcasts anything. A queued request is not a payout, so track the operation through settlement.
+
+For direct custody withdrawals, the position's feeSponsored indicates whether SDP can pay the network fee and eligible account rent. Check terms.fees for the payer when quoted.
 
 Withdrawal limits vary by route. Kamino checks each redemption after fees against the vault's current minimum. Idle funds and the first reserve count together. Jupiter Lend requires a payout of at least 0.00001 USDC or USDT. SDP checks that available funds cover the highest payout Jupiter Lend's rounded rates allow. A queue can require a minimum number of shares. If every route refuses the amount, preparation returns 400 BAD_REQUEST with the reasons.
 

@@ -3,6 +3,7 @@ import {
   UNKNOWN_EARN_STRATEGY_PARTICIPATION,
 } from "@sdp/types/earn-participation";
 import { earnShelfEntries } from "@sdp/types/earn-shelf";
+import { JUPITER_LEND_MARKETS } from "@sdp/types/jupiter-lend-programs";
 import { EARN_PROVIDERS, earnStrategyParticipation } from "@sdp/types/provider-access";
 import { describe, expect, it } from "vitest";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
@@ -52,6 +53,33 @@ describe("mapToEarnStrategy Hastra withdrawal metadata", () => {
 });
 
 describe("mapToEarnStrategy sponsorship metadata", () => {
+  it.each(JUPITER_LEND_MARKETS)(
+    "reports direct custody eligibility for jl$symbol independently of swap funding",
+    (market) => {
+      const row = {
+        ...hastraRow,
+        provider: "jupiter_lend",
+        provider_reference: market.assetMint,
+        deposit_mints: [market.assetMint],
+        share_mint: market.shareMint,
+      };
+      const env = {
+        EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
+        KORA_MAINNET_URL: "https://kora-mainnet.mock.invalid",
+      };
+      expect(
+        mapToEarnStrategy(row, "production", { ...env, EARN_SWAP_SPONSORSHIP_ENABLED: "true" })
+          .feeSponsored
+      ).toBe(false);
+      expect(
+        mapToEarnStrategy(row, "production", {
+          ...env,
+          EARN_JUPITER_LEND_SPONSORSHIP_ENABLED: "true",
+        }).feeSponsored
+      ).toBe(true);
+    }
+  );
+
   it("advertises sponsorship for fundable mainnet Kamino strategies when enabled", () => {
     const env = {
       EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",

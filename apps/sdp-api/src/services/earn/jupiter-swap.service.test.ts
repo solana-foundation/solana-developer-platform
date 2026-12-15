@@ -8,6 +8,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { env } from "@/test/helpers/env";
 import type { Env } from "@/types/env";
 import {
+  COMPACT_SWAP_ROUTE,
   computeUnitLimitInstruction,
   fetchJupiterSwapLeg,
   fetchJupiterSwapQuote,
@@ -271,6 +272,7 @@ describe("fetchJupiterSwapLeg", () => {
     expect(parsed.searchParams.get("amount")).toBe("25000000");
     expect(parsed.searchParams.get("taker")).toBe(OWNER);
     expect(parsed.searchParams.get("payer")).toBeNull();
+    expect(parsed.searchParams.has("dexes")).toBe(false);
     expect(parsed.searchParams.get("slippageBps")).toBe("50");
     expect(parsed.searchParams.get("wrapAndUnwrapSol")).toBe("false");
     expect(parsed.searchParams.get("maxAccounts")).toBe("40");
@@ -294,7 +296,16 @@ describe("fetchJupiterSwapLeg", () => {
     expect(searchParams.get("maxBytes")).toBe("700");
   });
 
-  it("forwards and admits an explicit fee and ATA-rent payer", async () => {
+  const sponsoredDexes = "Raydium CLMM,Perena,Whirlpool";
+  it.each([
+    { mode: "partner", options: {}, dexes: null },
+    { mode: "sponsored", options: { sponsored: true }, dexes: sponsoredDexes },
+    {
+      mode: "compact sponsored",
+      options: { sponsored: true, ...COMPACT_SWAP_ROUTE },
+      dexes: sponsoredDexes,
+    },
+  ])("pins the payer and venue policy for a $mode build", async ({ options, dexes }) => {
     fetchMock.mockResolvedValue(
       okResponse(
         buildResponse({
@@ -313,15 +324,59 @@ describe("fetchJupiterSwapLeg", () => {
     const leg = await fetchJupiterSwapLeg(
       swapEnv(),
       createVaultDeadline(),
-      request({ payer: PAYER })
+      request({ payer: PAYER, ...options })
     );
 
     const [url] = fetchMock.mock.calls[0] as [string];
-    expect(new URL(url).searchParams.get("payer")).toBe(PAYER);
+    const { searchParams } = new URL(url);
+    expect(searchParams.get("payer")).toBe(PAYER);
+    expect(searchParams.get("dexes")).toBe(dexes);
     expect(leg.instructions[0]?.accounts[0]).toEqual({ address: PAYER, role: 3 });
     expect(leg.instructions[0]?.accounts[2]).toEqual({ address: OWNER, role: 0 });
     expect(leg.instructions[1]?.accounts[1]).toEqual({ address: OWNER, role: 2 });
   });
+
+  it.each([undefined, OWNER, "invalid"])(
+    "refuses sponsored payer %s before asking Jupiter",
+    async (payer) => {
+      await expect(
+        fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request({ sponsored: true, payer }))
+      ).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  );
+
+  it("refuses an owner-funded ATA on a sponsored build", async () => {
+    fetchMock.mockResolvedValue(okResponse(buildResponse()));
+    await expect(
+      fetchJupiterSwapLeg(
+        swapEnv(),
+        createVaultDeadline(),
+        request({ sponsored: true, payer: PAYER })
+      )
+    ).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
+  });
+
+  it.each([{ accounts: null }, { accounts: [null] }])(
+    "refuses malformed sponsored swap accounts (%o)",
+    async ({ accounts }) => {
+      fetchMock.mockResolvedValue(
+        okResponse(
+          buildResponse({
+            setupInstructions: [],
+            swapInstruction: { ...swapInstruction(), accounts },
+          })
+        )
+      );
+      await expect(
+        fetchJupiterSwapLeg(
+          swapEnv(),
+          createVaultDeadline(),
+          request({ sponsored: true, payer: PAYER })
+        )
+      ).rejects.toMatchObject({ statusCode: 503, code: "PROVIDER_UNAVAILABLE" });
+    }
+  );
 
   it("normalizes the answer: ordered instructions, numeric roles, tables, scaled amounts", async () => {
     fetchMock.mockResolvedValue(okResponse(buildResponse()));
@@ -457,22 +512,30 @@ describe("fetchJupiterSwapLeg", () => {
     ).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
   });
 
-  it("never admits the requested payer as swap authority", async () => {
-    const accounts = sharedRouteAccounts();
-    accounts.push({ pubkey: PAYER, isSigner: true, isWritable: false });
-    fetchMock.mockResolvedValue(
-      okResponse(
-        buildResponse({
-          setupInstructions: [],
-          swapInstruction: swapInstruction({ accounts }),
-        })
-      )
-    );
+  it.each([
+    { sponsored: false, isSigner: true, isWritable: false },
+    { sponsored: false, isSigner: false, isWritable: false },
+    { sponsored: true, isSigner: false, isWritable: false },
+    { sponsored: true, isSigner: false, isWritable: true },
+  ])(
+    "refuses a distinct payer anywhere in the swap route (%o)",
+    async ({ sponsored, isSigner, isWritable }) => {
+      const accounts = sharedRouteAccounts();
+      accounts.push({ pubkey: PAYER, isSigner, isWritable });
+      fetchMock.mockResolvedValue(
+        okResponse(
+          buildResponse({
+            setupInstructions: [],
+            swapInstruction: swapInstruction({ accounts }),
+          })
+        )
+      );
 
-    await expect(
-      fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request({ payer: PAYER }))
-    ).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
-  });
+      await expect(
+        fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request({ payer: PAYER, sponsored }))
+      ).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
+    }
+  );
 
   it.each(["setupInstructions", "cleanupInstruction", "otherInstructions"] as const)(
     "refuses a taker-authorized token transfer smuggled into %s",
