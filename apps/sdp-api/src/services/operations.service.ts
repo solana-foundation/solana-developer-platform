@@ -235,8 +235,6 @@ export class OperationsService {
     return this.repository.markDispatchStarted(scope, claim);
   }
 
-  /** The async lane's dispatch mark: only an unbound, unsigned attempt may take it. */
-
   /** Project domain observations without making the operation another settlement ledger. */
   transition(
     scope: OperationScope,
@@ -245,12 +243,10 @@ export class OperationsService {
     onTerminalWithin?: (tx: DatabaseExecutor) => Promise<void>
   ) {
     operationSchema.shape.status.parse(update.status);
-    return onTerminalWithin
-      ? this.repository.transition(scope, claim, update, onTerminalWithin)
-      : this.repository.transition(scope, claim, update);
+    return this.repository.transition(scope, claim, update, onTerminalWithin);
   }
 
-  /** Cancel only a safe preparation before any submission has been accepted. */
+  /** Cancel a preparation or request cancellation of an open custody execution. */
   cancelPreparation(scope: OperationScope, id: string) {
     return this.repository.cancelPreparation(scope, id);
   }
