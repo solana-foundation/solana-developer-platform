@@ -1009,7 +1009,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
   it("keeps the caller's fee and rent payer and adds the fallback table on compact retry", async () => {
     fetchJupiterSwapLeg.mockResolvedValue(swapLeg());
     simulateVaultPlan.mockRejectedValueOnce(
-      new VaultTransactionTooLargeError(1300, "caller-provided")
+      new VaultTransactionTooLargeError(1300, 1232, "caller-provided")
     );
     buildVaultDeposit.mockResolvedValue(
       depositPlan({
@@ -1075,7 +1075,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     {
       source: "vault",
       tables: [swapTable],
-      error: new VaultTransactionTooLargeError(1300, "sponsored"),
+      error: new VaultTransactionTooLargeError(1300, 1232, "sponsored"),
     },
     {
       source: "Jupiter",
@@ -1159,7 +1159,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
       depositPlan({ accepted: { amount: input.amount }, lookupTableIfOversized: VAULT })
     );
     simulateVaultPlan.mockImplementationOnce(async () => {
-      throw new VaultTransactionTooLargeError(1_300, false);
+      throw new VaultTransactionTooLargeError(1_300, 1232, false);
     });
 
     const result = await buildWalletDepositTransaction(env, swapDepositInput());
@@ -1186,7 +1186,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
       .mockResolvedValueOnce(swapLeg({ minOutAmount: "24.9" }));
     buildVaultDeposit.mockResolvedValue(depositPlan({ accepted: { amount: "24.8" } }));
     simulateVaultPlan.mockImplementationOnce(async () => {
-      throw new VaultTransactionTooLargeError(1_300, false);
+      throw new VaultTransactionTooLargeError(1_300, 1232, false);
     });
 
     await expect(
@@ -1259,7 +1259,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     );
     buildVaultDeposit.mockResolvedValue(depositPlan({ accepted: { amount: "24.8" } }));
     simulateVaultPlan.mockImplementation(async () => {
-      throw new VaultTransactionTooLargeError(2_056, "caller-provided");
+      throw new VaultTransactionTooLargeError(2_056, 1232, "caller-provided");
     });
 
     await expect(
@@ -1346,7 +1346,9 @@ describe("buildWalletDepositTransaction (direct deposits)", () => {
         ],
       })
     );
-    simulateVaultPlan.mockRejectedValueOnce(new VaultTransactionTooLargeError(1250, "sponsored"));
+    simulateVaultPlan.mockRejectedValueOnce(
+      new VaultTransactionTooLargeError(1250, 1232, "sponsored")
+    );
 
     const built = await buildDepositRow(input);
 
@@ -1374,7 +1376,9 @@ describe("buildWalletDepositTransaction (direct deposits)", () => {
         instructions: [{ ...providerInstruction(), data: Buffer.alloc(1300).toString("base64") }],
       })
     );
-    simulateVaultPlan.mockRejectedValueOnce(new VaultTransactionTooLargeError(1500, "sponsored"));
+    simulateVaultPlan.mockRejectedValueOnce(
+      new VaultTransactionTooLargeError(1500, 1232, "sponsored")
+    );
 
     await expect(buildWalletDepositTransaction(env, input)).rejects.toMatchObject({
       code: "BAD_REQUEST",
@@ -1815,7 +1819,7 @@ describe("partner fee payer (caller-provided)", () => {
         "utf8"
       );
       if (memo.startsWith("sdp:earn:strategy-deposit:")) {
-        throw new VaultTransactionTooLargeError(1_290, "caller-provided");
+        throw new VaultTransactionTooLargeError(1_290, 1232, "caller-provided");
       }
       expect(memo).toMatch(/^sdp:e:sd:[A-Za-z0-9_-]{22}$/);
       return {

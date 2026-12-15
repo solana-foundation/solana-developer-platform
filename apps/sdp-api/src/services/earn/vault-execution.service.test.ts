@@ -19,6 +19,7 @@ import {
   getAddressDecoder,
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
+  getTransactionSizeLimit,
   type Signature,
 } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -324,8 +325,10 @@ describe("vault execution validation", () => {
       owner: ownerAddress,
       prepared: { plan: nearLimit, lookupTables: {}, blockhash, lastValidBlockHeight: 100n },
     });
-    expect(base.bytes.length).toBeLessThanOrEqual(1232);
-    expect(base.bytes.length + 204).toBeGreaterThan(1232);
+    const limit = getTransactionSizeLimit(getTransactionDecoder().decode(base.bytes));
+    const finalSize = base.bytes.length + 204;
+    expect(base.bytes.length).toBeLessThanOrEqual(limit);
+    expect(finalSize).toBeGreaterThan(limit);
     await expect(
       simulateVaultPlan({
         deadline: createVaultDeadline(),
@@ -334,7 +337,11 @@ describe("vault execution validation", () => {
         owner: ownerAddress,
         fee: { kind: "provider-executed", additionalTransactionBytes: 204 },
       })
-    ).rejects.toBeInstanceOf(VaultTransactionTooLargeError);
+    ).rejects.toMatchObject({
+      name: "VaultTransactionTooLargeError",
+      bytes: finalSize,
+      message: expect.stringContaining(`Solana allows at most ${limit}`),
+    });
     expect(factory.createClusterRpc).not.toHaveBeenCalled();
     expect(solanaRpc.getRecentBlockhash).not.toHaveBeenCalled();
     expect(simulateSend).not.toHaveBeenCalled();
@@ -735,9 +742,10 @@ describe("vault lookup-table reads", () => {
           });
           expect(lookupTableSend).toHaveBeenCalledTimes(reads);
           expect(simulatedWire).toEqual([Buffer.from(unsigned.bytes).toString("base64")]);
+          const transaction = getTransactionDecoder().decode(unsigned.bytes);
           if (dataBytes + extra === 608 || dataBytes + extra === 663)
-            expect(unsigned.bytes.length + overhead).toBe(1232);
-          expect(Object.keys(getTransactionDecoder().decode(unsigned.bytes).signatures)).toEqual(
+            expect(unsigned.bytes.length + overhead).toBe(getTransactionSizeLimit(transaction));
+          expect(Object.keys(transaction.signatures)).toEqual(
             ownerPays ? [ownerAddress] : [payer, ownerAddress]
           );
         }

@@ -99,6 +99,8 @@ jobs:
       REGION: us-central1
       OPS_JOB: sdp-prod-incident-ops
       MIGRATE_JOB: sdp-prod-api-public-migrate
+      # The run summary publishes only these fields of the job's output.
+      SUMMARY_FIELDS: organizationId,operation,status,version
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
@@ -131,6 +133,8 @@ jobs:
       REGION: us-central1
       OPS_JOB: sdp-stage-incident-ops
       MIGRATE_JOB: sdp-stage-api-public-migrate
+      # The run summary publishes only these fields of the job's output.
+      SUMMARY_FIELDS: organizationId,operation,status,version
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
