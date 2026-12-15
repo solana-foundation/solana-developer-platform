@@ -843,7 +843,8 @@ export type UnpausedRecurringPaymentStatus = Exclude<PaymentRecurringPaymentStat
 
 /**
  * Why SDP paused a recurring payment: a signing policy refusal, repeated
- * collection failures, or an unavailable counterparty or account. The database
+ * collection failures, or an unavailable counterparty or account (including an
+ * account whose address no longer matches the schedule). The database
  * checks these values and requires a reason exactly while the row is paused.
  */
 export const RECURRING_PAYMENT_PAUSE_REASONS = [

@@ -96,7 +96,15 @@ curl -X POST https://sdp-api.solana.com/v1/issuance/tokens/tok_abc123/authority/
 
 <Step number={3} title="Revoke an authority">
 
-Remove an authority for good. Without its mint authority the token can never be minted again; without the freeze authority, accounts can't be frozen or unfrozen; without the permanent delegate, force transfer and force burn stop; without the metadata authority, metadata can't change.
+**Removing an authority is permanent.** Check what you'll lose before
+confirming.
+
+| Authority | What stops working |
+| --- | --- |
+| Mint | Minting more tokens |
+| Freeze | Freezing and thawing accounts |
+| Permanent delegate | Forced transfers and burns |
+| Metadata | Onchain metadata updates |
 
 <StepPanel>
 <Tabs items={["UI", "API"]} groupId="how-it-works">
@@ -138,8 +146,17 @@ Revocation is permanent: once the mint authority is gone, no one can mint the to
 
 `maxSupply` stays editable until the mint authority is revoked. It can't go below the minted supply, and `null` removes the cap.
 
-For an onchain edit, the optional `signingCustodyWalletId` picks the custody wallet that holds the current metadata authority, for this request only. It doesn't change the deployment wallet. Without it, exactly one custody wallet in scope must match, or the call returns `409`. Edits that stay in SDP need no signer. After deployment, a request with only `signingCustodyWalletId` returns `400`.
+For an onchain edit, use `signingCustodyWalletId` to pick the current
+metadata authority for this request. The deployment wallet stays the same.
+If you omit it, exactly one wallet in scope must match or you get `409`.
+
+Edits stored only in SDP need no signer. After deployment, sending only
+`signingCustodyWalletId` returns `400`.
 
 In the dashboard, edit on the **Details** or **Public information** tab and click **Save changes**. When several wallets hold the metadata authority, choose one in the save bar.
 
-If the authority moved outside SDP, look it up with `GET /v1/issuance/tokens/{tokenId}?includeMetadataAuthority=true`. For a minted token, `data.metadataAuthority` comes live from the chain; otherwise it's the stored metadata or mint authority, read without RPC. An RPC failure returns `502`, never the stored value. The lookup changes nothing.
+To find the current authority, call
+`GET /v1/issuance/tokens/{tokenId}?includeMetadataAuthority=true`.
+For minted tokens, `data.metadataAuthority` comes from the chain. An RPC
+failure returns `502`. Before minting, SDP returns the stored metadata
+or mint authority.

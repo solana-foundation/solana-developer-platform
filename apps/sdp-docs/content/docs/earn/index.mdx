@@ -1,12 +1,12 @@
 ---
 module: earn
 title: Earn
-description: Offer stablecoin yield in your app, from your customers' own wallets, through one API.
+description: Find yield strategies on Solana, deposit from a wallet and track your positions.
 ---
 
-Earn connects your app to vaults, lending markets and real-world-asset funds on
-Solana. Each deposit goes straight from your customer's wallet to the provider.
-SDP never holds the funds.
+Use Earn with your own wallet or build it into an app. Deposits go directly
+from the wallet to a vault, lending market or real-world asset provider on
+Solana. SDP never holds the funds.
 
 <EarnFlow>
 
@@ -16,17 +16,20 @@ SDP never holds the funds.
 
 - **Sign and submit**
 
-  Have your customer sign it, then submit it.
+  Sign with the wallet that owns the position, then submit the transaction.
 
 - **Track**
 
-  Poll the deposit's status until it completes.
+  Poll the operation until it completes, fails or is cancelled.
 
 </EarnFlow>
 
 Start with the [quickstart](/docs/earn/quickstart), or
 [run the example](https://github.com/solana-foundation/solana-developer-platform/tree/main/examples/earn-quickstart)
 locally without an API key, wallet or funds.
+
+For an [SDP custody wallet](/docs/earn/integration-details#async-custody-execution),
+submit without a signed transaction and follow any provider approval steps.
 
 ## Endpoints
 
@@ -42,9 +45,9 @@ returns.
 | [`POST /v1/earn/withdraw`](/docs/reference/api/earn/prepare-earn-withdrawal) | Prepares a withdrawal from a position. |
 | [`GET /v1/operations`](/docs/reference/api/earn/list-operations) | Lists a wallet's deposits and withdrawals. |
 | [`GET /v1/operations/{operationId}`](/docs/reference/api/earn/get-operation) | Reads one operation's status and next action. |
-| [`POST /v1/operations/{operationId}/submit`](/docs/reference/api/earn/submit-operation) | Accepts a signed transaction or starts custody execution. |
-| [`POST /v1/operations/{operationId}/refresh`](/docs/reference/api/earn/refresh-operation) | Prepares new terms, or another withdrawal route, before you sign. |
-| [`POST /v1/operations/{operationId}/cancel`](/docs/reference/api/earn/cancel-operation) | Cancels a preparation or requests best-effort cancellation of open async custody execution while `canCancel` is `true`. |
+| [`POST /v1/operations/{operationId}/submit`](/docs/reference/api/earn/submit-operation) | Accepts the signed transaction or starts custody execution. |
+| [`POST /v1/operations/{operationId}/refresh`](/docs/reference/api/earn/refresh-operation) | Updates terms or selects a withdrawal route while refresh is available. |
+| [`POST /v1/operations/{operationId}/cancel`](/docs/reference/api/earn/cancel-operation) | When `canCancel` is true, cancels a preparation or requests cancellation before custody dispatch or during approval. |
 
 ## Guides
 

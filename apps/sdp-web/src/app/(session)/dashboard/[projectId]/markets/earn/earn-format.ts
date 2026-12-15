@@ -1,4 +1,4 @@
-import { isDecimalString } from "@sdp/solana/amount";
+import { decimalScale, isDecimalString } from "@sdp/solana/amount";
 import type { EarnStrategy } from "@sdp/types/earn";
 import {
   EARN_COMPOSITION_STALE_MINUTES,
@@ -186,19 +186,45 @@ export function formatUsd(value: string | undefined, locale: string): string {
   return amount === undefined ? "—" : `$${amount}`;
 }
 
-/**
- * A net return as a viewer reads it: the API signs a loss with a leading minus, and each surface
- * names the loss in its label ("loss", "lost to date") and shows the size alone.
- *
- * @param value - The signed net return as a decimal string, or undefined while it is unknown.
- * @returns Whether it is a loss, and its unsigned size (undefined while unknown).
- */
-export function netReturnReading(value: string | undefined): {
-  loss: boolean;
-  amount: string | undefined;
-} {
-  const loss = value?.startsWith("-") ?? false;
-  return { loss, amount: loss ? value?.slice(1) : value };
+/** Keep the sign and every reported digit, including amounts below a cent. */
+function signedAmount(value: string | undefined, locale: string) {
+  if (value === undefined) return undefined;
+  const magnitude = value.startsWith("-") ? value.slice(1) : value;
+  if (!isDecimalString(magnitude)) return undefined;
+  let sign = "";
+  if (/[1-9]/.test(magnitude)) sign = value === magnitude ? "+" : "−";
+  const scale = Math.max(2, decimalScale(magnitude));
+  // Intl accepts up to 100 fraction digits.
+  const exact =
+    scale > 100 ? magnitude : formatProviderAmount(magnitude, locale, undefined, scale, 2);
+  return { magnitude, sign, exact };
+}
+
+/** Both dollar summaries keep the exact signed amount in the info hint. */
+export function formatNetEarningsUsd(value: string | undefined, locale: string) {
+  const amount = signedAmount(value, locale);
+  if (!amount) return undefined;
+  const { magnitude, sign, exact } = amount;
+  return {
+    display: isBelowOneCent(magnitude)
+      ? `≈${formatUsd("0", locale)}`
+      : `${sign}${formatUsd(magnitude, locale)}`,
+    exact: `${sign}$${exact}`,
+  };
+}
+
+/** Both figures can be negative. Only earnings show a plus for gains. */
+export function formatSignedPositionAmount(
+  value: string | undefined,
+  mint: string | undefined,
+  locale: string,
+  kind: "earnings" | "principal" = "earnings"
+): string | undefined {
+  if (mint === undefined) return undefined;
+  const amount = signedAmount(value, locale);
+  if (!amount) return undefined;
+  const sign = kind === "principal" && amount.sign === "+" ? "" : amount.sign;
+  return `${sign}${amount.exact} ${tokenSymbol(mint)}`;
 }
 
 /**

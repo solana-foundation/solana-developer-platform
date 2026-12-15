@@ -979,13 +979,14 @@ describe("asynchronous operation execution", () => {
       claim.attempt.signedTransaction = signed;
       claim.attempt.signature = transactionSignature;
       claim.attempt.lastValidBlockHeight = target.last_valid_block_height;
-      mocks.submit.mockRejectedValueOnce(vaultExposureCapExceeded("Vault is exit-only"));
+      const refusal = vaultExposureCapExceeded(target.vault_address);
+      mocks.submit.mockRejectedValueOnce(refusal);
 
       claim.operation = await advance();
       expect(claim.operation).toMatchObject({
         status: "awaiting_signature",
         nextAction: { type: "wait" },
-        error: { code: "DEPOSIT_REFUSED", message: "Vault is exit-only" },
+        error: { code: "DEPOSIT_REFUSED", message: refusal.message },
       });
       expect(mocks.restrict).toHaveBeenCalledWith(
         scope,
@@ -1008,7 +1009,7 @@ describe("asynchronous operation execution", () => {
       } else {
         expect(result).toMatchObject({
           status: verdict === "expired" ? "failed" : "awaiting_signature",
-          error: { code: "DEPOSIT_REFUSED", message: "Vault is exit-only" },
+          error: { code: "DEPOSIT_REFUSED", message: refusal.message },
         });
         expect(mocks.submit).toHaveBeenCalledTimes(1);
       }

@@ -1,4 +1,5 @@
 import { verifyAsyncTransactionExecution } from "@sdp/custody/client";
+import type { AsyncExecutionComparison } from "@sdp/custody/provider";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
@@ -66,13 +67,26 @@ export async function verifiedAsyncTransactionReceipt(
     projectId: row.project_id,
   });
   const fresh = await inspectFinalizedCustodyExecution(row);
-  if (fresh.kind === "failed") {
-    const recorded = await repository.verificationFailed(row);
-    if (recorded.verification_status === "verified")
-      throw conflict("Finalized custody evidence disagrees with the recorded receipt");
-    throw transactionFailed("The custody transaction failed on chain");
+  switch (fresh.kind) {
+    case "failed": {
+      const recorded = await repository.verificationFailed(row);
+      if (recorded.verification_status === "verified")
+        throw conflict("Finalized custody evidence disagrees with the recorded receipt");
+      throw transactionFailed("The custody transaction failed on chain");
+    }
+    case "unreadable":
+      return refuseCustodyExecution(repository, row, fresh.reason);
+    case "instruction_mismatch":
+      return refuseCustodyExecution(repository, row, "Execution instructions or authority changed");
+    case "envelope_mismatch":
+      return refuseCustodyExecution(repository, row, "Execution fee payer or lifetime changed");
+    case "matched":
+      break;
+    default: {
+      const exhaustive: never = fresh;
+      throw conflict(`Unknown custody comparison: ${exhaustive}`);
+    }
   }
-  if (fresh.kind === "mismatch") return refuseCustodyExecution(repository, row, fresh.reason);
   if (BigInt(fresh.feeLamports) > BigInt(MAX_CUSTODY_EXECUTION_FEE_LAMPORTS))
     return refuseCustodyExecution(
       repository,
@@ -96,9 +110,7 @@ export async function verifiedAsyncTransactionReceipt(
   };
 }
 
-/** Read-only comparison shared by the normal verifier and audited dispute review.
- * A fee exception may never override a signer, nonce or instruction mismatch.
- */
+/** Read-only comparison shared by the normal verifier and audited dispute review. */
 export async function inspectFinalizedCustodyExecution(row: CustodyAsyncTransactionRow) {
   if (row.status !== "completed" || row.signature === null)
     throw conflict("Custody execution has not completed");
@@ -131,8 +143,9 @@ export async function inspectFinalizedCustodyExecution(row: CustodyAsyncTransact
     executedMessage,
     receipt.meta.loadedAddresses
   );
+  let comparison: AsyncExecutionComparison;
   try {
-    verifyAsyncTransactionExecution(
+    comparison = verifyAsyncTransactionExecution(
       row.binding.provider,
       decompileTransactionMessage(requestedMessage, {
         addressesByLookupTableAddress: requestedAddresses,
@@ -143,15 +156,16 @@ export async function inspectFinalizedCustodyExecution(row: CustodyAsyncTransact
     );
   } catch (error) {
     return {
-      kind: "mismatch" as const,
+      kind: "unreadable" as const,
       reason: error instanceof Error ? error.message : String(error),
-      feeLamports: receipt.meta.fee.toString(),
     };
   }
+  const feeLamports = receipt.meta.fee.toString();
+  if (comparison.kind === "instruction_mismatch") return { ...comparison, feeLamports };
   const logs = receipt.meta.logMessages;
   return {
-    kind: "matched" as const,
-    feeLamports: receipt.meta.fee.toString(),
+    ...comparison,
+    feeLamports,
     wire,
     async finalizedContext(evidence: "receipt" | "timestamp" | "events") {
       const block = await rpc

@@ -60,7 +60,7 @@ import {
 import routeActionsJson from "./route-actions.generated.json";
 
 const EARN_TAG_DESCRIPTION =
-  "Discover strategies, read positions, and prepare deposits and withdrawals, then submit and track each one as an operation. Availability follows the deployment's release channel.";
+  "Find yield strategies, read positions and track deposits and withdrawals.";
 
 const OPENAPI_TAG = {
   HEALTH: { name: "Health", description: "Service health and readiness endpoints." },
@@ -93,8 +93,7 @@ const OPENAPI_TAG = {
   },
   COUNTERPARTIES: {
     name: "Counterparties",
-    description:
-      "A counterparty is a person or business you pay or get paid by. You save their details and payment accounts once, then reuse them in payments.",
+    description: "Save and reuse payment details for people and businesses.",
   },
   ASSET_PROFILES: {
     name: "Asset Profiles",
@@ -287,7 +286,7 @@ function describeActionRefusals(document: OpenAPIObject): void {
       if (!action) continue;
       const documented = operation.responses["403"];
       const existing = documented ?? operation.responses["401"];
-      const requirement = `Forbidden. Requires the \`${action}\` action: an API key must hold it (a module's \`manage\` or \`execute\` also covers its \`read\`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and \`error.details.action\` names the action. Any other 403 names its own reason.`;
+      const requirement = `Forbidden. Requires the \`${action}\` action. For \`INSUFFICIENT_PERMISSIONS\`, check \`error.details.action\`.`;
       // A route that documents its own 403 reasons (anything but the generic
       // "Error" from errorResponses) keeps them after the action requirement.
       const ownReasons =

@@ -38,7 +38,7 @@ export function registerMemberPaths(registry: OpenAPIRegistry) {
     summary: "List organization members",
     operationId: "listMembers",
     description:
-      "Lists members of the authenticated organization, followed by any pending invitations the caller is permitted to see. The two page as one sequence. Invitations require `members.manage`, because each names an invitee's email address. Clerk's acceptance link is never returned: it reaches only the invitee's inbox.",
+      "Lists members followed by pending invitations on the same pages. Seeing invitee emails requires `members.manage`. Only invitees receive acceptance links.",
     security: [{ clerkBearerAuth: [] }],
     request: {
       query: listMembersQuerySchema,
@@ -58,8 +58,7 @@ export function registerMemberPaths(registry: OpenAPIRegistry) {
     tags: ["Members"],
     summary: "Get current member",
     operationId: "getCurrentMember",
-    description:
-      "Returns the caller's own membership in the authenticated organization. The role is SDP's, never Clerk's, and is what every permission check uses.",
+    description: "Returns your membership and the SDP role that determines your permissions.",
     security: [{ clerkBearerAuth: [] }],
     responses: {
       200: {
@@ -77,7 +76,7 @@ export function registerMemberPaths(registry: OpenAPIRegistry) {
     summary: "Get alert email preferences",
     operationId: "getAlertEmailPreferences",
     description:
-      "Returns the alert email topics the caller turned off in the authenticated organization. Admins get alert emails; an empty list means every alert is sent.",
+      "Lists the alert topics you've muted in this organization. Admins with an empty list receive all alerts.",
     security: [{ clerkBearerAuth: [] }],
     responses: {
       200: {
@@ -95,7 +94,7 @@ export function registerMemberPaths(registry: OpenAPIRegistry) {
     summary: "Set alert email preferences",
     operationId: "setAlertEmailPreferences",
     description:
-      "Replaces the alert email topics the caller turned off in the authenticated organization, for the caller alone. Repeating a request sets the same preferences. An alert already queued is checked again when it is sent, so turning a topic off also stops one not yet sent.",
+      "Replaces your list of muted alert topics. This also suppresses matching emails that are queued but haven't been sent.",
     security: [{ clerkBearerAuth: [] }],
     request: {
       body: {
@@ -119,7 +118,7 @@ export function registerMemberPaths(registry: OpenAPIRegistry) {
     summary: "Invite member",
     operationId: "inviteMember",
     description:
-      'Invites an address to the organization at the given role. The invitation, and Clerk\'s emailed link, expire after 7 days. An address can hold one pending invitation per organization: a second one is refused (409) before any email is sent. An address whose earlier invitation expired or was revoked can be invited again. Until a member signs in on an invitation, sign-in refuses them with 401; when their newest invitation has expired, the refusal carries `details.reason: "invitation_expired"`. An address the identity provider does not let sign up is refused with 400 and `details.reason: "invitee_not_allowed"`; its invitation is marked failed, so the address can be invited again.',
+      "Emails a seven-day invitation for the selected role. Each address can have one pending invitation per organization. You can invite it again after expiry or revocation.",
     security: [{ clerkBearerAuth: [] }],
     request: {
       headers: keyAcceptedStoredHeaders,
@@ -133,7 +132,10 @@ export function registerMemberPaths(registry: OpenAPIRegistry) {
         description: "Invitation created",
         content: jsonContent(inviteMemberResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 409, 500]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 409, 500], {
+        400: "For `invitee_not_allowed`, check sign-up restrictions. The failed invitation doesn't block another attempt.",
+        409: "An invitation is already pending for this address. No new email was sent.",
+      }),
     },
   });
 
@@ -144,7 +146,7 @@ export function registerMemberPaths(registry: OpenAPIRegistry) {
     summary: "Revoke invitation",
     operationId: "revokeInvitation",
     description:
-      "Withdraws a pending invitation, in SDP and then in Clerk. An accepted or expired invitation cannot be revoked (400). Revoking an invitation already revoked withdraws whatever is still pending in Clerk, so a retry after a failed Clerk call completes the revocation.",
+      "Revokes a pending invitation in SDP and Clerk. Retry if the Clerk request fails. Accepted and expired invitations can't be revoked.",
     security: [{ clerkBearerAuth: [] }],
     request: {
       headers: keyAcceptedRerunHeaders,
@@ -167,7 +169,7 @@ export function registerMemberPaths(registry: OpenAPIRegistry) {
     summary: "Leave organization",
     operationId: "leaveOrganization",
     description:
-      "Ends the caller's own membership, their project memberships in the organization and their pending invitations to it. An admin cannot leave (409); another admin removes them instead.",
+      "Ends your membership, project access and pending invitations in this organization. An admin must ask another admin to remove them.",
     security: [{ clerkBearerAuth: [] }],
     responses: {
       204: {
@@ -184,7 +186,7 @@ export function registerMemberPaths(registry: OpenAPIRegistry) {
     summary: "Change member role",
     operationId: "updateMemberRole",
     description:
-      "Changes another member's Organization Role. An admin cannot change their own role, and the last active admin cannot be demoted (409). Takes effect on the member's next request.",
+      "Changes another member's role on their next request. You can't change your own role or demote the last active admin.",
     security: [{ clerkBearerAuth: [] }],
     request: {
       headers: keyAcceptedStoredHeaders,
@@ -212,7 +214,7 @@ export function registerMemberPaths(registry: OpenAPIRegistry) {
     summary: "List a member's API keys",
     operationId: "listMemberApiKeys",
     description:
-      "Lists the active API keys the member created, across every project of the organization, newest first. Keys belong to the organization: removing the member leaves them working, so an admin reads this before or after a removal to decide which to revoke. A rotated key keeps the creator of the key it replaced.",
+      "Lists active keys created by a member across projects, newest first. Rotated keys keep the original creator. You can review these keys even after removing the member.",
     security: [{ clerkBearerAuth: [] }],
     request: {
       params: z.object({
@@ -235,7 +237,7 @@ export function registerMemberPaths(registry: OpenAPIRegistry) {
     summary: "Remove member",
     operationId: "removeMember",
     description:
-      "Removes another member from the organization, along with their project memberships in it and their pending invitations, so an unspent invitation cannot readmit them. The last active admin cannot be removed, and nobody can remove themselves (409). Removing a member already removed withdraws their Clerk membership again and changes nothing else, so a retry after a failed Clerk call completes the removal. Re-inviting the removed member issues a fresh invitation that works normally.",
+      "Removes another member, their project memberships and their pending invitations. Retry if the Clerk request fails. Their API keys keep working until revoked.",
     security: [{ clerkBearerAuth: [] }],
     request: {
       headers: keyAcceptedRerunHeaders,
@@ -247,7 +249,9 @@ export function registerMemberPaths(registry: OpenAPIRegistry) {
       204: {
         description: "Member removed",
       },
-      ...errorResponses(errorResponseSchema, [401, 403, 404, 409, 500]),
+      ...errorResponses(errorResponseSchema, [401, 403, 404, 409, 500], {
+        409: "You can't remove yourself or the last active admin.",
+      }),
     },
   });
 }

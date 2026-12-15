@@ -256,11 +256,12 @@ retain `wait` and the same attempt. Refresh never signs, broadcasts or revokes
 prior signed bytes.
 
 Expose `canCancel` from durable operation state and history. It is a state
-capability, not a permission grant. The public route checks `earn.manage` and
-permits cancellation only before any submit has been accepted, with no exposed
-owner transaction outcome unknown. Serialize that barrier against submission
-and retain it across action versions. Pending provider signing and queued
-withdrawals have no public refresh or cancellation path after submit.
+capability. The public route checks `earn.manage`. Discard a preparation only
+before submit and before exposing an owner transaction. Serialize that barrier
+against submission and retain it across action versions. After submit, allow a
+best-effort cancellation request only for `CUSTODY_ASYNC_CANCELLABLE_STATUSES`
+before dispatch or during pending provider approval. A landed queued withdrawal
+cannot be cancelled through the operation. Refresh stays unavailable after submit.
 
 Permission/expiry cleanup remains an internal worker safety mechanism.
 Observation-only attempts never regain broadcast authority. Signed bytes such
