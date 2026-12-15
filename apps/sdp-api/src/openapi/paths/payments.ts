@@ -455,7 +455,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       },
       ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503], {
         404: "Both the counterparty and its account must be active. A missing recipient blocks new signatures. Previously submitted transactions can still confirm.",
-        409: "SDP hasn't signed. For `RECURRING_PAYMENT_CHANGED`, review the updated terms. If the account address changed (`CONFLICT`), cancel the schedule and create one for the new address.",
+        409: "If activation is already processing, poll the schedule for its outcome. For `RECURRING_PAYMENT_CHANGED`, review the updated terms. If the account address changed (`CONFLICT`), cancel the schedule and create one for the new address.",
       }),
     },
   });

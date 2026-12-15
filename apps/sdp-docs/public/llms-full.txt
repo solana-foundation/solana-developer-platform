@@ -21782,7 +21782,7 @@ Optional precondition for activating a recurring payment.
 
   Same fields as `400`.
 
-- **`409`** SDP hasn't signed. For `RECURRING_PAYMENT_CHANGED`, review the updated terms. If the account address changed (`CONFLICT`), cancel the schedule and create one for the new address.
+- **`409`** If activation is already processing, poll the schedule for its outcome. For `RECURRING_PAYMENT_CHANGED`, review the updated terms. If the account address changed (`CONFLICT`), cancel the schedule and create one for the new address.
 
   Same fields as `400`.
 
