@@ -25,7 +25,6 @@ import {
   formatProviderApy,
   formatTokenValue,
   formatUsd,
-  netReturnReading,
   positionDisplayName,
   shortenMarketAddress,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
@@ -40,6 +39,7 @@ import {
 import {
   BalanceRefreshing,
   EarnSummary,
+  useNetEarningsStat,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
 import { focusEarnSectionHeading } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-focus";
 import { preloadEarnWithdrawSection } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-preload";
@@ -155,10 +155,10 @@ function HoldingsSummary({
 }) {
   const t = useTranslations();
   const locale = useLocale();
+  const netEarnings = useNetEarningsStat(earned, refreshing || earnedPending);
   if (isLoading) return <EarnSummarySkeleton />;
 
   const hints = holdingsSummaryHints(allocation);
-  const net = netReturnReading(earned);
   let depositCashHint: MessageKey = "DashboardMarkets.treasury.summaryDepositCashCaption";
   if (allocation.depositableCash === undefined) {
     depositCashHint =
@@ -196,21 +196,7 @@ function HoldingsSummary({
           value: formatUsd(allocation.depositableCash, locale),
           refreshing,
         },
-        {
-          id: "earned",
-          hint: t(
-            earned === undefined
-              ? "DashboardMarkets.overview.earnedUnavailable"
-              : "DashboardMarkets.overview.earnedCaption"
-          ),
-          label: t(
-            net.loss
-              ? "DashboardMarkets.treasury.summaryLineLost"
-              : "DashboardMarkets.treasury.summaryLineEarned"
-          ),
-          value: formatUsd(net.amount, locale),
-          refreshing: refreshing || earnedPending,
-        },
+        netEarnings,
       ]}
     />
   );

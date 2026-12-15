@@ -371,9 +371,15 @@ describe("strategyRecordHoldings", () => {
     });
   });
 
-  it("draws the value and shares refreshing while balances settle", () => {
+  it("withholds the previous position and wallet earnings while balances settle", () => {
     expect(strategyRecordHoldings(strategy(), reads({ refreshing: true }))).toMatchObject({
-      position: { value: { kind: "pending" }, shares: { kind: "pending" } },
+      position: {
+        value: { kind: "pending" },
+        shares: { kind: "pending" },
+        earned: { kind: "pending" },
+        deposited: { kind: "pending" },
+        wallets: [{ earned: undefined }],
+      },
     });
   });
 
