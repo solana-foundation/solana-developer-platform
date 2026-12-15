@@ -4330,7 +4330,7 @@ describe("Payments routes — recurring", () => {
 
   it("keeps a recurring payment's plan out of the direct plan routes, so none can archive it", async () => {
     const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
-    const call = (method: string, path: string, body?: unknown) =>
+    const call = (method: string, path: string, body?: { status: "archived" }) =>
       app.request(
         path,
         {
@@ -4358,14 +4358,13 @@ describe("Payments routes — recurring", () => {
       .data.subscriptions.map((subscription) => subscription.id);
     expect(planIds).not.toContain(activated.planId);
     expect(subscriptionIds).not.toContain(activated.subscriptionId);
-    expect(
-      (
-        await getDb(env)
-          .prepare("SELECT status FROM payment_subscription_plans WHERE id = ?")
-          .bind(activated.planId)
-          .first<{ status: string }>()
-      )?.status
-    ).not.toBe("archived");
+    const plan = required(
+      await getDb(env)
+        .prepare("SELECT status FROM payment_subscription_plans WHERE id = ?")
+        .bind(activated.planId)
+        .first<{ status: string }>()
+    );
+    expect(plan.status).not.toBe("archived");
   });
 
   it.each(RECURRING_PAYMENT_LIFECYCLE_TRANSITIONS.cancel.claimableStatuses)(
