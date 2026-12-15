@@ -1,7 +1,6 @@
 import { createPrivateKey, randomUUID } from "node:crypto";
 import { open, readFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
 import { ONCHAIN_TRANSFER_STATUSES } from "@sdp/types/payments";
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
@@ -12,6 +11,7 @@ import {
   solAmount,
   solLamports,
 } from "./approvals";
+import { qaChain, transferLamports } from "./qa-chain";
 
 const address = z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/);
 const absolutePath = z.string().refine(isAbsolute);
@@ -109,16 +109,24 @@ export async function loadLiveFixture() {
 }
 
 export class SdpQaTransfers {
+  private readonly chain: ReturnType<typeof qaChain>;
+
   constructor(
     private readonly config: LiveConfig,
     private readonly apiKey: string
-  ) {}
+  ) {
+    this.chain = qaChain({
+      environment: "production",
+      projectId: config.projectId,
+      rpcUrl: config.rpcUrl,
+    });
+  }
 
   private async request(uri: string, submit?: { body: string; key: string }) {
-    const headers: Record<string, string> = { Authorization: `Bearer ${this.apiKey}` };
+    const headers = new Headers({ Authorization: `Bearer ${this.apiKey}` });
     if (submit) {
-      headers["Content-Type"] = "application/json";
-      headers["Idempotency-Key"] = submit.key;
+      headers.set("Content-Type", "application/json");
+      headers.set("Idempotency-Key", submit.key);
     }
     let response: Response;
     try {
@@ -139,47 +147,26 @@ export class SdpQaTransfers {
     return response.json();
   }
 
-  private async rpc(method: "getGenesisHash" | "getTransaction", params: unknown[]) {
-    try {
-      const response = await fetch(this.config.rpcUrl, {
-        method: "POST",
-        redirect: "error",
-        signal: AbortSignal.timeout(10_000),
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: 1, jsonrpc: "2.0", method, params }),
-      });
-      if (response.ok) {
-        const rpc = z
-          .object({ result: z.unknown(), error: z.unknown().optional() })
-          .parse(await response.json());
-        if (rpc.error === undefined) return rpc.result;
-      }
-    } catch {
-      // Avoid exposing a credential-bearing RPC URL in test output.
-    }
-    throw new Error(`Solana RPC ${method} failed`);
-  }
-
   async preflight() {
     const query = new URLSearchParams({
       provider: "fireblocks",
       view: "summary",
       includeBalances: "false",
     });
-    const [scope, wallets, genesis] = await Promise.all([
+    const [scope, wallets, balance] = await Promise.all([
       this.request("/v1/integrations"),
       this.request(`/v1/wallets?${query}`),
-      this.rpc("getGenesisHash", []),
+      this.chain.balance(this.config.source),
     ]);
     envelope(z.object({ environment: z.literal("production") })).parse(scope);
     const { data } = envelope(
       z.object({ wallets: z.array(z.object({ id: identifier }).loose()) })
     ).parse(wallets);
     const wallet = walletSchema.parse(data.wallets.find(({ id }) => id === this.config.walletId));
-    // biome-ignore lint/security/noSecrets: Public Solana mainnet genesis hash.
-    const mainnetGenesis = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
-    if (wallet.publicKey !== this.config.source || genesis !== mainnetGenesis)
-      throw new Error("SDP wallet or Solana mainnet RPC does not match the QA fixture");
+    if (wallet.publicKey !== this.config.source)
+      throw new Error("SDP wallet does not match the QA fixture");
+    if (balance < solLamports(this.config.amount))
+      console.warn("The QA vault balance is below the requested SOL amount.");
   }
 
   private assertTransfer(response: unknown, expectedId?: string) {
@@ -243,14 +230,7 @@ export class SdpQaTransfers {
   }
 
   async settledOnChain(signature: string) {
-    const result = await this.rpc("getTransaction", [
-      signature,
-      {
-        encoding: "jsonParsed",
-        commitment: "confirmed",
-        maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
-      },
-    ]);
+    const result = await this.chain.receipt(signature);
     if (result === null) return false;
     const transaction = z
       .object({
@@ -272,7 +252,7 @@ export class SdpQaTransfers {
       .parse(result).transaction;
     const parsedTransfer = z.object({
       type: z.literal("transfer"),
-      info: z.object({ source: address, destination: address, lamports: z.number().int().safe() }),
+      info: z.object({ source: address, destination: address, lamports: transferLamports }),
     });
     const transfers = transaction.message.instructions.flatMap(({ program, parsed }) => {
       if (program !== "system") return [];
@@ -281,12 +261,12 @@ export class SdpQaTransfers {
     });
     const [transfer] = transfers;
     if (
-      !transaction.signatures.includes(signature) ||
+      transaction.signatures[0] !== signature ||
       transfers.length !== 1 ||
       !transfer ||
       transfer.source !== this.config.source ||
       transfer.destination !== this.config.destination ||
-      BigInt(transfer.lamports) !== solLamports(this.config.amount)
+      transfer.lamports !== solLamports(this.config.amount)
     )
       throw new Error(
         "Confirmed Solana transaction does not contain exactly one expected transfer"

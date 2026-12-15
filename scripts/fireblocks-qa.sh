@@ -19,6 +19,7 @@ qa_compose() {
 qa_browser() (
   cd apps/sdp-web
   unset FIREBLOCKS_QA_CONFIG FIREBLOCKS_LEGACY_QUORUM
+  export SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL="${SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL:-https://api.devnet.solana.com}"
   ./node_modules/.bin/playwright test --config playwright.fireblocks.config.ts "$@"
 )
 

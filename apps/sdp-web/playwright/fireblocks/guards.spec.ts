@@ -2,8 +2,11 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import { GENESIS_HASH_BY_CLUSTER, SOL_MINT } from "@sdp/types/well-known-tokens";
+import { z } from "zod";
+import { qaChain } from "./qa-chain";
 import {
   approvalDeadlineMs,
   claim,
@@ -12,7 +15,6 @@ import {
   paymentGuard,
   requireAction,
   requireSandbox,
-  rpcSuccess,
   settings,
   usdc,
   verifyFinalized,
@@ -40,17 +42,6 @@ const payment = {
 };
 const url = `${origin}/dashboard/prj_test/wallets`;
 
-test("accepts JSON-RPC results without an error property and rejects mixed or unmatched responses", () => {
-  const request = { jsonrpc: "2.0", id: 1 };
-  const ok = { ...request, result: GENESIS_HASH_BY_CLUSTER.devnet };
-  expect(rpcSuccess.parse(ok).result).toBe(GENESIS_HASH_BY_CLUSTER.devnet);
-  expect(rpcSuccess.parse({ ...request, result: null }).result).toBeNull();
-  expect(() => rpcSuccess.parse(request)).toThrow();
-  expect(() => rpcSuccess.parse({ ...ok, id: 2 })).toThrow();
-  expect(() => rpcSuccess.parse({ ...ok, error: { code: -32000 } })).toThrow();
-  expect(() => rpcSuccess.parse({ ...request, error: { code: -32000 } })).toThrow();
-});
-
 test("compares stored deadlines as UTC instants and rejects unreadable values", () => {
   const expected = approvalDeadlineMs("2026-12-15T15:00:00.123Z");
   expect(approvalDeadlineMs("2026-12-15 15:00:00.123")).toBe(expected);
@@ -60,14 +51,10 @@ test("compares stored deadlines as UTC instants and rejects unreadable values", 
 });
 
 test("requires a local, project-bound devnet sandbox and explicit single-case opt-in", () => {
-  const { devnet } = GENESIS_HASH_BY_CLUSTER;
-  requireSandbox(config, url, "sandbox", devnet);
-  expect(() => requireSandbox(config, url, "production", devnet)).toThrow();
-  expect(() => requireSandbox(config, url, "sandbox", "mainnet")).toThrow();
-  expect(() => requireSandbox(config, url.replace("3037", "3000"), "sandbox", devnet)).toThrow();
-  expect(() =>
-    requireSandbox(config, url.replace("prj_test", "prj_other"), "sandbox", devnet)
-  ).toThrow();
+  requireSandbox(config, url, "sandbox");
+  expect(() => requireSandbox(config, url, "production")).toThrow();
+  expect(() => requireSandbox(config, url.replace("3037", "3000"), "sandbox")).toThrow();
+  expect(() => requireSandbox(config, url.replace("prj_test", "prj_other"), "sandbox")).toThrow();
   expect(() => settings.parse({ ...config, allowMainnetTransfer: true })).toThrow();
   expect(() => settings.parse({ ...config, source: destination })).toThrow();
   expect(() => requireAction("sol", {})).toThrow();
@@ -126,6 +113,111 @@ const landed = {
   },
 };
 
+// Exercise the real scoped client and Kit decoding without any network access.
+test("the shared RPC pool rejects a foreign genesis and reads independent settlement evidence", async () => {
+  const originalFetch = globalThis.fetch;
+  const saved = Object.entries(process.env).filter(([key]) =>
+    /^SOLANA_RPC_.*_API_KEY_URL$/.test(key)
+  );
+  const calls: string[] = [];
+  const transactions: unknown[] = [];
+  const signature = "1".repeat(64);
+  const devnet = "https://devnet.invalid";
+  const mainnet = "https://fixture.invalid";
+  const requestSchema = z.object({
+    id: z.union([z.string(), z.number()]),
+    method: z.string(),
+    params: z.array(z.unknown()).optional(),
+  });
+  const receipts: unknown[] = [
+    null,
+    {
+      ...landed,
+      transaction: { ...landed.transaction, signatures: [signature] },
+    },
+  ];
+  try {
+    for (const [key] of saved) delete process.env[key];
+    globalThis.fetch = async (...args) => {
+      const request = new Request(...args);
+      const { origin } = new URL(request.url);
+      const { id, method, params } = requestSchema.parse(await request.json());
+      calls.push(method);
+      const respond = (result: unknown) => Response.json({ id, jsonrpc: "2.0", result });
+      if (method === "getGenesisHash")
+        return respond(
+          origin === devnet
+            ? GENESIS_HASH_BY_CLUSTER.devnet
+            : GENESIS_HASH_BY_CLUSTER["mainnet-beta"]
+        );
+      if (method === "getBalance") return respond({ context: { slot: 42 }, value: 15_000_000 });
+      transactions.push({ origin, method, params });
+      if (origin === mainnet) return respond(null);
+      if (!receipts.length)
+        return Response.json({
+          id,
+          jsonrpc: "2.0",
+          result: null,
+          error: { code: -32602, message: "invalid params" },
+        });
+      return respond(receipts.shift());
+    };
+    const projectId = config.projectId;
+    process.env.SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL = "https://wrong.invalid";
+    const wrong = qaChain({ environment: "sandbox", projectId });
+    await expect(wrong.balance(source)).rejects.toThrow("network");
+    expect(calls).toEqual(["getGenesisHash"]);
+    process.env.SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL = devnet;
+    const sandbox = qaChain({ environment: "sandbox", projectId });
+    expect(await sandbox.balance(source)).toBe(15_000_000n);
+    expect(await sandbox.receipt(signature)).toBeNull();
+    const proof = verifyFinalized(config, "deposit", signature, await sandbox.receipt(signature));
+    expect(proof).toMatchObject({ slot: 42, feeLamports: 5000, nonceAccount });
+    expect(() => JSON.stringify(proof)).not.toThrow();
+    expect(() =>
+      verifyFinalized(config, "deposit", "sig", { ...landed, slot: 2n ** 64n })
+    ).toThrow();
+    await expect(sandbox.receipt(signature)).rejects.toThrow("getTransaction failed");
+    // Ambient provider credentials must neither displace the selected endpoint
+    // nor get overwritten when the worker constructs the mainnet pool.
+    const inherited = "https://mainnet.helius-rpc.com";
+    process.env.SOLANA_RPC_HELIUS_MAINNET_API_KEY_URL = inherited;
+    expect(() =>
+      qaChain({ environment: "production", projectId, rpcUrl: "https://api.devnet.solana.com" })
+    ).toThrow("configuration");
+    expect(process.env.SOLANA_RPC_HELIUS_MAINNET_API_KEY_URL).toBe(inherited);
+    const quorum = qaChain({ environment: "production", projectId, rpcUrl: mainnet });
+    expect(process.env.SOLANA_RPC_HELIUS_MAINNET_API_KEY_URL).toBe(inherited);
+    expect(process.env.SOLANA_RPC_DEFAULT_MAINNET_API_KEY_URL).toBeUndefined();
+    expect(await quorum.balance(source)).toBe(15_000_000n);
+    expect(await quorum.receipt(signature)).toBeNull();
+    expect(calls.filter((method) => method === "getGenesisHash")).toHaveLength(3);
+    // Kit omits the default finalized commitment on the wire. Quorum
+    // monitoring explicitly asks for confirmed.
+    const parsed = {
+      encoding: "jsonParsed",
+      maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
+    };
+    const finalized = { origin: devnet, method: "getTransaction", params: [signature, parsed] };
+    expect(transactions).toEqual([
+      finalized,
+      finalized,
+      finalized,
+      {
+        origin: mainnet,
+        method: "getTransaction",
+        params: [signature, { ...parsed, commitment: "confirmed" }],
+      },
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete process.env.SOLANA_RPC_DEFAULT_DEVNET_API_KEY_URL;
+    delete process.env.SOLANA_RPC_HELIUS_MAINNET_API_KEY_URL;
+    delete process.env.SOLANA_RPC_DEFAULT_MAINNET_API_KEY_URL;
+    Object.assign(process.env, Object.fromEntries(saved));
+  }
+});
+
 test("a finalized deposit needs the bound payer, nonce advance, strategy and successful execution", () => {
   expect(verifyFinalized(config, "deposit", "sig", landed)).toMatchObject({
     slot: 42,
@@ -172,6 +264,21 @@ test("payment proof checks the SOL instruction or both owners' USDC deltas", () 
     },
   };
   verifyFinalized(config, "sol", "sig", sol);
+  verifyFinalized(config, "sol", "sig", {
+    ...sol,
+    transaction: {
+      ...sol.transaction,
+      message: {
+        ...sol.transaction.message,
+        instructions: [
+          {
+            programId: system,
+            parsed: { ...parsed, info: { ...parsed.info, lamports: 1_000_000n } },
+          },
+        ],
+      },
+    },
+  });
   parsed.info.lamports++;
   expect(() => verifyFinalized(config, "sol", "sig", sol)).toThrow();
   const token = {

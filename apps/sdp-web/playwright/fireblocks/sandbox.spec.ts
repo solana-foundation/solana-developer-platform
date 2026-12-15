@@ -4,7 +4,6 @@ import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
 import {
   isTerminalOperationStatus,
   type Operation,
@@ -17,6 +16,7 @@ import {
 } from "@sdp/types/payments";
 import { z } from "zod";
 import { parseDashboardPathname, projectHref } from "@/lib/dashboard-project-path";
+import { qaChain } from "./qa-chain";
 import { rehearsals, rehearse } from "./rehearsal";
 import {
   amounts,
@@ -31,7 +31,6 @@ import {
   type ReceiptFields,
   requireAction,
   requireSandbox,
-  rpcSuccess,
   settings,
   usdc,
   verifyFinalized,
@@ -73,18 +72,6 @@ async function read(page: Page, project: string, route: string) {
   });
   assert(response.ok, `SDP GET ${route.split("?")[0]} returned ${response.status}`);
   return dataEnvelope.parse(await response.json()).data;
-}
-
-async function rpc(method: string, params: unknown[] = []): Promise<unknown> {
-  const response = await fetch("https://api.devnet.solana.com", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ id: 1, jsonrpc: "2.0", method, params }),
-    redirect: "error",
-    signal: AbortSignal.timeout(20_000),
-  });
-  assert(response.ok, `Devnet RPC ${method} failed with ${response.status}`);
-  return rpcSuccess.parse(await response.json()).result;
 }
 
 async function environment(page: Page, project: string) {
@@ -129,12 +116,21 @@ async function openSandbox(page: Page, step: string) {
   };
   const gate = await guardSubmissions(page, config.projectId);
   await go("wallets");
-  const [scope, genesis] = await Promise.all([
-    environment(page, config.projectId),
-    rpc("getGenesisHash"),
-  ]);
-  requireSandbox(config, page.url(), scope, genesis);
-  return { config, go, gate, get: (route: string) => read(page, config.projectId, route) };
+  const scope = await environment(page, config.projectId);
+  requireSandbox(config, page.url(), scope);
+  const chain = qaChain({ environment: "sandbox", projectId: config.projectId });
+  // This read proves devnet through the pool's genesis guard even during setup.
+  const lamports = await chain.balance(config.source);
+  if ((step === "csr" || step === "connect") && lamports === 0n)
+    console.warn("Fund SOL_TEST before running the payment and Earn steps.");
+  return {
+    config,
+    go,
+    gate,
+    chain,
+    lamports,
+    get: (route: string) => read(page, config.projectId, route),
+  };
 }
 type Sandbox = Awaited<ReturnType<typeof openSandbox>>;
 
@@ -226,10 +222,7 @@ async function readiness(sandbox: Sandbox) {
     wallet,
     "Expected an active BYOK Fireblocks wallet. Check connection, project and address."
   );
-  const balance = z
-    .object({ value: z.number().int().nonnegative() })
-    .parse(await rpc("getBalance", [wallet.publicKey, { commitment: "confirmed" }]));
-  return { wallet, lamports: balance.value };
+  return { wallet, lamports: sandbox.lamports };
 }
 
 test("check balance, fee warnings and the disabled synchronous check @preflight", async ({
@@ -241,7 +234,7 @@ test("check balance, fee warnings and the disabled synchronous check @preflight"
   await sandbox.go(route);
   await expect(page.locator("[data-wallet-balance]")).toBeVisible(visible);
   const warning = page.getByText(/Low SOL balance\./);
-  if (lamports < 10_000_000) await expect(warning).toBeVisible(visible);
+  if (lamports < 10_000_000n) await expect(warning).toBeVisible(visible);
   else await expect(warning).toHaveCount(0);
   await sandbox.go(`${route}?tab=settings`);
   await expect(page.getByRole("button", { name: "Prove ownership", exact: true })).toBeDisabled(
@@ -254,7 +247,7 @@ test("check balance, fee warnings and the disabled synchronous check @preflight"
       " with " +
       lamports +
       " lamports. " +
-      (lamports < 10_000_000 ? "Fund SOL_TEST before sending." : "Fee warning threshold met.")
+      (lamports < 10_000_000n ? "Fund SOL_TEST before sending." : "Fee warning threshold met.")
   );
 });
 type Receipt = Awaited<ReturnType<typeof claim>>;
@@ -289,14 +282,7 @@ async function send(
     let finalized: unknown = null;
     await expect
       .poll(async () => {
-        finalized = await rpc("getTransaction", [
-          signature,
-          {
-            encoding: "jsonParsed",
-            commitment: "finalized",
-            maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
-          },
-        ]);
+        finalized = await sandbox.chain.receipt(signature);
         return finalized !== null;
       }, confirmation)
       .toBe(true);
@@ -335,7 +321,7 @@ for (const step of ["sol", "usdc"] as const) {
     const sandbox = await openSandbox(page, step);
     const { config, go, get, gate } = sandbox;
     const { wallet, lamports } = await readiness(sandbox);
-    assert(lamports >= 10_000_000, "Fund SOL_TEST before sending");
+    assert(lamports >= 10_000_000n, "Fund SOL_TEST before sending");
     const pay = config.payment;
     assert(pay, "Add a controlled recipient in sandbox.json");
     await go("payments/pay");
@@ -606,7 +592,7 @@ for (const scenario of ["review", "deposit", "withdraw", ...rehearsals] as const
       console.log(`Reviewed only. No submit. Prepared operation ${id}`);
       return;
     }
-    assert(lamports >= 10_000_000, "Fund SOL_TEST before submitting");
+    assert(lamports >= 10_000_000n, "Fund SOL_TEST before submitting");
     await send(sandbox, wallet, step, async (start, save) => {
       const submitted = operationFrom(
         await gate.click(

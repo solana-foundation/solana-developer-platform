@@ -3,19 +3,13 @@ import { open } from "node:fs/promises";
 import path from "node:path";
 import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
-import { GENESIS_HASH_BY_CLUSTER, SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
+import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
+import { receiptInteger, transferLamports } from "./qa-chain";
 
 export const origin = "http://localhost:3037";
 export const usdc = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
 export const mint = { sol: SOL_MINT, usdc };
-// JSON-RPC successes omit error. Match the request ID and reject mixed results.
-export const rpcSuccess = z.object({
-  jsonrpc: z.literal("2.0"),
-  id: z.literal(1),
-  error: z.never().optional(),
-  result: z.unknown(),
-});
 export const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,160}$/);
 const address = z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/);
 export const amounts = { sol: "0.001", usdc: "0.01", deposit: "1", withdraw: "0.1" };
@@ -54,18 +48,12 @@ export function approvalDeadlineMs(value: string) {
   return instant;
 }
 
-export function requireSandbox(
-  config: Settings,
-  url: string,
-  environment: unknown,
-  genesis: unknown
-) {
+export function requireSandbox(config: Settings, url: string, environment: unknown) {
   const page = new URL(url);
   assert.equal(page.origin, origin);
   assert.equal(page.pathname.split("/")[1], "dashboard");
   assert.equal(page.pathname.split("/")[2], config.projectId);
   assert.equal(environment, "sandbox", "Choose an SDP Sandbox project");
-  assert.equal(genesis, GENESIS_HASH_BY_CLUSTER.devnet, "Expected Solana devnet");
 }
 
 export function paymentGuard(
@@ -158,10 +146,10 @@ const instruction = z.union([
   }),
 ]);
 const landed = z.object({
-  slot: z.number().int().positive(),
+  slot: receiptInteger.refine((slot) => slot > 0),
   meta: z.object({
     err: z.null(),
-    fee: z.number().positive(),
+    fee: receiptInteger.refine((fee) => fee > 0),
     preTokenBalances: tokenBalance.array().optional(),
     postTokenBalances: tokenBalance.array().optional(),
   }),
@@ -203,11 +191,11 @@ export function verifyFinalized(
       (ix) => ix.programId === system && ix.parsed?.type === "transfer"
     );
     assert.equal(transfers.length, 1);
-    assert.deepEqual(transfers[0].parsed?.info, {
-      source: config.source,
-      destination: config.payment.destination,
-      lamports: 1_000_000,
-    });
+    z.strictObject({
+      source: z.literal(config.source),
+      destination: z.literal(config.payment.destination),
+      lamports: transferLamports.pipe(z.literal(1_000_000n)),
+    }).parse(transfers[0].parsed?.info);
     return evidence;
   }
   const change = (owner: string) =>
