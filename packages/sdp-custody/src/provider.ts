@@ -114,6 +114,7 @@ export interface ProposalRef {
 }
 
 export interface CreateWalletRequest {
+  privyOwnerId?: string;
   organizationId: string;
   projectId: string;
   /** Sent as the provider's idempotency key where it takes one. */

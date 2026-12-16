@@ -312,6 +312,35 @@ describe("ByokCredentialForm", () => {
     expect(secret.value).toBe("");
   });
 
+  it("blocks an approval request with an invalid reviewer quorum", async () => {
+    const user = userEvent.setup();
+    renderForm();
+    await user.click(screen.getByRole("combobox", { name: "Signing mode" }));
+    await user.click(await screen.findByRole("option", { name: "Requires approval" }));
+    await user.type(screen.getByLabelText("Privy reviewer quorum ID"), "not valid");
+    await fillAndSubmit(user);
+    expect(await screen.findByText(/Enter the Privy reviewer quorum ID/)).toBeTruthy();
+    expect(submitPrivyCredentialAction).not.toHaveBeenCalled();
+  });
+
+  it("sends the reviewer quorum for an approval wallet", async () => {
+    vi.mocked(submitPrivyCredentialAction).mockResolvedValue({
+      status: "success",
+      connectionId: "cconn_test",
+    });
+    const user = userEvent.setup();
+    renderForm();
+    await user.click(screen.getByRole("combobox", { name: "Signing mode" }));
+    await user.click(await screen.findByRole("option", { name: "Requires approval" }));
+    await user.type(screen.getByLabelText("Privy reviewer quorum ID"), "reviewers");
+    await fillAndSubmit(user);
+    await waitFor(() => expect(submitPrivyCredentialAction).toHaveBeenCalled());
+    expect(Object.fromEntries(submission(0))).toMatchObject({
+      signingMode: "approval_required",
+      privyOwnerId: "reviewers",
+    });
+  });
+
   it("submits the credentials under an idempotency key and routes to wallets on success", async () => {
     vi.mocked(submitPrivyCredentialAction).mockResolvedValue({
       status: "success",
@@ -325,6 +354,7 @@ describe("ByokCredentialForm", () => {
     await waitFor(() => expect(dashboardRouter.push).toHaveBeenCalledWith(WALLETS_HREF));
     expect(Object.fromEntries(submission(0))).toEqual({
       provider: "privy",
+      signingMode: "automated",
       appId: "app_123",
       appSecret: "shh-secret",
       walletLabel: "",

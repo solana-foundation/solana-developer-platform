@@ -60,6 +60,7 @@ import { useActionIdempotencyKey } from "@/lib/use-action-idempotency-key";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import { useStepFade } from "@/lib/use-step-fade";
+import { useWalletSigningForm, WalletSigningFields } from "./wallet-signing-fields";
 
 const DETAILS_FORM_ID = "wallet-details-form";
 const FOOTER_HINT_ID = "wallet-setup-footer-hint";
@@ -646,8 +647,22 @@ function WalletDetailsForm({
   purposes: readonly WalletPurposeOption[];
   t: ReturnType<typeof useTranslations>;
 }) {
+  const signing = useWalletSigningForm();
+  const [transfer, setTransfer] = useState(true);
+  const chooseSigning =
+    providerId === "privy" && connectionId !== null && (!choosePurpose || transfer);
   return (
-    <form id={DETAILS_FORM_ID} onSubmit={onSubmit} className="space-y-6">
+    <form
+      id={DETAILS_FORM_ID}
+      onSubmit={(event) => {
+        if (chooseSigning && !signing.validate().ok) {
+          event.preventDefault();
+          return;
+        }
+        onSubmit(event);
+      }}
+      className="space-y-6"
+    >
       <input type="hidden" name="provider" value={providerId} />
       {connectionId === null ? null : (
         <input type="hidden" name="connectionId" value={connectionId} />
@@ -658,6 +673,7 @@ function WalletDetailsForm({
           <Select
             name="purpose"
             ariaLabel={t("DashboardCustody.purpose")}
+            onValueChange={(value) => setTransfer(value === TRANSFER_PURPOSE.value)}
             defaultValue={TRANSFER_PURPOSE.value}
             size="xl"
           >
@@ -669,6 +685,7 @@ function WalletDetailsForm({
           </Select>
         </div>
       ) : null}
+      {chooseSigning && <WalletSigningFields form={signing} />}
     </form>
   );
 }

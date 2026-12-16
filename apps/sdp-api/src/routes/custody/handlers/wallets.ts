@@ -223,6 +223,7 @@ interface KeyedCustodyWalletRow {
   purpose: string | null;
   status: "active" | "inactive";
   created_at: string;
+  signing_mode: CustodyWalletSummary["signingMode"] | null;
   idempotency_fingerprint: string | null;
 }
 
@@ -242,7 +243,7 @@ export async function findCustodyWalletCreateReplay(c: AppContext): Promise<Reco
   const row = await getDb(c.env)
     .prepare(
       `SELECT w.id, w.custody_connection_id, w.wallet_id, w.public_key,
-              w.label, w.purpose, w.status, w.created_at, w.idempotency_fingerprint
+              w.label, w.purpose, w.status, w.created_at,w.signing_mode, w.idempotency_fingerprint
        FROM custody_wallets w
        WHERE w.idempotency_request_id = ?
          AND w.organization_id = ?
@@ -259,6 +260,7 @@ export async function findCustodyWalletCreateReplay(c: AppContext): Promise<Reco
     publicKey: row.public_key,
     label: row.label,
     purpose: row.purpose,
+    ...(row.signing_mode && { signingMode: row.signing_mode }),
     status: row.status,
     createdAt: row.created_at,
   };
@@ -283,6 +285,8 @@ export const createWallet = async (c: ValidatedBodyContext<typeof createWalletSc
         organizationId: actor.organizationId,
         projectId,
         connectionId: body.connectionId,
+        signingMode: body.signingMode,
+        privyOwnerId: body.privyOwnerId,
         label: body.label,
         purpose: body.purpose,
         idempotency,
