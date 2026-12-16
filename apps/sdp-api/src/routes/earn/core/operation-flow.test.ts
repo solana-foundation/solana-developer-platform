@@ -98,7 +98,7 @@ import * as vaultWallet from "@/services/earn/vault-wallet.service";
 import * as operationsService from "@/services/operations.service";
 import * as sponsorshipService from "@/services/sponsorship.service";
 import { clerkHeaders } from "@/test/helpers/clerk";
-import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
+import { installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
 import {
@@ -426,7 +426,7 @@ async function seedOperationScope(environment: SdpEnvironment) {
   strategyId = strategy.id;
 }
 
-const clusterRpc = installClusterRpcStub();
+const clusterRpc = installClusterRpcResponder();
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -2421,15 +2421,27 @@ describe("Earn core operation HTTP flow", () => {
     expect(clusterRpc.calls.filter(({ method }) => method === "getFeeForMessage")).toHaveLength(1);
   });
 
-  it("returns the priced transaction when its signing block is unavailable", async () => {
-    clusterRpc.answer("getBlock", null);
+  it.each([
+    { outcome: "returns null", reply: { result: null } },
+    { outcome: "rejects", reply: { error: { code: -32004, message: "Block not available" } } },
+  ] as const)("returns the priced transaction when getBlock $outcome", async ({ reply }) => {
+    const getBlock = vi.fn(() => reply);
+    clusterRpc.respond("getBlock", getBlock);
+
     const response = await request("earn/deposit", "POST", depositBody("10"), "no-block");
+    expect(getBlock).toHaveBeenCalled();
     expect(response.status).toBe(202);
     const body = await response.json();
     expect(body).not.toHaveProperty("meta.signingBlock");
     expect(body).toMatchObject({
       data: {
-        operation: { nextAction: { type: "sign_transaction", lastValidBlockHeight: "100" } },
+        operation: {
+          nextAction: {
+            type: "sign_transaction",
+            transaction: unsigned,
+            lastValidBlockHeight: "100",
+          },
+        },
       },
     });
   });
