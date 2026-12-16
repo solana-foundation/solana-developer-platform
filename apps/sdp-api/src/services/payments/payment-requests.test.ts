@@ -1599,6 +1599,42 @@ describe("exact transfer validation", () => {
     }
   );
 
+  // An unknown fee that leaves the amount unproven is not a short payment: the scan keeps the
+  // candidate unresolved, and a later scan that can read the amount settles it.
+  it("retries a payment an unknown fee left unproven, then settles it", async () => {
+    const usdg = WELL_KNOWN_TOKENS.USDG.mints.devnet.address;
+    const request = await createRequest({ token: usdg, expiresAt: null });
+    mockExactCandidate();
+    rpc.answer(
+      "getTransaction",
+      asRpcJson(
+        await transferWithFeeResponse({
+          mint: address(usdg),
+          reference: address(request.reference),
+          gross: 1_515_152n,
+          fee: 15_152n,
+          received: 1_500_000n,
+          feeUnstated: true,
+        })
+      )
+    );
+    vi.spyOn(observedTransfers, "readInboundAmountAt")
+      .mockResolvedValueOnce({ kind: "moved", amount: null, atLeast: "1.4" })
+      .mockResolvedValue({ kind: "moved", amount: "1.5", atLeast: "1.5" });
+
+    const first = await onSandbox(() => checkAwaitingPaymentRequest(env, request));
+    expect(first.status).toBe("awaiting_payment");
+    const stored = await readStored(request.id);
+    // The scan's safe cursor stays behind the candidate: skipping it would move it here.
+    expect(stored.signature_scan_cursor).toBeNull();
+
+    const second = await onSandbox(async () =>
+      checkAwaitingPaymentRequest(env, await readStored(request.id))
+    );
+    expect(second.status).toBe("paid");
+    expect(await listInboundTransfers()).toMatchObject([{ amount: "1.5" }]);
+  });
+
   it("skips a request whose mint is no longer admitted, reporting the block", async () => {
     vi.spyOn(paymentAmounts, "loadPaymentMint").mockRejectedValue(
       badRequest("Token mint account does not exist")

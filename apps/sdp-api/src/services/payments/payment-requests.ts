@@ -55,6 +55,9 @@ const RETRYABLE_TRANSFER_CHECK_ERRORS: ReadonlySet<string> = new Set([
   "Transaction not found",
   "Transaction meta missing",
   "Transaction decode failed",
+  // A fee the mint no longer records leaves the payment unproven, not short: the candidate stays
+  // unresolved for reconciliation rather than being skipped.
+  "Amount not proven",
 ]);
 const UNREADABLE_SIGNATURE_GIVE_UP_MS = 60 * 60 * 1000;
 
