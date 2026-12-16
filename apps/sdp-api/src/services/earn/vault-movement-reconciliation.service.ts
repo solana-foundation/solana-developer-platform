@@ -893,12 +893,9 @@ async function settleMovement(
     toStatus: "finalized",
     confirmedAt: observedAt,
     settledAt: observedAt,
-    ...(movement.direction === "withdrawal"
-      ? {
-          tokenAmountSettled: payout?.tokenAmountSettled ?? null,
-          payoutSwapSettled: payout?.payoutSwapSettled ?? null,
-        }
-      : {}),
+    // Only a withdrawal observes a payout; a deposit's settled amount is its own.
+    tokenAmountSettled: payout?.tokenAmountSettled,
+    payoutSwapSettled: payout?.payoutSwapSettled,
     ...(depositReceipt ? { depositReceipt } : {}),
   });
   // Bounded observation leaves empty-position closure to the next hydrated

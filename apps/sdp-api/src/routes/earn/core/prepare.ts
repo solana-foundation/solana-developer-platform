@@ -5,7 +5,7 @@ import { compareDecimalAmounts } from "@sdp/payments/decimal";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { getTransactionNetworkFee } from "@sdp/rpc/solana";
-import { formatDecimalAmount, scaleDecimalAmountByBps } from "@sdp/solana/amount";
+import { formatDecimalAmount, parseTokenAmount } from "@sdp/solana/amount";
 import { EARN_SWAP_DEFAULT_SLIPPAGE_BPS, earnSwapSourceTokens } from "@sdp/types/earn";
 import {
   EARN_WITHDRAWAL_ROUTE_UNAVAILABLE,
@@ -70,6 +70,7 @@ import {
   type CustodyRuntimeWalletProjection,
 } from "@/services/custody/signing/custody-runtime-target";
 import { resolveEarnExecutionClient } from "@/services/earn/execution-registry";
+import { requireEarnSwapMintMetadata } from "@/services/earn/jupiter-swap.service";
 import { earnRuntime } from "@/services/earn/runtime";
 import { strategyShareDecimals } from "@/services/earn/strategy-mint";
 import { projectEarnOperation } from "@/services/earn/strategy-operations.service";
@@ -614,11 +615,19 @@ function resolvePayoutSwapRequest(
 const UNFLOORED_PAYOUT_SWAP_BUFFER_BPS = 10;
 
 /** The deposit-token amount a payout swap spends: the exit's floor, or its buffered quote. */
-function payoutSwapInput(terms: OperationTerms, slippageBps: number | undefined): string | null {
+export function payoutSwapInput(
+  terms: OperationTerms,
+  tokenMint: string,
+  slippageBps: number | undefined
+): string | null {
   if (terms.minimum !== null) return terms.minimum.value;
   if (terms.estimate === null) return null;
+  // In the token's base units, so a whole-number quote keeps its precision ("10" → "9.99").
+  const { decimals } = requireEarnSwapMintMetadata(tokenMint, "deposit token");
   const buffer = Math.max(slippageBps ?? 0, UNFLOORED_PAYOUT_SWAP_BUFFER_BPS);
-  return scaleDecimalAmountByBps(terms.estimate.value, 10_000 - buffer);
+  const atoms =
+    (parseTokenAmount(terms.estimate.value, decimals) * BigInt(10_000 - buffer)) / 10_000n;
+  return atoms > 0n ? formatDecimalAmount(atoms, decimals) : null;
 }
 
 async function prepareWithdrawalAction(
@@ -805,7 +814,10 @@ async function buildSelectedWithdrawalAction(
     return preparedTransactionAction(source, built, terms, signing.fee, "earn.queued_transaction");
   }
   if (shares === undefined) throw internalError("Direct withdrawal has no share amount");
-  const swapInput = payout === null ? null : payoutSwapInput(terms, resolved.intent.slippageBps);
+  const swapInput =
+    payout === null
+      ? null
+      : payoutSwapInput(terms, position.token_mint, resolved.intent.slippageBps);
   if (payout !== null && swapInput === null)
     throw payoutSwapUnavailable("no_route", payout.mint, position.token_mint);
   const signing = await strategySigning(c, resolved, "earn.withdraw", provider, payout !== null);

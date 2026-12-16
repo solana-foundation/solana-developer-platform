@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import type { EarnVaultPosition } from "@sdp/types/earn";
+import type { EarnCorePosition } from "@sdp/types/earn-core";
 import {
   OPERATION_NETWORK_FEE_KIND,
   type Operation,
@@ -1470,6 +1471,20 @@ describe("payout stablecoin", () => {
   const mainnet = { ...strategy, cluster: "mainnet-beta" } as const;
   const menu = () => screen.queryByRole("button", { name: /^Receive as/ });
 
+  /** The position detail read, carrying the payout SDP suggests. */
+  function detail(id: string, suggestedPayoutMint: string | null): EarnCorePosition {
+    const { custodyWalletId, createdAt, ...held } = position({ id });
+    return {
+      ...held,
+      source: { walletId: custodyWalletId },
+      createdAt,
+      costBasisKnown: true,
+      costBasis: "25",
+      earned: "0",
+      suggestedPayoutMint,
+    };
+  }
+
   it("keeps the unit plain where no swap can pay out", () => {
     renderWithdraw();
     expect(menu()).toBeNull();
@@ -1481,7 +1496,7 @@ describe("payout stablecoin", () => {
     const user = userEvent.setup();
     const read = vi
       .spyOn(earnDashboardClient, "position")
-      .mockResolvedValue({ suggestedPayoutMint: USDT } as never);
+      .mockResolvedValue(detail("position-suggested", USDT));
     mocks.withdraw.mockResolvedValue(withdrawal());
     renderWithdraw({ strategy: mainnet, initialPosition: position({ id: "position-suggested" }) });
     expect(await screen.findByRole("button", { name: "Receive as: USDT" })).toBeDefined();
@@ -1497,9 +1512,7 @@ describe("payout stablecoin", () => {
 
   it("pays in the position's token until another is chosen", async () => {
     const user = userEvent.setup();
-    vi.spyOn(earnDashboardClient, "position").mockResolvedValue({
-      suggestedPayoutMint: null,
-    } as never);
+    vi.spyOn(earnDashboardClient, "position").mockResolvedValue(detail("position-plain", null));
     mocks.withdraw.mockResolvedValue(withdrawal());
     renderWithdraw({ strategy: mainnet, initialPosition: position({ id: "position-plain" }) });
     await user.click(await screen.findByRole("button", { name: "Receive as: USDC" }));
@@ -1517,9 +1530,7 @@ describe("payout stablecoin", () => {
 
   it("shows the payout swap, what it is quoted to pay and the least it pays", async () => {
     const user = userEvent.setup();
-    vi.spyOn(earnDashboardClient, "position").mockResolvedValue({
-      suggestedPayoutMint: USDT,
-    } as never);
+    vi.spyOn(earnDashboardClient, "position").mockResolvedValue(detail("position-review", USDT));
     const prepared = withdrawal();
     prepared.terms.payout = {
       swapInput: { mint: USDC, value: "9.94" },

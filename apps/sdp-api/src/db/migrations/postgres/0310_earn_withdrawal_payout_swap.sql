@@ -14,8 +14,10 @@
 -- All columns are nullable and unset on every existing row: a withdrawal
 -- without a payout swap is unchanged.
 
--- Keep the strict terms JSON readable by the previous API and worker images.
+-- Keep the strict terms and intent JSON readable by the previous API and worker images:
+-- the payout swap review and the request fields that ask for it live beside them.
 ALTER TABLE operations ADD COLUMN payout_terms jsonb;
+ALTER TABLE operations ADD COLUMN payout_intent jsonb;
 
 ALTER TABLE earn_wallet_transactions
   ADD COLUMN payout_swap_mint TEXT,

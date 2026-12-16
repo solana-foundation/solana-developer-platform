@@ -70,8 +70,27 @@ async function readPersistedClosure(
   return { ...holding, closedAt: normalizeNullableStoredTimestamp(current?.closed_at ?? null) };
 }
 
-/** Deposits read to suggest a payout token; a longer history keeps its newest. */
+/** Deposits read to suggest a payout token; a longer history suggests none. */
 const DEPOSIT_FUNDING_READ_LIMIT = 50;
+
+/**
+ * The stablecoin every recorded deposit into a tracked holding was swapped from, or null. A
+ * history longer than the read suggests nothing, since an older deposit could disagree.
+ */
+async function suggestPayoutMint(
+  c: AppContext,
+  row: Pick<EarnReadablePositionRow, "id" | "organization_id" | "environment" | "token_mint">
+): Promise<string | null> {
+  if (row.token_mint === null) return null;
+  const fundingMints = await createOperationsRepository(getDb(c.env)).readDepositFundingMints({
+    organizationId: row.organization_id,
+    environment: row.environment,
+    positionId: row.id,
+    limit: DEPOSIT_FUNDING_READ_LIMIT + 1,
+  });
+  if (fundingMints.length > DEPOSIT_FUNDING_READ_LIMIT) return null;
+  return suggestedEarnPayoutMint(fundingMints, row.token_mint, currentClusterScope().cluster);
+}
 
 /** Read one authorized holding without scanning its owner's other positions. */
 export async function readEarnPosition(
@@ -183,19 +202,7 @@ export async function readEarnPosition(
     strategyIds: earnStrategyIdsByInstrument(strategies),
     principal: settledPrincipalOf(principals, row.id),
   });
-  if (!discovered && row.token_mint !== null) {
-    const fundingMints = await createOperationsRepository(getDb(c.env)).readDepositFundingMints({
-      organizationId: row.organization_id,
-      environment: row.environment,
-      positionId: row.id,
-      limit: DEPOSIT_FUNDING_READ_LIMIT,
-    });
-    position.suggestedPayoutMint = suggestedEarnPayoutMint(
-      fundingMints,
-      row.token_mint,
-      currentClusterScope().cluster
-    );
-  }
+  if (!discovered) position.suggestedPayoutMint = await suggestPayoutMint(c, row);
   if (balanceContext) {
     position.balanceReadContext = {
       afterMovementIds: balanceContext.afterMovementIds,

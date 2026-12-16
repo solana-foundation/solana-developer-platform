@@ -2343,6 +2343,37 @@ describe("wallet withdrawals", () => {
       expect(await countRows("earn_wallet_transactions")).toBe(0);
     });
 
+    it("retries compactly when Jupiter needs an intermediate account on the first route", async () => {
+      const positionId = await seedWalletPosition();
+      fetchJupiterSwapLeg
+        .mockRejectedValueOnce(new JupiterIntermediateAtaRequiredError())
+        .mockResolvedValueOnce(payoutLeg());
+
+      const built = await buildWalletWithdrawalTransaction(
+        env,
+        withdrawalInput(positionId, { payoutSwap })
+      );
+
+      expect(fetchJupiterSwapLeg.mock.calls.map(([, , request]) => request)).toMatchObject([
+        { inputMint: TOKEN_MINT },
+        { inputMint: TOKEN_MINT, maxAccounts: 24, maxBytes: 700 },
+      ]);
+      expect(built.payout_swap_input).toBe("9.5");
+    });
+
+    it("refuses as no route when the compact route needs an intermediate account too", async () => {
+      const positionId = await seedWalletPosition();
+      fetchJupiterSwapLeg.mockRejectedValue(new JupiterIntermediateAtaRequiredError());
+
+      await expect(
+        buildWalletWithdrawalTransaction(env, withdrawalInput(positionId, { payoutSwap }))
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        details: { reason: "payout_swap_unavailable", cause: "no_route" },
+      });
+      expect(await countRows("earn_wallet_transactions")).toBe(0);
+    });
+
     it("adds no swap when none is asked for", async () => {
       const positionId = await seedWalletPosition();
       const built = await buildWalletWithdrawalTransaction(env, withdrawalInput(positionId));

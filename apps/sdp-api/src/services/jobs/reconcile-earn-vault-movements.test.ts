@@ -4,6 +4,7 @@ import { readFloor, readStamp } from "@sdp/rpc/read-context";
 import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
 import { type FetchedTransaction, VERDICT_HISTORY_HORIZON_BLOCKS } from "@sdp/rpc/solana";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { SOLANA_ERROR__JSON_RPC__INTERNAL_ERROR } from "@solana/kit";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { asTransactionalClient, getDb } from "@/db/client";
@@ -635,7 +636,7 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
   });
 
   describe("payout swap", () => {
-    const USDT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
+    const USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
 
     /** A withdrawal whose same-transaction swap spent `input` of the deposit token. */
     async function seedPayoutWithdrawal(input: string) {

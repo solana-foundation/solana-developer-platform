@@ -791,26 +791,26 @@ export async function buildWalletWithdrawalTransaction(
     }
   };
 
-  let plan = await buildPlan();
-
-  if (plan.cluster !== cluster) {
-    throw internalError(
-      `Vault builder returned a ${plan.cluster} plan for the configured ${cluster} cluster`
-    );
-  }
-  // A floor the plan does not encode protects nothing on chain (Kamino's
-  // kvault withdraw takes only a share amount). The custody exit treats the
-  // same gap as an invariant breach; here the caller chose the floor, so it
-  // is the caller's 400. A floor the plan echoes differently stays the
-  // shared internal check below.
-  if (input.minAmountOut !== undefined && plan.accepted?.minAmountOut === undefined) {
-    throw badRequest(
-      `minAmountOut is not supported for ${input.provider} exits: the vault's withdraw ` +
-        "instruction takes only a share amount, so no floor can be enforced on chain. " +
-        "Omit minAmountOut; withdrawalSlippage is null for this strategy."
-    );
-  }
-  requireAcceptedWithdrawalPlan(plan, input);
+  const assertPlan = (candidate: EarnVaultTransactionPlan) => {
+    if (candidate.cluster !== cluster) {
+      throw internalError(
+        `Vault builder returned a ${candidate.cluster} plan for the configured ${cluster} cluster`
+      );
+    }
+    // A floor the plan does not encode protects nothing on chain (Kamino's
+    // kvault withdraw takes only a share amount). The custody exit treats the
+    // same gap as an invariant breach; here the caller chose the floor, so it
+    // is the caller's 400. A floor the plan echoes differently stays the
+    // shared internal check below.
+    if (input.minAmountOut !== undefined && candidate.accepted?.minAmountOut === undefined) {
+      throw badRequest(
+        `minAmountOut is not supported for ${input.provider} exits: the vault's withdraw ` +
+          "instruction takes only a share amount, so no floor can be enforced on chain. " +
+          "Omit minAmountOut; withdrawalSlippage is null for this strategy."
+      );
+    }
+    requireAcceptedWithdrawalPlan(candidate, input);
+  };
 
   const refuseSimulation = (simulation: VaultSimulationFailure): never => {
     getLogger().error(
@@ -825,7 +825,8 @@ export async function buildWalletWithdrawalTransaction(
     throwSimulationRefusal("Vault withdrawal simulation failed", simulation);
   };
 
-  const simulateAndCompile = async () => {
+  const simulateAndCompile = async (built: EarnVaultTransactionPlan) => {
+    let plan = built;
     // A payout swap carries a locally derived compute-unit limit, as a swap-funded
     // deposit does: probe at the maximum, then pin the buffered consumption.
     let swapProbe: VaultSimulationReads | undefined;
@@ -855,8 +856,8 @@ export async function buildWalletWithdrawalTransaction(
         swapLeg !== undefined && sponsored ? client.sponsoredPrograms(cluster) : undefined,
     });
     if (!simulation.ok) refuseSimulation(simulation);
-    else
-      return compileUnsignedVaultTransaction({
+    else {
+      const unsigned = compileUnsignedVaultTransaction({
         deadline,
         expectedAssetIdentity,
         plan,
@@ -864,6 +865,8 @@ export async function buildWalletWithdrawalTransaction(
         feePayer: rentPayer,
         prepared: simulation.prepared,
       });
+      return { unsigned, plan };
+    }
     throw internalError("Unreachable withdrawal simulation outcome");
   };
 
@@ -874,17 +877,23 @@ export async function buildWalletWithdrawalTransaction(
       (isSolanaError(error, SOLANA_ERROR__TRANSACTION__TOO_MANY_ACCOUNT_ADDRESSES) ||
         error instanceof JupiterIntermediateAtaRequiredError));
 
-  let unsigned: UnsignedVaultTransaction;
+  // One build and simulation at a route width. Jupiter can ask for an intermediate account
+  // while building the swap, before anything simulates, so the build sits inside the retry.
+  const attempt = async (compact: boolean) => {
+    const built = await buildPlan(compact);
+    assertPlan(built);
+    return simulateAndCompile(built);
+  };
+
+  let compiled: { unsigned: UnsignedVaultTransaction; plan: EarnVaultTransactionPlan };
   try {
-    unsigned = await simulateAndCompile();
+    compiled = await attempt(false);
   } catch (error) {
     if (!tooLarge(error)) {
       throw error;
     }
     try {
-      plan = await buildPlan(true);
-      requireAcceptedWithdrawalPlan(plan, input);
-      unsigned = await simulateAndCompile();
+      compiled = await attempt(true);
     } catch (compactError) {
       if (!tooLarge(compactError)) throw compactError;
       if (payoutSwap !== undefined)
@@ -897,6 +906,7 @@ export async function buildWalletWithdrawalTransaction(
     }
   }
 
+  const { unsigned, plan } = compiled;
   const built = await createPostgresEarnWalletTransactionsRepository(getDb(env)).create({
     id: transactionId,
     organizationId: input.organizationId,

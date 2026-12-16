@@ -186,6 +186,35 @@ function reviewTermsForWrite(input: OperationTerms) {
   return { swap, payout, details, terms };
 }
 
+/** The review columns kept beside the strict terms JSON, each bound to its action. */
+function reviewColumns(actionId: string, review: ReturnType<typeof reviewTermsForWrite>) {
+  const bind = (key: "swap" | "payout" | "details") => {
+    const value = review[key];
+    return sqlJson(value === undefined ? null : { actionId, [key]: value });
+  };
+  return [bind("swap"), bind("payout"), bind("details")];
+}
+
+const payoutIntentSchema = z.strictObject({
+  payoutMint: z.string(),
+  payoutSlippageBps: z.number().int().optional(),
+});
+
+/**
+ * Keep a withdrawal's payout swap fields out of the strict intent JSON older revisions read
+ * (0310): the row stores them in `payout_intent`, and reads merge them back.
+ */
+function splitPayoutIntent(intent: OperationIntent) {
+  if (intent.kind !== "earn.withdraw" || intent.payoutMint === undefined)
+    return { stored: intent, payoutIntent: null };
+  const { payoutMint, payoutSlippageBps, ...stored } = intent;
+  return { stored, payoutIntent: payoutIntentSchema.parse({ payoutMint, payoutSlippageBps }) };
+}
+
+function mergedIntent(intent: OperationIntent, payout: z.infer<typeof payoutIntentSchema> | null) {
+  return payout === null || intent.kind !== "earn.withdraw" ? intent : { ...intent, ...payout };
+}
+
 const operationNextActionForWriteSchema = operationNextActionSchema.transform((action) =>
   action.type === "sign_transaction"
     ? { ...action, expiresAt: normalizeNullableStoredTimestamp(action.expiresAt) }
@@ -238,6 +267,7 @@ const rowSchema = z.object({
     .strictObject({ actionId: z.string(), details: operationQuoteDetailsSchema })
     .nullable(),
   swap_terms: z.strictObject({ actionId: z.string(), swap: operationSwapTermsSchema }).nullable(),
+  payout_intent: payoutIntentSchema.nullable(),
   payout_terms: z
     .strictObject({ actionId: z.string(), payout: operationPayoutTermsSchema })
     .nullable(),
@@ -275,7 +305,7 @@ const attemptRowSchema = z.object({
 // Keep prepared SELECT and RETURNING result types stable during additive migrations.
 const OPERATION_COLUMNS = `id, organization_id, project_id, environment, kind, status,
   intent, source, principal, action_principal, request_key, fingerprint, action_id,
-  action_version, action_purpose, next_action, terms, swap_terms, payout_terms, quote_details, build_ref, resource_ref,
+  action_version, action_purpose, next_action, terms, swap_terms, payout_terms, payout_intent, quote_details, build_ref, resource_ref,
   error, cancel_requested_at, claim_token, fence, created_at, updated_at,
   sdp_format_timestamp(claim_until) AS claim_until,
   EXISTS (SELECT 1 FROM operation_attempts attempt
@@ -376,7 +406,7 @@ function parseRecord(value: unknown): OperationRecord {
     kind: row.kind,
     status: row.status,
     environment: row.environment,
-    intent: row.intent,
+    intent: mergedIntent(row.intent, row.payout_intent),
     actionId: row.action_id,
     version: row.action_version,
     nextAction: actionAfterCancellation(row.next_action, row.cancel_requested_at),
@@ -743,12 +773,13 @@ export function createOperationsRepository(db: DatabaseClient) {
       admit?: (tx: DatabaseExecutor) => Promise<void>
     ): Promise<{ record: OperationRecord; replayed: boolean }> {
       const intent = operationIntentSchema.parse(input.intent);
+      const { stored, payoutIntent } = splitPayoutIntent(intent);
       const source = operationSourceSchema.parse(input.source);
       if (intent.kind === "earn.deposit" && !sameJson(source, intent.source))
         throw conflict("Deposit source does not match its authorized operation source");
       const principal = moneyPrincipalSchema.parse(input.principal);
       const nextAction = operationNextActionForWriteSchema.parse(input.prepared.nextAction);
-      const { swap, payout, details, terms } = reviewTermsForWrite(input.prepared.terms);
+      const review = reviewTermsForWrite(input.prepared.terms);
       const buildRef = operationReferenceSchema.nullable().parse(input.prepared.buildRef);
       // The caller checks the fingerprint (`answerFromRecord`).
       function replay(record: OperationRecord) {
@@ -771,15 +802,15 @@ export function createOperationsRepository(db: DatabaseClient) {
         const actionId = `opa_${randomUUID()}`;
         const row = await tx.queryOne(
           `INSERT INTO operations (id, organization_id, project_id, environment, kind, status,
-             intent, source, principal, action_principal, request_key, fingerprint, action_id, next_action, terms, swap_terms, payout_terms, quote_details, build_ref, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, 'prepared', ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb,
+             intent, source, principal, action_principal, request_key, fingerprint, action_id, next_action, terms, swap_terms, payout_terms, quote_details, build_ref, payout_intent, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'prepared', ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb,
              ${insertedAt}, ${insertedAt})
            ON CONFLICT ON CONSTRAINT operations_request_unique DO NOTHING RETURNING ${OPERATION_COLUMNS}`,
           [
             `op_${randomUUID()}`,
             ...scopeValues(input),
             intent.kind,
-            JSON.stringify(intent),
+            JSON.stringify(stored),
             JSON.stringify(source),
             JSON.stringify(principal),
             JSON.stringify(principal),
@@ -787,11 +818,10 @@ export function createOperationsRepository(db: DatabaseClient) {
             input.fingerprint,
             actionId,
             JSON.stringify(nextAction),
-            JSON.stringify(terms),
-            sqlJson(swap === undefined ? null : { actionId, swap }),
-            sqlJson(payout === undefined ? null : { actionId, payout }),
-            sqlJson(details === undefined ? null : { actionId, details }),
+            JSON.stringify(review.terms),
+            ...reviewColumns(actionId, review),
             sqlJson(buildRef),
+            sqlJson(payoutIntent),
           ]
         );
         if (row !== null) {
@@ -1491,7 +1521,7 @@ export function createOperationsRepository(db: DatabaseClient) {
       actionPrincipal?: MoneyPrincipal
     ): Promise<Operation> {
       const nextAction = operationNextActionForWriteSchema.parse(prepared.nextAction);
-      const { swap, payout, details, terms } = reviewTermsForWrite(prepared.terms);
+      const review = reviewTermsForWrite(prepared.terms);
       const buildRef = operationReferenceSchema.nullable().parse(prepared.buildRef);
       return db.transaction(async (tx) => {
         const row = await requireRecord(tx, scope, id, true);
@@ -1525,10 +1555,8 @@ export function createOperationsRepository(db: DatabaseClient) {
             actionId,
             purpose,
             JSON.stringify(nextAction),
-            JSON.stringify(terms),
-            sqlJson(swap === undefined ? null : { actionId, swap }),
-            sqlJson(payout === undefined ? null : { actionId, payout }),
-            sqlJson(details === undefined ? null : { actionId, details }),
+            JSON.stringify(review.terms),
+            ...reviewColumns(actionId, review),
             sqlJson(buildRef),
             JSON.stringify(principal),
             id,

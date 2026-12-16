@@ -2696,7 +2696,7 @@ describe("Earn core operation HTTP flow", () => {
       const response = await request(
         "earn/withdraw",
         "POST",
-        { positionId, amount, payoutMint: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB" },
+        { positionId, amount, payoutMint: WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address },
         "payout-devnet"
       );
       expect(response.status, await response.clone().text()).toBe(400);

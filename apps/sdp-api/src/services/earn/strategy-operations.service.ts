@@ -318,6 +318,23 @@ function projectMovementOperation(
           message: movement.failure_reason ?? "Strategy transaction failed",
         }
       : null;
+  const result: NonNullable<Operation["result"]> = {
+    positionId: position.id,
+    strategyId: strategyId ?? undefined,
+    source: positionSource(position),
+    signature: movement.signature,
+    settledAmount:
+      movement.token_amount_settled !== null && position.token_mint !== null
+        ? { mint: position.token_mint, value: movement.token_amount_settled }
+        : null,
+    settlementOutcome: status === "completed" ? "delivered" : null,
+  };
+  // A payout swap's delivery, in its own stablecoin, once observed.
+  if (movement.payout_swap_mint != null)
+    result.settledPayout =
+      movement.payout_swap_settled == null
+        ? null
+        : { mint: movement.payout_swap_mint, value: movement.payout_swap_settled };
   return {
     ...operation,
     updatedAt:
@@ -335,25 +352,7 @@ function projectMovementOperation(
         ? movementError
         : { code: "PROVIDER_SETTLEMENT_MISMATCH", message: hold.message }
     ),
-    result: {
-      positionId: position.id,
-      strategyId: strategyId ?? undefined,
-      source: positionSource(position),
-      signature: movement.signature,
-      settledAmount:
-        movement.token_amount_settled !== null && position.token_mint !== null
-          ? { mint: position.token_mint, value: movement.token_amount_settled }
-          : null,
-      ...(movement.payout_swap_mint == null
-        ? {}
-        : {
-            settledPayout:
-              movement.payout_swap_settled == null
-                ? null
-                : { mint: movement.payout_swap_mint, value: movement.payout_swap_settled },
-          }),
-      settlementOutcome: status === "completed" ? "delivered" : null,
-    },
+    result,
   };
 }
 
