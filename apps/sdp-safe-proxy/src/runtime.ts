@@ -8,10 +8,13 @@ import type { AppEnv } from "./middleware";
 import type { PlatformCredentials } from "./provider-auth";
 import { positiveInteger, readEnv } from "./utils";
 
+export interface Started {
+  platform: PlatformCredentials;
+}
+
 /** What an entry point decides: who may call, where it listens, and which credential store it holds. */
 export interface Runtime {
-  loadCallerKeys: ((signal: AbortSignal) => Promise<void>) | null;
-  loadPlatformCredentials: (signal: AbortSignal) => Promise<PlatformCredentials>;
+  startup: (signal: AbortSignal) => Promise<Started>;
   caller: MiddlewareHandler<AppEnv>;
   listensOn: { port: number; hostname?: string };
   build: { revision: string; commit: string };
@@ -20,17 +23,17 @@ export interface Runtime {
 
 type Startup = { status: "starting" } | { status: "ready"; platform: PlatformCredentials };
 
-export async function startSafeProxy(runtime: () => Promise<Runtime>): Promise<void> {
+export async function startSafeProxy(createRuntime: () => Promise<Runtime>): Promise<void> {
   const env = readEnv({
     SDP_RELEASE_CHANNEL: z.enum(SDP_RELEASE_CHANNEL_NAMES),
     SAFE_PROXY_PROVIDER_TIMEOUT_MS: positiveInteger,
   });
-  const started = await runtime();
+  const runtime = await createRuntime();
 
   let startup: Startup = { status: "starting" };
   const app = createApp({
     isReady: () => startup.status === "ready",
-    caller: started.caller,
+    caller: runtime.caller,
     platformCredentials: () => {
       switch (startup.status) {
         case "starting":
@@ -43,12 +46,12 @@ export async function startSafeProxy(runtime: () => Promise<Runtime>): Promise<v
         }
       }
     },
-    credentialStore: started.credentialStore,
+    credentialStore: runtime.credentialStore,
     providerTimeoutMs: env.SAFE_PROXY_PROVIDER_TIMEOUT_MS,
-    build: started.build,
+    build: runtime.build,
   });
 
-  const server = serve({ fetch: app.fetch, ...started.listensOn });
+  const server = serve({ fetch: app.fetch, ...runtime.listensOn });
   const shutdown = new AbortController();
   process.once("SIGTERM", () => {
     shutdown.abort();
@@ -56,10 +59,7 @@ export async function startSafeProxy(runtime: () => Promise<Runtime>): Promise<v
   });
 
   try {
-    const [platform] = await Promise.all([
-      started.loadPlatformCredentials(shutdown.signal),
-      started.loadCallerKeys?.(shutdown.signal),
-    ]);
+    const { platform } = await runtime.startup(shutdown.signal);
     if (!shutdown.signal.aborted) startup = { status: "ready", platform };
   } catch (error) {
     if (!shutdown.signal.aborted) throw error;

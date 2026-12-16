@@ -70,8 +70,7 @@ await startSafeProxy(async () => {
   await prepareLocalFileStore(CREDENTIALS_FILE);
   const platform = platformCredentials(await platformFromEnv());
   return {
-    loadCallerKeys: null,
-    loadPlatformCredentials: async () => platform,
+    startup: async () => ({ platform }),
     caller: localCaller(listensOn),
     listensOn,
     build: { revision: "local", commit: "local" },

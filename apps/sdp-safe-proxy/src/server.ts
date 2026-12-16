@@ -17,7 +17,8 @@ import {
 import { CredentialStoreError } from "./credentials/store";
 import { logger } from "./logger";
 import { googleCaller } from "./middleware";
-import { startSafeProxy } from "./runtime";
+import type { PlatformCredentials } from "./provider-auth";
+import { type Started, startSafeProxy } from "./runtime";
 import { positiveInteger, readEnv } from "./utils";
 
 // The deployed entry and the only one bundled into the image. It runs on Cloud Run only and
@@ -81,24 +82,33 @@ await startSafeProxy(async () => {
   const pins = readPlatformPins(cloud.GCP_SECRET_MANAGER_PROJECT_ID);
   const readPinned = createPinnedSecretReader({ projectNumber, fetch, now: Date.now });
   const keys = createGoogleIdentityKeys();
-  return {
-    loadCallerKeys: (signal) =>
+
+  async function loadPlatform(signal: AbortSignal): Promise<PlatformCredentials> {
+    const platform = await untilLoaded(
+      "sdp_safe_proxy_platform_credentials",
+      () => loadPlatformCredentials(pins, readPinned, signal),
+      isRetryablePlatformRead,
+      signal
+    );
+    await checkPlatformCredentials(platform, cloud.SAFE_PROXY_PROVIDER_TIMEOUT_MS, fetch);
+    return platform;
+  }
+
+  async function startup(signal: AbortSignal): Promise<Started> {
+    const [platform] = await Promise.all([
+      loadPlatform(signal),
       untilLoaded(
         "sdp_safe_proxy_identity_keys",
         () => keys.reload(),
         () => true,
         signal
       ),
-    loadPlatformCredentials: async (signal) => {
-      const credentials = await untilLoaded(
-        "sdp_safe_proxy_platform_credentials",
-        () => loadPlatformCredentials(pins, readPinned, signal),
-        isRetryablePlatformRead,
-        signal
-      );
-      await checkPlatformCredentials(credentials, cloud.SAFE_PROXY_PROVIDER_TIMEOUT_MS, fetch);
-      return credentials;
-    },
+    ]);
+    return { platform };
+  }
+
+  return {
+    startup,
     caller: googleCaller({
       audience: cloud.SAFE_PROXY_AUDIENCE,
       keys,
