@@ -340,9 +340,9 @@ export async function buildSplTransferInstructions(input: {
   /** The source this request already read, so the build reads nothing again. */
   source?: SplTransferSource;
   /**
-   * The mint's transfer fee for `amount`, from `quoteTransferFee`: with a fee, the payer sends the
-   * gross through `TransferCheckedWithFee`, which fails on chain if the fee is no longer that
-   * value, so the recipient still receives exactly `amount`.
+   * The mint's transfer fee for `amount`, from `quoteTransferFee`: for a mint with a fee config,
+   * the payer sends the gross through `TransferCheckedWithFee`, which fails on chain if the fee is
+   * no longer that value (zero included), so the recipient still receives exactly `amount`.
    */
   transferFee?: TransferFeeQuote;
 }) {
@@ -381,7 +381,7 @@ export async function buildSplTransferInstructions(input: {
     if (fee !== undefined && fee.net !== transferAmount) {
       throw internalError("Transfer fee quote does not match the transfer amount");
     }
-    if (fee !== undefined && fee.fee > 0n) {
+    if (fee?.pinned) {
       if (tokenProgram !== SPL_TOKEN_2022_PROGRAM_ID) {
         throw internalError("Only a Token-2022 mint charges a transfer fee");
       }

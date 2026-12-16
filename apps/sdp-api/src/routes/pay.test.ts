@@ -10,6 +10,7 @@ import {
   createNoopSigner,
   createTransactionMessage,
   getBase58Decoder,
+  getBase64Decoder,
   getBase64EncodedWireTransaction,
   getBase64Encoder,
   getCompiledTransactionMessageDecoder,
@@ -186,9 +187,9 @@ describe("Public payment request routes", () => {
     return new Set(rpc.calls.map((call) => call.cluster));
   }
 
-  function postTransaction(publicToken: string) {
+  function postTransaction(publicToken: string, debit?: string) {
     return app.request(
-      `/pay/${publicToken}/tx`,
+      `/pay/${publicToken}/tx${debit === undefined ? "" : `?debit=${debit}`}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -246,7 +247,7 @@ describe("Public payment request routes", () => {
       status: "awaiting_payment",
       expiresAt: null,
       network: "devnet",
-      solanaPayUrl: `solana:https://localhost/pay/${request.public_token}/tx`,
+      solanaPayUrl: `solana:${encodeURIComponent(`https://localhost/pay/${request.public_token}/tx?debit=1.5`)}`,
     });
     expect(otherResponse.status).toBe(200);
     expect(await otherResponse.json()).toMatchObject({
@@ -948,7 +949,11 @@ describe("Public payment request routes", () => {
       expect(sign).not.toHaveBeenCalled();
     });
 
+    /** The transaction another post of the payer signed and stored, once it has. */
+    let concurrentlySigned: string | undefined;
+
     function signClaimConcurrently(onSignedRead?: () => void) {
+      concurrentlySigned = undefined;
       const systemRepository = repositoryFactory.createSystemPaymentRequestsRepository;
       const factory = vi
         .spyOn(repositoryFactory, "createSystemPaymentRequestsRepository")
@@ -958,11 +963,16 @@ describe("Public payment request routes", () => {
           vi.spyOn(repository, "claimSponsoredTransactionWindow").mockImplementationOnce(
             async (params) => {
               const claimed = await claim(params);
+              concurrentlySigned = getBase64Decoder().decode(
+                await sponsorSignTestTransaction(
+                  new Uint8Array(getBase64Encoder().encode(params.unsignedTransaction))
+                )
+              );
               await systemRepository(bindings).storeSponsoredTransactionSignature({
                 requestId: params.requestId,
                 account: params.account,
                 unsignedTransaction: params.unsignedTransaction,
-                signedTransaction: "c2lnbmVkLWVsc2V3aGVyZQ==",
+                signedTransaction: concurrentlySigned,
               });
               return claimed;
             }
@@ -999,7 +1009,7 @@ describe("Public payment request routes", () => {
 
       expect(response.status).toBe(200);
       expect(sponsoredTransactionResponseSchema.parse(await response.json()).transaction).toBe(
-        "c2lnbmVkLWVsc2V3aGVyZQ=="
+        concurrentlySigned
       );
       expect(sign).not.toHaveBeenCalled();
     });
@@ -1312,56 +1322,126 @@ describe("Public payment request routes", () => {
       expect((await postTransaction(request.public_token)).status).toBe(200);
     });
 
-    it("charges a transfer-fee mint's payer the fee on top, so the recipient receives the amount", async () => {
-      stubSponsorship();
-      resetTransferFeeScheduleCache();
+    describe("in a transfer-fee mint", () => {
       const mint = syntheticAddress(356);
-      const payerAta = await associatedTokenAddress(address(TEST_SOLANA_ADDRESSES.wallet2), mint);
-      respondMintAccounts(rpc, {
-        mints: new Map([
-          [
-            mint,
-            {
-              decimals: 6,
-              extensions: [
-                transferFeeConfig({ transferFeeBasisPoints: 100, maximumFee: 1_000_000n }),
-              ],
-            },
-          ],
-        ]),
-        tokenAccounts: new Map([
-          [payerAta, { mint, owner: address(TEST_SOLANA_ADDRESSES.wallet2), amount: 2_000_000n }],
-        ]),
-        clockUnixTimestamp: 1_750_000_000n,
-      });
-      const request = await createAwaitingTokenPaymentRequest(SANDBOX_REQUEST_WALLET, mint);
 
-      const view = await app.request(`/pay/${request.public_token}`, {}, env);
-      expect(await view.json()).toMatchObject({
-        amount: "1.5",
-        transferFee: "0.015152",
-        payerAmount: "1.515152",
+      /** Serves `mint` with `bps` basis points of fee, and the payer's funded token account. */
+      async function serveFeeMint(bps: number) {
+        resetTransferFeeScheduleCache();
+        const payerAta = await associatedTokenAddress(address(TEST_SOLANA_ADDRESSES.wallet2), mint);
+        respondMintAccounts(rpc, {
+          mints: new Map([
+            [
+              mint,
+              {
+                decimals: 6,
+                extensions: [
+                  transferFeeConfig({ transferFeeBasisPoints: bps, maximumFee: 1_000_000n }),
+                ],
+              },
+            ],
+          ]),
+          tokenAccounts: new Map([
+            [payerAta, { mint, owner: address(TEST_SOLANA_ADDRESSES.wallet2), amount: 2_000_000n }],
+          ]),
+          clockUnixTimestamp: 1_750_000_000n,
+        });
+      }
+
+      async function issuedTransfer(response: Response) {
+        expect(response.status).toBe(200);
+        const body = z
+          .object({ transaction: z.string(), message: z.string() })
+          .parse(await response.json());
+        const transfer = getInstructionsFromCompiledTransactionMessage(
+          getCompiledTransactionMessageDecoder().decode(
+            getTransactionDecoder().decode(getBase64Encoder().encode(body.transaction)).messageBytes
+          )
+        ).at(-1);
+        expect(transfer?.programAddress).toBe(TOKEN_2022_PROGRAM_ADDRESS);
+        return {
+          message: body.message,
+          data: getTransferCheckedWithFeeInstructionDataDecoder().decode(
+            transfer?.data ?? new Uint8Array()
+          ),
+        };
+      }
+
+      it("charges the payer the fee on top, so the recipient receives the amount", async () => {
+        stubSponsorship();
+        await serveFeeMint(100);
+        const request = await createAwaitingTokenPaymentRequest(SANDBOX_REQUEST_WALLET, mint);
+
+        const view = await app.request(`/pay/${request.public_token}`, {}, env);
+        expect(await view.json()).toMatchObject({
+          amount: "1.5",
+          transferFee: "0.015152",
+          payerAmount: "1.515152",
+          solanaPayUrl: expect.stringContaining(encodeURIComponent("?debit=1.515152")),
+        });
+
+        const { message, data } = await issuedTransfer(
+          await postTransaction(request.public_token, "1.515152")
+        );
+        expect(message).toBe(
+          `Pay 1.515152 ${resolveTokenLabel(mint)} (1.5 plus a 0.015152 ${resolveTokenLabel(mint)} token transfer fee) to Solana Developer Platform`
+        );
+        expect(data).toMatchObject({ amount: 1_515_152n, decimals: 6, fee: 15_152n });
       });
 
-      const response = await postTransaction(request.public_token);
-      expect(response.status).toBe(200);
-      const body = z
-        .object({ transaction: z.string(), message: z.string() })
-        .parse(await response.json());
-      expect(body.message).toBe(
-        "Pay 1.515152 TEST (1.5 plus a 0.015152 TEST token transfer fee) to Solana Developer Platform".replaceAll(
-          "TEST",
-          resolveTokenLabel(mint)
-        )
-      );
-      const message = getCompiledTransactionMessageDecoder().decode(
-        getTransactionDecoder().decode(getBase64Encoder().encode(body.transaction)).messageBytes
-      );
-      const transfer = getInstructionsFromCompiledTransactionMessage(message).at(-1);
-      expect(transfer?.programAddress).toBe(TOKEN_2022_PROGRAM_ADDRESS);
-      expect(
-        getTransferCheckedWithFeeInstructionDataDecoder().decode(transfer?.data ?? new Uint8Array())
-      ).toMatchObject({ amount: 1_515_152n, decimals: 6, fee: 15_152n });
+      it("states a zero fee, so a fee that starts before the transfer lands fails it on chain", async () => {
+        stubSponsorship();
+        await serveFeeMint(0);
+        const request = await createAwaitingTokenPaymentRequest(SANDBOX_REQUEST_WALLET, mint);
+
+        const { message, data } = await issuedTransfer(await postTransaction(request.public_token));
+
+        expect(data).toMatchObject({ amount: 1_500_000n, fee: 0n });
+        expect(message).toBe(`Pay 1.5 ${resolveTokenLabel(mint)} to Solana Developer Platform`);
+      });
+
+      it("refuses a link whose total is no longer the one the payer would send", async () => {
+        const sign = vi.fn(sponsorSignTestTransaction);
+        stubSponsorship().mockImplementation(() => ({
+          providerId: "test",
+          getFeePayer: async () => TEST_MOCK_FEE_PAYER,
+          signAsFeePayer: sign,
+          getSponsorshipConfiguration: () => Promise.reject(new Error("not used")),
+          prepareOwnedSubmission: () => Promise.reject(new Error("not used")),
+        }));
+        await serveFeeMint(100);
+        const request = await createAwaitingTokenPaymentRequest(SANDBOX_REQUEST_WALLET, mint);
+
+        const response = await postTransaction(request.public_token, "1.5");
+
+        expect(response.status).toBe(409);
+        expect(await response.json()).toMatchObject({
+          error: { code: "CONFLICT", details: { payerAmount: "1.515152" } },
+        });
+        expect(sign).not.toHaveBeenCalled();
+        expect(
+          await createSystemPaymentRequestsRepository(env).getSponsoredTransactionClaim(request.id)
+        ).toBeNull();
+      });
+
+      it("holds a saved claim built under another fee instead of replaying it", async () => {
+        stubSponsorship();
+        await serveFeeMint(0);
+        const request = await createAwaitingTokenPaymentRequest(SANDBOX_REQUEST_WALLET, mint);
+        await issuedTransfer(await postTransaction(request.public_token));
+        const saved = await createSystemPaymentRequestsRepository(env).getSponsoredTransactionClaim(
+          request.id
+        );
+
+        await serveFeeMint(100);
+        const retry = await postTransaction(request.public_token);
+
+        expect(retry.status).toBe(429);
+        expect(retry.headers.get("Retry-After")).not.toBeNull();
+        expect(
+          await createSystemPaymentRequestsRepository(env).getSponsoredTransactionClaim(request.id)
+        ).toEqual(saved);
+      });
     });
 
     it("refuses a request in a mint whose extension rescales amounts before claiming or signing", async () => {

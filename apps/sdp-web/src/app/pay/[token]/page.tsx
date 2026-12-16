@@ -6,6 +6,7 @@ import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import {
   formatDisplayAmount,
+  formatTokenAmount,
   shortenAddress,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import { resolvePlaygroundApiBaseUrl } from "@/app/(session)/dashboard/[projectId]/playground-api-data";
@@ -136,7 +137,7 @@ export default async function PayPage({ params }: { params: Promise<{ token: str
         <PayStatusWatch
           statusUrl={`${publicApiBaseUrl}/pay/${encodeURIComponent(token)}`}
           status={request.status}
-          payable={request.solanaPayUrl !== null}
+          solanaPayUrl={request.solanaPayUrl}
         />
       ) : null}
       <div className="w-full max-w-md overflow-hidden rounded-card border border-border-default bg-surface-raised">
@@ -188,13 +189,12 @@ export default async function PayPage({ params }: { params: Promise<{ token: str
               <>
                 <DetailRow label={t("Shared.pay.transferFee")}>
                   <span className={DETAIL_VALUE}>
-                    {formatDisplayAmount(request.transferFee, undefined, locale)}{" "}
-                    {request.tokenSymbol}
+                    {formatTokenAmount(request.transferFee, locale)} {request.tokenSymbol}
                   </span>
                 </DetailRow>
                 <DetailRow label={t("Shared.pay.youPay")}>
                   <span className={DETAIL_VALUE}>
-                    {formatDisplayAmount(request.payerAmount ?? request.amount, undefined, locale)}{" "}
+                    {formatTokenAmount(request.payerAmount ?? request.amount, locale)}{" "}
                     {request.tokenSymbol}
                   </span>
                 </DetailRow>

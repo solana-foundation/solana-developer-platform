@@ -7,21 +7,12 @@ import { type Account, type Address, fetchEncodedAccount, unwrapOption } from "@
 import { decodeMint, type Mint } from "@solana-program/token-2022";
 import { BoundedLruMap } from "@/lib/bounded-lru";
 import { badRequest, internalError } from "@/lib/errors";
-import { loadPaymentMint } from "@/services/payments/token-amount";
-
-/** One of a Token-2022 mint's two transfer fee schedules. */
-export interface TransferFee {
-  /** The first epoch this schedule applies in. */
-  epoch: bigint;
-  maximumFee: bigint;
-  transferFeeBasisPoints: number;
-}
-
-/** A mint's `TransferFeeConfig`: the schedule before and from `newer.epoch`. */
-export interface TransferFeeSchedule {
-  older: TransferFee;
-  newer: TransferFee;
-}
+import { loadPaymentMint, type PaymentMintFacts } from "@/services/payments/token-amount";
+import {
+  type TransferFee,
+  type TransferFeeSchedule,
+  transferFeeScheduleOf,
+} from "@/services/payments/transfer-fee-schedule";
 
 /**
  * What a payer sends so the recipient's balance rises by `net`: the gross transfer amount and the
@@ -32,6 +23,12 @@ export interface TransferFeeQuote {
   net: bigint;
   gross: bigint;
   fee: bigint;
+  /**
+   * Whether the mint has a `TransferFeeConfig`, so the transfer states its fee
+   * (`TransferCheckedWithFee`) even when it is zero: a fee that starts before the transfer lands
+   * then fails it on chain instead of withholding part of `net`.
+   */
+  pinned: boolean;
 }
 
 const ONE_IN_BASIS_POINTS = 10_000n;
@@ -82,7 +79,7 @@ export function quoteTransferFeeFor(schedule: TransferFee, net: bigint): Transfe
   if (gross - fee !== net) {
     throw internalError(`Transfer fee inverse did not round-trip for ${net}`);
   }
-  return { net, gross, fee };
+  return { net, gross, fee, pinned: true };
 }
 
 function isFeeFree(fee: TransferFee): boolean {
@@ -97,7 +94,7 @@ function isFeeFree(fee: TransferFee): boolean {
 const SCHEDULE_TTL_MS = 5 * 60_000;
 const scheduleCache = new BoundedLruMap<
   string,
-  { expiresAt: number; schedule: Promise<TransferFeeSchedule | null> }
+  { expiresAtMs: number; schedule: Promise<TransferFeeSchedule | null> }
 >(256);
 
 async function readTransferFeeSchedule(mint: Address): Promise<TransferFeeSchedule | null> {
@@ -109,11 +106,7 @@ async function readTransferFeeSchedule(mint: Address): Promise<TransferFeeSchedu
   } catch {
     throw badRequest("Token mint account data is invalid");
   }
-  const config = unwrapOption(decoded.data.extensions)?.find(
-    (extension) => extension.__kind === "TransferFeeConfig"
-  );
-  if (config === undefined || config.__kind !== "TransferFeeConfig") return null;
-  return { older: config.olderTransferFee, newer: config.newerTransferFee };
+  return transferFeeScheduleOf(unwrapOption(decoded.data.extensions));
 }
 
 /**
@@ -128,12 +121,12 @@ export function loadTransferFeeSchedule(
   const key = `${currentClusterScope().cluster}:${mint}`;
   const now = Date.now();
   const cached = scheduleCache.get(key);
-  if (cached !== undefined && cached.expiresAt > now) return cached.schedule;
+  if (cached !== undefined && cached.expiresAtMs > now) return cached.schedule;
   const schedule = readTransferFeeSchedule(mint).catch((error: unknown) => {
     if (scheduleCache.get(key)?.schedule === schedule) scheduleCache.delete(key);
     throw error;
   });
-  scheduleCache.set(key, { expiresAt: now + SCHEDULE_TTL_MS, schedule });
+  scheduleCache.set(key, { expiresAtMs: now + SCHEDULE_TTL_MS, schedule });
   return schedule;
 }
 
@@ -141,20 +134,23 @@ export function loadTransferFeeSchedule(
  * What a payer sends so the recipient receives exactly `net` base units of `mint` now. Reads the
  * current epoch only when the mint's two fee schedules differ.
  *
- * @param mint - The payment's mint.
- * @param tokenProgram - The mint's token program.
+ * @param mint - The payment's mint, its token program and, when read live, its fee schedule.
  * @param net - What the recipient must receive, in base units.
  * @returns The gross amount and fee; a mint without a fee in effect quotes `gross === net`.
  * @throws AppError `BAD_REQUEST` when the mint cannot be read or the gross does not fit in a u64.
  */
 export async function quoteTransferFee(
-  mint: Address,
-  tokenProgram: Address,
+  mint: Pick<PaymentMintFacts, "tokenProgram" | "transferFeeSchedule"> & { address: Address },
   net: bigint
 ): Promise<TransferFeeQuote> {
-  const schedule = await loadTransferFeeSchedule(mint, tokenProgram);
-  if (schedule === null || (isFeeFree(schedule.older) && isFeeFree(schedule.newer))) {
-    return { net, gross: net, fee: 0n };
+  // A mint read live already carries its schedule; only a catalogue mint reads it here.
+  const schedule =
+    mint.transferFeeSchedule !== undefined
+      ? mint.transferFeeSchedule
+      : await loadTransferFeeSchedule(mint.address, mint.tokenProgram);
+  if (schedule === null) return { net, gross: net, fee: 0n, pinned: false };
+  if (isFeeFree(schedule.older) && isFeeFree(schedule.newer)) {
+    return { net, gross: net, fee: 0n, pinned: true };
   }
   const sameFee =
     schedule.older.transferFeeBasisPoints === schedule.newer.transferFeeBasisPoints &&
@@ -164,35 +160,51 @@ export async function quoteTransferFee(
   return quoteTransferFeeFor(transferFeeForEpoch(schedule, epoch), net);
 }
 
+/** A payment request's transfer terms: what the recipient receives and what the payer sends. */
+export interface PaymentRequestTransferTerms {
+  /** The SPL transfer's fee quote; undefined for SOL, which carries no transfer fee. */
+  quote: TransferFeeQuote | undefined;
+  /** What the payer's transfer debits, in base units: the quote's gross, or the SOL amount. */
+  debit: bigint;
+  decimals: number;
+  /** The fee in UI units, or null when none is charged. */
+  fee: string | null;
+  /** What the payer sends in UI units: the requested amount plus `fee`. */
+  payerAmount: string;
+}
+
 /**
- * A payment request's transfer as its payer sends it: for an SPL request, the mint's fee quote for
- * the requested amount and that fee and gross in the mint's decimals; nothing for SOL.
+ * A payment request's transfer as its payer sends it now.
  *
  * @param request - The request's token and requested (net) amount.
- * @returns The quote, and the fee and gross as decimal strings, or all null for a SOL request.
+ * @returns The quote and its fee and payer total in the mint's decimals.
  * @throws AppError `BAD_REQUEST` when the mint is refused or cannot be read.
  */
 export async function quotePaymentRequestTransfer(request: {
   token: string;
   amount: string;
-}): Promise<{
-  transferFee: TransferFeeQuote | undefined;
-  fee: string | null;
-  gross: string | null;
-}> {
-  if (request.token === SOL_MINT) return { transferFee: undefined, fee: null, gross: null };
+}): Promise<PaymentRequestTransferTerms> {
   const mintAddress = assertValidAddress(request.token, "token");
   const mint = await loadPaymentMint(mintAddress);
-  const transferFee = await quoteTransferFee(
-    mintAddress,
-    mint.tokenProgram,
+  if (request.token === SOL_MINT) {
+    return {
+      quote: undefined,
+      debit: mint.toBaseUnits(request.amount),
+      decimals: mint.decimals,
+      fee: null,
+      payerAmount: request.amount,
+    };
+  }
+  const quote = await quoteTransferFee(
+    { ...mint, address: mintAddress },
     mint.toBaseUnits(request.amount)
   );
-  if (transferFee.fee === 0n) return { transferFee, fee: null, gross: null };
   return {
-    transferFee,
-    fee: formatDecimalAmount(transferFee.fee, mint.decimals),
-    gross: formatDecimalAmount(transferFee.gross, mint.decimals),
+    quote,
+    debit: quote.gross,
+    decimals: mint.decimals,
+    fee: quote.fee === 0n ? null : formatDecimalAmount(quote.fee, mint.decimals),
+    payerAmount: formatDecimalAmount(quote.gross, mint.decimals),
   };
 }
 

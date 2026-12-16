@@ -20,10 +20,10 @@ function respondWith(status: string, solanaPayUrl: string | null) {
     );
 }
 
-function renderWatch(status: "awaiting_payment" | "paid", payable: boolean) {
+function renderWatch(status: "awaiting_payment" | "paid", solanaPayUrl: string | null) {
   return render(
     <SWRConfig value={{ provider: () => new Map() }}>
-      <PayStatusWatch statusUrl={STATUS_URL} status={status} payable={payable} />
+      <PayStatusWatch statusUrl={STATUS_URL} status={status} solanaPayUrl={solanaPayUrl} />
     </SWRConfig>
   );
 }
@@ -42,7 +42,7 @@ afterEach(() => {
 describe("PayStatusWatch", () => {
   it("redraws the page once an open link is paid, reading the API from the browser, then stops", async () => {
     const fetchMock = respondWith("paid", PAY_URL);
-    renderWatch("awaiting_payment", true);
+    renderWatch("awaiting_payment", PAY_URL);
 
     // The page's own read is the first; the watch waits its interval before reading again.
     expect(fetchMock).not.toHaveBeenCalled();
@@ -58,7 +58,7 @@ describe("PayStatusWatch", () => {
 
   it("keeps reading, without redrawing, while the link stays open", async () => {
     const fetchMock = respondWith("awaiting_payment", PAY_URL);
-    renderWatch("awaiting_payment", true);
+    renderWatch("awaiting_payment", PAY_URL);
 
     await vi.advanceTimersByTimeAsync(20_000);
 
@@ -68,7 +68,7 @@ describe("PayStatusWatch", () => {
 
   it("redraws an open link once the API stops offering a way to pay it (HOO-2009)", async () => {
     respondWith("awaiting_payment", null);
-    renderWatch("awaiting_payment", true);
+    renderWatch("awaiting_payment", PAY_URL);
 
     await vi.advanceTimersByTimeAsync(10_000);
 
@@ -77,7 +77,16 @@ describe("PayStatusWatch", () => {
 
   it("redraws an unavailable link once the API offers a way to pay it again", async () => {
     respondWith("awaiting_payment", PAY_URL);
-    renderWatch("awaiting_payment", false);
+    renderWatch("awaiting_payment", null);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(dashboardRouter.refresh).toHaveBeenCalledOnce();
+  });
+
+  it("redraws an open link once the total it asks for changes", async () => {
+    respondWith("awaiting_payment", `${PAY_URL}?debit=1.530613`);
+    renderWatch("awaiting_payment", `${PAY_URL}?debit=1.515152`);
 
     await vi.advanceTimersByTimeAsync(10_000);
 
@@ -86,7 +95,7 @@ describe("PayStatusWatch", () => {
 
   it("reads a link that is no longer open no more", async () => {
     const fetchMock = respondWith("paid", PAY_URL);
-    renderWatch("paid", true);
+    renderWatch("paid", PAY_URL);
 
     await vi.advanceTimersByTimeAsync(30_000);
 
