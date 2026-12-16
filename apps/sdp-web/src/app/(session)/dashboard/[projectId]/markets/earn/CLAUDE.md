@@ -306,8 +306,8 @@ custody approval (the provider's instructions, its deadline in the viewer's
 zone, and its handoff when https), a wallet signature or the provider's
 settlement, or once the watch goes cold, it says the same in a toast that stays
 until it is updated or closed: sonner never times out or closes a loading toast.
-The browser's clock (`useClientNow`), not a read, closes an approval at its
-deadline (`approvalWindowClosed`, no link), since the toast outlives its watch.
+The review and toast share approval instructions and the HTTPS handoff. A
+browser timer closes the approval at its deadline, even after reads stop.
 A `wait` before dispatch is confirmed, or with an error, shows its reason
 instead of the deposit or payout note, and an error on unfinished work warns
 with its message over that reason, even once reads stop. Otherwise, once the
@@ -319,8 +319,8 @@ and closing it ends the watch. A shell that unmounts with none mounted again by
 the next task (the tab left every project) closes every followed toast, since no
 watch is left to finish one, while StrictMode's remount keeps them. While its
 toast loads, the record's verb for it spins (`useEarnSubmissionsMoving`) and
-keeps its words: the design reads Depositing, but a loading button never says
-"…ing".
+keeps its words. Intermediate redemptions spin Redeem. Other withdrawals spin
+Withdraw.
 
 ## Operations and recovery
 

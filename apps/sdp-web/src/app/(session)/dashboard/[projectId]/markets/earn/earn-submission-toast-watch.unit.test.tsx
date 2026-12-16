@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 
 import type { Operation } from "@sdp/types/operations";
-import { act, cleanup, render } from "@testing-library/react";
-import { type ExternalToast, toast } from "sonner";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { type ExternalToast, Toaster, toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
 import { EARN_OPERATION_WATCH_WINDOW_MS } from "@/lib/earn-operation-observer";
 import * as earnOperations from "@/lib/earn-operations";
 import { testEarnOperation } from "@/test/earn-operations";
+import { stubMatchMedia } from "@/test/media-queries";
 import { EarnSubmissionToastWatch } from "./earn-submission-toast-watch";
 import {
   announceEarnSubmission,
@@ -54,6 +55,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.clearAllMocks();
   resetEarnSubmissionsForTest();
 });
@@ -120,7 +122,7 @@ describe("Earn submission toast", () => {
       expect.objectContaining({
         id: TOAST_ID,
         description: "250 USDC is in Prime USDC, from Treasury.",
-        duration: 4_200,
+        duration: undefined,
         action: expect.objectContaining({ label: "View transaction" }),
       })
     );
@@ -157,7 +159,13 @@ describe("Earn submission toast", () => {
     expect(earnSubmissionsForTest()[0]?.moving).toBe(false);
   });
 
-  it("states the custody provider's instructions, and leaves the verb pressable", () => {
+  it("keeps the toast after opening custody and times out the confirmation on the toaster's timer", () => {
+    vi.useFakeTimers();
+    stubMatchMedia();
+    vi.mocked(toast.info).mockRestore();
+    vi.mocked(toast.success).mockRestore();
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const handoffUrl = "https://custody.example/transactions/provider-transaction";
     observed = testEarnOperation({
       status: "awaiting_signature",
       nextAction: {
@@ -165,20 +173,32 @@ describe("Earn submission toast", () => {
         provider: "Fireblocks",
         providerTransactionId: "provider-transaction",
         instructions: "Approve the deposit in the Fireblocks console.",
-        handoffUrl: "https://custody.example/transactions/provider-transaction",
+        handoffUrl,
       },
     });
-    renderWatch();
-    expect(toast.loading).not.toHaveBeenCalled();
-    expect(toast.info).toHaveBeenCalledExactlyOnceWith(
-      "Depositing 250 USDC",
-      expect.objectContaining({
-        id: TOAST_ID,
-        description: "Approve the deposit in the Fireblocks console.",
-        action: expect.objectContaining({ label: "Open Fireblocks" }),
-      })
-    );
+    announceEarnSubmission(submission);
+    const { rerender } = render(watch(), {
+      wrapper: ({ children }) => (
+        <>
+          <Toaster duration={1_500} />
+          {children}
+        </>
+      ),
+    });
+    act(() => vi.advanceTimersByTime(0));
+    fireEvent.click(screen.getByRole("button", { name: "Open Fireblocks" }));
+    expect(open).toHaveBeenCalledWith(handoffUrl, "_blank", "noopener,noreferrer");
+    act(() => vi.advanceTimersByTime(2_000));
+    expect(screen.getByText("Approve the deposit in the Fireblocks console.")).toBeDefined();
     expect(earnSubmissionsForTest()[0]?.moving).toBe(false);
+
+    observed = testEarnOperation({ status: "completed" });
+    rerender(watch());
+    act(() => vi.advanceTimersByTime(0));
+    expect(screen.getByText("Deposit confirmed")).toBeDefined();
+    act(() => vi.advanceTimersByTime(2_000));
+    expect(screen.queryByText("Deposit confirmed")).toBeNull();
+    expect(earnSubmissionsForTest()).toEqual([]);
   });
 
   it("dates the custody approval, then closes it at its deadline by the clock alone", () => {
@@ -203,7 +223,10 @@ describe("Earn submission toast", () => {
     );
 
     // No read changes the work: the browser's clock alone closes the window.
-    act(() => vi.advanceTimersByTime(60_000));
+    const renders = watched.mock.calls.length;
+    act(() => vi.advanceTimersByTime(59_999));
+    expect(watched).toHaveBeenCalledTimes(renders);
+    act(() => vi.advanceTimersByTime(1));
     expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
       "Depositing 250 USDC",
       expect.objectContaining({

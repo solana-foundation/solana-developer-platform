@@ -45,19 +45,19 @@ describe("Earn submissions", () => {
     const { result } = renderHook(() =>
       useEarnSubmissionsMoving("strategy-kamino", new Set(["position-1"]))
     );
-    expect(result.current).toEqual({ deposit: false, withdraw: false });
+    expect(result.current).toEqual({ deposit: false, withdraw: false, redeem: false });
 
     act(() => announceEarnSubmission(submission(deposit())));
-    expect(result.current).toEqual({ deposit: true, withdraw: false });
+    expect(result.current).toEqual({ deposit: true, withdraw: false, redeem: false });
 
     act(() => announceEarnSubmission(submission(withdrawal())));
-    expect(result.current).toEqual({ deposit: true, withdraw: true });
+    expect(result.current).toEqual({ deposit: true, withdraw: true, redeem: false });
 
     act(() => markEarnSubmissionMoving("deposit-1", false));
-    expect(result.current).toEqual({ deposit: false, withdraw: true });
+    expect(result.current).toEqual({ deposit: false, withdraw: true, redeem: false });
 
     act(() => endEarnSubmission("withdrawal-1"));
-    expect(result.current).toEqual({ deposit: false, withdraw: false });
+    expect(result.current).toEqual({ deposit: false, withdraw: false, redeem: false });
   });
 
   it("leaves another strategy's verbs alone", () => {
@@ -66,6 +66,6 @@ describe("Earn submissions", () => {
     const { result } = renderHook(() =>
       useEarnSubmissionsMoving("strategy-steakhouse", new Set(["position-2"]))
     );
-    expect(result.current).toEqual({ deposit: false, withdraw: false });
+    expect(result.current).toEqual({ deposit: false, withdraw: false, redeem: false });
   });
 });

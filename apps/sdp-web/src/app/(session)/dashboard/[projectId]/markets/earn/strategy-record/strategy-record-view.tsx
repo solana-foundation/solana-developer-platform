@@ -713,10 +713,11 @@ function StrategyRecordBody({
   const openVerb = sectionToggle(section);
   const sectionOpen = section !== null;
   // A deposit or withdrawal this tab submitted, while SDP moves it: its verb spins.
-  const { deposit: depositMoving, withdraw: withdrawMoving } = useEarnSubmissionsMoving(
-    strategy.id,
-    positionIds
-  );
+  const {
+    deposit: depositMoving,
+    withdraw: withdrawMoving,
+    redeem: redeemMoving,
+  } = useEarnSubmissionsMoving(strategy.id, positionIds);
   const actions = useMemo(() => {
     if (!canWrite) return undefined;
     // The actions show with the record, and closed to deposits they wait on the holdings for a
@@ -733,6 +734,7 @@ function StrategyRecordBody({
         pending={sectionPending}
         sectionOpen={sectionOpen}
         withdrawing={withdrawing}
+        redeemMoving={redeemMoving}
         withdrawMoving={withdrawMoving}
       />
     );
@@ -752,6 +754,7 @@ function StrategyRecordBody({
     toggle,
     withdrawing,
     withdrawMoving,
+    redeemMoving,
   ]);
   usePreloadSections(canWrite && ready);
 
@@ -955,6 +958,7 @@ function StrategyRecordActions({
   sectionOpen,
   withdrawing,
   withdrawMoving,
+  redeemMoving,
 }: {
   canDeposit: boolean;
   /** Why the strategy takes no deposit: the band's word, and its sentence behind the (i). */
@@ -972,6 +976,7 @@ function StrategyRecordActions({
   withdrawing: boolean;
   /** SDP is moving a withdrawal this tab submitted from one of the strategy's positions. */
   withdrawMoving: boolean;
+  redeemMoving: boolean;
 }) {
   const t = useTranslations();
   const redeems = exits.some(({ parSource }) => parSource === "intermediate");
@@ -981,7 +986,7 @@ function StrategyRecordActions({
   return (
     <div className="flex items-center gap-2">
       {redeems ? (
-        <RecordToggleButton {...toggle} loading={withdrawMoving} verb="redeem">
+        <RecordToggleButton {...toggle} loading={redeemMoving} verb="redeem">
           {t("DashboardMarkets.treasury.redeemIntermediate")}
         </RecordToggleButton>
       ) : null}

@@ -1,12 +1,12 @@
 "use client";
 
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
-import { toast } from "sonner";
+import { type ExternalToast, toast } from "sonner";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { EARN_OPERATION_WATCH_WINDOW_MS } from "@/lib/earn-operation-observer";
 import { useEarnOperation } from "@/lib/earn-operations";
-import { useClientNow } from "@/lib/use-client-now";
+import { useCustodyApprovalWindow } from "./earn-custody-approval";
 import { earnDepositOutcome, earnWithdrawOutcome } from "./earn-section-outcome";
 import { type EarnSubmissionToast, earnSubmissionToast } from "./earn-submission-toast";
 import {
@@ -15,12 +15,6 @@ import {
   endEarnSubmission,
   markEarnSubmissionMoving,
 } from "./earn-submissions";
-
-/** How long sonner shows a toast that ends a watch: the toaster's own default. */
-const SETTLED_TOAST_MS = 4_200;
-
-/** How often the watch reads the clock, which closes a custody approval at its deadline. */
-const APPROVAL_CLOCK_MS = 1_000;
 
 /** Whether the work's own watch still reads it, rather than only project-change hints. */
 function useLiveWatch(): boolean {
@@ -45,23 +39,36 @@ function toastDescription({ note, detail }: EarnSubmissionToast): ReactNode {
 
 function showToast(id: string, shown: EarnSubmissionToast, onDismiss: () => void): void {
   const { action } = shown;
-  const options = {
+  const options: ExternalToast = {
     id,
     description: toastDescription(shown),
-    // A toast that waits stays until it is updated or closed; one that ends a watch times out.
-    duration: shown.final ? SETTLED_TOAST_MS : Number.POSITIVE_INFINITY,
+    // Sonner merges updates by id. Clear the previous Infinity to inherit the toaster timer.
+    duration: shown.stage === "final" ? undefined : Number.POSITIVE_INFINITY,
     action: action
       ? {
           label: action.label,
-          onClick: () => {
+          onClick: (event) => {
+            if (shown.stage !== "final") event.preventDefault();
             window.open(action.href, "_blank", "noopener,noreferrer");
           },
         }
       : undefined,
     onDismiss,
   };
-  if (shown.kind === "loading") toast.loading(shown.title, options);
-  else toast[shown.kind](shown.title, options);
+  switch (shown.stage) {
+    case "moving":
+      toast.loading(shown.title, options);
+      break;
+    case "waiting":
+      toast.info(shown.title, options);
+      break;
+    case "attention":
+      toast.warning(shown.title, options);
+      break;
+    case "final":
+      toast[shown.kind](shown.title, options);
+      break;
+  }
 }
 
 /**
@@ -85,7 +92,6 @@ export function EarnSubmissionToastWatch({
   const t = useTranslations();
   const locale = useLocale();
   const timeZone = useTimeZone();
-  const now = useClientNow(APPROVAL_CLOCK_MS);
   const accepted = submission.operation;
   const operationId = accepted.id;
   const toastId = earnSubmissionToastId(operationId);
@@ -99,17 +105,22 @@ export function EarnSubmissionToastWatch({
   const live = useLiveWatch();
   // The error the record reads as "Status could not be refreshed": the observer stopped reading
   // the work, or its reads fail.
-  const readFailed = Boolean(error);
+  const status = error ? "unavailable" : live ? "live" : "cold";
   const observed = operation ?? accepted;
   const context = { ...submission.names, locale, t };
   const outcome =
     accepted.intent.kind === "earn.deposit"
       ? earnDepositOutcome(observed, context)
       : earnWithdrawOutcome(observed, context);
+  const approvalWindow = useCustodyApprovalWindow(
+    !elsewhere && outcome?.tone === "pending" && observed.nextAction?.type === "sign_in_provider"
+      ? observed.nextAction.expiresAt
+      : undefined
+  );
   const shown =
     outcome === undefined
       ? undefined
-      : earnSubmissionToast(observed, outcome, { live, readFailed, now }, { t, locale, timeZone });
+      : earnSubmissionToast(observed, outcome, { status, approvalWindow }, { t, locale, timeZone });
   const lastShown = useRef<string | null>(null);
   // `shown` is rebuilt every render; its words decide whether sonner hears of it again.
   const shownKey = shown === undefined ? null : JSON.stringify(shown);
@@ -119,12 +130,12 @@ export function EarnSubmissionToastWatch({
       endEarnSubmission(operationId);
       return;
     }
-    markEarnSubmissionMoving(operationId, shown.kind === "loading");
+    markEarnSubmissionMoving(operationId, shown.stage === "moving");
     if (lastShown.current !== key) {
       lastShown.current = key;
       showToast(toastId, shown, () => endEarnSubmission(operationId));
     }
-    if (shown.final) endEarnSubmission(operationId);
+    if (shown.stage === "final") endEarnSubmission(operationId);
   });
   useEffect(() => {
     sync(elsewhere, shownKey);

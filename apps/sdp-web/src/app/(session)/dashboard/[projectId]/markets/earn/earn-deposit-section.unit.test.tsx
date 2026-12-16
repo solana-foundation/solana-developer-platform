@@ -1210,15 +1210,21 @@ describe("Earn deposit outcome", () => {
     expect(mocks.onClose).toHaveBeenCalledOnce();
   });
 
-  it("keeps the section open with its error when the submission is refused", async () => {
+  it.each([
+    ["its answer is lost", new Error("Response outcome unknown")],
+    [
+      "the API refuses it",
+      new EarnApiError(409, "CONFLICT", "The deposit is no longer available."),
+    ],
+  ] as const)("keeps the section open with the submission error when %s", async (_case, error) => {
     const user = userEvent.setup();
     mocks.deposit.mockResolvedValue(directDeposit());
-    mocks.submit.mockRejectedValue(new Error("Response outcome unknown"));
+    mocks.submit.mockRejectedValueOnce(error);
     renderDeposit();
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
     await user.click(await screen.findByRole("button", { name: "Deposit 10 USDC" }));
-    expect(screen.getByText("Response outcome unknown")).toBeDefined();
+    expect(screen.getByText(error.message)).toBeDefined();
     expect(earnSubmissionsForTest()).toEqual([]);
     expect(mocks.onClose).not.toHaveBeenCalled();
   });

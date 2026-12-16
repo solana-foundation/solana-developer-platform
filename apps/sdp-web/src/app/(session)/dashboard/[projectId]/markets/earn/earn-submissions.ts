@@ -122,7 +122,7 @@ export function useEarnSubmissions(): readonly EarnSubmission[] {
 
 /**
  * Whether SDP is moving a deposit into the strategy, or a withdrawal from one of its positions,
- * that this tab submitted: the record's Deposit or Withdraw spins while it does.
+ * that this tab submitted. Redeeming intermediate tokens has its own record action.
  *
  * @param strategyId - The record's strategy.
  * @param positionIds - Its positions, which a withdrawal names.
@@ -131,17 +131,21 @@ export function useEarnSubmissions(): readonly EarnSubmission[] {
 export function useEarnSubmissionsMoving(
   strategyId: string,
   positionIds: ReadonlySet<string>
-): { deposit: boolean; withdraw: boolean } {
+): { deposit: boolean; withdraw: boolean; redeem: boolean } {
   const followed = useEarnSubmissions();
   let deposit = false;
   let withdraw = false;
+  let redeem = false;
   for (const { operation, moving } of followed) {
     if (!moving) continue;
     const { intent } = operation;
     if (intent.kind === "earn.deposit" && intent.strategyId === strategyId) deposit = true;
-    if (intent.kind === "earn.withdraw" && positionIds.has(intent.positionId)) withdraw = true;
+    if (intent.kind === "earn.withdraw" && positionIds.has(intent.positionId)) {
+      if (intent.amount.kind === "intermediate") redeem = true;
+      else withdraw = true;
+    }
   }
-  return { deposit, withdraw };
+  return { deposit, withdraw, redeem };
 }
 
 /** Test seam: the submissions followed now. */

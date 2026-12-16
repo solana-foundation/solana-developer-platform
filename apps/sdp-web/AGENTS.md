@@ -115,8 +115,9 @@ for every flow it frames; both it and `Modal`'s entrance come from
 `@sdp/ui/motion` and stay off under reduced motion.
 
 A flow that lands on a record says how it went on that record, not in a toast.
-Earn's deposit and withdraw sections never leave their record and hand accepted
-work to a toast as they close (`markets/earn/CLAUDE.md`, Submission toasts). A
+On Earn strategy records, Deposit and Withdraw hand accepted work to a toast
+as they close. Withdraw from the holdings table does the same
+(`markets/earn/CLAUDE.md`, Submission toasts). A
 toast shown from a flow sits above its footer (`--app-toast-offset-bottom`);
 once the flow navigates away it drops to the toaster's 16px corner, under the
 pointer that pressed the primary action and over the record's own actions, and

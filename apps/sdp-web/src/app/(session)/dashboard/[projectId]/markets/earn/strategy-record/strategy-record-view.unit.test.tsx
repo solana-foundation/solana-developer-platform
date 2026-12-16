@@ -525,7 +525,28 @@ describe("EarnStrategyRecord", () => {
     expect(verbsDisabled()).toEqual([false, false]);
   });
 
-  it("spins the verb SDP is moving work through, keeping its words, until it stops", () => {
+  it.each([
+    { verb: "Withdraw", other: "Redeem", amount: { kind: "all" } },
+    {
+      verb: "Redeem",
+      other: "Withdraw",
+      amount: { kind: "intermediate", mint: USDC, value: "10" },
+    },
+  ] as const)("spins only $verb while the submission is moving", ({ verb, other, amount }) => {
+    mocks.summary = summary({
+      balances: {
+        positions: [
+          position({
+            parIntermediate: {
+              mint: USDC,
+              amount: "10",
+              withdrawableAmount: "10",
+              tokenValue: "10",
+            },
+          }),
+        ],
+      },
+    });
     const names = { strategy: "Steakhouse USDC", provider: "kamino", wallet: "Treasury" };
     announceEarnSubmission({
       projectId: "prj_test_sandbox",
@@ -533,7 +554,7 @@ describe("EarnStrategyRecord", () => {
         id: "withdrawal-1",
         kind: "earn.withdraw",
         status: "submitted",
-        intent: { kind: "earn.withdraw", positionId: "position-1", amount: { kind: "all" } },
+        intent: { kind: "earn.withdraw", positionId: "position-1", amount },
       }),
       names,
       moving: true,
@@ -548,12 +569,13 @@ describe("EarnStrategyRecord", () => {
     renderRecord();
     const busy = (name: RegExp) =>
       headerActions().getByRole("button", { name }).getAttribute("aria-busy") === "true";
-    expect(busy(/^Withdraw/)).toBe(true);
+    expect(busy(new RegExp(`^${verb}`))).toBe(true);
+    expect(busy(new RegExp(`^${other}`))).toBe(false);
     expect(busy(/^Deposit/)).toBe(false);
 
     // Waiting on a person or the provider, or once its watch goes cold, the verb is free again.
     act(() => markEarnSubmissionMoving("withdrawal-1", false));
-    expect(busy(/^Withdraw/)).toBe(false);
+    expect(busy(new RegExp(`^${verb}`))).toBe(false);
   });
 
   it("shows the rate alone where nothing is held, open to deposits", () => {
