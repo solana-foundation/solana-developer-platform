@@ -40,13 +40,13 @@ const transfer = (assetId: string) => ({
   headers: { "idempotency-key": TRANSFER.externalTxId },
 });
 
-function holdFirstRead(t: TestContext, held: string, later: unknown[]) {
+function holdFirstRead(t: TestContext, held: string, later: string) {
   const events = new EventEmitter();
   let reads = 0;
   const app = createForwardApp(t, {
     answer: async ({ method }) => {
       if (method === "POST") return Response.json({ id: "submitted" });
-      if (++reads > 1) return Response.json(later);
+      if (++reads > 1) return new Response(later);
       events.emit("reading");
       await once(events, "resume");
       return new Response(held);
@@ -212,7 +212,7 @@ it("shares a cold read and discards the cached decision after expiry", async (t)
 });
 
 it("uses the newer preparation catalogue when an earlier lookup returns late", async (t) => {
-  const { app, reading, resume } = holdFirstRead(t, JSON.stringify([USDC]), [USDG]);
+  const { app, reading, resume } = holdFirstRead(t, JSON.stringify([USDC]), JSON.stringify([USDG]));
   const payment = app.send(DEVNET, transfer(USDC.id));
   await reading;
   const refreshed = await app.send(LIST);
@@ -227,7 +227,7 @@ it("uses the newer preparation catalogue when an earlier lookup returns late", a
 });
 
 it("keeps the newer preparation catalogue when an earlier preparation read returns late", async (t) => {
-  const { app, reading, resume } = holdFirstRead(t, "[]", [USDC]);
+  const { app, reading, resume } = holdFirstRead(t, "[]", JSON.stringify([USDC]));
   const older = app.send(LIST);
   await reading;
   assert.equal((await app.send(LIST)).status, 200);
@@ -241,7 +241,7 @@ it("keeps the newer preparation catalogue when an earlier preparation read retur
 });
 
 it("keeps a newer lookup's catalogue when an earlier preparation read returns late", async (t) => {
-  const { app, reading, resume } = holdFirstRead(t, "[]", [USDC]);
+  const { app, reading, resume } = holdFirstRead(t, "[]", JSON.stringify([USDC]));
   const older = app.send(LIST);
   await reading;
   assert.equal((await app.send(DEVNET, transfer(USDC.id))).status, 200);
@@ -255,7 +255,7 @@ it("keeps a newer lookup's catalogue when an earlier preparation read returns la
 });
 
 it("keeps the newer preparation catalogue when an earlier preparation read fails late", async (t) => {
-  const { app, reading, resume } = holdFirstRead(t, "not json", [USDC]);
+  const { app, reading, resume } = holdFirstRead(t, "not json", JSON.stringify([USDC]));
   const older = app.send(LIST);
   await reading;
   assert.equal((await app.send(LIST)).status, 200);
@@ -282,4 +282,19 @@ it("reads the catalogue again before refusing an asset added since this instance
   assert.equal((await instanceX.send(LIST)).status, 200);
   assert.equal((await instanceY.send(DEVNET, transfer(USDC.id))).status, 200);
   assert.deepEqual(methods, ["GET", "POST", "GET", "GET", "POST"]);
+});
+
+it("refuses an overtaken lookup when the newer read kept no catalogue", async (t) => {
+  const { app, reading, resume } = holdFirstRead(t, JSON.stringify([USDC]), "not json");
+  const payment = app.send(DEVNET, transfer(USDC.id));
+  await reading;
+  assert.equal((await app.send(LIST)).status, 502);
+  resume();
+  const response = await payment;
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "sdp_safe_proxy_asset_catalogue_unavailable" });
+  assert.deepEqual(
+    app.calls.map((c) => c.method),
+    ["GET", "GET"]
+  );
 });
