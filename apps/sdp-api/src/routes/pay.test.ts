@@ -1326,7 +1326,7 @@ describe("Public payment request routes", () => {
       const mint = syntheticAddress(356);
 
       /** Serves `mint` with `bps` basis points of fee, and the payer's funded token account. */
-      async function serveFeeMint(bps: number) {
+      async function serveFeeMint(bps: number, decimals = 6) {
         resetTransferFeeScheduleCache();
         const payerAta = await associatedTokenAddress(address(TEST_SOLANA_ADDRESSES.wallet2), mint);
         respondMintAccounts(rpc, {
@@ -1334,7 +1334,7 @@ describe("Public payment request routes", () => {
             [
               mint,
               {
-                decimals: 6,
+                decimals,
                 extensions: [
                   transferFeeConfig({ transferFeeBasisPoints: bps, maximumFee: 1_000_000n }),
                 ],
@@ -1437,6 +1437,34 @@ describe("Public payment request routes", () => {
           payerAmount: "1.5",
           solanaPayUrl: expect.stringContaining(encodeURIComponent("?debit=1.5")),
         });
+      });
+
+      it("accepts the exact link it generates for a mint at high precision", async () => {
+        stubSponsorship();
+        await serveFeeMint(100, 39);
+        const request = await createAwaitingTokenPaymentRequest(SANDBOX_REQUEST_WALLET, mint);
+        await getDb(env)
+          .prepare("UPDATE payment_requests SET amount = ? WHERE id = ?")
+          .bind(`0.${"0".repeat(38)}1`, request.id)
+          .run();
+
+        const view = z
+          .object({ payerAmount: z.string(), solanaPayUrl: z.string() })
+          .parse(await (await app.request(`/pay/${request.public_token}`, {}, env)).json());
+        expect(view.payerAmount).toBe(`0.${"0".repeat(38)}2`);
+        const link = new URL(decodeURIComponent(view.solanaPayUrl.slice("solana:".length)));
+
+        const response = await app.request(
+          `${link.pathname}${link.search}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ account: TEST_SOLANA_ADDRESSES.wallet2 }),
+          },
+          env
+        );
+
+        expect(response.status).toBe(200);
       });
 
       it("refuses a malformed debit at the route", async () => {
