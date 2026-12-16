@@ -12,6 +12,10 @@ import {
 } from "@/test/helpers/migration-db";
 
 const first = "0302_credential_secret_references.sql";
+const preflight = readFileSync(
+  path.join(MIGRATIONS_DIR, "../preflight/0302_credential_projects.sql"),
+  "utf8"
+);
 const add = readFileSync(path.join(MIGRATIONS_DIR, first), "utf8");
 const validate = readFileSync(
   path.join(MIGRATIONS_DIR, "0303_validate_credential_secret_references.sql"),
@@ -81,6 +85,65 @@ it("stops before dropping a legacy payload or reinterpreting a retirement", asyn
     "secret_retirements_backend_check"
   );
 });
+
+for (const { table, secret, beforeDrop, afterDrop } of [
+  {
+    table: "provider_credentials",
+    secret: "cred",
+    beforeDrop: "provider_credentials_secret_reference_check",
+    afterDrop: "provider_credentials_secret_location_check",
+  },
+  {
+    table: "secret_retirements",
+    secret: "old",
+    beforeDrop: "secret_retirements_reference_check",
+    afterDrop: "secret_retirements_reference_check",
+  },
+]) {
+  function setProjects(parent: string, version: string) {
+    return client.query(`UPDATE ${table} SET secret_ref = $1, secret_version_ref = $2`, [
+      `projects/${parent}/secrets/${secret}`,
+      `projects/${version}/secrets/${secret}/versions/1`,
+    ]);
+  }
+
+  it.each([
+    ["example", "another"],
+    ["123", "456"],
+  ])(
+    `${table} rejects projects %s and %s on existing rows and new writes`,
+    async (parent, version) => {
+      await setProjects(parent, version);
+      await client.query(add);
+      await expectSqlstate(client, () => client.query(validate), CHECK_VIOLATION, beforeDrop);
+      await setProjects(parent, parent);
+      await client.query(validate);
+      await expectSqlstate(client, () => setProjects(parent, version), CHECK_VIOLATION, beforeDrop);
+      await client.query(drop);
+      await expectSqlstate(client, () => setProjects(parent, version), CHECK_VIOLATION, afterDrop);
+    }
+  );
+
+  it(`checks both spellings in ${table} against the rollout project`, async () => {
+    await client.query(
+      "SET LOCAL sdp.project_id = 'example'; SET LOCAL sdp.project_number = '123'"
+    );
+    await setProjects("123", "example");
+    await client.query(preflight);
+    await setProjects("example", "456");
+    await expectSqlstate(client, () => client.query(preflight), CHECK_VIOLATION);
+    await setProjects("another", "123");
+    await expectSqlstate(client, () => client.query(preflight), CHECK_VIOLATION);
+  });
+
+  it(`${table} accepts the ID and number in either order`, async () => {
+    await setProjects("123", "example");
+    await client.query(add);
+    await client.query(validate);
+    await client.query(drop);
+    await setProjects("example", "123");
+  });
+}
 
 it("preserves references and closes the gap between validation and the column drops", async () => {
   await client.query(add);

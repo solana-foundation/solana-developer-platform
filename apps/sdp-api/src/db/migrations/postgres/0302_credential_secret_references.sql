@@ -3,6 +3,18 @@
 -- it forbids ciphertext on any row that passes the new reference check.
 -- A legacy encrypted_db row must stop validation, never lose its payload.
 -- Add without scanning under the ALTER lock. Validate separately in 0303.
+
+-- Two IDs or two numbers must agree. Only the rollout preflight can verify
+-- that an ID and a number both name the configured Secret Manager project.
+CREATE FUNCTION sdp_secret_projects_compatible(parent_project TEXT, version_project TEXT)
+RETURNS BOOLEAN
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
+AS $$
+    SELECT parent_project = version_project
+        OR (parent_project ~ '^[a-z][a-z0-9-]{4,28}[a-z0-9]$' AND version_project ~ '^[1-9][0-9]{0,24}$')
+        OR (version_project ~ '^[a-z][a-z0-9-]{4,28}[a-z0-9]$' AND parent_project ~ '^[1-9][0-9]{0,24}$')
+$$;
+
 ALTER TABLE provider_credentials
     ADD CONSTRAINT provider_credentials_secret_reference_check CHECK (
         (source = 'runtime' AND secret_ref IS NULL AND secret_version_ref IS NULL)
@@ -15,8 +27,10 @@ ALTER TABLE provider_credentials
             AND (status NOT IN ('pending', 'active') OR secret_version_ref IS NOT NULL)
             AND (secret_version_ref IS NULL OR (
                 secret_version_ref ~ '^projects/[^/]+/secrets/[^/]+/versions/[1-9][0-9]*$'
-                -- Google can spell the project by number instead of ID.
                 AND split_part(secret_version_ref, '/', 4) = split_part(secret_ref, '/', 4)
+                AND sdp_secret_projects_compatible(
+                    split_part(secret_ref, '/', 2), split_part(secret_version_ref, '/', 2)
+                )
             ))
         )
     ) NOT VALID,
@@ -84,5 +98,8 @@ ALTER TABLE secret_retirements
         AND (secret_ref IS NULL OR (
             secret_ref ~ '^projects/[^/]+/secrets/[^/]+$'
             AND split_part(secret_version_ref, '/', 4) = split_part(secret_ref, '/', 4)
+            AND sdp_secret_projects_compatible(
+                split_part(secret_ref, '/', 2), split_part(secret_version_ref, '/', 2)
+            )
         ))
     ) NOT VALID;
