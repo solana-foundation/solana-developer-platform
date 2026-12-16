@@ -55,30 +55,44 @@ type Fireblocks = Extract<ProviderCredential, { provider: "fireblocks" }>;
 
 /** Only derived identifiers survive a read. Every transfer still loads its credential. */
 export class FireblocksAssets {
-  private readonly cached = new Map<string, { ids: ReadonlySet<string>; expiresAtMs: number }>();
+  private readonly cached = new Map<
+    string,
+    { ids: ReadonlySet<string> | null; ticket: number; expiresAtMs: number }
+  >();
   private readonly pending = new Map<string, Promise<ReadonlySet<string>>>();
+  private issuedTicket = 0;
+  private evictedTicket = 0;
 
-  private remember(key: string, ids: ReadonlySet<string>) {
+  ticket() {
+    this.issuedTicket += 1;
+    return this.issuedTicket;
+  }
+
+  private settle(key: string, ticket: number, ids: ReadonlySet<string> | null) {
+    if (ticket <= (this.cached.get(key)?.ticket ?? this.evictedTicket)) return false;
     this.cached.delete(key);
-    if (ids.size > MAX_CACHED_IDS_PER_CATALOGUE) return;
     if (this.cached.size >= MAX_CATALOGUES) {
-      const oldest = this.cached.keys().next();
-      if (!oldest.done) this.cached.delete(oldest.value);
+      const oldest = this.cached.entries().next();
+      if (!oldest.done) {
+        this.cached.delete(oldest.value[0]);
+        this.evictedTicket = Math.max(this.evictedTicket, oldest.value[1].ticket);
+      }
     }
-    this.cached.set(key, { ids, expiresAtMs: Date.now() + CATALOGUE_TTL_MS });
+    const kept = ids !== null && ids.size <= MAX_CACHED_IDS_PER_CATALOGUE ? ids : null;
+    this.cached.set(key, { ids: kept, ticket, expiresAtMs: Date.now() + CATALOGUE_TTL_MS });
+    return true;
   }
 
   /** Payment preparation already reads the catalogue. Relay its original bytes. */
-  async observe(workspace: Workspace, response: Response) {
+  async observe(workspace: Workspace, ticket: number, response: Response) {
+    if (response.status !== 200) return response.body;
     const key = cacheKey(workspace);
     try {
       const bytes = await catalogueBytes(response);
-      // A fresh preparation read supersedes any earlier cold lookup still in flight.
-      this.pending.delete(key);
-      this.remember(key, transferIds(bytes, workspace.cluster));
+      this.settle(key, ticket, transferIds(bytes, workspace.cluster));
       return bytes;
     } catch {
-      this.cached.delete(key);
+      this.settle(key, ticket, null);
       throw badGateway();
     }
   }
@@ -86,13 +100,15 @@ export class FireblocksAssets {
   private async lookup(workspace: Workspace, credential: Fireblocks, timeoutMs: number) {
     const path = FIREBLOCKS_SUPPORTED_ASSETS_PATH;
     try {
+      const headers = await authHeaders(credential, path, "");
+      const ticket = this.ticket();
       const response = await fetch(`https://${workspace.host}${path}`, {
         method: "GET",
-        headers: await authHeaders(credential, path, ""),
+        headers,
         redirect: "manual",
         signal: AbortSignal.timeout(Math.min(timeoutMs, LOOKUP_TIMEOUT_MS)),
       });
-      return transferIds(await catalogueBytes(response), workspace.cluster);
+      return { ticket, ids: transferIds(await catalogueBytes(response), workspace.cluster) };
     } catch {
       throw assetCatalogueUnavailable();
     }
@@ -101,19 +117,14 @@ export class FireblocksAssets {
   private catalogue(workspace: Workspace, credential: Fireblocks, timeoutMs: number) {
     const key = cacheKey(workspace);
     const cached = this.cached.get(key);
-    if (cached && cached.expiresAtMs > Date.now()) return cached.ids;
+    if (cached?.ids && cached.expiresAtMs > Date.now()) return cached.ids;
     const pending = this.pending.get(key);
     if (pending) return pending;
 
     const read = this.lookup(workspace, credential, timeoutMs)
-      .then((ids) => {
-        if (this.pending.get(key) !== read) {
-          const newer = this.cached.get(key);
-          if (!newer) throw assetCatalogueUnavailable();
-          return newer.ids;
-        }
-        this.remember(key, ids);
-        return ids;
+      .then(({ ticket, ids }) => {
+        if (this.settle(key, ticket, ids)) return ids;
+        return this.cached.get(key)?.ids ?? ids;
       })
       .finally(() => {
         if (this.pending.get(key) === read) this.pending.delete(key);

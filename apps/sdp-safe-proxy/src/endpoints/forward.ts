@@ -177,6 +177,12 @@ async function forwardHeaders(
   return headers;
 }
 
+function catalogueTicket(assets: FireblocksAssets, credential: ProviderCredential, target: string) {
+  return credential.provider === "fireblocks" && target === FIREBLOCKS_SUPPORTED_ASSETS_PATH
+    ? assets.ticket()
+    : null;
+}
+
 export function forwardRoutes(options: ForwardOptions): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const assets = new FireblocksAssets();
@@ -242,6 +248,7 @@ export function forwardRoutes(options: ForwardOptions): Hono<AppEnv> {
     }
 
     const headers = await forwardHeaders(c.req, endpoint, credential, target, body);
+    const ticket = catalogueTicket(assets, credential, target);
     let answer: Response;
     try {
       answer = await fetch(`https://${match.host}${target}`, {
@@ -259,11 +266,7 @@ export function forwardRoutes(options: ForwardOptions): Hono<AppEnv> {
     const contentType = answer.headers.get("content-type");
     if (contentType !== null) answerHeaders.set("content-type", contentType);
     const answerBody =
-      credential.provider === "fireblocks" &&
-      target === FIREBLOCKS_SUPPORTED_ASSETS_PATH &&
-      answer.status === 200
-        ? await assets.observe(workspace, answer)
-        : answer.body;
+      ticket === null ? answer.body : await assets.observe(workspace, ticket, answer);
     return new Response(answerBody, { status: answer.status, headers: answerHeaders });
   });
 
