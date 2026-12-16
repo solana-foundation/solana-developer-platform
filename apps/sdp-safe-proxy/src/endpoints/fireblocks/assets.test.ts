@@ -17,7 +17,7 @@ import {
   VERSION_2,
 } from "@/test/helpers/credential-store";
 import { TRANSFER } from "@/test/helpers/fireblocks-bodies";
-import { createForwardApp } from "@/test/helpers/forward-app";
+import { createForwardApp, type ProviderCall } from "@/test/helpers/forward-app";
 
 const DEVNET = "/fireblocks/devnet/v1/transactions";
 const LIST = `/fireblocks/devnet${FIREBLOCKS_SUPPORTED_ASSETS_PATH}`;
@@ -113,7 +113,7 @@ it("refuses unlisted, ambiguous and non-Solana assets before submission", async 
   }
   assert.deepEqual(
     app.calls.map((c) => c.method),
-    ["GET"]
+    ["GET", "GET", "GET", "GET", "GET", "GET", "GET"]
   );
 });
 
@@ -222,7 +222,7 @@ it("uses the newer preparation catalogue when an earlier lookup returns late", a
   assert.equal((await app.send(DEVNET, transfer(USDC.id))).status, 403);
   assert.deepEqual(
     app.calls.map((c) => c.method),
-    ["GET", "GET"]
+    ["GET", "GET", "GET"]
   );
 });
 
@@ -266,4 +266,20 @@ it("keeps the newer preparation catalogue when an earlier preparation read fails
     app.calls.map((c) => c.method),
     ["GET", "GET", "POST"]
   );
+});
+
+it("reads the catalogue again before refusing an asset added since this instance cached it", async (t) => {
+  const catalogue: Array<typeof USDC | typeof USDG> = [USDG];
+  const methods: string[] = [];
+  const answer = ({ method }: ProviderCall) => {
+    methods.push(method);
+    return method === "GET" ? Response.json(catalogue) : Response.json({ id: "submitted" });
+  };
+  const instanceY = createForwardApp(t, { answer });
+  const instanceX = createForwardApp(t, { answer });
+  assert.equal((await instanceY.send(DEVNET, transfer(USDG.id))).status, 200);
+  catalogue.push(USDC);
+  assert.equal((await instanceX.send(LIST)).status, 200);
+  assert.equal((await instanceY.send(DEVNET, transfer(USDC.id))).status, 200);
+  assert.deepEqual(methods, ["GET", "POST", "GET", "GET", "POST"]);
 });
