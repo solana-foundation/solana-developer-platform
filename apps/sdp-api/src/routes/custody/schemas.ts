@@ -5,6 +5,8 @@
 import { CUSTODY_PROVIDERS, WALLET_FAUCET_ASSETS } from "@sdp/types/custody";
 import { z } from "zod";
 
+import { walletSigningFields } from "@/services/custody/wallet-signing-mode";
+
 const custodyProviderSchema = z.enum(CUSTODY_PROVIDERS);
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -34,9 +36,16 @@ const walletCreationFields = {
     .default("transfer"),
 };
 
-export const createManagedWalletSchema = managedWalletOwnerSchema.extend(walletCreationFields);
+export const createManagedWalletSchema = managedWalletOwnerSchema.extend({
+  ...walletCreationFields,
+  signingMode: z.never().optional(),
+  privyOwnerId: z.never().optional(),
+});
 
-const createConnectionWalletSchema = connectionWalletOwnerSchema.extend(walletCreationFields);
+const createConnectionWalletSchema = connectionWalletOwnerSchema.extend({
+  ...walletCreationFields,
+  ...walletSigningFields,
+});
 
 export const createWalletSchema = z.union(
   [createManagedWalletSchema, createConnectionWalletSchema],

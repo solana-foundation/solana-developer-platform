@@ -331,6 +331,50 @@ describe("exact Custody Connection installation routes", () => {
     await clearKVStores(env);
   });
 
+  it("persists the reviewer quorum on the first wallet and clears pending settings", async () => {
+    const db = getDb(env);
+    await db.execute("UPDATE custody_connections SET setup_metadata=?::jsonb WHERE id=?", [
+      JSON.stringify({
+        pendingSigning: { signingMode: "approval_required", privyOwnerId: "quorum" },
+      }),
+      CONNECTION_ID,
+    ]);
+    const providerFetch = vi
+      .fn()
+      .mockResolvedValueOnce(privyJson({ data: [], next_cursor: null }, 200))
+      .mockResolvedValueOnce(
+        privyJson(
+          {
+            id: PRIVY_WALLET_ID,
+            address: PRIVY_WALLET_ADDRESS,
+            chain_type: "solana",
+            external_id: PRIVY_EXTERNAL_ID,
+            owner_id: "quorum",
+            additional_signers: [],
+          },
+          200
+        )
+      );
+    vi.stubGlobal("fetch", providerFetch);
+    const { app, token } = buildApp();
+    const response = await installationRequest(app, token, "complete", {
+      connectionId: CONNECTION_ID,
+      projectId: PROJECT_ID,
+    });
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(JSON.parse(providerFetch.mock.calls[1][1].body)).toMatchObject({ owner_id: "quorum" });
+    expect(
+      await db.queryOne(
+        "SELECT w.signing_mode,w.privy_owner_id,c.setup_metadata FROM custody_wallets w JOIN custody_connections c ON c.id=w.custody_connection_id WHERE c.id=?",
+        [CONNECTION_ID]
+      )
+    ).toMatchObject({
+      signing_mode: "approval_required",
+      privy_owner_id: "quorum",
+      setup_metadata: {},
+    });
+  });
+
   it("completes an exact Connection and replays terminal success out of channel beside an untouched Managed Config", async () => {
     const info = vi.spyOn(getLogger(), "info");
     await seedManagedWallet();

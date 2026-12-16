@@ -100,6 +100,24 @@ async function getIssuedTokens(request: SdpApiClient["request"]): Promise<Issued
 }
 
 type Translate = Awaited<ReturnType<typeof getTranslations>>;
+function supportsSignerCheck(wallet: CustodyWalletMetadataResponse["wallet"]) {
+  const { signingMode, provider } = wallet;
+  switch (signingMode) {
+    case "approval_required":
+      return false;
+    case "automated":
+    case undefined:
+      return (
+        provider !== undefined &&
+        isKnownCustodyProvider(provider) &&
+        getCustodyProviderEntry(provider).technicalCapabilities.supportsSynchronousSigning
+      );
+    default: {
+      const unreachable: never = signingMode;
+      throw new Error(`Unknown signing mode: ${unreachable}`);
+    }
+  }
+}
 type WalletConnectionRow = Awaited<ReturnType<typeof resolveWalletConnectionRow>>;
 /** What the page shows about the wallet itself, from its record and its connection's. */
 function toWalletPageView(
@@ -121,12 +139,11 @@ function toWalletPageView(
     providerName: provider
       ? formatCustodyProviderName(provider)
       : (wallet.provider ?? t("DashboardCustody.unknown")),
+    signingMode: wallet.signingMode,
     purposeLabel: formatWalletPurposeLabel(wallet.purpose, t),
     createdAt: wallet.createdAt ?? null,
     isRuntimeExecutionAllowed: wallet.isRuntimeExecutionAllowed,
-    supportsSignerCheck: provider
-      ? getCustodyProviderEntry(provider).technicalCapabilities.supportsSynchronousSigning
-      : !wallet.provider,
+    supportsSignerCheck: supportsSignerCheck(wallet),
     connection:
       connection === null ? null : { label: connection.label, href: connection.href ?? null },
     canManageCustody,

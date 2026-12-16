@@ -57,6 +57,7 @@ import { getLogger } from "@/runtime/logger";
 import { logEvent } from "@/runtime/money-path-events";
 import { assertSynchronousCustodyWallet } from "@/services/custody/execution-mode";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
+import { assertAutomatedWallet } from "@/services/custody/wallet-signing-mode";
 import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
 import { isDefiniteSubmissionError } from "@/services/sponsorship-submission";
 import type { CustodyWallet } from "@/services/stores/custody-config.store";
@@ -1045,6 +1046,7 @@ export async function resumeRecurringPayment(input: {
   idempotencyKey: string | null;
 }): Promise<PaymentRecurringPaymentRow> {
   const { recurringPayment } = input;
+  assertAutomatedWallet(input.sourceWallet);
   assertRecurringPaymentSourceWallet(recurringPayment, input.sourceWallet);
   if (recurringPayment.status === RECURRING_PAYMENT_LIFECYCLE_TRANSITIONS.resume.finalStatus) {
     return answerFinalLifecycle({

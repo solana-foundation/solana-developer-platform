@@ -286,6 +286,35 @@ describe("POST /internal/dashboard/custody/provider-credentials", () => {
     await clearKVStores(env);
   });
 
+  it("pins first-wallet approval settings to the credential submission key", async () => {
+    const { app, token } = buildApp();
+    const options = {
+      projectId: PROJECT_ID,
+      key: "submit-approval",
+      body: { ...VALID_BODY, signingMode: "approval_required", privyOwnerId: "quorum" },
+    };
+    const first = await submit(app, token, options);
+    expect(first.status).toBe(201);
+    const { data } = submissionSchema.parse(await first.json());
+    expect(await getConnectionForCredential(data.providerCredential.id)).toMatchObject({
+      setup_metadata: {
+        pendingSigning: { signingMode: "approval_required", privyOwnerId: "quorum" },
+      },
+    });
+    const changed = await submit(app, token, {
+      ...options,
+      body: { ...options.body, privyOwnerId: "different" },
+    });
+    expect(changed.status).toBe(409);
+    expect(await changed.json()).toMatchObject({
+      error: {
+        code: "CONFLICT",
+        message: "Idempotency key already used with different request payload",
+      },
+    });
+    expect(safeProxy.writes).toHaveLength(1);
+  });
+
   it("stores one pending credential and one pending project connection", async () => {
     const { app, token } = buildApp();
     const response = await submit(app, token, {

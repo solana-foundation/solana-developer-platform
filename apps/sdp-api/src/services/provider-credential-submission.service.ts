@@ -53,6 +53,7 @@ import {
   ProviderCredentialStore,
 } from "@/services/stores/provider-credential.store";
 import type { Env } from "@/types/env";
+import { validateSigningSetup, walletSigningSchema } from "./custody/wallet-signing-mode";
 
 const PRIVY_PREFLIGHT_QUOTA = { name: "privy-credential-preflight", actorMax: 5, orgMax: 20 };
 const UNFINISHED_INSTALLATION_MESSAGE =
@@ -173,6 +174,7 @@ async function submitProviderCredentialIntent(
   idempotencyKey: string,
   replacementConnectionId: string | null
 ): Promise<ProviderCredentialSubmissionResult> {
+  validateSigningSetup(input.provider, input, "transfer");
   const context = createSubmissionContext(c, input, idempotencyKey, replacementConnectionId);
   const replay = await loadReplay(context);
   if (replay) {
@@ -725,6 +727,7 @@ async function persistConnection(
       fireblocksVaultAccountId: connectionVaultAccountId(submission.input),
       requestDelayMs: submission.input.requestDelayMs,
       pendingWalletLabel: submission.input.walletLabel,
+      pendingSigning: walletSigningSchema.parse(submission.input),
       pendingFireblocksVaultIds: selectedVaultIds(submission.input),
       createdBy: submission.userId,
     });
@@ -739,6 +742,7 @@ async function persistConnection(
     fireblocksVaultAccountId: connectionVaultAccountId(submission.input),
     requestDelayMs: submission.input.requestDelayMs,
     pendingWalletLabel: submission.input.walletLabel,
+    pendingSigning: walletSigningSchema.parse(submission.input),
     pendingFireblocksVaultIds: selectedVaultIds(submission.input),
   });
   if (!updated) {
@@ -905,6 +909,7 @@ async function buildProviderCredentialSubmissionFingerprint(params: {
       provider: params.input.provider,
       requestDelayMs: params.input.requestDelayMs,
       walletLabel: params.input.walletLabel,
+      ...walletSigningSchema.parse(params.input),
       fireblocksVaultAccountIds: selectedVaultIds(params.input),
       fields: params.input.fields,
     })

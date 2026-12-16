@@ -4,6 +4,7 @@ import { createPaymentRecurringPaymentsRepository } from "@/db/repositories/repo
 import { internalError } from "@/lib/errors";
 import { createTenantScope } from "@/lib/tenant-scope";
 import { assertSynchronousCustodyWallet } from "@/services/custody/execution-mode";
+import { assertAutomatedWallet } from "@/services/custody/wallet-signing-mode";
 import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
 import type { CustodyWallet } from "@/services/stores/custody-config.store";
 import type { Env } from "@/types/env";
@@ -36,6 +37,7 @@ export async function createRecurringPayment(input: {
     projectId: input.projectId,
     custodyWalletId: input.sourceWallet.id,
   });
+  assertAutomatedWallet(input.sourceWallet);
   const [tokenMint, destination] = await Promise.all([
     assertRecurringPaymentTerms({
       token: input.token,

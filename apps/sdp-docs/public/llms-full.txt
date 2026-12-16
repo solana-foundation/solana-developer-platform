@@ -857,6 +857,13 @@ Create a custody wallet, check its balances, and use API key grants to control w
 
 See the [Wallets API reference](/docs/reference/api/wallets) for request and response details.
 
+## Signing mode
+
+A Privy BYOK wallet can report the signing mode requested when it was created. An
+`approval_required` wallet cannot sign directly or fund a recurring payment.
+An `automated` wallet can request direct signatures, subject to the provider’s
+rules. An omitted mode keeps the existing provider behavior.
+
 ## Provider policy checks
 
 For supported BYOK wallets, the connection and wallet detail pages show
@@ -3054,6 +3061,14 @@ Any of:
 
     Custody Connection (BYOK) that owns the new wallet.
 
+  - **`signingMode`** · `string` · one of `automated`, `approval_required`
+
+    Requested signing mode for a Privy BYOK wallet. Omit to keep provider defaults. Approval requires a transfer wallet and prevents recurring payments and direct signing. Automated requests remain subject to provider controls.
+
+  - **`privyOwnerId`** · `string` · pattern `^[a-zA-Z0-9_-]{1,128}$`
+
+    Required only for Privy approval wallets. The ID of the customer reviewer quorum that will own the wallet.
+
   - **`label`** · `string` · max length 100 · example `Mint authority wallet`
 
     Optional label for the new wallet.
@@ -3085,6 +3100,10 @@ Any of:
       - **`provider`** · `string` · example `privy`
 
         Wallet signing provider.
+
+      - **`signingMode`** · `string` · one of `automated`, `approval_required`
+
+        Signing mode requested for this wallet, when set. The provider still decides whether to allow each operation.
 
       - **`isRuntimeExecutionAllowed`** · `boolean` · required · example `true`
 
@@ -3343,6 +3362,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
       - **`provider`** · `string` · example `privy`
 
         Wallet signing provider.
+
+      - **`signingMode`** · `string` · one of `automated`, `approval_required`
+
+        Signing mode requested for this wallet, when set. The provider still decides whether to allow each operation.
 
       - **`isRuntimeExecutionAllowed`** · `boolean` · required · example `true`
 
@@ -3977,6 +4000,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
         Wallet signing provider.
 
+      - **`signingMode`** · `string` · one of `automated`, `approval_required`
+
+        Signing mode requested for this wallet, when set. The provider still decides whether to allow each operation.
+
       - **`isRuntimeExecutionAllowed`** · `boolean` · required · example `true`
 
         Whether SDP currently permits attempting runtime execution through this wallet's owner. This is request-time admission, not Provider health or a success guarantee.
@@ -4221,6 +4248,10 @@ Update wallet request body.
       - **`provider`** · `string` · example `privy`
 
         Wallet signing provider.
+
+      - **`signingMode`** · `string` · one of `automated`, `approval_required`
+
+        Signing mode requested for this wallet, when set. The provider still decides whether to allow each operation.
 
       - **`isRuntimeExecutionAllowed`** · `boolean` · required · example `true`
 
@@ -41127,6 +41158,13 @@ before creating the wallet.
 ![Privy provider setup with example credentials and a masked secret](/images/go-to-mainnet/04-connect-privy.png)
 
 The first wallet in a provider account is a transfer wallet.
+
+For your own Privy account, choose how the wallet handles signing.
+
+- **Automated** lets SDP request signatures directly, subject to your provider controls. Set spending and destination rules before funding the wallet. Choosing this mode does not configure a policy.
+- **Requires approval** makes your [Privy reviewer quorum](https://docs.privy.io/controls/dashboard/overview) the wallet owner. Enter its ID before creating the wallet. Check the quorum members and threshold in Privy. Use this wallet for individual transfers only. Recurring payments, batches and other direct signing operations require a different wallet.
+
+When creating a Privy wallet with the API, send `connectionId`, `signingMode` and, for approval, `privyOwnerId`. Omit the signing fields to keep the previous behavior. You cannot change a wallet’s mode by editing its label.
 
 ### 5. Create more wallets
 

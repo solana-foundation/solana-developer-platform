@@ -73,6 +73,7 @@ import { resolveSourceTokenAccountOrAta } from "@/routes/payments/token-accounts
 import { getLogger } from "@/runtime/logger";
 import { assertSynchronousCustodyWallet } from "@/services/custody/execution-mode";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
+import { assertAutomatedWallet } from "@/services/custody/wallet-signing-mode";
 import { parseU64String } from "@/services/payment-operation.service";
 import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
 import { loadPaymentMint, parseStaticPaymentAmount } from "@/services/payments/token-amount";
@@ -350,6 +351,7 @@ async function resolveRecurringPaymentUpdate(input: {
     !input.recoveringStaleUpdate &&
     finalSourceWallet.id !== input.recurringPayment.source_custody_wallet_id
   ) {
+    assertAutomatedWallet(finalSourceWallet);
     await assertSynchronousCustodyWallet(input.env, {
       organizationId: input.organizationId,
       projectId: input.projectId,

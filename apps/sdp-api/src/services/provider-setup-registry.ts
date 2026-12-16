@@ -60,7 +60,10 @@ const privyCredentialFieldsSchema = z
   })
   .strict();
 
+import { walletSigningFields } from "@/services/custody/wallet-signing-mode";
+
 const privyCredentialSetupBaseSchema = z.object({
+  ...walletSigningFields,
   provider: z.literal("privy"),
   requestDelayMs: z.number().int().min(0).max(3000).optional(),
   walletLabel: z.string().trim().min(1).max(100).optional(),
