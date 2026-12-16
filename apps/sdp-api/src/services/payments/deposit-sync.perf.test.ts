@@ -107,7 +107,7 @@ async function seed(): Promise<{ busyWallet: string; signatures: string[] }> {
               'sigperf' || p || '_' || i,
               CASE WHEN i % 10 = 0 THEN now() - (i || ' seconds')::interval END,
               CASE WHEN i % 10 = 0 THEN 0 END,
-              to_char((now() - (i || ' seconds')::interval) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+              sdp_format_timestamp(now() - (i || ' seconds')::interval),
               sdp_iso_now()
          FROM generate_series(0, ?) AS p, generate_series(0, ? - 1) AS i`,
         [
@@ -298,7 +298,9 @@ describe.skipIf(!process.env.SIM_PERF)("deposit sync load", () => {
 
     // p50s: p95 over a few samples on a shared machine is one outlier.
     expect(mark.p50).toBeLessThan(25);
-    expect(list.p50).toBeLessThan(sends.p50 * 1.5);
+    // Listing deposits against the same list without them, on the same table: the cost this
+    // change adds. The sends-only baseline is reported above but moves with the cache.
+    expect(list.p50).toBeLessThan(withoutDeposits.p50 * 1.25);
     expect(claim.p50).toBeLessThan(25);
     expect(owned.p50).toBeLessThan(25);
     expect(release.p50).toBeLessThan(25);

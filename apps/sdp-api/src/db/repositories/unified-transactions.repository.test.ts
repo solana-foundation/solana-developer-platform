@@ -17,6 +17,7 @@ import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
+import type { SummarizeUnifiedTransactionsInput } from "./unified-transactions.repository";
 import { createPostgresUnifiedTransactionsRepository } from "./unified-transactions.repository.postgres";
 
 const PROJECT = "prj_unified_transactions";
@@ -451,13 +452,13 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
   describe("summarize", () => {
     const USDC = wellKnownMint("USDC", "devnet");
     const SOL = SOL_MINT;
-    const scope = {
+    const scope: SummarizeUnifiedTransactionsInput = {
       organizationId: TEST_ORG.id,
       projectId: PROJECT,
-      modules: ["payments"] as UnifiedTransactionModule[],
+      modules: ["payments"],
       excludedRampProviders: [],
       paymentKinds: PAYMENT_TRANSACTION_KINDS,
-      status: "succeeded" as const,
+      status: "succeeded",
       createdAtFrom: "2026-09-15T00:00:00.000Z",
     };
 
