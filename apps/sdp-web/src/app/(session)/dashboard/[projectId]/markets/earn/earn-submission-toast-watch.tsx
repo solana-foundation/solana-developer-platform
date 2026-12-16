@@ -8,7 +8,11 @@ import { EARN_OPERATION_WATCH_WINDOW_MS } from "@/lib/earn-operation-observer";
 import { useEarnOperation } from "@/lib/earn-operations";
 import { useCustodyApprovalWindow } from "./earn-custody-approval";
 import { earnDepositOutcome, earnWithdrawOutcome } from "./earn-section-outcome";
-import { type EarnSubmissionToast, earnSubmissionToast } from "./earn-submission-toast";
+import {
+  type EarnSubmissionToast,
+  type EarnSubmissionWatch,
+  earnSubmissionToast,
+} from "./earn-submission-toast";
 import {
   type EarnSubmission,
   earnSubmissionToastId,
@@ -16,14 +20,14 @@ import {
   markEarnSubmissionMoving,
 } from "./earn-submissions";
 
-/** Whether the work's own watch still reads it, rather than only project-change hints. */
-function useLiveWatch(): boolean {
-  const [live, setLive] = useState(true);
+/** The watch cools once its polling window ends. A failed read takes precedence at either stage. */
+function useWatchStatus(readFailed: boolean): EarnSubmissionWatch["status"] {
+  const [stage, setStage] = useState<"live" | "cold">("live");
   useEffect(() => {
-    const timer = window.setTimeout(() => setLive(false), EARN_OPERATION_WATCH_WINDOW_MS);
+    const timer = window.setTimeout(() => setStage("cold"), EARN_OPERATION_WATCH_WINDOW_MS);
     return () => window.clearTimeout(timer);
   }, []);
-  return live;
+  return readFailed ? "unavailable" : stage;
 }
 
 /** The note under the toast's title, and its second line on one of its own. */
@@ -102,10 +106,7 @@ export function EarnSubmissionToastWatch({
     undefined,
     !elsewhere
   );
-  const live = useLiveWatch();
-  // The error the record reads as "Status could not be refreshed": the observer stopped reading
-  // the work, or its reads fail.
-  const status = error ? "unavailable" : live ? "live" : "cold";
+  const status = useWatchStatus(Boolean(error));
   const observed = operation ?? accepted;
   const context = { ...submission.names, locale, t };
   const outcome =
