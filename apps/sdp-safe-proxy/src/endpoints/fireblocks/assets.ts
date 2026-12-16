@@ -114,10 +114,13 @@ export class FireblocksAssets {
     }
   }
 
+  private cachedIds(key: string) {
+    const cached = this.cached.get(key);
+    return cached?.ids && cached.expiresAtMs > Date.now() ? cached.ids : null;
+  }
+
   private catalogue(workspace: Workspace, credential: Fireblocks, timeoutMs: number) {
     const key = cacheKey(workspace);
-    const cached = this.cached.get(key);
-    if (cached?.ids && cached.expiresAtMs > Date.now()) return cached.ids;
     const pending = this.pending.get(key);
     if (pending) return pending;
 
@@ -141,6 +144,7 @@ export class FireblocksAssets {
   ) {
     if (assetId === CUSTODY_CLUSTER_CONFIG[workspace.cluster].fireblocks.nativeAsset) return;
     if (FIREBLOCKS_NATIVE_ASSET.safeParse(assetId).success) throw forbidden("body_not_allowed");
+    if (this.cachedIds(cacheKey(workspace))?.has(assetId)) return;
     const ids = await this.catalogue(workspace, credential, timeoutMs);
     if (!ids.has(assetId)) throw forbidden("body_not_allowed");
   }
