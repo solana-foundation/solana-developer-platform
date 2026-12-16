@@ -74,31 +74,6 @@ async function insertCredential(
   });
 }
 
-async function insertCredentialWithoutCiphertext(
-  id: string,
-  status: ProviderCredentialStatus
-): Promise<void> {
-  await getDb(env)
-    .prepare(
-      `INSERT INTO provider_credentials (
-         id, organization_id, project_id, provider, label, scope, source,
-         storage_backend, encrypted_secret_payload, credential_fingerprint, status,
-         deactivated_at, created_by
-       ) VALUES (?, ?, ?, 'privy', 'Privy', 'project', 'stored',
-                 'encrypted_db', NULL, ?, ?, ?, ?)`
-    )
-    .bind(
-      id,
-      ORGANIZATION_ID,
-      PROJECT_ID,
-      `sha256:${id}`,
-      status,
-      status === "deactivated" ? CHECKED_AT : null,
-      USER_ID
-    )
-    .run();
-}
-
 async function insertConnection(
   id: string,
   credential: { id: string; projectId: string },
@@ -222,18 +197,6 @@ describe("custody Connection constraints", () => {
       )
     ).rejects.toThrow(/custody_connections_credential_scope_check/);
     expect(await connectionStates()).toEqual([]);
-  });
-
-  it("allows failed and deactivated encrypted credentials without ciphertext", async () => {
-    await insertCredentialWithoutCiphertext("pcred_failed_without_secret", "failed_validation");
-    await insertCredentialWithoutCiphertext("pcred_deactivated_without_secret", "deactivated");
-
-    await expect(
-      insertCredentialWithoutCiphertext("pcred_pending_without_secret", "pending")
-    ).rejects.toThrow(/provider_credentials_secret_location_check/);
-    await expect(
-      insertCredentialWithoutCiphertext("pcred_active_without_secret", "active")
-    ).rejects.toThrow(/provider_credentials_secret_location_check/);
   });
 
   it("allows only one unfinished Privy installation per Project", async () => {

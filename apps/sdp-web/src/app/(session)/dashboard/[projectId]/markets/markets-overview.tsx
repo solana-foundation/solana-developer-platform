@@ -33,6 +33,7 @@ import {
 import { RecordBlock, RecordStack } from "@/components/refresh-record";
 import { TokenMark } from "@/components/token-mark";
 import { ActionTile } from "@/components/ui/action-tile";
+import { UsdCountUp } from "@/components/usd-count-up";
 import { useCanWrite, useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
@@ -97,7 +98,6 @@ import {
   type MarketsTile,
   marketsOverviewTiles,
 } from "./markets-overview-layout";
-import { UsdCountUp } from "./usd-count-up";
 
 /** Where each tile goes and what it says. Withdraw opens Strategies, where each position's is. */
 const TILES = {

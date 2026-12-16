@@ -1,36 +1,35 @@
+import { readFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { CustodyProvider, ProviderCredentialStatus } from "@sdp/types/custody";
 import type { PaymentRequestStatus } from "@sdp/types/payments";
-import { Client } from "pg";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { runPostgresMigrations } from "@/scripts/lib/run-postgres-migrations.mjs";
-import { testCredentialFingerprint } from "@/test/helpers/custody-connections";
-import { adminDatabaseUrl as databaseUrl, env } from "@/test/helpers/env";
+import type { Client } from "pg";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { applyPostgresMigration } from "@/scripts/lib/run-postgres-migrations.mjs";
 import {
   CHECK_VIOLATION,
   expectSqlstate,
   FK_VIOLATION,
+  MIGRATIONS_DIR,
   NOT_NULL_VIOLATION,
+  openDatabaseBefore,
   RAISE_EXCEPTION,
   seedCounterparty,
   seedCustomerLink,
   seedOrgProject,
 } from "@/test/helpers/migration-db";
-import { seedTestDatabase } from "@/test/mocks/db";
-import { restorePreCounterpartyProviderAccountsScopeSchema } from "./counterparty-provider-accounts-scope-schema";
-import {
-  PROJECT_ID_NOT_NULL_MIGRATION,
-  restorePreProjectIdNotNullSchema,
-} from "./project-id-not-null-schema";
 
-const migrationsDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "postgres");
+const PROJECT_ID_NOT_NULL_MIGRATION = "0129_project_id_not_null.sql";
+const sql = readFileSync(path.join(MIGRATIONS_DIR, PROJECT_ID_NOT_NULL_MIGRATION), "utf8");
 const seededAt = "2026-01-01T00:00:00.000Z";
 const organizationSecretRef = "projects/p/secrets/pcred_0129_org_gcp";
 const organizationSecretVersionRef = `${organizationSecretRef}/versions/1`;
 const projectSecretRef = "projects/p/secrets/pcred_0129_project_gcp";
 const projectSecretVersionRef = `${projectSecretRef}/versions/1`;
 let client: Client;
+
+function migrate() {
+  return applyPostgresMigration({ client, migrationFile: PROJECT_ID_NOT_NULL_MIGRATION, sql });
+}
 
 type CredentialScope = "organization" | "project";
 
@@ -119,15 +118,14 @@ async function seedEncryptedCredential(credential: {
   await client.query(
     `INSERT INTO provider_credentials (
        id, organization_id, project_id, provider, label, scope, source,
-       storage_backend, encrypted_secret_payload, credential_fingerprint, status, created_by
-     ) VALUES ($1, $2, $3, $4, $1, $5, 'stored', 'encrypted_db', 'test-only', $6, 'active', $7)`,
+       storage_backend, encrypted_secret_payload, status, created_by
+     ) VALUES ($1, $2, $3, $4, $1, $5, 'stored', 'encrypted_db', 'test-only', 'active', $6)`,
     [
       credential.id,
       credential.organizationId,
       credential.projectId,
       credential.provider,
       credential.scope,
-      testCredentialFingerprint(credential.provider, credential.id),
       credential.userId,
     ]
   );
@@ -146,8 +144,8 @@ async function seedGcpCredential(credential: {
   await client.query(
     `INSERT INTO provider_credentials (
        id, organization_id, project_id, provider, label, scope, source,
-       storage_backend, secret_ref, secret_version_ref, credential_fingerprint, status, created_by
-     ) VALUES ($1, $2, $3, 'privy', $1, $4, 'stored', 'gcp_secret_manager', $5, $6, $7, $8, $9)`,
+       storage_backend, secret_ref, secret_version_ref, status, created_by
+     ) VALUES ($1, $2, $3, 'privy', $1, $4, 'stored', 'gcp_secret_manager', $5, $6, $7, $8)`,
     [
       credential.id,
       credential.organizationId,
@@ -155,7 +153,6 @@ async function seedGcpCredential(credential: {
       credential.scope,
       credential.secretRef,
       credential.secretVersionRef,
-      testCredentialFingerprint("privy", credential.id),
       credential.status,
       credential.userId,
     ]
@@ -214,27 +211,15 @@ async function recordedMigrations(): Promise<{ version: string }[]> {
   return result.rows;
 }
 
-beforeAll(async () => {
-  client = new Client({ connectionString: databaseUrl });
-  await client.connect();
+beforeEach(async () => {
+  client = await openDatabaseBefore(PROJECT_ID_NOT_NULL_MIGRATION, { skipRepeatable: true });
 });
 
-afterAll(async () => {
+afterEach(async () => {
   await client.end();
 });
 
 describe("0129 project_id not null migration", () => {
-  beforeEach(async () => {
-    await seedTestDatabase(env);
-    await restorePreCounterpartyProviderAccountsScopeSchema(client);
-    await restorePreProjectIdNotNullSchema(client);
-  });
-
-  afterEach(async () => {
-    await seedTestDatabase(env);
-    await runPostgresMigrations({ databaseUrl, migrationsDir });
-  });
-
   it("deletes NULL-project payment requests, transfers, counterparties with their provider accounts, and reservations, and keeps project-owned rows", async () => {
     const tenant = await seedOrgProject(client, "0129_null_rows");
     await seedTransfer({
@@ -294,7 +279,7 @@ describe("0129 project_id not null migration", () => {
       projectId: tenant.projectId,
     });
 
-    await runPostgresMigrations({ databaseUrl, migrationsDir });
+    await migrate();
 
     expect({
       transfers: await idsOf("payment_transfers", tenant.organizationId),
@@ -325,7 +310,7 @@ describe("0129 project_id not null migration", () => {
       projectId: tenant.projectId,
     });
 
-    await runPostgresMigrations({ databaseUrl, migrationsDir });
+    await migrate();
 
     expect(await idsOf("sponsorship_budget_reservations", tenant.organizationId)).toEqual([
       "sbr_0129_orphan_kept",
@@ -347,7 +332,7 @@ describe("0129 project_id not null migration", () => {
       fulfilledByTransferId: "xfr_0129_fulfilled",
     });
 
-    await expect(runPostgresMigrations({ databaseUrl, migrationsDir })).rejects.toMatchObject({
+    await expect(migrate()).rejects.toMatchObject({
       code: FK_VIOLATION,
       constraint: "payment_requests_fulfilled_by_transfer_id_fkey",
     });
@@ -393,7 +378,7 @@ describe("0129 project_id not null migration", () => {
       secretVersionRef: projectSecretVersionRef,
     });
 
-    await runPostgresMigrations({ databaseUrl, migrationsDir });
+    await migrate();
 
     expect(await idsOf("provider_credentials", tenant.organizationId)).toEqual([
       "pcred_0129_project_gcp",
@@ -446,7 +431,7 @@ describe("0129 project_id not null migration", () => {
       secretVersionRef: organizationSecretVersionRef,
     });
 
-    await expect(runPostgresMigrations({ databaseUrl, migrationsDir })).rejects.toMatchObject({
+    await expect(migrate()).rejects.toMatchObject({
       code: RAISE_EXCEPTION,
       message: expect.stringContaining(
         "1 organization-scoped GCP credential(s) have a secret but no recorded version"
@@ -481,7 +466,7 @@ describe("0129 project_id not null migration", () => {
       secretVersionRef: null,
     });
 
-    await runPostgresMigrations({ databaseUrl, migrationsDir });
+    await migrate();
 
     expect({
       credentials: await idsOf("provider_credentials", tenant.organizationId),
@@ -512,7 +497,7 @@ describe("0129 project_id not null migration", () => {
       [tenant.organizationId, tenant.projectId, tenant.userId]
     );
 
-    await expect(runPostgresMigrations({ databaseUrl, migrationsDir })).rejects.toMatchObject({
+    await expect(migrate()).rejects.toMatchObject({
       code: FK_VIOLATION,
       message: expect.stringContaining('on table "helius_rings_connections"'),
     });
@@ -530,7 +515,7 @@ describe("0129 project_id not null migration", () => {
 
 describe("0129 project_id not null constraints", () => {
   beforeEach(async () => {
-    await seedTestDatabase(env);
+    await migrate();
     await client.query("BEGIN");
   });
 

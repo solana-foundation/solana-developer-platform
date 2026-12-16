@@ -97,6 +97,35 @@ describe("PayPage open requests", () => {
     expect(html).not.toContain("Payment unavailable");
   });
 
+  it("shows a token transfer fee and the payer's total at full precision", async () => {
+    fetchMock.mockResolvedValue(
+      Response.json({
+        ...openRequest,
+        transferFee: "0.000000001",
+        payerAmount: "1.500000001",
+        solanaPayUrl: "solana:https://sdp-api.test/pay/x/tx?debit=1.500000001",
+      })
+    );
+
+    const html = renderToStaticMarkup(await renderPage("AbCdEfGh12345-xy"));
+
+    expect(html).toContain("Token transfer fee");
+    expect(html).toContain("0.000000001");
+    expect(html).toContain("You pay");
+    expect(html).toContain("1.500000001");
+  });
+
+  it("shows no fee rows for a token without a transfer fee", async () => {
+    fetchMock.mockResolvedValue(
+      Response.json({ ...openRequest, solanaPayUrl: "solana:https://sdp-api.test/pay/x/tx" })
+    );
+
+    const html = renderToStaticMarkup(await renderPage("AbCdEfGh12345-xy"));
+
+    expect(html).not.toContain("Token transfer fee");
+    expect(html).not.toContain("You pay");
+  });
+
   it("draws no link for a Solana Pay URL outside the https and solana schemes", async () => {
     fetchMock.mockResolvedValue(
       Response.json({ ...openRequest, solanaPayUrl: "javascript:alert(1)" })
