@@ -127,7 +127,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
       description:
         direction === "deposit"
           ? "Prepares a deposit. Review [shares and fees](/docs/earn/deposits#review), including `terms.providerFee`, then follow `nextAction`. Keep the memo for [direct broadcasts](/docs/earn/deposits#broadcast-from-your-wallet)."
-          : "Prepares a withdrawal. The estimate already deducts any quoted provider fee or queue discount. If `nextAction.type` is `select_option`, choose a [route](/docs/earn/withdrawals#how-sdp-picks-the-route) from `terms.options` with `/refresh`. Keep the memo when the wallet [broadcasts an instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal).",
+          : "Prepares a withdrawal net of any quoted provider fee or queue discount. For `select_option`, pick a route from `terms.options` with `/refresh`. Keep the memo for [direct broadcasts](/docs/earn/withdrawals#broadcast-an-instant-withdrawal).",
       request: {
         headers: declaredIdempotencyHeaders({
           key: "required",

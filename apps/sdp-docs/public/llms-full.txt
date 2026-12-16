@@ -37053,13 +37053,13 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Prepare a withdrawal
 Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-withdrawal
 
-> Prepares a withdrawal.
+> Prepares a withdrawal net of any quoted provider fee or queue discount.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `POST /v1/earn/withdraw`
 
-The estimate already deducts any quoted provider fee or queue discount. If `nextAction.type` is `select_option`, choose a [route](/docs/earn/withdrawals#how-sdp-picks-the-route) from `terms.options` with `/refresh`. Keep the memo when the wallet [broadcasts an instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal).
+For `select_option`, pick a route from `terms.options` with `/refresh`. Keep the memo for [direct broadcasts](/docs/earn/withdrawals#broadcast-an-instant-withdrawal).
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
