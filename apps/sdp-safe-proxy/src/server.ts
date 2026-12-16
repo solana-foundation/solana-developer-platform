@@ -1,7 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { IDENTITY_TOKEN_REFETCH_AFTER_SECONDS } from "@sdp/metadata-server/caller";
 import { createGoogleIdentityKeys } from "@sdp/metadata-server/receiver";
-import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import { gcpProjectIdSchema, secretPrefixSchema } from "./credentials/ref";
 import { createSecretManagerStore, hostProjectNumber } from "./credentials/secret-manager";
@@ -53,10 +52,6 @@ await startSafeProxy(async () => {
     PORT: positiveInteger,
     K_REVISION: z.string().min(1),
     SDP_BUILD_SHA: z.string().min(1),
-    SAFE_PROXY_ALLOWED_CLUSTERS: z
-      .string()
-      .transform((value) => value.split(","))
-      .pipe(z.array(z.enum(SOLANA_CLUSTERS)).min(1)),
     SAFE_PROXY_AUDIENCE: z.url({ protocol: /^https$/ }),
     SAFE_PROXY_API_CALLER: z.email(),
     SAFE_PROXY_CRON_CALLER: z.email(),
@@ -73,7 +68,6 @@ await startSafeProxy(async () => {
   const keys = createGoogleIdentityKeys();
   return {
     loadCallerKeys: (signal) => loadGoogleIdentityKeys(keys, signal),
-    allowedClusters: cloud.SAFE_PROXY_ALLOWED_CLUSTERS,
     caller: googleCaller({
       audience: cloud.SAFE_PROXY_AUDIENCE,
       keys,

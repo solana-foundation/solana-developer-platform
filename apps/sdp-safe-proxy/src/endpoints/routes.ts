@@ -128,7 +128,6 @@ function credentialSource(
 }
 
 export function forwardRoutes(options: {
-  allowedClusters: readonly SolanaCluster[];
   caller: MiddlewareHandler<AppEnv>;
   credentials: ProviderCredentials;
   credentialStore: CredentialStore;
@@ -146,10 +145,7 @@ export function forwardRoutes(options: {
     if (target === null) throw notFound();
     const body = await c.req.text();
 
-    const match = matchEndpoint(
-      { provider, cluster, method: c.req.method, path: target, body },
-      options.allowedClusters
-    );
+    const match = matchEndpoint({ provider, cluster, method: c.req.method, path: target, body });
     if (!match.allowed) throw forbidden(match.code);
     const { endpoint } = match;
     requestLogEntry.provider = match.provider;

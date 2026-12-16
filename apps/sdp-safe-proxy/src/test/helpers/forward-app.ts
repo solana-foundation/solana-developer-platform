@@ -92,7 +92,6 @@ export interface ForwardAppOptions {
   answer?: (call: ProviderCall) => Response | Promise<Response>;
   caller?: AppDependencies["caller"];
   keys?: JWTVerifyGetKey;
-  allowedClusters?: AppDependencies["allowedClusters"];
   releaseChannel?: SdpReleaseChannel;
   credentials?: ProviderCredentials;
   credentialStore?: CredentialStore;
@@ -153,7 +152,6 @@ export function createForwardApp(t: TestContext, options: ForwardAppOptions = {}
 
   const app = createApp({
     isReady: () => true,
-    allowedClusters: options.allowedClusters ?? SOLANA_CLUSTERS,
     caller:
       options.caller ??
       googleCaller({

@@ -3,7 +3,7 @@ import { SDP_RELEASE_CHANNEL_NAMES } from "@sdp/types/release-channels";
 import type { MiddlewareHandler } from "hono";
 import { importPKCS8 } from "jose";
 import { z } from "zod";
-import { type AppDependencies, createApp } from "./app";
+import { createApp } from "./app";
 import type { CredentialStore } from "./credentials/store";
 import type { AppEnv } from "./middleware";
 import type { FireblocksCredential, PrivyCredential } from "./provider-auth";
@@ -11,7 +11,6 @@ import { inReleaseChannel, positiveInteger, readEnv } from "./utils";
 
 /** What an entry point decides: who may call, where it listens, and which credential store it holds. */
 export interface Runtime {
-  allowedClusters: AppDependencies["allowedClusters"];
   loadCallerKeys: ((signal: AbortSignal) => Promise<void>) | null;
   caller: MiddlewareHandler<AppEnv>;
   listensOn: { port: number; hostname?: string };
@@ -48,7 +47,6 @@ export async function startSafeProxy(runtime: () => Promise<Runtime>): Promise<v
   let ready = started.loadCallerKeys === null;
   const app = createApp({
     isReady: () => ready,
-    allowedClusters: started.allowedClusters,
     caller: started.caller,
     credentials: {
       fireblocks: inReleaseChannel("fireblocks", "managed") ? await fireblocksCredentials() : null,

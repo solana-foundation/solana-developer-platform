@@ -1,6 +1,7 @@
 import { SAFE_PROXY_PROVIDERS, type SafeProxyProvider } from "@sdp/types/safe-proxy";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
+import { deployment } from "@/deployment";
 import {
   type AllowedEndpoint,
   type EndpointResource,
@@ -135,15 +136,12 @@ function namedInBody(rule: z.ZodType<EndpointResource>, body: string): EndpointR
   return named.success ? named.data : null;
 }
 
-export function matchEndpoint(
-  request: ProviderRequest,
-  allowedClusters: readonly SolanaCluster[]
-): MatchResult {
+export function matchEndpoint(request: ProviderRequest): MatchResult {
   const provider = providerSchema.safeParse(request.provider);
   if (!provider.success) return { allowed: false, code: "provider_not_allowed" };
   const declared = PROVIDER_DECLARATIONS[provider.data];
 
-  const cluster = allowedClusters.find((name) => name === request.cluster);
+  const cluster = deployment.allowedClusters.find((name) => name === request.cluster);
   if (cluster === undefined) return { allowed: false, code: "cluster_not_allowed" };
   const host = declared.hosts[cluster];
   if (host === null) return { allowed: false, code: "cluster_not_allowed" };

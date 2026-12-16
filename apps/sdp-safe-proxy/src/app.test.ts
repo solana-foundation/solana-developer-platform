@@ -9,6 +9,7 @@ import {
   type SafeProxyProvider,
 } from "@sdp/types/safe-proxy";
 import { importSPKI, jwtVerify } from "jose";
+import { deployment } from "@/deployment";
 import { localCaller } from "@/middleware";
 import type { ProviderCredentials } from "@/provider-auth";
 import { SERVED_CLUSTER, servedHost } from "@/test/helpers/clusters";
@@ -123,7 +124,8 @@ for (const [name, status, error, path, request, app] of ownAnswers) {
 }
 
 it("a mainnet deployment serves mainnet and refuses devnet before credential lookup", async (t) => {
-  const { send, calls } = createForwardApp(t, { allowedClusters: ["mainnet-beta"] });
+  t.mock.property(deployment, "allowedClusters", ["mainnet-beta"]);
+  const { send, calls } = createForwardApp(t);
   const refused = await send("/fireblocks/devnet/v1/vault/accounts/1", {
     headers: { [SAFE_PROXY_CREDENTIAL_REF_HEADER]: "customer-ref" },
   });

@@ -1,4 +1,3 @@
-import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { Hono, type MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
@@ -11,7 +10,6 @@ import type { ProviderCredentials } from "./provider-auth";
 
 export interface AppDependencies {
   isReady: () => boolean;
-  allowedClusters: readonly SolanaCluster[];
   caller: MiddlewareHandler<AppEnv>;
   credentials: ProviderCredentials;
   credentialStore: CredentialStore;
