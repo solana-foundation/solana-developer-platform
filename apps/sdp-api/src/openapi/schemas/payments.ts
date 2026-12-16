@@ -903,7 +903,7 @@ export const createRecurringPaymentRequestSchema = createRecurringPaymentSchemaB
     }),
     firstCollectionAt: withOpenApi(createRecurringPaymentSchemaBase.shape.firstCollectionAt, {
       description:
-        "Optional first collection timestamp. Defaults to one billing period after activation.",
+        "Optional first collection timestamp. Defaults to one billing period after activation. If it has passed when activation finishes, the first collection moves to the first whole billing period after activation from this timestamp, keeping its time of day.",
       example: "2099-01-01T00:00:00.000Z",
     }),
     metadataUri: withOpenApi(createRecurringPaymentSchemaBase.shape.metadataUri, {
@@ -1027,9 +1027,10 @@ const paymentRecurringPaymentSchema = z
     firstCollectionAt: isoDateTimeSchema
       .nullable()
       .openapi({ description: "Requested first collection timestamp." }),
-    nextCollectionDueAt: isoDateTimeSchema
-      .nullable()
-      .openapi({ description: "Next due collection timestamp." }),
+    nextCollectionDueAt: isoDateTimeSchema.nullable().openapi({
+      description:
+        "Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.",
+    }),
     planId: z.string().nullable().openapi({ description: "Linked SDP subscription plan ID." }),
     subscriptionId: z.string().nullable().openapi({ description: "Linked SDP subscription ID." }),
     planPda: solanaAddressSchema.nullable().openapi({ description: "On-chain plan PDA." }),

@@ -92,8 +92,9 @@ The hourly `apps/sdp-api/src/cron/earn-catalogue-sync.ts` calls registered
 through `earn.repository.postgres.ts`. Provider failures are isolated. Do not
 seed rows that bypass this validation.
 
-Sync updates catalogue-owned fields. Operator `paused` and `deprecated` statuses
-survive later syncs. Delisting or pausing stops new deposits, while existing
+Sync updates catalogue-owned fields. A workflow pause survives delisting and
+relisting. Releasing it preserves any delisting or independent stop.
+Delisting or pausing stops new deposits, while existing
 positions retain their exit metadata. Never delete a strategy referenced by
 positions or movements. Deposit admission and withdrawal availability are
 separate policies.
@@ -393,6 +394,15 @@ fetching an input twice. Quotes and builds read every value-bearing input live.
 State before/after request counts when changing these paths.
 
 ## Hide and restore an offering
+
+For an operational pause, use **Back office operations** on `main`. Choose
+`pause`, the deployment, the catalogue environment, a strategy ID or provider
+ID, and a reason. To resume that scope, supply its latest pause run ID.
+Provider pauses cover newly indexed vaults too. Withdrawals remain open.
+See the [Earn catalogue runbook](https://github.com/solana-foundation/sdp-infra/blob/main/docs/runbooks/earn-catalogue.md#pause-or-resume-deposits)
+for approvals, audit evidence and the stage drill.
+
+To change the product shelf, edit its compiled policy.
 
 1. Change only the provider's entries in `EARN_SHELF`
    (`packages/sdp-types/src/earn-shelf.ts`): removing all of them hides the

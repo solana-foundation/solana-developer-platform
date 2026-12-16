@@ -116,6 +116,7 @@ export type ResourceType =
   | "custody_connection"
   | "earn_movement"
   | "earn_operation"
+  | "earn_strategy_pause"
   | "earn_vault_withdrawal_request"
   | "earn_provider_action"
   | "dvp_trade"

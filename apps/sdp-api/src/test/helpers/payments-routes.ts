@@ -5,6 +5,7 @@ import type { SponsorshipProviderConfiguration } from "@sdp/fee-payment/port";
 import { RAMP_PROVIDER_CLIENTS } from "@sdp/payments/ramps";
 import * as solanaRpc from "@sdp/rpc/solana";
 import { parseDecimalAmount } from "@sdp/solana/amount";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { getBase58Codec } from "@solana/codecs";
 import {
@@ -20,6 +21,7 @@ import { afterEach, beforeEach, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { SponsorshipBudgetRepository } from "@/db/repositories/sponsorship-budget.repository";
 import * as tokenAccounts from "@/routes/payments/token-accounts";
+import { subscriptionTransferEventCodec } from "@/services/payments/recurring-payments/collection";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { testApiKey } from "@/test/helpers/api-keys";
@@ -344,6 +346,11 @@ export async function seedCounterparty(params?: {
 export async function recurringCollectionTransactionForSignature(options: {
   signature: Signature;
   decimals: number;
+  /**
+   * End of the on-chain billing period the transfer event reports. Defaults to the end of the
+   * period, on the subscription's due-date grid, that contains the current time.
+   */
+  periodEndAt?: Date;
 }) {
   const row = await getDb(env)
     .prepare(
@@ -354,8 +361,10 @@ export async function recurringCollectionTransactionForSignature(options: {
               r.subscription_pda,
               r.destination_address,
               r.destination_token_account,
+              r.period_hours,
               s.subscription_authority_address,
-              s.subscriber_token_account
+              s.subscriber_token_account,
+              s.next_collection_due_at
          FROM payment_transfers t
          JOIN payment_recurring_payments r
            ON r.id = t.provider_data->>'recurringPaymentId'
@@ -384,8 +393,10 @@ export async function recurringCollectionTransactionForSignature(options: {
       subscription_pda: string;
       destination_address: string;
       destination_token_account: string | null;
+      period_hours: number;
       subscription_authority_address: string;
       subscriber_token_account: string;
+      next_collection_due_at: string | null;
     }>();
   if (!row) {
     return null;
@@ -408,6 +419,29 @@ export async function recurringCollectionTransactionForSignature(options: {
         mint: address(row.token),
       },
     });
+  if (row.next_collection_due_at === null) {
+    throw new Error("Recurring collection fixture has no stored due date to report a period for");
+  }
+  const periodMs = row.period_hours * 60 * 60 * 1000;
+  const dueMs = parseStoredTimestamp(row.next_collection_due_at);
+  const periodEndMs =
+    options.periodEndAt?.getTime() ??
+    dueMs + Math.max(1, Math.floor((Date.now() - dueMs) / periodMs) + 1) * periodMs;
+  const periodEndTs = BigInt(Math.floor(periodEndMs / 1000));
+  const eventData = subscriptionTransferEventCodec.encode({
+    subscription: address(row.subscription_pda),
+    plan: address(row.plan_pda),
+    delegator: address(row.source_address),
+    mint: address(row.token),
+    amount: amountBaseUnits,
+    periodStartTs: periodEndTs - BigInt(periodMs / 1000),
+    periodEndTs,
+    amountPulledInPeriod: amountBaseUnits,
+    receiver: address(row.destination_address),
+    receiverTokenAccount: address(destinationTokenAccount),
+    puller: address(row.source_address),
+  });
+
   return {
     slot: 100n,
     signature: options.signature,
@@ -433,6 +467,14 @@ export async function recurringCollectionTransactionForSignature(options: {
           subscriptionsProgram.SUBSCRIPTIONS_PROGRAM_ADDRESS,
         ],
         data: getBase58Codec().decode(instructionData),
+        parsedType: null,
+        info: null,
+      },
+      {
+        // The program's transfer event, emitted as a self-CPI signed by its event authority.
+        programId: subscriptionsProgram.SUBSCRIPTIONS_PROGRAM_ADDRESS,
+        accounts: ["3Hnj4BYoDgtpBuqXfiy7Y8cNa3jXaNd4oqgSXBzkMcH7"],
+        data: getBase58Codec().decode(eventData),
         parsedType: null,
         info: null,
       },
