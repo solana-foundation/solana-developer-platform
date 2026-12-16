@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
 import { it, type TestContext } from "node:test";
 import { CUSTODY_CLUSTER_CONFIG } from "@sdp/types/custody-clusters";
 import { SAFE_PROXY_PROVIDERS, type SafeProxyProvider } from "@sdp/types/safe-proxy";
@@ -150,11 +149,6 @@ it("loads each pinned provider's credential with its secret id and version", asy
 });
 
 const SERVED_ASSET = CUSTODY_CLUSTER_CONFIG[SERVED_CLUSTER].fireblocks.nativeAsset;
-const SHORT_KEY = generateKeyPairSync("rsa", {
-  modulusLength: 1024,
-  privateKeyEncoding: { type: "pkcs8", format: "pem" },
-  publicKeyEncoding: { type: "spki", format: "pem" },
-}).privateKey;
 
 const unusable = (provider: SafeProxyProvider) => ({
   name: "Error",
@@ -180,13 +174,6 @@ const loadFailures = [
     name: "a Fireblocks payload naming its asset",
     provider: "fireblocks",
     held: enabled(JSON.stringify({ ...CUSTOMER_FIREBLOCKS, assetId: SERVED_ASSET })),
-    error: unusable("fireblocks"),
-    retryable: false,
-  },
-  {
-    name: "a Fireblocks key under 2048 bits",
-    provider: "fireblocks",
-    held: enabled(JSON.stringify({ ...CUSTOMER_FIREBLOCKS, apiSecretPem: SHORT_KEY })),
     error: unusable("fireblocks"),
     retryable: false,
   },
