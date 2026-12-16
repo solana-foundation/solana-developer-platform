@@ -4,21 +4,13 @@ import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getMessages } from "@/i18n/messages";
-import { I18nProvider } from "@/i18n/provider";
+import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import * as earnReceiptTokens from "@/lib/earn-receipt-tokens";
+import { stubClerkSession } from "@/test/clerk";
+import { walletsWorkspace } from "@/test/wallets";
+import { HoldingsWorkspace } from "./holdings-workspace";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
-// The request's project and environment: the ambient input every dashboard surface reads.
-vi.mock("@/contexts/dashboard-workspace-context", () => ({
-  useDashboardWorkspace: () => ({ sdpEnvironment: "sandbox", selectedProjectId: "prj_test" }),
-  useOptionalDashboardWorkspace: () => ({
-    sdpEnvironment: "sandbox",
-    selectedProjectId: "prj_test",
-  }),
-}));
-
-const { HoldingsWorkspace } = await import("./holdings-workspace");
 
 function balance(index: number): CustodyWalletTokenBalance {
   return {
@@ -33,14 +25,13 @@ function balance(index: number): CustodyWalletTokenBalance {
 
 function renderHoldings(balances: CustodyWalletTokenBalance[], walletsUnavailable = false) {
   return render(
-    <I18nProvider locale="en" messages={getMessages("en")}>
-      <HoldingsWorkspace
-        balances={balances}
-        wallets={[]}
-        walletsUnavailable={walletsUnavailable}
-        issuedMints={[]}
-      />
-    </I18nProvider>
+    <HoldingsWorkspace
+      balances={balances}
+      wallets={[]}
+      walletsUnavailable={walletsUnavailable}
+      issuedMints={[]}
+    />,
+    { wrapper: walletsWorkspace("member") }
   );
 }
 
@@ -51,7 +42,13 @@ function rowTokens(): string[] {
 }
 
 beforeEach(() => {
-  vi.spyOn(earnReceiptTokens, "useEarnReceiptTokens").mockReturnValue(new Map());
+  stubClerkSession();
+  vi.spyOn(earnDashboardClient, "discovery").mockResolvedValue({
+    strategies: [],
+    total: 0,
+    page: 1,
+    pageSize: 100,
+  });
   vi.spyOn(earnReceiptTokens, "useProjectEarnHoldings").mockReturnValue(new Map());
 });
 
