@@ -1006,6 +1006,42 @@ describe("Earn customer balances", () => {
     expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
   });
 
+  it.each([true, false])(
+    "uses receipt time when final history is undated (in window: %s)",
+    async (timely) => {
+      const { entry, receipt } = await externalDeposit(false);
+      const db = getDb(env);
+      await db.execute(
+        "UPDATE operations SET created_at = sdp_format_timestamp(now() - interval '24 hours 5 minutes'), deposit_scan_at = now()"
+      );
+      // Neither endpoint reports a time yet. Preserve the signature and retry.
+      await expect(observe()).rejects.toThrow("Could not check 1 Earn deposits");
+      expect(
+        await db.queryOne(
+          "SELECT deposit_scan_status, deposit_scan_candidate_signature FROM operations"
+        )
+      ).toEqual({
+        deposit_scan_status: "awaiting_time",
+        deposit_scan_candidate_signature: entry.signature,
+      });
+      clusterRpc.answer("getTransaction", {
+        ...receipt,
+        blockTime: Math.floor(Date.now() / 1000) - (timely ? 600 : 0),
+      });
+      await db.execute("UPDATE operations SET deposit_scan_at = now()");
+      await observe();
+      expect(
+        clusterRpc.calls.filter(({ method }) => method === "getSignaturesForAddress")
+      ).toHaveLength(1);
+      expect(await db.queryOne("SELECT deposit_scan_status FROM operations")).toEqual({
+        deposit_scan_status: timely ? "completed" : "final_pass",
+      });
+      expect(await unfinishedCounts()).toEqual(
+        timely ? { positions: 1, movements: 1 } : { positions: 0, movements: 0 }
+      );
+    }
+  );
+
   it("retires an unsigned deposit after its last page", async () => {
     await externalDeposit(false);
     const db = getDb(env);

@@ -10,5 +10,5 @@ ALTER TABLE operations
   ADD COLUMN deposit_scan_status text NOT NULL DEFAULT 'ready',
   ADD CONSTRAINT operations_deposit_scan_status_check CHECK (
     deposit_scan_status IN ('ready', 'paging', 'receipt', 'final_pass',
-                            'final_receipt', 'completed')
+                            'final_receipt', 'awaiting_time', 'completed')
   ) NOT VALID;

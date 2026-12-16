@@ -49,8 +49,6 @@ function findCandidate(scan: DepositScan, page: SignatureInfo[]) {
   const full = vaultRequestMemo("strategy-deposit", scan.build_id, false);
   const compact = vaultRequestMemo("strategy-deposit", scan.build_id, true);
   for (const entry of page) {
-    // A final pass can also see transactions that landed after the cutoff.
-    if (entry.blockTime === null && scan.deposit_scan_status === "final_pass") continue;
     // Allow for skew between block time and the database clock.
     if (entry.blockTime !== null && Number(entry.blockTime) < scan.prepared_epoch - 300)
       return null;
@@ -101,6 +99,7 @@ export async function observeOwnerDeposits(env: Env) {
       candidate: Pick<SignatureInfo, "signature" | "slot">
     ) => ({
       candidate,
+      status,
       rejected: cursor(EARN_DEPOSIT_SCAN_TRANSITIONS[status].rejected, candidate.signature),
     });
     const stage = scan.deposit_scan_status;
@@ -108,6 +107,7 @@ export async function observeOwnerDeposits(env: Env) {
       case "completed":
         return null;
       case "receipt":
+      case "awaiting_time":
       case "final_receipt": {
         if (!scan.deposit_scan_candidate_signature || scan.deposit_scan_candidate_slot === null)
           throw new Error("Missing pinned Earn deposit signature or slot");
@@ -126,14 +126,14 @@ export async function observeOwnerDeposits(env: Env) {
         const next = EARN_DEPOSIT_SCAN_TRANSITIONS[stage];
         if (match === null) return cursor(next.exhausted, null);
         if (typeof match === "string") return cursor(next.more, match);
-        const pinned = await pinDepositCandidate(
-          db,
-          scan,
-          head ?? match.signature,
-          next.match,
-          match
-        );
-        return pinned ? check(next.match, match) : null;
+        // Only a new pass after the deadline can see a late transaction.
+        // Persist the need for a timestamp across direct receipt retries.
+        const status =
+          stage === "final_pass" && match.blockTime === null
+            ? EARN_DEPOSIT_SCAN_TRANSITIONS.final_pass.undated
+            : next.match;
+        const pinned = await pinDepositCandidate(db, scan, head ?? match.signature, status, match);
+        return pinned ? check(status, match) : null;
       }
       default:
         throw new Error(`Unknown Earn deposit scan status: ${stage satisfies never}`);
@@ -158,6 +158,8 @@ export async function observeOwnerDeposits(env: Env) {
     if (receipt.parsed.blockTime != null && Number(receipt.parsed.blockTime) > scan.deadline_epoch)
       return step.rejected;
     const verified = await verifyOwnerDepositReceipt(built, receipt);
+    if (verified && step.status === "awaiting_time" && receipt.parsed.blockTime == null)
+      throw new PendingOwnerDepositReceipt("Missing landing time for finalized Earn deposit");
     logEvent("info", {
       event: "sdp_api_earn_owner_deposit_candidate",
       environment: scan.environment,
