@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { OperationClaim, OperationScope } from "@/db/repositories/operations.repository";
 import type { AppContext } from "@/routes/earn/context";
-import type { AuditIntent, AuditLogEntry } from "./audit.service";
+import { type AuditIntent, type AuditLogEntry, AuditService } from "./audit.service";
 import { acceptOperationExecution } from "./operation-execution-audit.service";
 
 const mocks = vi.hoisted(() => ({
@@ -21,13 +21,6 @@ vi.mock("@/db/repositories/operations.repository", () => ({
     getAttempt: mocks.getAttempt,
   }),
 }));
-vi.mock("./audit.service", async (original) => ({
-  ...(await original<typeof import("./audit.service")>()),
-  AuditService: class {
-    beginCriticalWithin = mocks.begin;
-    logWithin = mocks.complete;
-  },
-}));
 vi.mock("@/runtime/logger", () => ({ getLogger: () => ({ error: mocks.error }) }));
 
 const scope: OperationScope = {
@@ -40,6 +33,8 @@ let claim: OperationClaim;
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.spyOn(AuditService.prototype, "beginCriticalWithin").mockImplementation(mocks.begin);
+  vi.spyOn(AuditService.prototype, "logWithin").mockImplementation(mocks.complete);
   claim = {
     operation: {
       id: "operation",
