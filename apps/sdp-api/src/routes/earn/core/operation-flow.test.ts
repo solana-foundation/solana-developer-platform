@@ -1169,10 +1169,11 @@ describe("Earn core operation HTTP flow", () => {
     await seedAdmittedMainnetStrategy();
     const walletId = await seedOperationCustodyWallet("swap_routes", "production");
     const usdt = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
-    const path = `earn/deposit-eligibility?strategyId=${strategyId}&walletId=${walletId}&swapMints=${usdt}`;
+    const pyusd = WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address;
+    const path = `earn/deposit-eligibility?strategyId=${strategyId}&walletId=${walletId}&swapMints=${usdt},${pyusd}`;
     const check = vi
       .spyOn(swapRoutes, "checkDepositSwapRoutes")
-      .mockResolvedValue({ swapMints: [usdt], unavailable: [] });
+      .mockResolvedValue({ swapMints: [usdt], unavailable: [pyusd] });
     const verdict = vi
       .spyOn(depositEligibility, "readVaultDepositEligibility")
       .mockResolvedValue({ eligible: true });
@@ -1184,13 +1185,17 @@ describe("Earn core operation HTTP flow", () => {
       );
     const response = await dashboard();
     expect(response.status, await response.clone().text()).toBe(200);
-    expect((await response.json()).data).toEqual({ eligible: true, swapMints: [usdt] });
+    expect((await response.json()).data).toEqual({
+      eligible: true,
+      swapMints: [usdt],
+      unverifiedSwapMints: [pyusd],
+    });
     expect(check).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
         depositMint: TOKEN,
         execution: { mode: "sync" },
-        requested: [usdt],
+        requested: [usdt, pyusd],
       })
     );
     expect((await (await request(path)).json()).data).toEqual({ eligible: true });

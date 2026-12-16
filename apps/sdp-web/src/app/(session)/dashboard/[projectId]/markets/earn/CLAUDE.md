@@ -270,9 +270,10 @@ strategy's token first. Only preparation simulates the user's actual deposit.
   for the picker. Unread balances leave only direct funding available.
   A read that takes away the token chosen under Pay with clears a typed amount,
   whose digits would otherwise count in the token that replaces it.
-  When balances change for the same wallet and strategy, keep a still-funded
-  selection and its amount while its route rechecks. Swap Review waits for the
-  result. Failed checks retry with backoff while the form is open.
+  For the same wallet and strategy, keep a still-funded selection and its
+  amount across balance refreshes and failed or inconclusive route checks.
+  Swap Review waits for a verified route for the selected token. A refusal
+  removes the route. Failed checks retry with backoff while the form is open.
 - The consent line (`useEarnDepositConsent`) names Clerk's organization and
   the country its mainnet access request recorded, read once per organization.
   It holds Deposit while it reads and falls back to general words.

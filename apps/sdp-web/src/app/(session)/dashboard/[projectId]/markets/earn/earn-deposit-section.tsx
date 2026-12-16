@@ -274,10 +274,10 @@ function useEarnDepositForm(strategy: EarnStrategyWithCapabilities, section: Ear
   if (values.amountMint !== null && values.amountMint !== tokenMint) {
     form.setFields({ amount: "", amountMint: null });
   }
-  const swapOutputMint =
-    tokenMint !== undefined && tokenMint !== depositMint ? depositMint : undefined;
-  const swap = swapOutputMint !== undefined;
-  const reviewAllowed = eligibility.reviewAllowed && !(swap && eligibility.checkingSwapMints);
+  const swap = tokenMint !== undefined && depositMint !== undefined && tokenMint !== depositMint;
+  const swapOutputMint = swap ? depositMint : undefined;
+  const reviewAllowed =
+    eligibility.reviewAllowed && (!swap || eligibility.confirmedSwapMints.includes(tokenMint));
   const tolerance =
     section.operation?.intent.kind === "earn.deposit"
       ? earnSlippageOf(section.operation.intent.slippageBps, undefined)

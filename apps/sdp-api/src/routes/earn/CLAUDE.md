@@ -22,7 +22,9 @@ and six WisdomTree onboarding operations:
   project's custody wallet and strategy. It shares live money-in admission and
   customer mapping; it never prepares or authorizes a transfer. `earn.read`,
   wallet bindings and actor/organization metered quotas apply. Provider
-  eligibility stays out of the pinned public OpenAPI contract.
+  eligibility stays out of the pinned public OpenAPI contract. Dashboard
+  route checks return verified mints in `swapMints` and inconclusive checks in
+  `unverifiedSwapMints` so the picker can hold the input until its next read.
 - `/onboarding/wisdomtree`: independent KYC/KYB, documents, corrections and wallet
   registration. Onboarding approval does not authorize a deposit.
 

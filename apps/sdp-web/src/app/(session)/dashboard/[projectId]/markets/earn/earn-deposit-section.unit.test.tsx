@@ -418,6 +418,50 @@ describe("Earn deposit section", () => {
     }
   );
 
+  it.each(["failed", "partial"] as const)(
+    "keeps the swap amount through a %s eligibility poll",
+    async (result) => {
+      // Keep Base UI's shared animation frame scheduler on the real clock.
+      vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["Date", "setTimeout", "clearTimeout"] });
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      stubFundingWallets(
+        testFundingWallet("wallet", "Treasury", [
+          testTokenBalance(USDC, "6000"),
+          testTokenBalance(USDT, "6000"),
+          testTokenBalance(PYUSD, "6000"),
+        ])
+      );
+      mocks.depositEligibility.mockResolvedValueOnce({ eligible: true, swapMints: [USDT, PYUSD] });
+      if (result === "failed") {
+        mocks.depositEligibility.mockRejectedValueOnce(new Error("Eligibility unavailable"));
+      } else {
+        mocks.depositEligibility.mockResolvedValueOnce({
+          eligible: true,
+          swapMints: [PYUSD],
+          unverifiedSwapMints: [USDT],
+        });
+      }
+      renderDeposit();
+      await choose(user, "Pay with", "USDT");
+      const amount = screen.getByLabelText<HTMLInputElement>("Amount");
+      await user.type(amount, "5000");
+      expect(review().hasAttribute("disabled")).toBe(false);
+
+      await act(async () => vi.advanceTimersByTimeAsync(30_000));
+      expect(mocks.depositEligibility).toHaveBeenCalledTimes(2);
+      expect(screen.getByLabelText("Pay with").textContent).toBe("USDT");
+      expect(amount.value).toBe("5000");
+      expect(review().hasAttribute("disabled")).toBe(true);
+      await act(async () => fireEvent.submit(depositForm()));
+      expect(mocks.deposit).not.toHaveBeenCalled();
+
+      await act(async () => vi.advanceTimersByTimeAsync(45_000));
+      expect(screen.getByLabelText("Pay with").textContent).toBe("USDT");
+      expect(amount.value).toBe("5000");
+      expect(review().hasAttribute("disabled")).toBe(false);
+    }
+  );
+
   it("clears the amount without losing the refusal when the full transaction cannot fit", async () => {
     const user = userEvent.setup();
     mocks.deposit.mockRejectedValueOnce(

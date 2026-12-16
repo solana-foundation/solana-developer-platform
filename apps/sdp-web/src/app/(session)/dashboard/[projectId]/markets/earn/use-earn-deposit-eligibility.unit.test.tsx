@@ -26,7 +26,7 @@ function freshCache() {
 }
 
 describe("deposit eligibility polling", () => {
-  it("drops unavailable swaps without blocking direct deposits or polling over review", async () => {
+  it("keeps known swaps visible but blocks swap review during a failed poll", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const fetch = vi
       .spyOn(earnDashboardClient, "depositEligibility")
@@ -51,12 +51,13 @@ describe("deposit eligibility polling", () => {
     rerender(false);
     await act(async () => vi.advanceTimersByTimeAsync(30_000));
     expect(fetch).toHaveBeenCalledTimes(2);
-    expect(result.current.swapMints).toEqual([]);
+    expect(result.current.swapMints).toEqual(["usdt"]);
+    expect(result.current.confirmedSwapMints).toEqual([]);
     expect(result.current.reviewAllowed).toBe(true);
     // Let both failures back off without a focus event or a manual refresh.
     await act(async () => vi.advanceTimersByTimeAsync(120_000));
     expect(fetch.mock.calls.length).toBeGreaterThanOrEqual(4);
-    expect(result.current.swapMints).toEqual(["usdt"]);
+    expect(result.current.confirmedSwapMints).toEqual(["usdt"]);
   });
 
   it("retains approval while rechecking the same wallet and blocks the next revoked verdict", async () => {

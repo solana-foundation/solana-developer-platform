@@ -56,6 +56,7 @@ export async function getEarnDepositEligibility(c: AppContext) {
     eligible: verdict.eligible,
     reason: verdict.reason,
     swapMints: routes?.swapMints,
+    unverifiedSwapMints: routes?.unavailable,
     ...(!verdict.eligible && dashboard && { restriction: verdict.restriction }),
   });
 }

@@ -46,13 +46,19 @@ export const earnDepositEligibilitySchema = z
       .describe(
         "Dashboard only. Lists requested funding mints whose compact 100-unit mainnet deposit fits with the applicable payer, venues and custody byte allowance. SDP caches availability for 30 seconds per vault, mint, sponsorship mode and byte allowance. An unreadable table omits only routes that depend on it. Preparation simulates the actual amount."
       ),
+    unverifiedSwapMints: z
+      .array(z.string())
+      .optional()
+      .describe(
+        "Dashboard only. Lists requested funding mints with inconclusive route checks. A route refusal leaves its mint out of both lists."
+      ),
   })
   .refine((verdict) => !verdict.eligible || verdict.restriction === undefined);
 
 /** Providers supply the verdict. The API alone attaches dashboard routes. */
 export type EarnDepositEligibility = Omit<
   z.infer<typeof earnDepositEligibilitySchema>,
-  "swapMints"
+  "swapMints" | "unverifiedSwapMints"
 >;
 
 /** Public preparation refusals deliberately do not identify the underlying restriction. */

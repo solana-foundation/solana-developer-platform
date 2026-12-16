@@ -31,25 +31,41 @@ function depositEligibilityStatus(
   return data.eligible ? "approved" : "not_approved";
 }
 
-/** Keep the last confirmed choices visible during a same-wallet candidate refresh. */
+/** Retain funded choices for the same wallet while their route checks are inconclusive. */
 function useDepositSwapChoices(
   key: ReturnType<typeof earnQueryKeys.depositEligibility> | null,
+  candidates: readonly string[],
   data: Awaited<ReturnType<typeof earnDashboardClient.depositEligibility>> | undefined,
   failed: boolean
 ) {
-  const [, projectId, strategyId, walletId, requested] = key ?? [];
-  const confirmedMints = !failed && data?.eligible ? data.swapMints : undefined;
-  const checkingSwapMints = Boolean(requested && !data && !failed);
-  const [last, setLast] = useState({ projectId, strategyId, walletId, swapMints: confirmedMints });
+  const [, projectId, strategyId, walletId] = key ?? [];
+  const confirmedMints = data?.eligible ? data.swapMints : undefined;
+  const unverifiedMints = data?.eligible ? data.unverifiedSwapMints : undefined;
+  const [last, setLast] = useState({
+    projectId,
+    strategyId,
+    walletId,
+    swapMints: confirmedMints ?? [],
+  });
   const sameWallet =
     last.projectId === projectId && last.strategyId === strategyId && last.walletId === walletId;
-  // A new candidate list has its own SWR key. Keep this wallet's choices on
-  // screen while it loads, but only the current key can authorize Review.
-  const swapMints = checkingSwapMints && sameWallet ? last.swapMints : confirmedMints;
-  if (!sameWallet || swapMints !== last.swapMints) {
+  // SWR retains the last response when a poll fails. That response can keep
+  // choices visible, but Review needs a verified mint from a successful read.
+  const swapMints = candidates.filter(
+    (mint) =>
+      confirmedMints?.includes(mint) ||
+      (sameWallet &&
+        last.swapMints.includes(mint) &&
+        (data === undefined || unverifiedMints?.includes(mint)))
+  );
+  if (
+    !sameWallet ||
+    swapMints.length !== last.swapMints.length ||
+    swapMints.some((mint, index) => mint !== last.swapMints[index])
+  ) {
     setLast({ projectId, strategyId, walletId, swapMints });
   }
-  return { swapMints: swapMints ?? [], checkingSwapMints };
+  return { swapMints, confirmedSwapMints: failed ? [] : (confirmedMints ?? []) };
 }
 
 /**
@@ -86,7 +102,7 @@ export function useEarnDepositEligibility(
   );
   const failed = Boolean(error);
   const status = depositEligibilityStatus(required, walletId, data, failed);
-  const swapChoices = useDepositSwapChoices(key, data, failed);
+  const swapChoices = useDepositSwapChoices(key, candidates, data, failed);
 
   async function recheckOnRefusal(caught: EarnApiError, mint?: string): Promise<boolean> {
     // The full transaction can rule out a route that passed the pair check.
@@ -94,7 +110,11 @@ export function useEarnDepositEligibility(
     if (mint && caught.status === 400 && isEarnDepositSwapRefusal(caught.details?.reason)) {
       await mutate(
         (current) =>
-          current && { ...current, swapMints: current.swapMints?.filter((item) => item !== mint) },
+          current && {
+            ...current,
+            swapMints: current.swapMints?.filter((item) => item !== mint),
+            unverifiedSwapMints: current.unverifiedSwapMints?.filter((item) => item !== mint),
+          },
         { revalidate: false }
       );
       return false;

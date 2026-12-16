@@ -29,7 +29,7 @@ export function walletFundingMints(
  * the token chosen while the wallet can pay in it, else the strategy's own.
  *
  * @param fundingMints - The wallet's candidate mints, deposit mint first.
- * @param swapMints - Sources with a recent route into the strategy's token.
+ * @param swapMints - Sources the picker can show while route checks run.
  * @param chosen - The token picked or typed in.
  * @param held - Whether the section holds a request made from the amount.
  * @returns The mints to offer, deposit mint first, and the one paid with.

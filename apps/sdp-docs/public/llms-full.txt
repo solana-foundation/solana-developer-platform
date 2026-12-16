@@ -1738,8 +1738,9 @@ For a separate `feePayer`, use a signing wallet or omit the field.
 ### Funding swaps
 
 On mainnet you can pay with USDC, USDG, PYUSD or USDT when a route is
-available and the deposit settles immediately. If SDP can't verify one token's
-route, the dashboard still offers the other tokens with verified routes.
+available and the deposit settles immediately. If a route check fails, the
+dashboard keeps your selected token and amount while it retries. You can
+review a swap deposit once SDP verifies the selected route.
 
 Set `amount.mint` to the token you pay with. If it differs from the strategy's
 deposit mint, SDP puts the swap and the deposit in one transaction. On mainnet,
