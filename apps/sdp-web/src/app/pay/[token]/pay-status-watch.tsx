@@ -15,16 +15,21 @@ const PAY_WATCH_INTERVAL_MS = 10_000;
 
 type PayStatus = (typeof PAYMENT_REQUEST_STATUSES)[number];
 
-/** The watch needs only the status and the link the page draws its QR code from. */
-const payStatusSchema = payLinkSchema.pick({ status: true, solanaPayUrl: true });
+/** The watch needs only the status, whether the link can be paid, and the payer's total. */
+const payStatusSchema = payLinkSchema.pick({
+  status: true,
+  solanaPayUrl: true,
+  payerAmount: true,
+});
 
 /**
- * What the page is drawn from: the status, and the Solana Pay link, which is null while the API
- * offers no way to pay and names the total the payer sends.
+ * What the page is drawn from: the status, whether the API offers a way to pay, and the total the
+ * payer sends. The link's own text is not compared: its host depends on which address read it.
  */
 interface PayState {
   status: PayStatus;
-  solanaPayUrl: string | null;
+  payable: boolean;
+  payerAmount: string | null;
 }
 
 async function fetchPayState(statusUrl: string): Promise<PayState> {
@@ -33,7 +38,11 @@ async function fetchPayState(statusUrl: string): Promise<PayState> {
     throw new Error(`Payment link read failed: ${response.status}`);
   }
   const parsed = payStatusSchema.parse(await response.json());
-  return { status: parsed.status, solanaPayUrl: parsed.solanaPayUrl };
+  return {
+    status: parsed.status,
+    payable: parsed.solanaPayUrl !== null,
+    payerAmount: parsed.payerAmount ?? null,
+  };
 }
 
 /**
@@ -45,17 +54,20 @@ async function fetchPayState(statusUrl: string): Promise<PayState> {
  *
  * @param props.statusUrl - The API's read of this link, at an address the browser can reach.
  * @param props.status - The status the page was drawn with.
- * @param props.solanaPayUrl - The Solana Pay link the page was drawn with, or null for none.
+ * @param props.payable - Whether the page was drawn with a Solana Pay link.
+ * @param props.payerAmount - The payer's total the page was drawn with, or null for none.
  * @returns Nothing visible.
  */
 export function PayStatusWatch({
   statusUrl,
   status,
-  solanaPayUrl,
+  payable,
+  payerAmount,
 }: {
   statusUrl: string;
   status: PayStatus;
-  solanaPayUrl: string | null;
+  payable: boolean;
+  payerAmount: string | null;
 }) {
   const router = useRouter();
   useSWR(
@@ -70,7 +82,11 @@ export function PayStatusWatch({
       revalidateOnFocus: true,
       dedupingInterval: 2_000,
       onSuccess: (latest) => {
-        if (latest.status !== status || latest.solanaPayUrl !== solanaPayUrl) {
+        if (
+          latest.status !== status ||
+          latest.payable !== payable ||
+          latest.payerAmount !== payerAmount
+        ) {
           router.refresh();
         }
       },

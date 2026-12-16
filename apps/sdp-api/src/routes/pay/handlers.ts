@@ -5,6 +5,7 @@ import { isPaymentRequestPayableAt } from "@sdp/types/payments";
 import { getSdpDocsOrigin } from "@sdp/types/site";
 import { encodeURL } from "@solana/pay";
 import type { Context } from "hono";
+import type { z } from "zod";
 import { getDb } from "@/db/client";
 import { badRequest, rateLimited } from "@/lib/errors";
 import {
@@ -12,7 +13,7 @@ import {
   decideMovement,
   readMovementFactsWith,
 } from "@/lib/money-admission";
-import type { ValidatedBodyContext } from "@/middleware/validate";
+import type { ValidatedContext } from "@/middleware/validate";
 import { resolveTokenLabel } from "@/routes/payments/token-accounts";
 import {
   issuePaymentRequestTransaction,
@@ -26,11 +27,11 @@ import { loadPaymentMint } from "@/services/payments/token-amount";
 import { quotePaymentRequestTransfer } from "@/services/payments/transfer-fee";
 import type { Env } from "@/types/env";
 import { findPaymentRequest } from "./context";
-import type { transactionRequestBodySchema } from "./schemas";
+import type { transactionRequestBodySchema, transactionRequestQuerySchema } from "./schemas";
 
 const REQUEST_LABEL = "Solana Developer Platform";
 /** The Solana Pay link's query parameter naming the total the payment page showed. */
-const PAY_LINK_DEBIT_PARAM = "debit";
+const PAY_LINK_DEBIT_PARAM = "debit" satisfies keyof z.infer<typeof transactionRequestQuerySchema>;
 const REQUEST_ICON = `${getSdpDocsOrigin()}/icon.svg`;
 
 /**
@@ -131,7 +132,10 @@ export function getTransactionMetadata(c: Context<{ Bindings: Env }, "/:token/tx
  * @throws AppError `CONFLICT` when the link's `debit` is not the total the payer would now send.
  */
 export async function createSponsoredTransaction(
-  c: ValidatedBodyContext<typeof transactionRequestBodySchema>
+  c: ValidatedContext<{
+    json: typeof transactionRequestBodySchema;
+    query: typeof transactionRequestQuerySchema;
+  }>
 ) {
   const { token } = c.req.param();
   const existing = await findPaymentRequest(c.env, token);
@@ -165,7 +169,7 @@ export async function createSponsoredTransaction(
     payer: assertValidAddress(c.req.valid("json").account, "account"),
     recipient: assertValidAddress(request.destination_address, "destinationAddress"),
     reference: assertValidAddress(request.reference, "reference"),
-    expectedDebit: c.req.query(PAY_LINK_DEBIT_PARAM),
+    expectedDebit: c.req.valid("query").debit,
   });
   if (sponsored.kind === "held") {
     c.header("Retry-After", String(sponsored.retryAfterSeconds));

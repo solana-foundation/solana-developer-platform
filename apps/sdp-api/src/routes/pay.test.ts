@@ -1424,6 +1424,17 @@ describe("Public payment request routes", () => {
         ).toBeNull();
       });
 
+      it("refuses a malformed debit at the route", async () => {
+        stubSponsorship();
+        await serveFeeMint(100);
+        const request = await createAwaitingTokenPaymentRequest(SANDBOX_REQUEST_WALLET, mint);
+
+        const response = await postTransaction(request.public_token, "one-and-a-half");
+
+        expect(response.status).toBe(400);
+        expect(await response.json()).toMatchObject({ error: { code: "BAD_REQUEST" } });
+      });
+
       it("holds a saved claim built under another fee instead of replaying it", async () => {
         stubSponsorship();
         await serveFeeMint(0);

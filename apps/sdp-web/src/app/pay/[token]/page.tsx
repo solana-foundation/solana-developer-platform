@@ -137,7 +137,8 @@ export default async function PayPage({ params }: { params: Promise<{ token: str
         <PayStatusWatch
           statusUrl={`${publicApiBaseUrl}/pay/${encodeURIComponent(token)}`}
           status={request.status}
-          solanaPayUrl={request.solanaPayUrl}
+          payable={request.solanaPayUrl !== null}
+          payerAmount={request.payerAmount ?? null}
         />
       ) : null}
       <div className="w-full max-w-md overflow-hidden rounded-card border border-border-default bg-surface-raised">

@@ -12,18 +12,28 @@ const STATUS_URL = "https://api.test/pay/tok_1";
 
 const PAY_URL = "solana:https://api.test/pay/tok_1/tx";
 
-function respondWith(status: string, solanaPayUrl: string | null) {
+function respondWith(status: string, solanaPayUrl: string | null, payerAmount = "1.5") {
   return vi
     .spyOn(globalThis, "fetch")
     .mockImplementation(
-      async () => new Response(JSON.stringify({ status, solanaPayUrl }), { status: 200 })
+      async () =>
+        new Response(JSON.stringify({ status, solanaPayUrl, payerAmount }), { status: 200 })
     );
 }
 
-function renderWatch(status: "awaiting_payment" | "paid", solanaPayUrl: string | null) {
+function renderWatch(
+  status: "awaiting_payment" | "paid",
+  solanaPayUrl: string | null,
+  payerAmount = "1.5"
+) {
   return render(
     <SWRConfig value={{ provider: () => new Map() }}>
-      <PayStatusWatch statusUrl={STATUS_URL} status={status} solanaPayUrl={solanaPayUrl} />
+      <PayStatusWatch
+        statusUrl={STATUS_URL}
+        status={status}
+        payable={solanaPayUrl !== null}
+        payerAmount={payerAmount}
+      />
     </SWRConfig>
   );
 }
@@ -85,12 +95,21 @@ describe("PayStatusWatch", () => {
   });
 
   it("redraws an open link once the total it asks for changes", async () => {
-    respondWith("awaiting_payment", `${PAY_URL}?debit=1.530613`);
-    renderWatch("awaiting_payment", `${PAY_URL}?debit=1.515152`);
+    respondWith("awaiting_payment", PAY_URL, "1.530613");
+    renderWatch("awaiting_payment", PAY_URL, "1.515152");
 
     await vi.advanceTimersByTimeAsync(10_000);
 
     expect(dashboardRouter.refresh).toHaveBeenCalledOnce();
+  });
+
+  it("does not redraw when only the link's host differs from the page's own read", async () => {
+    respondWith("awaiting_payment", "solana:https%3A%2F%2Fpublic.api.test%2Fpay%2Ftok_1%2Ftx");
+    renderWatch("awaiting_payment", "solana:https%3A%2F%2Finternal.api%2Fpay%2Ftok_1%2Ftx");
+
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    expect(dashboardRouter.refresh).not.toHaveBeenCalled();
   });
 
   it("reads a link that is no longer open no more", async () => {
