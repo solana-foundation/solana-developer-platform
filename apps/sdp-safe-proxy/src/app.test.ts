@@ -317,7 +317,7 @@ const written = (level: LoggedLine["level"], severity: string, line: Written): L
 };
 const NO_CREDENTIAL = { credential_id: null, credential_version: null } as const;
 
-it("logs the request id, the cluster, the endpoint's pattern, the resource it names and the outcome at its severity, never a path, body, secret or token", async (t) => {
+it("logs the request id, the cluster, the endpoint's pattern, the custody mode, the resource it names and the outcome at its severity, never a path, body, secret or token", async (t) => {
   const forwardApp = createForwardApp(t, {
     answer: () => new Response('{"signed":"resp-body-c63"}'),
     credentials: FAILING_CREDENTIALS,
@@ -341,6 +341,7 @@ it("logs the request id, the cluster, the endpoint's pattern, the resource it na
       provider: "privy",
       cluster: SERVED_CLUSTER,
       endpoint: "POST /v1/wallets/{wallet}/rpc",
+      custody_mode: "managed",
       resource: { wallet: "wallet-d41" },
       ...NO_CREDENTIAL,
       error: null,
@@ -353,6 +354,7 @@ it("logs the request id, the cluster, the endpoint's pattern, the resource it na
       provider: "privy",
       cluster: SERVED_CLUSTER,
       endpoint: "GET /v1/wallets",
+      custody_mode: "managed",
       resource: {},
       ...NO_CREDENTIAL,
       error: "sdp_safe_proxy_caller_not_allowed",
@@ -365,6 +367,7 @@ it("logs the request id, the cluster, the endpoint's pattern, the resource it na
       provider: null,
       cluster: null,
       endpoint: null,
+      custody_mode: null,
       resource: null,
       ...NO_CREDENTIAL,
       error: "sdp_safe_proxy_not_found",
@@ -377,6 +380,7 @@ it("logs the request id, the cluster, the endpoint's pattern, the resource it na
       provider: "fireblocks",
       cluster: SERVED_CLUSTER,
       endpoint: "GET /v1/vault/accounts_paged",
+      custody_mode: "managed",
       resource: {},
       ...NO_CREDENTIAL,
       error: "Error",
