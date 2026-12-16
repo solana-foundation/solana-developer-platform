@@ -1,4 +1,9 @@
-import type { Operation } from "@sdp/types/operations";
+import {
+  OPERATION_FEATURES,
+  OPERATION_FEATURES_HEADER,
+  type Operation,
+  operationFeatures,
+} from "@sdp/types/operations";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import type { OperationScope } from "@/db/repositories/operations.repository";
@@ -11,7 +16,9 @@ export async function approvalDeadlines(
   scope: OperationScope,
   operations: Operation[]
 ): Promise<Operation[]> {
-  if (c.req.header("sdp-operation-features") !== "custody-deadline") return operations;
+  c.header("Vary", OPERATION_FEATURES_HEADER, { append: true });
+  const features = operationFeatures(c.req.header(OPERATION_FEATURES_HEADER));
+  if (!features.includes(OPERATION_FEATURES.custodyDeadline)) return operations;
   const ids = operations
     .filter((operation) => operation.nextAction?.type === "sign_in_provider")
     .map((operation) => operation.id);
@@ -32,7 +39,6 @@ export async function approvalDeadlines(
       .parse(rows)
       .map((row) => [row.operation_id, row.approval_deadline.toISOString()])
   );
-  c.header("Vary", "sdp-operation-features", { append: true });
   return operations.map((operation) => {
     const expiresAt = deadlines.get(operation.id);
     if (operation.nextAction?.type !== "sign_in_provider" || expiresAt === undefined)

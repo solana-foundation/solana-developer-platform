@@ -44,7 +44,8 @@ provider can add instructions and set a priority fee, so `terms.fees` is
    operation, even if you don't know whether the provider got the request.
 2. For `sign_in_provider`, approve at the provider. Send
    `sdp-operation-features: custody-deadline` on either operation `GET`
-   to include the UTC deadline in `nextAction.expiresAt`.
+   to include the UTC deadline in `nextAction.expiresAt`. The header accepts
+   a comma-separated list. SDP ignores unknown features.
 3. Stop approving at the deadline. The window starts when SDP accepts the
    submission. It's **five minutes for a deposit with a funding swap** and
    **24 hours otherwise**. The prepared blockhash doesn't set this deadline.
@@ -89,13 +90,13 @@ or reported refund doesn't prove delivery.
 
 | While `settling` | What to do |
 | --- | --- |
-| Missing order, delivery hash, chain history or ownership details | Keep polling. SDP needs evidence of the credit. |
+| Missing order, delivery hash, chain history, balances or ownership details | Keep polling. SDP needs evidence of the credit. |
 | Conflicting issuer reports or amounts | Keep polling. A corrected report can settle automatically. |
 | `PROVIDER_SETTLEMENT_MISMATCH` | Contact support. Don't resubmit. A hold doesn't prove the original transaction failed. |
 
 SDP pauses automatic checks for a mismatch in finalized chain data. This can
-mean a missing or nonpositive credit, the wrong token account or program, or
-delivery at or before the source transaction's slot.
+mean inconsistent token balances, no positive credit, the wrong token account
+or program, or delivery at or before the source transaction's slot.
 
 ## Refresh and cancel
 
@@ -263,10 +264,17 @@ never replace its missing value with zero.
 | --- | --- |
 | Solana network fee | `terms.fees` quotes the prepared transaction in SOL. The entry's `kind` names its payer: `network_wallet` for the source wallet, `network_partner` for the separate `feePayer`, or `network_sponsored` for SDP. |
 | Account rent | Rent can apply if the transaction creates accounts. The network fee excludes rent. A full Kamino withdrawal leaves the empty share account open, so don't promise its rent back. |
-| Provider costs | Management, performance, swap and redemption charges depend on the strategy and route. Show the provider's metadata and the reviewed estimate. A queue discount also lowers proceeds. |
+| Provider fee | `terms.providerFee` estimates the charge for this action in deposit tokens. The deposit includes it. A withdrawal estimate already deducts it. |
 | SDP pricing | Not part of the Earn response. Confirm SDP pricing separately, and don't read a missing field as zero. |
 
-`terms.fees: null` means the prepared action has no fee quote. Refreshing a
+API key requests receive available quote details without an extra header.
+Show “No fee” only when `terms.providerFee.value` is `"0"`. If the field
+is missing, show “Unavailable”. Use the current action's quote after a
+refresh or route change. A sponsored network fee or a zero queue discount
+says nothing about the provider fee. Swap costs, queue discounts and fees
+that affect the exchange rate are separate.
+
+`terms.fees: null` means the prepared action has no network fee quote. Refreshing a
 custody preparation returns a new action and fee quote when available. The SOL
 fee applies to that transaction. Submit the action version you reviewed.
 

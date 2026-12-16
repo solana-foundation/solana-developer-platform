@@ -2,6 +2,7 @@ import {
   OPERATION_NETWORK_FEE_KIND,
   type Operation,
   operationResponseSchema,
+  operationsPageSchema,
 } from "@sdp/types/operations";
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { successResponseSchema, withOpenApi } from "./base";
@@ -256,7 +257,17 @@ export const EARN_OPERATION_EXAMPLES = {
   list: { operations: [WITHDRAWAL_ESCROW_EXPIRED, DEPOSIT_COMPLETED], nextCursor: null },
 } as const;
 
-/** The shared operation envelope, carrying one route's example. */
-export function operationResponseExample(operation: Operation) {
-  return successResponseSchema(withOpenApi(operationResponseSchema, { example: { operation } }));
+/** Describe the dashboard projection only on the internal contract. */
+export function operationResponseExample(
+  example: Operation | typeof EARN_OPERATION_EXAMPLES.list,
+  publicOnly: boolean
+) {
+  const description = publicOnly
+    ? undefined
+    : "API keys receive available quote details in terms. Dashboard sessions omit providerFee and minimumRemainingShares for compatibility with older tabs.";
+  if ("operations" in example)
+    return successResponseSchema(withOpenApi(operationsPageSchema, { example, description }));
+  return successResponseSchema(
+    withOpenApi(operationResponseSchema, { example: { operation: example }, description })
+  );
 }
