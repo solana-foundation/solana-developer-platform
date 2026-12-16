@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter, once } from "node:events";
-import { it } from "node:test";
+import { it, type TestContext } from "node:test";
 import { CUSTODY_CLUSTER_CONFIG } from "@sdp/types/custody-clusters";
 import { FIREBLOCKS_SUPPORTED_ASSETS_PATH } from "@sdp/types/fireblocks";
 import {
@@ -20,6 +20,7 @@ import { TRANSFER } from "@/test/helpers/fireblocks-bodies";
 import { createForwardApp } from "@/test/helpers/forward-app";
 
 const DEVNET = "/fireblocks/devnet/v1/transactions";
+const LIST = `/fireblocks/devnet${FIREBLOCKS_SUPPORTED_ASSETS_PATH}`;
 const MAINNET = "/fireblocks/mainnet-beta/v1/transactions";
 const USDC = {
   id: "workspace-usdc",
@@ -39,6 +40,21 @@ const transfer = (assetId: string) => ({
   headers: { "idempotency-key": TRANSFER.externalTxId },
 });
 
+function holdFirstRead(t: TestContext, held: string, later: unknown[]) {
+  const events = new EventEmitter();
+  let reads = 0;
+  const app = createForwardApp(t, {
+    answer: async ({ method }) => {
+      if (method === "POST") return Response.json({ id: "submitted" });
+      if (++reads > 1) return Response.json(later);
+      events.emit("reading");
+      await once(events, "resume");
+      return new Response(held);
+    },
+  });
+  return { app, reading: once(events, "reading"), resume: () => events.emit("resume") };
+}
+
 it("accepts each cluster's native asset without a catalogue read", async (t) => {
   const app = createForwardApp(t);
   assert.equal((await app.send(DEVNET, transfer("SOL_TEST"))).status, 200);
@@ -57,7 +73,7 @@ it("reuses the preparation read for SPL and Token-2022 transfers, preserving res
     answer: ({ method }) =>
       method === "GET" ? new Response(bytes) : Response.json({ id: "submitted" }),
   });
-  const list = await app.send(`/fireblocks/devnet${FIREBLOCKS_SUPPORTED_ASSETS_PATH}`);
+  const list = await app.send(LIST);
   assert.equal(await list.text(), bytes);
   assert.equal(list.headers.get(SAFE_PROXY_FROM_PROVIDER_HEADER), "1");
   for (const asset of [USDC, USDG]) {
@@ -196,28 +212,58 @@ it("shares a cold read and discards the cached decision after expiry", async (t)
 });
 
 it("uses the newer preparation catalogue when an earlier lookup returns late", async (t) => {
-  const events = new EventEmitter();
-  let reads = 0;
-  const app = createForwardApp(t, {
-    answer: async () => {
-      if (++reads === 1) {
-        events.emit("reading");
-        await once(events, "resume");
-        return Response.json([USDC]);
-      }
-      return Response.json([USDG]);
-    },
-  });
-  const reading = once(events, "reading");
+  const { app, reading, resume } = holdFirstRead(t, JSON.stringify([USDC]), [USDG]);
   const payment = app.send(DEVNET, transfer(USDC.id));
   await reading;
-  const refreshed = await app.send(`/fireblocks/devnet${FIREBLOCKS_SUPPORTED_ASSETS_PATH}`);
-  events.emit("resume");
+  const refreshed = await app.send(LIST);
+  resume();
   assert.equal(refreshed.status, 200);
   assert.equal((await payment).status, 403);
   assert.equal((await app.send(DEVNET, transfer(USDC.id))).status, 403);
   assert.deepEqual(
     app.calls.map((c) => c.method),
     ["GET", "GET"]
+  );
+});
+
+it("keeps the newer preparation catalogue when an earlier preparation read returns late", async (t) => {
+  const { app, reading, resume } = holdFirstRead(t, "[]", [USDC]);
+  const older = app.send(LIST);
+  await reading;
+  assert.equal((await app.send(LIST)).status, 200);
+  resume();
+  assert.equal((await older).status, 200);
+  assert.equal((await app.send(DEVNET, transfer(USDC.id))).status, 200);
+  assert.deepEqual(
+    app.calls.map((c) => c.method),
+    ["GET", "GET", "POST"]
+  );
+});
+
+it("keeps a newer lookup's catalogue when an earlier preparation read returns late", async (t) => {
+  const { app, reading, resume } = holdFirstRead(t, "[]", [USDC]);
+  const older = app.send(LIST);
+  await reading;
+  assert.equal((await app.send(DEVNET, transfer(USDC.id))).status, 200);
+  resume();
+  assert.equal((await older).status, 200);
+  assert.equal((await app.send(DEVNET, transfer(USDC.id))).status, 200);
+  assert.deepEqual(
+    app.calls.map((c) => c.method),
+    ["GET", "GET", "POST", "POST"]
+  );
+});
+
+it("keeps the newer preparation catalogue when an earlier preparation read fails late", async (t) => {
+  const { app, reading, resume } = holdFirstRead(t, "not json", [USDC]);
+  const older = app.send(LIST);
+  await reading;
+  assert.equal((await app.send(LIST)).status, 200);
+  resume();
+  assert.equal((await older).status, 502);
+  assert.equal((await app.send(DEVNET, transfer(USDC.id))).status, 200);
+  assert.deepEqual(
+    app.calls.map((c) => c.method),
+    ["GET", "GET", "POST"]
   );
 });
