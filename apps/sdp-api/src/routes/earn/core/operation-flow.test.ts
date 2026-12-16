@@ -464,12 +464,10 @@ beforeEach(async () => {
     const swap = input.swap && {
       instructions: [],
       lookupTableAddresses: [],
-      sourceAmount: input.amount,
       quotedAmount: "9.99",
       minOutAmount: "9.98",
       priceImpactPct: "0",
       routeLabels: [],
-      slippageBps: input.swap.slippageBps,
     };
     return {
       kind: "built",

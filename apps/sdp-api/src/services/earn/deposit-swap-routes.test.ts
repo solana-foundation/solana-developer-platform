@@ -1,4 +1,4 @@
-import type { EarnVaultDirectProvider } from "@sdp/earn/types";
+import type { EarnSwapLeg, EarnVaultDirectProvider } from "@sdp/earn/types";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -21,15 +21,13 @@ const sponsored = {
   EARN_VAULT_FEE_SPONSORSHIP_ENABLED: "true",
   EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED: "true",
 };
-const leg: jupiter.JupiterSwapLeg = {
+const leg: EarnSwapLeg = {
   instructions: [],
   lookupTableAddresses: [],
-  sourceAmount: "100",
   quotedAmount: "99.9097",
   minOutAmount: "99.889719",
   priceImpactPct: "0",
   routeLabels: [],
-  slippageBps: 2,
 };
 
 function vault(providerReference: string) {
@@ -159,7 +157,7 @@ describe("deposit swap availability", () => {
     expect(first).toMatchObject({
       inputMint: usdt,
       outputMint: usdc,
-      sourceAmount: "100",
+      amount: "100",
       slippageBps: 2,
       sponsored: true,
       payer: expect.any(String),

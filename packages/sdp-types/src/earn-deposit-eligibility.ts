@@ -18,13 +18,18 @@ export function earnDepositSwapMints(
     .filter((mint) => mint !== depositMint);
 }
 
+/** Wire reasons for a funding route that cannot be used for this deposit. */
+export const EARN_DEPOSIT_SWAP_REFUSAL = {
+  noRoute: "swap_route_unavailable",
+  noAtomicRoute: "atomic_swap_route_unavailable",
+  tooLarge: "atomic_swap_deposit_too_large",
+} as const;
+
+const swapRefusals: ReadonlySet<string> = new Set(Object.values(EARN_DEPOSIT_SWAP_REFUSAL));
+
 /** A refused route can be dropped from Pay with. An outage is inconclusive. */
 export function isEarnDepositSwapRefusal(reason: unknown): boolean {
-  return (
-    reason === "swap_route_unavailable" ||
-    reason === "atomic_swap_route_unavailable" ||
-    reason === "atomic_swap_deposit_too_large"
-  );
+  return typeof reason === "string" && swapRefusals.has(reason);
 }
 
 /** Approval is advisory at read time; money-in always checks again. */

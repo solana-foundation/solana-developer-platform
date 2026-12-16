@@ -40,6 +40,8 @@
  */
 
 import { safeStringify } from "@sdp/solana/token-2022.utils";
+import { SYSTEM_PROGRAM_ADDRESS } from "@solana-program/system";
+import { ASSOCIATED_TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { z } from "zod";
 import { ANCHOR_FRAMEWORK_ERRORS } from "./anchor-framework-errors";
 
@@ -150,12 +152,6 @@ export function ranTokenAccountShort(logs: readonly string[]): boolean {
 /** `Program <address> invoke [1]` — a TOP-LEVEL instruction entering. */
 const TOP_LEVEL_INVOKE_LOG = /^Program ([1-9A-HJ-NP-Za-km-z]{32,44}) invoke \[1\]$/;
 
-const ASSOCIATED_TOKEN_PROGRAM =
-  // biome-ignore lint/security/noSecrets: a public Solana program address, not a credential
-  "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
-
-const SYSTEM_PROGRAM = "11111111111111111111111111111111";
-
 interface RentShortfall {
   lamports: bigint;
   /**
@@ -212,14 +208,14 @@ function describeInstructionFailureFromLogs(
   const shortfall = rentShortfall(logs);
   if (shortfall !== undefined) {
     const sol = formatSol(shortfall.lamports);
-    const insideAtaCreate = shortfall.topLevelProgram === ASSOCIATED_TOKEN_PROGRAM;
+    const insideAtaCreate = shortfall.topLevelProgram === ASSOCIATED_TOKEN_PROGRAM_ADDRESS;
     // A shortfall in a TOP-LEVEL System instruction is a transfer the PLAN
     // authored, whose source the plan chose: under sponsorship that is the
     // sponsor itself running short on the allowed-user prefund it fronts, a
     // refillable balance problem, never a missing prefund. Only a shortfall
     // inside a NON-System, non-ATA program is that program spending an
     // account the plan could not redirect.
-    const insidePlanTransfer = shortfall.topLevelProgram === SYSTEM_PROGRAM;
+    const insidePlanTransfer = shortfall.topLevelProgram === SYSTEM_PROGRAM_ADDRESS;
     // Words matched to the failing frame: only the ATA program's create is
     // known to make a TOKEN account; other programs create their own records
     // (Veda's per-user AllowedUser, for one) with the payer as funder rather

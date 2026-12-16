@@ -1727,8 +1727,10 @@ to `transaction_too_large`. If you set `feePayer`, retry without it.
 On mainnet you can pay with USDC, USDG, PYUSD or USDT when a route is
 available and the deposit settles immediately. If SDP can't verify one token's
 route, the dashboard still offers the other tokens with verified routes.
+
 Set `amount.mint` to the token you pay with. If it differs from the strategy's
-deposit mint, SDP puts the swap and the deposit in one transaction.
+deposit mint, SDP puts the swap and the deposit in one transaction. On mainnet,
+an unsupported funding mint returns `400 BAD_REQUEST` with the supported mints.
 `slippageBps` also caps the swap, which otherwise allows 2 bps (0.02%).
 
 If either step fails on-chain, Solana rolls back both. Network fees can
@@ -36688,7 +36690,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
   Same fields as `200`.
 
-- **`400`** Check the amount, funding token and [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`. For `transaction_too_large`, retry without `feePayer` if you set it.
+- **`400`** Check the funding token in `amount.mint`, its precision and the [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`. For `transaction_too_large`, retry without `feePayer` if you set it.
 
   - **`error`** · `object` · required
 

@@ -13,13 +13,6 @@ export type EarnReviewRenewal =
   | { type: "renewing"; actionId: string }
   | { type: "stale"; actionId: string };
 
-/** The prepared step names what leaves the wallet. Older deposits have only the intent. */
-export function reviewDepositInput(operation: Operation | undefined) {
-  return operation?.intent.kind === "earn.deposit"
-    ? (operation.terms.inputAmount ?? operation.intent.amount)
-    : undefined;
-}
-
 /** A malformed quote or zero input must never turn into a displayed price. */
 export function quotedSwapRate(input: string, quotedOutput: string): string | undefined {
   try {

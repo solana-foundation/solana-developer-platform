@@ -10,6 +10,7 @@ import {
 } from "./earn-format";
 import {
   deliveredAmount,
+  depositInputAmount,
   type EarnMovementWord,
   earnMovementStatus,
   isEarnMovement,
@@ -17,7 +18,6 @@ import {
   movementSettlement,
   returnedShares,
 } from "./earn-movement-status";
-import { reviewDepositInput } from "./earn-review-rules";
 import type { EarnSectionOutcome } from "./earn-transaction-section";
 import { withdrawalDates, withdrawSummaryKind } from "./earn-withdraw-terms";
 
@@ -88,7 +88,7 @@ export function earnDepositOutcome(
   operation: Operation,
   context: EarnOutcomeContext
 ): EarnSectionOutcome | undefined {
-  const input = reviewDepositInput(operation);
+  const input = depositInputAmount(operation);
   if (!isEarnMovement(operation) || !input) return undefined;
   const { locale, t } = context;
   const { word } = earnMovementStatus(operation);

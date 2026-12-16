@@ -1,5 +1,9 @@
 import { providerNotConfigured, providerUnavailable, SdpEarnError } from "@sdp/earn/errors";
 import type {
+  EarnSwapBuildRequest,
+  EarnSwapLeg,
+  EarnSwapQuote,
+  EarnSwapQuoteRequest,
   EarnVaultInstruction,
   EarnVaultTransactionPlan,
   VaultProviderErrorCodeOf,
@@ -10,6 +14,7 @@ import {
   MAX_TOKEN_BASE_UNITS,
   TokenAmountError,
 } from "@sdp/solana/amount";
+import { EARN_DEPOSIT_SWAP_REFUSAL } from "@sdp/types/earn-deposit-eligibility";
 import { HASTRA_DEPLOYMENTS } from "@sdp/types/hastra-programs";
 import {
   JUPITER_AGGREGATOR_PROGRAM_ID,
@@ -18,6 +23,8 @@ import {
 import { SPL_TOKEN_PROGRAMS, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { isAddress } from "@solana/addresses";
 import { address } from "@solana/kit";
+import { SYSTEM_PROGRAM_ADDRESS } from "@solana-program/system";
+import { ASSOCIATED_TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { findAssociatedTokenPda } from "@solana-program/token-2022";
 import { z } from "zod";
 import { badRequest } from "@/lib/errors";
@@ -96,15 +103,12 @@ export const COMPACT_SWAP_ROUTE = { maxAccounts: 24, maxBytes: 700 } as const;
  * like the well-known mint catalogue. If Jupiter ships a new router program,
  * builds fail closed until the id is added here.
  */
-// biome-ignore lint/security/noSecrets: SPL Associated Token Account program id, public.
-const ASSOCIATED_TOKEN_PROGRAM_ID = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
-const SYSTEM_PROGRAM_ID = "11111111111111111111111111111111";
 // biome-ignore lint/security/noSecrets: Jupiter v6 event authority, public on-chain address.
 const JUPITER_EVENT_AUTHORITY = "D8cy77BBepLMngZx6ZukaTff5hCt1HrWyKk3Hnd9oitf";
 
 const EARN_SWAP_ALLOWED_PROGRAM_IDS: ReadonlySet<string> = new Set([
   JUPITER_AGGREGATOR_PROGRAM_ID,
-  ASSOCIATED_TOKEN_PROGRAM_ID,
+  ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
 ]);
 
 // Anchor instruction discriminators from Jupiter v6's published V2 IDL. The
@@ -200,50 +204,10 @@ export function bufferedComputeUnitLimit(unitsConsumed: bigint | undefined): num
   );
 }
 
-export interface JupiterSwapRequest {
-  /** Mint the owner pays with. */
-  inputMint: string;
-  /** The vault's own deposit mint. */
-  outputMint: string;
-  /** Swap input in source-token units, decimal string. */
-  sourceAmount: string;
-  /** The wallet that authorizes the swap and receives its output. */
-  owner: string;
-  /** Optional transaction-fee and ATA-rent payer, either a partner or Kora. */
-  payer?: string;
-  /** Only SDP sponsorship restricts Jupiter's venue selection. */
+/** Only a composed deposit can request sponsor venues or a compact byte budget. */
+export interface JupiterSwapRequest extends Omit<EarnSwapBuildRequest, "cluster"> {
   sponsored?: boolean;
-  /** Swap slippage tolerance, basis points. */
-  slippageBps: number;
-  /** Route account ceiling; see COMPOSED_SWAP_MAX_ACCOUNTS. */
-  maxAccounts?: number;
-  /** Byte budget for Jupiter's standalone v0 transaction before composition. */
   maxBytes?: number;
-}
-
-/** The swap leg, normalized to the vault plan's own instruction vocabulary. */
-export interface JupiterSwapLeg {
-  /** Setup + swap + cleanup, in execution order. Compute-budget and tip
-   * instructions are deliberately excluded: the vault pipeline neither prices
-   * priority fees nor tips, and the composed transaction must simulate exactly
-   * as it will be sent. */
-  instructions: EarnVaultInstruction[];
-  /** Lookup tables the composed plan must be compressed with. */
-  lookupTableAddresses: string[];
-  /** What the swap consumes, source-token units, decimal string. */
-  sourceAmount: string;
-  /** Quoted output at the live rate, deposit-token units, decimal string. */
-  quotedAmount: string;
-  /**
-   * The GUARANTEED output floor (quote minus tolerance), deposit-token units.
-   * This is the amount a composed vault deposit must be sized to.
-   */
-  minOutAmount: string;
-  /** Quoted price impact as a decimal ratio string. */
-  priceImpactPct: string;
-  /** Venue labels along the route, for display and diagnostics. */
-  routeLabels: string[];
-  slippageBps: number;
 }
 
 const solanaAddress = z.string().refine(isAddress);
@@ -261,16 +225,20 @@ const jupiterInstruction = z.object({
 });
 type JupiterApiInstruction = z.infer<typeof jupiterInstruction>;
 
-// Parse every account, including the opaque venue tail. Compute budget
-// instructions are ignored because the vault builder sets its own limit.
-const jupiterBuildResponse = z.object({
+const jupiterQuoteAmounts = z.object({
   inputMint: z.string(),
   outputMint: z.string(),
   inAmount: z.string(),
   outAmount: z.string(),
+  priceImpactPct: z.union([z.string(), z.number()]).nullish(),
+});
+const jupiterOrderResponse = jupiterQuoteAmounts.extend({ router: z.string().optional() });
+
+// Parse every account, including the opaque venue tail. Compute budget
+// instructions are ignored because the vault builder sets its own limit.
+const jupiterBuildResponse = jupiterQuoteAmounts.extend({
   otherAmountThreshold: z.string(),
   slippageBps: z.number(),
-  priceImpactPct: z.union([z.string(), z.number()]).nullish(),
   routePlan: z
     .array(z.object({ swapInfo: z.object({ label: z.string().nullish() }).nullish() }))
     .nullish(),
@@ -282,6 +250,18 @@ const jupiterBuildResponse = z.object({
   addressesByLookupTableAddress: z.record(solanaAddress, z.array(z.string())).nullish(),
 });
 type JupiterBuildResponse = z.infer<typeof jupiterBuildResponse>;
+
+function matchesSwapInput(
+  quote: z.infer<typeof jupiterQuoteAmounts>,
+  request: Pick<EarnSwapQuoteRequest, "inputMint" | "outputMint">,
+  inputAtoms: bigint
+): boolean {
+  return (
+    quote.inputMint === request.inputMint &&
+    quote.outputMint === request.outputMint &&
+    quote.inAmount === inputAtoms.toString()
+  );
+}
 
 interface ExpectedSwapAccounts {
   sourceTokenAccount: string;
@@ -420,7 +400,7 @@ function isExpectedAtaCreate(
   const accounts = instruction.accounts;
   const data = decodeInstructionData(instruction.data);
   return (
-    instruction.programId === ASSOCIATED_TOKEN_PROGRAM_ID &&
+    instruction.programId === ASSOCIATED_TOKEN_PROGRAM_ADDRESS &&
     data.length === 1 &&
     data[0] === 1 &&
     accounts.length === 6 &&
@@ -429,7 +409,7 @@ function isExpectedAtaCreate(
     sameAccount(accounts[2], { pubkey: owner, isSigner: false, isWritable: false }) &&
     sameAccount(accounts[3], { pubkey: mint, isSigner: false, isWritable: false }) &&
     sameAccount(accounts[4], {
-      pubkey: SYSTEM_PROGRAM_ID,
+      pubkey: SYSTEM_PROGRAM_ADDRESS,
       isSigner: false,
       isWritable: false,
     }) &&
@@ -452,7 +432,7 @@ async function isIntermediateAtaCreate(
   request: JupiterSwapRequest,
   payer: string
 ): Promise<boolean> {
-  if (instruction.programId !== ASSOCIATED_TOKEN_PROGRAM_ID) return false;
+  if (instruction.programId !== ASSOCIATED_TOKEN_PROGRAM_ADDRESS) return false;
   const mint = instruction.accounts[3]?.pubkey;
   if (mint === undefined || mint === request.inputMint || mint === request.outputMint) return false;
   const token = EARN_SWAP_MINT_METADATA_BY_MINT.get(mint);
@@ -778,7 +758,7 @@ export async function fetchJupiterSwapLeg(
   env: Env,
   deadline: VaultDeadline,
   request: JupiterSwapRequest
-): Promise<JupiterSwapLeg> {
+): Promise<EarnSwapLeg> {
   const { url, apiKey } = resolveJupiterSwapConfig(env);
   if (
     request.sponsored &&
@@ -791,7 +771,7 @@ export async function fetchJupiterSwapLeg(
   const sourceDecimals = sourceToken.decimals;
   const depositDecimals = destinationToken.decimals;
 
-  const amountAtoms = parseSwapInputAtoms(request.sourceAmount, sourceDecimals);
+  const amountAtoms = parseSwapInputAtoms(request.amount, sourceDecimals);
   const sourceTokenProgram = SPL_TOKEN_PROGRAMS[sourceToken.tokenProgram];
   const destinationTokenProgram = SPL_TOKEN_PROGRAMS[destinationToken.tokenProgram];
   const [[sourceTokenAccount], [destinationTokenAccount]] = await Promise.all([
@@ -847,12 +827,7 @@ export async function fetchJupiterSwapLeg(
   if (!isTokenAtoms(body.otherAmountThreshold) || !isTokenAtoms(body.outAmount)) {
     throw providerUnavailable("Jupiter swap routing returned malformed amounts");
   }
-  if (
-    body.inputMint !== request.inputMint ||
-    body.outputMint !== request.outputMint ||
-    body.inAmount !== amountAtoms.toString() ||
-    body.slippageBps !== request.slippageBps
-  ) {
+  if (!matchesSwapInput(body, request, amountAtoms) || body.slippageBps !== request.slippageBps) {
     throw providerUnavailable("Jupiter returned a quote outside the requested swap contract");
   }
   const minOutAtoms = BigInt(body.otherAmountThreshold);
@@ -874,14 +849,12 @@ export async function fetchJupiterSwapLeg(
       minOutAtoms
     ),
     lookupTableAddresses: Object.keys(body.addressesByLookupTableAddress ?? {}),
-    sourceAmount: request.sourceAmount,
-    quotedAmount: formatDecimalAmount(BigInt(body.outAmount), depositDecimals),
+    quotedAmount: formatDecimalAmount(quotedOutAtoms, depositDecimals),
     minOutAmount: formatDecimalAmount(minOutAtoms, depositDecimals),
     priceImpactPct: String(body.priceImpactPct ?? "0"),
     routeLabels: (body.routePlan ?? [])
       .map((step) => step.swapInfo?.label)
       .filter((label): label is string => label != null && label.length > 0),
-    slippageBps: request.slippageBps,
   };
 }
 
@@ -912,22 +885,6 @@ function isJupiterRefusal(status: number): boolean {
   return status >= 400 && status < 500 && !JUPITER_OUTAGE_STATUSES.has(status);
 }
 
-export interface JupiterSwapQuoteRequest {
-  /** Mint the swap consumes. */
-  inputMint: string;
-  /** Mint the swap yields. */
-  outputMint: string;
-  /** ExactIn amount in the INPUT token's units, decimal string. */
-  sourceAmount: string;
-}
-
-export interface JupiterSwapQuoteResult {
-  /** Output at the live rate, OUTPUT token units, decimal string. */
-  outAmount: string;
-  /** Quoted price impact as a decimal ratio string. */
-  priceImpactPct: string;
-}
-
 /**
  * Price an ExactIn swap WITHOUT building instructions.
  *
@@ -943,13 +900,13 @@ export interface JupiterSwapQuoteResult {
 export async function fetchJupiterSwapQuote(
   env: Env,
   deadline: VaultDeadline,
-  request: JupiterSwapQuoteRequest
-): Promise<JupiterSwapQuoteResult> {
+  request: Omit<EarnSwapQuoteRequest, "cluster">
+): Promise<EarnSwapQuote> {
   const { url, apiKey } = resolveJupiterSwapConfig(env);
   const sourceDecimals = requireEarnSwapMintMetadata(request.inputMint, "input token").decimals;
   const outputDecimals = requireEarnSwapMintMetadata(request.outputMint, "output token").decimals;
 
-  const amountAtoms = parseSwapInputAtoms(request.sourceAmount, sourceDecimals);
+  const amountAtoms = parseSwapInputAtoms(request.amount, sourceDecimals);
 
   const query = new URLSearchParams({
     inputMint: request.inputMint,
@@ -992,16 +949,9 @@ export async function fetchJupiterSwapQuote(
     );
   }
 
-  let body: {
-    inputMint?: string;
-    outputMint?: string;
-    inAmount?: string;
-    outAmount?: string;
-    priceImpactPct?: string | number;
-    router?: string;
-  };
+  let body: z.infer<typeof jupiterOrderResponse>;
   try {
-    body = (await response.json()) as typeof body;
+    body = jupiterOrderResponse.parse(await response.json());
   } catch (cause) {
     throw new JupiterQuoteError(
       "SWAP_UNAVAILABLE",
@@ -1009,18 +959,13 @@ export async function fetchJupiterSwapQuote(
       { cause }
     );
   }
-  if (!body || !isTokenAtoms(body.outAmount) || BigInt(body.outAmount) === 0n) {
+  if (!isTokenAtoms(body.outAmount) || BigInt(body.outAmount) === 0n) {
     throw new JupiterQuoteError(
       "SWAP_UNAVAILABLE",
       "Jupiter swap quoting returned malformed amounts"
     );
   }
-  if (
-    body.router !== "metis" ||
-    body.inputMint !== request.inputMint ||
-    body.outputMint !== request.outputMint ||
-    body.inAmount !== amountAtoms.toString()
-  ) {
+  if (body.router !== "metis" || !matchesSwapInput(body, request, amountAtoms)) {
     throw providerUnavailable("Jupiter returned a quote outside the requested swap contract");
   }
 
@@ -1035,7 +980,7 @@ async function requireJupiterBuildResponse(response: Response): Promise<void> {
   if (response.status === 400 || response.status === 422) {
     const detail = await readJupiterError(response);
     throw badRequest(`Jupiter could not route this swap: ${detail}. Try a different amount.`, {
-      reason: "swap_route_unavailable",
+      reason: EARN_DEPOSIT_SWAP_REFUSAL.noRoute,
     });
   }
   getLogger().error(
@@ -1047,10 +992,12 @@ async function requireJupiterBuildResponse(response: Response): Promise<void> {
   });
 }
 
+const jupiterErrorBody = z.object({ error: z.string().trim().min(1) });
+
 async function readJupiterError(response: Response): Promise<string> {
   try {
-    const body = (await response.json()) as { error?: unknown };
-    if (typeof body?.error === "string" && body.error.trim()) return body.error.trim();
+    const parsed = jupiterErrorBody.safeParse(await response.json());
+    if (parsed.success) return parsed.data.error;
   } catch {
     // Fall through to the status line.
   }
@@ -1071,7 +1018,7 @@ async function readJupiterError(response: Response): Promise<string> {
  */
 export function prependSwapLegToVaultPlan(
   plan: EarnVaultTransactionPlan,
-  leg: JupiterSwapLeg,
+  leg: EarnSwapLeg,
   options?: { includeFallbackTable: boolean }
 ): EarnVaultTransactionPlan {
   if (plan.providerTransaction !== undefined)

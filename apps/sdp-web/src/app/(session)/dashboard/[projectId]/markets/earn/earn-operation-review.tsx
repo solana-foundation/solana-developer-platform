@@ -39,6 +39,7 @@ import { useProviderSetsFee } from "./earn-funding-wallets";
 import { EARN_TRANSACTION_MODAL_FRAME } from "./earn-modal";
 import {
   deliveredAmount,
+  depositInputAmount,
   movementRecoveryRoute,
   movementSettlement,
   returnedShares,
@@ -48,7 +49,6 @@ import {
   type EarnReviewRenewal,
   quotedSwapRate,
   reviewButtonState,
-  reviewDepositInput,
   reviewDescription,
 } from "./earn-review-rules";
 import { EarnSummaryLabel } from "./earn-transaction-fields";
@@ -780,11 +780,12 @@ export function EarnEstimateRow({
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const { estimate, swap, inputAmount } = operation.terms;
+  const { estimate, swap } = operation.terms;
+  const input = depositInputAmount(operation);
   const amount = estimate
     ? formatReviewAmount(estimate, shareMint, locale, t)
     : t("DashboardEarn.core.quoteUnavailable");
-  if (operation.intent.kind !== "earn.deposit" || (estimate && estimate.mint !== shareMint)) {
+  if (!input || (estimate && estimate.mint !== shareMint)) {
     const label = movementRecoveryRoute(operation)
       ? t("DashboardEarn.core.youGetBack")
       : t("DashboardEarn.core.estimate");
@@ -801,7 +802,7 @@ export function EarnEstimateRow({
       </DetailRow>
     );
   }
-  const deposit = swap?.depositAmount ?? inputAmount ?? operation.intent.amount;
+  const deposit = swap?.depositAmount ?? input;
   return (
     <DetailRow
       fit="figure"
@@ -838,7 +839,7 @@ export function EarnSwapRouteRow({
   const t = useTranslations();
   const locale = useLocale();
   const { swap } = operation.terms;
-  const input = reviewDepositInput(operation);
+  const input = depositInputAmount(operation);
   if (!swap || !input) return null;
   const rate = quotedSwapRate(input.value, swap.quotedOutput.value);
   const depositAmount = formatReviewTokenQuantity(swap.depositAmount, locale);

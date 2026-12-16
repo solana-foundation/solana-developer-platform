@@ -1,5 +1,5 @@
 import { supportsVaultDirect } from "@sdp/earn/capabilities";
-import type { EarnVaultProvider, EarnVaultTransactionPlan } from "@sdp/earn/types";
+import type { EarnSwapLeg, EarnVaultProvider, EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { EARN_SWAP_DEFAULT_SLIPPAGE_BPS } from "@sdp/types/earn";
 import {
@@ -18,7 +18,6 @@ import {
   COMPACT_SWAP_ROUTE,
   fetchJupiterSwapLeg,
   JupiterIntermediateAtaRequiredError,
-  type JupiterSwapLeg,
   MAX_COMPUTE_UNIT_LIMIT,
   withComputeUnitLimit,
 } from "./jupiter-swap.service";
@@ -74,14 +73,14 @@ export async function checkDepositSwapRoutes(env: Env, check: DepositRouteCheck)
   const scope = `${cluster}:${provider}:${providerReference}:${depositMint}:${sponsored}:${allowance}`;
   const available = await routes.lookup(scope, candidates, async (missing) => {
     const answers = new Map<string, boolean>();
-    const legs = new Map<string, JupiterSwapLeg>();
+    const legs = new Map<string, EarnSwapLeg>();
     await Promise.all(
       missing.map(async (mint) => {
         try {
           const leg = await fetchJupiterSwapLeg(env, deadline, {
             inputMint: mint,
             outputMint: depositMint,
-            sourceAmount: PROBE_AMOUNT,
+            amount: PROBE_AMOUNT,
             slippageBps: EARN_SWAP_DEFAULT_SLIPPAGE_BPS,
             owner: EARN_SWAP_PROBE_OWNER,
             sponsored,

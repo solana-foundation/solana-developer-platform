@@ -810,12 +810,10 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
         },
       ],
       lookupTableAddresses: [],
-      sourceAmount: "25",
       quotedAmount: "24.99",
       minOutAmount: "24.8",
       priceImpactPct: "0.0001",
       routeLabels: ["Whirlpool"],
-      slippageBps: 50,
       ...overrides,
     };
   }
@@ -984,7 +982,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
       expect.objectContaining({
         inputMint: SOURCE_MINT,
         outputMint: TOKEN_MINT,
-        sourceAmount: "25",
+        amount: "25",
         owner: ownerAddress,
         slippageBps: 50,
       })
