@@ -20,6 +20,7 @@ import {
   type RecurringPaymentPauseReason,
   SUCCESSFUL_PAYMENT_TRANSFER_STATUSES,
 } from "@sdp/types/payments";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import type { TokenStatus } from "@sdp/types/tokens";
 import { getBase58Codec } from "@solana/codecs";
 import {
@@ -4673,10 +4674,10 @@ describe("Payments routes — recurring", () => {
         )
         .bind(activated.subscriptionId)
         .first<{ current_period_start_at: string; next_collection_due_at: string }>();
-      expect(Date.parse(subscription?.next_collection_due_at ?? "")).toBe(
+      expect(parseStoredTimestamp(subscription?.next_collection_due_at ?? "")).toBe(
         Date.parse(expectedNextDueAt)
       );
-      expect(Date.parse(subscription?.current_period_start_at ?? "")).toBe(
+      expect(parseStoredTimestamp(subscription?.current_period_start_at ?? "")).toBe(
         Date.parse(expectedNextDueAt) - dayMs
       );
     }
