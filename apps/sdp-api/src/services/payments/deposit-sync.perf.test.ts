@@ -198,6 +198,7 @@ describe.skipIf(!process.env.SIM_PERF)("deposit sync load", () => {
           module: "payments",
           status: "succeeded",
           createdAtFrom: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
+          cluster: "devnet",
         })
       )
     );
@@ -262,6 +263,7 @@ describe.skipIf(!process.env.SIM_PERF)("deposit sync load", () => {
           custodyWalletId: busyWallet,
           walletId: "wal_perf_1",
           organizationId: ORG,
+          environment: "sandbox",
           projectId: BUSY,
           address: "",
           scan: {},

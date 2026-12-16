@@ -24,6 +24,18 @@ import {
   TokenInstruction,
 } from "@solana-program/token";
 
+function readTransaction(signature: Signature) {
+  return createClusterRpc()
+    .getTransaction(signature, {
+      commitment: "finalized",
+      maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
+      encoding: "base64",
+    })
+    .send();
+}
+
+type TransactionResponse = Awaited<ReturnType<typeof readTransaction>>;
+
 export interface PaymentRequestTransferFields {
   recipient: Address;
   amount: bigint;
@@ -40,21 +52,17 @@ export interface PaymentRequestTransferFields {
  *
  * @param signature - The transaction that carries the payment request's reference.
  * @param fields - The request's recipient, exact base-unit amount, mint facts and reference.
- * @returns The finalized transaction response the transfer was validated against.
+ * @returns The finalized transaction response the transfer was validated against, with the index
+ *   of the outer instruction that pays: the last one, so another movement in the same
+ *   transaction is never taken for the payment.
  * @throws ValidateTransferError when the transaction fails, or its last instruction is not the
  *   expected transfer, or the recipient received less than the amount.
  */
 export async function validatePaymentRequestTransfer(
   signature: Signature,
   fields: PaymentRequestTransferFields
-) {
-  const response = await createClusterRpc()
-    .getTransaction(signature, {
-      commitment: "finalized",
-      maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
-      encoding: "base64",
-    })
-    .send();
+): Promise<NonNullable<TransactionResponse> & { instructionIndex: number }> {
+  const response = await readTransaction(signature);
   if (response === null) {
     throw new ValidateTransferError("Transaction not found");
   }
@@ -69,11 +77,15 @@ export async function validatePaymentRequestTransfer(
   let candidate:
     | ReturnType<typeof getInstructionsFromCompiledTransactionMessage>[number]
     | undefined;
+  let instructionIndex: number;
   try {
     ({ compiledMessage, loadedAddresses } = decodeTransactionFromRpcResponse(response));
-    candidate = getInstructionsFromCompiledTransactionMessage(compiledMessage, loadedAddresses).at(
-      -1
+    const instructions = getInstructionsFromCompiledTransactionMessage(
+      compiledMessage,
+      loadedAddresses
     );
+    candidate = instructions.at(-1);
+    instructionIndex = instructions.length - 1;
   } catch (error) {
     if (!isSolanaError(error)) throw error;
     throw new ValidateTransferError("Transaction decode failed");
@@ -154,7 +166,7 @@ export async function validatePaymentRequestTransfer(
   ).findIndex((account) => account.address === recipientAccount);
   if (accountIndex === -1) throw new ValidateTransferError("Missing recipient account");
   validateReceivedAmount(response.meta, accountIndex, fields);
-  return response;
+  return Object.assign({}, response, { instructionIndex });
 }
 
 /**

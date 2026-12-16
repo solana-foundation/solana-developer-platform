@@ -1,3 +1,4 @@
+import { currentClusterScope } from "@sdp/rpc/scope";
 import { type Action, isActionInReleaseChannel } from "@sdp/types/actions";
 import { RAMP_PROVIDERS } from "@sdp/types/provider-access";
 import {
@@ -5,6 +6,7 @@ import {
   type PaymentTransactionKind,
   UNIFIED_TRANSACTION_SDP_MODULES,
   type UnifiedTransactionModule,
+  type UnifiedTransactionStatus,
 } from "@sdp/types/unified-transactions";
 import type { Context } from "hono";
 import { z } from "zod";
@@ -36,6 +38,7 @@ import type {
 interface LedgerFilters {
   module?: UnifiedTransactionModule;
   kind?: string;
+  status?: UnifiedTransactionStatus;
   custodyWalletId?: string;
 }
 
@@ -75,13 +78,15 @@ async function resolveLedgerAccess(c: Context<{ Bindings: Env }>, query: LedgerF
   );
   if (modules.length === 0) return null;
   // Reading deposits asks for them to be fresh: the deposit sync records them (ADR 0015). Only
-  // the project's own wallets are marked, and only for a caller that may read deposits.
+  // the project's own wallets are marked, only for a caller that may read deposits, and only
+  // when the filters can list one: every recorded deposit is `succeeded`.
   const depositSync =
     auth.projectId !== null &&
     modules.includes("payments") &&
     paymentKinds.includes("deposit") &&
     (query.module === undefined || query.module === "payments") &&
-    (query.kind === undefined || query.kind === "deposit")
+    (query.kind === undefined || query.kind === "deposit") &&
+    (query.status === undefined || query.status === "succeeded")
       ? await requestDepositSync(createDepositSyncsRepository(c.env), {
           organizationId: auth.organizationId,
           projectId: auth.projectId,
@@ -132,7 +137,12 @@ export async function summarizeUnifiedTransactions(
   const repository = createPostgresUnifiedTransactionsRepository(getDb(c.env));
   // The upper bound defaults to now, as documented, so a future-dated row never counts.
   const createdAtTo = query.createdAtTo ?? new Date().toISOString();
-  const summary = await repository.summarize({ ...query, ...scope, createdAtTo });
+  const summary = await repository.summarize({
+    ...query,
+    ...scope,
+    createdAtTo,
+    cluster: currentClusterScope().cluster,
+  });
   return success(c, {
     totals: summary.totals,
     transactionCount: summary.transactionCount,

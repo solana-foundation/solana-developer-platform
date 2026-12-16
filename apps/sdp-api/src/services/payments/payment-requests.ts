@@ -28,11 +28,7 @@ import {
   type SettlementBlockedReason,
   type SignatureScanPosition,
 } from "@/db/repositories/payment-requests.repository";
-import {
-  generatePaymentTransferId,
-  type PaymentsRepository,
-  type PaymentTransferRow,
-} from "@/db/repositories/payments.repository";
+import type { PaymentsRepository, PaymentTransferRow } from "@/db/repositories/payments.repository";
 import {
   createPaymentRequestsRepository,
   createTransactionalPaymentRequestsRepository,
@@ -102,6 +98,8 @@ const foundPaymentSchema = z.object({
   signature: z.custom<Signature>(),
   slot: z.bigint(),
   blockTime: z.bigint().nullable(),
+  /** The verified outer instruction: the one that carries the reference. */
+  instructionIndex: z.number().int().nonnegative(),
 });
 type FoundPayment = z.infer<typeof foundPaymentSchema>;
 
@@ -507,6 +505,7 @@ async function judgeCandidate(
       signature: candidate.signature,
       slot: candidate.slot,
       blockTime: validated.blockTime ?? candidate.blockTime,
+      instructionIndex: validated.instructionIndex,
     },
   };
 }
@@ -765,58 +764,53 @@ async function recordInboundTransfer(
   custodyWalletId: string,
   found: FoundPayment
 ): Promise<PaymentTransferRow> {
-  // The payer's transaction can move other funds too, and the deposit sync may already have
-  // recorded this payment's own movement (ADR 0015). Settle on the row that is exactly this
-  // payment, adopting a recorded deposit, and never on another movement under the signature.
-  const recorded = await paymentsRepo.listTransfersBySignatures({
-    signatures: [found.signature],
-    organizationId: row.organization_id,
-    projectId,
-  });
-  const existing = recorded.find((transfer) => isThisPayment(transfer, row));
-  if (existing) {
-    const finalized = await paymentsRepo.updateTransfer({
-      transferId: existing.id,
-      organizationId: row.organization_id,
-      projectId,
-      expectedStatus: "confirmed",
-      status: "finalized",
-      slot: Number(found.slot),
-      updatedAt: new Date().toISOString(),
-    });
-    return finalized ?? existing;
-  }
-  const transfer = await paymentsRepo.createTransfer({
-    id: generatePaymentTransferId(),
+  // The payer's transaction can move other funds too, even the same amount from another sender
+  // (ADR 0015). The payment is the verified instruction alone: settle on the movement recorded
+  // there, adopting a deposit the sync recorded first, and leave every other movement of the
+  // transaction to the deposit sync.
+  const recorded = await paymentsRepo.recordObservedInbound({
     organizationId: row.organization_id,
     projectId,
     custodyWalletId,
     walletId: row.wallet_id,
-    counterpartyId: null,
-    sourceAddress: null,
     destinationAddress: row.destination_address,
     token: row.token,
     amount: row.amount,
-    memo: null,
-    type: "transfer",
-    direction: "inbound",
-    status: "finalized",
-    provider: null,
-    providerReference: null,
-    deliveryMode: null,
-    fiatCurrency: null,
-    fiatAmount: null,
-    providerData: {},
-    serializedTx: null,
     signature: found.signature,
+    instructionIndex: found.instructionIndex,
     slot: Number(found.slot),
-    initiatedByKeyId: null,
-    custodyProposal: null,
+    occurredAt:
+      found.blockTime === null ? null : new Date(Number(found.blockTime) * 1_000).toISOString(),
   });
-  if (!transfer) {
-    throw internalError("Failed to record inbound transfer for payment request settlement");
+  if (recorded !== null) {
+    if (!isThisPayment(recorded, row)) {
+      throw internalError("The movement recorded at the payment's instruction is not this payment");
+    }
+    return recorded;
   }
-  return transfer;
+  // A transfer SDP made holds the transaction: this payment's own row, as an earlier revision
+  // recorded settlements, is adopted; any other operation owns it, and the request never takes it.
+  const made = await paymentsRepo.listTransfersBySignatures({
+    signatures: [found.signature],
+    organizationId: row.organization_id,
+    projectId,
+  });
+  const existing = made.find(
+    (transfer) => transfer.recorded_movement === null && isThisPayment(transfer, row)
+  );
+  if (existing === undefined) {
+    throw internalError("An SDP operation owns the payment's transaction");
+  }
+  const finalized = await paymentsRepo.updateTransfer({
+    transferId: existing.id,
+    organizationId: row.organization_id,
+    projectId,
+    expectedStatus: "confirmed",
+    status: "finalized",
+    slot: Number(found.slot),
+    updatedAt: new Date().toISOString(),
+  });
+  return finalized ?? existing;
 }
 
 /** Whether a recorded transfer is this payment request's own inbound movement. */

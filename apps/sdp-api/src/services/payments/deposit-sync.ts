@@ -5,8 +5,8 @@
  * and its last sync is older than `staleAfterMs`, or when the chain watcher sees it change. Each
  * sync reads the wallet's and its token accounts' finalized signatures since the last one it
  * finished, reads each new successful transaction once, and records every inbound movement into
- * the wallet as a `payment_transfers` row with `observed_at`. A movement whose transaction an SDP
- * operation owns is left to that operation, and a recorded deposit an operation claims later is
+ * the wallet as a `payment_transfers` row with `observed_at`. A transaction an SDP operation owns
+ * is left to that operation, its body unread, and a recorded deposit an operation claims later is
  * deleted. Observations only: nothing here signs, sends, settles a request or notifies.
  */
 
@@ -14,7 +14,7 @@
 import { createClusterHistoryRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { getSignaturesForAddress, type SolanaRpc } from "@sdp/rpc/solana";
-import { type Address, address, type Signature, signature } from "@solana/kit";
+import { address, type Signature, signature } from "@solana/kit";
 import { getDb } from "@/db/client";
 import { generatePaymentTransferId } from "@/db/repositories/payments.repository";
 import {
@@ -64,8 +64,13 @@ export const DEPOSIT_SYNC_LIMITS = {
   pagesPerAddress: 3,
   /** Transactions one sync reads per wallet. */
   bodiesPerSync: 300,
-  /** Signatures a wallet's first sync reads per address: the history the live read showed. */
+  /** Signatures a wallet's first sync reads per address at least: the history the live read showed. */
   firstSyncSignatures: 200,
+  /**
+   * How far back a wallet's first sync reads per address at least, whatever the count: the start
+   * of any viewer's day, so Home's volume never misses a deposit of today.
+   */
+  firstSyncCoversMs: 24 * 60 * 60_000,
   /** How soon a part-read wallet is claimed again: its next pages, or a body the node lacked. */
   resumeAfterMs: 5_000,
 } as const;
@@ -198,21 +203,19 @@ async function scanWallet(
   rpc: SolanaRpc
 ): Promise<ScanOutcome> {
   const owner = address(claim.address);
-  const tokenAccounts = await getSplTokenAccountAddresses(rpc, owner);
-  const addresses: Address[] = [
-    owner,
-    ...tokenAccounts.slice(0, MAX_TOKEN_ACCOUNT_SIGNATURE_LOOKUPS),
-  ];
+  const tokenAccounts = (await getSplTokenAccountAddresses(rpc, owner)).map(String);
+  const addresses = [String(owner), ...tokenAccountsToScan(claim.scan, tokenAccounts)];
+  // The owner alone: a token account resolves to the wallet through its owner, and a System
+  // transfer counts only to the owner's address, never as SOL paid into a token account.
   const context: ObservedTransferContext = {
     organizationId: claim.organizationId,
     projectId: claim.projectId,
-    walletIdsByAddress: new Map(
-      [owner, ...tokenAccounts].map((account) => [account, claim.walletId])
-    ),
+    walletIdsByAddress: new Map([[String(owner), claim.walletId]]),
   };
   const run: ScanRun = {
     scan: { ...claim.scan },
     budget: DEPOSIT_SYNC_LIMITS.bodiesPerSync,
+    attempted: 0,
     read: new Set(),
     signatures: 0,
     transactions: 0,
@@ -221,10 +224,12 @@ async function scanWallet(
   };
   let complete = true;
   for (const account of addresses) {
-    const result = await scanAddress(repo, claim, rpc, context, run, String(account));
+    const result = await scanAddress(repo, claim, rpc, context, run, account);
     if (result === "lost") return { kind: "lost" };
     if (result === "unfinished") complete = false;
   }
+  // Current only once every token account has been read through at least once.
+  if (tokenAccounts.some((account) => !isReadThrough(run.scan[account]))) complete = false;
   return {
     kind: "done",
     complete,
@@ -235,11 +240,39 @@ async function scanWallet(
   };
 }
 
+/** An address whose first interval is finished and that has no interval part read. */
+function isReadThrough(state: AddressScan | undefined): boolean {
+  return state !== undefined && !state.first && state.upper === null;
+}
+
+/**
+ * The token accounts one sync reads, at most `MAX_TOKEN_ACCOUNT_SIGNATURE_LOOKUPS`: those part
+ * read first, then those never read, then the least recently checked. A wallet with more token
+ * accounts than that rotates through all of them, a sync at a time.
+ */
+export function tokenAccountsToScan(scan: WalletScan, accounts: readonly string[]): string[] {
+  const rank = (account: string): number => {
+    const state = scan[account];
+    if (state === undefined) return 1;
+    return isReadThrough(state) ? 2 : 0;
+  };
+  return [...accounts]
+    .sort(
+      (left, right) =>
+        rank(left) - rank(right) ||
+        (scan[left]?.checkedAt ?? "").localeCompare(scan[right]?.checkedAt ?? "") ||
+        left.localeCompare(right)
+    )
+    .slice(0, MAX_TOKEN_ACCOUNT_SIGNATURE_LOOKUPS);
+}
+
 interface ScanRun {
   scan: WalletScan;
   /** Transaction bodies this sync may still read. */
   budget: number;
-  /** Signatures read this sync: a transfer shows in the owner's and its token account's history. */
+  /** Body reads this sync dispatched, whether the node had the body or not. */
+  attempted: number;
+  /** Signatures taken this sync: a transfer shows in the owner's and its token account's history. */
   read: Set<string>;
   signatures: number;
   transactions: number;
@@ -267,6 +300,7 @@ async function scanAddress(
     before: null,
     first: true,
     read: 0,
+    checkedAt: null,
   };
   for (let pages = 0; pages < DEPOSIT_SYNC_LIMITS.pagesPerAddress; pages++) {
     const page = await getSignaturesForAddress(rpc, address(account), {
@@ -279,9 +313,20 @@ async function scanAddress(
     const unread = page.filter(
       (entry) => entry.err === null && !run.read.has(String(entry.signature))
     );
-    // Stop before a page the budget cannot cover, unless nothing was read yet: every sync moves.
-    if (unread.length > run.budget && run.transactions > 0) return "unfinished";
-    const bodies = await readBodies(unread, context);
+    // A transaction an SDP operation owns records no deposit, so its body is never read. One
+    // query per page; the write checks again for an operation recorded since.
+    const owned = await repo.ownedSignatures(
+      claim,
+      unread.map((entry) => String(entry.signature))
+    );
+    const toRead = unread.filter((entry) => !owned.has(String(entry.signature)));
+    // Stop before a page the budget cannot cover, unless nothing was tried yet: every sync moves.
+    if (toRead.length > run.budget && run.attempted > 0) return "unfinished";
+    const bodies = await readBodies(toRead, context);
+    // Every read dispatched is charged, whether the node had the body or not.
+    run.budget -= toRead.length;
+    run.attempted += toRead.length;
+    run.transactions += [...bodies.values()].filter((body) => body !== null).length;
     // A finalized signature the node has no body for yet is a gap, never an empty transaction:
     // the page is taken up to it, and the next sync resumes there without backing off.
     const gap = page.findIndex((entry) => bodies.get(String(entry.signature)) === null);
@@ -290,12 +335,9 @@ async function scanAddress(
     const deposits = taken.flatMap((entry) =>
       (bodies.get(String(entry.signature)) ?? []).flatMap((movement) => toDeposit(movement, claim))
     );
-    const readNow = taken.filter((entry) => bodies.has(String(entry.signature)));
-    run.budget -= readNow.length;
-    run.transactions += readNow.length;
-    for (const entry of readNow) run.read.add(String(entry.signature));
+    for (const entry of taken) run.read.add(String(entry.signature));
 
-    const next = nextAddressScan(state, page, taken.length, gap !== -1);
+    const next = nextAddressScan(state, page, taken.length, gap !== -1, Date.now());
     if (next === null) return "unfinished";
     state = next.state;
     run.scan = { ...run.scan, [account]: state };
@@ -310,25 +352,40 @@ async function scanAddress(
 /**
  * Where an address's scan stands after one page, of which the first `taken` signatures were read
  * (all of it unless `cut` at a gap). The interval is done only when an uncut page reaches its end
- * or the address's first interval reaches its cap; null when nothing of the page was taken.
+ * or the address's first interval reaches its cap: `firstSyncSignatures` read, and back past
+ * `firstSyncCoversMs`. Null when nothing of the page was taken.
  */
 export function nextAddressScan(
   state: AddressScan,
-  page: readonly { signature: string | Signature }[],
+  page: readonly { signature: string | Signature; blockTime?: bigint | null }[],
   taken: number,
-  cut: boolean
+  cut: boolean,
+  nowMs: number
 ): { state: AddressScan; done: boolean } | null {
   const last = page[taken - 1];
   if (cut && last === undefined) return null;
   const upper = state.upper ?? (page[0] === undefined ? state.until : String(page[0].signature));
   const read = state.read + taken;
+  const reachedBack =
+    last?.blockTime != null &&
+    Number(last.blockTime) * 1_000 <= nowMs - DEPOSIT_SYNC_LIMITS.firstSyncCoversMs;
   const done =
     last === undefined ||
     (!cut &&
       (page.length < DEPOSIT_SYNC_LIMITS.pageSize ||
-        (state.first && read >= DEPOSIT_SYNC_LIMITS.firstSyncSignatures)));
+        (state.first && read >= DEPOSIT_SYNC_LIMITS.firstSyncSignatures && reachedBack)));
   return done
-    ? { state: { until: upper, upper: null, before: null, first: false, read: 0 }, done }
+    ? {
+        state: {
+          until: upper,
+          upper: null,
+          before: null,
+          first: false,
+          read: 0,
+          checkedAt: new Date(nowMs).toISOString(),
+        },
+        done,
+      }
     : {
         state: {
           until: state.until,
@@ -336,6 +393,7 @@ export function nextAddressScan(
           before: String(last.signature),
           first: state.first,
           read,
+          checkedAt: state.checkedAt,
         },
         done,
       };

@@ -3,6 +3,7 @@
  * leaves to SDP operations, how a scan resumes, and that a lost lease commits nothing.
  */
 
+import * as solanaRpc from "@sdp/rpc/solana";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { getBase58Decoder } from "@solana/kit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,6 +16,8 @@ import {
   listenOnWalletChannel,
 } from "@/db/wallet-watch-notifications";
 import type { ObservedMovement } from "@/routes/payments/transfers/observed-transfers";
+import * as observedTransfers from "@/routes/payments/transfers/observed-transfers";
+import { MAX_TOKEN_ACCOUNT_SIGNATURE_LOOKUPS } from "@/routes/payments/transfers/observed-transfers";
 import { inSandboxScope, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { createFakeChain, installFakeChain, observedRow } from "@/test/helpers/deposit-sync-chain";
@@ -23,9 +26,11 @@ import { seedDefaultProjects } from "@/test/helpers/projects";
 import {
   createDepositSyncsRepository,
   DEPOSIT_SYNC_LIMITS,
+  nextAddressScan,
   requestDepositSync,
   syncClaimedWallet,
   toDeposit,
+  tokenAccountsToScan,
 } from "./deposit-sync";
 
 const chain = createFakeChain("no-body");
@@ -36,6 +41,14 @@ const USER = "usr_deposit_sync";
 const WALLET_ADDRESS = "AMX5b8Rwt5yZd3Zdyfa7QcL6BYvLPS1uUqZGVRbe6DoC";
 const SENDER = "C8gNHiN7huZr5g6foxuPZqPh2kbQHiGQUDkhcnL7CFzk";
 const USDC = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
+
+/** A token account address, distinct per `n`. */
+function account(n: number): string {
+  const bytes = new Uint8Array(32);
+  new DataView(bytes.buffer).setUint32(0, n + 1);
+  bytes[31] = 9;
+  return getBase58Decoder().decode(bytes);
+}
 
 function sig(n: number): string {
   const bytes = new Uint8Array(64);
@@ -214,6 +227,8 @@ describe("deposit sync", () => {
     await syncOnce();
 
     expect(await recordedDeposits()).toEqual([]);
+    // Owned before its body is read: an SDP send costs no transaction read.
+    expect(chain.bodyReads).toBe(0);
   });
 
   it("records a deposit only in a well-known token or one the project deals in", async () => {
@@ -608,6 +623,256 @@ describe("deposit sync", () => {
     ]);
     expect(listed.rows[0]?.id).toMatch(/^xfr_/);
     expect(listed.rows[0]?.id).not.toMatch(/^xfr_observed_/);
+  });
+});
+
+describe("deposit sync coverage", () => {
+  installClusterRpcStub();
+
+  async function savedScan(): Promise<Record<string, { first: boolean; upper: string | null }>> {
+    const row = await syncRow();
+    // SAFETY: the scan column holds a WalletScan, which the claim parses strictly.
+    return (row?.scan ?? {}) as Record<string, { first: boolean; upper: string | null }>;
+  }
+
+  it("reads every token account, a sync at a time, before reading as current", async () => {
+    chain.tokenAccounts = Array.from({ length: MAX_TOKEN_ACCOUNT_SIGNATURE_LOOKUPS + 2 }, (_, n) =>
+      account(n)
+    );
+    chain.unlisted = "empty";
+    try {
+      await syncOnce();
+      expect(Object.keys(await savedScan())).toHaveLength(MAX_TOKEN_ACCOUNT_SIGNATURE_LOOKUPS + 1);
+      expect((await syncRow())?.status).toBe("reading");
+
+      await afterResumeDelay();
+      await syncOnce();
+      expect(Object.keys(await savedScan())).toHaveLength(chain.tokenAccounts.length + 1);
+      expect((await syncRow())?.status).toBe("read");
+    } finally {
+      chain.unlisted = "no-body";
+    }
+  });
+
+  it("charges every body read it dispatched against the budget, found or not", async () => {
+    // Each token account's newest body is missing: none of the reads takes a transaction.
+    chain.tokenAccounts = [account(1), account(2), account(3), account(4)];
+    for (const [index, tokenAccount] of chain.tokenAccounts.entries()) {
+      chain.history.set(
+        tokenAccount,
+        Array.from({ length: DEPOSIT_SYNC_LIMITS.pageSize }, (_, n) => ({
+          signature: sig(index * 1_000 + n),
+          err: null,
+          slot: BigInt(5_000 - n),
+        }))
+      );
+    }
+
+    await syncOnce();
+
+    expect(chain.bodyReads).toBeLessThanOrEqual(DEPOSIT_SYNC_LIMITS.bodiesPerSync);
+  });
+
+  it("matches SOL transfers against the wallet's own address, never its token accounts", async () => {
+    chain.tokenAccounts = [account(1)];
+    setHistory([sig(1)]);
+    chain.movements.set(sig(1), []);
+    vi.mocked(observedTransfers.readObservedMovements).mockClear();
+
+    await syncOnce();
+
+    const contexts = vi
+      .mocked(observedTransfers.readObservedMovements)
+      .mock.calls.map(([, context]) => [...context.walletIdsByAddress.keys()]);
+    expect(contexts).toEqual([[WALLET_ADDRESS]]);
+  });
+
+  it("keeps a chain change that stopped part way due without a reader", async () => {
+    setHistory([sig(1)]);
+    chain.movements.set(sig(1), []);
+    await syncOnce();
+    expect((await syncRow())?.status).toBe("read");
+
+    // The next chain change fails its read: nobody wants the wallet, but its new history is
+    // still unread, so the minute cron claims it once its retry is due.
+    vi.mocked(solanaRpc.getSignaturesForAddress).mockRejectedValueOnce(new Error("rpc down"));
+    await syncOnce();
+    expect((await syncRow())?.status).toBe("reading");
+    await afterResumeDelay();
+
+    const claimed = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+      createDepositSyncsRepository(env).claimDue({
+        environment: "sandbox",
+        wantedSinceMs: DEPOSIT_SYNC_LIMITS.wantedForMs,
+        staleBeforeMs: DEPOSIT_SYNC_LIMITS.staleAfterMs,
+        leaseMs: 60_000,
+        limit: 500,
+      })
+    );
+    expect(claimed.map((claim) => claim.custodyWalletId)).toContain(custodyWalletId);
+  });
+
+  it("does not take a catalogue address on a cluster where it holds another mint", async () => {
+    // The mainnet USDS address holds an unrelated mint on devnet.
+    const usds = WELL_KNOWN_TOKENS.USDS.mints["mainnet-beta"].address;
+    setHistory([sig(1)]);
+    chain.movements.set(sig(1), [deposit(sig(1), "0", "7", usds), deposit(sig(1), "1", "8")]);
+
+    await syncOnce();
+
+    expect((await recordedDeposits()).map((row) => row.amount)).toEqual(["8"]);
+  });
+
+  // A provider-settled Earn withdrawal pays the wallet in the provider's own transaction, which
+  // the ledger lists under the withdrawal: it is not a second, Payments deposit.
+  it("leaves an Earn provider's verified delivery to its withdrawal", async () => {
+    const delivered = sig(40);
+    const recordedEarlier = sig(41);
+    setHistory([recordedEarlier]);
+    chain.movements.set(recordedEarlier, [deposit(recordedEarlier, "0")]);
+    await syncOnce();
+    expect(await recordedDeposits()).toHaveLength(1);
+    await runWithSystemDatabaseIdentity("test:deposit-sync", async () => {
+      const db = getDb(env);
+      await db.execute(
+        `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider, kind,
+           custody_wallet_id, vault_address, share_mint, token_mint, label, activated_at)
+         VALUES ('pos_deposit_sync', ?, ?, 'sandbox', 'wisdomtree', 'vault_direct', ?, ?, ?, ?,
+           'Earn', sdp_iso_now())
+         ON CONFLICT (id) DO NOTHING`,
+        [ORG, PROJECT, custodyWalletId, SENDER, sig(50).slice(0, 44), USDC]
+      );
+      for (const [id, destination] of [
+        ["em_delivered", delivered],
+        ["em_recorded_earlier", recordedEarlier],
+      ]) {
+        await db.execute(
+          `INSERT INTO earn_movements (id, organization_id, project_id, environment, provider,
+             execution_model, direction, position_id, status, denomination, amount_requested,
+             custody_wallet_id, vault_address, signature, signed_transaction,
+             last_valid_block_height, request_id, idempotency_fingerprint, destination_address,
+             confirmed_at, settled_at, provider_data)
+           VALUES (?, ?, ?, 'sandbox', 'wisdomtree', 'vault_direct', 'withdrawal',
+             'pos_deposit_sync', 'finalized', ?, '5', ?, ?, ?, 'signed', 1, ?, ?, ?,
+             sdp_iso_now(), sdp_iso_now(), ?::jsonb)`,
+          [
+            id,
+            ORG,
+            PROJECT,
+            USDC,
+            custodyWalletId,
+            SENDER,
+            `${id}_source`,
+            id,
+            id,
+            WALLET_ADDRESS,
+            JSON.stringify({
+              providerSettlement: {
+                outcome: "delivered",
+                sourceSignature: `${id}_source`,
+                destinationSignature: destination,
+                ownerAddress: WALLET_ADDRESS,
+                providerReference: SENDER,
+                tokenMint: USDC,
+                amount: "5",
+                observedSlot: "42",
+              },
+            }),
+          ]
+        );
+      }
+      await db.execute(
+        "UPDATE wallet_deposit_syncs SET synced_at = NULL WHERE custody_wallet_id = ?",
+        [custodyWalletId]
+      );
+    });
+    setHistory([delivered, recordedEarlier]);
+    chain.movements.set(delivered, [deposit(delivered, "0")]);
+
+    try {
+      await syncOnce();
+
+      // Neither the new delivery nor the one recorded before its settlement was verified.
+      expect(await recordedDeposits()).toEqual([]);
+    } finally {
+      await runWithSystemDatabaseIdentity("test:deposit-sync", async () => {
+        await getDb(env).execute("DELETE FROM earn_movements WHERE organization_id = ?", [ORG]);
+        await getDb(env).execute("DELETE FROM earn_positions WHERE organization_id = ?", [ORG]);
+      });
+    }
+  });
+
+  it("cleans up a deposit an operation claimed after a long quiet spell", async () => {
+    const tx = sig(5);
+    setHistory([tx]);
+    chain.movements.set(tx, [deposit(tx, "0")]);
+    await syncOnce();
+    // Recorded a month ago, at the wallet's last sync; the operation records its signature since.
+    await runWithSystemDatabaseIdentity("test:deposit-sync", async () => {
+      const db = getDb(env);
+      await db.execute(
+        "UPDATE payment_transfers SET observed_at = now() - interval '30 days' WHERE custody_wallet_id = ? AND observed_at IS NOT NULL",
+        [custodyWalletId]
+      );
+      await db.execute(
+        "UPDATE wallet_deposit_syncs SET synced_at = now() - interval '30 days' WHERE custody_wallet_id = ?",
+        [custodyWalletId]
+      );
+      await db.execute(
+        `INSERT INTO payment_transfers (id, organization_id, project_id, custody_wallet_id, wallet_id,
+           source_address, destination_address, token, amount, type, direction, status, signature,
+           created_at, updated_at)
+         VALUES ('xfr_quiet_op', ?, ?, ?, ?, ?, ?, ?, '5', 'onramp', 'inbound', 'completed', ?,
+           sdp_iso_now(), sdp_iso_now())`,
+        [ORG, PROJECT, custodyWalletId, walletId, SENDER, WALLET_ADDRESS, USDC, tx]
+      );
+    });
+
+    await syncOnce();
+
+    expect(await recordedDeposits()).toEqual([]);
+  });
+});
+
+describe("deposit sync scan position", () => {
+  const NOW = Date.parse("2026-12-16T12:00:00.000Z");
+  const page = (count: number, blockTimeMs: number) =>
+    Array.from({ length: count }, (_, n) => ({
+      signature: sig(n),
+      blockTime: BigInt(Math.floor(blockTimeMs / 1_000)),
+    }));
+  const first = { until: null, upper: null, before: null, first: true, read: 100, checkedAt: null };
+
+  it("keeps a first read going until it reaches back a day", () => {
+    const recent = page(DEPOSIT_SYNC_LIMITS.pageSize, NOW - 60 * 60_000);
+    expect(nextAddressScan(first, recent, recent.length, false, NOW)?.done).toBe(false);
+    const old = page(DEPOSIT_SYNC_LIMITS.pageSize, NOW - DEPOSIT_SYNC_LIMITS.firstSyncCoversMs - 1);
+    expect(nextAddressScan(first, old, old.length, false, NOW)).toMatchObject({
+      done: true,
+      state: { first: false, checkedAt: new Date(NOW).toISOString() },
+    });
+  });
+
+  it("takes token accounts part read, then never read, then least recently checked", () => {
+    const done = (checkedAt: string) => ({
+      until: sig(1),
+      upper: null,
+      before: null,
+      first: false,
+      read: 0,
+      checkedAt,
+    });
+    const scan = {
+      [account(1)]: done("2026-12-16T10:00:00.000Z"),
+      [account(2)]: done("2026-12-16T09:00:00.000Z"),
+      [account(3)]: { ...done("2026-12-16T08:00:00.000Z"), upper: sig(2), before: sig(3) },
+    };
+    expect(tokenAccountsToScan(scan, [account(1), account(2), account(3), account(4)])).toEqual([
+      account(3),
+      account(4),
+      account(2),
+      account(1),
+    ]);
   });
 });
 

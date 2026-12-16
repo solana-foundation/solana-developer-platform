@@ -92,6 +92,28 @@ describe("GET /v1/transactions: deposit freshness", () => {
     expect(await wantedWallets()).toEqual([]);
   });
 
+  it("marks nothing when the status filter can list no recorded deposit", async () => {
+    // Every recorded deposit is succeeded, so a failed or pending filter used to mark wallets
+    // for a sync whose rows it can never show.
+    await grantKey(["transactions.read", "transfers.read"]);
+
+    expect((await list("?status=failed")).depositSync).toBeUndefined();
+    const summary = await app.request(
+      `/v1/transactions/summary?status=pending&createdAtFrom=${encodeURIComponent(
+        new Date(Date.now() - 60 * 60 * 1000).toISOString()
+      )}`,
+      { headers: { Authorization: `Bearer ${TEST_API_KEY.raw}` } },
+      env
+    );
+    expect(summary.status).toBe(200);
+    expect(bodySchema.parse(await summary.json()).data.depositSync).toBeUndefined();
+    expect(
+      await getDb(env).queryMany("SELECT 1 FROM wallet_deposit_syncs WHERE project_id = ?", [
+        TEST_PROJECT.id,
+      ])
+    ).toEqual([]);
+  });
+
   it("marks only the named wallet of the project, and none outside it", async () => {
     await grantKey(["transactions.read", "transfers.read"]);
 

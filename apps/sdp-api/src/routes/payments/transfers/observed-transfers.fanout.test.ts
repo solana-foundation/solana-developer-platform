@@ -4,8 +4,13 @@ import { formatDecimalAmount } from "@sdp/solana/amount";
 import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { address } from "@solana/kit";
 import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
+import { TOKEN_2022_PROGRAM_ADDRESS } from "@solana-program/token-2022";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { installClusterRpcStub, type JsonRpcResult } from "@/test/helpers/cluster-rpc";
+import {
+  installClusterRpcResponder,
+  installClusterRpcStub,
+  type JsonRpcResult,
+} from "@/test/helpers/cluster-rpc";
 import {
   parsedSystemTransfer,
   parsedTokenBalance,
@@ -15,7 +20,7 @@ import {
   syntheticAddress,
 } from "@/test/helpers/parsed-transactions";
 import { associatedTokenAddress } from "@/test/helpers/token-mints";
-import { buildObservedTransfersForSignatures } from "./observed-transfers";
+import { buildObservedTransfersForSignatures, readObservedMovements } from "./observed-transfers";
 
 const PAYER = syntheticAddress(1);
 const WALLET_ADDRESS = syntheticAddress(2);
@@ -26,6 +31,14 @@ const DESTINATION_TOKEN_ACCOUNT = await associatedTokenAddress(
   WALLET_ADDRESS,
   address(USDC_MINT),
   TOKEN_PROGRAM_ADDRESS
+);
+
+const PYUSD_MINT = WELL_KNOWN_TOKENS.PYUSD.mints.devnet.address;
+/** The wallet's associated token account for PYUSD, a Token-2022 mint. */
+const PYUSD_DESTINATION_TOKEN_ACCOUNT = await associatedTokenAddress(
+  WALLET_ADDRESS,
+  address(PYUSD_MINT),
+  TOKEN_2022_PROGRAM_ADDRESS
 );
 
 const context = {
@@ -40,6 +53,62 @@ function tokenBalance(accountIndex: number, owner: string, amount: string) {
     mint: USDC_MINT,
     owner,
     tokenAmount: { amount, decimals: 6, uiAmountString: formatDecimalAmount(BigInt(amount), 6) },
+  });
+}
+
+/** A PYUSD amount as the RPC's `jsonParsed` encoding serves it. */
+function pyusdAmount(amount: string): JsonRpcResult {
+  const uiAmountString = formatDecimalAmount(BigInt(amount), 6);
+  return { amount, decimals: 6, uiAmount: Number(uiAmountString), uiAmountString };
+}
+
+function pyusdBalance(accountIndex: number, owner: string, amount: string): JsonRpcResult {
+  return {
+    accountIndex,
+    mint: PYUSD_MINT,
+    owner,
+    programId: TOKEN_2022_PROGRAM_ADDRESS,
+    uiTokenAmount: pyusdAmount(amount),
+  };
+}
+
+/** A 1 PYUSD Token-2022 transfer into the wallet's ATA whose recipient ends up with `received`. */
+function pyusdDepositResult(params: {
+  signature: string;
+  type: "transferChecked" | "transferCheckedWithFee";
+  /** Info fields beyond the transfer's own, such as a stated `feeAmount`. */
+  extraInfo: { readonly [field: string]: JsonRpcResult };
+  received: string;
+}): JsonRpcResult {
+  return parsedTransactionResult({
+    signature: params.signature,
+    slot: 45,
+    blockTime: 1700000000,
+    accountKeys: [PAYER, WALLET_ADDRESS, SOURCE_TOKEN_ACCOUNT, PYUSD_DESTINATION_TOKEN_ACCOUNT],
+    instructions: [
+      {
+        program: "spl-token-2022",
+        programId: TOKEN_2022_PROGRAM_ADDRESS,
+        parsed: {
+          type: params.type,
+          info: {
+            source: SOURCE_TOKEN_ACCOUNT,
+            destination: PYUSD_DESTINATION_TOKEN_ACCOUNT,
+            mint: PYUSD_MINT,
+            authority: PAYER,
+            tokenAmount: pyusdAmount("1000000"),
+            ...params.extraInfo,
+          },
+        },
+        stackHeight: 1,
+      },
+    ],
+    innerInstructions: [],
+    preTokenBalances: [pyusdBalance(2, PAYER, "1000000"), pyusdBalance(3, WALLET_ADDRESS, "0")],
+    postTokenBalances: [
+      pyusdBalance(2, PAYER, "0"),
+      pyusdBalance(3, WALLET_ADDRESS, params.received),
+    ],
   });
 }
 
@@ -379,5 +448,91 @@ describe("buildObservedTransfersForSignatures", () => {
     );
 
     await expect(buildOnSandbox([observed])).resolves.toEqual([]);
+  });
+
+  it("records what a Token-2022 recipient can spend after a stated transfer fee", async () => {
+    // transferCheckedWithFee used to be skipped, and the gross amount would overstate the deposit.
+    const observed = signatureHistoryEntry(108, "confirmed");
+    rpc.answer(
+      "getTransaction",
+      pyusdDepositResult({
+        signature: observed.signature,
+        type: "transferCheckedWithFee",
+        extraInfo: { feeAmount: pyusdAmount("10000") },
+        received: "1000000",
+      })
+    );
+
+    await expect(buildOnSandbox([observed])).resolves.toMatchObject([
+      { token: PYUSD_MINT, amount: "0.99", direction: "inbound" },
+    ]);
+  });
+
+  it("records a Token-2022 transferChecked deposit as the recipient's balance gain", async () => {
+    // A fee-bearing mint withholds the fee from the recipient, so the instruction's gross overstates it.
+    const observed = signatureHistoryEntry(109, "confirmed");
+    rpc.answer(
+      "getTransaction",
+      pyusdDepositResult({
+        signature: observed.signature,
+        type: "transferChecked",
+        extraInfo: {},
+        received: "990000",
+      })
+    );
+
+    await expect(buildOnSandbox([observed])).resolves.toMatchObject([
+      { token: PYUSD_MINT, amount: "0.99", direction: "inbound" },
+    ]);
+  });
+});
+
+// A transaction neither the history nor the body dates must never be stamped with the read time.
+describe("readObservedMovements: unknown block time", () => {
+  const rpc = installClusterRpcResponder();
+
+  function answerUndatedDeposit(signature: string) {
+    rpc.answer(
+      "getTransaction",
+      parsedTransactionResult({
+        signature,
+        slot: 46,
+        blockTime: null,
+        accountKeys: [PAYER, WALLET_ADDRESS],
+        instructions: [
+          parsedSystemTransfer({ source: PAYER, destination: WALLET_ADDRESS, lamports: 1_000_000 }),
+        ],
+        innerInstructions: [],
+        preTokenBalances: [],
+        postTokenBalances: [],
+      })
+    );
+  }
+
+  /** The finalized history entry `index`, dated by neither the history nor the body. */
+  function undatedDeposit(index: number) {
+    const entry = { ...signatureHistoryEntry(index, "finalized"), blockTime: null };
+    answerUndatedDeposit(entry.signature);
+    return runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+      readObservedMovements(entry, context)
+    );
+  }
+
+  it("dates the movement with its block's time", async () => {
+    rpc.respond("getBlockTime", () => ({ result: 1800000000 }));
+
+    const movements = await undatedDeposit(110);
+
+    const blockTime = new Date(1800000000 * 1_000).toISOString();
+    expect(movements?.map(({ row }) => [row.created_at, row.block_time])).toEqual([
+      [blockTime, blockTime],
+    ]);
+    expect(rpc.requests.find((request) => request.method === "getBlockTime")?.params).toEqual([46]);
+  });
+
+  it("fails the read when the block has no time yet", async () => {
+    rpc.respond("getBlockTime", () => ({ result: null }));
+
+    await expect(undatedDeposit(111)).rejects.toThrow("The transaction's block has no time yet");
   });
 });

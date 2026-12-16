@@ -44,6 +44,7 @@ import type { CounterpartyAccountRow } from "@/db/repositories/counterparty-acco
 import {
   type CreatePaymentTransferInput,
   generatePaymentTransferId,
+  type RecordedMovement,
   type PaymentTransferDirection as TransferDirection,
   type PaymentTransferRow as TransferRow,
 } from "@/db/repositories/payments.repository";
@@ -153,7 +154,7 @@ import {
 } from "@/services/sponsorship-submission";
 import type { CustodyWallet } from "@/services/stores/custody-config.store";
 import {
-  buildObservedTransfersForSignatures,
+  buildObservedMovementsForSignatures,
   dedupeSignatureHistory,
   MAX_TOKEN_ACCOUNT_SIGNATURE_LOOKUPS,
   resolveWalletTokenAccountAddresses,
@@ -1789,19 +1790,40 @@ export async function listTransfers(c: AppContext) {
       (row) => row.custody_wallet_id === observedCustodyWalletId
     );
 
-    const persistedSignatures = new Set(
+    // A transfer SDP made owns its whole transaction. A recorded movement (a deposit, or a
+    // payment request settled at its instruction) is one instruction of it, so the live read
+    // still shows the transaction's other movements, an outbound leg included.
+    const operationSignatures = new Set(
       scopedPersistedSignatureRows
+        .filter((row) => row.recorded_movement === null)
         .map((row) => row.signature)
         .filter((rowSignature): rowSignature is string => Boolean(rowSignature))
     );
-    const missingObservedSignatures = onChainSigs.filter(
-      (signatureInfo) => !persistedSignatures.has(String(signatureInfo.signature))
+    const recordedMovements = new Set(
+      scopedPersistedSignatureRows.flatMap((row) =>
+        row.recorded_movement === null || row.signature === null
+          ? []
+          : [recordedMovementKey(row.signature, row.recorded_movement)]
+      )
     );
-    const observedRows = await buildObservedTransfersForSignatures(missingObservedSignatures, {
+    const missingObservedSignatures = onChainSigs.filter(
+      (signatureInfo) => !operationSignatures.has(String(signatureInfo.signature))
+    );
+    const observedMovements = await buildObservedMovementsForSignatures(missingObservedSignatures, {
       organizationId: auth.organizationId,
       projectId: requireProjectId(c),
       walletIdsByAddress,
     });
+    const observedRows = observedMovements
+      .filter(
+        ({ row, position }) =>
+          !(
+            row.direction === "inbound" &&
+            row.signature !== null &&
+            recordedMovements.has(`${row.signature} ${position}`)
+          )
+      )
+      .map(({ row }) => row);
 
     // 4. Filter only synthetic observations; the repository already applied
     // the same filters to the authoritative exact ledger.
@@ -1901,4 +1923,11 @@ export async function getTransfer(c: AppContext) {
 
   const refreshed = await refreshFireblocksTransfer(c.env, requestProposalLedger(c), row);
   return success(c, { transfer: mapTransferRow(refreshed) });
+}
+
+/** A recorded movement as `<signature> <position>`, the position as `flattenParsedInstructions` writes it. */
+function recordedMovementKey(signature: string, movement: RecordedMovement): string {
+  return movement.inner_instruction_index === null
+    ? `${signature} ${movement.instruction_index}`
+    : `${signature} ${movement.instruction_index}.${movement.inner_instruction_index}`;
 }

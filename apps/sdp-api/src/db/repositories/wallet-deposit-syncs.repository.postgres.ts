@@ -1,10 +1,10 @@
-import type { SdpEnvironment } from "@sdp/types/api-keys";
+import { SDP_ENVIRONMENTS, type SdpEnvironment } from "@sdp/types/api-keys";
 import { assertNever } from "@sdp/types/payments";
 import {
   WALLET_DEPOSIT_SYNC_TRANSITIONS,
   WALLET_DEPOSIT_SYNC_UNFINISHED_STATUSES,
 } from "@sdp/types/unified-transactions";
-import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
+import { CLUSTER_BY_SDP_ENVIRONMENT, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
 import { buildInClause } from "@/db/postgres-utils";
@@ -16,8 +16,11 @@ import { DEPOSIT_SYNC_WANTED_CHANNEL } from "@/db/wallet-watch-notifications";
  * signature it started from (`upper`) and the oldest it has read so far (`before`); `until`
  * moves to `upper` only once the interval is read down to `until`. `first` marks the address's
  * first interval, which stops after `firstSyncSignatures`; `read` counts what it has read so
- * far, across resumes. Once an address has a state it is read in full, even when its first
- * interval found nothing.
+ * far, across resumes; it stops at that count only once it also reaches back a day, so a first
+ * read covers every deposit of the viewer's day. `checkedAt` is when an interval of the address
+ * last finished: a wallet with more token accounts than one sync reads takes the least recently
+ * checked first. Once an address has a state it is read in full, even when its first interval
+ * found nothing.
  */
 export const addressScanSchema = z.object({
   until: z.string().nullable(),
@@ -25,6 +28,7 @@ export const addressScanSchema = z.object({
   before: z.string().nullable(),
   first: z.boolean(),
   read: z.number().int().nonnegative(),
+  checkedAt: z.string().nullable(),
 });
 export type AddressScan = z.infer<typeof addressScanSchema>;
 
@@ -37,6 +41,7 @@ export interface ClaimedWalletSync {
   walletId: string;
   organizationId: string;
   projectId: string;
+  environment: SdpEnvironment;
   address: string;
   /** Empty when the wallet's address changed since the last scan: the claim starts it over. */
   scan: WalletScan;
@@ -73,6 +78,7 @@ const claimedRowSchema = z.object({
   wallet_id: z.string(),
   organization_id: z.string(),
   project_id: z.string(),
+  environment: z.enum(SDP_ENVIRONMENTS),
   address: z.string(),
   // Strict: a scan state this code cannot read fails the claim rather than restarting a scan
   // that would cover only the newest history.
@@ -88,6 +94,7 @@ function toClaimed(row: unknown): ClaimedWalletSync {
     walletId: parsed.wallet_id,
     organizationId: parsed.organization_id,
     projectId: parsed.project_id,
+    environment: parsed.environment,
     address: parsed.address,
     scan: parsed.scan,
     leaseToken: parsed.lease_token,
@@ -105,11 +112,20 @@ function statusIn(column: string, statuses: readonly string[]): { sql: string; v
  * address's coverage is not the new one's. `current` is the custody wallet's address now, and
  * `s` the sync row.
  */
-function resetOnAddressChange(current: "cw.public_key" | "EXCLUDED.address"): string {
+function resetOnAddressChange(current: "cw.public_key"): string {
   return `scan = CASE WHEN s.address = ${current} THEN s.scan ELSE '{}'::jsonb END,
        status = CASE WHEN s.address = ${current} THEN s.status ELSE 'unread' END,
        address = ${current}`;
 }
+
+/**
+ * The status a claim leaves: a changed address starts over at `unread`, and a chain change on a
+ * wallet read through reads `reading` until a sync finishes, so a wake that fails or stops part
+ * way stays due without a reader (`?` binds whether the claim is a chain change).
+ */
+const CLAIM_STATUS = `CASE WHEN s.address <> EXCLUDED.address THEN 'unread'
+       WHEN ?::boolean AND s.status = 'read' THEN 'reading'
+       ELSE s.status END`;
 
 /** Wake notifications name at most this many wallets each, far under the 8000-byte payload cap. */
 const WAKE_BATCH_SIZE = 50;
@@ -124,7 +140,7 @@ const PROJECT_WALLETS_SQL = `SELECT cw.id AS custody_wallet_id, cw.organization_
 
 /** Columns a claim returns: the sync row with its custody wallet's current address and wallet. */
 const CLAIM_RETURNING = `s.custody_wallet_id, cw.wallet_id, s.organization_id, s.project_id,
-       s.address, s.scan, s.lease_token, s.failures`;
+       s.environment, s.address, s.scan, s.lease_token, s.failures`;
 
 export interface WalletDepositSyncsRepository {
   /**
@@ -140,7 +156,10 @@ export interface WalletDepositSyncsRepository {
     currentWithinMs: number;
     maxWallets: number;
   }): Promise<DepositSyncState>;
-  /** Claim wanted wallets that are due, oldest sync first, each under a new lease. */
+  /**
+   * Claim wallets that are due, oldest sync first, each under a new lease: wanted ones, and any
+   * with history still to read, whoever started it.
+   */
   claimDue(params: {
     environment: SdpEnvironment;
     wantedSinceMs: number;
@@ -161,6 +180,12 @@ export interface WalletDepositSyncsRepository {
    * lease is still this worker's. Movements whose transaction an SDP operation in the project
    * already owns are left out. Returns false when the lease was lost.
    */
+  /**
+   * Of `signatures`, the ones an SDP operation of the claim's project owns whole: any ledger row
+   * but an observed one, or an Earn withdrawal whose provider delivered into the wallet under
+   * that signature. Nothing of an owned transaction is recorded as a deposit.
+   */
+  ownedSignatures(claim: ClaimedWalletSync, signatures: readonly string[]): Promise<Set<string>>;
   commitPage(params: {
     claim: ClaimedWalletSync;
     deposits: readonly ObservedDepositInput[];
@@ -179,22 +204,57 @@ export interface WalletDepositSyncsRepository {
   }): Promise<void>;
   /**
    * Delete this wallet's recorded deposits whose transaction an SDP operation recorded since,
-   * so the operation is the one row for it. Returns how many were deleted.
+   * so the operation is the one row for it. Covers every deposit recorded since a week before
+   * the wallet's last finished sync, however long ago that was. Returns how many were deleted.
    */
   deleteClaimedDeposits(claim: ClaimedWalletSync): Promise<number>;
 }
 
 /**
  * The signatures, among `signatures`, of an SDP operation recorded in the project: any ledger
- * row but a recorded deposit. One indexed probe per source table through the ledger view.
+ * row but an observed one (a recorded deposit, or a payment request settled at its instruction).
+ * One indexed probe per source table through the ledger view.
  */
-const OWNED_SIGNATURES_SQL = (count: number) => `SELECT DISTINCT u.signature
+const OPERATION_SIGNATURES_SQL = (count: number) => `SELECT DISTINCT u.signature AS signature
   FROM unified_transactions u
  WHERE u.organization_id = ? AND u.project_id = ?
    AND u.signature IN (${buildInClause(count)})
    AND NOT (u.module = 'payments' AND EXISTS (
          SELECT 1 FROM payment_transfers own
           WHERE own.id = u.module_id AND own.observed_at IS NOT NULL))`;
+
+/**
+ * An Earn withdrawal a provider settles delivers into the wallet in its own transaction, which
+ * the ledger shows under the withdrawal's source signature. Its verified delivery signature is
+ * the movement's too: `em` names the delivery's movement, by the organization's
+ * destination-address index.
+ */
+const EARN_DELIVERY_SQL = `em.organization_id = ? AND em.environment = ? AND em.destination_address = ?
+   AND em.provider_data -> 'providerSettlement' ->> 'outcome' = 'delivered'`;
+
+const EARN_DELIVERY_SIGNATURES_SQL = (count: number) => `SELECT DISTINCT
+       em.provider_data -> 'providerSettlement' ->> 'destinationSignature' AS signature
+  FROM earn_movements em
+ WHERE ${EARN_DELIVERY_SQL}
+   AND em.provider_data -> 'providerSettlement' ->> 'destinationSignature' IN (${buildInClause(count)})`;
+
+async function ownedSignatures(
+  executor: DatabaseExecutor,
+  claim: ClaimedWalletSync,
+  signatures: readonly string[]
+): Promise<Set<string>> {
+  if (signatures.length === 0) return new Set();
+  // One after the other: inside a transaction both run on its one connection anyway.
+  const operations = await executor.queryMany<{ signature: string }>(
+    OPERATION_SIGNATURES_SQL(signatures.length),
+    [claim.organizationId, claim.projectId, ...signatures]
+  );
+  const deliveries = await executor.queryMany<{ signature: string }>(
+    EARN_DELIVERY_SIGNATURES_SQL(signatures.length),
+    [claim.organizationId, claim.environment, claim.address, ...signatures]
+  );
+  return new Set([...operations, ...deliveries].map((row) => row.signature));
+}
 
 /**
  * Of mints that are not well known, the ones the project already deals in: a token its
@@ -214,8 +274,9 @@ const PROJECT_MINTS_SQL = (count: number) => `SELECT m.mint FROM (VALUES ${Array
                 WHERE pr.organization_id = ? AND pr.project_id = ? AND pr.token = m.mint)`;
 
 /**
- * The deposit mints worth recording: SOL and the well-known tokens, whose mint addresses
- * nobody else can take, and the project's own (`PROJECT_MINTS_SQL`).
+ * The deposit mints worth recording: SOL and the well-known tokens at their mint on the wallet's
+ * cluster, which nobody else can take, and the project's own (`PROJECT_MINTS_SQL`). A catalogue
+ * address on another cluster can hold an unrelated mint, so it is not well known here.
  */
 async function recordableMints(
   tx: DatabaseExecutor,
@@ -223,7 +284,10 @@ async function recordableMints(
   deposits: readonly ObservedDepositInput[]
 ): Promise<Set<string>> {
   const mints = [...new Set(deposits.map((deposit) => deposit.token))];
-  const recordable = new Set(mints.filter((mint) => WELL_KNOWN_TOKEN_BY_MINT.has(mint)));
+  const cluster = CLUSTER_BY_SDP_ENVIRONMENT[claim.environment];
+  const recordable = new Set(
+    mints.filter((mint) => WELL_KNOWN_TOKEN_BY_MINT.get(mint)?.clusters.includes(cluster) === true)
+  );
   const unlisted = mints.filter((mint) => !recordable.has(mint));
   if (unlisted.length === 0) return recordable;
   const rows = await tx.queryMany<{ mint: string }>(PROJECT_MINTS_SQL(unlisted.length), [
@@ -321,12 +385,13 @@ export function createPostgresWalletDepositSyncsRepository(
            SELECT s.custody_wallet_id FROM wallet_deposit_syncs s
              JOIN custody_wallets cw ON cw.id = s.custody_wallet_id AND cw.status = 'active'
             WHERE s.environment = ?
-              AND s.wanted_at IS NOT NULL
-              AND s.wanted_at > now() - make_interval(secs => ?::double precision / 1000)
-              AND (s.synced_at IS NULL
-                   OR s.synced_at < now() - make_interval(secs => ?::double precision / 1000)
-                   OR ${unfinished.sql}
-                   OR s.address <> cw.public_key)
+              -- Wanted and due, or with history still to read whoever started it: a chain
+              -- change whose last sync stopped part way is not left for a reader to find.
+              AND ((s.wanted_at > now() - make_interval(secs => ?::double precision / 1000)
+                    AND (s.synced_at IS NULL
+                         OR s.synced_at < now() - make_interval(secs => ?::double precision / 1000)
+                         OR s.address <> cw.public_key))
+                   OR ${unfinished.sql})
               AND (s.retry_at IS NULL OR s.retry_at <= now())
               AND (s.lease_until IS NULL OR s.lease_until < now())
             ORDER BY s.synced_at NULLS FIRST, s.custody_wallet_id
@@ -379,7 +444,9 @@ export function createPostgresWalletDepositSyncsRepository(
              FROM wallet
            ON CONFLICT (custody_wallet_id) DO UPDATE
               SET lease_token = EXCLUDED.lease_token, lease_until = EXCLUDED.lease_until,
-                  ${resetOnAddressChange("EXCLUDED.address")},
+                  status = ${CLAIM_STATUS},
+                  scan = CASE WHEN s.address = EXCLUDED.address THEN s.scan ELSE '{}'::jsonb END,
+                  address = EXCLUDED.address,
                   updated_at = now()
             WHERE (s.lease_until IS NULL OR s.lease_until < now())
               -- A wallet backing off after a failure waits out its retry, whatever woke it.
@@ -397,12 +464,17 @@ export function createPostgresWalletDepositSyncsRepository(
           params.custodyWalletId,
           params.environment,
           params.leaseMs,
+          params.dueBeforeMs === null,
           params.dueBeforeMs,
           params.dueBeforeMs,
           ...unfinished.values,
         ]
       );
       return row === null ? null : toClaimed(row);
+    },
+
+    async ownedSignatures(claim, signatures) {
+      return ownedSignatures(db, claim, signatures);
     },
 
     async commitPage({ claim, deposits, scan }) {
@@ -468,22 +540,37 @@ export function createPostgresWalletDepositSyncsRepository(
     },
 
     async deleteClaimedDeposits(claim) {
-      // Bounded to a week of recorded deposits: an operation records its signature within
-      // minutes of the chain, so an older deposit is not waiting for one.
+      // An operation records its signature within minutes of the chain, so a deposit recorded a
+      // week before the last finished sync is not waiting for one. Measured from that sync, not
+      // from now, so a wallet nobody read for a month is still cleaned up when it is next read.
       return db.execute(
         `DELETE FROM payment_transfers pt
           WHERE pt.organization_id = ? AND pt.project_id = ? AND pt.custody_wallet_id = ?
             AND pt.observed_at IS NOT NULL
-            AND pt.observed_at > now() - interval '7 days'
+            AND pt.observed_at > COALESCE(
+                  (SELECT s.synced_at FROM wallet_deposit_syncs s WHERE s.custody_wallet_id = ?),
+                  now()) - interval '7 days'
             AND NOT EXISTS (SELECT 1 FROM payment_requests pr WHERE pr.fulfilled_by_transfer_id = pt.id)
-            AND EXISTS (
-              SELECT 1 FROM unified_transactions u
-               WHERE u.organization_id = pt.organization_id AND u.project_id = pt.project_id
-                 AND u.signature = pt.signature AND u.module_id <> pt.id
-                 AND NOT (u.module = 'payments' AND EXISTS (
-                       SELECT 1 FROM payment_transfers own
-                        WHERE own.id = u.module_id AND own.observed_at IS NOT NULL)))`,
-        [claim.organizationId, claim.projectId, claim.custodyWalletId]
+            AND (EXISTS (
+                   SELECT 1 FROM unified_transactions u
+                    WHERE u.organization_id = pt.organization_id AND u.project_id = pt.project_id
+                      AND u.signature = pt.signature AND u.module_id <> pt.id
+                      AND NOT (u.module = 'payments' AND EXISTS (
+                            SELECT 1 FROM payment_transfers own
+                             WHERE own.id = u.module_id AND own.observed_at IS NOT NULL)))
+                 OR EXISTS (
+                   SELECT 1 FROM earn_movements em
+                    WHERE ${EARN_DELIVERY_SQL}
+                      AND em.provider_data -> 'providerSettlement' ->> 'destinationSignature' = pt.signature))`,
+        [
+          claim.organizationId,
+          claim.projectId,
+          claim.custodyWalletId,
+          claim.custodyWalletId,
+          claim.organizationId,
+          claim.environment,
+          claim.address,
+        ]
       );
     },
   };
@@ -495,16 +582,14 @@ async function insertDeposits(
   deposits: readonly ObservedDepositInput[]
 ): Promise<void> {
   if (deposits.length === 0) return;
-  const signatures = [...new Set(deposits.map((deposit) => deposit.signature))];
-  const owned = await tx.queryMany<{ signature: string }>(OWNED_SIGNATURES_SQL(signatures.length), [
-    claim.organizationId,
-    claim.projectId,
-    ...signatures,
+  // Checked again at write time: an operation may have recorded its signature since the page's
+  // read filtered owned signatures out.
+  const owned = await ownedSignatures(tx, claim, [
+    ...new Set(deposits.map((deposit) => deposit.signature)),
   ]);
-  const ownedSignatures = new Set(owned.map((row) => row.signature));
   const mints = await recordableMints(tx, claim, deposits);
   for (const deposit of deposits) {
-    if (ownedSignatures.has(deposit.signature) || !mints.has(deposit.token)) continue;
+    if (owned.has(deposit.signature) || !mints.has(deposit.token)) continue;
     // A movement already recorded is skipped by its identity index (0300), so a replay adds
     // nothing and two identical transfers in one transaction keep a row each.
     // The contact is the one counterparty in the project with the sender's address; none when

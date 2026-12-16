@@ -6,7 +6,7 @@ import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version"
 import { formatDecimalAmount } from "@sdp/solana/amount";
 import type { PaymentTransferStatus as TransferStatus } from "@sdp/types/payments";
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
-import type { Address, Signature } from "@solana/kit";
+import { type Address, type Signature, type UnixTimestamp, unixTimestamp } from "@solana/kit";
 import { z } from "zod";
 import { observedTransferKind } from "@/db/repositories/payments.kind";
 import type {
@@ -519,8 +519,10 @@ function buildObservedTransferRows(
     .map((accountKey) => resolveParsedAccountKey(accountKey))
     .filter((accountKey): accountKey is string => Boolean(accountKey));
   const observedRows: ObservedMovement[] = [];
+  const instructions = flattenParsedInstructions(parsedTransaction);
+  const mentions = countTokenAccountMentions(instructions);
 
-  for (const { instruction, position } of flattenParsedInstructions(parsedTransaction)) {
+  for (const { instruction, position } of instructions) {
     const parsedType = instruction.parsed?.type;
     const info = instruction.parsed?.info;
 
@@ -594,6 +596,7 @@ function buildObservedTransferRows(
           idempotency_fingerprint: null,
           confirmed_at: null,
           finalization_last_polled_at: null,
+          recorded_movement: null,
           audit_intent_id: null,
           created_at: timestamp,
           updated_at: timestamp,
@@ -691,6 +694,7 @@ function buildObservedTransferRows(
           idempotency_fingerprint: null,
           confirmed_at: null,
           finalization_last_polled_at: null,
+          recorded_movement: null,
           audit_intent_id: null,
           created_at: timestamp,
           updated_at: timestamp,
@@ -700,7 +704,11 @@ function buildObservedTransferRows(
       continue;
     }
 
-    if (parsedType !== "transfer" && parsedType !== "transferChecked") {
+    if (
+      parsedType !== "transfer" &&
+      parsedType !== "transferChecked" &&
+      parsedType !== "transferCheckedWithFee"
+    ) {
       continue;
     }
 
@@ -751,8 +759,26 @@ function buildObservedTransferRows(
 
     const direction: TransferDirection =
       destinationWalletId && !sourceWalletId ? "inbound" : "outbound";
+    // Money arriving is what the recipient can spend; money leaving is what left.
+    const amount =
+      direction === "inbound"
+        ? spendableAmount({
+            parsedType,
+            info,
+            program: normalizedProgram,
+            gross: rawAmount,
+            destination: destinationTokenAccount,
+            received: tokenAccounts.received,
+            mentions,
+          })
+        : rawAmount;
+    if (amount === null) {
+      continue;
+    }
     const resolvedUiAmount =
-      tokenAmount?.uiAmount ?? formatDecimalAmount(rawAmount, resolvedDecimals);
+      amount === rawAmount
+        ? (tokenAmount?.uiAmount ?? formatDecimalAmount(rawAmount, resolvedDecimals))
+        : formatDecimalAmount(amount, resolvedDecimals);
     const sourceAddress = sourceOwner ?? sourceTokenAccount;
     const destinationAddress = destinationOwner ?? destinationTokenAccount;
 
@@ -802,6 +828,7 @@ function buildObservedTransferRows(
         idempotency_fingerprint: null,
         confirmed_at: null,
         finalization_last_polled_at: null,
+        recorded_movement: null,
         audit_intent_id: null,
         created_at: timestamp,
         updated_at: timestamp,
@@ -826,7 +853,10 @@ const tokenAccountBalanceSchema = z.object({
   mint: nonBlankString,
   programId: nonBlankString.optional().catch(undefined),
   uiTokenAmount: z
-    .object({ decimals: z.number().int().optional().catch(undefined) })
+    .object({
+      decimals: z.number().int().optional().catch(undefined),
+      amount: z.string().regex(/^\d+$/).optional().catch(undefined),
+    })
     .optional()
     .catch(undefined),
 });
@@ -844,6 +874,11 @@ interface TransactionTokenAccounts {
   associated: ReadonlySet<string>;
   /** Owner, mint and decimals per token account; the post-balance owner wins over the pre one. */
   metadata: ReadonlyMap<string, TokenAccountMetadata>;
+  /**
+   * Base units each token account gained over the transaction (post minus pre, a missing pre
+   * balance being a new account); absent when its post balance is unknown.
+   */
+  received: ReadonlyMap<string, bigint>;
 }
 
 /**
@@ -857,15 +892,18 @@ interface TransactionTokenAccounts {
 async function readTransactionTokenAccounts(
   parsedTransaction: ParsedTransactionResponse["result"]
 ): Promise<TransactionTokenAccounts> {
-  if (!parsedTransaction) return { associated: new Set(), metadata: new Map() };
+  if (!parsedTransaction)
+    return { associated: new Set(), metadata: new Map(), received: new Map() };
   const accountKeys = (parsedTransaction.transaction?.message?.accountKeys ?? [])
     .map((accountKey) => resolveParsedAccountKey(accountKey))
     .filter((accountKey): accountKey is string => Boolean(accountKey));
   const tokenAccountMetadata = new Map<string, TokenAccountMetadata>();
   const preTokenBalances = parsedTransaction.meta?.preTokenBalances ?? [];
   const postTokenBalances = parsedTransaction.meta?.postTokenBalances ?? [];
+  const preAmounts = new Map<string, bigint>();
+  const received = new Map<string, bigint>();
 
-  for (const record of [...preTokenBalances, ...postTokenBalances]) {
+  for (const [index, record] of [...preTokenBalances, ...postTokenBalances].entries()) {
     const parsed = tokenAccountBalanceSchema.safeParse(record);
     if (!parsed.success) {
       continue;
@@ -890,6 +928,13 @@ async function readTransactionTokenAccounts(
       programId: balance.programId ?? current.programId,
       decimals: balance.uiTokenAmount?.decimals ?? current.decimals,
     });
+    const amount = balance.uiTokenAmount?.amount;
+    if (amount === undefined) continue;
+    if (index < preTokenBalances.length) {
+      preAmounts.set(accountAddress, BigInt(amount));
+    } else {
+      received.set(accountAddress, BigInt(amount) - (preAmounts.get(accountAddress) ?? 0n));
+    }
   }
 
   const associated = await Promise.all(
@@ -902,13 +947,66 @@ async function readTransactionTokenAccounts(
   return {
     associated: new Set(associated.filter((account): account is string => account !== null)),
     metadata: tokenAccountMetadata,
+    received,
   };
+}
+
+/** Token accounts each token instruction of the transaction names, counted per account. */
+function countTokenAccountMentions(
+  instructions: readonly PositionedParsedInstruction[]
+): Map<string, number> {
+  const mentions = new Map<string, number>();
+  for (const { instruction } of instructions) {
+    if (!(instruction.program ?? "").toLowerCase().includes("token")) continue;
+    for (const key of ["source", "destination", "account"]) {
+      const account = readInstructionInfoString(instruction.parsed?.info, key);
+      if (account) mentions.set(account, (mentions.get(account) ?? 0) + 1);
+    }
+  }
+  return mentions;
+}
+
+/**
+ * What a token transfer leaves its recipient able to spend, in base units. A Token-2022 mint
+ * with a transfer fee withholds the fee in the recipient's account: `transferCheckedWithFee`
+ * names it, and for `transferChecked` the recipient's balance shows it when this is the only
+ * instruction that names the account. Null when a stated fee cannot be read.
+ */
+function spendableAmount(params: {
+  parsedType: string;
+  info: Record<string, unknown>;
+  program: string;
+  gross: bigint;
+  destination: string;
+  received: ReadonlyMap<string, bigint>;
+  mentions: ReadonlyMap<string, number>;
+}): bigint | null {
+  if (params.parsedType === "transferCheckedWithFee") {
+    const fee = readTokenAmountInfo({ tokenAmount: params.info.feeAmount });
+    return fee === null || fee.amount > params.gross ? null : params.gross - fee.amount;
+  }
+  if (!params.program.includes("2022") || params.mentions.get(params.destination) !== 1) {
+    return params.gross;
+  }
+  const received = params.received.get(params.destination);
+  return received !== undefined && received >= 0n && received < params.gross
+    ? received
+    : params.gross;
 }
 
 export async function buildObservedTransfersForSignatures(
   signatures: Array<Awaited<ReturnType<typeof getSignaturesForAddress>>[number]>,
   context: ObservedTransferContext
 ): Promise<TransferRow[]> {
+  const movements = await buildObservedMovementsForSignatures(signatures, context);
+  return movements.map((movement) => movement.row);
+}
+
+/** As `buildObservedTransfersForSignatures`, keeping each row's instruction position. */
+export async function buildObservedMovementsForSignatures(
+  signatures: Array<Awaited<ReturnType<typeof getSignaturesForAddress>>[number]>,
+  context: ObservedTransferContext
+): Promise<ObservedMovement[]> {
   if (signatures.length === 0 || context.walletIdsByAddress.size === 0) {
     return [];
   }
@@ -929,9 +1027,7 @@ export async function buildObservedTransfersForSignatures(
     }
   );
 
-  return settled.flatMap((result) =>
-    result.status === "fulfilled" ? result.value.map((movement) => movement.row) : []
-  );
+  return settled.flatMap((result) => (result.status === "fulfilled" ? result.value : []));
 }
 
 /**
@@ -954,5 +1050,27 @@ export async function readObservedMovements(
   );
   if (!parsedTransaction) return null;
   const tokenAccounts = await readTransactionTokenAccounts(parsedTransaction);
-  return buildObservedTransferRows(parsedTransaction, signatureInfo, context, tokenAccounts);
+  // A recorded movement keeps its time forever, so it is never stamped with the time it was read:
+  // a transaction neither read names a time for takes its block's, or the read fails and retries.
+  const blockTime =
+    signatureInfo.blockTime ??
+    (parsedTransaction.blockTime == null
+      ? await readBlockTime(parsedTransaction)
+      : unixTimestamp(parsedTransaction.blockTime));
+  return buildObservedTransferRows(
+    parsedTransaction,
+    { ...signatureInfo, blockTime },
+    context,
+    tokenAccounts
+  );
+}
+
+async function readBlockTime(
+  parsedTransaction: NonNullable<ParsedTransactionResponse["result"]>
+): Promise<UnixTimestamp> {
+  if (parsedTransaction.slot !== undefined) {
+    const blockTime = await createClusterHistoryRpc().getBlockTime(parsedTransaction.slot).send();
+    if (blockTime !== null) return blockTime;
+  }
+  throw new Error("The transaction's block has no time yet");
 }

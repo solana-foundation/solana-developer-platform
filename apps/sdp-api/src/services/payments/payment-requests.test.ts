@@ -61,6 +61,7 @@ import {
   createPaymentsRepository,
   createSystemPaymentRequestsRepository,
 } from "@/db/repositories/repository-factory";
+import { createPostgresWalletDepositSyncsRepository } from "@/db/repositories/wallet-deposit-syncs.repository.postgres";
 import { badRequest } from "@/lib/errors";
 import { createTenantScope } from "@/lib/tenant-scope";
 import * as moneyPathEvents from "@/runtime/money-path-events";
@@ -166,6 +167,12 @@ function mockNoSignatures() {
   signaturesSpy.mockResolvedValue([]);
 }
 
+/** The `getTransaction` response the validator reads. */
+type TransactionResponse = Omit<
+  Awaited<ReturnType<typeof paymentRequestTransfer.validatePaymentRequestTransfer>>,
+  "instructionIndex"
+>;
+
 function validatedTransfer(
   blockTime: UnixTimestamp | null
 ): Awaited<ReturnType<typeof paymentRequestTransfer.validatePaymentRequestTransfer>> {
@@ -184,6 +191,8 @@ function validatedTransfer(
     )
   );
   return {
+    // The paying transfer is the last instruction; the one before it can move other funds.
+    instructionIndex: 1,
     slot: 1n,
     blockTime,
     version: 0,
@@ -344,7 +353,7 @@ describe("reconcilePaymentRequest", () => {
   });
 
   // An SDP operation that owns the signature is not this payment, and the request never takes
-  // its transaction: the operation-signature index refuses a second operation row.
+  // its transaction.
   it("does not link a request to a conflicting transfer with the same signature", async () => {
     const request = await createRequest({ token: SOL_MINT, expiresAt: null });
     const transfer = await recordInboundTransferFixture("xfr_conflicting_signature", SIGNATURE);
@@ -355,7 +364,7 @@ describe("reconcilePaymentRequest", () => {
     mockSettlementSucceeds(null);
 
     await expect(reconcileOnSandbox(request)).rejects.toThrow(
-      "idx_payment_transfers_operation_signature"
+      "An SDP operation owns the payment's transaction"
     );
     expect(await listInboundTransfers()).toMatchObject([
       { id: transfer.id, custody_wallet_id: null, status: "confirmed" },
@@ -878,7 +887,7 @@ async function exactTransferResponse(params: {
   reference: Address;
   lookupTable: Address | null;
   version?: 0 | 1;
-}): Promise<Awaited<ReturnType<typeof paymentRequestTransfer.validatePaymentRequestTransfer>>> {
+}): Promise<TransactionResponse> {
   const { token, rawAmount, reference, lookupTable } = params;
   const owner = address(TEST_CUSTODY_PUBLIC_KEY);
   const source = createNoopSigner(syntheticAddress(332));
@@ -988,9 +997,7 @@ async function exactTransferResponse(params: {
  * A successful transaction that names `reference` and ends in Token-2022 `Reallocate` (29), which
  * the legacy token client's `identifyTokenInstruction` does not recognize.
  */
-function unrecognizedToken2022Response(
-  reference: Address
-): Awaited<ReturnType<typeof paymentRequestTransfer.validatePaymentRequestTransfer>> {
+function unrecognizedToken2022Response(reference: Address): TransactionResponse {
   const owner = createNoopSigner(syntheticAddress(336));
   const message = pipe(
     createTransactionMessage({ version: 0 }),
@@ -1542,18 +1549,20 @@ describe("settlement atomicity", () => {
 describe("settlement convergence", () => {
   installSettlementHooks();
 
-  it("converges on a transfer another settlement recorded between lookup and insert", async () => {
+  // An earlier revision records settlements as transfers SDP made; one that lands while this
+  // settlement runs is adopted, never doubled.
+  it("converges on a settlement an earlier revision recorded while it ran", async () => {
     const request = await createRequest({ token: SOL_MINT, expiresAt: null });
-    const recorded = await recordInboundTransferFixture("xfr_concurrent_settlement", SIGNATURE);
+    let recorded: Awaited<ReturnType<typeof recordInboundTransferFixture>> | undefined;
     const real = repositoryFactory.createTransactionalPaymentsRepository;
-    let lookups = 0;
     vi.spyOn(repositoryFactory, "createTransactionalPaymentsRepository").mockImplementation(
       (db, scope) => {
         const repository = real(db, scope);
-        const lookup = repository.listTransfersBySignatures.bind(repository);
-        vi.spyOn(repository, "listTransfersBySignatures").mockImplementation((params) =>
-          lookups++ === 0 ? Promise.resolve([]) : lookup(params)
-        );
+        const record = repository.recordObservedInbound.bind(repository);
+        vi.spyOn(repository, "recordObservedInbound").mockImplementation(async (input) => {
+          recorded = await recordInboundTransferFixture("xfr_concurrent_settlement", SIGNATURE);
+          return record(input);
+        });
         return repository;
       }
     );
@@ -1561,7 +1570,10 @@ describe("settlement convergence", () => {
 
     const settled = await reconcileOnSandbox(request);
 
-    expect(settled).toMatchObject({ status: "paid", fulfilled_by_transfer_id: recorded.id });
+    expect(settled).toMatchObject({
+      status: "paid",
+      fulfilled_by_transfer_id: required(recorded).id,
+    });
     expect(await listInboundTransfers()).toHaveLength(1);
   });
 });
@@ -1600,6 +1612,46 @@ describe("settlement with recorded deposits", () => {
 
     expect(settled.status).toBe("paid");
     expect(settled.fulfilled_by_transfer_id).not.toBe("xfr_other_movement");
+    expect((await listInboundTransfers()).map((row) => row.amount).sort()).toEqual(["0.25", "1.5"]);
+  });
+
+  // Two senders can pay the same amount in one transaction; only the instruction that carries
+  // the reference is the payment.
+  it("settles on the verified instruction, not another sender's equal transfer", async () => {
+    const request = await createRequest({ token: SOL_MINT, expiresAt: null });
+    await recordDeposit("xfr_other_sender", "1.5", 0);
+    mockSettlementSucceeds(null);
+
+    const settled = await reconcileOnSandbox(request);
+
+    expect(settled.status).toBe("paid");
+    expect(settled.fulfilled_by_transfer_id).not.toBe("xfr_other_sender");
+    const settledRow = (await listInboundTransfers()).find(
+      (row) => row.id === settled.fulfilled_by_transfer_id
+    );
+    expect(settledRow).toMatchObject({ instruction_index: 1, inner_instruction_index: null });
+  });
+
+  // The settlement row is the payment's instruction alone, so the deposit sync's cleanup keeps
+  // the transaction's other deposit.
+  it("leaves the transaction's other deposit to the deposit sync", async () => {
+    const request = await createRequest({ token: SOL_MINT, expiresAt: null });
+    await recordDeposit("xfr_other_movement", "0.25", 0);
+    mockSettlementSucceeds(null);
+    await reconcileOnSandbox(request);
+
+    await createPostgresWalletDepositSyncsRepository(getDb(env)).deleteClaimedDeposits({
+      custodyWalletId: tenant.custodyWalletId,
+      walletId: tenant.walletId,
+      organizationId: tenant.organizationId,
+      projectId: tenant.projectId,
+      environment: "sandbox",
+      address: TEST_CUSTODY_PUBLIC_KEY,
+      scan: {},
+      leaseToken: "lease_cleanup",
+      failures: 0,
+    });
+
     expect((await listInboundTransfers()).map((row) => row.amount).sort()).toEqual(["0.25", "1.5"]);
   });
 

@@ -4,7 +4,12 @@ import {
   UNIFIED_TRANSACTION_MODULES,
   type UnifiedTransactionModule,
 } from "@sdp/types/unified-transactions";
-import { tokenFilterAliases } from "@sdp/types/well-known-tokens";
+import {
+  type SolanaCluster,
+  tokenFilterAliases,
+  WELL_KNOWN_TOKENS,
+  type WellKnownToken,
+} from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import {
   appendStoredTimestampRange,
@@ -224,17 +229,31 @@ export function createPostgresUnifiedTransactionsRepository(
 
     async summarize(input) {
       const { clauses, values } = filterClauses(input);
-      // CASE, not a FILTER clause, so an amount that is not a decimal is never cast.
-      const statement = `SELECT token,
-          trim_scale(SUM(CASE WHEN ${ADDABLE_AMOUNT} THEN amount::numeric END))::text AS amount,
-          COUNT(*) AS counted,
-          COUNT(*) FILTER (WHERE ${ADDABLE_AMOUNT}) AS added
-        FROM unified_transactions WHERE ${clauses.join(" AND ")}
-        GROUP BY token ORDER BY token NULLS LAST`;
+      const aliases = legacyTokenNames(input.cluster);
+      // CASE, not a FILTER clause, so an amount that is not a decimal is never cast. A row that
+      // stored a well-known token by its key or symbol (`SOL`) counts under the mint, so one
+      // asset is one total.
+      // Grouped by the stored token first, then the few groups mapped, so the names never
+      // join the rows.
+      const statement = `SELECT COALESCE(legacy.legacy_mint, grouped.token) AS token,
+          trim_scale(SUM(grouped.amount))::text AS amount,
+          SUM(grouped.counted) AS counted,
+          SUM(grouped.added) AS added
+        FROM (
+          SELECT token,
+                 SUM(CASE WHEN ${ADDABLE_AMOUNT} THEN amount::numeric END) AS amount,
+                 COUNT(*) AS counted,
+                 COUNT(*) FILTER (WHERE ${ADDABLE_AMOUNT}) AS added
+            FROM unified_transactions WHERE ${clauses.join(" AND ")}
+           GROUP BY token
+        ) grouped
+        LEFT JOIN (VALUES ${aliases.map(() => "(?, ?)").join(", ")})
+          AS legacy(legacy_name, legacy_mint) ON legacy.legacy_name = grouped.token
+        GROUP BY 1 ORDER BY 1 NULLS LAST`;
       const result = await db.transaction(async (tx) => {
         // As for a list page: the union view's JIT compile costs more than a bounded range reads.
         await tx.execute("SET LOCAL jit = off");
-        return tx.queryMany(statement, values);
+        return tx.queryMany(statement, [...values, ...aliases.flat()]);
       });
       const rows = result.map((row) => summaryRowSchema.parse(row));
       const totals: UnifiedTransactionsTokenTotal[] = [];
@@ -250,4 +269,21 @@ export function createPostgresUnifiedTransactionsRepository(
       return { totals, transactionCount, withoutAmountCount };
     },
   };
+}
+
+/**
+ * Each name a ledger row may have stored a well-known token under instead of its mint (the
+ * catalogue key and the symbol, as `tokenFilterAliases` expands them), with the cluster's mint.
+ */
+function legacyTokenNames(cluster: SolanaCluster): [string, string][] {
+  const names = new Map<string, string>();
+  const catalogue: Readonly<Record<string, WellKnownToken>> = WELL_KNOWN_TOKENS;
+  for (const [key, entry] of Object.entries(catalogue)) {
+    const mint = entry.mints[cluster];
+    if (mint === undefined) continue;
+    for (const name of [key, entry.symbol]) {
+      if (name !== mint.address) names.set(name, mint.address);
+    }
+  }
+  return [...names];
 }

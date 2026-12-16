@@ -134,6 +134,7 @@ export function observedRow(fields: {
     idempotency_fingerprint: null,
     confirmed_at: null,
     finalization_last_polled_at: null,
+    recorded_movement: null,
     audit_intent_id: null,
     created_at: createdAt,
     updated_at: createdAt,

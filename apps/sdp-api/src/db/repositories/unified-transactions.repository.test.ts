@@ -460,6 +460,7 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
       paymentKinds: PAYMENT_TRANSACTION_KINDS,
       status: "succeeded",
       createdAtFrom: "2026-09-15T00:00:00.000Z",
+      cluster: "devnet",
     };
 
     it("sums each token exactly over the succeeded rows in range", async () => {
@@ -507,6 +508,34 @@ describe("UnifiedTransactionsRepository (postgres)", () => {
         ])
       );
       expect(summary).toMatchObject({ transactionCount: 3, withoutAmountCount: 0 });
+    });
+
+    // Older rows can store a well-known token by symbol: one asset is still one total.
+    it("counts a token stored by its symbol under its mint", async () => {
+      await seedTransfer({
+        id: "xfr_sum_symbol",
+        type: "transfer",
+        status: "confirmed",
+        custodyWalletId: CUSTODY_WALLET,
+        counterpartyId: null,
+        amount: "1.5",
+        token: "SOL",
+      });
+      await seedTransfer({
+        id: "xfr_sum_mint",
+        type: "transfer",
+        status: "confirmed",
+        custodyWalletId: CUSTODY_WALLET,
+        counterpartyId: null,
+        amount: "2",
+        token: SOL,
+      });
+
+      const summary = await createPostgresUnifiedTransactionsRepository(getDb(env)).summarize(
+        scope
+      );
+
+      expect(summary.totals).toEqual([{ token: SOL, amount: "3.5", transactionCount: 2 }]);
     });
 
     it("counts a row it cannot add without adding it", async () => {
