@@ -9,6 +9,7 @@ export const transactionRequestBodySchema = z.object({ account: solanaAddressSch
  * page showed, which the request refuses to change. A link without it (an older QR code) is not
  * checked.
  */
+// Every total the API emits is formatted from u64 base units: at most 20 digits and a point.
 export const transactionRequestQuerySchema = z.object({
   debit: z.string().max(40).refine(isDecimalString, "debit must be a decimal amount").optional(),
 });

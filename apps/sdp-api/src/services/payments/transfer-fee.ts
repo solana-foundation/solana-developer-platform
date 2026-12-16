@@ -187,12 +187,15 @@ export async function quotePaymentRequestTransfer(request: {
   const mintAddress = assertValidAddress(request.token, "token");
   const mint = await loadPaymentMint(mintAddress);
   if (request.token === SOL_MINT) {
+    const debit = mint.toBaseUnits(request.amount);
     return {
       quote: undefined,
-      debit: mint.toBaseUnits(request.amount),
+      debit,
       decimals: mint.decimals,
       fee: null,
-      payerAmount: request.amount,
+      // Formatted from base units, like an SPL total, so a stored spelling with leading zeros
+      // never reaches the link's `debit`.
+      payerAmount: formatDecimalAmount(debit, mint.decimals),
     };
   }
   const quote = await quoteTransferFee(

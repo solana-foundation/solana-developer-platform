@@ -1424,6 +1424,21 @@ describe("Public payment request routes", () => {
         ).toBeNull();
       });
 
+      it("links a canonical total for a SOL amount stored with leading zeros", async () => {
+        const request = await createAwaitingPaymentRequest(SANDBOX_REQUEST_WALLET);
+        await getDb(env)
+          .prepare("UPDATE payment_requests SET amount = ? WHERE id = ?")
+          .bind(`${"0".repeat(40)}1.5`, request.id)
+          .run();
+
+        const view = await app.request(`/pay/${request.public_token}`, {}, env);
+
+        expect(await view.json()).toMatchObject({
+          payerAmount: "1.5",
+          solanaPayUrl: expect.stringContaining(encodeURIComponent("?debit=1.5")),
+        });
+      });
+
       it("refuses a malformed debit at the route", async () => {
         stubSponsorship();
         await serveFeeMint(100);
