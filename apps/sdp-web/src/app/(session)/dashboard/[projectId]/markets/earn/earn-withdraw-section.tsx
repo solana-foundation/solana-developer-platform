@@ -138,7 +138,6 @@ export function EarnWithdrawSection({
   onPendingChange?: (pending: boolean) => void;
 }) {
   const t = useTranslations();
-  const locale = useLocale();
   const section = useEarnSectionOperation(onUpdated, recover?.adopt, onPendingChange);
   const { position, listed, choosePosition } = useWithdrawPosition(
     positions,

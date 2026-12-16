@@ -112,11 +112,10 @@ export function EarnDepositSection({
   onPendingChange?: (pending: boolean) => void;
 }) {
   const t = useTranslations();
-  const locale = useLocale();
   const section = useEarnSectionOperation(onUpdated, undefined, onPendingChange);
   const form = useEarnDepositForm(strategy, section);
   const consent = useEarnDepositConsentLine(strategy.provider);
-  const { operation, step } = section;
+  const { step } = section;
   const asking = step === "details" || step === "review";
   useEarnSubmissionHandoff(
     section,
