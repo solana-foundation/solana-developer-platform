@@ -10,6 +10,7 @@ import { z } from "zod";
 import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
 import { buildInClause } from "@/db/postgres-utils";
 import { DEPOSIT_SYNC_WANTED_CHANNEL } from "@/db/wallet-watch-notifications";
+import { TWIN_CUSTODY_WALLETS_SQL } from "./custody-wallet-twins";
 
 /**
  * Where one address's deposit scan stands (ADR 0015). `until` is the newest signature read
@@ -245,9 +246,12 @@ const OPERATION_SIGNATURES_SQL = (count: number) => `SELECT DISTINCT u.signature
  * An Earn withdrawal a provider settles delivers into the wallet in its own transaction, which
  * the ledger shows under the withdrawal's source signature. Its verified delivery signature is
  * the movement's too: `em` names the delivery's movement, by the organization's
- * destination-address index.
+ * destination-address index. The movement is this wallet's (or a twin's at its address), never
+ * another project's at the same address; an Earn row's project stamp can be null or a sibling's,
+ * so the custody wallet decides.
  */
 const EARN_DELIVERY_SQL = `em.organization_id = ? AND em.environment = ? AND em.destination_address = ?
+   AND em.custody_wallet_id IN (${TWIN_CUSTODY_WALLETS_SQL})
    AND em.provider_data -> 'providerSettlement' ->> 'outcome' = 'delivered'`;
 
 const EARN_DELIVERY_SIGNATURES_SQL = (count: number) => `SELECT DISTINCT
@@ -269,7 +273,7 @@ async function ownedSignatures(
   );
   const deliveries = await executor.queryMany<{ signature: string }>(
     EARN_DELIVERY_SIGNATURES_SQL(signatures.length),
-    [claim.organizationId, claim.environment, claim.address, ...signatures]
+    [claim.organizationId, claim.environment, claim.address, claim.custodyWalletId, ...signatures]
   );
   return new Set([...operations, ...deliveries].map((row) => row.signature));
 }
@@ -602,6 +606,7 @@ export function createPostgresWalletDepositSyncsRepository(
           claim.organizationId,
           claim.environment,
           claim.address,
+          claim.custodyWalletId,
         ]
       );
     },

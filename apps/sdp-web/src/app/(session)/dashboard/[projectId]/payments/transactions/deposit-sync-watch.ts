@@ -1,7 +1,9 @@
 "use client";
 
 import type { UnifiedTransactionsDepositSync } from "@sdp/types/unified-transactions";
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { Key, SWRConfiguration, SWRResponse } from "swr";
+import { useCadencedSWR } from "@/lib/use-cadenced-swr";
 
 /** A ledger read that may say how fresh its deposits are: a list page or a summary. */
 interface DepositSyncRead {
@@ -40,4 +42,41 @@ export function useDepositSyncRefresh(
     watchingSince.current ??= now;
     return now - watchingSince.current < DEPOSIT_SYNC_WATCH_MS ? DEPOSIT_SYNC_POLL_MS : otherwiseMs;
   };
+}
+
+/**
+ * A ledger read that polls every `otherwiseMs`, and every `DEPOSIT_SYNC_POLL_MS` while its deposits
+ * are updating, for at most `DEPOSIT_SYNC_WATCH_MS`. Built on `useCadencedSWR`, so a page that
+ * re-renders faster than the cadence (Home re-reads balances every 30 s) never restarts the
+ * timer; a timer ends the watch, so it ends even when nothing re-renders.
+ *
+ * @param key - The SWR key; `null` reads nothing.
+ * @param fetcher - Reads the page or summary.
+ * @param otherwiseMs - The cadence while nothing is updating.
+ * @param config - Every other SWR option; the dedupe window is set below the watch's poll.
+ * @returns The SWR response.
+ */
+export function useDepositSyncSWR<Data extends DepositSyncRead>(
+  key: Key,
+  fetcher: () => Promise<Data>,
+  otherwiseMs: number,
+  config: Omit<SWRConfiguration<Data, Error>, "refreshInterval" | "dedupingInterval"> = {}
+): SWRResponse<Data, Error> {
+  const [watchEnded, setWatchEnded] = useState(false);
+  const response = useCadencedSWR(
+    key,
+    fetcher,
+    (data) => (isUpdatingDeposits(data) && !watchEnded ? DEPOSIT_SYNC_POLL_MS : otherwiseMs),
+    { ...config, dedupingInterval: DEPOSIT_SYNC_DEDUPING_MS }
+  );
+  const updating = isUpdatingDeposits(response.data);
+  useEffect(() => {
+    if (!updating) {
+      setWatchEnded(false);
+      return;
+    }
+    const timer = setTimeout(() => setWatchEnded(true), DEPOSIT_SYNC_WATCH_MS);
+    return () => clearTimeout(timer);
+  }, [updating]);
+  return response;
 }

@@ -8,7 +8,6 @@ import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { CoinsIcon, KeyIcon, ReceiptIcon, WalletIcon } from "lucide-react";
 import Link from "next/link";
 import { Fragment } from "react";
-import useSWR from "swr";
 import { DashboardQuickStart } from "@/components/dashboard-quick-start";
 import {
   dashboardOverviewColumnsClassName,
@@ -53,11 +52,7 @@ import {
 } from "./payments/payments-overview.utils";
 import type { PaymentsIssuedTokenSymbol } from "./payments/payments-page.data";
 import { paymentsQueryKeys } from "./payments/payments-query-key";
-import {
-  DEPOSIT_SYNC_DEDUPING_MS,
-  isUpdatingDeposits,
-  useDepositSyncRefresh,
-} from "./payments/transactions/deposit-sync-watch";
+import { isUpdatingDeposits, useDepositSyncSWR } from "./payments/transactions/deposit-sync-watch";
 import {
   fetchTransactionsPageFromDashboard,
   type TransactionsPageResult,
@@ -555,14 +550,10 @@ function RecentActivity({
  * recording a wallet's deposits.
  */
 function useRecentTransactions(enabled: boolean) {
-  const refresh = useDepositSyncRefresh(RECENT_TRANSACTIONS_REFRESH_MS);
-  return useSWR<TransactionsPageResult, Error>(
+  return useDepositSyncSWR<TransactionsPageResult>(
     enabled ? paymentsQueryKeys.transactions({ query: RECENT_TRANSACTIONS_QUERY }) : null,
-    ([, query]: readonly [string, string]) => fetchTransactionsPageFromDashboard(query),
-    {
-      refreshInterval: (latest) => refresh(latest),
-      dedupingInterval: DEPOSIT_SYNC_DEDUPING_MS,
-    }
+    () => fetchTransactionsPageFromDashboard(RECENT_TRANSACTIONS_QUERY),
+    RECENT_TRANSACTIONS_REFRESH_MS
   );
 }
 

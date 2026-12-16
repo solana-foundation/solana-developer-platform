@@ -24,4 +24,14 @@ describe("transfer fees", () => {
     expect(transferFeeAt(terms, 10n)(1_000_000n)).toBe(500n);
     expect(transferFeeAt(terms, 10n)(0n)).toBe(0n);
   });
+
+  // The mint keeps only its two latest schedules: an older transfer's fee is unknown, never guessed.
+  it("knows no fee for an epoch before the oldest saved schedule", () => {
+    const terms = {
+      olderTransferFee: { epoch: 5n, maximumFee: 1_000n, transferFeeBasisPoints: 50n },
+      newerTransferFee: { epoch: 10n, maximumFee: 500n, transferFeeBasisPoints: 100n },
+    };
+    expect(transferFeeAt(terms, 4n)(1_001n)).toBeNull();
+    expect(transferFeeAt(terms, 5n)(1_001n)).toBe(6n);
+  });
 });

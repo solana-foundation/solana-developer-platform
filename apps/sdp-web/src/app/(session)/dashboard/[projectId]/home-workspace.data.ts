@@ -10,10 +10,7 @@ import { z } from "zod";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
 import { homeQueryKeys } from "./home-query-key";
 import { resolveTotalBalance } from "./payments/payments-overview.utils";
-import {
-  DEPOSIT_SYNC_DEDUPING_MS,
-  useDepositSyncRefresh,
-} from "./payments/transactions/deposit-sync-watch";
+import { useDepositSyncSWR } from "./payments/transactions/deposit-sync-watch";
 import {
   BALANCE_REFRESH_INTERVAL_MS,
   custodyWalletTokenBalanceSchema,
@@ -76,12 +73,12 @@ export async function fetchTodaysVolume(
  * and nothing is read or polled.
  */
 export function useTodaysVolumeSummary(enabled: boolean) {
-  const refresh = useDepositSyncRefresh(TODAYS_VOLUME_REFRESH_MS);
-  return useSWR(enabled ? homeQueryKeys.volume() : null, () => fetchTodaysVolume(), {
-    revalidateOnFocus: true,
-    refreshInterval: (latest) => refresh(latest),
-    dedupingInterval: DEPOSIT_SYNC_DEDUPING_MS,
-  });
+  return useDepositSyncSWR(
+    enabled ? homeQueryKeys.volume() : null,
+    () => fetchTodaysVolume(),
+    TODAYS_VOLUME_REFRESH_MS,
+    { revalidateOnFocus: true }
+  );
 }
 
 const homeAggregateSchema = z.object({

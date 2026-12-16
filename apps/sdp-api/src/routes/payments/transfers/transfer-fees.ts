@@ -10,8 +10,11 @@ import { currentClusterScope } from "@sdp/rpc/scope";
 import { address } from "@solana/kit";
 import { z } from "zod";
 
-/** The fee a transfer of `gross` base units pays, in base units. */
-export type TransferFee = (gross: bigint) => bigint;
+/**
+ * The fee a transfer of `gross` base units paid, in base units; null when the mint's saved terms
+ * no longer reach back to the transaction's epoch.
+ */
+export type TransferFee = (gross: bigint) => bigint | null;
 
 const integer = z
   .union([z.bigint(), z.number().int(), z.string().regex(/^\d+$/)])
@@ -101,8 +104,12 @@ export function epochOfSlot(slot: bigint, schedule: EpochSchedule): bigint {
   return epoch;
 }
 
-/** A transfer's fee under the terms in force in `epoch`: basis points rounded up, capped. */
+/**
+ * A transfer's fee under the terms in force in `epoch`: basis points rounded up, capped. A mint
+ * keeps only its two latest schedules, so an epoch before the older one has no known fee.
+ */
 export function transferFeeAt(terms: NonNullable<TransferFeeTerms>, epoch: bigint): TransferFee {
+  if (epoch < terms.olderTransferFee.epoch) return () => null;
   const fee =
     epoch >= terms.newerTransferFee.epoch ? terms.newerTransferFee : terms.olderTransferFee;
   return (gross) => {

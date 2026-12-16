@@ -994,7 +994,7 @@ function spendableAmount(params: {
   if (params.mentions.get(params.destination) !== 1) {
     if (params.fee === undefined) return null;
     const fee = params.fee(params.gross);
-    return fee > params.gross ? null : params.gross - fee;
+    return fee === null || fee > params.gross ? null : params.gross - fee;
   }
   const received = params.received.get(params.destination);
   return received !== undefined && received >= 0n && received < params.gross
