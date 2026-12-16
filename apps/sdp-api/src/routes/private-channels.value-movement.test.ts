@@ -758,6 +758,7 @@ describe("Private Channels — deposit and withdrawal access", () => {
       expect.objectContaining({ wallet: { walletId: ACTOR_WALLET_ID, address: ACTOR_ADDRESS } })
     );
     expect(createCustodySender).toHaveBeenLastCalledWith(expect.anything(), {
+      organizationId: ORGANIZATION_ID,
       provider: "privy",
       credential: { mode: "byok", ref: testSecretManagerCredential("pcred-pcv").secretVersionRef },
     });

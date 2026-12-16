@@ -113,11 +113,10 @@ async function destroyRefusedVersion(
 ): Promise<void> {
   if (!written.secretVersionRef) return;
   try {
-    await destroyCredentialVersion(
-      c.env,
-      written.secretVersionRef,
-      AbortSignal.timeout(REFUSED_VERSION_DESTROY_TIMEOUT_MS)
-    );
+    await destroyCredentialVersion(c.env, written.secretVersionRef, {
+      organizationId,
+      signal: AbortSignal.timeout(REFUSED_VERSION_DESTROY_TIMEOUT_MS),
+    });
   } catch (error) {
     logEvent("warn", {
       event: "sdp_api_credential_creation_failure",

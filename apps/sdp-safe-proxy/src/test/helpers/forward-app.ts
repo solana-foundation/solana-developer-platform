@@ -54,6 +54,7 @@ const LogLine = z.strictObject({
   event: z.string(),
   severity: z.string(),
   request_id: z.string(),
+  organization_id: z.string().nullable(),
   caller: z.enum(SAFE_PROXY_CALLERS).nullable(),
   provider: providerSchema.nullable(),
   cluster: z.enum(SOLANA_CLUSTERS).nullable(),

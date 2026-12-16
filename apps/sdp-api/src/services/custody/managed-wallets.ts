@@ -59,7 +59,7 @@ export async function createManagedWallet(
     displayName: `sdp-${organizationId}`,
     label: params.label === undefined ? null : params.label,
   };
-  const create = managedWalletCreate(env, provider);
+  const create = managedWalletCreate(env, scope);
   const { walletId, address } = await withProvisioningError(provider, () => create(request));
 
   try {
@@ -96,10 +96,10 @@ export async function createManagedWallet(
 // key is refused as it is; the returned step reaches the provider inside the provisioning error.
 function managedWalletCreate(
   env: Env,
-  provider: CustodyProvider
+  { provider, organizationId }: ManagedScope
 ): (request: CreateWalletRequest) => Promise<CreatedWallet> {
   if (hasCustodyDefinition(provider)) {
-    const access = managedAccess(env, provider);
+    const access = managedAccess(env, provider, organizationId);
     return (request) => createWalletWithCredential(env, access, request, "managed");
   }
   return (request) => createKeychainWallet(provider, env, request, walletCreateHooks("managed"));

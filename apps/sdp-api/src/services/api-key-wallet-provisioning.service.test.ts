@@ -123,7 +123,7 @@ describe("provisionApiKeyWallet", () => {
 
     // Deployment credentials, never the project's Connection.
     expect(sent.map(({ access }) => access)).toEqual([
-      { provider: "privy", credential: { mode: "managed" } },
+      { provider: "privy", credential: { mode: "managed" }, organizationId: ORGANIZATION_ID },
     ]);
     expect(wallet.walletId).toBe("privy_managed_settlement_wallet");
     expect(
