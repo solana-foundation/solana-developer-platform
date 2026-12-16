@@ -23,7 +23,7 @@ export const EARN_DEPOSIT_SWAP_REFUSAL = {
   noRoute: "swap_route_unavailable",
   noAtomicRoute: "atomic_swap_route_unavailable",
   tooLarge: "atomic_swap_deposit_too_large",
-} as const;
+} as const satisfies Record<string, string>;
 
 const swapRefusals: ReadonlySet<string> = new Set(Object.values(EARN_DEPOSIT_SWAP_REFUSAL));
 
