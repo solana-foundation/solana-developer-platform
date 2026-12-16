@@ -1,5 +1,6 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
+import { parseTokenAmount } from "@sdp/solana/amount";
 import {
   type Address,
   decodeTransactionFromRpcResponse,
@@ -30,6 +31,7 @@ import {
   TRANSFER_CHECKED_WITH_FEE_DISCRIMINATOR,
   TRANSFER_CHECKED_WITH_FEE_TRANSFER_FEE_DISCRIMINATOR,
 } from "@solana-program/token-2022";
+import { readInboundAmountAt } from "@/routes/payments/transfers/observed-transfers";
 
 function readTransaction(signature: Signature) {
   return createClusterRpc()
@@ -119,14 +121,32 @@ export async function validatePaymentRequestTransfer(
     loadedAddresses
   ).findIndex((account) => account.address === recipientAccount);
   if (accountIndex === -1) throw new ValidateTransferError("Missing recipient account");
-  const received = validateReceivedAmount(response.meta, accountIndex, fields);
-  // A token account's balance shows a fee withheld from a transfer that names none.
-  const paidAmount =
-    fields.splToken === undefined || matched.paidAmount <= received ? matched.paidAmount : received;
+  // The recipient's balance proves the payment arrived; the ledger records what the referenced
+  // instruction itself moved, which another transfer in the transaction does not change.
+  validateReceivedAmount(response.meta, accountIndex, fields);
+  const paidAmount = matched.feeUnstated
+    ? await spendableAmountAt(signature, instructionIndex, fields)
+    : matched.paidAmount;
   // The referenced instruction is the payment: a gain made up by another transfer into the
   // recipient does not pay for it.
   if (paidAmount < fields.amount) throw new ValidateTransferError("Amount not transferred");
   return Object.assign({}, response, { instructionIndex, paidAmount });
+}
+
+/**
+ * What a Token-2022 `transferChecked` left the recipient, attributed as the deposit sync does:
+ * the mint can withhold a fee the instruction does not name.
+ *
+ * @throws When the parsed transaction cannot price the movement yet; the check retries.
+ */
+async function spendableAmountAt(
+  signature: Signature,
+  instructionIndex: number,
+  fields: PaymentRequestTransferFields
+): Promise<bigint> {
+  const amount = await readInboundAmountAt(signature, instructionIndex, fields.recipient);
+  if (amount === null) throw new Error("The payment's movement could not be read yet");
+  return parseTokenAmount(amount, fields.decimals);
 }
 
 /**
@@ -173,6 +193,8 @@ interface MatchedTransfer {
   requiredAccounts: number;
   /** Base units the instruction leaves the recipient: its amount less any fee it names. */
   paidAmount: bigint;
+  /** A Token-2022 `transferChecked`: a fee the mint withholds is not in the instruction. */
+  feeUnstated: boolean;
 }
 
 function matchSolTransfer(instruction: CandidateInstruction, recipient: Address): MatchedTransfer {
@@ -193,6 +215,7 @@ function matchSolTransfer(instruction: CandidateInstruction, recipient: Address)
     recipientAccount: recipient,
     requiredAccounts: Object.keys(parsed.accounts).length,
     paidAmount: parsed.data.amount,
+    feeUnstated: false,
   };
 }
 
@@ -218,11 +241,12 @@ async function matchTokenTransfer(
       parsed.data.decimals !== fields.decimals
     )
       throw new ValidateTransferError("Wrong token transfer");
-    const fee = "fee" in parsed.data ? parsed.data.fee : 0n;
+    const statedFee = "fee" in parsed.data ? parsed.data.fee : null;
     return {
       recipientAccount,
       requiredAccounts: Object.keys(parsed.accounts).length,
-      paidAmount: parsed.data.amount - fee,
+      paidAmount: parsed.data.amount - (statedFee ?? 0n),
+      feeUnstated: statedFee === null && fields.tokenProgram === TOKEN_2022_PROGRAM_ADDRESS,
     };
   };
   // A transfer-fee mint's payment: the fee comes out of the transfer, and the balance check still
@@ -259,6 +283,7 @@ async function matchTokenTransfer(
         recipientAccount,
         requiredAccounts: Object.keys(parsed.accounts).length,
         paidAmount: parsed.data.amount,
+        feeUnstated: false,
       };
     }
     default:
@@ -276,7 +301,7 @@ function validateReceivedAmount(
   },
   accountIndex: number,
   fields: PaymentRequestTransferFields
-): bigint {
+): void {
   let received: bigint;
   if (fields.splToken === undefined) {
     const pre = meta.preBalances[accountIndex];
@@ -302,5 +327,4 @@ function validateReceivedAmount(
       (pre === undefined ? 0n : BigInt(pre.uiTokenAmount.amount));
   }
   if (received < fields.amount) throw new ValidateTransferError("Amount not transferred");
-  return received;
 }

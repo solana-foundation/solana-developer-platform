@@ -1213,6 +1213,53 @@ describe("exact transfer validation", () => {
     expect(await listInboundTransfers()).toHaveLength(status === "paid" ? 1 : 0);
   });
 
+  // The recipient's account sends 0.5 USDC in the same transaction and receives the referenced
+  // 2 USDC: its balance rises 1.5, but the payment, and the ledger row, is the 2 USDC transfer,
+  // whichever writer records it first.
+  it.each([
+    { order: "settlement first", depositFirst: false },
+    { order: "deposit first", depositFirst: true },
+  ])("records the referenced transfer's own amount ($order)", async ({ depositFirst }) => {
+    const usdc = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
+    const request = await createRequestFor({ token: usdc, amount: "1.5", expiresAt: null });
+    if (depositFirst) {
+      await getDb(env).execute(
+        `INSERT INTO payment_transfers (id, organization_id, project_id, custody_wallet_id, wallet_id,
+           source_address, destination_address, token, amount, type, direction, status, signature,
+           observed_at, instruction_index, created_at, updated_at)
+         VALUES ('xfr_recorded_usdc', ?, ?, ?, ?, NULL, ?, ?, '2', 'transfer', 'inbound',
+           'finalized', ?, now(), 0, sdp_iso_now(), sdp_iso_now())`,
+        [
+          tenant.organizationId,
+          tenant.projectId,
+          tenant.custodyWalletId,
+          tenant.walletId,
+          TEST_CUSTODY_PUBLIC_KEY,
+          usdc,
+          SIGNATURE,
+        ]
+      );
+    }
+    mockExactCandidate();
+    rpc.answer(
+      "getTransaction",
+      asRpcJson(
+        await exactTransferResponse({
+          token: usdc,
+          rawAmount: 2_000_000n,
+          balanceGain: 1_500_000n,
+          reference: address(request.reference),
+          lookupTable: null,
+        })
+      )
+    );
+
+    const settled = await onSandbox(() => checkAwaitingPaymentRequest(env, request));
+
+    expect(settled.status).toBe("paid");
+    expect(await listInboundTransfers()).toMatchObject([{ amount: "2", instruction_index: 0 }]);
+  });
+
   // The referenced instruction is the payment: another transfer that tops the balance up to the
   // amount does not pay for it, and the scan moves past the candidate.
   it("refuses a referenced transfer short of the amount, whatever else the recipient got", async () => {

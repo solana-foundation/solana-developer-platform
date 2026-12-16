@@ -1114,6 +1114,42 @@ export async function readObservedMovements(
   );
 }
 
+/**
+ * What one outer instruction moved into `owner`, as the deposit sync records it: the same parser,
+ * body cache and fee attribution, so a payment request settles on the amount a deposit at that
+ * instruction would hold. Null when the node has no body yet or the instruction moved nothing in.
+ *
+ * @throws When the RPC read or a mint's fee terms read fails.
+ */
+export async function readInboundAmountAt(
+  signature: Signature,
+  instructionIndex: number,
+  owner: string
+): Promise<string | null> {
+  const parsedTransaction = await fetchParsedTransaction(signature, true);
+  if (!parsedTransaction) return null;
+  const tokenAccounts = await readTransactionTokenAccounts(parsedTransaction);
+  const fees = await readTransactionTransferFees(parsedTransaction);
+  const movements = buildObservedTransferRows(
+    parsedTransaction,
+    {
+      signature,
+      slot: parsedTransaction.slot ?? 0n,
+      err: null,
+      blockTime:
+        parsedTransaction.blockTime == null ? null : unixTimestamp(parsedTransaction.blockTime),
+      confirmationStatus: "finalized",
+    },
+    { organizationId: "", projectId: "", walletIdsByAddress: new Map([[owner, owner]]) },
+    tokenAccounts,
+    fees
+  );
+  const movement = movements.find(
+    ({ row, position }) => position === String(instructionIndex) && row.direction === "inbound"
+  );
+  return movement?.row.amount ?? null;
+}
+
 async function readBlockTime(
   parsedTransaction: NonNullable<ParsedTransactionResponse["result"]>
 ): Promise<UnixTimestamp> {
