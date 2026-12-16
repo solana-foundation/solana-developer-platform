@@ -136,8 +136,13 @@ export function useEarnDepositEligibility(
 
   return {
     status,
-    ...swapChoices,
-    reviewAllowed: isEarnDepositReviewAllowed(status),
+    swapMints: swapChoices.swapMints,
+    canReview(swapMint?: string): boolean {
+      return (
+        isEarnDepositReviewAllowed(status) &&
+        (swapMint === undefined || swapChoices.confirmedSwapMints.includes(swapMint))
+      );
+    },
     recheckOnRefusal,
     // The bound mutate never rejects; SWR owns the error state.
     refresh: () => mutate(),

@@ -52,12 +52,12 @@ describe("deposit eligibility polling", () => {
     await act(async () => vi.advanceTimersByTimeAsync(30_000));
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(result.current.swapMints).toEqual(["usdt"]);
-    expect(result.current.confirmedSwapMints).toEqual([]);
-    expect(result.current.reviewAllowed).toBe(true);
+    expect(result.current.canReview("usdt")).toBe(false);
+    expect(result.current.canReview()).toBe(true);
     // Let both failures back off without a focus event or a manual refresh.
     await act(async () => vi.advanceTimersByTimeAsync(120_000));
     expect(fetch.mock.calls.length).toBeGreaterThanOrEqual(4);
-    expect(result.current.confirmedSwapMints).toEqual(["usdt"]);
+    expect(result.current.canReview("usdt")).toBe(true);
   });
 
   it("retains approval while rechecking the same wallet and blocks the next revoked verdict", async () => {
