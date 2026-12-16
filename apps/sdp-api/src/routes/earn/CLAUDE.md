@@ -248,7 +248,8 @@ boundary. An uncertain timeout never permits a second create.
 Owner-signed submissions verify every required signature and the complete
 prepared message. Deposit acceptance atomically commits exact signed bytes,
 execution acceptance and its critical audit intent. Audit failure cannot leave
-a sendable deposit. Exit auditing retains its best-effort posture.
+a sendable deposit. An exit stays queued if its acceptance record is missing.
+The minute sweep repairs the record from the original attempt.
 
 Retry an uncertain submission with its exact signed body and original identity.
 Blockhash expiry, a timeout or missing RPC history alone does not prove
@@ -450,13 +451,12 @@ amount. Completion is `settlementOutcome: recovered` with `settledAmount: null`,
 with no PRIME return, USDC payout or payout movement.
 Keep the existing exact-byte signing and post-submit cancel/refresh barriers.
 
-A trusted operator can recover a finalized release with unreadable events
-through `earn:redemption-release:recover`, using exact accepted identifiers,
-independently verified evidence and an explicit attestation. The command checks
-its finalized successful receipt and commits evidence, completion, cooldown and
-audit atomically under a fresh worker claim. See
-`docs/ops/earn-redemption-release-recovery.md`. Automatic event verification
-remains required in the normal worker.
+Manual recovery of a finalized release with unreadable events requires an
+authenticated operator and a second reviewer for the exact request. The
+command alerts on-call before writing and verifies the finalized receipt.
+Both identities, evidence, completion and cooldown commit together under a
+fresh worker claim. See `docs/ops/earn-redemption-release-recovery.md`.
+The normal worker verifies provider events automatically.
 
 
 Atomic swap-funded builds run one compute probe and one final simulation per

@@ -136,8 +136,14 @@ commitment and the slot.
 and genesis probes included, for a client handed to a helper that sends without
 a signal. It takes behaviour only, never a cluster or URL: the client wraps the
 scope's memoized pool transport, so failover, cooldowns and genesis proofs stay
-shared, and it is memoized per deadline and pool. A caller that sends itself
+shared, and it is memoized per deadline, receipt mode and pool. A caller that sends itself
 passes `abortSignal` to `.send()` instead.
+
+Earn settlement uses `createClusterRpc({ corroborateFinalizedReceipts: true })`.
+Finalized transaction and block reads require two matching results from
+distinct provider slots and hosts. Confirmed address history uses the same
+rule when identifying a redemption cycle. The first two reads run in parallel.
+On disagreement or failure, another configured provider can supply a match.
 
 ## Earn's URL helpers (transitional, HOO-1881)
 
