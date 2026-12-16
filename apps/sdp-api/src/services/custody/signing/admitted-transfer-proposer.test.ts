@@ -33,6 +33,7 @@ const request = {
   memo: "rent",
 };
 const context = {
+  provider: "fireblocks" as const,
   movement: "payments.transfer" as const,
   organizationId: "org_1",
   projectId: "prj_1",
@@ -69,6 +70,19 @@ aroundEach((runTest) => runInClusterScope({ projectId: "prj_1", environment: "sa
 afterEach(() => vi.restoreAllMocks());
 
 describe("admittedTransferProposer", () => {
+  it("refuses a change of provider before preparing or submitting", async () => {
+    const fetch = fireblocks(detail);
+    const proposer = admittedTransferProposer(
+      { prepare: async () => access, propose: async () => access },
+      async () => admitted,
+      { ...context, provider: "privy" }
+    );
+    await expect(proposer.prepare({ token: "SOL", native: true, amount: "1" })).rejects.toThrow(
+      "Transfer provider changed"
+    );
+    await expect(proposer.propose(request)).rejects.toBeInstanceOf(ProposalNotSentError);
+    expect(fetch).not.toHaveBeenCalled();
+  });
   it("refuses before any provider request when the waist's live decision refuses", async () => {
     const fetch = fireblocks(detail);
     const proposer = admittedTransferProposer(

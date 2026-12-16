@@ -145,6 +145,10 @@ HttpRequest request = HttpRequest.newBuilder()
 </Tab>
 </Tabs>
 
+For a Privy wallet that requires approval, submit one SOL or USDC payment. The payment stays `processing` while reviewers decide. Match `transfer.privy.intentId` to the request in [Privy Approvals](https://dashboard.privy.io/apps?page=approvals). Check the recipient and amount there.
+
+Check `transfer.privy.status` even if the ID is missing. If the payment remains `unsent` for two minutes, recovery marks it failed with `not_sent`. If it is `submitting`, Privy may already have received it. Keep checking the same payment and do not submit a replacement. An approved request can still be settling. Wait for confirmation before crediting the recipient.
+
 Check the returned status. For `processing` or `confirmed`, keep reading
 the same transfer until it settles. Don't send another payment.
 

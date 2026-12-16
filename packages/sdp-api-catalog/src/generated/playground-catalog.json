@@ -463,6 +463,10 @@
         "expectedResponse": {
           "data": {
             "transfer": {
+              "privy": {
+                "intentId": "intent_example",
+                "status": "example"
+              },
               "fireblocks": {
                 "transactionId": "transaction_example",
                 "status": "example",
@@ -746,6 +750,10 @@
         "expectedResponse": {
           "data": [
             {
+              "privy": {
+                "intentId": "intent_example",
+                "status": "example"
+              },
               "fireblocks": {
                 "transactionId": "transaction_example",
                 "status": "example",
@@ -844,6 +852,10 @@
         "expectedResponse": {
           "data": {
             "transfer": {
+              "privy": {
+                "intentId": "intent_example",
+                "status": "example"
+              },
               "fireblocks": {
                 "transactionId": "transaction_example",
                 "status": "example",
@@ -1022,6 +1034,10 @@
             ],
             "transfers": [
               {
+                "privy": {
+                  "intentId": "intent_example",
+                  "status": "example"
+                },
                 "fireblocks": {
                   "transactionId": "transaction_example",
                   "status": "example",
@@ -1151,6 +1167,10 @@
             ],
             "transfers": [
               {
+                "privy": {
+                  "intentId": "intent_example",
+                  "status": "example"
+                },
                 "fireblocks": {
                   "transactionId": "transaction_example",
                   "status": "example",
@@ -1391,6 +1411,10 @@
             ],
             "transfers": [
               {
+                "privy": {
+                  "intentId": "intent_example",
+                  "status": "example"
+                },
                 "fireblocks": {
                   "transactionId": "transaction_example",
                   "status": "example",
@@ -2317,6 +2341,10 @@
               "updatedAt": "2025-01-01T00:00:00.000Z"
             },
             "transfer": {
+              "privy": {
+                "intentId": "intent_example",
+                "status": "example"
+              },
               "fireblocks": {
                 "transactionId": "transaction_example",
                 "status": "example",
@@ -8823,6 +8851,10 @@
         "expectedResponse": {
           "data": {
             "transfer": {
+              "privy": {
+                "intentId": "intent_example",
+                "status": "example"
+              },
               "fireblocks": {
                 "transactionId": "transaction_example",
                 "status": "example",
@@ -9040,6 +9072,10 @@
         "expectedResponse": {
           "data": [
             {
+              "privy": {
+                "intentId": "intent_example",
+                "status": "example"
+              },
               "fireblocks": {
                 "transactionId": "transaction_example",
                 "status": "example",
@@ -9102,6 +9138,10 @@
         "expectedResponse": {
           "data": {
             "transfer": {
+              "privy": {
+                "intentId": "intent_example",
+                "status": "example"
+              },
               "fireblocks": {
                 "transactionId": "transaction_example",
                 "status": "example",
@@ -9196,6 +9236,10 @@
             ],
             "transfers": [
               {
+                "privy": {
+                  "intentId": "intent_example",
+                  "status": "example"
+                },
                 "fireblocks": {
                   "transactionId": "transaction_example",
                   "status": "example",
@@ -9289,6 +9333,10 @@
             ],
             "transfers": [
               {
+                "privy": {
+                  "intentId": "intent_example",
+                  "status": "example"
+                },
                 "fireblocks": {
                   "transactionId": "transaction_example",
                   "status": "example",
@@ -9382,6 +9430,10 @@
             ],
             "transfers": [
               {
+                "privy": {
+                  "intentId": "intent_example",
+                  "status": "example"
+                },
                 "fireblocks": {
                   "transactionId": "transaction_example",
                   "status": "example",
@@ -9494,6 +9546,10 @@
               "updatedAt": "2025-01-01T00:00:00.000Z"
             },
             "transfer": {
+              "privy": {
+                "intentId": "intent_example",
+                "status": "example"
+              },
               "fireblocks": {
                 "transactionId": "transaction_example",
                 "status": "example",
@@ -9806,6 +9862,10 @@
         "expectedResponse": {
           "data": {
             "transfer": {
+              "privy": {
+                "intentId": "intent_example",
+                "status": "example"
+              },
               "id": "xfr_example",
               "organizationId": "org_example",
               "custodyWalletId": "cwlt_example",
@@ -10018,6 +10078,10 @@
         "expectedResponse": {
           "data": [
             {
+              "privy": {
+                "intentId": "intent_example",
+                "status": "example"
+              },
               "id": "xfr_example",
               "organizationId": "org_example",
               "custodyWalletId": "cwlt_example",
@@ -10075,6 +10139,10 @@
         "expectedResponse": {
           "data": {
             "transfer": {
+              "privy": {
+                "intentId": "intent_example",
+                "status": "example"
+              },
               "id": "xfr_example",
               "organizationId": "org_example",
               "custodyWalletId": "cwlt_example",
@@ -10164,6 +10232,10 @@
             ],
             "transfers": [
               {
+                "privy": {
+                  "intentId": "intent_example",
+                  "status": "example"
+                },
                 "id": "xfr_example",
                 "organizationId": "org_example",
                 "custodyWalletId": "cwlt_example",
@@ -10252,6 +10324,10 @@
             ],
             "transfers": [
               {
+                "privy": {
+                  "intentId": "intent_example",
+                  "status": "example"
+                },
                 "id": "xfr_example",
                 "organizationId": "org_example",
                 "custodyWalletId": "cwlt_example",
@@ -10340,6 +10416,10 @@
             ],
             "transfers": [
               {
+                "privy": {
+                  "intentId": "intent_example",
+                  "status": "example"
+                },
                 "id": "xfr_example",
                 "organizationId": "org_example",
                 "custodyWalletId": "cwlt_example",
@@ -10447,6 +10527,10 @@
               "updatedAt": "2025-01-01T00:00:00.000Z"
             },
             "transfer": {
+              "privy": {
+                "intentId": "intent_example",
+                "status": "example"
+              },
               "id": "xfr_example",
               "organizationId": "org_example",
               "custodyWalletId": "cwlt_example",

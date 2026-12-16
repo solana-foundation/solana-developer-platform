@@ -26,6 +26,7 @@ import {
   RecordSection,
   RecordStateBand,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-record";
+import { PrivyApprovalLink } from "@/app/(session)/dashboard/[projectId]/payments/privy-approval-link";
 import { rampPhaseCopy } from "@/app/(session)/dashboard/[projectId]/payments/ramps/ramp-phase";
 import { DashboardPageTitle } from "@/components/dashboard-page-title";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
@@ -94,6 +95,8 @@ function paymentWhy(
     case "finalized":
       return undefined;
     case "processing":
+      if (transfer?.privy?.status === "pending")
+        return t("DashboardPayments.onchainSend.privyPending");
       if (transfer?.fireblocks)
         return t(
           transfer.fireblocks.transactionId
@@ -554,6 +557,26 @@ function TransactionRecord({
           direction={summary.direction}
           contact={summary.contact}
         />
+        {transfer?.privy ? (
+          <RecordSection title={t("DashboardPayments.onchainSend.privySection")}>
+            <RecordList>
+              <RecordRow label={t("DashboardPayments.onchainSend.privyStatus")}>
+                {transfer.privy.status}
+              </RecordRow>
+              {transfer.privy.intentId !== null && (
+                <RecordRow
+                  label={t("DashboardPayments.onchainSend.privyIntent")}
+                  copy={transfer.privy.intentId}
+                >
+                  {transfer.privy.intentId}
+                </RecordRow>
+              )}
+            </RecordList>
+            {transfer.status === "processing" && transfer.privy.status === "pending" && (
+              <PrivyApprovalLink />
+            )}
+          </RecordSection>
+        ) : null}
         {transfer?.fireblocks ? (
           <RecordSection title={t("DashboardPayments.onchainSend.fireblocks")}>
             <RecordList>

@@ -250,7 +250,7 @@ describe("mapTransferRow Fireblocks status", () => {
     const row = proposing({
       provider: "privy",
       phase: "pending",
-      providerStatus: "PENDING_AUTHORIZATION",
+      providerStatus: "pending",
       providerSubStatus: null,
     });
     expect(onTheWire(row)).not.toHaveProperty("fireblocks");

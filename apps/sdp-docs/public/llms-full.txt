@@ -16284,11 +16284,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Execute a provider-signed transfer
 Source: https://platform.solana.com/docs/reference/api/payments/execute-payment-transfer
 
-> Sends a transfer from a custody wallet.
+> Sends a custody transfer.
 
 `POST /v1/payments/transfers/execute`
 
-Track a `processing` transfer by ID, including during [provider approval](/docs/payments/concepts#transfer-execution). Sending a replacement could pay twice.
+Privy approval supports individual SOL or USDC payments. Track a `processing` transfer by ID during [provider approval](/docs/payments/concepts#transfer-execution). A replacement could pay twice.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transfers.execute` action.
 
@@ -16347,6 +16347,14 @@ Create transfer request payload for a source custody wallet. This endpoint does 
     - **`transfer`** · `object` · required
 
       Transfer details.
+
+      - **`privy`** · `object`
+
+        Approval tracking for a Privy transfer wallet. Review a pending request in Privy Approvals. Use status to track progress even when the intent ID is missing. An unsent payment has no submission claim. After the two-minute grace period, recovery marks an unclaimed payment failed (not_sent). A submitting payment may have reached Privy and must not be resubmitted. An executed intent can still be processing. Wait for the payment to settle before treating it as complete or creating a replacement.
+
+        - **`intentId`** · `string | null` · required
+
+        - **`status`** · `string` · required
 
       - **`fireblocks`** · `object`
 
@@ -16721,6 +16729,10 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/transfers/execute",
 {
   "data": {
     "transfer": {
+      "privy": {
+        "intentId": "intent_example",
+        "status": "example"
+      },
       "fireblocks": {
         "transactionId": "transaction_example",
         "status": "example",
@@ -16897,6 +16909,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 - **`200`** Transfer list
 
   - **`data`** · `object[]` · required
+
+    - **`privy`** · `object`
+
+      Approval tracking for a Privy transfer wallet. Review a pending request in Privy Approvals. Use status to track progress even when the intent ID is missing. An unsent payment has no submission claim. After the two-minute grace period, recovery marks an unclaimed payment failed (not_sent). A submitting payment may have reached Privy and must not be resubmitted. An executed intent can still be processing. Wait for the payment to settle before treating it as complete or creating a replacement.
+
+      - **`intentId`** · `string | null` · required
+
+      - **`status`** · `string` · required
 
     - **`fireblocks`** · `object`
 
@@ -17245,6 +17265,10 @@ r = requests.get("https://sdp-api.solana.com/v1/payments/transfers",
 {
   "data": [
     {
+      "privy": {
+        "intentId": "intent_example",
+        "status": "example"
+      },
       "fireblocks": {
         "transactionId": "transaction_example",
         "status": "example",
@@ -17367,6 +17391,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
     - **`transfer`** · `object` · required
 
       Transfer details.
+
+      - **`privy`** · `object`
+
+        Approval tracking for a Privy transfer wallet. Review a pending request in Privy Approvals. Use status to track progress even when the intent ID is missing. An unsent payment has no submission claim. After the two-minute grace period, recovery marks an unclaimed payment failed (not_sent). A submitting payment may have reached Privy and must not be resubmitted. An executed intent can still be processing. Wait for the payment to settle before treating it as complete or creating a replacement.
+
+        - **`intentId`** · `string | null` · required
+
+        - **`status`** · `string` · required
 
       - **`fireblocks`** · `object`
 
@@ -17691,6 +17723,10 @@ r = requests.get("https://sdp-api.solana.com/v1/payments/transfers/xfr_example",
 {
   "data": {
     "transfer": {
+      "privy": {
+        "intentId": "intent_example",
+        "status": "example"
+      },
       "fireblocks": {
         "transactionId": "transaction_example",
         "status": "example",
@@ -18260,6 +18296,14 @@ Create an outbound transfer batch.
 
       Payment transfer chunk records associated with this batch.
 
+      - **`privy`** · `object`
+
+        Approval tracking for a Privy transfer wallet. Review a pending request in Privy Approvals. Use status to track progress even when the intent ID is missing. An unsent payment has no submission claim. After the two-minute grace period, recovery marks an unclaimed payment failed (not_sent). A submitting payment may have reached Privy and must not be resubmitted. An executed intent can still be processing. Wait for the payment to settle before treating it as complete or creating a replacement.
+
+        - **`intentId`** · `string | null` · required
+
+        - **`status`** · `string` · required
+
       - **`fireblocks`** · `object`
 
         The source vault pays fees. A missing transaction ID means submission is unresolved. A transfer awaiting approval can still complete after a cancellation request. Wait for a final status before sending a replacement.
@@ -18687,6 +18731,10 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/transfer-batches/execu
     ],
     "transfers": [
       {
+        "privy": {
+          "intentId": "intent_example",
+          "status": "example"
+        },
         "fireblocks": {
           "transactionId": "transaction_example",
           "status": "example",
@@ -18924,6 +18972,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
     - **`transfers`** · `object[]`
 
       Payment transfer chunk records associated with this batch.
+
+      - **`privy`** · `object`
+
+        Approval tracking for a Privy transfer wallet. Review a pending request in Privy Approvals. Use status to track progress even when the intent ID is missing. An unsent payment has no submission claim. After the two-minute grace period, recovery marks an unclaimed payment failed (not_sent). A submitting payment may have reached Privy and must not be resubmitted. An executed intent can still be processing. Wait for the payment to settle before treating it as complete or creating a replacement.
+
+        - **`intentId`** · `string | null` · required
+
+        - **`status`** · `string` · required
 
       - **`fireblocks`** · `object`
 
@@ -19308,6 +19364,10 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/transfer-batches/xbatc
     ],
     "transfers": [
       {
+        "privy": {
+          "intentId": "intent_example",
+          "status": "example"
+        },
         "fireblocks": {
           "transactionId": "transaction_example",
           "status": "example",
@@ -19779,6 +19839,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
       Payment transfer chunk records associated with this batch.
 
+      - **`privy`** · `object`
+
+        Approval tracking for a Privy transfer wallet. Review a pending request in Privy Approvals. Use status to track progress even when the intent ID is missing. An unsent payment has no submission claim. After the two-minute grace period, recovery marks an unclaimed payment failed (not_sent). A submitting payment may have reached Privy and must not be resubmitted. An executed intent can still be processing. Wait for the payment to settle before treating it as complete or creating a replacement.
+
+        - **`intentId`** · `string | null` · required
+
+        - **`status`** · `string` · required
+
       - **`fireblocks`** · `object`
 
         The source vault pays fees. A missing transaction ID means submission is unresolved. A transfer awaiting approval can still complete after a cancellation request. Wait for a final status before sending a replacement.
@@ -20135,6 +20203,10 @@ r = requests.get("https://sdp-api.solana.com/v1/payments/transfer-batches/xbatch
     ],
     "transfers": [
       {
+        "privy": {
+          "intentId": "intent_example",
+          "status": "example"
+        },
         "fireblocks": {
           "transactionId": "transaction_example",
           "status": "example",
@@ -20238,7 +20310,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/create-payment-r
 
 `POST /v1/payments/recurring-payments`
 
-Activate it before collecting payments.
+The wallet must support unattended signing. A Privy wallet requiring approval returns 409. Activate the schedule before collecting payments.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurring.manage` action.
 
@@ -22627,6 +22699,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       Transfer transaction record. Fresh responses use UTC with milliseconds for timestamps.
 
+      - **`privy`** · `object`
+
+        Approval tracking for a Privy transfer wallet. Review a pending request in Privy Approvals. Use status to track progress even when the intent ID is missing. An unsent payment has no submission claim. After the two-minute grace period, recovery marks an unclaimed payment failed (not_sent). A submitting payment may have reached Privy and must not be resubmitted. An executed intent can still be processing. Wait for the payment to settle before treating it as complete or creating a replacement.
+
+        - **`intentId`** · `string | null` · required
+
+        - **`status`** · `string` · required
+
       - **`fireblocks`** · `object`
 
         The source vault pays fees. A missing transaction ID means submission is unresolved. A transfer awaiting approval can still complete after a cancellation request. Wait for a final status before sending a replacement.
@@ -23029,6 +23109,10 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/recurring-payments/prp
       "updatedAt": "2025-01-01T00:00:00.000Z"
     },
     "transfer": {
+      "privy": {
+        "intentId": "intent_example",
+        "status": "example"
+      },
       "fireblocks": {
         "transactionId": "transaction_example",
         "status": "example",
@@ -41711,6 +41795,10 @@ HttpRequest request = HttpRequest.newBuilder()
         }"""))
     .build();
 ```
+
+For a Privy wallet that requires approval, submit one SOL or USDC payment. The payment stays `processing` while reviewers decide. Match `transfer.privy.intentId` to the request in [Privy Approvals](https://dashboard.privy.io/apps?page=approvals). Check the recipient and amount there.
+
+Check `transfer.privy.status` even if the ID is missing. If the payment remains `unsent` for two minutes, recovery marks it failed with `not_sent`. If it is `submitting`, Privy may already have received it. Keep checking the same payment and do not submit a replacement. An approved request can still be settling. Wait for confirmation before crediting the recipient.
 
 Check the returned status. For `processing` or `confirmed`, keep reading
 the same transfer until it settles. Don't send another payment.

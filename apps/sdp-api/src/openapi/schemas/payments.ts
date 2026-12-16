@@ -313,6 +313,14 @@ const rampTransferSettlementSchema = moonpayRampSettlementSchema;
 
 export const transferSchema = z
   .object({
+    privy: z
+      .object({ intentId: z.string().nullable(), status: z.string() })
+      .optional()
+      .openapi({
+        [CUSTODY_PROVIDER_GATE]: "privy",
+        description:
+          "Approval tracking for a Privy transfer wallet. Review a pending request in Privy Approvals. Use status to track progress even when the intent ID is missing. An unsent payment has no submission claim. After the two-minute grace period, recovery marks an unclaimed payment failed (not_sent). A submitting payment may have reached Privy and must not be resubmitted. An executed intent can still be processing. Wait for the payment to settle before treating it as complete or creating a replacement.",
+      }),
     fireblocks: z
       .object({
         transactionId: z.string().nullable(),

@@ -9,6 +9,7 @@ import { useTranslations } from "@/i18n/provider";
 
 /** Batches and recurring payments both require signed bytes back from custody. */
 export function supportsSynchronousSigning(wallet: PaymentsDashboardWallet): boolean {
+  if (wallet.signingMode === "approval_required") return false;
   return (
     wallet.provider === undefined ||
     CUSTODY_PROVIDER_CAPABILITIES[wallet.provider].supportsSynchronousSigning

@@ -155,7 +155,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Execute a provider-signed transfer",
     operationId: "executePaymentTransfer",
     description:
-      "Sends a transfer from a custody wallet. Track a `processing` transfer by ID, including during [provider approval](/docs/payments/concepts#transfer-execution). Sending a replacement could pay twice.",
+      "Sends a custody transfer. Privy approval supports individual SOL or USDC payments. Track a `processing` transfer by ID during [provider approval](/docs/payments/concepts#transfer-execution). A replacement could pay twice.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: movementKeyHeaders,
@@ -357,7 +357,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Create recurring payment",
     operationId: "createPaymentRecurringPayment",
     description:
-      "Saves a schedule for payments from a custody wallet to a counterparty's wallet. Activate it before collecting payments.",
+      "Saves a schedule for payments from a custody wallet to a counterparty's wallet. The wallet must support unattended signing. A Privy wallet requiring approval returns 409. Activate the schedule before collecting payments.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyRequiredRerunHeaders,

@@ -252,6 +252,32 @@ describe("OnchainSendStepContent", () => {
       );
     }
   );
+  it.each(["pending", "processing", "executed"])(
+    "uses the Privy %s status even before the ID is available",
+    (status) => {
+      renderStep({
+        ...baseWizard,
+        currentStepId: "REVIEW",
+        selectedWallet: { ...labeledWallet, provider: "privy", custodyConnectionId: "cconn_privy" },
+        transferResult: {
+          id: "xfr_privy",
+          custodyWalletId: labeledWallet.id,
+          providerWalletId: "privy_review",
+          status: "processing",
+          signature: null,
+          rampsMemo: {},
+          privy: { intentId: null, status },
+        },
+      });
+      expect(screen.queryByText(/Waiting for review in Privy Approvals/) !== null).toBe(
+        status === "pending"
+      );
+      expect(screen.queryByRole("link", { name: "Open Privy Approvals" }) !== null).toBe(
+        status === "pending"
+      );
+    }
+  );
+
   it("explains Fireblocks approval and vault fees and links to the pending transaction", () => {
     renderStep({
       ...baseWizard,
