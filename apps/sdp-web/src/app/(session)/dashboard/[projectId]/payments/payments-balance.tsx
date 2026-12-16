@@ -10,9 +10,9 @@ import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import { UsdTotal } from "@/components/usd-count-up";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useEarnReceiptTokens, useProjectValuedBalances } from "@/lib/earn-receipt-tokens";
+import { formatListTokenAmount } from "@/lib/token-amount-format";
 import {
   formatCurrencyAmount,
-  formatTokenAmount,
   normalizeAggregateBalances,
   resolveTokenByMint,
   resolveTotalBalance,
@@ -154,7 +154,7 @@ function PaymentsBalanceRows({
                     <UnknownMintBadge mint={balance.mint} issued={Boolean(resolved.tokenId)} />
                   </span>
                   <span className="block text-meta text-secondary tabular-nums">
-                    {formatTokenAmount(balance.uiAmount, locale)}
+                    {formatListTokenAmount(balance.uiAmount, locale)}
                   </span>
                 </span>
                 {usdValue === null ? null : (

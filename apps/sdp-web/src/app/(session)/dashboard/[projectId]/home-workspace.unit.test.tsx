@@ -188,6 +188,9 @@ describe("Overview (HomeWorkspace)", () => {
     const wallets = scoped.getByRole("link", { name: "2 wallets" });
     expect(wallets.getAttribute("href")).toBe("/dashboard/prj_test_sandbox/wallets");
     const tokens = scoped.getByRole("link", { name: "2 tokens" });
+    expect(scoped.getByRole("link", { name: "View all holdings" }).getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/tokens"
+    );
     const volume = scoped.getByRole("link", { name: "$1,234.50 today’s volume" });
     // Wallets and tokens share a line and today's volume holds its own, so the volume figure
     // landing after the counts never rewraps them.

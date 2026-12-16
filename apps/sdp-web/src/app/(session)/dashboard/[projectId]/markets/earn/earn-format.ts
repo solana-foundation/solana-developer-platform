@@ -11,7 +11,12 @@ import type { StatusTone } from "@sdp/ui/status-text";
 import { truncateMiddle } from "@/app/(session)/dashboard/[projectId]/markets/truncate-middle";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
-import { compareUnsignedDecimals, isPositiveDecimal } from "./earn-decimal";
+import {
+  formatTokenAmountAt,
+  formatUnsignedDecimal,
+  isIntlDecimalLiteral,
+} from "@/lib/token-amount-format";
+import { compareUnsignedDecimals } from "./earn-decimal";
 import {
   type EarnVaultDepositAvailability,
   earnVaultDepositOnlyEnvironment,
@@ -33,31 +38,9 @@ import { strategyDetailsCopy } from "./strategy-details-copy";
  *
  * Every formatter takes the caller's `locale`, matching `formatProviderApy` —
  * digit grouping and the decimal separator are locale facts, not en-US
- * constants.
+ * constants. Token amounts follow the dashboard-wide rule in
+ * `@/lib/token-amount-format`, which every other surface shares.
  */
-/**
- * `isDecimalString` restated as a type predicate: an unsigned decimal string is
- * exactly what `Intl`'s string overload takes, so this reaches the exact
- * formatter without an `as` cast.
- */
-export function isIntlDecimalLiteral(value: string): value is Intl.StringNumericLiteral {
-  return isDecimalString(value);
-}
-
-function formatDecimalString(
-  value: string,
-  locale: string,
-  maximumFractionDigits: number,
-  minimumFractionDigits: number,
-  roundingMode: Intl.NumberFormatOptions["roundingMode"] = "trunc"
-): string | undefined {
-  if (!isIntlDecimalLiteral(value)) return undefined;
-  return new Intl.NumberFormat(locale, {
-    maximumFractionDigits,
-    minimumFractionDigits,
-    roundingMode,
-  }).format(value);
-}
 
 /** Display a provider amount without losing precision or inventing zero. */
 export function formatProviderAmount(
@@ -69,7 +52,7 @@ export function formatProviderAmount(
   roundingMode?: Intl.NumberFormatOptions["roundingMode"]
 ): string {
   if (value === undefined) return "—";
-  const amount = formatDecimalString(
+  const amount = formatUnsignedDecimal(
     value,
     locale,
     maximumFractionDigits,
@@ -101,7 +84,7 @@ export function formatTickerAmount(
   locale: string,
   bare = false
 ): string {
-  return formatAtPrecision(value, locale, bare ? undefined : tokenSymbol(mint), 2);
+  return formatTokenAmountAt(value, locale, bare ? undefined : tokenSymbol(mint), 2);
 }
 
 /**
@@ -114,20 +97,7 @@ export function formatPositionAmount(
   locale: string,
   bare = false
 ): string {
-  return formatAtPrecision(value, locale, bare ? undefined : tokenSymbol(mint), 6);
-}
-
-function formatAtPrecision(
-  value: string,
-  locale: string,
-  symbol: string | undefined,
-  digits: 2 | 6
-): string {
-  const minimum = digits === 2 ? "0.01" : "0.000001";
-  if (isPositiveDecimal(value) && compareUnsignedDecimals(value, minimum) === -1) {
-    return `<${formatProviderAmount(minimum, locale, symbol, digits, 2)}`;
-  }
-  return formatProviderAmount(value, locale, symbol, digits, 2);
+  return formatTokenAmountAt(value, locale, bare ? undefined : tokenSymbol(mint), 6);
 }
 
 /** A percent-unit weight ("23.94" = 23.94%) as a locale percent string, for the strategy
@@ -181,8 +151,8 @@ export function compositionFreshness(
  */
 export function formatUsd(value: string | undefined, locale: string): string {
   if (value === undefined || !isIntlDecimalLiteral(value)) return "—";
-  if (isBelowOneCent(value)) return `<$${formatDecimalString("0.01", locale, 2, 2) ?? "0.01"}`;
-  const amount = formatDecimalString(value, locale, 2, 2);
+  if (isBelowOneCent(value)) return `<$${formatUnsignedDecimal("0.01", locale, 2, 2) ?? "0.01"}`;
+  const amount = formatUnsignedDecimal(value, locale, 2, 2);
   return amount === undefined ? "—" : `$${amount}`;
 }
 
