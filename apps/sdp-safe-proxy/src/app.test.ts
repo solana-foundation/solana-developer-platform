@@ -345,6 +345,7 @@ it("logs startup refusals with their request IDs and leaves health probes out", 
     ["req-forward", "req-credentials", "req-key-lookup"].map((requestId) =>
       written("error", "ERROR", {
         request_id: requestId,
+        organization_id: null,
         caller: null,
         provider: null,
         cluster: null,
