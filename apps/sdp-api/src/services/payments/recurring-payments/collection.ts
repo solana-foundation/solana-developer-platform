@@ -27,8 +27,14 @@ import {
   address,
   assertIsSignature,
   createNoopSigner,
-  getAddressDecoder,
+  type FixedSizeCodec,
+  getAddressCodec,
   getBase58Encoder,
+  getConstantCodec,
+  getHiddenPrefixCodec,
+  getI64Codec,
+  getStructCodec,
+  getU64Codec,
   type Instruction,
   isInstructionForProgram,
   isInstructionWithAccounts,
@@ -370,49 +376,61 @@ function subscriptionsInstructionFromRpc(parsed: ParsedInstruction): Instruction
 
 /**
  * The subscriptions program's `SubscriptionTransferEvent`: an emit-event self-CPI signed by the
- * event authority, whose data is the 8-byte event tag, discriminator 2, then the event's fields.
+ * event authority, whose data is the 8-byte event tag, discriminator 2, then the event's fields
+ * in program order. The SDK ships no event codecs, so this one mirrors the program's struct.
  */
-const SUBSCRIPTION_TRANSFER_EVENT_PREFIX = Uint8Array.from([228, 69, 165, 46, 81, 203, 154, 29, 2]);
-const SUBSCRIPTION_TRANSFER_EVENT_DATA_LENGTH = 256;
-
-interface SubscriptionTransferEvent {
+export interface SubscriptionTransferEvent {
   subscription: Address;
   plan: Address;
   delegator: Address;
   mint: Address;
   amount: bigint;
+  periodStartTs: bigint;
   periodEndTs: bigint;
+  amountPulledInPeriod: bigint;
+  receiver: Address;
   receiverTokenAccount: Address;
+  puller: Address;
 }
+
+export const subscriptionTransferEventCodec: FixedSizeCodec<
+  SubscriptionTransferEvent,
+  SubscriptionTransferEvent
+> = getHiddenPrefixCodec(
+  getStructCodec([
+    ["subscription", getAddressCodec()],
+    ["plan", getAddressCodec()],
+    ["delegator", getAddressCodec()],
+    ["mint", getAddressCodec()],
+    ["amount", getU64Codec()],
+    ["periodStartTs", getI64Codec()],
+    ["periodEndTs", getI64Codec()],
+    ["amountPulledInPeriod", getU64Codec()],
+    ["receiver", getAddressCodec()],
+    ["receiverTokenAccount", getAddressCodec()],
+    ["puller", getAddressCodec()],
+  ]),
+  [getConstantCodec(Uint8Array.from([228, 69, 165, 46, 81, 203, 154, 29, 2]))]
+);
 
 function readSubscriptionTransferEvent(
   instruction: Instruction,
   eventAuthority: Address
 ): SubscriptionTransferEvent | null {
-  const prefixLength = SUBSCRIPTION_TRANSFER_EVENT_PREFIX.length;
   if (
     !isInstructionWithAccounts(instruction) ||
     !isInstructionWithData(instruction) ||
     instruction.accounts[0]?.address !== eventAuthority ||
-    instruction.data.length !== prefixLength + SUBSCRIPTION_TRANSFER_EVENT_DATA_LENGTH ||
-    !SUBSCRIPTION_TRANSFER_EVENT_PREFIX.every((byte, index) => instruction.data[index] === byte)
+    instruction.data.length !== subscriptionTransferEventCodec.fixedSize
   ) {
     return null;
   }
-  const fields = Uint8Array.from(instruction.data.subarray(prefixLength));
-  const view = new DataView(fields.buffer);
-  const addressAt = (offset: number) =>
-    getAddressDecoder().decode(fields.subarray(offset, offset + 32));
-  return {
-    subscription: addressAt(0),
-    plan: addressAt(32),
-    delegator: addressAt(64),
-    mint: addressAt(96),
-    amount: view.getBigUint64(128, true),
-    // period_start_ts @136, period_end_ts @144, amount_pulled_in_period @152, receiver @160
-    periodEndTs: view.getBigInt64(144, true),
-    receiverTokenAccount: addressAt(192),
-  };
+  try {
+    return subscriptionTransferEventCodec.decode(instruction.data);
+  } catch {
+    // Another event, or another instruction of the same length: its prefix does not match.
+    return null;
+  }
 }
 
 async function matchesRecurringTransferInstruction(input: {

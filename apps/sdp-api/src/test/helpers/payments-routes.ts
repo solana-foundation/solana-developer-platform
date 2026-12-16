@@ -11,7 +11,6 @@ import { getBase58Codec } from "@solana/codecs";
 import {
   address,
   createNoopSigner,
-  getAddressEncoder,
   getSignatureFromTransaction,
   getTransactionDecoder,
   type Signature,
@@ -22,6 +21,7 @@ import { afterEach, beforeEach, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { SponsorshipBudgetRepository } from "@/db/repositories/sponsorship-budget.repository";
 import * as tokenAccounts from "@/routes/payments/token-accounts";
+import { subscriptionTransferEventCodec } from "@/services/payments/recurring-payments/collection";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { testApiKey } from "@/test/helpers/api-keys";
@@ -419,30 +419,28 @@ export async function recurringCollectionTransactionForSignature(options: {
         mint: address(row.token),
       },
     });
+  if (row.next_collection_due_at === null) {
+    throw new Error("Recurring collection fixture has no stored due date to report a period for");
+  }
   const periodMs = row.period_hours * 60 * 60 * 1000;
-  const dueMs = parseStoredTimestamp(row.next_collection_due_at ?? new Date().toISOString());
+  const dueMs = parseStoredTimestamp(row.next_collection_due_at);
   const periodEndMs =
     options.periodEndAt?.getTime() ??
     dueMs + Math.max(1, Math.floor((Date.now() - dueMs) / periodMs) + 1) * periodMs;
-  const eventData = new Uint8Array(9 + 256);
-  eventData.set([228, 69, 165, 46, 81, 203, 154, 29, 2]);
-  const fields = new DataView(eventData.buffer, 9);
-  const addresses = getAddressEncoder();
-  eventData.set(addresses.encode(address(row.subscription_pda)), 9);
-  eventData.set(addresses.encode(address(row.plan_pda)), 9 + 32);
-  eventData.set(addresses.encode(address(row.source_address)), 9 + 64);
-  eventData.set(addresses.encode(address(row.token)), 9 + 96);
-  fields.setBigUint64(128, amountBaseUnits, true);
-  fields.setBigInt64(
-    136,
-    BigInt(Math.floor(periodEndMs / 1000)) - BigInt(row.period_hours * 3600),
-    true
-  );
-  fields.setBigInt64(144, BigInt(Math.floor(periodEndMs / 1000)), true);
-  fields.setBigUint64(152, amountBaseUnits, true);
-  eventData.set(addresses.encode(address(row.destination_address)), 9 + 160);
-  eventData.set(addresses.encode(address(destinationTokenAccount)), 9 + 192);
-  eventData.set(addresses.encode(address(row.source_address)), 9 + 224);
+  const periodEndTs = BigInt(Math.floor(periodEndMs / 1000));
+  const eventData = subscriptionTransferEventCodec.encode({
+    subscription: address(row.subscription_pda),
+    plan: address(row.plan_pda),
+    delegator: address(row.source_address),
+    mint: address(row.token),
+    amount: amountBaseUnits,
+    periodStartTs: periodEndTs - BigInt(periodMs / 1000),
+    periodEndTs,
+    amountPulledInPeriod: amountBaseUnits,
+    receiver: address(row.destination_address),
+    receiverTokenAccount: address(destinationTokenAccount),
+    puller: address(row.source_address),
+  });
 
   return {
     slot: 100n,
