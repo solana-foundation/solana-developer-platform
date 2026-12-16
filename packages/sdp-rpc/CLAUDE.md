@@ -18,8 +18,11 @@ transaction reads. It rejects an omitted option or an explicit v0-only cap.
 while `tokenBalancesKnown` records whether the RPC supplied both raw arrays.
 An empty normalized array alone cannot prove that no transfer occurred. Check
 execution metadata, token metadata availability and ownership before treating
-an absent credit as contradictory finalized evidence. Normalization adds no RPC
-reads.
+an absent credit as contradictory finalized evidence.
+
+Use `getTransactionReceipt` when a provider parser also needs the original
+instruction groups. It returns the raw `jsonParsed` response and the same
+`FetchedTransaction` from one read.
 
 ## Pool slots
 
