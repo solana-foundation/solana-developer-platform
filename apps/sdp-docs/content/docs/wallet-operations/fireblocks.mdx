@@ -37,7 +37,9 @@ workspace. A Testnet workspace can't be connected.
 3. **Import vaults in SDP.** Copy **API User (ID)** into SDP. Click **Load vaults**,
    select up to **20 vaults**, then **Connect and verify**. SDP checks API access
    and each wallet's address, then lists imported wallets on the connection page
-   and under **Wallets**. This does not test signing or transfer policies.
+   and under **Wallets**. You can import or create wallets without permission
+   to read the active policy. The creation warning means SDP has not checked
+   the rules yet. Review the policy before you fund the wallet.
 
 ## Transfers
 
@@ -64,8 +66,8 @@ Complete the required approvals for both changes.
 
 Before each new transfer or program call, SDP reads the active policy with
 the connection credential. Access depends on the workspace and API user.
-If the read fails or the
-rules cannot be verified, SDP stops before submitting the transaction.
+If the read fails or the rules cannot be verified, SDP stops before
+submitting the transaction.
 The connection and wallet pages show a separate periodic check. A policy
 shown there does not guarantee that a request can proceed.
 
