@@ -852,14 +852,7 @@ async function recoverAbsentCreation(
   request: EarnVaultWithdrawalRequestRow,
   rpc: HistoryRpc
 ): Promise<"advanced" | "failed" | "unchanged"> {
-  const transaction = await rpc
-    // SAFETY: the durable signature came from the verified signed intent.
-    .getTransaction(actionRow.signature as Signature, {
-      commitment: "finalized",
-      encoding: "json",
-      maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
-    })
-    .send();
+  const transaction = await finalizedQueueTransaction(rpc, actionRow.signature);
   if (transaction !== null) {
     if (transaction.meta === null || transaction.meta.err === undefined) {
       throw new Error(
@@ -912,20 +905,30 @@ async function failAction(
   });
 }
 
+/** A foreign receipt proves neither a closing event nor a failed or absent creation. */
+async function finalizedQueueTransaction(
+  rpc: HistoryRpc,
+  signature: string
+): Promise<RawTransactionResponse | null> {
+  const transaction = await rpc
+    // SAFETY: the signature comes from a verified intent or finalized address history.
+    .getTransaction(signature as Signature, {
+      commitment: "finalized",
+      encoding: "json",
+      maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
+    })
+    .send();
+  if (transaction !== null && transaction.transaction?.signatures?.[0] !== signature)
+    throw new Error("Queued withdrawal receipt does not match the requested signature");
+  return transaction;
+}
+
 async function transactionObservation(
   rpc: HistoryRpc,
   signature: string,
   observed?: RawTransactionResponse
 ): Promise<{ logs: readonly string[] | null; blockTime: string | null } | null> {
-  const transaction =
-    observed ??
-    (await rpc
-      .getTransaction(signature as Signature, {
-        commitment: "finalized",
-        encoding: "json",
-        maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
-      })
-      .send());
+  const transaction = observed ?? (await finalizedQueueTransaction(rpc, signature));
   if (
     transaction === null ||
     transaction.meta === null ||

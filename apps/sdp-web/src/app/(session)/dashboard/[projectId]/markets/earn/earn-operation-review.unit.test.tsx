@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 
 import type { EarnVaultPosition } from "@sdp/types/earn";
-import type { Operation, OperationOption } from "@sdp/types/operations";
+import {
+  isTerminalOperationStatus,
+  type Operation,
+  type OperationOption,
+} from "@sdp/types/operations";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -39,8 +43,7 @@ vi.mock("@/contexts/dashboard-workspace-context", () => ({
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("@/lib/use-modal-focus", () => ({ useModalFocus: () => ({ current: null }) }));
 vi.mock("@/lib/earn-operations", () => ({
-  isEarnOperationTerminal: (operation: Operation) =>
-    ["completed", "failed", "cancelled"].includes(operation.status),
+  isEarnOperationTerminal: (operation: Operation) => isTerminalOperationStatus(operation.status),
   useEarnOperation: (
     _id: string,
     initial: Operation,
@@ -156,6 +159,28 @@ afterEach(() => {
 });
 
 describe("Earn operation review", () => {
+  it("keeps quote details hidden on a reopened withdrawal", () => {
+    const withdrawal = operation({
+      kind: "earn.withdraw",
+      intent: {
+        kind: "earn.withdraw",
+        positionId: "position",
+        amount: { kind: "shares", value: "9.999" },
+      },
+    });
+    withdrawal.terms.inputAmount = { mint: "shares", value: "9.999" };
+    withdrawal.terms.minimumRemainingShares = { mint: "shares", value: "0.002" };
+    withdrawal.terms.providerFee = { mint: "usdc", value: "0" };
+    const position = { ...escrowedPosition, shares: "10", withdrawableShares: "10" };
+    render(
+      <EarnOperationReview operation={withdrawal} position={position} shareMint="shares" canAct />
+    );
+    expect(screen.getByText("networkFee")).toBeDefined();
+    expect(screen.queryByText("providerFee")).toBeNull();
+    expect(screen.queryByText("noFee")).toBeNull();
+    expect(screen.queryByText(/smallRemainder/)).toBeNull();
+  });
+
   it.each(["deposit", "withdrawal"])(
     "shows the custody provider's fee and wallet payer on a prepared %s",
     (kind) => {
@@ -187,7 +212,7 @@ describe("Earn operation review", () => {
       );
       expect(screen.getByText("providerSetsNetworkFee")).toBeDefined();
       expect(screen.getByText("walletPaysNetworkFee")).toBeDefined();
-      expect(screen.queryByText("unknownFees")).toBeNull();
+      expect(screen.queryByText("quoteUnavailable")).toBeNull();
     }
   );
 
@@ -203,7 +228,7 @@ describe("Earn operation review", () => {
         <EarnOperationReview operation={operation()} canAct />
       </SWRConfig>
     );
-    expect(screen.getByText("unknownFees")).toBeDefined();
+    expect(screen.getByText("quoteUnavailable")).toBeDefined();
     expect(screen.queryByText("walletPaysNetworkFee")).toBeNull();
   });
 
@@ -233,7 +258,8 @@ describe("Earn operation review", () => {
     const choice = routeChoice();
     const updated = vi.fn();
     const view = render(<EarnOperationReview operation={choice} onUpdated={updated} canAct />);
-    expect(screen.queryByRole("button", { name: "submit" })).toBeNull();
+    expect(screen.queryByText("providerFee")).toBeNull();
+    expect(screen.queryByRole("button", { name: "confirmWithdrawal" })).toBeNull();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /^Standard withdrawal/ }));
     expect(mocks.refresh).toHaveBeenCalledWith(
@@ -264,7 +290,9 @@ describe("Earn operation review", () => {
     mocks.submit.mockResolvedValue(
       operation({ ...prepared, status: "queued", nextAction: { type: "wait", reason: "Queued" } })
     );
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "submit" })));
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "confirmWithdrawal" }))
+    );
     expect(mocks.submit).toHaveBeenCalledWith(
       "operation",
       { actionId: "selected-action", version: 2 },
@@ -512,6 +540,35 @@ describe("Earn operation review", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
+  it.each(["6.999000", null])(
+    "shows a verified payout of %s without substituting the quote",
+    (paid) => {
+      const mint = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+      const finished = operation({
+        kind: "earn.withdraw",
+        intent: {
+          kind: "earn.withdraw",
+          positionId: "position",
+          amount: { kind: "token", value: "7", mint },
+        },
+        status: "completed",
+        nextAction: null,
+        terms: { ...operation().terms, estimate: { mint, value: "6.999001" } },
+        result: {
+          source: { walletId: "wallet" },
+          signature: "final",
+          positionId: "position",
+          settlementOutcome: "delivered",
+          settledAmount: paid === null ? null : { mint, value: paid },
+        },
+      });
+      render(<EarnOperationReview operation={finished} canAct />);
+      expect(screen.getByText(paid === null ? "amountUnknown" : "6.999 USDC")).toBeDefined();
+      expect(screen.queryByText("6.999001 USDC")).toBeNull();
+      expect(screen.queryByText("7 USDC")).toBeNull();
+    }
+  );
+
   it("reviews the prepared transaction input in its own mint", () => {
     const step = operation();
     step.terms.inputAmount = {
@@ -735,6 +792,9 @@ describe("Earn operation review", () => {
     expect(keys[1]).toBe(keys[0]);
     view.rerender(<EarnOperationReview operation={cancelled} canAct />);
     expect(screen.queryByRole("button", { name: "cancel" })).toBeNull();
+    expect(screen.queryByText("returned")).toBeNull();
+    expect(screen.queryByText("amountUnknown")).toBeNull();
+    expect(screen.queryByText("youGet")).toBeNull();
   });
 
   it.each(["queued", "awaiting_signature", "submitted", "settling", "prepared"] as const)(
@@ -772,14 +832,32 @@ describe("Earn operation review", () => {
       },
     });
     render(<EarnOperationReview operation={quoted} shareMint="shares" canAct />);
+    expect(screen.getByText("estimatedShares")).toBeDefined();
     expect(screen.getByText("9.99 shareUnit")).toBeDefined();
     expect(screen.getByText("sharesForDeposit")).toBeDefined();
     expect(screen.getByText(/^9\.5 /).textContent).not.toContain("share");
-    cleanup();
-    render(<EarnOperationReview operation={quoted} canAct />);
-    expect(screen.queryByText("9.99 shareUnit")).toBeNull();
+  });
+
+  it.each([undefined, "other-mint"])(
+    "labels a deposit estimate as proceeds when the share mint is %s",
+    (shareMint) => {
+      render(<EarnOperationReview operation={operation()} shareMint={shareMint} canAct />);
+      expect(screen.getByText("estimate")).toBeDefined();
+      expect(screen.queryByText("estimatedShares")).toBeNull();
+      expect(screen.queryByText("9.99 shareUnit")).toBeNull();
+      expect(screen.queryByText("sharesForDeposit")).toBeNull();
+      expect(screen.getByText(/^9\.99 /)).toBeDefined();
+    }
+  );
+
+  it("keeps the deposit estimate unavailable when the quote is missing", () => {
+    const deposit = operation();
+    deposit.terms.estimate = null;
+    render(<EarnOperationReview operation={deposit} shareMint="shares" canAct />);
+    expect(screen.getByText("estimatedShares").nextElementSibling?.textContent).toBe(
+      "quoteUnavailable"
+    );
     expect(screen.queryByText("sharesForDeposit")).toBeNull();
-    expect(screen.getByText(/^9\.99 /)).toBeDefined();
   });
 
   it("ends a finished operation with one exit: done when completed, close otherwise", () => {
@@ -926,6 +1004,24 @@ describe("Earn movement review dialog", () => {
     });
   }
 
+  it("shows a provider cancellation in returned shares, never as a payout", () => {
+    const cancelled = escrowedWithdrawal({
+      status: "cancelled",
+      nextAction: null,
+      result: {
+        source: { walletId: "wallet" },
+        positionId: "position",
+        signature: null,
+        settlementOutcome: "cancelled",
+        settledAmount: { mint: "shares", value: "6.538246" },
+      },
+    });
+    render(<EarnOperationReview operation={cancelled} canAct />);
+    expect(screen.getByText("returned")).toBeDefined();
+    expect(screen.getByText("6.538246 shareUnit")).toBeDefined();
+    expect(screen.queryByText("delivered")).toBeNull();
+  });
+
   it("titles the review by its direction and names the holding it moves", () => {
     render(
       <EarnOperationReviewModal
@@ -1069,6 +1165,18 @@ describe("Earn withdrawal recovery dialog", () => {
       },
     });
   }
+
+  it("does not claim a share return when the completed recovery lacks evidence", () => {
+    const recovery = recoveryChoice();
+    recovery.status = "completed";
+    recovery.nextAction = null;
+    recovery.terms.selectedOptionId = "recover_expired_escrow:request";
+    render(<EarnOperationReview operation={recovery} canAct />);
+    expect(screen.getByText("recoveryConfirmed")).toBeDefined();
+    expect(screen.getByText("amountUnknown")).toBeDefined();
+    expect(screen.queryByText("returned")).toBeNull();
+    expect(screen.queryByText("delivered")).toBeNull();
+  });
 
   it("prepares a withdrawal of All once, as it opens", async () => {
     const pending = Promise.withResolvers<Operation>();

@@ -31,6 +31,11 @@ There are no other Earn catalogue, preview, build, submit, movement or program
 HTTP wrappers. Only current operation history and async recovery belong in operations.
 Protocol-specific builders and ledger repositories remain shared domain code.
 
+Use `operationSuccess` for every operation response. The API ships before web,
+so dashboard sessions omit hidden quote fields before idempotency stores the
+response. API keys receive the available inline quote. Keep this projection
+until every supported proxy strips these fields for older tabs.
+
 Every route declares an action. Reads use `earn.read`; preparation and execution
 use `earn.execute`; safe preparation cancellation uses `earn.manage`.
 

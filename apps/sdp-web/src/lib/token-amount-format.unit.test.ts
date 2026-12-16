@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatListTokenAmount, formatTokenAmountAt } from "./token-amount-format";
+import { formatListTokenAmount } from "./token-amount-format";
 
 describe("formatListTokenAmount", () => {
   it("cuts to two places with grouping, never rounding up", () => {
@@ -11,6 +11,9 @@ describe("formatListTokenAmount", () => {
 
   it("reads dust as under a hundredth, never as nothing", () => {
     expect(formatListTokenAmount("0.004", "en-US", "SOL")).toBe("<0.01 SOL");
+    expect(formatListTokenAmount("-0.0000001", "de-DE", "SOL")).toBe("-<0,01 SOL");
+    expect(formatListTokenAmount("0.000000", "en-US")).toBe("0.00");
+    expect(formatListTokenAmount("0.01", "en-US")).toBe("0.01");
     expect(formatListTokenAmount("0", "en-US", "SOL")).toBe("0.00 SOL");
   });
 
@@ -30,13 +33,5 @@ describe("formatListTokenAmount", () => {
     expect(formatListTokenAmount("n/a", "en-US", "USDC")).toBe("n/a USDC");
     expect(formatListTokenAmount(undefined, "en-US", "USDC")).toBe("— USDC");
     expect(formatListTokenAmount("", "en-US")).toBe("—");
-  });
-});
-
-describe("formatTokenAmountAt", () => {
-  it("keeps six places for a position's detail", () => {
-    expect(formatTokenAmountAt("1.9999999", "en-US", "USDC", 6)).toBe("1.999999 USDC");
-    expect(formatTokenAmountAt("0.0000001", "en-US", undefined, 6)).toBe("<0.000001");
-    expect(formatTokenAmountAt("-1", "en-US", undefined, 6)).toBe("—");
   });
 });

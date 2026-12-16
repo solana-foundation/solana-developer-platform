@@ -493,6 +493,10 @@ export interface EarnVaultWithdrawQuoteInput {
  * tolerance, so the floor tracks the LIVE rate instead of assuming one.
  */
 export interface EarnVaultWithdrawQuote {
+  /** Charge already deducted from assetsOut, in deposit tokens. Use "0" only for a known zero. */
+  providerFee?: string;
+  /** Share balance that clears the route minimum across the quoted rate range. */
+  minimumRemainingShares?: string;
   /** Deposit-token amount at the live rate, decimal string at token scale. */
   assetsOut: string;
   /** The deposit token's decimals — the scale a floor must be quantized to. */
@@ -866,6 +870,8 @@ export interface EarnVaultDepositQuoteIssue {
  * the transaction landing.
  */
 export interface EarnVaultDepositQuote {
+  /** Charge included in the deposit, in deposit tokens. Use "0" only for a known zero. */
+  providerFee?: string;
   /** Shares the vault would mint right now, decimal string at share scale. */
   sharesOut: string;
   /** The share mint's decimals — the scale a floor must be quantized to. */
