@@ -18,8 +18,8 @@ import {
   getSignatureFromTransaction,
   getTransactionDecoder,
   isSolanaError,
-  type SignatureBytes,
   SOLANA_ERROR__TRANSACTION__TOO_MANY_ACCOUNT_ADDRESSES,
+  type Transaction,
   verifySignature,
 } from "@solana/kit";
 import { getDb } from "@/db/client";
@@ -879,6 +879,25 @@ export async function verifySignedWalletTransaction(
     );
   }
 
+  const error = await walletSignatureError(built, decoded);
+  if (error) throw badRequest(error);
+
+  return {
+    bytes: signedBytes,
+    // Slot zero: the fee payer's signature when a partner fee payer is set,
+    // the owner's otherwise — either way the transaction's on-chain id.
+    signature: getSignatureFromTransaction(decoded),
+    // Canonicalized: Buffer's base64 decoder is lenient, so the stored outbox
+    // value is re-encoded from the verified bytes rather than trusted verbatim.
+    signedTransactionBase64: Buffer.from(signedBytes).toString("base64"),
+  };
+}
+
+/** The same signer set and signature proof apply at submit and after finality. */
+export async function walletSignatureError(
+  built: Pick<EarnWalletTransactionRow, "id" | "owner_address" | "fee_payer">,
+  decoded: Transaction
+): Promise<string | null> {
   const ownerAddress = address(built.owner_address);
   if (decoded.signatures[ownerAddress] === undefined) {
     throw internalError(`Earn wallet build ${built.id} does not require its owner to sign`);
@@ -891,33 +910,18 @@ export async function verifySignedWalletTransaction(
           ? "fee-payer"
           : `${signerAddress}`;
     if (signature == null) {
-      throw badRequest(
-        signerAddress === built.fee_payer
-          ? "signedTransaction is missing the fee-payer signature; the fee payer co-signs before submit"
-          : `signedTransaction is missing the ${slotNoun} signature`
-      );
+      return signerAddress === built.fee_payer
+        ? "signedTransaction is missing the fee-payer signature; the fee payer co-signs before submit"
+        : `signedTransaction is missing the ${slotNoun} signature`;
     }
     // Sequential on purpose: at most two slots, and each failure names its
     // slot so a partner can tell its own co-signing bug from the customer's.
     // react-doctor-disable-next-line react-doctor/async-await-in-loop -- bounded two-signer loop.
     const signerKey = await getPublicKeyFromAddress(address(signerAddress));
-    const validSignature = await verifySignature(
-      signerKey,
-      signature as SignatureBytes,
-      decoded.messageBytes
-    );
+    const validSignature = await verifySignature(signerKey, signature, decoded.messageBytes);
     if (!validSignature) {
-      throw badRequest(`signedTransaction carries an invalid ${slotNoun} signature`);
+      return `signedTransaction carries an invalid ${slotNoun} signature`;
     }
   }
-
-  return {
-    bytes: signedBytes,
-    // Slot zero: the fee payer's signature when a partner fee payer is set,
-    // the owner's otherwise — either way the transaction's on-chain id.
-    signature: getSignatureFromTransaction(decoded),
-    // Canonicalized: Buffer's base64 decoder is lenient, so the stored outbox
-    // value is re-encoded from the verified bytes rather than trusted verbatim.
-    signedTransactionBase64: Buffer.from(signedBytes).toString("base64"),
-  };
+  return null;
 }

@@ -1342,9 +1342,10 @@ Once Earn sees a balance, Customers reads it live. A full withdrawal through
 any app removes the holding when Earn reads zero. The wallet disappears when
 its last holding closes.
 
-For transaction history, submit the signed transaction through
-`POST /v1/operations/{operationId}/submit`. Watching a balance doesn't confirm
-a deposit or add it to the API's tracked positions, cost basis or earnings.
+A balance alone can't establish cost basis or earnings. Use
+`POST /v1/operations/{operationId}/submit` for transaction history. If the
+[wallet broadcasts the deposit](/docs/earn/deposits#broadcast-from-your-wallet),
+Earn can also record it after verifying the finalized transaction.
 
 ---
 
@@ -1844,10 +1845,33 @@ signed transaction, base64-encoded, to
 `version`. SDP checks that it matches the prepared transaction, then
 broadcasts it.
 
+If the wallet [broadcasts the deposit itself](#broadcast-from-your-wallet),
+save the signature and check the operation before submitting anything else.
+
 If the wallet never signs, no further call is needed.
 The operation stays `prepared` and still appears under `status=active`. Once
 the network passes its `lastValidBlockHeight`, the transaction can no longer
 land. You can then prepare a new deposit.
+
+## Broadcast from your wallet
+
+Use `/submit` for reliable tracking. If you send an owner-address deposit
+directly to Solana, **keep the SDP memo unchanged**, including its request ID
+or compact code. You can refresh the recent blockhash before signing for a
+direct broadcast. Keep every other part of the message intact. `/submit`
+requires the original blockhash too.
+
+For 24 hours after preparation, SDP looks for the deposit in the wallet's
+finalized history. When the transaction delivers shares to the owner, SDP
+verifies the signatures, records the deposit and marks the operation
+`completed`. Check `result.signature` and `result.settledAmount`.
+
+Tracking is best effort. If history is unavailable or the message changed,
+the operation can stay `prepared` even after the deposit lands. Check your
+signature on Solana before retrying. Signing the same deposit again with a
+different blockhash can move funds twice. SDP records one deposit per
+preparation. This lookup excludes sponsored deposits, withdrawals and
+deposits that settle in a separate transaction.
 
 ## Track
 
@@ -1973,6 +1997,8 @@ by strategy and by token. Add `includeOwnerAddresses=true` to list the owners
 behind each strategy's total. With that set, `includePositions=true` adds each
 position.
 
+A verified [wallet broadcast](/docs/earn/deposits#broadcast-from-your-wallet)
+counts toward principal just like a deposit sent through `/submit`.
 Each position reports its earnings in its deposit token:
 
 - `costBasis` is the net principal: finalized deposits minus observed
@@ -2337,6 +2363,10 @@ for devnet deposits and withdrawals in a Next.js app.
    it's `completed`, show the wallet's positions from
    `GET /v1/earn/positions?ownerAddress=...`.
 
+If the wallet [broadcasts deposits itself](/docs/earn/deposits#broadcast-from-your-wallet),
+keep the SDP memo intact and save the signature. Tracking can take longer or
+miss a deposit. Check the signature before retrying.
+
 For [withdrawals](/docs/earn/withdrawals), use the position's `id`. Review
 the route and [limits](/docs/earn/withdrawals#withdrawal-limits). If
 `nextAction.type` is `select_option`, ask the signer to choose a route
@@ -2451,8 +2481,10 @@ or `/v1/operations/{operationId}/refresh`.
 Refresh replaces both values. A different caller or a stale pair returns `409`.
 
 For `sign_transaction`, send the signed transaction to `/submit`. If the
-wallet already broadcast it, use the same signed bytes so SDP can track it.
-Never prepare a replacement just because the status is still `prepared`.
+[wallet already broadcast the deposit](/docs/earn/deposits#broadcast-from-your-wallet),
+check the operation first. Only submit the same signed bytes, and only if
+the wallet kept the original message and blockhash. Never prepare a
+replacement just because the status is still `prepared`.
 
 ## Async custody execution
 
@@ -36251,13 +36283,13 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Prepare a deposit
 Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-deposit
 
-> Prepares a deposit without signing or sending it.
+> Prepares a deposit.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `POST /v1/earn/deposit`
 
-Review [estimated shares and fees](/docs/earn/deposits#review), then follow `nextAction` to sign and submit. The deposit includes any `terms.providerFee`.
+Review [shares and fees](/docs/earn/deposits#review), including `terms.providerFee`, then follow `nextAction`. Keep the memo for [direct broadcasts](/docs/earn/deposits#broadcast-from-your-wallet).
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 

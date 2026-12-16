@@ -13,7 +13,7 @@ import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositorie
 import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
 import { getLogger } from "@/runtime/logger";
 import * as custodyReceipts from "@/services/custody/signing/async-transaction-receipt";
-import { recordVerifiedCustodyMovement } from "@/services/earn/vault-movement-reconciliation.service";
+import { recordVerifiedVaultMovement } from "@/services/earn/vault-movement-reconciliation.service";
 import {
   type ClusterRpcRequest,
   clusterOfRpcClient,
@@ -809,7 +809,7 @@ describe("verified custody movement handoff", () => {
       const movement = await db.transaction(async (tx) => {
         const ledger = createPostgresEarnMovementsRepository(asTransactionalClient(tx));
         const { movement } = await seedMovement("1", provider, ledger);
-        return recordVerifiedCustodyMovement(env, ledger, movement);
+        return recordVerifiedVaultMovement(env, ledger, movement);
       });
       expect(movement.status).toBe(status);
       expect(movement.confirmed_at).not.toBeNull();

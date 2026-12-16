@@ -13,6 +13,7 @@ import {
   hydrateVaultPositions,
   markVaultPositionRowsRead,
 } from "@/routes/earn/handlers/vault-position-hydration";
+import { observeOwnerDeposits } from "@/services/earn/observe-owner-deposits";
 import type { Env } from "@/types/env";
 import { defineCron } from "./define-cron";
 import { whileEarnServed } from "./earn-served";
@@ -75,4 +76,14 @@ export const earnCustomerRoutesCron = defineCron({
   effect: "observes",
   enabled: isEarnServed,
   run: whileEarnServed("refresh-earn-customer-routes", refreshEarnCustomerRoutes),
+});
+
+/** Receipt history uses a separate queue so a slow RPC cannot stall balances. */
+export const observeOwnerDepositsCron = defineCron({
+  name: "observe-earn-owner-deposits",
+  schedule: "* * * * *",
+  scope: "cluster",
+  effect: "observes",
+  enabled: isEarnServed,
+  run: whileEarnServed("observe-earn-owner-deposits", observeOwnerDeposits),
 });

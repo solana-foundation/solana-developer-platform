@@ -334,6 +334,12 @@ Close a pending watch only on a finalized zero from a check started at least
 24 hours after the latest preparation. Retry failed checks.
 A funded watch ends on a finalized exit or handoff to a tracked position.
 The dashboard reads amounts live. A tracked holding wins over a watch.
+`observe-earn-owner-deposits` scans admitted owner deposits independently
+for 24 hours. An RPC memo only selects a candidate. Verify every signature
+against the prepared message with the landed blockhash and require finalized
+share delivery. Only the ledger writer consumes the build, in the same
+transaction as the observation-only attempt and operation completion.
+Never enqueue or broadcast a receipt.
 A catalogue mismatch leaves only the original instrument unavailable.
 
 Summary totals cover the whole selected scope, not just a position page.
@@ -347,8 +353,8 @@ hides it.
 
 `costBasis` (finalized deposits minus observed payouts) and `earned` (holding
 value, `parIntermediate` included, minus `costBasis`) come from one
-`aggregatePositionLedgers` read per request, after every live read. Movements
-are recorded before broadcast, so anything the live value reflects has a row.
+`aggregatePositionLedgers` read per request, after every live read. SDP records
+movements before sending. A wallet broadcast can precede its observation.
 Both are null, never 0, for unknown cost basis, an unvalued amount, a settling
 movement or an open queued request. A ledger change within
 `LIVE_READ_LEDGER_MARGIN_MS` (30 s) before the live read began, or during it,

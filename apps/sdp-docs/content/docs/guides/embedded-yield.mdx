@@ -50,6 +50,10 @@ for devnet deposits and withdrawals in a Next.js app.
    it's `completed`, show the wallet's positions from
    `GET /v1/earn/positions?ownerAddress=...`.
 
+If the wallet [broadcasts deposits itself](/docs/earn/deposits#broadcast-from-your-wallet),
+keep the SDP memo intact and save the signature. Tracking can take longer or
+miss a deposit. Check the signature before retrying.
+
 For [withdrawals](/docs/earn/withdrawals), use the position's `id`. Review
 the route and [limits](/docs/earn/withdrawals#withdrawal-limits). If
 `nextAction.type` is `select_option`, ask the signer to choose a route

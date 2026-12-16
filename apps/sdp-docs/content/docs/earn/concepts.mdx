@@ -127,6 +127,7 @@ Once Earn sees a balance, Customers reads it live. A full withdrawal through
 any app removes the holding when Earn reads zero. The wallet disappears when
 its last holding closes.
 
-For transaction history, submit the signed transaction through
-`POST /v1/operations/{operationId}/submit`. Watching a balance doesn't confirm
-a deposit or add it to the API's tracked positions, cost basis or earnings.
+A balance alone can't establish cost basis or earnings. Use
+`POST /v1/operations/{operationId}/submit` for transaction history. If the
+[wallet broadcasts the deposit](/docs/earn/deposits#broadcast-from-your-wallet),
+Earn can also record it after verifying the finalized transaction.

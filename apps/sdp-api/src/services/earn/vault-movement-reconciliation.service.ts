@@ -795,10 +795,11 @@ function usesProviderOrderSettlement(env: Env, movement: EarnMovementRow): boole
  * No RPC runs under the ledger locks. Payout and Kamino receipt repair can fill
  * missing amounts later, but a provider order still needs proof of delivery.
  */
-export async function recordVerifiedCustodyMovement(
+export async function recordVerifiedVaultMovement(
   env: Env,
   ledger: EarnMovementsLedger,
-  movement: EarnMovementRow
+  movement: EarnMovementRow,
+  delivery?: { depositReceipt: KaminoDepositReceipt } | { sharesOut: string }
 ): Promise<EarnMovementRow> {
   const identity = { movementId: movement.id, organizationId: movement.organization_id };
   const observedAt = new Date().toISOString();
@@ -808,8 +809,9 @@ export async function recordVerifiedCustodyMovement(
     toStatus: providerOrder ? "confirmed" : "finalized",
     confirmedAt: observedAt,
     settledAt: providerOrder ? undefined : observedAt,
+    ...delivery,
   });
-  if (advanced === null) throw conflict("Verified custody movement changed before settlement");
+  if (advanced === null) throw conflict("Verified vault movement changed before settlement");
   if (!providerOrder) return advanced;
   const recorded = await ledger.recordVaultMovementChainFinalization({ ...identity, observedAt });
   if (recorded === null) throw conflict("Could not record provider order chain finality");

@@ -496,6 +496,8 @@ export async function getMinimumBalanceForRentExemption(
 // ═══════════════════════════════════════════════════════════════════════════
 
 export interface SignatureInfo {
+  /** RPC memo summary. Use only to shortlist receipts for verification. */
+  memo?: string | null;
   signature: Signature;
   slot: bigint;
   blockTime: bigint | null;
@@ -536,6 +538,7 @@ export async function getSignaturesForAddress(
 
   return response.map((item) => ({
     signature: item.signature,
+    memo: item.memo ?? null,
     slot: item.slot,
     blockTime: item.blockTime ?? null,
     err: item.err ?? null,
@@ -1016,24 +1019,35 @@ export async function getTransaction(
   signature: Signature,
   commitment: "confirmed" | "finalized" = "confirmed"
 ): Promise<FetchedTransaction | null> {
+  const receipt = await getTransactionReceipt(rpc, signature, commitment);
+  return receipt?.parsed ?? null;
+}
+
+/** Parsed balance evidence and the original instruction groups from one RPC read. */
+export interface TransactionReceipt {
+  raw: JsonParsedTransaction;
+  parsed: FetchedTransaction;
+}
+
+/** Fetch once when a provider parser and token balance checks need the same receipt. */
+export async function getTransactionReceipt(
+  rpc: SolanaRpc,
+  signature: Signature,
+  commitment: "confirmed" | "finalized"
+): Promise<TransactionReceipt | null> {
   const response = await withTransientRpcRetry(() =>
     fetchJsonParsedTransaction(rpc, signature, commitment)
   );
-
-  if (!response) {
-    return null;
-  }
-
+  if (!response) return null;
   if (response.transaction.signatures?.[0] !== signature) {
     throw new TransactionSignatureMismatchError();
   }
-
   const topLevel = response.transaction.message.instructions ?? [];
   const inner = (response.meta?.innerInstructions ?? []).flatMap(
     (group) => group.instructions ?? []
   );
 
-  return {
+  const parsed = {
     slot: response.slot,
     blockTime: response.blockTime,
     signature,
@@ -1051,4 +1065,5 @@ export async function getTransaction(
     postTokenBalances: (response.meta?.postTokenBalances ?? []).map(toParsedTokenBalance),
     instructions: [...topLevel, ...inner].map(toParsedInstruction),
   };
+  return { raw: response, parsed };
 }

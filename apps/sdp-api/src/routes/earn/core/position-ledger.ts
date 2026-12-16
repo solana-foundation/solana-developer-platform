@@ -96,10 +96,10 @@ export function earnedFigures(
 
 /**
  * One ledger read for the holdings a read returns, with an entry for each.
- * Call it after their live read, with the time that read began: SDP records
- * a movement before broadcasting it, so every movement the live value
- * reflects already has a row and is either counted or still settling, and
- * one that settled near the read withholds `earned`. Holdings with unknown
+ * Call it after the live read, with the time that read began. SDP records
+ * its sends before broadcast. A wallet broadcast can affect the balance
+ * before its receipt is observed. A settlement near the read withholds
+ * `earned`. Holdings with unknown
  * acquisition history, discovered ones included, skip the query and map to
  * null, so every position surface reads them as unknown from this decision.
  */

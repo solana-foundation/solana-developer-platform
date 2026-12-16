@@ -66,7 +66,10 @@ to minute recovery.
 
 `earn_customer_routes` stores only which wallet and instrument to observe for
 Customers. Register a watch in the operation write after admission, never on a
-raw build or a replay. Observations cannot create a position or movement.
+raw build or a replay. Balance reads cannot create a position or movement.
+Independent deposit scans follow each prepared operation, including earlier
+builds on the same watch. Only a verified finalized receipt consumes a build.
+The scan cursor and lease never wake an execution worker.
 
 Submit queues only the exact reviewed transaction. Refresh checks the current
 action ID/version before preparing terms. A prepared withdrawal names its

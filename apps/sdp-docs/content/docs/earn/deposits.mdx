@@ -151,10 +151,33 @@ signed transaction, base64-encoded, to
 `version`. SDP checks that it matches the prepared transaction, then
 broadcasts it.
 
+If the wallet [broadcasts the deposit itself](#broadcast-from-your-wallet),
+save the signature and check the operation before submitting anything else.
+
 If the wallet never signs, no further call is needed.
 The operation stays `prepared` and still appears under `status=active`. Once
 the network passes its `lastValidBlockHeight`, the transaction can no longer
 land. You can then prepare a new deposit.
+
+## Broadcast from your wallet
+
+Use `/submit` for reliable tracking. If you send an owner-address deposit
+directly to Solana, **keep the SDP memo unchanged**, including its request ID
+or compact code. You can refresh the recent blockhash before signing for a
+direct broadcast. Keep every other part of the message intact. `/submit`
+requires the original blockhash too.
+
+For 24 hours after preparation, SDP looks for the deposit in the wallet's
+finalized history. When the transaction delivers shares to the owner, SDP
+verifies the signatures, records the deposit and marks the operation
+`completed`. Check `result.signature` and `result.settledAmount`.
+
+Tracking is best effort. If history is unavailable or the message changed,
+the operation can stay `prepared` even after the deposit lands. Check your
+signature on Solana before retrying. Signing the same deposit again with a
+different blockhash can move funds twice. SDP records one deposit per
+preparation. This lookup excludes sponsored deposits, withdrawals and
+deposits that settle in a separate transaction.
 
 ## Track
 
