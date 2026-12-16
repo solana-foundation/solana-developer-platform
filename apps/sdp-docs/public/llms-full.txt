@@ -36252,7 +36252,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-deposit
 
 `POST /v1/earn/deposit`
 
-Review the [deposit terms](/docs/earn/deposits#review), then follow `nextAction` to sign and submit.
+Review [estimated shares and fees](/docs/earn/deposits#review), then follow `nextAction` to sign and submit. The deposit includes any `terms.providerFee`.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -36476,6 +36476,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`terms`** · `object` · required
 
+        - **`providerFee`** · `object`
+
+          Estimated provider fee for this action in deposit tokens. The deposit includes it or the withdrawal estimate already deducts it. A value of "0" means no provider fee for this action. An omitted field means the fee is unknown. Excludes swap costs, queue discounts, network fees, rent and fees built into the rate.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`minimumRemainingShares`** · `object`
+
+          Smallest share balance that clears the selected route's size check at the quoted rate. A smaller positive remainder may be too small to withdraw on this route. This does not guarantee future liquidity.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`inputAmount`** · `object | null`
 
           - **`mint`** · `string` · required · min length 1 · max length 256
@@ -36487,6 +36503,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
         - **`expiresAt`** · `string | null` · required · format `date-time`
 
         - **`estimate`** · `object | null` · required
+
+          Estimated output of this action at quote time. For a payout, use result.settledAmount once the operation settles.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -36518,7 +36536,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
         - **`fees`** · `object[] | null` · required · max items 32
 
-          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no network fee quote is available.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -36593,6 +36611,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
         When cancellation was requested. Wait for status cancelled before treating it as final.
 
       - **`error`** · `object | null` · required
+
+        While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending.
 
         - **`code`** · `string` · required · min length 1 · max length 256
 
@@ -36971,13 +36991,13 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Prepare a withdrawal
 Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-withdrawal
 
-> Prepares a withdrawal for review.
+> Prepares a withdrawal.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `POST /v1/earn/withdraw`
 
-Check [withdrawal options](/docs/earn/withdrawals#how-sdp-picks-the-route) in `terms.options`. If `nextAction.type` is `select_option`, choose a route with `/refresh`.
+The estimate already deducts any quoted provider fee or queue discount. If `nextAction.type` is `select_option`, choose a [route](/docs/earn/withdrawals#how-sdp-picks-the-route) from `terms.options` with `/refresh`.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -37209,6 +37229,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`terms`** · `object` · required
 
+        - **`providerFee`** · `object`
+
+          Estimated provider fee for this action in deposit tokens. The deposit includes it or the withdrawal estimate already deducts it. A value of "0" means no provider fee for this action. An omitted field means the fee is unknown. Excludes swap costs, queue discounts, network fees, rent and fees built into the rate.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`minimumRemainingShares`** · `object`
+
+          Smallest share balance that clears the selected route's size check at the quoted rate. A smaller positive remainder may be too small to withdraw on this route. This does not guarantee future liquidity.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`inputAmount`** · `object | null`
 
           - **`mint`** · `string` · required · min length 1 · max length 256
@@ -37220,6 +37256,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
         - **`expiresAt`** · `string | null` · required · format `date-time`
 
         - **`estimate`** · `object | null` · required
+
+          Estimated output of this action at quote time. For a payout, use result.settledAmount once the operation settles.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -37251,7 +37289,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
         - **`fees`** · `object[] | null` · required · max items 32
 
-          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no network fee quote is available.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -37326,6 +37364,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
         When cancellation was requested. Wait for status cancelled before treating it as final.
 
       - **`error`** · `object | null` · required
+
+        While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending.
 
         - **`code`** · `string` · required · min length 1 · max length 256
 
@@ -37766,9 +37806,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 ## Headers
 
-- **`sdp-operation-features`** · `string` · always `custody-deadline`
+- **`sdp-operation-features`** · `string`
 
-  Set to `custody-deadline` to include `nextAction.expiresAt` for pending async custody approvals.
+  Comma-separated list of features. Include custody-deadline to request nextAction.expiresAt for pending custody approvals. Unknown features are ignored.
 
 ## Responses
 
@@ -37940,6 +37980,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`terms`** · `object` · required
 
+        - **`providerFee`** · `object`
+
+          Estimated provider fee for this action in deposit tokens. The deposit includes it or the withdrawal estimate already deducts it. A value of "0" means no provider fee for this action. An omitted field means the fee is unknown. Excludes swap costs, queue discounts, network fees, rent and fees built into the rate.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`minimumRemainingShares`** · `object`
+
+          Smallest share balance that clears the selected route's size check at the quoted rate. A smaller positive remainder may be too small to withdraw on this route. This does not guarantee future liquidity.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`inputAmount`** · `object | null`
 
           - **`mint`** · `string` · required · min length 1 · max length 256
@@ -37951,6 +38007,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
         - **`expiresAt`** · `string | null` · required · format `date-time`
 
         - **`estimate`** · `object | null` · required
+
+          Estimated output of this action at quote time. For a payout, use result.settledAmount once the operation settles.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -37982,7 +38040,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`fees`** · `object[] | null` · required · max items 32
 
-          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no network fee quote is available.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -38057,6 +38115,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
         When cancellation was requested. Wait for status cancelled before treating it as final.
 
       - **`error`** · `object | null` · required
+
+        While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending.
 
         - **`code`** · `string` · required · min length 1 · max length 256
 
@@ -38424,13 +38484,13 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 ## Headers
 
-- **`sdp-operation-features`** · `string` · always `custody-deadline`
+- **`sdp-operation-features`** · `string`
 
-  Set to `custody-deadline` to include `nextAction.expiresAt` for pending async custody approvals.
+  Comma-separated list of features. Include custody-deadline to request nextAction.expiresAt for pending custody approvals. Unknown features are ignored.
 
 ## Responses
 
-- **`200`** Check `result.settlementOutcome` before recording a payout. A `recovered` result means the wallet recovered assets without a payout. For `CUSTODY_EXECUTION_REFUSED`, follow the [review steps](/docs/earn/integration-details#execution-outcomes).
+- **`200`** Only record a payout when `result.settlementOutcome` is `delivered` and `result.settledAmount` is known. Never substitute the requested amount or quote. A `recovered` result means the wallet recovered assets without a payout. For `CUSTODY_EXECUTION_REFUSED`, follow the [review steps](/docs/earn/integration-details#execution-outcomes).
 
   - **`data`** · `object` · required
 
@@ -38598,6 +38658,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`terms`** · `object` · required
 
+        - **`providerFee`** · `object`
+
+          Estimated provider fee for this action in deposit tokens. The deposit includes it or the withdrawal estimate already deducts it. A value of "0" means no provider fee for this action. An omitted field means the fee is unknown. Excludes swap costs, queue discounts, network fees, rent and fees built into the rate.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`minimumRemainingShares`** · `object`
+
+          Smallest share balance that clears the selected route's size check at the quoted rate. A smaller positive remainder may be too small to withdraw on this route. This does not guarantee future liquidity.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`inputAmount`** · `object | null`
 
           - **`mint`** · `string` · required · min length 1 · max length 256
@@ -38609,6 +38685,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
         - **`expiresAt`** · `string | null` · required · format `date-time`
 
         - **`estimate`** · `object | null` · required
+
+          Estimated output of this action at quote time. For a payout, use result.settledAmount once the operation settles.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -38640,7 +38718,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`fees`** · `object[] | null` · required · max items 32
 
-          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no network fee quote is available.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -38715,6 +38793,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
         When cancellation was requested. Wait for status cancelled before treating it as final.
 
       - **`error`** · `object | null` · required
+
+        While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending.
 
         - **`code`** · `string` · required · min length 1 · max length 256
 
@@ -39199,6 +39279,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`terms`** · `object` · required
 
+        - **`providerFee`** · `object`
+
+          Estimated provider fee for this action in deposit tokens. The deposit includes it or the withdrawal estimate already deducts it. A value of "0" means no provider fee for this action. An omitted field means the fee is unknown. Excludes swap costs, queue discounts, network fees, rent and fees built into the rate.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`minimumRemainingShares`** · `object`
+
+          Smallest share balance that clears the selected route's size check at the quoted rate. A smaller positive remainder may be too small to withdraw on this route. This does not guarantee future liquidity.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`inputAmount`** · `object | null`
 
           - **`mint`** · `string` · required · min length 1 · max length 256
@@ -39210,6 +39306,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
         - **`expiresAt`** · `string | null` · required · format `date-time`
 
         - **`estimate`** · `object | null` · required
+
+          Estimated output of this action at quote time. For a payout, use result.settledAmount once the operation settles.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -39241,7 +39339,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
         - **`fees`** · `object[] | null` · required · max items 32
 
-          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no network fee quote is available.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -39316,6 +39414,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
         When cancellation was requested. Wait for status cancelled before treating it as final.
 
       - **`error`** · `object | null` · required
+
+        While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending.
 
         - **`code`** · `string` · required · min length 1 · max length 256
 
@@ -39810,6 +39910,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`terms`** · `object` · required
 
+        - **`providerFee`** · `object`
+
+          Estimated provider fee for this action in deposit tokens. The deposit includes it or the withdrawal estimate already deducts it. A value of "0" means no provider fee for this action. An omitted field means the fee is unknown. Excludes swap costs, queue discounts, network fees, rent and fees built into the rate.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`minimumRemainingShares`** · `object`
+
+          Smallest share balance that clears the selected route's size check at the quoted rate. A smaller positive remainder may be too small to withdraw on this route. This does not guarantee future liquidity.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`inputAmount`** · `object | null`
 
           - **`mint`** · `string` · required · min length 1 · max length 256
@@ -39821,6 +39937,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
         - **`expiresAt`** · `string | null` · required · format `date-time`
 
         - **`estimate`** · `object | null` · required
+
+          Estimated output of this action at quote time. For a payout, use result.settledAmount once the operation settles.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -39852,7 +39970,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
         - **`fees`** · `object[] | null` · required · max items 32
 
-          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no network fee quote is available.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -39927,6 +40045,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
         When cancellation was requested. Wait for status cancelled before treating it as final.
 
       - **`error`** · `object | null` · required
+
+        While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending.
 
         - **`code`** · `string` · required · min length 1 · max length 256
 
@@ -40434,6 +40554,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
       - **`terms`** · `object` · required
 
+        - **`providerFee`** · `object`
+
+          Estimated provider fee for this action in deposit tokens. The deposit includes it or the withdrawal estimate already deducts it. A value of "0" means no provider fee for this action. An omitted field means the fee is unknown. Excludes swap costs, queue discounts, network fees, rent and fees built into the rate.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`minimumRemainingShares`** · `object`
+
+          Smallest share balance that clears the selected route's size check at the quoted rate. A smaller positive remainder may be too small to withdraw on this route. This does not guarantee future liquidity.
+
+          - **`mint`** · `string` · required · min length 1 · max length 256
+
+          - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
         - **`inputAmount`** · `object | null`
 
           - **`mint`** · `string` · required · min length 1 · max length 256
@@ -40445,6 +40581,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
         - **`expiresAt`** · `string | null` · required · format `date-time`
 
         - **`estimate`** · `object | null` · required
+
+          Estimated output of this action at quote time. For a payout, use result.settledAmount once the operation settles.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -40476,7 +40614,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
         - **`fees`** · `object[] | null` · required · max items 32
 
-          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no network fee quote is available.
 
           - **`mint`** · `string` · required · min length 1 · max length 256
 
@@ -40551,6 +40689,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
         When cancellation was requested. Wait for status cancelled before treating it as final.
 
       - **`error`** · `object | null` · required
+
+        While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending.
 
         - **`code`** · `string` · required · min length 1 · max length 256
 
