@@ -816,8 +816,11 @@ async function recordInboundTransfer(
 /** Whether a recorded transfer is this payment request's own inbound movement. */
 function isThisPayment(transfer: PaymentTransferRow, row: PaymentRequestRow): boolean {
   return (
-    transfer.custody_wallet_id === row.custody_wallet_id &&
-    transfer.wallet_id === row.wallet_id &&
+    // A movement recorded at the verified instruction may have come through a twin wallet at
+    // the same address; the address is what it paid.
+    (transfer.recorded_movement !== null ||
+      (transfer.custody_wallet_id === row.custody_wallet_id &&
+        transfer.wallet_id === row.wallet_id)) &&
     transfer.destination_address === row.destination_address &&
     transfer.token === row.token &&
     transfer.type === "transfer" &&

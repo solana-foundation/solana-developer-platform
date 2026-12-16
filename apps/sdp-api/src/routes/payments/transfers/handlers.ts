@@ -1786,8 +1786,11 @@ export async function listTransfers(c: AppContext) {
       organizationId: auth.organizationId,
       projectId: requireProjectId(c),
     });
+    // A movement into this address may be recorded through a twin wallet at the same address.
     const scopedPersistedSignatureRows = persistedSignatureRows.filter(
-      (row) => row.custody_wallet_id === observedCustodyWalletId
+      (row) =>
+        row.custody_wallet_id === observedCustodyWalletId ||
+        (row.recorded_movement !== null && row.destination_address === sourceAddress)
     );
 
     // A transfer SDP made owns its whole transaction. A recorded movement (a deposit, or a

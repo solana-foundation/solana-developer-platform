@@ -26,6 +26,7 @@ import {
   type TimestampCursorOrder,
 } from "@/lib/keyset-cursor";
 import { unifiedTransactionSchema } from "@/routes/transactions/schemas";
+import { TWIN_CUSTODY_WALLETS_SQL } from "./custody-wallet-twins";
 import type {
   UnifiedTransactionsFilterInput,
   UnifiedTransactionsRepository,
@@ -129,7 +130,6 @@ function filterClauses(input: UnifiedTransactionsFilterInput): {
     ["module", input.module],
     ["kind", input.kind],
     ["status", input.status],
-    ["custody_wallet_id", input.custodyWalletId],
     ["counterparty_id", input.counterpartyId],
   ] as const;
   for (const [column, value] of equalFilters) {
@@ -137,6 +137,13 @@ function filterClauses(input: UnifiedTransactionsFilterInput): {
       clauses.push(`${column} = ?`);
       values.push(value);
     }
+  }
+  if (input.custodyWalletId !== undefined) {
+    // A deposit may have been recorded through a twin wallet at the same address.
+    clauses.push(`(custody_wallet_id = ?
+      OR (module = 'payments' AND kind IN ('deposit', 'request_deposit')
+          AND custody_wallet_id IN (${TWIN_CUSTODY_WALLETS_SQL})))`);
+    values.push(input.custodyWalletId, input.custodyWalletId);
   }
   if (input.token !== undefined) {
     const aliases = tokenFilterAliases(input.token);

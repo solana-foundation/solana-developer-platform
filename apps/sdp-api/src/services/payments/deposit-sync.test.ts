@@ -87,12 +87,12 @@ function setHistory(signatures: string[]): void {
   );
 }
 
-async function syncOnce(): Promise<void> {
+async function syncOnce(woken: string = custodyWalletId): Promise<void> {
   const repo = createDepositSyncsRepository(env);
   const claim = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
     repo.claimWallet({
       environment: "sandbox",
-      custodyWalletId,
+      custodyWalletId: woken,
       leaseMs: 60_000,
       dueBeforeMs: null,
     })
@@ -628,6 +628,61 @@ describe("deposit sync", () => {
 
 describe("deposit sync coverage", () => {
   installClusterRpcStub();
+
+  // Two connections to one key are two custody wallets at one address.
+  it("records a movement once for twin wallets at one address, and lists it under either", async () => {
+    const twin = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+      seedManagedCustodyWallet(getDb(env), {
+        organizationId: ORG,
+        projectId: PROJECT,
+        provider: "local",
+        publicKey: WALLET_ADDRESS,
+      })
+    );
+    setHistory([sig(1)]);
+    chain.movements.set(sig(1), [deposit(sig(1), "0")]);
+
+    await syncOnce(custodyWalletId);
+    await syncOnce(twin.wallet.id);
+    const state = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+      requestDepositSync(createDepositSyncsRepository(env), {
+        organizationId: ORG,
+        projectId: PROJECT,
+        custodyWalletId: twin.wallet.id,
+      })
+    );
+
+    const recorded = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+      getDb(env).queryMany(
+        "SELECT id FROM payment_transfers WHERE organization_id = ? AND observed_at IS NOT NULL",
+        [ORG]
+      )
+    );
+    expect(recorded).toHaveLength(1);
+    // One wallet syncs the address for both, whichever one a wake or a read names.
+    const rows = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+      getDb(env).queryMany<{ custody_wallet_id: string }>(
+        "SELECT custody_wallet_id FROM wallet_deposit_syncs WHERE organization_id = ?",
+        [ORG]
+      )
+    );
+    expect(rows).toHaveLength(1);
+    expect(state.status).toBe("current");
+    for (const wallet of [custodyWalletId, twin.wallet.id]) {
+      const listed = await runWithSystemDatabaseIdentity("test:deposit-sync", () =>
+        createPostgresUnifiedTransactionsRepository(getDb(env)).list({
+          organizationId: ORG,
+          projectId: PROJECT,
+          modules: ["payments"],
+          paymentKinds: ["deposit"],
+          excludedRampProviders: [],
+          custodyWalletId: wallet,
+          limit: 10,
+        })
+      );
+      expect(listed.rows.map((row) => row.signature)).toEqual([sig(1)]);
+    }
+  });
 
   async function savedScan(): Promise<Record<string, { first: boolean; upper: string | null }>> {
     const row = await syncRow();

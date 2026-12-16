@@ -130,13 +130,27 @@ const CLAIM_STATUS = `CASE WHEN s.address <> EXCLUDED.address THEN 'unread'
 /** Wake notifications name at most this many wallets each, far under the 8000-byte payload cap. */
 const WAKE_BATCH_SIZE = 50;
 
-/** The active custody wallets of a project in an environment, as sync rows would name them. */
+/**
+ * Two active custody wallets of a project can share an address (two connections to one key).
+ * One of them, the lowest id, syncs the address for both: `cw` is that one when no active twin
+ * with a lower id shares its address.
+ */
+const FIRST_OF_ADDRESS_SQL = `NOT EXISTS (
+         SELECT 1 FROM custody_wallets twin
+          WHERE twin.organization_id = cw.organization_id AND twin.project_id = cw.project_id
+            AND twin.public_key = cw.public_key AND twin.status = 'active' AND twin.id < cw.id)`;
+
+/**
+ * The active custody wallets of a project in an environment, as sync rows would name them: one
+ * per address (`FIRST_OF_ADDRESS_SQL`).
+ */
 const PROJECT_WALLETS_SQL = `SELECT cw.id AS custody_wallet_id, cw.organization_id, cw.project_id,
        p.environment, cw.public_key
   FROM custody_wallets cw
   JOIN projects p ON p.id = cw.project_id AND p.organization_id = cw.organization_id
  WHERE cw.organization_id = ? AND cw.project_id = ? AND cw.status = 'active'
-   AND cw.public_key IS NOT NULL AND LENGTH(cw.public_key) BETWEEN 32 AND 44`;
+   AND cw.public_key IS NOT NULL AND LENGTH(cw.public_key) BETWEEN 32 AND 44
+   AND ${FIRST_OF_ADDRESS_SQL}`;
 
 /** Columns a claim returns: the sync row with its custody wallet's current address and wallet. */
 const CLAIM_RETURNING = `s.custody_wallet_id, cw.wallet_id, s.organization_id, s.project_id,
@@ -167,7 +181,10 @@ export interface WalletDepositSyncsRepository {
     leaseMs: number;
     limit: number;
   }): Promise<ClaimedWalletSync[]>;
-  /** Claim one wallet a chain change woke, creating its sync row; null when another holds it. */
+  /**
+   * Claim the wallet that syncs the woken wallet's address (itself, or a twin at the same
+   * address), creating its sync row; null when another worker holds it.
+   */
   claimWallet(params: {
     environment: SdpEnvironment;
     custodyWalletId: string;
@@ -310,7 +327,13 @@ export function createPostgresWalletDepositSyncsRepository(
 ): WalletDepositSyncsRepository {
   return {
     async markWanted(params) {
-      const walletFilter = params.custodyWalletId === undefined ? "" : "AND cw.id = ?";
+      // One wallet names its address: the twin that syncs it is marked.
+      const walletFilter =
+        params.custodyWalletId === undefined
+          ? ""
+          : `AND cw.public_key = (SELECT me.public_key FROM custody_wallets me
+                                   WHERE me.id = ? AND me.organization_id = cw.organization_id
+                                     AND me.project_id = cw.project_id)`;
       const values: unknown[] = [params.organizationId, params.projectId];
       if (params.custodyWalletId !== undefined) values.push(params.custodyWalletId);
       const unfinished = statusIn("w.status", WALLET_DEPOSIT_SYNC_UNFINISHED_STATUSES);
@@ -429,10 +452,13 @@ export function createPostgresWalletDepositSyncsRepository(
         `WITH wallet AS (
            SELECT cw.id AS custody_wallet_id, cw.organization_id, cw.project_id, p.environment,
                   cw.public_key
-             FROM custody_wallets cw
+             FROM custody_wallets me
+             JOIN custody_wallets cw ON cw.organization_id = me.organization_id
+              AND cw.project_id = me.project_id AND cw.public_key = me.public_key
              JOIN projects p ON p.id = cw.project_id AND p.organization_id = cw.organization_id
-            WHERE cw.id = ? AND p.environment = ? AND cw.status = 'active'
+            WHERE me.id = ? AND p.environment = ? AND cw.status = 'active'
               AND LENGTH(cw.public_key) BETWEEN 32 AND 44
+              AND ${FIRST_OF_ADDRESS_SQL}
          ),
          upserted AS (
            INSERT INTO wallet_deposit_syncs AS s
@@ -545,7 +571,9 @@ export function createPostgresWalletDepositSyncsRepository(
       // from now, so a wallet nobody read for a month is still cleaned up when it is next read.
       return db.execute(
         `DELETE FROM payment_transfers pt
-          WHERE pt.organization_id = ? AND pt.project_id = ? AND pt.custody_wallet_id = ?
+          WHERE pt.organization_id = ? AND pt.project_id = ?
+            -- Recorded through this wallet or a twin at its address.
+            AND (pt.custody_wallet_id = ? OR pt.destination_address = ?)
             AND pt.observed_at IS NOT NULL
             AND pt.observed_at > COALESCE(
                   (SELECT s.synced_at FROM wallet_deposit_syncs s WHERE s.custody_wallet_id = ?),
@@ -566,6 +594,7 @@ export function createPostgresWalletDepositSyncsRepository(
           claim.organizationId,
           claim.projectId,
           claim.custodyWalletId,
+          claim.address,
           claim.custodyWalletId,
           claim.organizationId,
           claim.environment,
@@ -590,8 +619,9 @@ async function insertDeposits(
   const mints = await recordableMints(tx, claim, deposits);
   for (const deposit of deposits) {
     if (owned.has(deposit.signature) || !mints.has(deposit.token)) continue;
-    // A movement already recorded is skipped by its identity index (0300), so a replay adds
-    // nothing and two identical transfers in one transaction keep a row each.
+    // A movement already recorded in the project is skipped by its identity index (0300), so a
+    // replay adds nothing, a twin wallet at the same address adds nothing, and two identical
+    // transfers in one transaction keep a row each.
     // The contact is the one counterparty in the project with the sender's address; none when
     // the address is unknown or two counterparties share it. A later contact edit leaves it.
     await tx.execute(
@@ -613,7 +643,7 @@ async function insertDeposits(
          '{}'::jsonb, '{}'::jsonb, ?, ?, ?, ?,
          now(), ?, ?, ?, sdp_iso_now()
        )
-       ON CONFLICT (custody_wallet_id, signature, instruction_index, (COALESCE(inner_instruction_index, -1)))
+       ON CONFLICT (project_id, signature, instruction_index, (COALESCE(inner_instruction_index, -1)))
          WHERE observed_at IS NOT NULL
        DO NOTHING`,
       [
