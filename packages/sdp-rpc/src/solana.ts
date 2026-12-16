@@ -533,9 +533,7 @@ export async function getSignaturesForAddress(
         ...(options?.before ? { before: options.before } : {}),
         ...(options?.until ? { until: options.until } : {}),
         commitment: options?.commitment ?? "confirmed",
-        ...(options?.minContextSlot === undefined
-          ? {}
-          : { minContextSlot: options.minContextSlot }),
+        minContextSlot: options?.minContextSlot,
       })
       .send()
   );

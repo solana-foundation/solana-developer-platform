@@ -85,7 +85,7 @@ export function claimOwnerTransactionScans(
 ) {
   return db.queryMany<OwnerTransactionScan>(
     `WITH candidates AS (
-       SELECT o.id, b.id AS build_id, b.owner_address, b.direction,
+       SELECT o.id, o.owner_scan_status, b.id AS build_id, b.owner_address, b.direction,
               ${preparedAt} AS prepared
          FROM operations o
          ${ownerTransactionJoin}
@@ -107,7 +107,7 @@ export function claimOwnerTransactionScans(
          WHEN o.owner_scan_status = 'ready' AND c.prepared + interval '24 hours' <= now()
            THEN '${EARN_OWNER_SCAN_TRANSITIONS.ready.deadline}'
          ELSE o.owner_scan_status END
-       FROM candidates c WHERE o.id = c.id
+       FROM candidates c WHERE o.id = c.id AND o.owner_scan_status = c.owner_scan_status
        RETURNING o.id, o.organization_id, o.project_id, o.environment, o.action_id,
                  o.action_version, c.build_id, c.owner_address, c.direction,
                  extract(epoch FROM c.prepared)::double precision AS prepared_epoch,
@@ -157,6 +157,7 @@ export async function advanceOwnerTransactionScans(
     id: string;
     actionId: string;
     lease: string;
+    fromStatus: EarnOwnerTransactionScanStatus;
     status: EarnOwnerTransactionScanStatus;
     before: string | null;
     head: string | null;
@@ -173,9 +174,9 @@ export async function advanceOwnerTransactionScans(
        owner_scan_until_signature = CASE WHEN page.before IS NULL THEN page.head ELSE o.owner_scan_until_signature END,
        owner_scan_at = CASE WHEN page.before IS NULL THEN o.owner_scan_at
                               ELSE now() + interval '1 minute' END
-     FROM jsonb_to_recordset(?::jsonb) AS page(id text, "actionId" text, lease timestamptz, status text, before text, head text)
+     FROM jsonb_to_recordset(?::jsonb) AS page(id text, "actionId" text, lease timestamptz, "fromStatus" text, status text, before text, head text)
      WHERE o.id = page.id AND o.status = 'prepared' AND o.owner_scan_at = page.lease
-       AND o.action_id = page."actionId"`,
+       AND o.action_id = page."actionId" AND o.owner_scan_status = page."fromStatus"`,
     [JSON.stringify(pages)]
   );
 }

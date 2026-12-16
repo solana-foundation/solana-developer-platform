@@ -107,10 +107,15 @@ export async function observeOwnerTransactions(env: Env) {
 
   async function nextStep(scan: OwnerTransactionScan) {
     let head = scan.owner_scan_head_signature;
-    const cursor = (status: EarnOwnerTransactionScanStatus, before: string | null) => ({
+    const cursor = (
+      status: EarnOwnerTransactionScanStatus,
+      before: string | null,
+      fromStatus = scan.owner_scan_status
+    ) => ({
       id: scan.id,
       actionId: scan.action_id,
       lease: scan.lease,
+      fromStatus,
       status,
       before,
       head,
@@ -121,7 +126,8 @@ export async function observeOwnerTransactions(env: Env) {
     ) => ({
       candidate,
       status,
-      rejected: cursor(EARN_OWNER_SCAN_TRANSITIONS[status].rejected, candidate.signature),
+      // A newly found receipt is pinned before this result can advance its cursor.
+      rejected: cursor(EARN_OWNER_SCAN_TRANSITIONS[status].rejected, candidate.signature, status),
     });
     const stage = scan.owner_scan_status;
     switch (stage) {

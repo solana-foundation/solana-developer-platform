@@ -1342,6 +1342,27 @@ describe("Earn customer balances", () => {
     expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
   });
 
+  it("preserves a pinned receipt when a scan update was computed from a stale state", async () => {
+    const { entry, operation } = await externalDeposit(false);
+    const db = getDb(env);
+    vi.spyOn(ownerReceipts, "verifyOwnerTransactionReceipt").mockImplementationOnce(async () => {
+      await db.execute("UPDATE operations SET owner_scan_status = 'final_receipt' WHERE id = ?", [
+        operation.id,
+      ]);
+      return null;
+    });
+    await observe();
+    expect(
+      await db.queryOne(
+        "SELECT owner_scan_status, owner_scan_candidate_signature FROM operations WHERE id = ?",
+        [operation.id]
+      )
+    ).toEqual({
+      owner_scan_status: "final_receipt",
+      owner_scan_candidate_signature: entry.signature,
+    });
+  });
+
   it("retries incomplete evidence without advancing the cursor or consuming the build", async () => {
     const { receipt } = await externalDeposit(false);
     clusterRpc.answer("getTransaction", {
