@@ -589,9 +589,10 @@ the five-minute pass would re-pay the whole catalogue cost for the rate alone.
 - New deposits require an admitted execution path and a supported way out.
   Discovery-only strategies never authorize a deposit by their presence alone.
 - **Persistence and visibility are separate.** A provider's distillation indexes
-  sources within its declared support. The catalogue sync deprecates unlisted
-  active strategies and retains their stable exit metadata; operator pauses
-  remain sticky. Discovery lists the Earn shelf (`EARN_SHELF`) and shows
+  sources within its declared support. Catalogue delisting retains exit
+  metadata and can proceed during a workflow pause. Relisting still honors
+  every active [pause](src/providers/AGENTS.md#hide-and-restore-an-offering).
+  Discovery lists the Earn shelf (`EARN_SHELF`) and shows
   catalogue-only rows only on explicit request. Deposit admission still
   enforces that shelf. Keep product curation out of provider clients.
 - Missing required provider configuration ⇒ throw `PROVIDER_NOT_CONFIGURED`

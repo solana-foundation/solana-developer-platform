@@ -11,7 +11,6 @@ import Link from "next/link";
 import { Suspense, use, useState } from "react";
 import {
   formatCurrencyAmount,
-  formatTotalBalance,
   resolveTotalBalance,
   resolveUsdBalanceValue,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
@@ -24,6 +23,7 @@ import { GetTestFundsDialog } from "@/app/(session)/dashboard/[projectId]/wallet
 import { useWalletActions } from "@/app/(session)/dashboard/[projectId]/wallets/use-wallet-actions";
 import { WalletMetadataCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
 import { WalletAddressQrButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-qr-button";
+import { useCrossWalletQuotes } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-card-balance-value";
 import {
   truncateMiddle,
   walletSignersKey,
@@ -37,15 +37,18 @@ import {
 } from "@/components/refresh-record";
 import { TokenMark } from "@/components/token-mark";
 import { UnknownMintBadge } from "@/components/unknown-mint-badge";
+import { UsdTotal } from "@/components/usd-count-up";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { formatDate } from "@/lib/date-format";
 import {
+  hasUnpricedHoldings,
   receiptHoldingValue,
   useEarnReceiptTokens,
+  useEarnValuationOpen,
   useWalletEarnHoldings,
-  withReceiptHoldingValues,
+  useWalletValuedBalances,
 } from "@/lib/earn-receipt-tokens";
 import { formatListTokenAmount } from "@/lib/token-amount-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
@@ -115,11 +118,16 @@ function BalanceFigure({
   const locale = useLocale();
   const t = useTranslations();
   const { balances: read, error } = use(balancesPromise);
-  // Earn receipt tokens count at their deposit-token value, as their rows below show it.
-  const balances = withReceiptHoldingValues(
-    read,
-    useWalletEarnHoldings(wallet.custodyWalletId, read)
-  );
+  // Earn receipt tokens count at their deposit-token value, as their rows below show it; the
+  // figure holds until they are valued, so it never shows a short total first.
+  // Priced at the same cross-wallet quotes as the wallet's card, so the two agree when another
+  // wallet holds the deposit token; that read is made only where Earn runs and something here
+  // is unpriced, since the quotes value nothing else.
+  const earnOpen = useEarnValuationOpen();
+  const crossWallet = useCrossWalletQuotes(earnOpen && hasUnpricedHoldings(read));
+  const valued = useWalletValuedBalances(wallet.custodyWalletId, read, crossWallet.quotes);
+  const balances = valued.balances;
+  const valuing = valued.valuing || crossWallet.pending;
   if (error) {
     return (
       <div className="flex flex-col gap-1">
@@ -144,8 +152,12 @@ function BalanceFigure({
         className="flex items-center gap-2 text-amount font-medium text-primary tabular-nums"
         data-wallet-balance
       >
-        {formatTotalBalance(resolveTotalBalance(balances), locale)}
-        <UnpricedHoldingsHint balances={balances} />
+        <UsdTotal
+          value={resolveTotalBalance(balances)}
+          pending={valuing}
+          pendingLabel={t("Shared.SharedComponents.loading")}
+        />
+        {valuing ? null : <UnpricedHoldingsHint balances={balances} />}
       </p>
       {lowFeeBalance ? (
         <p role="status" className="mt-1 text-body text-warning">
