@@ -45,10 +45,13 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    wallet a token, and an airdropped one is not the project's activity. The
    wallet's balance and live read still show it. Outbound sends signed outside SDP stay in the wallet's live
    activity read and are not recorded yet.
-3. **One row per movement.** An observed row's identity is its custody wallet,
+3. **One row per movement.** An observed row's identity is its project,
    signature, outer instruction index and inner instruction index (null for a
    top-level instruction), enforced by a unique index. A replay adds nothing;
-   two identical transfers in one transaction are two rows.
+   two identical transfers in one transaction are two rows. Two custody
+   wallets of a project at one address (two connections to one key) record a
+   movement once: the lowest active id syncs the address, and either wallet's
+   filter finds the row.
 4. **A module's operation owns its transaction.** A movement is not recorded,
    and its transaction body is not read, when the project's ledger already
    holds an SDP operation with that signature (an Earn deposit, a send between
