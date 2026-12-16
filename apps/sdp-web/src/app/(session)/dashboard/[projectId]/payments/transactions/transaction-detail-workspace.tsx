@@ -81,15 +81,18 @@ function paymentDirection(
 }
 
 /**
- * Why a payment is in its state, in the design's words; a ramp reads from its phase instead. A
- * failure carries the API's own reason when it gave one.
+ * Why a payment is in its state, in the design's words, or nothing once it finalized; a ramp reads
+ * from its phase instead. A failure carries the API's own reason when it gave one.
  */
 function paymentWhy(
   status: PaymentTransferStatus,
   transfer: PaymentTransferDetail | null,
   t: Translate
-): string {
+): string | undefined {
   switch (status) {
+    // The badge already says Finalized; there is nothing to add under it.
+    case "finalized":
+      return undefined;
     case "processing":
       if (transfer?.fireblocks)
         return t(

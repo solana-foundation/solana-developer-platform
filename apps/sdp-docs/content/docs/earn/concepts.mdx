@@ -16,21 +16,26 @@ description: Strategies, positions and operations, who signs, and where the fund
 
 ## Who signs
 
-SDP builds each transaction but never holds the keys that sign it. The signer
-is the wallet you pass as `source.ownerAddress`. Any wallet that can sign a v0
-transaction works. Some real-world-asset funds accept only
+For `source.ownerAddress`, the wallet that owns the position signs. It can
+be your wallet or one connected to your app. It must support v0 transactions.
+If you set `feePayer`, that wallet must also sign. For `source.walletId`,
+submit without `signedTransaction`. Your [custody provider](/docs/earn/integration-details#async-custody-execution)
+may also require approval or broadcast the transaction itself.
+
+Some real-world-asset funds accept only
 [issuer-approved wallets](/docs/earn/integration-details#provider-eligibility).
 
-The wallet must sign the transaction exactly as SDP built it, or SDP rejects it.
-SDP broadcasts nothing until you call `/submit`, and then only the transaction
-you reviewed.
+For `sign_transaction`, sign the exact message SDP prepared. Call `/submit`
+with the signed transaction for SDP to broadcast it.
 
 `completed` means SDP verified the outcome. For a withdrawal, that's a payout
 or a [recovery](/docs/earn/integration-details#recover-expired-withdrawal-escrow),
 which returns shares or releases held tokens instead of the deposit token. A
 signature, confirmed request or escrow balance alone doesn't prove a payout or
 recovery.
-If SDP can't tell whether something ran, the operation stays pending.
+
+Keep polling while settlement is pending. Check [final outcomes](/docs/earn/api-overview#operation)
+before retrying a failed withdrawal.
 
 ## Follow the funds
 
@@ -80,20 +85,40 @@ waits for the payout. Earn doesn't mint those tokens or control their backing.
 Check how each strategy works instead of assuming every real-world asset is a
 vault.
 
-## One integration, many customers
+## One integration, many wallets
 
-One API key serves all your customers. Pass each customer's wallet as
-`source.ownerAddress` when you prepare their deposit. There's no registration
-step. A withdrawal gets its owner from the position. Keep the mapping from
-customer to wallet in your backend, and filter reads by owner:
+If your app serves multiple people, one API key can cover all their wallets.
+Pass the owner's address as `source.ownerAddress` for deposits. No wallet
+registration is required. Withdrawals use the owner of the position.
+Keep the mapping from each user to their wallets on your backend and filter
+reads by owner.
 
 ```http
-GET /v1/earn/positions?ownerAddress=<customer-a-wallet>
-GET /v1/operations?ownerAddress=<customer-a-wallet>
+GET /v1/earn/positions?ownerAddress=<wallet-address>
+GET /v1/operations?ownerAddress=<wallet-address>
 ```
 
-The owner filter isn't access control. SDP separates data only by
-organization, project and environment, so your key can read every customer's
-records in its project. Keep the key on your backend, authenticate each customer there,
-and check that they own the wallet before you forward a request. A public
-onchain balance doesn't prove the caller controls the address.
+An owner filter doesn't enforce access. Your key can read other users'
+records in the same project and environment. Keep the key on your backend,
+authenticate each user and verify control of the wallet before forwarding
+a request. A public balance alone doesn't prove control.
+
+### Customer balances in the dashboard
+
+When your project prepares a deposit for an owner address, Earn watches that
+wallet in the selected strategy. The Customers tab shows the wallet's full
+balance there, including earlier deposits and funds added outside SDP. An
+existing balance can appear even if the owner never signs.
+
+Earn keeps checking after the original blockhash expires. Checks get less
+frequent over time. After 24 hours, Earn makes one final check and retries
+if it can't read the balance. If the balance is still zero, prepare a new
+deposit to restart the watch. Replaying the same request doesn't extend it.
+
+Once Earn sees a balance, Customers reads it live. A full withdrawal through
+any app removes the holding when Earn reads zero. The wallet disappears when
+its last holding closes.
+
+For transaction history, submit the signed transaction through
+`POST /v1/operations/{operationId}/submit`. Watching a balance doesn't confirm
+a deposit or add it to the API's tracked positions, cost basis or earnings.

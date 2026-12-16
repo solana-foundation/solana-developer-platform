@@ -15,19 +15,37 @@ Create wallets first: see [Set Up Wallets](/docs/guides/setup-wallets). A transf
 
 Pass `token` as `SOL` for native SOL, a well-known symbol such as `USDC`, or an SPL mint address. Pass a custom token by its mint. SDP resolves a symbol to its mint on your project's cluster and stores the mint on the transfer. The `token` filter on `GET /v1/payments/transfers` takes the same forms, and a well-known token matches whether you filter by symbol or by mint.
 
-Amounts are decimal strings in whole-token units: `"100.00"` is 100 tokens, whatever the mint's decimals. Every amount you send SDP takes this form, and SDP converts it to base units when it builds the transaction. Wallet balance responses return both forms: `amount` in base units and `uiAmount` as a decimal string.
+Send amounts as decimal strings in whole tokens. For example, `"100.00"`
+means 100 tokens. Wallet balances return `amount` in base units and
+`uiAmount` as a decimal string.
 
 ## Associated token accounts
 
-Payments reads and sends SPL tokens only through a wallet's associated token account: the one address derived from the wallet, the mint and the mint's token program (SPL Token or Token-2022). Wallet balances count that account, and transfers, payouts and off-ramp sales spend from it. Tokens in any other token account the wallet owns are left out of wallet balances and can't be sent through Payments. Move them into the associated token account first.
+Payments uses the associated token account for each wallet, mint and token
+program (SPL Token or Token-2022). Move tokens there before spending them.
+Other token accounts don't count toward the displayed balance and can't
+fund transfers, payouts or off-ramp sales.
 
 ## Transfer execution
 
-`POST /v1/payments/transfers/execute` runs the whole transfer on the server. SDP builds the transaction, has the source wallet's custody provider sign it, submits it to your project's cluster, and waits for the cluster to finalize it before it answers.
+With synchronous signing, SDP builds the transfer, asks the custody provider
+to sign, and submits it to your project's cluster. An async-only wallet on
+this path returns `400 BAD_REQUEST` with `details.reason` set to
+`async_custody_required`.
+
+A bring-your-own-key (BYOK) connection that supports provider-submitted
+transfers can send direct SOL and canonical USDC payments. The provider
+submits the transaction. Track the same transfer through approval and
+[check its status](/docs/payments/accept-verification) before marking it paid.
 
 ## Fees and sponsorship
 
-SDP pays the network fee, and the rent for any new recipient token account, on each transfer it signs from a Privy wallet. Those wallets need only the tokens they send, with no SOL for fees. Sponsorship has limits: when the sponsor can't pay, SDP refuses the transfer rather than charge the source wallet. A provider that submits its own transfers pays their fees from its own account, and SDP does not sponsor them.
+For eligible Privy transfers, SDP covers the network fee and rent for a new
+recipient token account. The source wallet needs only the sending token.
+If sponsorship is unavailable, the transfer fails without charging the wallet.
+
+When a custody provider submits the transfer itself, its account covers
+fees. SDP doesn't sponsor these transfers.
 
 ## The transfer data model
 
@@ -55,10 +73,13 @@ An outbound transfer starts at `processing`, and a successful `POST` usually ans
 
 ## Recurring payments
 
-Choose a wallet that supports synchronous signing when you create a schedule or
-change its source wallet. An async-only source returns `400 BAD_REQUEST` with
-`details.reason` set to `async_custody_required`. SDP leaves an existing schedule
-unchanged, even if it still awaits activation.
+Recurring payments require a wallet that supports synchronous signing to
+create a schedule, change its source, activate, collect, resume or cancel an
+on-chain subscription. An async-only source returns `400 BAD_REQUEST` with
+`details.reason` set to `async_custody_required`.
+
+For a schedule still awaiting activation, you can switch to a wallet that
+supports synchronous signing or cancel the schedule without a signature.
 
 Unless you set `firstCollectionAt`, the first collection is due one billing
 period after activation. When you edit an active schedule in place, sending

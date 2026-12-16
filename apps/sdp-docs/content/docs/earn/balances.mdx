@@ -1,11 +1,11 @@
 ---
 module: earn
 title: Balances and earnings
-description: Read a wallet's positions and earnings, find holdings opened outside SDP, and total its balances.
+description: Read positions, earnings and totals, including holdings opened outside SDP.
 ---
 
-`GET /v1/earn/positions` lists a wallet's holdings. The examples use `api` and
-`headers` from the [quickstart](/docs/earn/quickstart):
+Pass `ownerAddress` to `GET /v1/earn/positions` for one wallet's holdings.
+These examples use `api` and `headers` from the [quickstart](/docs/earn/quickstart).
 
 <Tabs items={["TypeScript", "curl"]}>
 <Tab value="TypeScript">
@@ -24,11 +24,15 @@ curl -sS "https://sdp-api-devnet.solana.com/v1/earn/positions?ownerAddress=<wall
 </Tab>
 </Tabs>
 
-Use a position's `id` as the `positionId` when you
-[withdraw](/docs/earn/withdrawals). The
-[position object](/docs/earn/api-overview#position) lists its fields. Without
-`ownerAddress`, the list covers every position your key can see in the
-project. See [position filters](/docs/reference/api/earn/list-earn-core-positions).
+Use the `id` of a [position](/docs/earn/api-overview#position) as `positionId` to
+[withdraw](/docs/earn/withdrawals). Choose one [wallet filter](/docs/reference/api/earn/list-earn-core-positions).
+
+| Filter | Positions returned |
+| --- | --- |
+| `ownerAddress` | One external wallet |
+| `walletId` | One custody wallet, using its SDP `id` (`cwlt_…`) |
+| `sourceType=address` or `sourceType=wallet` | All visible positions of that type |
+| None | All positions your key can see in the project |
 
 Holdings sort by creation time, newest first, then by descending position ID.
 SDP returns `createdAt` in UTC with milliseconds for tracked holdings on
@@ -89,9 +93,9 @@ SDP leaves out a value it can't read live instead of showing zero. See
 
 ## Holdings opened outside SDP
 
-Add `discover=true` to an `ownerAddress` list to include holdings the wallet
-opened outside SDP, in strategies Earn integrates. You withdraw from them the
-same way. `discovery.unavailableStrategyCount` counts strategies SDP couldn't
+Use `discover=true` with either `ownerAddress` or `walletId` to include
+holdings the wallet opened outside SDP in supported strategies. You can
+withdraw from those holdings too. `discovery.unavailableStrategyCount` counts strategies SDP couldn't
 read. Their balances are unknown, not zero. Holdings found this way have no
 purchase history, so their `costBasisKnown` is `false`.
 SDP sorts discovered holdings by the strategy's catalogue timestamp.
@@ -147,10 +151,12 @@ same operation for its state and dates.
 
 ## Activity
 
-`GET /v1/operations?ownerAddress=<wallet-address>` lists the wallet's deposits
-and withdrawals, newest first, each with its current `nextAction`. Always pass
-`ownerAddress`. Unlike the positions list, the operations list leaves out every
-`ownerAddress` operation when you don't filter it. Narrow it with:
+`GET /v1/operations` lists deposits and withdrawals, newest first. By
+default it returns only custody operations. Use `walletId` for one custody
+wallet or `ownerAddress` for an external wallet. You can't combine them.
+
+Each operation includes its current `nextAction`. Use these filters to
+narrow the list.
 
 - `status=active` for everything not yet final, including preparations still
   waiting for a signature or a route choice.
@@ -167,7 +173,6 @@ and withdrawals, newest first, each with its current `nextAction`. Always pass
 - `limit` and `cursor`, set to the previous page's `nextCursor`, to page
   through history.
 
-In full history, an older pending operation can fall past the first page.
-`status=active` filters before paging, so it returns only unfinished operations,
-starting on the first page. See
+Use `status=active` to find pending operations even if newer, completed
+ones fill the first page of history. See
 [activity filters](/docs/reference/api/earn/list-operations).

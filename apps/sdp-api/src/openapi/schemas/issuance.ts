@@ -582,7 +582,7 @@ export const tokenResponseSchema = z
     }),
     metadataAuthority: solanaAddressSchema.nullable().optional().openapi({
       description:
-        "Metadata authority, returned only by GET token with includeMetadataAuthority=true. Read live on-chain when the token has a mint; otherwise the stored metadata authority or stored mint authority. Null when unavailable. RPC failure returns 502 without falling back to stored authority. This read does not authorize signing or change the token.",
+        "Returned with `includeMetadataAuthority=true`. SDP reads the authority on-chain for a mint or uses the stored metadata or mint authority for a draft. Null when unavailable. An RPC failure returns 502.",
     }),
     pauseAuthority: solanaAddressSchema.nullable().optional().openapi({
       description:
@@ -904,7 +904,7 @@ export const updateTokenRequestSchema = updateTokenSchemaBase
   .extend({
     signingCustodyWalletId: withOpenApi(updateTokenSchemaBase.shape.signingCustodyWalletId, {
       description:
-        "Optional exact SDP Wallet ID. On an undeployed pending draft, updates the deployment wallet. After deployment, selects the signer only for this on-chain metadata update and does not change deployment attribution. A request containing only this field after deployment returns 400; include the token changes to apply. Database-only edits need no signer. For on-chain metadata updates, the selected wallet must control the current metadata authority; omission requires exactly one matching in-scope wallet record, otherwise returns 409.",
+        "SDP wallet ID for draft deployment or a single on-chain metadata edit. After deployment, the wallet must control the current metadata authority. An edit leaves the deployment wallet unchanged. Off-chain edits need no signer.",
       example: "cwlt_example",
     }),
     name: withOpenApi(updateTokenSchemaBase.shape.name, {
@@ -976,7 +976,7 @@ export const deployTokenRequestSchema = deployTokenSchemaBase
   .extend({
     authorityCustodyWalletIds: withOpenApi(deployTokenSchemaBase.shape.authorityCustodyWalletIds, {
       description:
-        "Optional exact SDP Wallet IDs for initial metadata, freeze, and permanent-delegate authorities. Omitted roles retain their template defaults. The deployment wallet holds mint authority. Freeze and permanentDelegate require the corresponding token capability. Each selected wallet must be in scope with tokens:write permission; the metadata wallet signs any metadata URI follow-up.",
+        "SDP wallets with `tokens:write` for supported authority roles. Omitted roles use template defaults. The deployment wallet retains mint authority. The metadata wallet signs any URI follow-up.",
       example: {
         metadata: "cwlt_metadata",
         freeze: "cwlt_freeze",

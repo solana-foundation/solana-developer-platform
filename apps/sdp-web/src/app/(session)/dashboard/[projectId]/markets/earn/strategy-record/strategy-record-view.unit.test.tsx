@@ -902,7 +902,7 @@ describe("EarnStrategyRecord", () => {
 
     expect(screen.getByText("1.999999")).toBeTruthy();
     expect(detail("Deposited").textContent).toBe("2.00 USDC");
-    expect(detail("Earned").textContent).toBe("Updating");
+    expect(detail("Net earnings").textContent).toBe("Updating");
     expect(screen.queryByText("Net change")).toBeNull();
     expect(screen.queryByRole("status", { name: "Updating balance…" })).toBeNull();
 
@@ -910,7 +910,7 @@ describe("EarnStrategyRecord", () => {
       balances: { ...balances, positionSummary: positionSummary(holding) },
     });
     view.rerender(recordElement());
-    expect(detail("Earned").textContent).toBe("Updating");
+    expect(detail("Net earnings").textContent).toBe("Updating");
     expect(screen.getByRole("button", { name: /30 seconds/ })).toBeTruthy();
 
     const settled = { ...holding, tokenValue: "2.000001", earned: "0.000001" };
@@ -918,19 +918,42 @@ describe("EarnStrategyRecord", () => {
       balances: { positions: [position(settled)], positionSummary: positionSummary(settled) },
     });
     view.rerender(recordElement());
-    expect(detail("Earned").textContent).toBe("+0.000001 USDC");
+    expect(detail("Net earnings").textContent).toBe("+0.000001 USDC");
     expect(screen.queryByText("Updating")).toBeNull();
     expect(screen.queryByRole("button", { name: /30 seconds/ })).toBeNull();
   });
 
-  it("shows a real sub-cent loss at its reported precision", () => {
+  it("keeps a sub-cent change signed under Net earnings", () => {
     const holding = { tokenValue: "1.999999", costBasis: "2", earned: "-0.000001" };
     mocks.summary = summary({
       balances: { positions: [position(holding)], positionSummary: positionSummary(holding) },
     });
     renderRecord();
-    expect(detail("Net change").textContent).toBe("−0.000001 USDC");
+    expect(detail("Net earnings").textContent).toBe("−0.000001 USDC");
     expect(screen.getByRole("button", { name: /Fees, rounding/ })).toBeTruthy();
+  });
+
+  it("keeps both signs and the available dates in the wallet breakdown", () => {
+    mocks.summary = summary({
+      balances: {
+        positions: [
+          position({ tokenValue: "1199.999999", earned: "-0.000001" }),
+          position({
+            id: "position-2",
+            custodyWalletId: "wallet-2",
+            costBasis: "0",
+            tokenValue: "3.920001",
+            earned: "3.920001",
+            createdAt: "",
+          }),
+        ],
+      },
+    });
+    renderRecord();
+
+    expect(screen.getByText(/^−0\.000001 USDC net earnings since /)).toBeDefined();
+    expect(screen.getByText("+3.920001 USDC net earnings.")).toBeDefined();
+    expect(detail("Net earnings").textContent).toBe("+3.92 USDC");
   });
 
   it("holds the band while the feed reads again, then says a provider's settlement in words", () => {

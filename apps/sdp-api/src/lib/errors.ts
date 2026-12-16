@@ -224,7 +224,7 @@ const DEFAULT_ERROR_MESSAGES: Record<ErrorCode, string> = {
   UNSUPPORTED_CORRIDOR: "Provider does not support this currency corridor",
   // Earn volume caps (ADR 0004)
   VAULT_EXPOSURE_CAP:
-    "This deposit would take SDP's total holdings in the vault past its exposure cap",
+    "This deposit would exceed the vault's exposure cap. Try a smaller amount or wait for capacity. Withdrawals are unaffected.",
   PARTNER_DEPOSIT_LIMIT: "This deposit exceeds the project's rolling allowance",
   AMOUNT_BELOW_RENT_MINIMUM:
     "A SOL amount sent to an address with no account must be at least the rent-exempt minimum",
@@ -424,17 +424,9 @@ export function providerNotConfigured(
   return new AppError("PROVIDER_NOT_CONFIGURED", message, details);
 }
 
-/**
- * ADR 0004 layer 1: the deposit would push SDP-wide holdings in one vault past
- * its cap. A 409 rather than a 400 because nothing about the request is
- * malformed; the vault is full for SDP right now, and the same request may be
- * admissible after other customers exit. Never raised on a withdrawal.
- */
-export function vaultExposureCapExceeded(
-  message?: string,
-  details?: Record<string, unknown>
-): AppError {
-  return new AppError("VAULT_EXPOSURE_CAP", message, details);
+/** Exposure spans tenants. Only the caller's vault may appear in the 409. */
+export function vaultExposureCapExceeded(vaultAddress: string): AppError {
+  return new AppError("VAULT_EXPOSURE_CAP", undefined, { vaultAddress });
 }
 
 /** The project has insufficient rolling capacity for this caller-signed deposit. */

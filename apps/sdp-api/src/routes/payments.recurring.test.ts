@@ -1159,6 +1159,27 @@ describe("Payments routes — recurring", () => {
     ).toEqual({ status: "active" });
   });
 
+  it("keeps a legacy schedule paused when its source only supports async execution", async () => {
+    const payment = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
+    await pauseRecurringPayment(payment.id);
+    const db = getDb(env);
+    await db.execute("UPDATE custody_wallets SET provider = 'fireblocks' WHERE id = ?", [
+      payment.sourceCustodyWalletId,
+    ]);
+    const response = await app.request(
+      `/v1/payments/recurring-payments/${payment.id}/resume`,
+      { method: "POST", headers: RECURRING_HEADERS, body: "{}" },
+      env
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: { code: "BAD_REQUEST", details: { reason: "async_custody_required" } },
+    });
+    expect(
+      await db.queryOne("SELECT status FROM payment_recurring_payments WHERE id = ?", [payment.id])
+    ).toEqual({ status: "paused" });
+  });
+
   it("refuses an async-only wallet before persisting a schedule", async () => {
     const counterpartyId = await seedCounterparty({ externalId: "async_recurring" });
     const counterpartyAccountId = await seedCryptoWalletCounterpartyAccount({

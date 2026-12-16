@@ -2,7 +2,7 @@
 
 import { decimalStringFromNumber, multiplyDecimalAmounts } from "@sdp/payments/decimal";
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
-import type { EarnCorePosition } from "@sdp/types/earn-core";
+import type { EarnCorePosition, EarnCoreStrategy } from "@sdp/types/earn-core";
 import { assertNever, type PaymentsDashboardWallet } from "@sdp/types/payments";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -56,8 +56,46 @@ export function receiptTokensFromStrategies(
   return tokens;
 }
 
-async function readReceiptTokens(): Promise<ReadonlyMap<string, string>> {
-  return receiptTokensFromStrategies(await fetchEarnStrategies());
+/**
+ * The deposit token behind each receipt token, keyed by share mint: the strategy's one deposit
+ * mint. A strategy that takes several has no single token to stand for its shares and is
+ * skipped, as is one without a share mint; the first strategy for a mint wins.
+ *
+ * @param strategies - Discovery's strategies, in order.
+ * @returns Each share mint mapped to its strategy's deposit mint.
+ */
+export function receiptDepositMintsFromStrategies(
+  strategies: readonly { shareMint?: string; depositMints: readonly string[] }[]
+): ReadonlyMap<string, string> {
+  const mints = new Map<string, string>();
+  const seen = new Set<string>();
+  for (const strategy of strategies) {
+    if (!strategy.shareMint || seen.has(strategy.shareMint)) continue;
+    seen.add(strategy.shareMint);
+    const [depositMint, ...others] = strategy.depositMints;
+    if (depositMint && others.length === 0) mints.set(strategy.shareMint, depositMint);
+  }
+  return mints;
+}
+
+/**
+ * Discovery's strategies for the current project, read once for every receipt-token hook. It
+ * shares the default shelf read with `useEarnStrategies` (same key and fetcher), so an Earn page
+ * and the receipt-token marks it draws fetch the catalogue once. Unlike that hook it reads only
+ * where Earn runs. The dashboard scopes the SWR cache per project, so the key needs no project.
+ */
+function useReceiptStrategies(): readonly EarnCoreStrategy[] | undefined {
+  const projectId = useEarnOpenProjectId();
+  const key = projectId ? earnQueryKeys.strategies({ cluster: "environment-default" }) : null;
+  // The options match `useEarnStrategies` and leave dedupe at the dashboard default: a longer
+  // window on this shared key would swallow the holdings shelf's five-minute refresh when this
+  // hook mounts first.
+  const { data } = useSWR(key, () => fetchEarnStrategies(), {
+    keepPreviousData: true,
+    revalidateOnFocus: false,
+  });
+  // `keepPreviousData` would keep the last catalogue after Earn turns off; drop it with the key.
+  return key === null ? undefined : data;
 }
 
 /**
@@ -73,14 +111,26 @@ async function readReceiptTokens(): Promise<ReadonlyMap<string, string>> {
  * @returns Receipt-token mints mapped to their strategy's name.
  */
 export function useEarnReceiptTokens(): ReadonlyMap<string, string> {
-  const projectId = useEarnOpenProjectId();
-  const key = projectId ? earnQueryKeys.receiptTokens(projectId) : null;
-  const { data } = useSWR(key, readReceiptTokens, {
-    revalidateOnFocus: false,
-    dedupingInterval: 10 * 60_000,
-    shouldRetryOnError: false,
-  });
-  return data ?? EMPTY;
+  const strategies = useReceiptStrategies();
+  return useMemo(
+    () => (strategies ? receiptTokensFromStrategies(strategies) : EMPTY),
+    [strategies]
+  );
+}
+
+/**
+ * The deposit token behind each of SDP's Earn receipt tokens, so a receipt token wears its
+ * deposit token's mark as Earn's own pages show a position. Read and emptied as
+ * {@link useEarnReceiptTokens} is.
+ *
+ * @returns Receipt-token mints mapped to their strategy's deposit mint.
+ */
+export function useEarnReceiptDepositMints(): ReadonlyMap<string, string> {
+  const strategies = useReceiptStrategies();
+  return useMemo(
+    () => (strategies ? receiptDepositMintsFromStrategies(strategies) : EMPTY),
+    [strategies]
+  );
 }
 
 /**

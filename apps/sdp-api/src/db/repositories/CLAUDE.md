@@ -64,6 +64,10 @@ Fast scans exclude NULL due hints: retire obsolete hints in bounded
 pages without changing financial status, and leave legacy or parked NULL hints
 to minute recovery.
 
+`earn_customer_routes` stores only which wallet and instrument to observe for
+Customers. Register a watch in the operation write after admission, never on a
+raw build or a replay. Observations cannot create a position or movement.
+
 Submit queues only the exact reviewed transaction. Refresh checks the current
 action ID/version before preparing terms. A prepared withdrawal names its
 route in `terms.selectedOptionId` and lists that option first in
