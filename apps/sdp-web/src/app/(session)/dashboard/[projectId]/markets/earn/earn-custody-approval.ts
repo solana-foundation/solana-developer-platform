@@ -80,5 +80,9 @@ export function custodyApprovalView(
             : undefined,
       } as const;
     }
+    default: {
+      const exhaustive: never = windowState;
+      return exhaustive;
+    }
   }
 }

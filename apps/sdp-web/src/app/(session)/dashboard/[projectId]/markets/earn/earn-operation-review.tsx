@@ -803,6 +803,10 @@ export function CustodyApprovalPrompt({
           )}
         </Callout>
       );
+    default: {
+      const exhaustive: never = view;
+      return exhaustive;
+    }
   }
 }
 

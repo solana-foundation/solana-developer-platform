@@ -59,7 +59,8 @@ function showToast(id: string, shown: EarnSubmissionToast, onDismiss: () => void
       : undefined,
     onDismiss,
   };
-  switch (shown.stage) {
+  const stage = shown.stage;
+  switch (stage) {
     case "moving":
       toast.loading(shown.title, options);
       break;
@@ -72,6 +73,10 @@ function showToast(id: string, shown: EarnSubmissionToast, onDismiss: () => void
     case "final":
       toast[shown.kind](shown.title, options);
       break;
+    default: {
+      const exhaustive: never = stage;
+      throw new Error(`Unknown Earn toast stage: ${exhaustive}`);
+    }
   }
 }
 
