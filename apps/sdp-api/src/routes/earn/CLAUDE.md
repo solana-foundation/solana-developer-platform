@@ -276,11 +276,12 @@ retain `wait` and the same attempt. Refresh never signs, broadcasts or revokes
 prior signed bytes.
 
 Expose `canCancel` from durable operation state and history. It is a state
-capability, not a permission grant. The public route checks `earn.manage` and
-permits cancellation only before any submit has been accepted, with no exposed
-owner transaction outcome unknown. Serialize that barrier against submission
-and retain it across action versions. Pending provider signing and queued
-withdrawals have no public refresh or cancellation path after submit.
+capability. The public route checks `earn.manage`. Discard a preparation only
+before submit and before exposing an owner transaction. Serialize that barrier
+against submission and retain it across action versions. After submit, allow a
+best-effort cancellation request only for `CUSTODY_ASYNC_CANCELLABLE_STATUSES`
+before dispatch or during pending provider approval. A landed queued withdrawal
+cannot be cancelled through the operation. Refresh stays unavailable after submit.
 
 Permission/expiry cleanup remains an internal worker safety mechanism.
 Observation-only attempts never regain broadcast authority. Signed bytes such
@@ -338,6 +339,16 @@ Preserve minimum-slot context from `afterMovementIds`; dashboard balances and
 positions must both observe that context before replacing their paired snapshot.
 Queue escrow and intermediate holdings cannot disappear as zero positions.
 
+The dashboard's `includeCustomerRoutes=true` adds observed owner deposits to
+the project-wide address summary only. Each new preparation watches that
+wallet and instrument, even if unsigned. The cluster cron uses finalized
+balances to update `earn_customer_routes`. A wallet can replace the blockhash.
+Close a pending watch only on a finalized zero from a check started at least
+24 hours after the latest preparation. Retry failed checks.
+A funded watch ends on a finalized exit or handoff to a tracked position.
+The dashboard reads amounts live. A tracked holding wins over a watch.
+A catalogue mismatch leaves only the original instrument unavailable.
+
 Summary totals cover the whole selected scope, not just a position page.
 Unavailable values remain absent; a partial total cannot appear complete.
 Customer drill-down requires explicit owner/position flags. Discovered holdings
@@ -384,7 +395,13 @@ Past expiry, each proof reads floored status once per pool endpoint.
 Direct movement and queued-action signatures share bounded status batches in
 the fast observer. The minute recovery sweep reads one unleased snapshot and
 shares its status, conditional finalized height and expired-absence proof reads
-across the batch. It then acquires the same fenced claims four rows at a time.
+across the batch. A vault movement whose blockhash expired records its first
+finalized miss; a later miss fails it only when every pool endpoint, floored at
+the sweep's finalized slot, misses it with at least two distinct endpoints
+answering (`unsentVerdictsAtFinalized`, one read per endpoint for the batch).
+A single answering endpoint, a status on any endpoint, or an endpoint that
+cannot answer leaves it pending. It
+then acquires the same fenced claims four rows at a time.
 Evidence stays within that invocation and must match the fresh row's exact
 signed transaction; changed state or absence markers invalidate negative
 evidence. Never add signing, rebroadcast or expiry inference to the fast lane:

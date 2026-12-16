@@ -365,7 +365,9 @@ message is safe to replace. A pending or uncertain provider outcome remains
 review and submission. An open custody review renews its action after 25
 seconds while visible. Use the same version-bound Refresh action as route
 selection and pause confirmation until the new terms arrive. Use the prepared
-fee entry to show the Solana network fee and payer. Account rent has its own row.
+fee entry to show the Solana network fee and payer. For an async-only wallet,
+the custody provider sets the fee and the source wallet pays it. Reserve the
+unavailable-quote label for missing quotes. Account rent has its own row.
 
 Definitively failed submissions stay terminal. A new intent needs a new
 deposit or withdrawal request.
@@ -436,8 +438,8 @@ fixed across an ambiguous retry, Max's included; live quotes and balances cannot
 change the retained request. Do not prepare another transaction because an RPC read
 is missing or a signature expired. After an accepted submit, refresh stays
 unavailable. Show Cancel only with `canCancel: true` and management authority.
-Before submission, Cancel discards the preparation. For open async custody
-execution, Cancel requests best-effort cancellation. When `cancelRequestedAt`
+Before submission, Cancel discards the preparation. For async custody,
+Cancel requests best-effort cancellation before dispatch or during pending approval. When `cancelRequestedAt`
 is set, remove the approval prompt and keep polling the same operation until
 it ends. A request can still settle. Cancel does not revoke a landed transaction
 or cancel an onchain withdrawal request.

@@ -193,6 +193,25 @@ export const earnPositionsQuerySchema = z
     }
   });
 
+/** Only the Customers summary may opt in to balances without a tracked position. */
+export const earnDashboardPositionsQuerySchema = earnPositionsQuerySchema
+  .safeExtend({
+    includeCustomerRoutes: booleanFlag
+      .describe(
+        "Dashboard sessions only. Adds the full wallet balance in each strategy watched for this project to the address summary, including funds deposited outside SDP. Leaves the position page unchanged."
+      )
+      .optional(),
+  })
+  .refine(
+    (q) =>
+      !q.includeCustomerRoutes ||
+      (q.sourceType === "address" && q.includeSummary && !q.ownerAddress && !q.afterMovementIds),
+    {
+      path: ["includeCustomerRoutes"],
+      message: "Customer routes require a project-wide address summary",
+    }
+  );
+
 /** A detail read accepts every durable or discovered position ID returned by the list. */
 export const earnPositionParamsSchema = z.object({
   positionId: z.string().min(1).max(1024),

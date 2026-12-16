@@ -236,8 +236,11 @@ The generic ledger claims before spend, binds one immutable external identity,
 and never repeats an uncertain create. Earn reserves exposure before provider
 acceptance and counts it until failure/cancellation or atomic replacement by a
 movement. Successful finalized evidence must match approved economic instructions;
-only provider-declared message transformations are accepted. Recovery never
-rebroadcasts a provider-owned signature.
+only provider-declared message transformations are accepted automatically.
+After finality, [audited Earn review](../ops/fireblocks-byok.md#resolve-a-held-earn-execution)
+can account for a different fee, payer or lifetime with explicit acknowledgement.
+It cannot waive a changed instruction or authority, authorize another request
+or rebroadcast a provider-owned signature.
 
 The security-owner record must explicitly cover program-call execution, Managed
 and BYOK account binding, exposure reservation and cancellation outcomes

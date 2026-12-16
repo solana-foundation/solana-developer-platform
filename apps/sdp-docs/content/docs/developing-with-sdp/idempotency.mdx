@@ -3,7 +3,8 @@ title: Idempotency
 description: Retry mutations safely with Idempotency-Key, especially when moving money.
 ---
 
-Clients time out, connections drop and workers die mid-run. Send an `Idempotency-Key` header so a retry returns the first attempt's answer instead of doing the work twice.
+Send an `Idempotency-Key` with each supported request. Save it before you
+send the request and reuse it if the connection drops.
 
 ```bash title="Terminal"
 curl -X POST https://sdp-api.solana.com/v1/payments/transfers/execute \
@@ -15,7 +16,8 @@ curl -X POST https://sdp-api.solana.com/v1/payments/transfers/execute \
 
 ## Where keys apply
 
-**Required.** These routes move money. A request without a key returns `400 IDEMPOTENCY_KEY_REQUIRED`, and nothing runs.
+These payment routes require a key. Without it, SDP returns
+`400 IDEMPOTENCY_KEY_REQUIRED` before doing any work.
 
 - `POST /v1/payments/transfers/execute`
 - `POST /v1/payments/transfer-batches/execute`
@@ -35,7 +37,8 @@ curl -X POST https://sdp-api.solana.com/v1/payments/transfers/execute \
 
 **Not used.** `POST /v1/payments/transfer-batches/estimate` moves and stores nothing, so it does not read the key.
 
-Modules with their own key handling say so on their pages, and each operation's API reference page lists the `Idempotency-Key` header when the route takes one.
+For other routes, check the `Idempotency-Key` header in the API reference.
+Each route lists its own retry rules.
 
 ## Choosing a key
 
@@ -88,50 +91,94 @@ function backoff(attempt: number, retryAfter?: string | null): Promise<void> {
 }
 ```
 
-Every retry above sends the same body and the same key. Don't change the request to "fix" a retry: a different request under the key is `422 IDEMPOTENCY_KEY_REUSED`.
-
 ## What a retry returns
 
-Access is checked before the key on every request, so a retry passes exactly the checks a new request passes, and a request refused for access never claims the key.
+Reuse the same credential, path, query, body and key. Recipient order in
+a transfer batch and equivalent amounts like `"1.0"` and `"1"` don't matter.
 
-| Situation | Response |
+| What happened | What to do |
 | --- | --- |
-| Same key, same request, original finished | The original status and body, with the response header `Idempotent-Replayed: true`. |
-| Same key, original still running | `409 IDEMPOTENCY_KEY_IN_FLIGHT` with `Retry-After`. Wait, then retry with the same key. |
-| Same key, original never recorded its outcome (it crashed) | Until 15 minutes plus the route's lease have passed since the original was sent (about 16 minutes, or about 20 for transfer batches), `409 IDEMPOTENCY_KEY_IN_FLIGHT` with `Retry-After`, as if it were still running. After that, transfers, transfer batches, recurring payments and `POST /v1/wallets` take over and answer from the record the original wrote, and a payment request cancel runs again. A batch whose original stopped before sending some recipients answers with those recipients `failed`: they were never sent, so send them again with `POST /v1/payments/transfer-batches/{batchId}/retry`. Every other route returns `409 IDEMPOTENCY_KEY_OUTCOME_UNKNOWN` with no `Retry-After`, to this and every later retry with the key: read the resource with `GET` to see whether it ran, then send again with a new key. |
-| Same key, different request or different credential | `422 IDEMPOTENCY_KEY_REUSED`. Nothing runs. |
-| Same key, but the credential has since lost access to the wallet or resource | `403`. The stored response is not returned. |
-| Original was refused with `400`, `401`, `403`, `409` or `429` before it wrote anything | Nothing was stored. Fix the cause and retry with the same key; the request runs again. |
-| A transfer or transfer batch failed after writing its record (for example `400 TRANSACTION_FAILED`, or `409` for a signer mismatch) | Stored: the same error, with `Idempotent-Replayed: true`. After 24 hours the record answers with the same status and code. The key is spent: send the request again with a new key to try again. |
-| A recipient is archived before recurring-payment activation | A fresh activation returns `404` before writing an attempt or signing. A completed activation still replays its saved response. Recovery can confirm saved transactions, but refuses to sign a new step for an unavailable recipient. |
-| A recurring-payment action failed | An action refused before it sent anything leaves the schedule as it was, except that a collection with an unavailable counterparty or account, or an account whose address changed, pauses it with `pausedReason: "destination_unavailable"` and returns `409` without signing. If a cancel sent its transaction and confirming it then failed, SDP keeps the attempt and the schedule stays `canceling` until the attempt is recovered; poll `GET /v1/payments/recurring-payments/{id}`. A `400`, `401`, `403`, `409` or `429` (such as `TRANSACTION_FAILED`) is not stored, and a `5xx` is not replayed, so a same-key retry runs the action again. Any other `4xx`, such as `422 SIGNING_REJECTED` or `404`, is stored and replayed with `Idempotent-Replayed: true` for 24 hours; send a new key to try again sooner. |
-| A recurring-payment action meets another key's unfinished attempt on the schedule | Cancel and collect return `409` (already processing), not stored; read the schedule with `GET`. An interrupted collect finishes on its own from the transaction SDP saved before sending it. Resume sends nothing on chain and commits in one step, so it is never left half-done. An interrupted activate or cancel is resumed in the background from the last step SDP recorded; SDP first reads each step it may already have sent from the chain, and a step is not sent again when the chain shows it landed. An interrupted `PATCH` resumes only when that `PATCH` is retried with its key (see below). A `PATCH` may finish that attempt and then applies its own change. |
-| A keyed recurring-payment cancel, resume or `PATCH` changes nothing (such as canceling a canceled schedule) | It still records its attempt, so a same-key retry, even after 24 hours, is answered from it and never runs over a later change. |
-| Original returned a `5xx` | Once the request commits its resource, the error is stored and replayed. Read current state with `GET` before making a deliberate new request. Before commitment, routes with durable recovery may rerun the same key and recover the original record. A same-key retry of a payment request cancel also runs again, and so does a `POST /v1/wallets` whose provider dedupes on the request ID (see [Creating wallets](#creating-wallets)). |
+| The response was saved | Expect the original status and body with `Idempotent-Replayed: true`. Read the resource with `GET` for its current state. |
+| `409 IDEMPOTENCY_KEY_IN_FLIGHT` | Wait for `Retry-After`, then retry with the same key. |
+| `409 IDEMPOTENCY_KEY_OUTCOME_UNKNOWN` | Check the original outcome with `GET`. This key is blocked until the record expires. |
+| The key was reused with a different request | Restore the original request and credential. Check the endpoint for `422 IDEMPOTENCY_KEY_REUSED` or `409 CONFLICT`. The changed request didn't run. |
+| SDP returned `400`, `401`, `403`, `409` or `429` before writing anything | Fix the cause and retry the unchanged request with the same key. No response was saved. |
 
-"Same request" means the same path, query parameters, body and credential. Recipient order in a transfer batch, and `"1.0"` versus `"1"` for an amount, do not change the request.
+SDP checks access before looking up the key. If you lose wallet access,
+you get `403` even on a replay. A deleted organization or lost production
+access can return `401` or `403`.
 
-Rotation stops the old API key at once, so a request sent under it can't be retried with it: the retry fails with `401 REVOKED_API_KEY`.
+### Interrupted requests
 
-Keys are scoped to the credential that sent them. After API key rotation, the replacement key is a new credential: for 24 hours, a retry with the old `Idempotency-Key` gets `422`. Once the old record expires, that retry can run again and move money. A new `Idempotency-Key` can do the same. Before resending after rotation, read the resource with `GET` (for example, list transfers or read the recurring payment) to learn whether the original ran.
+If the original request stops before recording its outcome, expect
+`IDEMPOTENCY_KEY_IN_FLIGHT` for 15 minutes plus the route's lease. That's
+about 16 minutes from the first request, or 20 for transfer batches.
+After that, retry with the same key.
 
-An organization that has been deleted or has lost production access is refused before the key is read: `401` or `403`, even for a retry of a request that completed.
+- Transfers, batches, recurring payments and wallet creation recover from
+  the original record. For unsent batch rows marked `failed`, use
+  [batch retry](/docs/payments/send-payouts#recovering-from-a-partial-failure).
+- Routes that allow a retry to run again, such as payment request cancellation,
+  can finish the request with the original key.
+- If the route allows neither recovery nor another attempt, the key returns
+  `IDEMPOTENCY_KEY_OUTCOME_UNKNOWN` until expiry. Verify the outcome before
+  starting a new request.
+
+Check the endpoint's `Idempotency-Key` header for its recovery rule.
+
+### API key rotation
+
+Rotation disables the old API key immediately (`401 REVOKED_API_KEY`).
+For 24 hours, the replacement credential gets `422` with the original
+`Idempotency-Key`. After that, even the same key can move money again.
+**Check the original outcome with `GET` before resending under a new
+credential.**
 
 ## Replays are snapshots
 
-A replay returns the response as it was first sent: a transfer stored as `processing` replays as `processing`. To see current state, read the resource with `GET`. Never re-send a request to learn its outcome.
+A saved `processing` response still says `processing` after settlement.
+A saved `5xx` can follow a successful payment. Save the resource ID and
+read the current status with `GET`. A response recovered from the resource
+itself reflects its current state.
 
-This also applies when the response failed after the resource committed: a
-replayed `5xx` does not prove the resource failed. Keep its ID and read its
-current status instead of treating a new key as a recovery action.
+- **Transfers and batches.** After a `5xx`, retry with the same key to recover
+  the record. A recorded failure such as `400 TRANSACTION_FAILED` or a signer
+  mismatch (`409`) replays the error. Only start a new payment after confirming
+  failure. Use `/retry` for failed batch recipients.
+- **Payment request cancellation.** After a `5xx`, retry with the same key.
+- **Other mutations.** Check the endpoint's retry rules. Some routes store
+  the exact `5xx` after committing a change. A new key can repeat the change.
+  For wallet creation, [check the provider first](#creating-wallets).
 
-An answer from the original record (a same-key retry after a `5xx` or the 24-hour window) reflects its current state. A recurring-payment lifecycle action may still be mid-transition; poll `GET /v1/payments/recurring-payments/{id}` until it settles.
+### Recurring payments
 
-An update left `updating` does not finish in the background. Retry its `PATCH` with the same key. Until the interrupted attempt is 15 minutes old, the retry gets `409 IDEMPOTENCY_KEY_IN_FLIGHT` with `Retry-After`. After that, it resumes from the last recorded step without resending one the chain shows landed.
+Poll `GET /v1/payments/recurring-payments/{id}` until the schedule settles.
+A refused attempt usually leaves it unchanged.
+
+| Action | How to recover |
+| --- | --- |
+| Activate | Before signing, an archived recipient returns `404` and a changed account address returns `409`. For a new address, cancel the schedule and create another. Completed activations still replay. Recovery can verify saved transactions but can't sign for an unavailable recipient. |
+| Cancel | If confirmation fails after sending, the schedule stays `canceling`. SDP resumes both cancellation and activation in the background, skipping steps already confirmed on chain. |
+| Collect | SDP resumes from the saved transaction. An unavailable recipient or a changed account address pauses the schedule with `pausedReason: "destination_unavailable"` and returns `409` without signing. |
+| Resume | Resume requires an active recipient at the original address. It commits in one step and sends nothing on chain. |
+| `PATCH` | If stuck in `updating`, retry the same patch with its key. For 15 minutes, expect `409 IDEMPOTENCY_KEY_IN_FLIGHT`. The retry then resumes from the last recorded step and skips confirmed transactions. |
+
+If another key has an unfinished attempt, cancel and collect return `409`.
+Read the schedule. A patch can finish the earlier attempt before applying
+its own change. Cancel, resume and patch record even a no-op, so a replay
+can't overwrite later changes.
+
+For these actions, retry `5xx`, `400`, `401`, `403`, `409` and `429` with
+the same key after fixing the cause. Other `4xx` responses, including
+`422 SIGNING_REJECTED` and `404`, replay for 24 hours. A new attempt
+within that window needs a new key.
 
 ## Retention
 
-Keys are kept for 24 hours after the original request. After that, a same-key retry on most accepted routes starts a new request. On the routes that move money, the record the first attempt wrote still holds its key, so a late retry is answered from that record, or refused if the request differs; a failed transfer answers with the status and code it failed with.
+SDP keeps responses for 24 hours. After that, most routes treat the key as
+new. Money movements keep the key on the original record. With the same
+credential, a late retry returns that record or rejects a changed request.
+A failed transfer returns its original status and error code.
 
 ## Creating wallets
 
@@ -141,11 +188,13 @@ On the providers below, which dedupe on the request ID, a `5xx` is not stored. A
 
 <WalletCreateRetryTable />
 
-On any other provider, a provider failure is stored as `503` for 24 hours. A new key is a new provider request.
+Other providers may create a wallet before SDP gets a response. SDP saves
+provider failures as `503` for 24 hours. If there's no wallet record, even
+a same-key retry after that window can create a second wallet.
 
-An ambiguous `503` may mean the provider created a wallet before SDP received the result. Other providers do not dedupe on the request ID. If SDP wrote no wallet row, a same-key retry after 24 hours can create another wallet. Before retrying with any key, check `GET /v1/wallets` and, if needed, the provider account.
-
-Provider request IDs and recorded-wallet lookups include the credential. After API key rotation and expiry of the 24-hour record, the old `Idempotency-Key` under the new API key becomes a new provider request and can create a second wallet. List wallets and check the provider account first.
+Provider request IDs also depend on your API key. After rotation, the old
+idempotency key can create a new wallet once the stored response expires.
+Check `GET /v1/wallets` and the provider account before retrying.
 
 ## The dashboard and the Postman collection
 
@@ -159,9 +208,8 @@ While a transfer, batch, or schedule remains `pending` or `processing`, Postman 
 
 ## Recommendations
 
-- Send a key on every mutation that accepts one, not only where it is required.
-- Retry timeouts, connection errors and `409 IDEMPOTENCY_KEY_IN_FLIGHT` with backoff, reusing the key.
-- Treat `409 IDEMPOTENCY_KEY_OUTCOME_UNKNOWN` as final for that key: check with `GET`, then use a new key.
-- After a `5xx`, retry with the same key on the routes that move money, and on `POST /v1/wallets` when the provider dedupes on the request ID ([Creating wallets](#creating-wallets)); elsewhere, use a new key.
-- Outside a key rotation, treat `422 IDEMPOTENCY_KEY_REUSED` as a bug in your client: the key was attached to two different operations.
-- Persist the returned resource ID before moving to the next operation, so a restarted worker can resume without guessing.
+- Store the key with the request before sending. Save the resource ID as soon
+  as you receive it.
+- After timeouts, retry with the same key and back off between attempts.
+- Check the current state before starting another operation. Never use a new
+  key to find out whether a payment went through.

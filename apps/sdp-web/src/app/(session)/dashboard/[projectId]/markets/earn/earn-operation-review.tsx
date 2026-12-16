@@ -35,6 +35,7 @@ import {
   formatTokenValue,
   tokenSymbol,
 } from "./earn-format";
+import { useProviderSetsFee } from "./earn-funding-wallets";
 import { EARN_TRANSACTION_MODAL_FRAME } from "./earn-modal";
 import { durableKey, operationKeys } from "./earn-operation-keys";
 import {
@@ -147,6 +148,7 @@ function EarnReviewDialogFrame({
  */
 export function EarnOperationReviewModal({
   operation,
+  position,
   name,
   provider,
   shareMint,
@@ -156,6 +158,7 @@ export function EarnOperationReviewModal({
   onUpdated,
 }: {
   operation: Operation;
+  position?: EarnVaultPosition;
   name: string | undefined;
   provider?: string;
   shareMint: string | undefined;
@@ -178,6 +181,7 @@ export function EarnOperationReviewModal({
     >
       <EarnOperationReview
         operation={operation}
+        position={position}
         onUpdated={onUpdated}
         onDone={onClose}
         onRecover={canAct ? onRecover : undefined}
@@ -241,6 +245,7 @@ export function EarnWithdrawalRecoveryModal({
       {prepared ? (
         <EarnOperationReview
           operation={prepared}
+          position={position}
           onUpdated={update}
           onDone={onClose}
           canAct
@@ -331,6 +336,7 @@ export function useEarnOperationReview(
 /** The same review and signing UI resumes an operation recovered after reload. */
 export function EarnOperationReview({
   operation: initial,
+  position,
   onUpdated,
   onDone,
   onRecover,
@@ -339,6 +345,7 @@ export function EarnOperationReview({
   strategy,
 }: {
   operation: Operation;
+  position?: EarnVaultPosition;
   onUpdated?: (operation: Operation) => void;
   /** Closes the dialog hosting this review. */
   onDone?: () => void;
@@ -398,6 +405,7 @@ export function EarnOperationReview({
       {description ? <p className="text-body text-secondary">{description}</p> : null}
       <EarnOperationTerms
         operation={operation}
+        position={position}
         shareMint={shareMint}
         strategyName={strategy?.name}
       />
@@ -604,10 +612,12 @@ function EarnOperationActionButtons({
  */
 function EarnOperationTerms({
   operation,
+  position,
   shareMint,
   strategyName,
 }: {
   operation: Operation;
+  position?: EarnVaultPosition;
   shareMint: string | undefined;
   strategyName: string | undefined;
 }) {
@@ -656,7 +666,7 @@ function EarnOperationTerms({
           {formatReviewAmount(operation.terms.minimum, shareMint, locale, t)}
         </DetailRow>
       ) : null}
-      <EarnOperationCosts operation={operation} />
+      <EarnOperationCosts operation={operation} position={position} />
     </DetailList>
   );
 }
@@ -751,12 +761,19 @@ export function EarnSwapRouteRow({
  * The network fee and who pays it, then, until submission, that account rent is charged on its
  * own. A route still to be chosen (`select_option`) shows neither.
  */
-export function EarnOperationCosts({ operation }: { operation: Operation }) {
+export function EarnOperationCosts({
+  operation,
+  position,
+}: {
+  operation: Operation;
+  position?: EarnVaultPosition;
+}) {
   const t = useTranslations();
+  const providerSetsFee = useProviderSetsFee(operation, position);
   if (operation.nextAction?.type === "select_option") return null;
   return (
     <>
-      <EarnNetworkFee fees={operation.terms.fees} />
+      <EarnNetworkFee fees={operation.terms.fees} providerSetsFee={providerSetsFee} />
       {operation.status === "prepared" ? (
         <DetailRow label={t("DashboardEarn.core.accountRent")} fit="wrap">
           {t("DashboardEarn.core.accountRentSeparate")}
@@ -897,9 +914,25 @@ function networkFeePayerLabel(kind?: string): MessageKey | undefined {
   }
 }
 
-function EarnNetworkFee({ fees }: { fees: Operation["terms"]["fees"] }) {
+function EarnNetworkFee({
+  fees,
+  providerSetsFee,
+}: {
+  fees: Operation["terms"]["fees"];
+  providerSetsFee: boolean;
+}) {
   const t = useTranslations();
   const locale = useLocale();
+  if (fees === null && providerSetsFee) {
+    return (
+      <DetailRow label={t("DashboardEarn.core.networkFee")} fit="wrap">
+        <span className="block">{t("DashboardEarn.core.providerSetsNetworkFee")}</span>
+        <span className="block text-meta text-secondary">
+          {t("DashboardEarn.core.walletPaysNetworkFee")}
+        </span>
+      </DetailRow>
+    );
+  }
   const networkFee = fees?.find(({ kind }) => networkFeePayerLabel(kind) !== undefined);
   const payer = networkFeePayerLabel(networkFee?.kind);
   if (networkFee !== undefined && payer !== undefined) {

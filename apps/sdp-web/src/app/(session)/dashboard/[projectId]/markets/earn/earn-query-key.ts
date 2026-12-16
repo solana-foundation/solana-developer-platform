@@ -41,8 +41,6 @@ export const earnQueryKeys = {
   customerPositions: () => "dashboard-earn-wallet-position-summary",
   vaultPositions: () => "dashboard-earn-vault-positions",
   fundingWallets: () => "dashboard-earn-funding-wallets",
-  /** SDP's Earn receipt tokens, per project: each project reads its own cluster's catalogue. */
-  receiptTokens: (projectId: string) => ["dashboard-earn-receipt-tokens", projectId] as const,
   /** One custody wallet's Earn holdings, for its receipt-token balance rows. */
   walletHoldings: (projectId: string, custodyWalletId: string) =>
     ["dashboard-earn-wallet-holdings", projectId, custodyWalletId] as const,

@@ -601,6 +601,8 @@
     "holdingsUnavailable": "Holdings are unavailable right now.",
     "holdingsCount": "{count} tokens",
     "holdingsCountSingle": "1 token",
+    "holdingsRange": "{start}–{end} of {total} tokens",
+    "holdingsReceiptValuesUnavailable": "Wallets could not be read, so Earn positions show no value and shares count only priced holdings.",
     "quickActionToken": "Create a draft token",
     "quickActionTokenBody": "Classify it, then deploy.",
     "actionsLabel": "Start something",

@@ -4,6 +4,7 @@ import { WELL_KNOWN_TOKEN_BY_MINT, type WellKnownTokenSymbol } from "@sdp/types/
 import { cn } from "@sdp/ui/cn";
 import Image from "next/image";
 import { useState } from "react";
+import { useEarnReceiptDepositMints } from "@/lib/earn-receipt-tokens";
 import { isRenderableLogoUrl } from "@/lib/token-logo-url";
 
 /**
@@ -49,7 +50,10 @@ const SIZE_STYLES = {
 type TokenMarkSize = keyof typeof SIZE_STYLES;
 
 interface TokenMarkProps {
-  /** Mint address; resolves a well-known token when it matches one. */
+  /**
+   * Mint address; resolves a well-known token when it matches one. An Earn receipt token wears
+   * its strategy's deposit token, as Earn's own pages show a position.
+   */
   mint?: string | null;
   /** Display symbol, used for the monogram when no logo is bundled. */
   symbol?: string | null;
@@ -89,7 +93,10 @@ function resolveMark(
 }
 
 export function TokenMark({ mint, symbol, logoUrl, size = "sm", className }: TokenMarkProps) {
-  const { displaySymbol, logo } = resolveMark(mint, symbol);
+  const depositMint = useEarnReceiptDepositMints().get(mint?.trim() ?? "");
+  const { displaySymbol, logo } = resolveMark(depositMint ?? mint, symbol);
+  // A receipt token's own metadata image describes the receipt, not its deposit token.
+  const issuerLogoUrl = depositMint ? undefined : logoUrl;
   const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null);
 
   const { box, text, px } = SIZE_STYLES[size];
@@ -109,7 +116,7 @@ export function TokenMark({ mint, symbol, logoUrl, size = "sm", className }: Tok
     );
   }
 
-  if (logoUrl && isRenderableLogoUrl(logoUrl) && failedLogoUrl !== logoUrl) {
+  if (issuerLogoUrl && isRenderableLogoUrl(issuerLogoUrl) && failedLogoUrl !== issuerLogoUrl) {
     return (
       <span
         className={cn(
@@ -121,10 +128,10 @@ export function TokenMark({ mint, symbol, logoUrl, size = "sm", className }: Tok
       >
         {/* biome-ignore lint/performance/noImgElement: issuer-supplied external logo URL; next/image can't be configured for arbitrary hosts. */}
         <img
-          src={logoUrl}
+          src={issuerLogoUrl}
           alt=""
           className="h-full w-full object-cover"
-          onError={() => setFailedLogoUrl(logoUrl)}
+          onError={() => setFailedLogoUrl(issuerLogoUrl)}
         />
       </span>
     );

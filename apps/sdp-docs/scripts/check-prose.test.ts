@@ -19,6 +19,35 @@ describe("prose checks", () => {
     ]);
   });
 
+  it("checks generated descriptions and responses but skips lists of field values", () => {
+    const words = "word ".repeat(81).trim();
+    const source = [
+      "---",
+      "apiReference: true",
+      `description: ${"a".repeat(131)}`,
+      "---",
+      "",
+      `- **\`country\`** · \`string\` · one of ${"`US`, ".repeat(81)}`,
+      "",
+      `  ${words}`,
+      "",
+      `- **\`400\`** ${words}`,
+    ].join("\n");
+    assert.deepEqual(inspectProse(source), [
+      { line: 1, message: "description has 131 characters (max 130)" },
+      { line: 8, message: "paragraph has 81 words (max 80)" },
+      { line: 10, message: "paragraph has 82 words (max 80)" },
+    ]);
+  });
+
+  it("checks each table cell separately", () => {
+    const words = "word ".repeat(80).trim();
+    const source = `| One | Two |\n| --- | --- |\n| ${words} | ${words} more |`;
+    assert.deepEqual(inspectProse(source), [
+      { line: 3, message: "table cell has 81 words (max 80)" },
+    ]);
+  });
+
   it("checks paragraphs with source line numbers while ignoring code", () => {
     const words = Array.from({ length: 81 }, () => "word").join(" ");
     const source = `---\ntitle: Example\n---\n\n${words}\n\n\`\`\`text\n${words}\n\`\`\`\n`;

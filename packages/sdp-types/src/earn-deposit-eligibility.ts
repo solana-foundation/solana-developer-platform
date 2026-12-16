@@ -39,7 +39,7 @@ export const earnDepositEligibilitySchema = z
       .array(z.string())
       .optional()
       .describe(
-        "Requested funding mints with a recent Jupiter route into the deposit token. Dashboard only. Preparation checks the actual amount and transaction."
+        "Dashboard only. Lists requested funding mints whose compact 100-unit mainnet deposit fits with the applicable payer, venues and custody byte allowance. SDP caches availability for 30 seconds per vault, mint, sponsorship mode and byte allowance. An unreadable table omits only routes that depend on it. Preparation simulates the actual amount."
       ),
   })
   .refine((verdict) => !verdict.eligible || verdict.restriction === undefined);

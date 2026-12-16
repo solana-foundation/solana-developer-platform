@@ -514,13 +514,8 @@ describe("wallet position reads", () => {
       totalsByStrategy: [{ provider: "kamino", positions: [{ id: "p1" }] }],
       totalsByToken: [{ tokenMint: USDC, tokenValue: "3.15" }],
     });
-    expect(fetch).toHaveBeenCalledOnce();
-    expect(fetch).toHaveBeenCalledWith(
-      expect.stringMatching(/sourceType=address/),
-      expect.any(Object)
-    );
-    expect(fetch).toHaveBeenCalledWith(
-      expect.stringMatching(/includePositions=true/),
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      "/api/dashboard/markets/earn/positions?sourceType=address&includeSummary=true&includeOwnerAddresses=true&includePositions=true&includeCustomerRoutes=true&limit=1",
       expect.any(Object)
     );
   });
