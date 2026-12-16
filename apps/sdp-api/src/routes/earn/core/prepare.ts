@@ -26,7 +26,7 @@ import {
   findEarnProviderId,
 } from "@sdp/types/provider-access";
 import { SOL_DECIMALS, SOL_MINT } from "@sdp/types/well-known-tokens";
-import { getBase64Encoder, isAddress } from "@solana/kit";
+import { getBase64Encoder, isAddress, type Slot } from "@solana/kit";
 import { getDb } from "@/db/client";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
 import {
@@ -62,7 +62,7 @@ import { type AppContext, requireEarnStrategyForCaller } from "@/routes/earn/con
 import { assertVaultDepositAdmissible } from "@/routes/earn/handlers/admission";
 import { resolveDepositSwapRequest } from "@/routes/earn/handlers/shared";
 import { resolveEarnCustodyWallet } from "@/routes/earn/wallet-scope";
-import { operationSuccess } from "@/routes/operations/response";
+import { operationSuccess, preparedOperationSuccess } from "@/routes/operations/response";
 import { logVendorCallFailure } from "@/runtime/vendor-calls";
 import {
   CustodyRuntimeTargets,
@@ -261,6 +261,11 @@ export async function authorizeStoredEarnWithdrawal(
   };
 }
 
+/** The pricing slot is response context for this build only. */
+interface PreparedEarnAction extends PreparedOperationAction {
+  signingSlot?: Slot;
+}
+
 /** Price only the final message, including any compact retry and its resolved signer seats. */
 async function preparedTransactionAction(
   source: EarnStrategySource,
@@ -268,7 +273,7 @@ async function preparedTransactionAction(
   terms: OperationTerms,
   fee: VaultFeeMode | undefined,
   kind: "earn.strategy_transaction" | "earn.queued_transaction"
-): Promise<PreparedOperationAction> {
+): Promise<PreparedEarnAction> {
   const { transaction, lastValidBlockHeight, feeMode } =
     "unsignedTransaction" in built
       ? {
@@ -287,13 +292,15 @@ async function preparedTransactionAction(
     terms.fees = null;
     return { nextAction: { type: "submit" }, terms, buildRef: { kind, id: built.id } };
   }
+  let signingSlot: Slot | undefined;
   const startedAt = Date.now();
   try {
-    const { fee } = await getTransactionNetworkFee(
+    const { fee, contextSlot } = await getTransactionNetworkFee(
       createClusterRpc({ timeoutMs: 2_000 }),
       Uint8Array.from(getBase64Encoder().encode(transaction)),
       "confirmed"
     );
+    if (source.wallet === null) signingSlot = contextSlot;
     terms.fees = [
       {
         kind: OPERATION_NETWORK_FEE_KIND[feeMode],
@@ -309,6 +316,7 @@ async function preparedTransactionAction(
     });
   }
   return {
+    signingSlot,
     nextAction:
       source.wallet === null
         ? {
@@ -366,7 +374,7 @@ async function strategySigning(
 async function prepareDepositAction(
   c: AppContext,
   resolved: AuthorizedEarnDeposit
-): Promise<PreparedOperationAction> {
+): Promise<PreparedEarnAction> {
   const { actor, intent, source, strategy } = resolved;
   const context = preparationContext(actor);
   assertCustodyWalletExecutable(source);
@@ -578,7 +586,7 @@ async function prepareWithdrawalAction(
   c: AppContext,
   resolved: AuthorizedEarnWithdrawal,
   wanted?: WithdrawalRouteRequest
-): Promise<PreparedOperationAction> {
+): Promise<PreparedEarnAction> {
   const { intent, source } = resolved;
   const position = requireWithdrawalPosition(resolved.position);
   const amounts = await withdrawalAmounts(c, resolved, position);
@@ -670,7 +678,7 @@ async function buildRecoveryAction(
   position: WithdrawalPosition,
   selected: PreparedStrategyWithdrawalChoice,
   terms: OperationTerms
-): Promise<PreparedOperationAction> {
+): Promise<PreparedEarnAction> {
   const { intent, source, actor } = resolved;
   if (
     (selected.recovery === undefined && selected.currentRedemptionRelease === undefined) ||
@@ -717,7 +725,7 @@ async function buildSelectedWithdrawalAction(
   amounts: WithdrawalAmounts,
   selected: PreparedStrategyWithdrawalChoice,
   terms: OperationTerms
-): Promise<PreparedOperationAction> {
+): Promise<PreparedEarnAction> {
   const { source, actor } = resolved;
   const context = preparationContext(actor);
   const queuedPosition = withdrawalAdapterPosition(position, source);
@@ -774,7 +782,7 @@ export async function prepareEarnStrategyAction(
   c: AppContext,
   resolved: AuthorizedEarnPreparation,
   wanted?: WithdrawalRouteRequest
-): Promise<PreparedOperationAction> {
+): Promise<PreparedEarnAction> {
   switch (resolved.kind) {
     case "earn.deposit":
       return prepareDepositAction(c, resolved);
@@ -838,7 +846,7 @@ async function recordPreparedOperation(
   c: AppContext,
   resolved: AuthorizedEarnPreparation,
   claim: EarnIdempotencyClaim,
-  prepared: PreparedOperationAction
+  prepared: PreparedEarnAction
 ): Promise<Response> {
   const result = await createOperationsService(c.env).prepare(resolved.actor, {
     intent: resolved.intent,
@@ -850,7 +858,7 @@ async function recordPreparedOperation(
   switch (result.kind) {
     case "created":
       markIdempotencyCommitted(c);
-      return operationSuccess(c, { operation: result.operation }, 202);
+      return preparedOperationSuccess(c, result.operation, prepared.signingSlot);
     // Lost the insert race to a same-key request.
     case "replayed":
       return answerFromRecord(c, earnOperationAnswer(c, resolved.actor, result.record));

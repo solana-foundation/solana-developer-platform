@@ -9,6 +9,7 @@ import { withOpenApi } from "@/openapi/schemas/base";
 import {
   EARN_OPERATION_EXAMPLES,
   operationResponseExample,
+  preparedOperationResponseExample,
 } from "@/openapi/schemas/earn-operation-examples";
 import {
   emptyOperationBodySchema,
@@ -88,7 +89,10 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     cancel: withOpenApi(emptyOperationBodySchema, { example: {} }),
   };
   for (const action of ["submit", "refresh", "cancel"] as const) {
-    const response = operationResponseExample(EARN_OPERATION_EXAMPLES[action], publicOnly);
+    const response =
+      action === "refresh"
+        ? preparedOperationResponseExample(EARN_OPERATION_EXAMPLES.refresh, publicOnly)
+        : operationResponseExample(EARN_OPERATION_EXAMPLES[action], publicOnly);
     const errors = earnErrorResponses([400, 401, 403, 404, 409, 422, 429, 500, 501, 503]);
     if (action === "submit") {
       errors[400].description =

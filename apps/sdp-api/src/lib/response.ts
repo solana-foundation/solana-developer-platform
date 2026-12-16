@@ -35,10 +35,16 @@ function jsonSafe<T>(value: T): T {
 /**
  * Send a successful JSON response
  */
-export function success<T>(c: Context<{ Bindings: Env }>, data: T, status = 200) {
+export function success<T>(
+  c: Context<{ Bindings: Env }>,
+  data: T,
+  status = 200,
+  metadata?: Record<string, unknown>
+) {
   const response: SuccessResponse<T> = {
     data,
     meta: {
+      ...metadata,
       requestId: c.get("requestId"),
       timestamp: new Date().toISOString(),
     },

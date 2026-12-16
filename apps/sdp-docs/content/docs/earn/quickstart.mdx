@@ -85,9 +85,16 @@ return an existing operation. See [deposit limits](/docs/earn/deposits#project-l
         "expiresAt": null
       }
     }
+  },
+  "meta": {
+    "signingBlock": { "height": "312345578", "blockTime": "2026-11-20T15:00:00.000Z" }
   }
 }
 ```
+
+At the sampled block, this transaction had 100 blocks left to land.
+`meta.signingBlock.blockTime` is the UTC time of that block. A replay can
+return the original sample.
 
 Review `terms` before signing. If someone else owns the wallet, show them
 the terms first. `estimate` is the quoted number of shares. A `null` estimate

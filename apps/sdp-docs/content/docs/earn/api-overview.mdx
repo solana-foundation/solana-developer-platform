@@ -120,6 +120,9 @@ SDP leaves out a live value it can't read instead of showing zero. See
 ## Operation
 
 An operation tracks a deposit or withdrawal. Use `GET` to read its latest state.
+When you prepare an owner-signed transaction, the response can include the
+[block height and UTC time at preparation](/docs/earn/integration-details#next-actions)
+in `meta.signingBlock`.
 
 ```json title="Operation (trimmed)"
 {

@@ -439,6 +439,7 @@ beforeEach(async () => {
   vi.resetAllMocks();
   spyOnFlowBoundaries();
   clusterRpc.answer("getFeeForMessage", { context: { slot: 40 }, value: 5_001 });
+  clusterRpc.answer("getBlock", { blockHeight: 35, blockTime: 1_700_000_000 });
   // Chain observations are this suite's boundary: nothing is seen landing or expiring.
   vi.spyOn(observationRpc, "createOperationObservationRpc").mockReturnValue({
     confirmedHeight: async () => 50n,
@@ -2400,6 +2401,7 @@ describe("Earn core operation HTTP flow", () => {
       nextAction: { type: "submit" },
       terms: { fees: null, providerFee: { mint: TOKEN, value: "0.000004" } },
     });
+    expect(clusterRpc.calls.filter(({ method }) => method === "getBlock")).toHaveLength(0);
     expect(mocks.build.mock.calls[0]?.[1].fee?.kind).toBe("provider-executed");
     expect(clusterRpc.calls.filter(({ method }) => method === "getFeeForMessage")).toHaveLength(0);
   });
@@ -2419,6 +2421,19 @@ describe("Earn core operation HTTP flow", () => {
     expect(clusterRpc.calls.filter(({ method }) => method === "getFeeForMessage")).toHaveLength(1);
   });
 
+  it("returns the priced transaction when its signing block is unavailable", async () => {
+    clusterRpc.answer("getBlock", null);
+    const response = await request("earn/deposit", "POST", depositBody("10"), "no-block");
+    expect(response.status).toBe(202);
+    const body = await response.json();
+    expect(body).not.toHaveProperty("meta.signingBlock");
+    expect(body).toMatchObject({
+      data: {
+        operation: { nextAction: { type: "sign_transaction", lastValidBlockHeight: "100" } },
+      },
+    });
+  });
+
   it("prepares and submits with only an API key and owner signature, without registering a wallet", async () => {
     const operation = await prepare();
     expect(operation.status).toBe("prepared");
@@ -2432,6 +2447,10 @@ describe("Earn core operation HTTP flow", () => {
       { strategyId, source: { ownerAddress: owner }, amount: { mint: TOKEN, value: "10" } },
       "prepare-one"
     );
+    expect(await replay.clone().json()).toMatchObject({
+      meta: { signingBlock: { height: "35", blockTime: "2023-11-14T22:13:20.000Z" } },
+    });
+    expect(clusterRpc.calls.filter(({ method }) => method === "getBlock")).toHaveLength(1);
     expect((await readOperation(replay)).id).toBe(operation.id);
     expect(mocks.build).toHaveBeenCalledTimes(1);
     expect(clusterRpc.calls.filter(({ method }) => method === "getFeeForMessage")).toEqual([
@@ -3889,7 +3908,11 @@ describe("Earn core operation HTTP flow", () => {
       [positionId, tenant.org.id, tenant.project.id, owner, VAULT, SHARE, TOKEN]
     );
     const body = { positionId, amount: { kind: "shares", value: "10" } };
+    clusterRpc.answer("getBlock", { blockHeight: 36, blockTime: null });
     const prepared = await request("earn/withdraw", "POST", body, "withdraw-one");
+    expect(await prepared.clone().json()).toMatchObject({
+      meta: { signingBlock: { height: "36", blockTime: null } },
+    });
     expect(prepared.status, await prepared.clone().text()).toBe(202);
     const { id } = await readOperation(prepared);
     await expireIdempotencyKey("withdraw-one");

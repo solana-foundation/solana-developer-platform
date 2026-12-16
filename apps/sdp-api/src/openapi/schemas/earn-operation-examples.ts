@@ -3,6 +3,7 @@ import {
   type Operation,
   operationResponseSchema,
   operationsPageSchema,
+  signingBlockSchema,
 } from "@sdp/types/operations";
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { successResponseSchema, withOpenApi } from "./base";
@@ -270,4 +271,31 @@ export function operationResponseExample(
   return successResponseSchema(
     withOpenApi(operationResponseSchema, { example: { operation: example }, description })
   );
+}
+
+/** Only a fresh preparation can sample the block used to price its signing action. */
+export function preparedOperationResponseExample(example: Operation, publicOnly: boolean) {
+  const response = operationResponseExample(example, publicOnly);
+  const action = example.nextAction;
+  const meta = response.shape.meta.extend({
+    signingBlock: signingBlockSchema
+      .optional()
+      .describe(
+        "Block used to price an owner-signed transaction. Omitted if unavailable. A cached replay returns the original sample."
+      ),
+  });
+  return response.extend({
+    meta: withOpenApi(meta, {
+      example: {
+        requestId: "req_example",
+        timestamp: example.updatedAt,
+        ...(action?.type === "sign_transaction" && {
+          signingBlock: {
+            height: (BigInt(action.lastValidBlockHeight) - 100n).toString(),
+            blockTime: example.updatedAt,
+          },
+        }),
+      },
+    }),
+  });
 }

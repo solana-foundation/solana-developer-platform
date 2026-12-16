@@ -14,6 +14,7 @@ import {
 import {
   EARN_OPERATION_EXAMPLES,
   operationResponseExample,
+  preparedOperationResponseExample,
 } from "@/openapi/schemas/earn-operation-examples";
 import {
   earnDashboardDiscoveryQuerySchema,
@@ -165,7 +166,9 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
         202: {
           description:
             "On a replay, read the latest operation before following [`nextAction`](/docs/earn/integration-details#next-actions). Sign with the owner's wallet for `sign_transaction`. For `submit`, omit `signedTransaction`.",
-          content: jsonContent(response),
+          content: jsonContent(
+            preparedOperationResponseExample(EARN_OPERATION_EXAMPLES[direction], publicOnly)
+          ),
         },
         400: {
           description:

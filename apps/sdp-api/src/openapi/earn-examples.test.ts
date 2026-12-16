@@ -299,7 +299,15 @@ describe("Earn guide examples", () => {
     expect(EARN_OPERATION_EXAMPLES.deposit).toMatchObject(
       example("api-overview", "Operation (trimmed)")
     );
-    expect({ data: { operation: EARN_OPERATION_EXAMPLES.deposit } }).toMatchObject(
+    const response = createOpenApiDocument().paths["/v1/earn/deposit"]?.post?.responses?.["202"];
+    const field = z.object({ example: z.json() });
+    const envelope = z.object({ properties: z.object({ data: field, meta: field }) });
+    const published = z
+      .object({
+        content: z.object({ "application/json": z.object({ schema: envelope }) }),
+      })
+      .parse(response).content["application/json"].schema.properties;
+    expect({ data: published.data.example, meta: published.meta.example }).toMatchObject(
       example("quickstart", "202 response (trimmed)")
     );
   });

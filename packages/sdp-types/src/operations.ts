@@ -3,6 +3,7 @@ import { SDP_ENVIRONMENTS } from "./api-keys";
 import { EARN_SWAP_MAX_SLIPPAGE_BPS, EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES } from "./earn";
 import { EARN_WITHDRAWAL_SETTLEMENTS } from "./earn-withdrawal-routes";
 import { normalizeDecimalString } from "./idempotency";
+import { utcTimestampSchema } from "./timestamps";
 
 /** A tab advertises the optional response fields its operation reader accepts. */
 export const OPERATION_FEATURES_HEADER = "sdp-operation-features";
@@ -394,6 +395,18 @@ export function preparedWithdrawalOption(
   const [only, ...others] = terms.options;
   return only !== undefined && others.length === 0 ? only : null;
 }
+
+/** The confirmed block used to price an owner-signed preparation. */
+export const signingBlockSchema = z.object({
+  height: z
+    .string()
+    .regex(/^\d+$/)
+    .describe("Confirmed block height when SDP priced the transaction."),
+  blockTime: utcTimestampSchema
+    .nullable()
+    .describe("Estimated production time of this block in UTC, if available."),
+});
+export type SigningBlock = z.infer<typeof signingBlockSchema>;
 
 /** The next explicit action; preparing or reading it never initiates signing. */
 export const operationNextActionSchema = z.discriminatedUnion("type", [

@@ -41,7 +41,7 @@ import {
 } from "@/services/operations.service";
 import type { Env } from "@/types/env";
 import { approvalDeadlines } from "./approval-deadlines";
-import { operationSuccess } from "./response";
+import { operationSuccess, preparedOperationSuccess } from "./response";
 import {
   emptyOperationBodySchema as emptyBody,
   operationIdParamsSchema as paramsSchema,
@@ -272,7 +272,7 @@ operations.post(
       evidence
     );
     markIdempotencyCommitted(c);
-    return operationSuccess(c, { operation }, 202);
+    return preparedOperationSuccess(c, operation, prepared.signingSlot);
   }
 );
 

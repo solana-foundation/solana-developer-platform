@@ -28,6 +28,16 @@ current `actionId` and `version` to `/v1/operations/{operationId}/submit`
 or `/v1/operations/{operationId}/refresh`.
 Refresh replaces both values. A different caller or a stale pair returns `409`.
 
+When a deposit, withdrawal or refresh returns a transaction to sign, its
+response can include `meta.signingBlock`. Subtract its `height` from
+`nextAction.lastValidBlockHeight` to see how many blocks remained when SDP
+priced the transaction. The last valid height is inclusive.
+
+`blockTime` is the sampled block's estimated production time in UTC
+and can be `null`. If the block lookup fails, SDP omits the sample. A cached
+replay keeps the original sample. For a live height, use Solana
+`getBlockHeight` at `confirmed` commitment.
+
 For `sign_transaction`, send the signed transaction to `/submit`. If the
 wallet already broadcast it, use the same signed bytes so SDP can track it.
 Never prepare a replacement just because the status is still `prepared`.
