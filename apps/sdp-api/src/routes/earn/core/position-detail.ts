@@ -75,13 +75,15 @@ const DEPOSIT_FUNDING_READ_LIMIT = 50;
 
 /**
  * The stablecoin every recorded deposit into a tracked holding was swapped from, or null. A
- * history longer than the read suggests nothing, since an older deposit could disagree.
+ * discovered holding has no recorded deposits, and a history longer than the read suggests
+ * nothing, since an older deposit could disagree.
  */
 async function suggestPayoutMint(
   c: AppContext,
-  row: Pick<EarnReadablePositionRow, "id" | "organization_id" | "environment" | "token_mint">
+  row: Pick<EarnReadablePositionRow, "id" | "organization_id" | "environment" | "token_mint">,
+  discovered: boolean
 ): Promise<string | null> {
-  if (row.token_mint === null) return null;
+  if (discovered || row.token_mint === null) return null;
   const fundingMints = await createOperationsRepository(getDb(c.env)).readDepositFundingMints({
     organizationId: row.organization_id,
     environment: row.environment,
@@ -202,7 +204,7 @@ export async function readEarnPosition(
     strategyIds: earnStrategyIdsByInstrument(strategies),
     principal: settledPrincipalOf(principals, row.id),
   });
-  if (!discovered) position.suggestedPayoutMint = await suggestPayoutMint(c, row);
+  position.suggestedPayoutMint = await suggestPayoutMint(c, row, discovered);
   if (balanceContext) {
     position.balanceReadContext = {
       afterMovementIds: balanceContext.afterMovementIds,
