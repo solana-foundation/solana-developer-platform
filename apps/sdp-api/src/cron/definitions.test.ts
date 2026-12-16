@@ -38,7 +38,7 @@ describe("CRON_DEFINITIONS", () => {
         "reconcile-earn-vault-movements",
         "refresh-earn-metrics",
         "refresh-earn-customer-routes",
-        "observe-earn-owner-deposits",
+        "observe-earn-owner-transactions",
         "track-pending-withdrawals",
         "track-pending-deposits",
         "poll-rings-indexing",

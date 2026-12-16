@@ -381,19 +381,19 @@ export const EARN_CUSTOMER_ROUTE_TRANSITIONS = {
 } as const satisfies Record<EarnCustomerRouteStatus, readonly EarnCustomerRouteStatus[]>;
 
 /** Receipt retries resume the same pass, even across the 24-hour deadline. */
-export const EARN_DEPOSIT_RECEIPT_STATUSES = ["receipt", "final_receipt", "awaiting_time"] as const;
-export const EARN_DEPOSIT_SCAN_STATUSES = [
+export const EARN_OWNER_RECEIPT_STATUSES = ["receipt", "final_receipt", "awaiting_time"] as const;
+export const EARN_OWNER_SCAN_STATUSES = [
   "ready",
   "paging",
   "final_pass",
-  ...EARN_DEPOSIT_RECEIPT_STATUSES,
+  ...EARN_OWNER_RECEIPT_STATUSES,
   "completed",
 ] as const;
-export type EarnDepositScanStatus = (typeof EARN_DEPOSIT_SCAN_STATUSES)[number];
+export type EarnOwnerTransactionScanStatus = (typeof EARN_OWNER_SCAN_STATUSES)[number];
 
 const historyPage = { more: "paging", exhausted: "ready", match: "receipt" } as const;
 const finalReceipt = { rejected: "final_pass", verified: "completed" } as const;
-export const EARN_DEPOSIT_SCAN_TRANSITIONS = {
+export const EARN_OWNER_SCAN_TRANSITIONS = {
   ready: { ...historyPage, deadline: "final_pass" },
   paging: historyPage,
   receipt: { rejected: "paging", verified: "completed" },
@@ -406,7 +406,10 @@ export const EARN_DEPOSIT_SCAN_TRANSITIONS = {
   final_receipt: finalReceipt,
   awaiting_time: finalReceipt,
   completed: {},
-} as const satisfies Record<EarnDepositScanStatus, Record<string, EarnDepositScanStatus>>;
+} as const satisfies Record<
+  EarnOwnerTransactionScanStatus,
+  Record<string, EarnOwnerTransactionScanStatus>
+>;
 
 export const EARN_VAULT_MOVEMENT_STATUSES = [
   "pending",

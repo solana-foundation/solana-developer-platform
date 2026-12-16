@@ -33,7 +33,7 @@ interface CustomerReading {
 }
 
 /**
- * Held for customers as the dollar total reads: a sum that leaves other currencies out says so
+ * Wallet holdings as the dollar total reads: a sum that leaves other currencies out says so
  * behind its (i), as a wallet's total says what it excludes (`UnpricedHoldingsHint`).
  */
 function heldReading(
@@ -41,14 +41,18 @@ function heldReading(
   t: ReturnType<typeof useTranslations>,
   locale: string
 ): CustomerReading {
-  const label = t("DashboardMarkets.customers.heldForCustomers");
+  const label = t("DashboardMarkets.customers.walletHoldings");
   switch (held.status) {
     case "read":
       return {
         id: "held",
         label,
         value: formatUsd(held.value, locale),
-        hint: held.leavesOut ? t("DashboardMarkets.customers.heldExcludesHint") : undefined,
+        hint: t(
+          held.leavesOut
+            ? "DashboardMarkets.customers.heldExcludesHint"
+            : "DashboardMarkets.customers.walletHoldingsHint"
+        ),
       };
     case "unread":
       return {

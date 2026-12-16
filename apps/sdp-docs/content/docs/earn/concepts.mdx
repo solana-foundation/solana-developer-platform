@@ -114,8 +114,8 @@ wallet in the selected strategy. If the wallet holds two strategies and your
 project prepared a deposit only for the first, Customers shows only the first.
 Withdrawing from the second through SDP doesn't add it to Customers.
 
-The balance includes all funds in the selected strategy, including earlier
-deposits and funds added outside SDP. An existing balance can appear even if
+**Wallet holdings** includes all funds in the selected strategy, including
+earlier deposits and funds added outside SDP. An existing balance can appear even if
 the owner never signs.
 
 Earn keeps checking after the original blockhash expires. Checks get less
@@ -128,6 +128,8 @@ any app removes the holding when Earn reads zero. The wallet disappears when
 its last holding closes.
 
 A balance alone can't establish cost basis or earnings. Use
-`POST /v1/operations/{operationId}/submit` for transaction history. If the
-[wallet broadcasts the deposit](/docs/earn/deposits#broadcast-from-your-wallet),
-Earn can also record it after verifying the finalized transaction.
+`POST /v1/operations/{operationId}/submit` for transaction history. Earn can
+also record a wallet-broadcast
+[deposit](/docs/earn/deposits#broadcast-from-your-wallet) or
+[instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
+after verifying the finalized transaction.

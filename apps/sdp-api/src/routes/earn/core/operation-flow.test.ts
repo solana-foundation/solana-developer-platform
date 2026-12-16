@@ -84,9 +84,9 @@ import type { CustodyWalletRef } from "@/services/custody/signing/custody-runtim
 import { admissionCheck } from "@/services/custody/signing/signer-admission";
 import * as depositEligibility from "@/services/earn/deposit-eligibility";
 import * as executionRegistry from "@/services/earn/execution-registry";
-import { observeOwnerDeposits } from "@/services/earn/observe-owner-deposits";
+import { observeOwnerTransactions } from "@/services/earn/observe-owner-transactions";
 import * as observationRpc from "@/services/earn/operation-observation-rpc";
-import * as ownerReceipts from "@/services/earn/owner-deposit-receipt";
+import * as ownerReceipts from "@/services/earn/owner-transaction-receipt";
 import * as partnerDepositLimits from "@/services/earn/partner-deposit-limits";
 import * as strategyMint from "@/services/earn/strategy-mint";
 import type {
@@ -773,9 +773,9 @@ describe("Earn customer balances", () => {
   }
 
   const observe = () =>
-    runWithSystemDatabaseIdentity("cron:observe-earn-owner-deposits", () =>
+    runWithSystemDatabaseIdentity("cron:observe-earn-owner-transactions", () =>
       runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
-        observeOwnerDeposits(env)
+        observeOwnerTransactions(env)
       )
     );
 
@@ -904,6 +904,194 @@ describe("Earn customer balances", () => {
     }
   );
 
+  async function externalWithdrawal() {
+    await externalDeposit(false);
+    await observe();
+    balance = "10";
+    shares = "9";
+    mocks.withdrawalEnabled = true;
+    const db = getDb(env);
+    const position = await db.queryOne<{ id: string }>("SELECT id FROM earn_positions");
+    if (!position) throw new Error("Missing funded owner position");
+    const build = generateEarnWalletTransactionId();
+    vi.spyOn(walletTransactions, "generateEarnWalletTransactionId").mockReturnValueOnce(build);
+    const memo = vaultExecution.vaultRequestMemo("strategy-withdrawal", build, true);
+    const original = await transaction(memo);
+    unsigned = original.unsigned;
+    signed = original.signed;
+    const response = await request(
+      "earn/withdraw",
+      "POST",
+      { positionId: position.id, amount: { kind: "shares", value: "4" } },
+      build
+    );
+    expect(response.status, await response.clone().text()).toBe(202);
+    const operation = await readOperation(response);
+    expect(operation.terms.selectedOptionId).toBe("direct");
+    const landed = await transaction(memo, VAULT);
+    const signature = getSignatureFromTransaction(
+      getTransactionDecoder().decode(Buffer.from(landed.signed, "base64"))
+    );
+    const entry = {
+      signature,
+      slot: 113,
+      err: null,
+      blockTime: Math.floor(Date.now() / 1000),
+      confirmationStatus: "finalized",
+      memo,
+    };
+    const tokenBalance = (
+      accountIndex: number,
+      mint: string,
+      amount: string,
+      decimals: number
+    ) => ({
+      accountIndex,
+      mint,
+      owner,
+      uiTokenAmount: { amount, decimals },
+    });
+    const receipt = {
+      slot: entry.slot,
+      blockTime: entry.blockTime,
+      meta: {
+        err: null,
+        preTokenBalances: [
+          tokenBalance(1, SHARE, "9000000000", 9),
+          tokenBalance(2, TOKEN, "10000000", 6),
+        ],
+        postTokenBalances: [
+          tokenBalance(1, SHARE, "5000000000", 9),
+          tokenBalance(2, TOKEN, "14500000", 6),
+        ],
+        innerInstructions: [],
+      },
+      transaction: {
+        signatures: [signature],
+        message: {
+          recentBlockhash: VAULT,
+          accountKeys: [
+            { pubkey: owner, signer: true },
+            { pubkey: SHARE, signer: false },
+            { pubkey: TOKEN, signer: false },
+          ],
+          instructions: [{ programId: MEMO_PROGRAM_ADDRESS, parsed: memo }],
+        },
+      },
+    };
+    clusterRpc.answer("getSignaturesForAddress", [entry]);
+    clusterRpc.answer("getTransaction", receipt);
+    return { operation, entry, receipt };
+  }
+
+  it("records an instant owner withdrawal once after finalized debit and payout", async () => {
+    const { operation, entry, receipt } = await externalWithdrawal();
+    const db = getDb(env);
+    await db.execute(
+      "UPDATE earn_movements SET updated_at = sdp_format_timestamp(now() - interval '1 minute')"
+    );
+    const expectFigures = async (costBasis: string | null, earned: string | null) => {
+      expect(await (await dashboard()).json()).toMatchObject({
+        data: { summary: { totalsByToken: [{ costBasis, earned }] } },
+      });
+    };
+
+    await expectFigures("9.75", "0.25");
+    // A matched withdrawal with a missing payout also withholds earnings when
+    // the live share read still shows the pre-withdrawal balance.
+    clusterRpc.answer("getTransaction", {
+      ...receipt,
+      meta: { ...receipt.meta, postTokenBalances: receipt.meta.preTokenBalances },
+    });
+    await expect(observe()).rejects.toThrow("Could not check 1 Earn owner transactions");
+    await expectFigures(null, null);
+    expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
+
+    await db.execute("UPDATE operations SET owner_scan_at = now() WHERE id = ?", [operation.id]);
+    clusterRpc.answer("getTransaction", receipt);
+    await Promise.all([observe(), observe()]);
+    await observe();
+    expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 2 });
+    expect(
+      await db.queryOne(
+        "SELECT status, signature, amount_settled, token_amount_settled FROM earn_movements WHERE direction = 'withdrawal'"
+      )
+    ).toEqual({
+      status: "finalized",
+      signature: entry.signature,
+      amount_settled: "4",
+      token_amount_settled: "4.5",
+    });
+    expect(await readOperation(await request(`operations/${operation.id}`))).toMatchObject({
+      status: "completed",
+      result: { signature: entry.signature, settledAmount: { mint: TOKEN, value: "4.5" } },
+    });
+    expect(
+      (await request(`operations/${operation.id}/submit`, "POST", action(operation), "late-exit"))
+        .status
+    ).toBe(400);
+    expect(mocks.sign).not.toHaveBeenCalled();
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+
+    shares = "5";
+    balance = "5.75";
+    await db.execute(
+      "UPDATE earn_movements SET updated_at = sdp_format_timestamp(now() - interval '1 minute')"
+    );
+    await expectFigures("5.25", "0.5");
+  });
+
+  it("leaves a concurrently submitted owner withdrawal to the execution worker", async () => {
+    const { operation } = await externalWithdrawal();
+    const verify = ownerReceipts.verifyOwnerTransactionReceipt;
+    const submit = AsyncLocalStorage.bind(() =>
+      request(`operations/${operation.id}/submit`, "POST", action(operation), "race-exit")
+    );
+    vi.spyOn(ownerReceipts, "verifyOwnerTransactionReceipt").mockImplementationOnce(
+      async (...args) => {
+        expect((await submit()).status).toBe(202);
+        return verify(...args);
+      }
+    );
+    await observe();
+    expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
+    expect(
+      await getDb(env).queryOne(
+        "SELECT execution_requested_at IS NOT NULL AS queued, observation_only FROM operation_attempts WHERE operation_id = ?",
+        [operation.id]
+      )
+    ).toEqual({ queued: true, observation_only: false });
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it("keeps the original withdrawal scannable while refresh is refused", async () => {
+    const { operation, entry } = await externalWithdrawal();
+    vi.spyOn(solanaRpc, "getTransactionReceipt").mockResolvedValueOnce(null);
+    await expect(observe()).rejects.toThrow("Could not check 1 Earn owner transactions");
+    const response = await request(
+      `operations/${operation.id}/refresh`,
+      "POST",
+      { actionId: operation.actionId, version: operation.version },
+      "refresh-exit"
+    );
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      error: { details: { reason: "wallet_transaction_outcome_unknown" } },
+    });
+    const db = getDb(env);
+    expect(
+      await db.queryOne("SELECT owner_scan_candidate_signature FROM operations WHERE id = ?", [
+        operation.id,
+      ])
+    ).toEqual({ owner_scan_candidate_signature: entry.signature });
+    await db.execute("UPDATE operations SET owner_scan_at = now() WHERE id = ?", [operation.id]);
+    await observe();
+    expect(await readOperation(await request(`operations/${operation.id}`))).toMatchObject({
+      status: "completed",
+      result: { signature: entry.signature },
+    });
+  });
+
   it("withholds repeat deposit earnings through a delayed receipt and restores them on settlement", async () => {
     const db = getDb(env);
     const ageLedger = () =>
@@ -928,22 +1116,22 @@ describe("Earn customer balances", () => {
     shares = "18";
     await expectFigures(null, null);
     vi.spyOn(solanaRpc, "getTransactionReceipt").mockResolvedValueOnce(null);
-    await expect(observe()).rejects.toThrow("Could not check 1 Earn deposits");
+    await expect(observe()).rejects.toThrow("Could not check 1 Earn owner transactions");
     expect(
       await db.queryOne(
-        "SELECT deposit_scan_candidate_signature, deposit_scan_status FROM operations WHERE id = ?",
+        "SELECT owner_scan_candidate_signature, owner_scan_status FROM operations WHERE id = ?",
         [operation.id]
       )
     ).toEqual({
-      deposit_scan_status: "receipt",
-      deposit_scan_candidate_signature: entry.signature,
+      owner_scan_status: "receipt",
+      owner_scan_candidate_signature: entry.signature,
     });
     // Even if the balance returns to its old size, the receipt is unresolved.
     shares = "9";
     await expectFigures(null, null);
     shares = "18";
     await db.execute(
-      "UPDATE operations SET created_at = sdp_format_timestamp(now() - interval '25 hours'), deposit_scan_at = now() WHERE id = ?",
+      "UPDATE operations SET created_at = sdp_format_timestamp(now() - interval '25 hours'), owner_scan_at = now() WHERE id = ?",
       [operation.id]
     );
     clusterRpc.answer("getSignaturesForAddress", []);
@@ -952,13 +1140,13 @@ describe("Earn customer balances", () => {
       clusterRpc.calls.filter(({ method }) => method === "getSignaturesForAddress")
     ).toHaveLength(2);
     expect(
-      await db.queryOne("SELECT deposit_scan_status FROM operations WHERE id = ?", [operation.id])
-    ).toEqual({ deposit_scan_status: "completed" });
+      await db.queryOne("SELECT owner_scan_status FROM operations WHERE id = ?", [operation.id])
+    ).toEqual({ owner_scan_status: "completed" });
     await expectFigures("19.5", null);
     await ageLedger();
     await expectFigures("19.5", "0.25");
 
-    // A direct withdrawal has no recorded payout.
+    // A withdrawal prepared outside SDP has no recorded payout.
     shares = "9";
     balance = "10";
     await expectFigures(null, null);
@@ -974,11 +1162,11 @@ describe("Earn customer balances", () => {
     await observe();
     expect(
       await db.queryOne(
-        "SELECT deposit_scan_at > sdp_try_parse_timestamp(created_at) + interval '24 hours' AS late FROM operations"
+        "SELECT owner_scan_at > sdp_try_parse_timestamp(created_at) + interval '24 hours' AS late FROM operations"
       )
     ).toEqual({ late: true });
     await db.execute(
-      "UPDATE operations SET created_at = sdp_format_timestamp(now() - interval '24 hours 5 minutes'), deposit_scan_at = now()"
+      "UPDATE operations SET created_at = sdp_format_timestamp(now() - interval '24 hours 5 minutes'), owner_scan_at = now()"
     );
     const now = Math.floor(Date.now() / 1000);
     clusterRpc.answer(
@@ -991,17 +1179,17 @@ describe("Earn customer balances", () => {
     );
     await observe();
     expect(clusterRpc.calls.some(({ method }) => method === "getTransaction")).toBe(false);
-    await db.execute("UPDATE operations SET deposit_scan_at = now()");
-    expect(await db.queryOne("SELECT deposit_scan_status FROM operations")).toEqual({
-      deposit_scan_status: "final_pass",
+    await db.execute("UPDATE operations SET owner_scan_at = now()");
+    expect(await db.queryOne("SELECT owner_scan_status FROM operations")).toEqual({
+      owner_scan_status: "final_pass",
     });
     clusterRpc.answer("getSignaturesForAddress", [{ ...entry, blockTime: now - 600 }]);
     vi.spyOn(solanaRpc, "getTransactionReceipt").mockResolvedValueOnce(null);
-    await expect(observe()).rejects.toThrow("Could not check 1 Earn deposits");
-    expect(await db.queryOne("SELECT deposit_scan_status FROM operations")).toEqual({
-      deposit_scan_status: "final_receipt",
+    await expect(observe()).rejects.toThrow("Could not check 1 Earn owner transactions");
+    expect(await db.queryOne("SELECT owner_scan_status FROM operations")).toEqual({
+      owner_scan_status: "final_receipt",
     });
-    await db.execute("UPDATE operations SET deposit_scan_at = now()");
+    await db.execute("UPDATE operations SET owner_scan_at = now()");
     await observe();
     expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
   });
@@ -1012,29 +1200,29 @@ describe("Earn customer balances", () => {
       const { entry, receipt } = await externalDeposit(false);
       const db = getDb(env);
       await db.execute(
-        "UPDATE operations SET created_at = sdp_format_timestamp(now() - interval '24 hours 5 minutes'), deposit_scan_at = now()"
+        "UPDATE operations SET created_at = sdp_format_timestamp(now() - interval '24 hours 5 minutes'), owner_scan_at = now()"
       );
       // Neither endpoint reports a time yet. Preserve the signature and retry.
-      await expect(observe()).rejects.toThrow("Could not check 1 Earn deposits");
+      await expect(observe()).rejects.toThrow("Could not check 1 Earn owner transactions");
       expect(
         await db.queryOne(
-          "SELECT deposit_scan_status, deposit_scan_candidate_signature FROM operations"
+          "SELECT owner_scan_status, owner_scan_candidate_signature FROM operations"
         )
       ).toEqual({
-        deposit_scan_status: "awaiting_time",
-        deposit_scan_candidate_signature: entry.signature,
+        owner_scan_status: "awaiting_time",
+        owner_scan_candidate_signature: entry.signature,
       });
       clusterRpc.answer("getTransaction", {
         ...receipt,
         blockTime: Math.floor(Date.now() / 1000) - (timely ? 600 : 0),
       });
-      await db.execute("UPDATE operations SET deposit_scan_at = now()");
+      await db.execute("UPDATE operations SET owner_scan_at = now()");
       await observe();
       expect(
         clusterRpc.calls.filter(({ method }) => method === "getSignaturesForAddress")
       ).toHaveLength(1);
-      expect(await db.queryOne("SELECT deposit_scan_status FROM operations")).toEqual({
-        deposit_scan_status: timely ? "completed" : "final_pass",
+      expect(await db.queryOne("SELECT owner_scan_status FROM operations")).toEqual({
+        owner_scan_status: timely ? "completed" : "final_pass",
       });
       expect(await unfinishedCounts()).toEqual(
         timely ? { positions: 1, movements: 1 } : { positions: 0, movements: 0 }
@@ -1046,11 +1234,11 @@ describe("Earn customer balances", () => {
     await externalDeposit(false);
     const db = getDb(env);
     await db.execute(
-      "UPDATE operations SET created_at = sdp_format_timestamp(now() - interval '25 hours'), deposit_scan_at = now()"
+      "UPDATE operations SET created_at = sdp_format_timestamp(now() - interval '25 hours'), owner_scan_at = now()"
     );
     clusterRpc.answer("getSignaturesForAddress", []);
     await observe();
-    await db.execute("UPDATE operations SET deposit_scan_at = now()");
+    await db.execute("UPDATE operations SET owner_scan_at = now()");
     await observe();
     expect(
       clusterRpc.calls.filter(({ method }) => method === "getSignaturesForAddress")
@@ -1087,18 +1275,18 @@ describe("Earn customer balances", () => {
       transaction: { ...receipt.transaction, signatures: [signature] },
     });
     const db = getDb(env);
-    await db.execute("UPDATE operations SET deposit_scan_at = now()");
+    await db.execute("UPDATE operations SET owner_scan_at = now()");
     await observe();
     expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
     expect(
-      await db.queryOne("SELECT deposit_scan_before_signature, deposit_scan_status FROM operations")
+      await db.queryOne("SELECT owner_scan_before_signature, owner_scan_status FROM operations")
     ).toEqual({
-      deposit_scan_before_signature: signature,
-      deposit_scan_status: "paging",
+      owner_scan_before_signature: signature,
+      owner_scan_status: "paging",
     });
     clusterRpc.answer("getSignaturesForAddress", [entry]);
     clusterRpc.answer("getTransaction", receipt);
-    await db.execute("UPDATE operations SET deposit_scan_at = now()");
+    await db.execute("UPDATE operations SET owner_scan_at = now()");
     await observe();
     expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
   });
@@ -1109,16 +1297,16 @@ describe("Earn customer balances", () => {
       ...receipt,
       meta: { ...receipt.meta, postTokenBalances: [] },
     });
-    await expect(observe()).rejects.toThrow("Could not check 1 Earn deposits");
+    await expect(observe()).rejects.toThrow("Could not check 1 Earn owner transactions");
     expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
     const db = getDb(env);
-    expect(await db.queryOne("SELECT deposit_scan_until_signature FROM operations")).toEqual({
-      deposit_scan_until_signature: null,
+    expect(await db.queryOne("SELECT owner_scan_until_signature FROM operations")).toEqual({
+      owner_scan_until_signature: null,
     });
-    await db.execute("UPDATE operations SET deposit_scan_at = now()");
+    await db.execute("UPDATE operations SET owner_scan_at = now()");
     await observe();
     expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
-    await db.execute("UPDATE operations SET deposit_scan_at = now()");
+    await db.execute("UPDATE operations SET owner_scan_at = now()");
     clusterRpc.answer("getTransaction", receipt);
     await observe();
     expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
@@ -1131,7 +1319,7 @@ describe("Earn customer balances", () => {
       amount: "11",
       sharesOut: "9",
     });
-    await expect(observe()).rejects.toThrow("Could not check 1 Earn deposits");
+    await expect(observe()).rejects.toThrow("Could not check 1 Earn owner transactions");
     const db = getDb(env);
     expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
     expect(await db.queryOne("SELECT movement_id FROM earn_wallet_transactions")).toEqual({
@@ -1139,7 +1327,7 @@ describe("Earn customer balances", () => {
     });
     expect(await db.queryOne("SELECT status FROM operations")).toEqual({ status: "prepared" });
     expect(await db.queryOne("SELECT id FROM operation_attempts")).toBeNull();
-    await db.execute("UPDATE operations SET deposit_scan_at = now()");
+    await db.execute("UPDATE operations SET owner_scan_at = now()");
     await observe();
     expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
   });
@@ -1147,10 +1335,10 @@ describe("Earn customer balances", () => {
   it("does not scan a different environment, an unlisted preview project or an expired preparation", async () => {
     await externalDeposit(false);
     await runInClusterScope({ projectId: null, environment: "production" }, () =>
-      observeOwnerDeposits(env)
+      observeOwnerTransactions(env)
     );
     await runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
-      observeOwnerDeposits({ ...env, SDP_RELEASE_CHANNEL: "stable" })
+      observeOwnerTransactions({ ...env, SDP_RELEASE_CHANNEL: "stable" })
     );
     await getDb(env).execute(
       "UPDATE operations SET created_at = sdp_format_timestamp(now() - interval '25 hours')"
@@ -1171,39 +1359,41 @@ describe("Earn customer balances", () => {
     await observe();
     expect(
       await db.queryOne(
-        "SELECT deposit_scan_before_signature, deposit_scan_until_signature, deposit_scan_head_signature FROM operations"
+        "SELECT owner_scan_before_signature, owner_scan_until_signature, owner_scan_head_signature FROM operations"
       )
     ).toEqual({
-      deposit_scan_before_signature: page.at(-1)?.signature,
-      deposit_scan_until_signature: null,
-      deposit_scan_head_signature: page[0].signature,
+      owner_scan_before_signature: page.at(-1)?.signature,
+      owner_scan_until_signature: null,
+      owner_scan_head_signature: page[0].signature,
     });
-    await db.execute("UPDATE operations SET deposit_scan_at = now()");
+    await db.execute("UPDATE operations SET owner_scan_at = now()");
     clusterRpc.answer("getSignaturesForAddress", []);
     await observe();
     expect(
       await db.queryOne(
-        "SELECT deposit_scan_before_signature, deposit_scan_until_signature, deposit_scan_head_signature FROM operations"
+        "SELECT owner_scan_before_signature, owner_scan_until_signature, owner_scan_head_signature FROM operations"
       )
     ).toEqual({
-      deposit_scan_before_signature: null,
-      deposit_scan_until_signature: page[0].signature,
-      deposit_scan_head_signature: null,
+      owner_scan_before_signature: null,
+      owner_scan_until_signature: page[0].signature,
+      owner_scan_head_signature: null,
     });
     expect(clusterRpc.calls.some(({ method }) => method === "getTransaction")).toBe(false);
   });
 
   it("defers to a submission accepted while the scan verifies a receipt", async () => {
     const { operation } = await externalDeposit(false);
-    const verify = ownerReceipts.verifyOwnerDepositReceipt;
+    const verify = ownerReceipts.verifyOwnerTransactionReceipt;
     // HTTP requests start outside the cron's system identity and cluster scope.
     const submit = AsyncLocalStorage.bind(() =>
       request(`operations/${operation.id}/submit`, "POST", action(operation), "race")
     );
-    vi.spyOn(ownerReceipts, "verifyOwnerDepositReceipt").mockImplementationOnce(async (...args) => {
-      expect((await submit()).status).toBe(202);
-      return verify(...args);
-    });
+    vi.spyOn(ownerReceipts, "verifyOwnerTransactionReceipt").mockImplementationOnce(
+      async (...args) => {
+        expect((await submit()).status).toBe(202);
+        return verify(...args);
+      }
+    );
     await observe();
     expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
     expect(

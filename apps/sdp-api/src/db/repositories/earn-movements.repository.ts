@@ -28,12 +28,12 @@ import {
 import { sqlLiteralList } from "@/db/postgres-utils";
 import { conflict } from "@/lib/errors";
 import { CUSTOMER_ROUTE_MATCHES_POSITION_SQL } from "./earn-customer-routes.repository";
-import { PENDING_OWNER_DEPOSIT_POSITIONS } from "./earn-deposit-scans";
 import {
   claimSelectedEarnObservations,
   readEarnRecoveryObservations,
   scheduleEarnObservations,
 } from "./earn-observation-claims";
+import { PENDING_OWNER_TRANSACTION_POSITIONS } from "./earn-owner-transaction-scans";
 import { earnTitleColumnsSql, earnTitleListReadSql } from "./earn-title-overrides";
 
 /**
@@ -1521,7 +1521,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                   AND COALESCE(direct.position_id, queued.position_id, pending_position.id) = ANY(?::text[])
                UNION ALL
                SELECT pending.id, 0::numeric, 0, 0::numeric, 0, 0, 1, 0, 0, 0::numeric
-                 FROM (${PENDING_OWNER_DEPOSIT_POSITIONS}) pending
+                 FROM (${PENDING_OWNER_TRANSACTION_POSITIONS}) pending
             )
            SELECT position_id,
                   COALESCE(SUM(finalized_deposits), 0)::text AS finalized_deposits,

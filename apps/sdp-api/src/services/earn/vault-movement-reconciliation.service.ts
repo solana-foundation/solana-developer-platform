@@ -799,7 +799,10 @@ export async function recordVerifiedVaultMovement(
   env: Env,
   ledger: EarnMovementsLedger,
   movement: EarnMovementRow,
-  delivery?: { depositReceipt: KaminoDepositReceipt } | { sharesOut: string }
+  delivery?:
+    | { depositReceipt: KaminoDepositReceipt }
+    | { sharesOut: string }
+    | { tokenAmountSettled: string }
 ): Promise<EarnMovementRow> {
   const identity = { movementId: movement.id, organizationId: movement.organization_id };
   const observedAt = new Date().toISOString();

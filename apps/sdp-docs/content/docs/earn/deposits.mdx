@@ -177,12 +177,9 @@ Tracking is best effort. If history is unavailable or the message changed,
 the operation can stay `prepared` even after the deposit lands. Check your
 signature on Solana before retrying. Signing the same deposit again with a
 different blockhash can move funds twice. SDP records one deposit per
-preparation. This lookup excludes sponsored deposits, withdrawals and
-deposits that settle in a separate transaction.
-
-If you broadcast a withdrawal directly, SDP can't record the payout. While
-the wallet's shares differ from the ledger, `costBasis` and `earned` stay
-`null` after the settlement window. Use `/submit` for withdrawals.
+preparation. This lookup covers unsponsored deposits that deliver shares in
+the same transaction. For an exit, see
+[broadcast an instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal).
 
 ## Track
 

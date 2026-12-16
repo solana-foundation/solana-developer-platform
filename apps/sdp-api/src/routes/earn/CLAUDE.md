@@ -334,13 +334,16 @@ Close a pending watch only on a finalized zero from a check started at least
 24 hours after the latest preparation. Retry failed checks.
 A funded watch ends on a finalized exit or handoff to a tracked position.
 The dashboard reads amounts live. A tracked holding wins over a watch.
-`observe-earn-owner-deposits` scans admitted owner deposits independently
-for deposits landed within 24 hours. Finish the last pass after the deadline.
-An RPC memo only selects a candidate. Verify every signature
-against the prepared message with the landed blockhash and require finalized
-share delivery. Only the ledger writer consumes the build, in the same
-transaction as the observation-only attempt and operation completion.
-Never enqueue or broadcast a receipt.
+`observe-earn-owner-transactions` scans unsponsored owner deposits and
+instant withdrawals that land within 24 hours of preparation. Finish the last
+pass after the deadline. Pin and complete the receipt against the exposed
+signing action.
+An RPC memo selects a candidate. Verify signatures over the prepared
+message with the landed blockhash. Require finalized share delivery for a
+deposit, or both the expected share debit and the owner's actual payout for a
+withdrawal. The ledger writer consumes the build in the same transaction as
+the observation-only attempt and operation completion. Never enqueue or
+broadcast a receipt.
 A catalogue mismatch leaves only the original instrument unavailable.
 
 Summary totals cover the whole selected scope, not just a position page.

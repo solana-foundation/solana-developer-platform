@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { currentClusterScope } from "@sdp/rpc/scope";
-import { EARN_DEPOSIT_RECEIPT_STATUSES } from "@sdp/types/earn";
+import { EARN_OWNER_RECEIPT_STATUSES } from "@sdp/types/earn";
 import { canonicalJson } from "@sdp/types/idempotency";
 import type { MovementOf } from "@sdp/types/movements";
 import { findEarnProviderId } from "@sdp/types/provider-access";
@@ -21,13 +21,13 @@ import {
   getDb,
 } from "@/db/client";
 import { sqlLiteralList } from "@/db/postgres-utils";
-import type { DepositScan } from "@/db/repositories/earn-deposit-scans";
 import {
   claimDiscoveredStrategyPosition,
   createPostgresEarnMovementsRepository,
   type EarnMovementRow,
   type EarnPositionRow,
 } from "@/db/repositories/earn-movements.repository";
+import type { OwnerTransactionScan } from "@/db/repositories/earn-owner-transaction-scans";
 import type { EarnVaultWithdrawalMechanism } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import {
   createPostgresEarnWalletTransactionsRepository,
@@ -43,7 +43,7 @@ import {
   OPERATION_WORKER_BOUNDARY_MS,
   type OperationWorkerBudget,
 } from "./operation-worker-budget";
-import type { VerifiedOwnerDeposit } from "./owner-deposit-receipt";
+import type { VerifiedOwnerTransaction } from "./owner-transaction-receipt";
 import { createVaultDeadline } from "./vault-deadline";
 import { ledgerVaultExposureGate } from "./vault-exposure";
 import { broadcastRecordedVaultMovement } from "./vault-intent-execution.service";
@@ -306,7 +306,7 @@ async function recordStrategyTransaction(
   database: DatabaseClient,
   built: EarnWalletTransactionRow,
   input: Omit<StrategySubmission, "transactionId" | "signedTransaction">,
-  signed: Awaited<ReturnType<typeof verifyEarnTransactionSubmission>> | VerifiedOwnerDeposit
+  signed: Awaited<ReturnType<typeof verifyEarnTransactionSubmission>> | VerifiedOwnerTransaction
 ): Promise<PreparedStrategyTransactionResult> {
   const custodyWalletId = input.custodyWalletId;
   const fingerprint = createHash("sha256")
@@ -461,11 +461,11 @@ async function recordStrategyTransaction(
  * build consumption and the finalized movement commit together. No execution
  * request, dispatch or intermediate sendable movement can become visible.
  */
-export async function recordOwnerDeposit(
+export async function recordOwnerTransaction(
   env: Env,
-  scan: DepositScan,
+  scan: OwnerTransactionScan,
   built: EarnWalletTransactionRow,
-  verified: VerifiedOwnerDeposit
+  verified: VerifiedOwnerTransaction
 ) {
   const scope = {
     organizationId: scan.organization_id,
@@ -474,10 +474,10 @@ export async function recordOwnerDeposit(
   };
   await getDb(env).transaction(async (tx) => {
     const current = await tx.queryOne(
-      `UPDATE operations SET deposit_scan_status = 'completed'
+      `UPDATE operations SET owner_scan_status = 'completed'
         WHERE id = ? AND organization_id = ? AND project_id = ? AND environment = ?
-          AND deposit_scan_at = ? AND deposit_scan_candidate_signature = ?
-          AND deposit_scan_status IN (${sqlLiteralList(EARN_DEPOSIT_RECEIPT_STATUSES)})
+          AND owner_scan_at = ? AND owner_scan_candidate_signature = ?
+          AND owner_scan_status IN (${sqlLiteralList(EARN_OWNER_RECEIPT_STATUSES)})
           AND status = 'prepared' AND action_id = ?
           AND build_ref ->> 'id' = ? AND next_action ->> 'type' = 'sign_transaction'
           AND (claim_until IS NULL OR claim_until <= now()) RETURNING id`,
@@ -509,7 +509,7 @@ export async function recordOwnerDeposit(
       operation.nextAction?.type !== "sign_transaction" ||
       operation.nextAction.transaction !== built.unsigned_transaction
     )
-      throw conflict("Deposit action changed during observation");
+      throw conflict("Earn action changed during observation");
     await operations.restrictToObservation(scope, claim);
     const { movement } = await recordStrategyTransaction(
       env,
@@ -525,7 +525,7 @@ export async function recordOwnerDeposit(
       },
       verified
     );
-    if (movement.status !== "finalized") throw conflict("Observed deposit did not settle");
+    if (movement.status !== "finalized") throw conflict("Observed Earn transaction did not settle");
     const result = {
       resourceRef: { kind: "earn.movement", id: movement.id },
       nextAction: null,

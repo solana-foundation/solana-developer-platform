@@ -307,7 +307,7 @@ For custody, the worker uses the organization's configured signer and tracks
 its provider's signing process before broadcast. For an owner address,
 `/submit` queues the exact signed transaction for the worker. If the wallet
 broadcasts a deposit itself, Earn can recover it from a finalized receipt.
-See the [owner deposit checks](../../apps/sdp-api/src/routes/earn/CLAUDE.md#positions-and-provider-reads).
+See the [owner transaction checks](../../apps/sdp-api/src/routes/earn/CLAUDE.md#positions-and-provider-reads).
 
 Both use the same builders, which take the owner as a parameter and never sign.
 Those packages depend on this one, never the reverse: the hourly catalogue cron

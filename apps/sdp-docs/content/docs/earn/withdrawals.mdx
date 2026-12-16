@@ -215,6 +215,22 @@ retry that code or `REDEMPTION_SUPERSEDED` automatically. Only prepare a
 replacement with a new `Idempotency-Key` after confirming the withdrawal
 never ran.
 
+### Broadcast an instant withdrawal
+
+Use `/submit` for reliable tracking. If the owner wallet broadcasts an
+unsponsored `direct` withdrawal, keep the memo and the rest of the prepared
+message intact. You can refresh the recent blockhash before signing.
+
+SDP checks finalized transactions that land within 24 hours of preparation.
+It verifies the prepared message, the shares taken from the owner, and the
+payout to the owner before it records the withdrawal. Check
+`result.signature` and `result.settledAmount` on the same operation. The
+last scan and receipt retries can finish later.
+
+Save the signature and check it on Solana before retrying or refreshing the
+operation. Tracking is best effort. Use `/submit` for delayed withdrawals,
+recoveries, and sponsored transactions.
+
 ### Track a queued request
 
 Both operation reads return `result.withdrawalRequest` for a solver-queue

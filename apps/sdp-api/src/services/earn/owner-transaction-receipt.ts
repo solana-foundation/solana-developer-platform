@@ -54,29 +54,41 @@ async function matchOwnerMessage(
 }
 
 /** Retry incomplete evidence without repeatedly failing the entire scan. */
-export class PendingOwnerDepositReceipt extends Error {}
+export class PendingOwnerReceipt extends Error {}
 
-/** Only an atomic delivery to the prepared owner can settle a customer deposit. */
-export async function verifyOwnerDepositReceipt(
+/** Both legs must land in the prepared transaction, at the same owner. */
+function verifyWithdrawalDelivery(
+  build: EarnWalletTransactionRow,
+  parsed: TransactionReceipt["parsed"]
+) {
+  const match = { owner: build.owner_address };
+  const shares = tokenBalanceEvidence(parsed, { ...match, mint: build.share_mint });
+  const payout = tokenBalanceEvidence(parsed, { ...match, mint: build.token_mint });
+  if (
+    "reason" in shares ||
+    !shares.delta ||
+    shares.delta.baseUnits >= 0n ||
+    "reason" in payout ||
+    !payout.delta ||
+    payout.delta.baseUnits <= 0n
+  )
+    throw new PendingOwnerReceipt("Missing finalized Earn withdrawal share debit or payout");
+  const debitedShares = formatDecimalAmount(-shares.delta.baseUnits, shares.delta.decimals);
+  if (compareDecimalAmounts(debitedShares, build.amount_requested) !== 0)
+    throw new PendingOwnerReceipt("Earn withdrawal share debit differs from the prepared amount");
+  return { tokenAmountSettled: formatDecimalAmount(payout.delta.baseUnits, payout.delta.decimals) };
+}
+
+function verifyDepositDelivery(
   build: EarnWalletTransactionRow,
   { raw: receipt, parsed }: TransactionReceipt
 ) {
-  if (
-    build.direction !== "deposit" ||
-    build.custody_wallet_id !== null ||
-    build.fee_mode === "sponsored" ||
-    earnProviderDepositSettlement(build.provider) !== "atomic" ||
-    receipt.meta?.err !== null
-  )
-    return null;
-  const signedTransactionBase64 = await matchOwnerMessage(build, receipt);
-  if (!signedTransactionBase64) return null;
   const shares = tokenBalanceEvidence(parsed, {
     owner: build.owner_address,
     mint: build.share_mint,
   });
   if ("reason" in shares || !shares.delta || shares.delta.baseUnits <= 0n) {
-    throw new PendingOwnerDepositReceipt("Missing finalized Earn deposit share credit");
+    throw new PendingOwnerReceipt("Missing finalized Earn deposit share credit");
   }
   const sharesOut = formatDecimalAmount(shares.delta.baseUnits, shares.delta.decimals);
   if (build.min_shares_out !== null && compareDecimalAmounts(sharesOut, build.min_shares_out) < 0)
@@ -93,16 +105,37 @@ export async function verifyOwnerDepositReceipt(
         })
       : null;
   if (build.provider === "kamino" && depositReceipt?.sharesOut !== sharesOut)
-    throw new PendingOwnerDepositReceipt("Missing or inconsistent Kamino deposit receipt");
+    throw new PendingOwnerReceipt("Missing or inconsistent Kamino deposit receipt");
+  return depositReceipt ? { depositReceipt } : { sharesOut };
+}
+
+/** Only an atomic delivery to the prepared owner can settle a scanned build. */
+export async function verifyOwnerTransactionReceipt(
+  build: EarnWalletTransactionRow,
+  receipt: TransactionReceipt
+) {
+  if (
+    build.custody_wallet_id !== null ||
+    build.fee_mode === "sponsored" ||
+    (build.direction === "deposit" && earnProviderDepositSettlement(build.provider) !== "atomic") ||
+    receipt.raw.meta?.err !== null
+  )
+    return null;
+  const signedTransactionBase64 = await matchOwnerMessage(build, receipt.raw);
+  if (!signedTransactionBase64) return null;
+  const delivery =
+    build.direction === "deposit"
+      ? verifyDepositDelivery(build, receipt)
+      : verifyWithdrawalDelivery(build, receipt.parsed);
   return {
-    signature: parsed.signature,
+    signature: receipt.parsed.signature,
     signedTransactionBase64,
     lastValidBlockHeight: build.last_valid_block_height,
-    finalizedExecution: { delivery: depositReceipt ? { depositReceipt } : { sharesOut } },
+    finalizedExecution: { delivery },
   };
 }
 
-/** A signature-verified deposit observed outside SDP, never sent by a worker. */
-export type VerifiedOwnerDeposit = NonNullable<
-  Awaited<ReturnType<typeof verifyOwnerDepositReceipt>>
+/** A signature-verified movement observed outside SDP, never sent by a worker. */
+export type VerifiedOwnerTransaction = NonNullable<
+  Awaited<ReturnType<typeof verifyOwnerTransactionReceipt>>
 >;

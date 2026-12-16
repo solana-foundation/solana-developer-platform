@@ -113,8 +113,9 @@ by strategy and by token. Add `includeOwnerAddresses=true` to list the owners
 behind each strategy's total. With that set, `includePositions=true` adds each
 position.
 
-A verified [wallet broadcast](/docs/earn/deposits#broadcast-from-your-wallet)
-counts toward principal just like a deposit sent through `/submit`.
+A verified [deposit](/docs/earn/deposits#broadcast-from-your-wallet) adds to
+principal. A verified [instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
+subtracts its payout. The same rules apply to wallet broadcasts and `/submit`.
 Each position reports its earnings in its deposit token:
 
 - `costBasis` is the net principal: finalized deposits minus observed
@@ -129,9 +130,9 @@ Both are `null`, never `0`, while SDP can't state them exactly:
 
 - The holding has no purchase history, so `costBasisKnown` is `false`.
 - A deposit or payout amount isn't observed yet.
-- SDP is checking a matching deposit in the wallet's history.
+- SDP is checking a matching prepared transaction in the wallet's history.
 - After settlement, the recorded shares are missing or differ from the wallet's
-  balance. This can happen after a direct withdrawal or a share transfer.
+  balance. This can happen after an untracked withdrawal or a share transfer.
 - A movement is still settling, or a queued withdrawal is open.
 
 `earned` is also `null` while the live value is unavailable, and for 30

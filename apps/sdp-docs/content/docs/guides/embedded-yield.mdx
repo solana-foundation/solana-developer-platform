@@ -57,7 +57,9 @@ miss a deposit. Check the signature before retrying.
 For [withdrawals](/docs/earn/withdrawals), use the position's `id`. Review
 the route and [limits](/docs/earn/withdrawals#withdrawal-limits). If
 `nextAction.type` is `select_option`, ask the signer to choose a route
-before signing. A recovery returns assets without a payout.
+before signing. A recovery returns assets without a payout. The wallet can
+also [broadcast an instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal)
+using SDP's prepared transaction.
 
 Show `terms.estimate` as estimated proceeds. It already accounts for any
 quoted `terms.providerFee` or queue discount. After delivery, show the

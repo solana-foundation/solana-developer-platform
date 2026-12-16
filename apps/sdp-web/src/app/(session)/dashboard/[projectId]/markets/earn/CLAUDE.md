@@ -29,7 +29,7 @@ program creation and allocation configuration.
 Customers refreshes one project-scoped position summary from the tab row's
 read stamp, and `earn-customers-data.ts` derives every view from it. A row
 holds one amount per mint, written with its ticker ("24,180.00 USDC"). Only
-Held for customers and Breakdown show dollars, by one rule (`dollarTotal`): the
+Wallet holdings and Breakdown show dollars, by one rule (`dollarTotal`): the
 USD stablecoin holdings added up and other currencies left out, Held saying so
 behind its (i). A strategy in another currency gets no slice and states its
 amount. Only an unread dollar position withholds Held, and then Breakdown

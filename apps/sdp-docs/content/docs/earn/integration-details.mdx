@@ -29,7 +29,9 @@ or `/v1/operations/{operationId}/refresh`.
 Refresh replaces both values. A different caller or a stale pair returns `409`.
 
 For `sign_transaction`, send the signed transaction to `/submit`. If the
-[wallet already broadcast the deposit](/docs/earn/deposits#broadcast-from-your-wallet),
+wallet already broadcast a
+[deposit](/docs/earn/deposits#broadcast-from-your-wallet) or
+[instant withdrawal](/docs/earn/withdrawals#broadcast-an-instant-withdrawal),
 check the operation first. Only submit the same signed bytes, and only if
 the wallet kept the original message and blockhash. Never prepare a
 replacement just because the status is still `prepared`.
