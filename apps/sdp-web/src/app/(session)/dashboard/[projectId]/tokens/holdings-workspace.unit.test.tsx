@@ -12,9 +12,11 @@ vi.mock("next/navigation", () => import("@/test/next-navigation"));
 // The request's project and environment: the ambient input every dashboard surface reads.
 vi.mock("@/contexts/dashboard-workspace-context", () => ({
   useDashboardWorkspace: () => ({ sdpEnvironment: "sandbox", selectedProjectId: "prj_test" }),
+  // Earn off: the token marks look up no receipt tokens, so this list reads nothing of Earn's.
   useOptionalDashboardWorkspace: () => ({
     sdpEnvironment: "sandbox",
     selectedProjectId: "prj_test",
+    flags: { markets: false, earn: false },
   }),
 }));
 
