@@ -1,6 +1,7 @@
 import { SDP_ENVIRONMENTS, type SdpEnvironment } from "@sdp/types/api-keys";
 import { assertNever } from "@sdp/types/payments";
 import {
+  type DepositSyncStatus,
   WALLET_DEPOSIT_SYNC_TRANSITIONS,
   WALLET_DEPOSIT_SYNC_UNFINISHED_STATUSES,
 } from "@sdp/types/unified-transactions";
@@ -68,7 +69,7 @@ export interface ObservedDepositInput {
 
 /** How fresh a project's recorded deposits are, for the readers that asked for them. */
 export interface DepositSyncState {
-  status: "current" | "updating";
+  status: DepositSyncStatus;
   /** The oldest last sync among the project's wallets, or null when one has never synced. */
   syncedAt: string | null;
 }

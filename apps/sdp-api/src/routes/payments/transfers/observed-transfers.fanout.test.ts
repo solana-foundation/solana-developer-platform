@@ -487,6 +487,92 @@ describe("buildObservedTransfersForSignatures", () => {
   });
 });
 
+// Two fee transfers into one account: the balance holds both fees, so each is priced from the
+// mint's terms (100 bps, capped at 0.05), never left at its gross amount.
+describe("buildObservedTransfersForSignatures: Token-2022 fees on a shared account", () => {
+  const rpc = installClusterRpcStub();
+
+  function transferInto(amount: string): JsonRpcResult {
+    return {
+      program: "spl-token-2022",
+      programId: TOKEN_2022_PROGRAM_ADDRESS,
+      parsed: {
+        type: "transferChecked",
+        info: {
+          source: SOURCE_TOKEN_ACCOUNT,
+          destination: PYUSD_DESTINATION_TOKEN_ACCOUNT,
+          mint: PYUSD_MINT,
+          authority: PAYER,
+          tokenAmount: pyusdAmount(amount),
+        },
+      },
+      stackHeight: 1,
+    };
+  }
+
+  it("records each transfer net of the fee the mint's terms charge", async () => {
+    const observed = signatureHistoryEntry(112, "confirmed");
+    rpc.answer(
+      "getTransaction",
+      parsedTransactionResult({
+        signature: observed.signature,
+        slot: 45,
+        blockTime: 1700000000,
+        accountKeys: [PAYER, WALLET_ADDRESS, SOURCE_TOKEN_ACCOUNT, PYUSD_DESTINATION_TOKEN_ACCOUNT],
+        instructions: [transferInto("1000000"), transferInto("10000000")],
+        innerInstructions: [],
+        preTokenBalances: [
+          pyusdBalance(2, PAYER, "11000000"),
+          pyusdBalance(3, WALLET_ADDRESS, "0"),
+        ],
+        // 1 PYUSD pays 0.01; 10 PYUSD would pay 0.1, capped at 0.05.
+        postTokenBalances: [
+          pyusdBalance(2, PAYER, "0"),
+          pyusdBalance(3, WALLET_ADDRESS, "10940000"),
+        ],
+      })
+    );
+    const fee = { epoch: 0, maximumFee: 50000, transferFeeBasisPoints: 100 };
+    rpc.answer("getAccountInfo", {
+      context: { slot: 50 },
+      value: {
+        data: {
+          parsed: {
+            type: "mint",
+            info: {
+              decimals: 6,
+              extensions: [
+                {
+                  extension: "transferFeeConfig",
+                  state: { olderTransferFee: fee, newerTransferFee: fee, withheldAmount: 0 },
+                },
+              ],
+            },
+          },
+          program: "spl-token-2022",
+          space: 278,
+        },
+        executable: false,
+        lamports: 1,
+        owner: TOKEN_2022_PROGRAM_ADDRESS,
+        rentEpoch: 0,
+        space: 278,
+      },
+    });
+    rpc.answer("getEpochSchedule", {
+      slotsPerEpoch: 432000,
+      leaderScheduleSlotOffset: 432000,
+      warmup: false,
+      firstNormalEpoch: 0,
+      firstNormalSlot: 0,
+    });
+
+    const rows = await buildOnSandbox([observed]);
+
+    expect(rows.map((row) => row.amount)).toEqual(["0.99", "9.95"]);
+  });
+});
+
 // A transaction neither the history nor the body dates must never be stamped with the read time.
 describe("readObservedMovements: unknown block time", () => {
   const rpc = installClusterRpcResponder();

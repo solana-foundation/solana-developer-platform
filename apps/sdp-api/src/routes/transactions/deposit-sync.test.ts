@@ -1,4 +1,5 @@
 import type { Action } from "@sdp/types/actions";
+import { DEPOSIT_SYNC_STATUSES } from "@sdp/types/unified-transactions";
 import { beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { getDb } from "@/db/client";
@@ -17,7 +18,7 @@ import {
 const bodySchema = z.object({
   data: z.object({
     depositSync: z
-      .object({ status: z.enum(["current", "updating"]), syncedAt: z.string().nullable() })
+      .object({ status: z.enum(DEPOSIT_SYNC_STATUSES), syncedAt: z.string().nullable() })
       .optional(),
   }),
 });

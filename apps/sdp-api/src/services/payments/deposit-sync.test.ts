@@ -640,7 +640,13 @@ describe("deposit sync coverage", () => {
       })
     );
     setHistory([sig(1)]);
-    chain.movements.set(sig(1), [deposit(sig(1), "0")]);
+    // The movement names whichever twin reads the address: the reader maps it to its wallet.
+    vi.mocked(observedTransfers.readObservedMovements).mockImplementation(async (_, context) => {
+      const reader = context.walletIdsByAddress.get(WALLET_ADDRESS);
+      if (reader === undefined) throw new Error("the address is not mapped");
+      const movement = deposit(sig(1), "0");
+      return [{ ...movement, row: { ...movement.row, wallet_id: reader } }];
+    });
 
     await syncOnce(custodyWalletId);
     await syncOnce(twin.wallet.id);
@@ -707,6 +713,25 @@ describe("deposit sync coverage", () => {
     } finally {
       chain.unlisted = "no-body";
     }
+  });
+
+  // An interval resumed after a gap ends at the head it saw then: what arrived since is read too
+  // before the wallet reads as current.
+  it("reads signatures that arrived while a gap held an interval open", async () => {
+    const [a, b, c] = [sig(1), sig(2), sig(3)];
+    setHistory([b, a]);
+    chain.movements.set(b, [deposit(b, "0", "2")]);
+    await syncOnce();
+    expect((await syncRow())?.status).toBe("reading");
+
+    chain.movements.set(a, [deposit(a, "0", "1")]);
+    chain.movements.set(c, [deposit(c, "0", "3")]);
+    setHistory([c, b, a]);
+    await afterResumeDelay();
+    await syncOnce();
+
+    expect((await recordedDeposits()).map((row) => row.amount).sort()).toEqual(["1", "2", "3"]);
+    expect((await syncRow())?.status).toBe("read");
   });
 
   it("charges every body read it dispatched against the budget, found or not", async () => {

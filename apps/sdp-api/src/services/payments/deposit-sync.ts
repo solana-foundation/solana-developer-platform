@@ -292,6 +292,8 @@ interface ScanRun {
  * Read one address from its newest finalized signature back to the last one finished, a page
  * at a time. Each page's deposits and the position after it commit together, so a crash
  * resumes at the next page. The finished point moves only when the interval is read through.
+ * An interval an earlier sync started ends at the newest signature it saw then, so finishing it
+ * goes on to read what arrived since before the address counts as finished.
  */
 async function scanAddress(
   repo: WalletDepositSyncsRepository,
@@ -309,6 +311,7 @@ async function scanAddress(
     read: 0,
     checkedAt: null,
   };
+  let resumed = state.upper !== null;
   for (let pages = 0; pages < DEPOSIT_SYNC_LIMITS.pagesPerAddress; pages++) {
     const page = await getSignaturesForAddress(rpc, address(account), {
       commitment: "finalized",
@@ -350,7 +353,12 @@ async function scanAddress(
     run.scan = { ...run.scan, [account]: state };
     if (!(await repo.commitPage({ claim, deposits, scan: run.scan }))) return "lost";
     run.deposits += deposits.length;
-    if (next.done) return "finished";
+    if (next.done && !resumed) return "finished";
+    if (next.done) {
+      // The new head: an interval from the newest signature down to the one just finished.
+      resumed = false;
+      continue;
+    }
     if (gap !== -1) return "unfinished";
   }
   return "unfinished";

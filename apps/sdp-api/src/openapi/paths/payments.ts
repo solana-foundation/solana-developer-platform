@@ -186,7 +186,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "List transfers",
     operationId: "listPaymentTransfers",
     description:
-      "Lists recorded transfers, including deposits SDP recorded into your wallets (`kind: deposit`). A deposit can appear on a later read. Filter by `custodyWalletId` for one wallet or set `includeObserved=true` to include on-chain activity SDP has not recorded.",
+      "Lists recorded transfers, including deposits SDP recorded (`kind: deposit`). Filter by `custodyWalletId` for one wallet or set `includeObserved=true` for on-chain activity SDP has not recorded.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: paymentListTransfersQuerySchema,

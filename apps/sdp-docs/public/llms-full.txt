@@ -15907,7 +15907,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/list-unified-tra
 
 `GET /v1/transactions`
 
-You only see transactions you have permission to read. Deposits SDP recorded into your wallets are Payments `deposit` rows; `depositSync` says how fresh they are, and while it is `updating`, read again from the first page. See [Deposit indexing](/docs/payments/accept-indexing). You need `onramp.read` or `offramp.read` for a ramp transfer.
+You only see transactions you have permission to read. Recorded deposits are `deposit` rows; `depositSync` says how fresh they are. You need `onramp.read` or `offramp.read` for a ramp transfer.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transactions.read` action.
 
@@ -16285,11 +16285,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Summarize transactions
 Source: https://platform.solana.com/docs/reference/api/payments/summarize-unified-transactions
 
-> Totals each token's amount over at most 31 days, using the rows GET /v1/transactions lists with the same filters.
+> Totals each token's amount over at most 31 days, over the rows GET /v1/transactions lists with these filters.
 
 `GET /v1/transactions/summary`
 
-Counts `succeeded` transactions unless you pass `status`. Each total names its token's mint; amounts of different tokens are never added. For today's volume, pass the viewer's local midnight as `createdAtFrom`. A transaction without a disclosed amount counts in `withoutAmountCount`, not in a total. While `depositSync` is `updating`, a total can still grow.
+Counts `succeeded` transactions by default. Each total names its token's mint.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transactions.read` action.
 
@@ -17001,11 +17001,11 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### List transfers
 Source: https://platform.solana.com/docs/reference/api/payments/list-payment-transfers
 
-> Lists recorded transfers, including deposits SDP recorded into your wallets (kind: deposit).
+> Lists recorded transfers, including deposits SDP recorded (kind: deposit).
 
 `GET /v1/payments/transfers`
 
-A deposit can appear on a later read. Filter by `custodyWalletId` for one wallet or set `includeObserved=true` to include on-chain activity SDP has not recorded.
+Filter by `custodyWalletId` for one wallet or set `includeObserved=true` for on-chain activity SDP has not recorded.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transfers.read` action.
 

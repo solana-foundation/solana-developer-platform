@@ -15,12 +15,12 @@ const responseSchema = z.object({ data: unifiedTransactionsListResponseSchema })
 const summaryResponseSchema = z.object({ data: unifiedTransactionsSummaryResponseSchema });
 
 const SUMMARY_DESCRIPTION =
-  "Totals each token's amount over at most 31 days, using the rows `GET /v1/transactions` lists with the same filters. Counts `succeeded` transactions unless you pass `status`. Each total names its token's mint; amounts of different tokens are never added. For today's volume, pass the viewer's local midnight as `createdAtFrom`. A transaction without a disclosed amount counts in `withoutAmountCount`, not in a total. While `depositSync` is `updating`, a total can still grow.";
+  "Totals each token's amount over at most 31 days, over the rows `GET /v1/transactions` lists with these filters. Counts `succeeded` transactions by default. Each total names its token's mint.";
 
 /** Keep each resource's read grants visible wherever that resource is published. */
 function transactionListDescription(includeRamps: boolean): string {
   const description =
-    "Lists project transactions, newest first. You only see transactions you have permission to read. Deposits SDP recorded into your wallets are Payments `deposit` rows; `depositSync` says how fresh they are, and while it is `updating`, read again from the first page. See [Deposit indexing](/docs/payments/accept-indexing).";
+    "Lists project transactions, newest first. You only see transactions you have permission to read. Recorded deposits are `deposit` rows; `depositSync` says how fresh they are.";
   return includeRamps
     ? `${description} You need \`onramp.read\` or \`offramp.read\` for a ramp transfer.`
     : description;

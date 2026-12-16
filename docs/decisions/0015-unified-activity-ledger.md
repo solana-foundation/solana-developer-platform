@@ -87,7 +87,9 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    them), a sync reads `getSignaturesForAddress` at
    `finalized` from the newest signature back to the last one it finished
    (`until`). A scan that runs out of budget saves where it stopped and
-   resumes there; the checkpoint moves only when the whole interval is read.
+   resumes there; the checkpoint moves only when the whole interval is read,
+   and an interval finished on a later sync reads what arrived since before
+   the address counts as read.
    A transaction body the node does not have yet cuts the page at that
    signature: the sync records what came before, leaves the rest for the
    next sync, and does not back off. Every body read is charged against the

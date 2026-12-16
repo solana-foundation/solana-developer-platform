@@ -20,6 +20,7 @@ import {
   isAssociatedTokenAccount,
 } from "@/routes/payments/token-accounts";
 import { getLogger } from "@/runtime/logger";
+import { readTransferFees, type TransferFee } from "./transfer-fees";
 
 export const SIGNATURE_HISTORY_LOOKUP_CONCURRENCY = 5;
 
@@ -497,7 +498,8 @@ function buildObservedTransferRows(
   parsedTransaction: ParsedTransactionResponse["result"],
   signatureInfo: SignatureHistoryEntry,
   context: ObservedTransferContext,
-  tokenAccounts: TransactionTokenAccounts
+  tokenAccounts: TransactionTokenAccounts,
+  fees: ReadonlyMap<string, TransferFee>
 ): ObservedMovement[] {
   if (!parsedTransaction) {
     return [];
@@ -770,6 +772,7 @@ function buildObservedTransferRows(
             destination: destinationTokenAccount,
             received: tokenAccounts.received,
             mentions,
+            fee: fees.get(mint),
           })
         : rawAmount;
     if (amount === null) {
@@ -969,8 +972,9 @@ function countTokenAccountMentions(
 /**
  * What a token transfer leaves its recipient able to spend, in base units. A Token-2022 mint
  * with a transfer fee withholds the fee in the recipient's account: `transferCheckedWithFee`
- * names it, and for `transferChecked` the recipient's balance shows it when this is the only
- * instruction that names the account. Null when a stated fee cannot be read.
+ * names it. For `transferChecked` the recipient's balance shows it when this is the only
+ * instruction that names the account; otherwise the mint's fee terms (`fee`, from
+ * `feeAmbiguousMints`) price it. Null when the fee cannot be known.
  */
 function spendableAmount(params: {
   parsedType: string;
@@ -980,18 +984,54 @@ function spendableAmount(params: {
   destination: string;
   received: ReadonlyMap<string, bigint>;
   mentions: ReadonlyMap<string, number>;
+  fee: TransferFee | undefined;
 }): bigint | null {
   if (params.parsedType === "transferCheckedWithFee") {
     const fee = readTokenAmountInfo({ tokenAmount: params.info.feeAmount });
     return fee === null || fee.amount > params.gross ? null : params.gross - fee.amount;
   }
-  if (!params.program.includes("2022") || params.mentions.get(params.destination) !== 1) {
-    return params.gross;
+  if (!params.program.includes("2022")) return params.gross;
+  if (params.mentions.get(params.destination) !== 1) {
+    if (params.fee === undefined) return null;
+    const fee = params.fee(params.gross);
+    return fee > params.gross ? null : params.gross - fee;
   }
   const received = params.received.get(params.destination);
   return received !== undefined && received >= 0n && received < params.gross
     ? received
     : params.gross;
+}
+
+/**
+ * The mints whose fee terms a transaction's movements need: Token-2022 `transferChecked` into an
+ * account another instruction also names, where the recipient's balance cannot tell the fees of
+ * its transfers apart.
+ */
+function feeAmbiguousMints(parsedTransaction: ParsedTransactionResponse["result"]): string[] {
+  if (!parsedTransaction) return [];
+  const instructions = flattenParsedInstructions(parsedTransaction);
+  const mentions = countTokenAccountMentions(instructions);
+  const mints = new Set<string>();
+  for (const { instruction } of instructions) {
+    const info = instruction.parsed?.info;
+    if (
+      !(instruction.program ?? "").toLowerCase().includes("2022") ||
+      instruction.parsed?.type !== "transferChecked"
+    ) {
+      continue;
+    }
+    const destination = readInstructionInfoString(info, "destination");
+    const mint = readInstructionInfoString(info, "mint");
+    if (destination && mint && mentions.get(destination) !== 1) mints.add(mint);
+  }
+  return [...mints];
+}
+
+/** The fee terms `feeAmbiguousMints` names, read only when there is one. */
+function readTransactionTransferFees(
+  parsedTransaction: ParsedTransactionResponse["result"]
+): Promise<Map<string, TransferFee>> {
+  return readTransferFees(feeAmbiguousMints(parsedTransaction), parsedTransaction?.slot);
 }
 
 export async function buildObservedTransfersForSignatures(
@@ -1023,7 +1063,14 @@ export async function buildObservedMovementsForSignatures(
       const isFinalized = signatureInfo.confirmationStatus === "finalized";
       const parsedTransaction = await fetchParsedTransaction(signatureInfo.signature, isFinalized);
       const tokenAccounts = await readTransactionTokenAccounts(parsedTransaction);
-      return buildObservedTransferRows(parsedTransaction, signatureInfo, context, tokenAccounts);
+      const fees = await readTransactionTransferFees(parsedTransaction);
+      return buildObservedTransferRows(
+        parsedTransaction,
+        signatureInfo,
+        context,
+        tokenAccounts,
+        fees
+      );
     }
   );
 
@@ -1057,11 +1104,13 @@ export async function readObservedMovements(
     (parsedTransaction.blockTime == null
       ? await readBlockTime(parsedTransaction)
       : unixTimestamp(parsedTransaction.blockTime));
+  const fees = await readTransactionTransferFees(parsedTransaction);
   return buildObservedTransferRows(
     parsedTransaction,
     { ...signatureInfo, blockTime },
     context,
-    tokenAccounts
+    tokenAccounts,
+    fees
   );
 }
 
