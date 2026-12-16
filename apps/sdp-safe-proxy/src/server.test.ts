@@ -92,7 +92,7 @@ const CREDENTIAL_SETTINGS = {
   privy: "invalid settings: PRIVY_APP_ID, PRIVY_APP_SECRET",
 } as const satisfies Record<SafeProxyProvider, string>;
 
-it("requires the credential settings of the providers in its release channel, and only theirs", async () => {
+it("the local entry requires the credential settings of the providers in its release channel, and only theirs", async () => {
   const { releaseChannel, offered } = channelOfferingOne();
   assert.equal(
     await startupFailure("src/local.ts", {
@@ -112,8 +112,7 @@ function startWithMockGoogle() {
       ...SETTINGS,
       SDP_RELEASE_CHANNEL: "stable",
       SAFE_PROXY_MAX_TOKEN_AGE_SECONDS: String(IDENTITY_TOKEN_REFETCH_AFTER_SECONDS + 1),
-      PRIVY_APP_ID: "test",
-      PRIVY_APP_SECRET: "test",
+      SAFE_PROXY_PLATFORM_PRIVY_SECRET_VERSION: `projects/${SETTINGS.GCP_SECRET_MANAGER_PROJECT_ID}/secrets/sdp-k4w-platform-privy/versions/1`,
     },
     stdio: ["ignore", "ignore", "pipe", "ipc"],
   });

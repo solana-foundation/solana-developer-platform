@@ -141,6 +141,15 @@ export function fakeSecretManager(location: SecretLocation) {
       assert.ok(held, `no secret for ${credentialId}`);
       return held.versionDestroyTtl;
     },
+    holdSecret(secretId: string, versions: readonly { state: GcpState; payload: string }[]) {
+      secrets.set(secretId, {
+        versionDestroyTtl: null,
+        versions: versions.map(({ state, payload }) => ({
+          state,
+          data: Buffer.from(payload, "utf8").toString("base64"),
+        })),
+      });
+    },
     leaveWithoutVersion(credentialId: string) {
       secrets.set(`${location.secretPrefix}-${credentialId}`, {
         versionDestroyTtl: null,

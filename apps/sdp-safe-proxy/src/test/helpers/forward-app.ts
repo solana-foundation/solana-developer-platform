@@ -12,8 +12,9 @@ import type { CredentialStore } from "@/credentials/store";
 import { providerSchema } from "@/endpoints/match";
 import { logger, type RequestLogEntry } from "@/logger";
 import { googleCaller } from "@/middleware";
-import type { ProviderCredentials } from "@/provider-auth";
+import type { PlatformCredentials } from "@/provider-auth";
 import { EVERY_PROVIDER_CHANNEL } from "./release-channels";
+import { useSetting } from "./settings";
 
 const AUDIENCE = "https://safe-proxy.mock.invalid";
 const CALLER_EMAILS = {
@@ -35,12 +36,21 @@ const fireblocksKeys = generateKeyPairSync("rsa", {
 export const FIREBLOCKS_PUBLIC_KEY_PEM = fireblocksKeys.publicKey;
 
 export const PLATFORM_CREDENTIALS = {
-  privy: { appId: "app_7k2", appSecret: "sécret" },
-  fireblocks: {
-    apiKey: "fireblocks-key-k4w",
-    privateKey: await importPKCS8(fireblocksKeys.privateKey, "RS256"),
+  privy: {
+    credential: { provider: "privy", privy: { appId: "app_7k2", appSecret: "sécret" } },
+    key: { secretId: "sdp-platform-privy", version: 4 },
   },
-} as const satisfies ProviderCredentials;
+  fireblocks: {
+    credential: {
+      provider: "fireblocks",
+      fireblocks: {
+        apiKey: "fireblocks-key-k4w",
+        privateKey: await importPKCS8(fireblocksKeys.privateKey, "RS256"),
+      },
+    },
+    key: { secretId: "sdp-platform-fireblocks", version: 2 },
+  },
+} as const satisfies PlatformCredentials;
 
 export interface ProviderCall {
   url: string;
@@ -95,7 +105,7 @@ export interface ForwardAppOptions {
   caller?: AppDependencies["caller"];
   keys?: JWTVerifyGetKey;
   releaseChannel?: SdpReleaseChannel;
-  credentials?: ProviderCredentials;
+  platformCredentials?: PlatformCredentials;
   credentialStore?: CredentialStore;
 }
 
@@ -125,12 +135,8 @@ export function createForwardApp(t: TestContext, options: ForwardAppOptions = {}
   const calls: ProviderCall[] = [];
   const logged: LoggedLine[] = [];
 
-  const deployedChannel = process.env.SDP_RELEASE_CHANNEL;
-  process.env.SDP_RELEASE_CHANNEL = options.releaseChannel ?? EVERY_PROVIDER_CHANNEL;
-  t.after(() => {
-    if (deployedChannel === undefined) delete process.env.SDP_RELEASE_CHANNEL;
-    else process.env.SDP_RELEASE_CHANNEL = deployedChannel;
-  });
+  useSetting(t, "SDP_RELEASE_CHANNEL", options.releaseChannel ?? EVERY_PROVIDER_CHANNEL);
+  const platform = options.platformCredentials ?? PLATFORM_CREDENTIALS;
 
   const provider: typeof fetch = async (input, init) => {
     assert.ok(init, "the provider call carries its options");
@@ -162,7 +168,7 @@ export function createForwardApp(t: TestContext, options: ForwardAppOptions = {}
         maxTokenAgeSeconds: 300,
         callerEmails: CALLER_EMAILS,
       }),
-    credentials: options.credentials ?? PLATFORM_CREDENTIALS,
+    platformCredentials: () => platform,
     credentialStore: options.credentialStore ?? NO_CREDENTIAL_STORE,
     providerTimeoutMs: 10_000,
     build: {

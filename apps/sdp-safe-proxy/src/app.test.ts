@@ -11,7 +11,7 @@ import {
 import { importSPKI, jwtVerify } from "jose";
 import { deployment } from "@/deployment";
 import { localCaller } from "@/middleware";
-import type { ProviderCredentials } from "@/provider-auth";
+import type { PlatformCredentials } from "@/provider-auth";
 import { SERVED_CLUSTER, servedHost } from "@/test/helpers/clusters";
 import {
   DURABLE_NONCE_BODY,
@@ -33,12 +33,10 @@ const FIREBLOCKS_BASE = `/fireblocks/${SERVED_CLUSTER}`;
 const WALLETS = `${PRIVY_BASE}/v1/wallets`;
 const VAULTS = `${FIREBLOCKS_BASE}/v1/vault/accounts_paged?namePrefix=vault-e74`;
 
-const FAILING_CREDENTIALS = {
+const FIREBLOCKS_NOT_LOADED = {
   privy: PLATFORM_CREDENTIALS.privy,
-  get fireblocks(): never {
-    throw new Error("credential read failed peer-f85");
-  },
-} satisfies ProviderCredentials;
+  fireblocks: null,
+} satisfies PlatformCredentials;
 
 const errorBody = (error: SafeProxyErrorCode) => JSON.stringify({ error });
 
@@ -111,7 +109,7 @@ const ownAnswers: [
     "sdp_safe_proxy_internal",
     VAULTS,
     {},
-    { credentials: FAILING_CREDENTIALS },
+    { platformCredentials: FIREBLOCKS_NOT_LOADED },
   ],
 ];
 for (const [name, status, error, path, request, app] of ownAnswers) {
@@ -317,10 +315,10 @@ const written = (level: LoggedLine["level"], severity: string, line: Written): L
 };
 const NO_CREDENTIAL = { credential_id: null, credential_version: null } as const;
 
-it("logs the request id, the cluster, the endpoint's pattern, the custody mode, the resource it names and the outcome at its severity, never a path, body, secret or token", async (t) => {
+it("logs the request id, the cluster, the endpoint's pattern, the custody mode, the resource it names, the platform secret version a managed call used and the outcome at its severity, never a path, body, secret or token", async (t) => {
   const forwardApp = createForwardApp(t, {
     answer: () => new Response('{"signed":"resp-body-c63"}'),
-    credentials: FAILING_CREDENTIALS,
+    platformCredentials: FIREBLOCKS_NOT_LOADED,
   });
   await forwardApp.send(`${PRIVY_BASE}/v1/wallets/wallet-d41/rpc`, {
     method: "POST",
@@ -343,7 +341,8 @@ it("logs the request id, the cluster, the endpoint's pattern, the custody mode, 
       endpoint: "POST /v1/wallets/{wallet}/rpc",
       custody_mode: "managed",
       resource: { wallet: "wallet-d41" },
-      ...NO_CREDENTIAL,
+      credential_id: "sdp-platform-privy",
+      credential_version: 4,
       error: null,
       store_cause: null,
       status: 200,
