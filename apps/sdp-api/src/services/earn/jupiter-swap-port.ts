@@ -1,4 +1,4 @@
-import type { EarnSwapLeg, EarnSwapPort } from "@sdp/earn/types";
+import type { EarnSwapPort } from "@sdp/earn/types";
 import type { Env } from "@/types/env";
 import { fetchJupiterSwapLeg, fetchJupiterSwapQuote } from "./jupiter-swap.service";
 import { createVaultDeadline } from "./vault-deadline";
@@ -40,34 +40,21 @@ export function createJupiterSwapPort(
     }
   };
   return {
-    async buildSwapLeg(request): Promise<EarnSwapLeg> {
+    async buildSwapLeg(request) {
       assertMainnet(request.cluster);
-      const leg = await jupiter.fetchJupiterSwapLeg(env, createVaultDeadline(), {
+      return jupiter.fetchJupiterSwapLeg(env, createVaultDeadline(), {
         inputMint: request.inputMint,
         outputMint: request.outputMint,
-        sourceAmount: request.amount,
+        amount: request.amount,
         owner: request.owner,
         payer: request.payer,
         slippageBps: request.slippageBps,
         maxAccounts: request.maxAccounts,
       });
-      return {
-        instructions: leg.instructions,
-        lookupTableAddresses: leg.lookupTableAddresses,
-        quotedAmount: leg.quotedAmount,
-        minOutAmount: leg.minOutAmount,
-        priceImpactPct: leg.priceImpactPct,
-        routeLabels: leg.routeLabels,
-      };
     },
-    async quoteSwap(request) {
-      assertMainnet(request.cluster);
-      const quote = await jupiter.fetchJupiterSwapQuote(env, createVaultDeadline(), {
-        inputMint: request.inputMint,
-        outputMint: request.outputMint,
-        sourceAmount: request.amount,
-      });
-      return { outAmount: quote.outAmount, priceImpactPct: quote.priceImpactPct };
+    async quoteSwap({ cluster, ...request }) {
+      assertMainnet(cluster);
+      return jupiter.fetchJupiterSwapQuote(env, createVaultDeadline(), request);
     },
   };
 }

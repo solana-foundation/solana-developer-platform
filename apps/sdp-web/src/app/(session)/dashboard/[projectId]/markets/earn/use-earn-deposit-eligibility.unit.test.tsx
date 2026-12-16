@@ -18,13 +18,53 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function freshCache() {
+  const cache = new Map();
+  return ({ children }: { children: ReactNode }) => (
+    <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => cache }}>{children}</SWRConfig>
+  );
+}
+
 describe("deposit eligibility polling", () => {
+  it("keeps known swaps visible but blocks swap review during a failed poll", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fetch = vi
+      .spyOn(earnDashboardClient, "depositEligibility")
+      .mockResolvedValueOnce({ eligible: true, swapMints: ["usdt"] })
+      .mockRejectedValueOnce(new Error("Unavailable"))
+      .mockRejectedValueOnce(new Error("Still unavailable"))
+      .mockResolvedValue({ eligible: true, swapMints: ["usdt"] });
+    const strategy = {
+      id: "strategy",
+      capabilities: { deposit: true, withdraw: true, depositEligibilityOnboarding: null },
+    };
+    const { result, rerender } = renderHook(
+      (reviewing: boolean) => useEarnDepositEligibility(strategy, "wallet", ["usdt"], reviewing),
+      { initialProps: false, wrapper: freshCache() }
+    );
+    await act(async () => {});
+    expect(result.current.swapMints).toEqual(["usdt"]);
+    rerender(true);
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(result.current.swapMints).toEqual(["usdt"]);
+    rerender(false);
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(result.current.swapMints).toEqual(["usdt"]);
+    expect(result.current.canReview("usdt")).toBe(false);
+    expect(result.current.canReview()).toBe(true);
+    // Let both failures back off without a focus event or a manual refresh.
+    await act(async () => vi.advanceTimersByTimeAsync(120_000));
+    expect(fetch.mock.calls.length).toBeGreaterThanOrEqual(4);
+    expect(result.current.canReview("usdt")).toBe(true);
+  });
+
   it("retains approval while rechecking the same wallet and blocks the next revoked verdict", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const fetch = vi
       .spyOn(earnDashboardClient, "depositEligibility")
       .mockResolvedValueOnce({ eligible: true });
-    const cache = new Map();
     const strategy = {
       id: "strategy",
       capabilities: {
@@ -33,10 +73,9 @@ describe("deposit eligibility polling", () => {
         depositEligibilityOnboarding: { label: "Issuer", url: "https://issuer.example" },
       },
     };
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => cache }}>{children}</SWRConfig>
-    );
-    const { result } = renderHook(() => useEarnDepositEligibility(strategy, "wallet"), { wrapper });
+    const { result } = renderHook(() => useEarnDepositEligibility(strategy, "wallet"), {
+      wrapper: freshCache(),
+    });
     expect(result.current.status).toBe("checking");
     await act(async () => {});
     expect(result.current.status).toBe("approved");

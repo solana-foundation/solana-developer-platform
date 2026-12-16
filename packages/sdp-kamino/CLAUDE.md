@@ -114,9 +114,9 @@ vault state. A direct deposit can exceed 1,232 bytes even with one signer.
 selects the table only when both are too large. The build remains two reads
 in two rounds. When needed, the API loads the table alongside the blockhash
 once for both simulation and compilation.
-On a compact swap retry with a sponsor or caller-provided fee payer, the API
-loads the vault table alongside Jupiter's tables. If Jupiter uses no tables,
-this adds one read in parallel with the blockhash. An oversized result still
+On a compact swap retry, the API loads the configured vault table alongside
+Jupiter's tables for every fee payer. If Jupiter uses no tables, the vault
+table adds one read in parallel with the blockhash. An oversized result still
 refuses before signing.
 
 Rent stays in the share ATA after an exit. A pre-build read and a

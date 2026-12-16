@@ -170,7 +170,7 @@ export function createEarnClient(transport: EarnTransport) {
   }
 
   return {
-    async depositEligibility(query: { strategyId: string; walletId: string }) {
+    async depositEligibility(query: { strategyId: string; walletId: string; swapMints?: string }) {
       return earnDepositEligibilitySchema.parse(
         await read(queryPath("/v1/earn/deposit-eligibility", query), { cache: "no-store" })
       );

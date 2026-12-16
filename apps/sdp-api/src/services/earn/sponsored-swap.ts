@@ -1,3 +1,4 @@
+import { EARN_DEPOSIT_SWAP_REFUSAL } from "@sdp/types/earn-deposit-eligibility";
 import {
   JUPITER_AGGREGATOR_PROGRAM_ID,
   JUPITER_SWAP_SPONSORED_PROGRAMS,
@@ -95,7 +96,10 @@ export function assertSponsoredSwapPrograms(input: {
         continue;
       throw badRequest(
         "No supported sponsored swap route. Fund the wallet with the strategy's deposit token.",
-        { reason: "atomic_swap_route_unavailable", depositTokenMint: input.depositTokenMint }
+        {
+          reason: EARN_DEPOSIT_SWAP_REFUSAL.noAtomicRoute,
+          depositTokenMint: input.depositTokenMint,
+        }
       );
     }
   }

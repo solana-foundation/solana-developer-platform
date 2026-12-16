@@ -377,10 +377,7 @@ async function prepareDepositAction(
   const tokenMint = strategy.deposit_mints[0];
   if (tokenMint === undefined || strategy.share_mint === null)
     throw internalError("Strategy has no deposit asset identity");
-  const swap = resolveDepositSwapRequest(
-    { sourceTokenMint: intent.amount.mint, swapSlippageBps: intent.slippageBps },
-    tokenMint
-  );
+  const swap = resolveDepositSwapRequest(intent.amount.mint, tokenMint, intent.slippageBps);
   if (swap === null) assertStrategyTokenAmount(intent.amount, "deposit");
   const policy = earnDepositSlippagePolicy(provider, actor.environment, strategy.host_cluster);
   const signing = await strategySigning(c, resolved, "earn.deposit", provider, swap !== null);
@@ -844,9 +841,9 @@ async function buildSelectedWithdrawalAction(
         ? undefined
         : { mint: payout.mint, inputAmount: swapInput, slippageBps: payout.slippageBps },
   });
-  if (built.payoutSwap !== undefined && payout !== null) {
+  if (built.payoutSwap !== undefined && payout !== null && swapInput !== null) {
     terms.payout = {
-      swapInput: { mint: position.token_mint, value: built.payoutSwap.sourceAmount },
+      swapInput: { mint: position.token_mint, value: swapInput },
       quotedOutput: { mint: payout.mint, value: built.payoutSwap.quotedAmount },
       minimumOutput: { mint: payout.mint, value: built.payoutSwap.minOutAmount },
     };
