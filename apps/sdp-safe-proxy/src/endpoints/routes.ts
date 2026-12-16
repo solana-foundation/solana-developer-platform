@@ -23,12 +23,13 @@ import { authHeaders, type ProviderCredential, type ProviderCredentials } from "
 import { inReleaseChannel, providerTarget } from "@/utils";
 import {
   approvalBody,
-  assertRejectableTransfer,
-  assertTransferIntent,
+  assertApprovalIntent,
+  assertRejectableIntent,
   assertWalletOwner,
   readApprovalJson,
 } from "./approval";
-import { approvalEndpoints, createWallet } from "./privy";
+import { approvalEndpoints, createRpcIntent, createWallet, signMessage } from "./privy";
+import { privyDirectSigningAllowed } from "./privy-policy";
 
 type CredentialSource =
   | { mode: "managed" }
@@ -229,12 +230,26 @@ async function forward(
 ) {
   const { endpoint } = match;
   let outgoing = body;
+  if (source.mode === "byok" && endpoint === signMessage)
+    throw forbidden("signing_policy_unverified");
+  if (source.mode === "byok" && match.operation === "direct_sign") {
+    // Bind the decision to this credential and wallet. No mode or cached verdict
+    // from the API can bypass the provider reads. A failed read precedes dispatch.
+    const allowed = await privyDirectSigningAllowed(
+      match.host,
+      match.resource.wallet,
+      headers,
+      signal
+    ).catch(() => false);
+    if (!allowed) throw forbidden("signing_policy_unverified");
+  }
   if (approvalEndpoints.includes(endpoint) && source.mode !== "byok")
     throw forbidden("caller_not_allowed");
   if (endpoint === createWallet && source.mode === "byok")
     await assertWalletOwner(body, match.host, headers, signal);
   if (match.operation === "create_intent") {
     outgoing = await approvalBody({
+      kind: endpoint === createRpcIntent ? "RPC" : "TRANSFER",
       wallet: match.resource.wallet,
       cluster: match.cluster,
       host: match.host,
@@ -244,7 +259,13 @@ async function forward(
     });
   }
   if (match.operation === "reject_intent") {
-    await assertRejectableTransfer(match.host, match.resource.transaction, headers, signal);
+    await assertRejectableIntent(
+      match.host,
+      match.resource.transaction,
+      headers,
+      signal,
+      match.cluster
+    );
   }
   let answer: Response;
   try {
@@ -261,7 +282,7 @@ async function forward(
 
   if (match.operation === "read_intent" && answer.ok) {
     const data = await readApprovalJson(answer);
-    assertTransferIntent(data, match.resource.transaction);
+    assertApprovalIntent(data, match.resource.transaction, match.cluster);
     return Response.json(data, { headers: { [SAFE_PROXY_FROM_PROVIDER_HEADER]: "1" } });
   }
   const answerHeaders = new Headers({ [SAFE_PROXY_FROM_PROVIDER_HEADER]: "1" });

@@ -32,12 +32,12 @@ export async function createRecurringPayment(input: {
   /** Recorded on the row, the schedule's recovery point (HOO-1918, migration 0134). */
   idempotency: RecurringPaymentIdempotency | null;
 }): Promise<PaymentRecurringPaymentRow> {
+  assertAutomatedWallet(input.sourceWallet);
   await assertSynchronousCustodyWallet(input.env, {
     organizationId: input.organizationId,
     projectId: input.projectId,
     custodyWalletId: input.sourceWallet.id,
   });
-  assertAutomatedWallet(input.sourceWallet);
   const [tokenMint, destination] = await Promise.all([
     assertRecurringPaymentTerms({
       token: input.token,

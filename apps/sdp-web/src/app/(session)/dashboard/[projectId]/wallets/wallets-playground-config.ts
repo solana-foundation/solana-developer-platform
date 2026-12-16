@@ -1,7 +1,7 @@
+import { canSignSynchronously, type WalletSigningMode } from "@sdp/types/custody";
 import type { KnownCustodyProvider } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import {
   formatCustodyProviderName,
-  getCustodyProviderEntry,
   isKnownCustodyProvider,
 } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import type {
@@ -14,6 +14,7 @@ import { mergeOpenApiPlaygroundEndpoints } from "@/lib/api-playground-openapi-ca
 
 export interface WalletsPlaygroundWalletView {
   walletId: string;
+  signingMode?: WalletSigningMode;
   label: string | null;
   provider: string | null;
   publicKey: string;
@@ -79,10 +80,10 @@ export function buildWalletsPlaygroundEndpointConfigs({
   const walletOptions = buildWalletOptions(wallets);
   const synchronousWalletOptions = buildWalletOptions(
     wallets.filter(
-      ({ provider }) =>
+      ({ provider, signingMode }) =>
         provider !== null &&
         isKnownCustodyProvider(provider) &&
-        getCustodyProviderEntry(provider).technicalCapabilities.supportsSynchronousSigning
+        canSignSynchronously(provider, signingMode)
     )
   );
   const providerOptions = buildProviderOptions(managedProviders);

@@ -14,9 +14,9 @@ import {
   privyWalletPolicyAnswerSchema,
   signatureFromSignedTransaction,
 } from "./api";
+import { privyProgramCall } from "./program-call";
 import { createPrivyWallet } from "./provisioning";
 import { privySignRefusal } from "./status";
-
 import { privyAccount, privyTransfer } from "./transfer";
 /** Direct signing for regular wallets. Customer quorum wallets use transfer intents. */
 export const privyProvider = {
@@ -24,6 +24,7 @@ export const privyProvider = {
   walletIdPrefix: "privy_",
   account: privyAccount,
   transfer: privyTransfer,
+  asyncTransaction: privyProgramCall,
   async getWallet(send, walletId): Promise<{ address: Address }> {
     const answer = parseAnswer(
       privyWalletAnswerSchema,

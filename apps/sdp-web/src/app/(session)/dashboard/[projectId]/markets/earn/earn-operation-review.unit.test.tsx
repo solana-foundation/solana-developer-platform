@@ -740,6 +740,24 @@ describe("Earn operation review", () => {
     expect(screen.queryByRole("button", { name: /^submit/ })).toBeNull();
   });
 
+  it("shows the Privy request ID alongside the shared approval inbox", () => {
+    const pending = operation({
+      status: "awaiting_signature",
+      nextAction: {
+        type: "sign_in_provider",
+        provider: "privy",
+        providerTransactionId: "intent_earn_12",
+        instructions: "Approve in Privy",
+        handoffUrl: "https://dashboard.privy.io/apps?page=approvals",
+      },
+    });
+    render(<EarnOperationReview operation={pending} canAct />);
+    expect(screen.getByText("intent_earn_12")).toBeTruthy();
+    expect(screen.getByRole("link").getAttribute("href")).toBe(
+      "https://dashboard.privy.io/apps?page=approvals"
+    );
+  });
+
   it("requests provider cancellation from a pending custody review and keeps its outcome open", async () => {
     const pending = operation({
       status: "awaiting_signature",

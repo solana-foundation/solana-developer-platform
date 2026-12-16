@@ -1,6 +1,6 @@
 "use client";
 
-import { CUSTODY_PROVIDER_CAPABILITIES } from "@sdp/types/custody";
+import { canSignSynchronously } from "@sdp/types/custody";
 import type { PaymentsDashboardWallet } from "@sdp/types/payments";
 import useSWR from "swr";
 import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
@@ -9,11 +9,8 @@ import { useTranslations } from "@/i18n/provider";
 
 /** Batches and recurring payments both require signed bytes back from custody. */
 export function supportsSynchronousSigning(wallet: PaymentsDashboardWallet): boolean {
-  if (wallet.signingMode === "approval_required") return false;
-  return (
-    wallet.provider === undefined ||
-    CUSTODY_PROVIDER_CAPABILITIES[wallet.provider].supportsSynchronousSigning
-  );
+  if (wallet.provider === undefined) return wallet.signingMode !== "approval_required";
+  return canSignSynchronously(wallet.provider, wallet.signingMode);
 }
 
 /**

@@ -41,7 +41,7 @@ const connectionWalletOwnerOpenApiSchema = connectionWalletOwnerSchemaBase
       walletSigningFields.signingMode.meta({ [CUSTODY_PROVIDER_GATE]: "privy" }),
       {
         description:
-          "Requested signing mode for a Privy BYOK wallet. Omit to keep provider defaults. Approval requires a transfer wallet and prevents recurring payments and direct signing. Automated requests remain subject to provider controls.",
+          "Privy BYOK signing mode. Approval requires a transfer wallet owned by a reviewer quorum and prevents direct signing and recurring payments. Direct signing, including when the mode is omitted, requires a verifiable spending limit on the wallet in Privy.",
       }
     ),
     privyOwnerId: withOpenApi(
@@ -262,7 +262,7 @@ export const custodyWalletByIdResponseSchema = z
           .openapi({
             [CUSTODY_MODE_GATE]: "byok",
             description:
-              "Advisory BYOK policy check. A detected policy doesn't guarantee signing permission or adequate limits. Missing or unknown status doesn't block signing.",
+              "Periodic BYOK policy observation. A detected policy does not guarantee signing permission. SDP checks Privy spending rules again before every direct signature and checks the reviewer quorum for approval requests.",
           }),
         provider: orgCustodyProviderSchema.openapi({
           description: "Wallet signing provider.",

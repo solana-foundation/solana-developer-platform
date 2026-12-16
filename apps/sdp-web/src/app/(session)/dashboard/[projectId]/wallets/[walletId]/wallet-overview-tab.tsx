@@ -1,6 +1,6 @@
 "use client";
 
-import { CUSTODY_PROVIDER_CAPABILITIES } from "@sdp/types/custody";
+import { CUSTODY_PROVIDER_CAPABILITIES, canSignSynchronously } from "@sdp/types/custody";
 import { SOL_MINT, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
@@ -134,6 +134,7 @@ function BalanceFigure({
   const lowFeeBalance =
     wallet.provider !== null &&
     CUSTODY_PROVIDER_CAPABILITIES[wallet.provider].supportsAsyncTransactions &&
+    !canSignSynchronously(wallet.provider, wallet.signingMode) &&
     native?.mint === SOL_MINT &&
     native.token === "SOL" &&
     /^\d+$/.test(native.amount) &&

@@ -246,3 +246,25 @@ The security-owner record must explicitly cover program-call execution, Managed
 and BYOK account binding, exposure reservation and cancellation outcomes
 before merge. No named sign-off is asserted here. See
 [async custody execution](../architecture/custody-async-execution.md).
+
+## Proposed extension for Privy RPC intents
+
+A Privy BYOK wallet explicitly bound to a reviewer quorum can submit Earn
+program calls for approval. The existing movement checks run before dispatch.
+Safe Proxy verifies the live owner, address, quorum and absence of additional
+signers. The quorum decides in Privy and Privy broadcasts. Revocation or expiry
+requests cancellation but cannot stop a transaction already authorized. The
+async worker retains exposure and checks finalized evidence, including the
+original fee payer and instructions, before accounting. See
+[async custody execution](../architecture/custody-async-execution.md#privy-quorum-wallets).
+Named security-owner approval is required before merging this extension.
+
+## Proposed Privy customer signing requirement
+
+A direct signature requires a live, bounded provider rule for the signing
+method. An approval request requires live quorum ownership. Neither check
+can substitute for the other. The API's advisory policy observation has no
+authorization role. Existing BYOK wallets without a mode are also subject to
+the direct signing check. Review the [coverage and exclusions](../architecture/custody-async-execution.md#privy-direct-signing)
+before rollout. Limits apply per instruction, leaving repeated transfers,
+fees, rent and provider configuration changes as residual risks.

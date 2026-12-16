@@ -75,7 +75,10 @@ async function confirmMissingDispatch(env: Env, row: CustodyAsyncTransactionRow)
   if (
     handle === null ||
     handle.provider !== row.binding.provider ||
-    (await handle.read(row.binding, row.id)) !== null
+    (await handle.read(row.binding, row.id, {
+      providerId: row.provider_transaction_id,
+      unsignedTransaction: row.unsigned_transaction,
+    })) !== null
   )
     throw conflict("Dispatch is no longer missing or its bound provider is unavailable");
 }

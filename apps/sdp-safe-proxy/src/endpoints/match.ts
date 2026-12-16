@@ -11,12 +11,14 @@ import {
 } from "./endpoint";
 import { FIREBLOCKS } from "./fireblocks";
 import {
+  createRpcIntent,
   createTransferIntent,
   listTransferIntents,
   PRIVY,
   readTransferAction,
   readTransferIntent,
   rejectTransferIntent,
+  signTransaction,
 } from "./privy";
 
 export const PROVIDER_DECLARATIONS = {
@@ -33,7 +35,7 @@ export interface ProviderRequest {
 }
 
 type MatchedResource =
-  | { operation: "create_intent"; resource: { wallet: string } }
+  | { operation: "create_intent" | "direct_sign"; resource: { wallet: string } }
   | { operation: "read_intent" | "reject_intent"; resource: { transaction: string } }
   | { operation: "forward"; resource: EndpointResource };
 
@@ -172,7 +174,7 @@ export function matchEndpoint(request: ProviderRequest): MatchResult {
   for (const endpoint of candidates) {
     if (
       endpoint === listTransferIntents &&
-      !/^\/v1\/intents\?intent_type=TRANSFER&resource_id=[A-Za-z0-9_-]{1,255}(?:&cursor=[A-Za-z0-9._~%+-]+)?$/.test(
+      !/^\/v1\/intents\?intent_type=(?:TRANSFER|RPC)&resource_id=[A-Za-z0-9_-]{1,255}(?:&cursor=[A-Za-z0-9._~%+-]+)?$/.test(
         request.path
       )
     )
@@ -205,9 +207,13 @@ export function matchEndpoint(request: ProviderRequest): MatchResult {
 
 function matchResource(endpoint: AllowedEndpoint, resource: EndpointResource): MatchedResource {
   // Narrow the already matched path at the boundary. Forwarders never handle optional IDs.
-  if (endpoint === createTransferIntent)
+  if (
+    endpoint === createTransferIntent ||
+    endpoint === createRpcIntent ||
+    endpoint === signTransaction
+  )
     return {
-      operation: "create_intent",
+      operation: endpoint === signTransaction ? "direct_sign" : "create_intent",
       resource: z.object({ wallet: z.string() }).parse(resource),
     };
   if (endpoint === readTransferIntent || endpoint === rejectTransferIntent)

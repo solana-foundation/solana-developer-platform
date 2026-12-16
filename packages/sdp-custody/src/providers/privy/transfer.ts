@@ -1,10 +1,11 @@
 import { currentClusterScope } from "@sdp/rpc/scope";
-import { PRIVY_ACTION_STATUSES, PRIVY_INTENT_STATUSES } from "@sdp/types/custody-proposals";
+import { PRIVY_ACTION_STATUSES, PRIVY_SOLANA_CAIP2 } from "@sdp/types/custody-proposals";
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
 import { isSignature } from "@solana/kit";
 import { z } from "zod";
 import { parseAnswer, type Transfer, UnattributedCallError } from "#/outcome";
 import type { CustodyProviderDefinition, Send, TransferExpectation } from "#/provider";
+import { findIntent, intentIdentity, mismatch, rejectIntent } from "./intents";
 
 // The v1 proposal format calls the provider account key vaultAccountId. Keep the
 // Privy prefix so a binding can never match a numeric Fireblocks vault.
@@ -21,11 +22,8 @@ export const privyAccount = {
   matches: (a: Account, b: Account) => a.vaultAccountId === b.vaultAccountId,
 };
 
-const intentSchema = z.object({
-  intent_id: z.string().regex(/^[a-zA-Z0-9_-]+$/),
+const intentSchema = intentIdentity.extend({
   intent_type: z.literal("TRANSFER"),
-  resource_id: z.string(),
-  status: z.enum(PRIVY_INTENT_STATUSES),
   request_details: z.object({
     method: z.literal("POST"),
     body: z.object({
@@ -77,16 +75,13 @@ const actionSchema = z.object({
 });
 
 function network() {
-  return currentClusterScope().cluster === "devnet"
-    ? // biome-ignore lint/security/noSecrets: public Solana devnet CAIP-2 identifier
-      { chain: "solana_devnet", caip2: "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1" }
-    : // biome-ignore lint/security/noSecrets: public Solana mainnet CAIP-2 identifier
-      { chain: "solana", caip2: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp" };
+  const { cluster } = currentClusterScope();
+  return {
+    chain: cluster === "devnet" ? "solana_devnet" : "solana",
+    caip2: PRIVY_SOLANA_CAIP2[cluster],
+  };
 }
 
-function mismatch(): never {
-  throw new UnattributedCallError({ kind: "conflict", reason: "other_request" }, 200);
-}
 function unknown(): never {
   throw new UnattributedCallError({ kind: "unreadable_answer" }, 200);
 }
@@ -205,46 +200,6 @@ function observation(intent: Intent): Transfer {
   }
 }
 
-// A lost POST response is ambiguous. Search only transfer intents of the bound wallet.
-// A missing reference is never evidence of non-acceptance and never triggers another POST.
-async function findIntent(
-  send: Send,
-  reference: string,
-  expected: TransferExpectation
-): Promise<Intent> {
-  if (expected.providerId)
-    return parseAnswer(
-      intentSchema,
-      await send({ method: "GET", path: `/intents/${encodeURIComponent(expected.providerId)}` })
-    );
-  const query = new URLSearchParams({
-    intent_type: "TRANSFER",
-    resource_id: expected.wallet.walletId,
-  });
-  const seen = new Set<string>();
-  const pageSchema = z.object({ data: z.array(z.unknown()), next_cursor: z.string().nullish() });
-  const summary = z.object({
-    request_details: z.object({ body: z.object({ reference_id: z.string() }) }),
-  });
-  while (true) {
-    const response = await send({
-      method: "GET",
-      path: `/intents?${query}`,
-    });
-    const data = parseAnswer(pageSchema, response);
-    const found = data.data.filter(
-      (item) => summary.safeParse(item).data?.request_details.body.reference_id === reference
-    );
-    if (found.length > 1) mismatch();
-    if (found.length === 1)
-      return parseAnswer(intentSchema, { status: response.status, body: found[0] });
-    const cursor = data.next_cursor;
-    if (!cursor || seen.has(cursor)) return unknown();
-    seen.add(cursor);
-    query.set("cursor", cursor);
-  }
-}
-
 export const privyTransfer: NonNullable<CustodyProviderDefinition["transfer"]> = {
   async asset(_send, { mint }) {
     if (mint === null) return { assetId: "sol", decimals: 9 };
@@ -284,21 +239,19 @@ export const privyTransfer: NonNullable<CustodyProviderDefinition["transfer"]> =
     const { amount, destinationAddress } = expected;
     if (ref.by !== "external_id" || !amount || !destinationAddress) return mismatch();
     const terms = { ...expected, amount, destinationAddress };
-    const intent = await findIntent(send, ref.id, terms);
+    const intent = await findIntent(
+      send,
+      intentSchema,
+      "TRANSFER",
+      expected.wallet.walletId,
+      ref.id,
+      expected.providerId
+    );
+    if (!intent) return unknown();
     checkIntent(intent, ref.id, terms);
     return intent.status === "executed"
       ? readAction(send, ref.id, terms, intent.intent_id)
       : observation(intent);
   },
-  async cancel(send, id) {
-    const result = parseAnswer(
-      z.object({
-        intent_type: z.literal("TRANSFER"),
-        intent_id: z.literal(id),
-        status: z.enum(PRIVY_INTENT_STATUSES),
-      }),
-      await send({ method: "POST", path: `/intents/${encodeURIComponent(id)}/reject` })
-    );
-    return result.status === "rejected";
-  },
+  cancel: (send, id) => rejectIntent(send, id, "TRANSFER"),
 };

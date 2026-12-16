@@ -156,6 +156,16 @@ function isProposingTarget(
   );
 }
 
+function asyncWallet(target: CustodyRuntimeTarget, wallet: RuntimeWallet) {
+  if (target.provider === "privy" && (target.kind !== "connection" || !wallet.privyOwnerId))
+    throw conflict("Privy approvals require a wallet bound to a reviewer quorum");
+  return {
+    walletId: wallet.walletId,
+    address: wallet.publicKey,
+    privyOwnerId: wallet.privyOwnerId,
+  };
+}
+
 export type CustodyRuntimeWalletProjection = {
   signingMode?: WalletSigningSetup["signingMode"];
   id: string;
@@ -710,7 +720,7 @@ export class CustodyRuntimeTargets {
         provider: target.provider,
       });
     if (target.wallet.signingMode === "approval_required")
-      throw conflict("This wallet requires provider approval. Use a direct transfer.");
+      throw conflict("This wallet requires provider approval.");
     const decide = await this.admitWalletRecord(target, {
       organizationId,
       projectId,
@@ -817,12 +827,10 @@ export class CustodyRuntimeTargets {
       wallet.custodyWalletId
     );
     if (!CUSTODY_PROVIDER_CAPABILITIES[initial.provider].supportsAsyncTransactions) return null;
-    // A provider that also signs synchronously keeps every movement on the sync lane: the
-    // provider-owned execution lane exists only where no synchronous signature is possible.
     const requiredAction = asyncExecutionAction(movement);
     if (
       requiredAction === undefined ||
-      custodyExecutionMode(initial.provider, movement) !== "async"
+      custodyExecutionMode(initial.provider, movement, initial.wallet?.signingMode) !== "async"
     )
       return null;
     if (initial.wallet === null) throw notFound("Custody wallet");
@@ -837,11 +845,11 @@ export class CustodyRuntimeTargets {
       );
       if (!CUSTODY_PROVIDER_CAPABILITIES[target.provider].supportsAsyncTransactions)
         throw conflict("Custody execution account changed");
-      if (custodyExecutionMode(target.provider, movement) !== "async")
+      if (custodyExecutionMode(target.provider, movement, target.wallet?.signingMode) !== "async")
         throw conflict("Custody execution account changed");
       if (creates) this.assertRuntimeExecutionAllowed(target, wallet.custodyWalletId);
       if (target.wallet === null) throw notFound("Custody wallet");
-      const boundWallet = { walletId: target.wallet.walletId, address: target.wallet.publicKey };
+      const boundWallet = asyncWallet(target, target.wallet);
       let access: CustodyAccess;
       let credential: SignerCredentialBinding | null = null;
       let account: CustodyAsyncTransactionBinding["account"];
@@ -878,6 +886,7 @@ export class CustodyRuntimeTargets {
         provider: target.provider,
         walletId: boundWallet.walletId,
         sourceAddress: boundWallet.address,
+        privyOwnerId: boundWallet.privyOwnerId,
         account,
       };
       if (binding !== null && JSON.stringify(current) !== JSON.stringify(binding))
@@ -943,10 +952,10 @@ export class CustodyRuntimeTargets {
           externalId,
         });
       },
-      read: async (binding, externalId) => {
+      read: async (binding, externalId, expected) => {
         const current = await resolveAccess(binding, false);
         return (await clientFor(current)).read(
-          { by: "external_id", id: externalId },
+          { by: "external_id", id: externalId, ...expected },
           current.wallet
         );
       },
@@ -966,7 +975,7 @@ export class CustodyRuntimeTargets {
     const target = await this.resolveExactWalletRecord(organizationId, projectId, custodyWalletId);
     if (!isProposingTarget(target)) return { kind: "signer" };
     if (target.wallet.signingMode === "approval_required")
-      throw conflict("This wallet only supports individual transfers with provider approval.");
+      throw conflict("This wallet requires the provider approval flow.");
     const ids = { organizationId, projectId, custodyWalletId, movement };
     const exact = async () => {
       const current = await this.resolveExactWalletRecord(

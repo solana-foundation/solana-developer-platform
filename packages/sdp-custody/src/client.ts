@@ -27,6 +27,7 @@ import {
 } from "#/outcome";
 import {
   type AsyncExecutionComparison,
+  type AsyncTransactionRef,
   asyncExecutionComparisonSchema,
   type CreateProposalRequest,
   type CreateTransferRequest,
@@ -198,7 +199,7 @@ export interface CustodyClient {
           signal?: AbortSignal
         ): Promise<AsyncTransaction>;
         read(
-          ref: ProposalRef,
+          ref: AsyncTransactionRef,
           wallet: WalletRef,
           signal?: AbortSignal
         ): Promise<AsyncTransaction | null>;
