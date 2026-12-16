@@ -69,6 +69,21 @@ const SLOT = 7;
 
 const AIRDROP_RECIPIENT = address("11111111111111111111111111111111");
 
+/** A finalized json receipt with every field settlement requires. */
+const JSON_RECEIPT = {
+  slot: 7,
+  blockTime: 123,
+  transaction: {
+    signatures: [FIXTURE_SIGNATURE],
+    message: {
+      accountKeys: [AIRDROP_RECIPIENT],
+      instructions: [],
+      recentBlockhash: AIRDROP_RECIPIENT,
+    },
+  },
+  meta: { err: null, fee: 5_000, preBalances: [6_000], postBalances: [1_000], logMessages: [] },
+};
+
 const WIRE_TRANSACTION = getBase64EncodedWireTransaction(
   compileTransaction(
     pipe(
@@ -366,7 +381,7 @@ describe("createClusterRpc", () => {
           );
         });
       }
-      return respond(request.id, { result: { slot: 7 } });
+      return respond(request.id, { result: JSON_RECEIPT });
     };
     const rpc = runInClusterScope(SANDBOX, () =>
       createClusterRpc({ corroborateFinalizedReceipts: true, timeoutMs: 2000 })
@@ -383,7 +398,7 @@ describe("createClusterRpc", () => {
     assert.equal(cancelled, true);
   });
 
-  it("requires two independent providers to agree on every value in a finalized receipt", async () => {
+  it("requires two independent providers to agree on a finalized receipt's balances", async () => {
     const first = "https://receipt-a.example.test/";
     const second = "https://receipt-b.example.test/";
     const third = "https://receipt-c.example.test/";
@@ -404,7 +419,10 @@ describe("createClusterRpc", () => {
       if (r.method === "getGenesisHash")
         return respond(r.id, { result: GENESIS_HASH_BY_CLUSTER.devnet });
       calls.push(r.url);
-      return respond(r.id, { result: { slot: 7, meta: { postBalances: [amounts.get(r.url)] } } });
+      const postBalances = [amounts.get(r.url)];
+      return respond(r.id, {
+        result: { ...JSON_RECEIPT, meta: { ...JSON_RECEIPT.meta, postBalances } },
+      });
     };
     await assert.rejects(read(), RpcUnavailableError);
     configurePool({ SOLANA_RPC_HELIUS_DEVNET_API_KEY_URL: `${first}alias` });
@@ -492,6 +510,100 @@ describe("createClusterRpc", () => {
     ]) {
       other = { ...receipt, meta: { ...receipt.meta, ...change } };
       await assert.rejects(read(), RpcUnavailableError);
+    }
+  });
+
+  it("ignores json and base64 receipt version fields and corroborates their evidence", async () => {
+    const first = "https://encoded-receipt-a.example.test/";
+    const second = "https://encoded-receipt-b.example.test/";
+    configurePool({
+      SOLANA_RPC_TRITON_DEVNET_API_KEY_URL: first,
+      SOLANA_RPC_HELIUS_DEVNET_API_KEY_URL: second,
+    });
+    const tokenAmount = { amount: "7", decimals: 6 };
+    const balance = { accountIndex: 0, mint: AIRDROP_RECIPIENT, uiTokenAmount: tokenAmount };
+    const instruction = { programIdIndex: 0, accounts: [0], data: "3Bxs" };
+    const meta = {
+      ...JSON_RECEIPT.meta,
+      logMessages: ["settled"],
+      postTokenBalances: [balance],
+      innerInstructions: [{ index: 0, instructions: [instruction] }],
+      loadedAddresses: { writable: [], readonly: [AIRDROP_RECIPIENT] },
+    };
+    const json = {
+      ...JSON_RECEIPT,
+      transaction: {
+        ...JSON_RECEIPT.transaction,
+        message: { ...JSON_RECEIPT.transaction.message, instructions: [instruction] },
+      },
+      meta,
+    };
+    const base64 = { slot: 7, blockTime: 123, transaction: [WIRE_TRANSACTION, "base64"], meta };
+    // A newer RPC version adds compute metrics, display amounts and stack heights.
+    const versionedMeta = {
+      ...meta,
+      computeUnitsConsumed: 5_000,
+      costUnits: 6_000,
+      status: { Ok: null },
+      rewards: [],
+      postTokenBalances: [
+        {
+          ...balance,
+          programId: AIRDROP_RECIPIENT,
+          uiTokenAmount: { ...tokenAmount, uiAmount: 0.000007, uiAmountString: "0.000007" },
+        },
+      ],
+      innerInstructions: [{ index: 0, instructions: [{ ...instruction, stackHeight: 2 }] }],
+    };
+    const changedMeta = [
+      { err: "AccountNotFound" },
+      { err: undefined },
+      { fee: 6_000 },
+      { logMessages: ["different event"] },
+      { postTokenBalances: [{ ...balance, uiTokenAmount: { ...tokenAmount, amount: "8" } }] },
+      { innerInstructions: [{ index: 0, instructions: [{ ...instruction, data: "3Bxt" }] }] },
+      { loadedAddresses: { writable: [AIRDROP_RECIPIENT], readonly: [] } },
+    ];
+    let answers: Record<string, unknown> = {};
+    globalThis.fetch = async (input, init) => {
+      const request = readRequest(input, init);
+      if (request.method === "getGenesisHash")
+        return respond(request.id, { result: GENESIS_HASH_BY_CLUSTER.devnet });
+      return respond(request.id, { result: answers[request.url] });
+    };
+    const rpc = () =>
+      runInClusterScope(SANDBOX, () => createClusterRpc({ corroborateFinalizedReceipts: true }));
+    const encodings = [
+      {
+        receipt: json,
+        versioned: { ...json, version: "legacy", transactionIndex: 3, meta: versionedMeta },
+        changedTransaction: { ...json.transaction, signatures: [`${FIXTURE_SIGNATURE}x`] },
+        read: () =>
+          rpc()
+            .getTransaction(FIXTURE_SIGNATURE, { commitment: "finalized", encoding: "json" })
+            .send(),
+      },
+      {
+        receipt: base64,
+        versioned: { ...base64, version: 0, transactionIndex: 3, meta: versionedMeta },
+        changedTransaction: [`${WIRE_TRANSACTION}AA==`, "base64"],
+        read: () =>
+          rpc()
+            .getTransaction(FIXTURE_SIGNATURE, { commitment: "finalized", encoding: "base64" })
+            .send(),
+      },
+    ];
+    for (const { receipt, versioned, changedTransaction, read } of encodings) {
+      answers = { [first]: receipt, [second]: versioned };
+      assert.equal((await read())?.slot, 7n);
+      const changes = [
+        { ...receipt, transaction: changedTransaction },
+        ...changedMeta.map((change) => ({ ...receipt, meta: { ...meta, ...change } })),
+      ];
+      for (const change of changes) {
+        answers = { [first]: receipt, [second]: change };
+        await assert.rejects(read(), RpcUnavailableError);
+      }
     }
   });
 

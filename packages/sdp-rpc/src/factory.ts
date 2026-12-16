@@ -36,7 +36,7 @@ import {
 } from "./managed-rpc-env-keys";
 import { withRpcReadContext } from "./read-context";
 import { currentClusterScope } from "./scope";
-import { confirmedHistoryEvidence, parsedReceiptEvidence } from "./settlement-evidence";
+import { confirmedHistoryEvidence, receiptEvidence } from "./settlement-evidence";
 import { withReadSocketRetry } from "./socket-retry";
 import {
   DEFAULT_RPC_REQUEST_TIMEOUT_MS,
@@ -743,8 +743,9 @@ export function assertManagedRpcConfigured(
 }
 
 /**
- * Settlement compares independent RPC evidence. Parsed receipts and confirmed
- * address history omit fields that can vary with the provider's RPC version.
+ * Settlement compares independent RPC evidence. Receipts in each encoding and
+ * confirmed address history omit fields that can vary with the provider's RPC
+ * version.
  */
 function settlementTransport(
   cluster: SolanaCluster,
@@ -766,10 +767,10 @@ function settlementTransport(
     const currentHistory =
       payload.method === "getSignaturesForAddress" && commitment === "confirmed";
     if (!finalizedReceipt && !currentHistory) return pool<T>(request);
-    let projection: typeof confirmedHistoryEvidence | typeof parsedReceiptEvidence | undefined;
+    let projection: typeof confirmedHistoryEvidence | ReturnType<typeof receiptEvidence>;
     if (currentHistory) projection = confirmedHistoryEvidence;
-    if (payload.method === "getTransaction" && payload.params[1]?.encoding === "jsonParsed")
-      projection = parsedReceiptEvidence;
+    if (payload.method === "getTransaction")
+      projection = receiptEvidence(payload.params[1]?.encoding);
     const unavailable = () =>
       new RpcUnavailableError(
         "upstream_unavailable",

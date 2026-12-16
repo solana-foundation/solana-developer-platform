@@ -62,6 +62,75 @@ export const parsedReceiptEvidence = z
   })
   .nullable();
 
+// json and base64 receipts carry compiled instructions, which name their program
+// and accounts by index. Their stackHeight is an RPC display field.
+const compiledInstruction = z.object({
+  programIdIndex: rpcInteger,
+  accounts: z.array(rpcInteger),
+  data: z.string(),
+});
+
+/**
+ * Value-bearing fields of a finalized json or base64 receipt around its encoded
+ * transaction. Custody verification resolves lookup tables from the loaded
+ * addresses. A missing execution result stays distinct from a successful one.
+ */
+function encodedReceiptEvidence<Transaction extends z.ZodType>(transaction: Transaction) {
+  return z
+    .object({
+      slot: rpcInteger,
+      blockTime: rpcInteger.nullish(),
+      transaction,
+      meta: z
+        .object({
+          err: executionError.optional(),
+          fee: rpcInteger,
+          preBalances: z.array(rpcInteger),
+          postBalances: z.array(rpcInteger),
+          preTokenBalances: z.array(tokenBalance).nullish(),
+          postTokenBalances: z.array(tokenBalance).nullish(),
+          logMessages: z.array(z.string()).nullish(),
+          innerInstructions: z
+            .array(z.object({ index: rpcInteger, instructions: z.array(compiledInstruction) }))
+            .nullish(),
+          loadedAddresses: z
+            .object({ writable: z.array(z.string()), readonly: z.array(z.string()) })
+            .nullish(),
+        })
+        .nullable(),
+    })
+    .nullable();
+}
+
+const jsonReceiptEvidence = encodedReceiptEvidence(
+  z.object({
+    signatures: z.array(z.string()).min(1),
+    message: z.object({
+      accountKeys: z.array(z.string()),
+      instructions: z.array(compiledInstruction),
+      recentBlockhash: z.string(),
+    }),
+  })
+);
+
+/** The signed wire transaction carries its signatures and message bytes. */
+const base64ReceiptEvidence = encodedReceiptEvidence(z.tuple([z.string(), z.literal("base64")]));
+
+/**
+ * The evidence independent providers must agree on for a finalized
+ * `getTransaction` read. The RPC default encoding is json. Any other encoding
+ * compares the whole receipt.
+ *
+ * @param encoding - The `encoding` the read requested.
+ * @returns The receipt projection, or undefined for an encoding without one.
+ */
+export function receiptEvidence(encoding: unknown) {
+  if (encoding === "jsonParsed") return parsedReceiptEvidence;
+  if (encoding === undefined || encoding === "json") return jsonReceiptEvidence;
+  if (encoding === "base64") return base64ReceiptEvidence;
+  return undefined;
+}
+
 /** Ordered entries used to identify a live redemption cycle at confirmed commitment. */
 export const confirmedHistoryEvidence = z.array(
   z

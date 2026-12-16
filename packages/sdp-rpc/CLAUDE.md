@@ -146,9 +146,14 @@ passes `abortSignal` to `.send()` instead.
 
 Earn settlement uses `createClusterRpc({ corroborateFinalizedReceipts: true })`.
 Finalized transaction and block reads require two matching results from
-distinct provider slots and hosts. Parsed receipts compare identity, execution
-result, balances, logs and instruction evidence, with display fields and
-compute metrics excluded. Confirmed address history compares ordered
+distinct provider slots and hosts. Receipts compare identity, execution result,
+balances, logs and instruction evidence in their requested encoding, with
+display fields and compute metrics excluded (`receiptEvidence` in
+`settlement-evidence.ts`). json and base64 receipts also compare loaded
+lookup-table addresses, and base64 compares the whole wire transaction. A new
+encoding on a corroborated read needs its own projection there: unprojected,
+every field must match, and a newer RPC version's extra field stalls
+settlement. Confirmed address history compares ordered
 signatures, slots and errors when identifying a redemption cycle. The first
 two reads run in parallel. While agreement is pending, one more provider
 starts every 150 ms. Agreement cancels outstanding reads and timers.
