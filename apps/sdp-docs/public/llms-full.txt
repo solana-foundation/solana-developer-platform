@@ -20281,7 +20281,7 @@ Creates an outbound recurring payment intent. Activation and collection are adde
 
 - **`firstCollectionAt`** · `string` · format `date-time` · example `2099-01-01T00:00:00.000Z`
 
-  Optional first collection timestamp. Defaults to one billing period after activation.
+  Optional first collection timestamp. Defaults to one billing period after activation. If it has passed when activation finishes, the first collection moves to the first whole billing period after activation from this timestamp, keeping its time of day.
 
 - **`metadataUri`** · `string` · format `uri` · max length 128 · example `https://example.com/subscriptions/monthly-usdc.json`
 
@@ -20355,7 +20355,7 @@ Creates an outbound recurring payment intent. Activation and collection are adde
 
       - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Next due collection timestamp.
+        Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.
 
       - **`planId`** · `string | null` · required
 
@@ -20724,7 +20724,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Next due collection timestamp.
+        Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.
 
       - **`planId`** · `string | null` · required
 
@@ -21066,7 +21066,7 @@ Updates a recurring payment. Pending payments are edited directly. Active metada
 
       - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Next due collection timestamp.
+        Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.
 
       - **`planId`** · `string | null` · required
 
@@ -21436,7 +21436,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Next due collection timestamp.
+        Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.
 
       - **`planId`** · `string | null` · required
 
@@ -21765,7 +21765,7 @@ Optional precondition for activating a recurring payment.
 
       - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Next due collection timestamp.
+        Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.
 
       - **`planId`** · `string | null` · required
 
@@ -22113,7 +22113,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Next due collection timestamp.
+        Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.
 
       - **`planId`** · `string | null` · required
 
@@ -22456,7 +22456,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Next due collection timestamp.
+        Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.
 
       - **`planId`** · `string | null` · required
 
@@ -23211,7 +23211,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
       - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-        Next due collection timestamp.
+        Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.
 
       - **`planId`** · `string | null` · required
 
