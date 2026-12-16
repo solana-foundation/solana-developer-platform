@@ -16,7 +16,6 @@ import {
   InProcessRateLimiter,
   KEYED_IP_BACKSTOP_MAX_REQUESTS,
   keyedIpBackstopFallback,
-  nextAdmissionAt,
   payLinkStatusFallback,
   payLinkStatusIdentifier,
   RATE_LIMIT_WINDOW_MS,
@@ -500,32 +499,5 @@ describe("Rate limiting", () => {
 
       expect(statuses).toEqual([...Array.from({ length: 20 }, () => 200), 429]);
     });
-  });
-});
-
-describe("nextAdmissionAt", () => {
-  const window = { windowStart: 60_000, windowMs: 60_000, maxRequests: 100 };
-
-  it("waits for the window to end when the current window alone is full", () => {
-    expect(nextAdmissionAt({ ...window, admission: { current: 100, previous: 0 } })).toBe(120_000);
-  });
-
-  it("admits once the previous window's weighted share leaves room", () => {
-    // Room for one: admitted once 100 * weight < 1, i.e. after 99% of the window.
-    expect(nextAdmissionAt({ ...window, admission: { current: 99, previous: 100 } })).toBe(
-      60_000 + 59_401
-    );
-  });
-
-  it("admits halfway through when half the previous window must decay", () => {
-    expect(nextAdmissionAt({ ...window, admission: { current: 0, previous: 200 } })).toBe(
-      60_000 + 30_001
-    );
-  });
-
-  it("never answers past the window's end", () => {
-    expect(
-      nextAdmissionAt({ ...window, admission: { current: 99, previous: 1_000_000_000 } })
-    ).toBe(120_000);
   });
 });

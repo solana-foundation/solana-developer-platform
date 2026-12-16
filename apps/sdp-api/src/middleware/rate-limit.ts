@@ -5,6 +5,7 @@ import { BoundedLruMap } from "@/lib/bounded-lru";
 import { verifyClerkJwtForRequest } from "@/lib/clerk-token";
 import { getClientIp } from "@/lib/client-ip";
 import { rateLimited, serviceUnavailable } from "@/lib/errors";
+import { nextAdmissionAt, slidingWindowWeight } from "@/lib/rate-limit-admission";
 import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
 import { matchesFreePath } from "./path-match";
@@ -359,31 +360,6 @@ export const payLinkStatusFallback = new InProcessRateLimiter(
  *   estimated count has reached maxRequests; AppError SERVICE_UNAVAILABLE
  *   (503) when failClosed is set and the counter store is unavailable.
  */
-/**
- * The earliest instant a refused identifier could be admitted, assuming no
- * other admission meanwhile (another one only pushes it later). The estimate
- * is `current + previous * weight`, and only the weight moves: it falls
- * linearly to zero across this window. When even a zero weight leaves the
- * current window full, nothing admits before it ends.
- */
-export function nextAdmissionAt(input: {
-  maxRequests: number;
-  windowStart: number;
-  windowMs: number;
-  admission: { current: number; previous: number };
-}): number {
-  const { maxRequests, windowStart, windowMs, admission } = input;
-  const windowEnd = windowStart + windowMs;
-  // The store admits while current + previous * weight < max, so the
-  // previous window's weighted share must fall below this room.
-  const room = maxRequests - admission.current;
-  if (room <= 0 || admission.previous <= 0) {
-    return windowEnd;
-  }
-  const elapsed = windowMs * (1 - room / admission.previous);
-  return Math.min(windowEnd, windowStart + Math.max(0, Math.floor(elapsed) + 1));
-}
-
 export async function enforceRateLimit(
   c: Context<{ Bindings: Env }>,
   identifier: string,
@@ -424,7 +400,7 @@ export async function enforceRateLimit(
   const previousWindowKey = getWindowKey(identifier, previousWindowStart);
 
   const elapsed = now - windowStart;
-  const previousWeight = Math.max(0, 1 - elapsed / windowMs);
+  const previousWeight = slidingWindowWeight(elapsed, windowMs);
 
   const admission = await kv
     .admitSlidingWindow(windowKey, previousWindowKey, {
