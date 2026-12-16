@@ -396,9 +396,11 @@ export function createPostgresWalletDepositSyncsRepository(
           WAKE_BATCH_SIZE,
         ]
       );
+      // The aggregate answers one row even when no wallet matched.
+      if (row === null) throw new Error("deposit sync freshness read returned no row");
       return {
-        status: row?.pending ? "updating" : "current",
-        syncedAt: row?.synced_at ?? null,
+        status: row.pending ? "updating" : "current",
+        syncedAt: row.synced_at,
       };
     },
 

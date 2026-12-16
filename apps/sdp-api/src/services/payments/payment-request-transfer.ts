@@ -123,6 +123,9 @@ export async function validatePaymentRequestTransfer(
   // A token account's balance shows a fee withheld from a transfer that names none.
   const paidAmount =
     fields.splToken === undefined || matched.paidAmount <= received ? matched.paidAmount : received;
+  // The referenced instruction is the payment: a gain made up by another transfer into the
+  // recipient does not pay for it.
+  if (paidAmount < fields.amount) throw new ValidateTransferError("Amount not transferred");
   return Object.assign({}, response, { instructionIndex, paidAmount });
 }
 

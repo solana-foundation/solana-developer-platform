@@ -892,8 +892,11 @@ async function exactTransferResponse(params: {
   reference: Address;
   lookupTable: Address | null;
   version?: 0 | 1;
+  /** What the recipient's balance rose by, when another transfer adds to it; `rawAmount` if unset. */
+  balanceGain?: bigint;
 }): Promise<TransactionResponse> {
   const { token, rawAmount, reference, lookupTable } = params;
+  const gain = params.balanceGain ?? rawAmount;
   const owner = address(TEST_CUSTODY_PUBLIC_KEY);
   const source = createNoopSigner(syntheticAddress(332));
   const destination =
@@ -986,10 +989,10 @@ async function exactTransferResponse(params: {
       logMessages: [],
       preBalances: accountKeys.map(() => lamports(0n)),
       postBalances: accountKeys.map((account) =>
-        lamports(token === SOL_MINT && account === destination ? rawAmount : 0n)
+        lamports(token === SOL_MINT && account === destination ? gain : 0n)
       ),
       preTokenBalances: token === SOL_MINT ? [] : [tokenBalance(0n)],
-      postTokenBalances: token === SOL_MINT ? [] : [tokenBalance(rawAmount)],
+      postTokenBalances: token === SOL_MINT ? [] : [tokenBalance(gain)],
       rewards: [],
       status: { Ok: null },
       loadedAddresses: { readonly: [], writable: loadedWritable },
@@ -1208,6 +1211,30 @@ describe("exact transfer validation", () => {
 
     expect(settled.status).toBe(status);
     expect(await listInboundTransfers()).toHaveLength(status === "paid" ? 1 : 0);
+  });
+
+  // The referenced instruction is the payment: another transfer that tops the balance up to the
+  // amount does not pay for it, and the scan moves past the candidate.
+  it("refuses a referenced transfer short of the amount, whatever else the recipient got", async () => {
+    const request = await createRequest({ token: SOL_MINT, expiresAt: null });
+    mockExactCandidate();
+    rpc.answer(
+      "getTransaction",
+      asRpcJson(
+        await exactTransferResponse({
+          token: SOL_MINT,
+          rawAmount: 500_000_000n,
+          balanceGain: 1_500_000_000n,
+          reference: address(request.reference),
+          lookupTable: null,
+        })
+      )
+    );
+
+    const settled = await onSandbox(() => checkAwaitingPaymentRequest(env, request));
+
+    expect(settled.status).toBe("awaiting_payment");
+    expect(await listInboundTransfers()).toHaveLength(0);
   });
 
   it("reads each candidate's transaction once", async () => {
