@@ -752,6 +752,8 @@ describe("Earn customer balances", () => {
     balance = "1100";
     shares = undefined;
     slot = 150;
+    clusterRpc.answer("getEpochInfo", { blockHeight: 101, absoluteSlot: 150 });
+    clusterRpc.answer("getBlockTime", Math.floor(Date.now() / 1000));
     vi.mocked(vi.spyOn(executionRegistry, "resolveVaultDirectClient"), {
       partial: true,
     }).mockReturnValue({ readVaultPositions: mocks.readPositions });
@@ -1168,6 +1170,37 @@ describe("Earn customer balances", () => {
     shares = "9";
     balance = "10";
     await expectFigures(null, null);
+  });
+
+  it("waits for the finalized bank to pass the deadline before the last history page", async () => {
+    const { entry, receipt } = await externalDeposit(false);
+    const db = getDb(env);
+    const cutoff = Math.floor(Date.now() / 1000) - 5;
+    await db.execute("UPDATE operations SET created_at = ?, owner_scan_at = now()", [
+      new Date((cutoff - 24 * 60 * 60) * 1000).toISOString(),
+    ]);
+    clusterRpc.answer("getBlockTime", cutoff - 2);
+    clusterRpc.answer("getSignaturesForAddress", []);
+    await observe();
+    expect(await db.queryOne("SELECT owner_scan_status FROM operations")).toEqual({
+      owner_scan_status: "final_pass",
+    });
+    expect(clusterRpc.calls.some(({ method }) => method === "getSignaturesForAddress")).toBe(false);
+
+    await db.execute("UPDATE operations SET owner_scan_at = now()");
+    const rpcFetch = vi.spyOn(globalThis, "fetch");
+    clusterRpc.answer("getEpochInfo", { blockHeight: 104, absoluteSlot: 155 });
+    clusterRpc.answer("getBlockTime", cutoff + 2);
+    clusterRpc.answer("getSignaturesForAddress", [{ ...entry, blockTime: cutoff - 1 }]);
+    clusterRpc.answer("getTransaction", { ...receipt, blockTime: cutoff - 1 });
+    await observe();
+    expect(rpcFetch).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        body: expect.stringMatching(/"method":"getSignaturesForAddress".*"minContextSlot":155/),
+      })
+    );
+    expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
   });
 
   it("finishes a paged final scan when the 23h50 check backs off past hour 24", async () => {

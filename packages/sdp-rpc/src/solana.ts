@@ -523,6 +523,7 @@ export async function getSignaturesForAddress(
     before?: Signature;
     until?: Signature;
     commitment?: "confirmed" | "finalized";
+    minContextSlot?: Slot;
   }
 ): Promise<SignatureInfo[]> {
   const response = await withTransientRpcRetry(() =>
@@ -532,6 +533,9 @@ export async function getSignaturesForAddress(
         ...(options?.before ? { before: options.before } : {}),
         ...(options?.until ? { until: options.until } : {}),
         commitment: options?.commitment ?? "confirmed",
+        ...(options?.minContextSlot === undefined
+          ? {}
+          : { minContextSlot: options.minContextSlot }),
       })
       .send()
   );

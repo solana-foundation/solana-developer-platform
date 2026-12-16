@@ -1,6 +1,7 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import {
+  getChainHeight,
   getSignaturesForAddress,
   getTransactionReceipt,
   type SignatureInfo,
@@ -11,7 +12,7 @@ import {
   EARN_OWNER_SCAN_TRANSITIONS,
   type EarnOwnerTransactionScanStatus,
 } from "@sdp/types/earn";
-import { address, signature } from "@solana/kit";
+import { address, type Slot, signature } from "@solana/kit";
 import { getDb } from "@/db/client";
 import {
   advanceOwnerTransactionScans,
@@ -60,8 +61,8 @@ function findCandidate(scan: OwnerTransactionScan, page: SignatureInfo[]) {
   return page.length === PAGE_SIZE ? page[PAGE_SIZE - 1].signature : null;
 }
 
-/** One finalized page per distinct wallet and cursor, at most one receipt per
- * build per tick. The RPC memo can include a length prefix and other memos. */
+/** Share finalized pages and receipts within the batch. A final pass uses a
+ * shared finalized bank and only reads history after that bank passes the deadline. */
 export async function observeOwnerTransactions(env: Env) {
   const db = getDb(env);
   const scans = await claimOwnerTransactionScans(
@@ -73,16 +74,30 @@ export async function observeOwnerTransactions(env: Env) {
   const rpc = createClusterRpc({ timeoutMs: 2_000 });
   const pages = oncePerBatch<SignatureInfo[]>();
   const receipts = oncePerBatch<TransactionReceipt | null>();
-  function history(scan: OwnerTransactionScan) {
+  const finalBanks = oncePerBatch<{ slot: Slot; blockTime: bigint | null }>();
+  async function history(scan: OwnerTransactionScan) {
+    let minContextSlot: Slot | undefined;
+    if (scan.owner_scan_status === "final_pass") {
+      const bank = await finalBanks("finalized", async () => {
+        const { absoluteSlot } = await getChainHeight(rpc, "finalized");
+        const blockTime = await rpc.getBlockTime(absoluteSlot).send();
+        return { slot: absoluteSlot, blockTime };
+      });
+      // A wallet can land near the deadline and only finalize after it.
+      // Require the history endpoint to serve at or past this bank too.
+      if (bank.blockTime === null || Number(bank.blockTime) <= scan.deadline_epoch) return null;
+      minContextSlot = bank.slot;
+    }
     const {
       owner_address: owner,
       owner_scan_before_signature: before,
       owner_scan_until_signature: until,
     } = scan;
-    const key = JSON.stringify([owner, before, until]);
+    const key = JSON.stringify([owner, before, until, minContextSlot?.toString()]);
     return pages(key, () =>
       getSignaturesForAddress(rpc, address(owner), {
         commitment: "finalized",
+        minContextSlot,
         limit: PAGE_SIZE,
         ...(before && { before: signature(before) }),
         ...(until && { until: signature(until) }),
@@ -126,7 +141,7 @@ export async function observeOwnerTransactions(env: Env) {
       case "paging":
       case "final_pass": {
         const page = await history(scan);
-        if (!page.length && stage === "ready") return null;
+        if (page === null || (!page.length && stage === "ready")) return null;
         head ??= page[0]?.signature ?? scan.owner_scan_until_signature;
         const match = findCandidate(scan, page);
         const next = EARN_OWNER_SCAN_TRANSITIONS[stage];

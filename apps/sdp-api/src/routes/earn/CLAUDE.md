@@ -335,9 +335,10 @@ Close a pending watch only on a finalized zero from a check started at least
 A funded watch ends on a finalized exit or handoff to a tracked position.
 The dashboard reads amounts live. A tracked holding wins over a watch.
 `observe-earn-owner-transactions` scans unsponsored owner deposits and
-instant withdrawals that land within 24 hours of preparation. Finish the last
-pass after the deadline. Pin and complete the receipt against the exposed
-signing action.
+instant withdrawals that land within 24 hours of preparation. Start the last
+history pass only after the finalized bank has passed the deadline. Share that
+bank read in the batch and use its slot as the history read's minimum context.
+Pin and complete the receipt against the exposed signing action.
 An RPC memo selects a candidate. Verify signatures over the prepared
 message with the landed blockhash. Require finalized share delivery for a
 deposit, or both the expected share debit and the owner's actual payout for a
