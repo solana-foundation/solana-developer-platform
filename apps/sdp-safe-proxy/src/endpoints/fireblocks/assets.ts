@@ -9,7 +9,7 @@ import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { isAddress } from "@solana/addresses";
 import { assetCatalogueUnavailable, badGateway, forbidden } from "@/errors";
 import { authHeaders, type ProviderCredential } from "@/provider-auth";
-import { FIREBLOCKS_NATIVE_ASSET } from "./declaration";
+import { FIREBLOCKS_NATIVE_ASSET } from "./routes";
 
 const CATALOGUE_TTL_MS = 300_000;
 const MAX_CATALOGUES = 32;

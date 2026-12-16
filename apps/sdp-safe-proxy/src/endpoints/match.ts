@@ -1,8 +1,8 @@
 import { SAFE_PROXY_PROVIDERS, type SafeProxyProvider } from "@sdp/types/safe-proxy";
 import { SOLANA_CLUSTERS, type SolanaCluster } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
-import { FIREBLOCKS } from "@/endpoints/fireblocks/declaration";
-import { PRIVY } from "@/endpoints/privy/declaration";
+import { FIREBLOCKS } from "@/endpoints/fireblocks/routes";
+import { PRIVY } from "@/endpoints/privy/routes";
 import {
   type AllowedEndpoint,
   type EndpointBody,

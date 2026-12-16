@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
-import { PRIVY } from "@/endpoints/privy/declaration";
+import { PRIVY } from "@/endpoints/privy/routes";
 import { SERVED_CLUSTER } from "@/test/helpers/clusters";
 import {
   DURABLE_NONCE_BODY,

@@ -19,7 +19,7 @@ import { FireblocksAssets } from "@/endpoints/fireblocks/assets";
 import {
   FIREBLOCKS_GENERATED_KEY_ENDPOINTS,
   FIREBLOCKS_TRANSFER,
-} from "@/endpoints/fireblocks/declaration";
+} from "@/endpoints/fireblocks/routes";
 import { matchEndpoint } from "@/endpoints/match";
 import { badGateway, badRequest, credentialUnusable, forbidden, notFound } from "@/errors";
 import type { RequestLogEntry } from "@/logger";
