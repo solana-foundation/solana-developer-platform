@@ -6,6 +6,14 @@ set -euo pipefail
 [[ "${TARGET}" == "prod" || "${TARGET}" == "stage" ]] || { echo 'Invalid target.' >&2; exit 1; }
 [[ "${OPERATOR}" =~ ^[A-Za-z0-9-]{1,39}$ ]] || { echo 'Invalid operator.' >&2; exit 1; }
 release_sha="${RELEASE_SHA:-}"
+earn_environment="${EARN_ENVIRONMENT:-}"
+earn_scope="${EARN_SCOPE:-}"
+pause_run_id="${PAUSE_RUN_ID:-}"
+if [[ "${ACTION}" != pause && "${ACTION}" != resume && -n "${earn_environment}${earn_scope}${pause_run_id}" ]]; then
+  echo 'Only Earn actions accept Earn fields.' >&2; exit 1
+fi
+# Cloud Run transports arguments separated by |. Keep reasons on one line.
+text_re='^[A-Za-z0-9][A-Za-z0-9 ._,:;/#()-]{3,199}$'
 
 case "${ACTION}" in
   status|reset|set-country)
@@ -19,12 +27,26 @@ case "${ACTION}" in
       echo 'Only set-country accepts a country.' >&2; exit 1
     fi
     if [[ "${ACTION}" != "status" ]]; then
-      # The Cloud Run args transport uses | delimiters. Exclude delimiters,
-      # shell substitution, quotes and control characters from operator text.
-      text_re='^[A-Za-z0-9][A-Za-z0-9 ._,:;/#()-]{3,199}$'
       [[ "${REASON}" =~ ${text_re} ]] || { echo 'Reason must be 4-200 safe printable characters.' >&2; exit 1; }
       [[ "${TICKET}" =~ ^[A-Z]{2,6}-[0-9]{1,6}$ ]] || { echo 'A Linear ticket is required.' >&2; exit 1; }
       args+=(--operator "github:${OPERATOR}" --reason "${REASON}" --ticket "${TICKET}")
+    fi
+    ;;
+  pause|resume)
+    if [[ -n "${ORGANIZATION_ID}${COUNTRY}${TICKET}${release_sha}" ]]; then
+      echo 'Leave unrelated fields blank for Earn actions.' >&2; exit 1
+    fi
+    [[ "${earn_environment}" == sandbox || "${earn_environment}" == production ]] || { echo 'Select the Earn environment.' >&2; exit 1; }
+    [[ "${earn_scope}" =~ ^[a-z0-9][a-z0-9_-]{0,80}$ ]] || { echo 'Enter a strategy or provider ID.' >&2; exit 1; }
+    [[ "${REASON}" =~ ${text_re} ]] || { echo 'Reason must be 4-200 safe printable characters.' >&2; exit 1; }
+    [[ "${GITHUB_RUN_ID}" =~ ^[1-9][0-9]{0,19}$ ]] || { echo 'Invalid run ID.' >&2; exit 1; }
+    args=(earn-strategy "${ACTION}" --environment "${earn_environment}" --scope "${earn_scope}"
+          --operator "github:${OPERATOR}" --reason "${REASON}" --run-id "${GITHUB_RUN_ID}")
+    if [[ "${ACTION}" == resume ]]; then
+      [[ "${pause_run_id}" =~ ^[1-9][0-9]{0,19}$ ]] || { echo 'Resume requires the original pause run ID.' >&2; exit 1; }
+      args+=(--pause-run-id "${pause_run_id}")
+    elif [[ -n "${pause_run_id}" ]]; then
+      echo 'Only resume accepts a pause run ID.' >&2; exit 1
     fi
     ;;
   payment-expiry-check|payment-expiry-backfill)

@@ -1,12 +1,14 @@
 import { hasEarnDepositTvl } from "@sdp/types/earn-shelf";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
+import { runWithSystemDatabaseIdentity } from "@/db/identity";
 import {
   earnFigureFreshnessCutoffs,
   isCoveredByMetricsRefresh,
 } from "@/services/earn/strategy-figure-freshness";
-
+import { changeEarnStrategyPause, earnPauseCommandSchema } from "@/services/earn/strategy-pause";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
+import { refuseAuditInserts } from "@/test/helpers/audit-logs";
 import { env } from "@/test/helpers/env";
 import { type SeededDefaultProjects, seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -125,6 +127,127 @@ describe("EarnRepository (postgres)", () => {
         .run();
     }
   }
+
+  describe("backoffice deposit controls", () => {
+    function control(scope: string, runId: string, pauseRunId?: string) {
+      const input = earnPauseCommandSchema.parse({
+        environment: "sandbox",
+        scope,
+        runId,
+        operator: "github:oncall",
+        reason: "Provider drill",
+        ...(pauseRunId ? { operation: "resume", pauseRunId } : { operation: "pause" }),
+      });
+      return runWithSystemDatabaseIdentity("script:backoffice-ops", () =>
+        changeEarnStrategyPause(env, input)
+      );
+    }
+
+    it("holds existing and newly indexed strategies until all matching scopes resume", async () => {
+      const strategy = await seedStrategy();
+      const otherEnv = await seedStrategy({ environment: "production" });
+      const manual = await seedStrategy({ providerReference: "manual", status: "paused" });
+      const sibling = await seedStrategy({ provider: "kamino" });
+      await control(strategy.id, "100");
+      const [, concurrent] = await Promise.all([
+        control("veda", "101"),
+        seedStrategy({ providerReference: "concurrent" }),
+      ]);
+      const late = await seedStrategy({ providerReference: "late" });
+      expect(late.status).toBe("paused");
+      expect((await repo.getStrategyById(concurrent.id))?.status).toBe("paused");
+      expect((await seedStrategy()).status).toBe("paused");
+      expect((await repo.getStrategyById(otherEnv.id))?.status).toBe("active");
+      expect((await repo.getStrategyById(sibling.id))?.status).toBe("active");
+      await control("veda", "102", "101");
+      expect((await repo.getStrategyById(late.id))?.status).toBe("active");
+      expect((await repo.getStrategyById(strategy.id))?.status).toBe("paused");
+      expect((await repo.getStrategyById(manual.id))?.status).toBe("paused");
+      await control(strategy.id, "103", "100");
+      expect((await repo.getStrategyById(strategy.id))?.status).toBe("active");
+      const audit = await getDb(env).queryMany(
+        `SELECT action, request_id, organization_id, metadata::jsonb AS metadata FROM audit_logs
+         WHERE resource_type = 'earn_strategy_pause' AND resource_id = ? ORDER BY ledger_sequence`,
+        [strategy.id]
+      );
+      expect(audit).toMatchObject([
+        {
+          action: "pause",
+          request_id: "100",
+          organization_id: null,
+          metadata: {
+            scope: strategy.id,
+            environment: "sandbox",
+            operator: "github:oncall",
+            reason: "Provider drill",
+          },
+        },
+        { action: "unpause", request_id: "103", metadata: { pauseRunId: "100" } },
+      ]);
+    });
+
+    it("keeps catalogue delistings and refuses a stale resume", async () => {
+      const row = await seedStrategy();
+      await control(row.id, "200");
+      await control(row.id, "201");
+      await expect(control(row.id, "202", "200")).rejects.toThrow(/no longer current/);
+      expect((await repo.getStrategyById(row.id))?.status).toBe("paused");
+      const delist = () =>
+        repo.deprecateUnlistedStrategies({
+          provider: "veda",
+          environment: "sandbox",
+          listedProviderReferences: ["other"],
+          observedAt: nextDefaultStamp(),
+        });
+      await delist();
+      expect((await repo.getStrategyById(row.id))?.status).toBe("deprecated");
+      expect((await seedStrategy()).status).toBe("paused");
+      await delist();
+      await control(row.id, "203", "201");
+      expect((await repo.getStrategyById(row.id))?.status).toBe("deprecated");
+      expect((await seedStrategy()).status).toBe("active");
+    });
+
+    it("keeps a pause resumable across old cron writes and preserves an independent manual stop", async () => {
+      const echoed = await seedStrategy();
+      const manual = await seedStrategy({ providerReference: "manually-stopped" });
+      await control("veda", "220");
+      // The old ON CONFLICT keeps the stored paused status and omits the new column.
+      await runWithSystemDatabaseIdentity("cron:sync-earn-catalogue", () =>
+        getDb(env).execute("UPDATE earn_strategies SET status = status WHERE id = ?", [echoed.id])
+      );
+      await getDb(env).execute("UPDATE earn_strategies SET status = 'paused' WHERE id = ?", [
+        manual.id,
+      ]);
+      await control("veda", "221", "220");
+      expect((await repo.getStrategyById(echoed.id))?.status).toBe("active");
+      expect((await repo.getStrategyById(manual.id))?.status).toBe("paused");
+    });
+
+    it("denies writes by other system jobs", async () => {
+      await expect(
+        runWithSystemDatabaseIdentity("cron:sync-earn-catalogue", () =>
+          getDb(env).execute(
+            "INSERT INTO earn_strategy_pauses (environment, scope, pause_run_id) VALUES ('sandbox', 'veda', '299')"
+          )
+        )
+      ).rejects.toThrow(/row-level security/);
+    });
+
+    it("refuses cross-environment IDs and rolls back the hold and rows on audit failure", async () => {
+      const other = await seedStrategy({ environment: "production" });
+      await expect(control(other.id, "300")).rejects.toThrow(/not found/);
+      const row = await seedStrategy();
+      await refuseAuditInserts(
+        getDb(env),
+        "refuse_earn_pause_audit",
+        "NEW.resource_type = 'earn_strategy_pause'"
+      );
+      await expect(control("veda", "301")).rejects.toThrow();
+      expect((await repo.getStrategyById(row.id))?.status).toBe("active");
+      expect((await seedStrategy({ providerReference: "after-rollback" })).status).toBe("active");
+    });
+  });
 
   describe("saved display titles", () => {
     const mainnetVaults = [

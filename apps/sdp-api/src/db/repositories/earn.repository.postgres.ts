@@ -241,15 +241,19 @@ const STRATEGY_UPSERT_CONFLICT_SQL = `ON CONFLICT (provider, provider_reference,
     -- status. A sync-owned delisting may be reactivated when the provider
     -- relists it; operator pauses/deprecations stay sticky.
     status = CASE
-      WHEN earn_strategies.status = 'paused'
+      WHEN (earn_strategies.status = 'paused' AND NOT earn_strategies.workflow_paused)
         OR (
           earn_strategies.status = 'deprecated'
           AND earn_strategies.catalogue_delisted_at IS NULL
         )
         THEN earn_strategies.status
+      -- BEFORE INSERT already applied workflow holds to EXCLUDED. Feed the
+      -- provider's underlying status to BEFORE UPDATE to apply them again.
+      WHEN EXCLUDED.workflow_paused THEN 'active'
       ELSE EXCLUDED.status
     END,
     catalogue_delisted_at = NULL,
+    workflow_paused = FALSE,
     updated_at = sdp_iso_now()
   WHERE earn_strategies.catalogue_observed_at IS NULL
      OR EXCLUDED.catalogue_observed_at >= earn_strategies.catalogue_observed_at
@@ -592,7 +596,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
     },
 
     async deprecateUnlistedStrategies(input: DeprecateUnlistedEarnStrategiesInput) {
-      // Only `active` rows are transitioned. An operator `paused`/`deprecated`
+      // Only otherwise active rows are transitioned. An operator `paused`/`deprecated`
       // is a deliberate human record, and it is load-bearing: upsertStrategy
       // refuses to overwrite it so a vault stopped for an exploit or depeg
       // cannot be silently reactivated by a sync. A sync-owned transition sets
@@ -649,7 +653,7 @@ export function createPostgresEarnRepository(db: AppDb): EarnRepository {
                     catalogue_observed_at = ?::timestamptz,
                     updated_at = sdp_iso_now()
               WHERE (catalogue_observed_at IS NULL OR catalogue_observed_at <= ?::timestamptz)
-                AND status = 'active'
+                AND (status = 'active' OR workflow_paused)
                 AND ${scope}
               RETURNING provider_reference
            ), restamped AS (

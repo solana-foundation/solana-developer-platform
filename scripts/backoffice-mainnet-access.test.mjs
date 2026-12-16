@@ -48,6 +48,99 @@ const paymentExpiryInputs = {
   RELEASE_SHA: releaseSha,
 };
 
+const earnInputs = {
+  ORGANIZATION_ID: "",
+  TICKET: "",
+  EARN_ENVIRONMENT: "sandbox",
+  EARN_SCOPE: "veda",
+  GITHUB_RUN_ID: "12345",
+  PAUSE_RUN_ID: "",
+};
+
+for (const target of ["prod", "stage"]) {
+  for (const action of ["pause", "resume"]) {
+    test(`${target} Earn ${action} targets one catalogue scope`, (t) => {
+      const result = compose(t, {
+        ...earnInputs,
+        TARGET: target,
+        ACTION: action,
+        PAUSE_RUN_ID: action === "resume" ? "100" : "",
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(
+        result.output,
+        `args=earn-strategy|${action}|--environment|sandbox|--scope|veda|--operator|github:oncall|--reason|Customer asked to start over|--run-id|12345${action === "resume" ? "|--pause-run-id|100" : ""}\ngated=${target === "prod"}\nrelease_sha=\n`
+      );
+    });
+  }
+}
+
+for (const changes of [
+  { EARN_SCOPE: "" },
+  { EARN_SCOPE: "veda|--run-id" },
+  { EARN_ENVIRONMENT: "" },
+  { REASON: "" },
+  { ACTION: "resume" },
+  { PAUSE_RUN_ID: "100" },
+  { ORGANIZATION_ID: "org" },
+  { ACTION: "status", ORGANIZATION_ID: "org" },
+]) {
+  test(`Earn rejects mismatched dispatch inputs ${JSON.stringify(changes)}`, (t) => {
+    assert.equal(compose(t, { ...earnInputs, ACTION: "pause", ...changes }).status, 1);
+  });
+}
+
+test("retrying a failed Earn notification cannot execute the control again", (t) => {
+  const notify = workflow.jobs["notify-earn"];
+  assert.deepEqual(notify.needs, ["run-prod", "run-stage"]);
+  assert.match(
+    notify.if,
+    /needs.run-prod.result == 'success' \|\| needs.run-stage.result == 'success'/
+  );
+  const result = runPaymentExpiryJob(t, { ARGS: "earn-strategy|pause", GITHUB_RUN_ATTEMPT: "2" });
+  assert.equal(result.status, 1);
+  assert.equal(result.calls, "");
+});
+
+test("the Earn notification posts its scope and audit link and surfaces delivery errors", () => {
+  const step = workflow.jobs["notify-earn"].steps.at(-1);
+  const send = (status) =>
+    spawnSync(
+      "bash",
+      [
+        "-c",
+        `
+    doppler() { [[ "$*" == *"SLACK_ALERT_WEBHOOK_URL"* ]] && echo "fixture"; }
+    curl() { [[ "$*" == *"--fail "* && "$*" == *" fixture" ]] || return 1; cat; return "$DELIVERY"; }
+    ${step.run}`,
+      ],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          TARGET: "stage",
+          CATALOGUE: "sandbox",
+          SCOPE: "veda",
+          ACTION: "pause",
+          REASON: "Stage drill",
+          GITHUB_ACTOR: "oncall",
+          GITHUB_SERVER_URL: "https://github.com",
+          GITHUB_REPOSITORY: "test/sdp",
+          GITHUB_RUN_ID: "12345",
+          DELIVERY: String(status),
+        },
+      }
+    );
+  const delivered = send(0);
+  assert.equal(delivered.status, 0, delivered.stderr);
+  const payload = JSON.parse(delivered.stdout.slice(delivered.stdout.indexOf("{")));
+  assert.equal(
+    payload.text,
+    "Earn deposit control: pause veda on stage/sandbox by oncall. Stage drill\nhttps://github.com/test/sdp/actions/runs/12345"
+  );
+  assert.equal(send(22).status, 22);
+});
+
 for (const target of ["prod", "stage"]) {
   for (const action of ["check", "backfill"]) {
     test(`${target} payment expiry ${action} composes a fixed command for the reviewed release`, (t) => {

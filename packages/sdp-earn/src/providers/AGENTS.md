@@ -394,6 +394,15 @@ State before/after request counts when changing these paths.
 
 ## Hide and restore an offering
 
+For an operational pause, use **Back office operations** on `main`. Choose
+`pause`, the deployment, the catalogue environment, a strategy ID or provider
+ID, and a reason. To resume that scope, supply its latest pause run ID.
+Provider pauses cover newly indexed vaults too. Withdrawals remain open.
+See the [Earn catalogue runbook](https://github.com/solana-foundation/sdp-infra/blob/main/docs/runbooks/earn-catalogue.md#pause-or-resume-deposits)
+for approvals, audit evidence and the stage drill.
+
+To change the product shelf, edit its compiled policy.
+
 1. Change only the provider's entries in `EARN_SHELF`
    (`packages/sdp-types/src/earn-shelf.ts`): removing all of them hides the
    entire provider from discovery and `GET /v1/integrations` and refuses new

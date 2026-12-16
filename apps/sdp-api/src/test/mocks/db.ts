@@ -44,6 +44,7 @@ const POSTGRES_TEST_TABLES = [
   "sponsorship_budget_policies",
   "earn_vault_compositions",
   "earn_strategies",
+  "earn_strategy_pauses",
   "api_key_signing_wallets",
   "custody_connections",
   "provider_credentials",

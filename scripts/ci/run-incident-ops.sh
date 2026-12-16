@@ -9,6 +9,13 @@ set -euo pipefail
 
 scope=(--region "${REGION}" --project "${PROJECT_ID}")
 
+# A fresh dispatch fences an old command even if only its failed job is rerun.
+# The separate Slack notification can be retried after a committed change.
+if [[ "${ARGS}" == earn-strategy\|* && "${GITHUB_RUN_ATTEMPT}" != 1 ]]; then
+  echo 'Dispatch a fresh Earn control run.' >&2
+  exit 1
+fi
+
 # Pin the ops job to the image whose migrations were last APPLIED, so the script
 # always runs against the schema it was built for. The migrate job's configured
 # image is updated before the migration runs, so after a failed migration it is
