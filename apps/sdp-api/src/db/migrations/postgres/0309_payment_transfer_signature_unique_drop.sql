@@ -1,6 +1,6 @@
 -- sdp:migration-compat: breaking
--- The global signature constraint gives way to 0302, unique among SDP
--- operations, and 0300, unique by movement among recorded deposits (ADR 0015).
+-- The global signature constraint gives way to 0308, unique among SDP
+-- operations, and 0306, unique by movement among recorded deposits (ADR 0015).
 -- No code names the constraint or relies on its conflict, so the previous
 -- image keeps working: it only stops refusing a second row per signature,
 -- which it never writes.
