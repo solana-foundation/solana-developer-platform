@@ -6,6 +6,7 @@ import {
 } from "@/services/custody/signing/admitted-signer";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { env } from "@/test/helpers/env";
+import { generateTestLocalCustodyKey } from "@/test/helpers/local-custody-key";
 
 aroundEach((runTest) => inSandboxScope(runTest));
 
@@ -18,8 +19,11 @@ describe("custody client handlers", () => {
     async (_handlers, handlersOf) => {
       const client = await custodyClient({
         env,
-        access: { provider: "privy", credential: { mode: "managed" } },
-        custodyMode: "byok",
+        access: {
+          provider: "local",
+          privateKeyBase58: (await generateTestLocalCustodyKey()).privateKeyBase58,
+        },
+        custodyMode: "managed",
         admit: async () => {},
       });
 

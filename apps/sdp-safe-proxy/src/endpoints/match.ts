@@ -10,7 +10,14 @@ import {
   type ProviderDeclaration,
 } from "./endpoint";
 import { FIREBLOCKS } from "./fireblocks";
-import { PRIVY } from "./privy";
+import {
+  createTransferIntent,
+  listTransferIntents,
+  PRIVY,
+  readTransferAction,
+  readTransferIntent,
+  rejectTransferIntent,
+} from "./privy";
 
 export const PROVIDER_DECLARATIONS = {
   fireblocks: FIREBLOCKS,
@@ -25,15 +32,19 @@ export interface ProviderRequest {
   body: string;
 }
 
+type MatchedResource =
+  | { operation: "create_intent"; resource: { wallet: string } }
+  | { operation: "read_intent" | "reject_intent"; resource: { transaction: string } }
+  | { operation: "forward"; resource: EndpointResource };
+
 export type MatchResult =
-  | {
+  | (MatchedResource & {
       allowed: true;
       provider: SafeProxyProvider;
       cluster: SolanaCluster;
       host: string;
       endpoint: AllowedEndpoint;
-      resource: EndpointResource;
-    }
+    })
   | {
       allowed: false;
       code:
@@ -80,7 +91,7 @@ function segmentAccepts(pattern: PatternSegment, segment: string): boolean {
 const querySchema = z
   .array(
     z.strictObject({
-      name: z.string().regex(/^[A-Za-z]+$/),
+      name: z.string().regex(/^[A-Za-z][A-Za-z_]*$/),
       value: z.string().regex(/^(?:[A-Za-z0-9._~*+-]|%[0-9A-Fa-f]{2})+$/),
     })
   )
@@ -159,16 +170,50 @@ export function matchEndpoint(request: ProviderRequest): MatchResult {
   if (candidates.length === 0) return { allowed: false, code: "endpoint_not_allowed" };
 
   for (const endpoint of candidates) {
+    if (
+      endpoint === listTransferIntents &&
+      !/^\/v1\/intents\?intent_type=TRANSFER&resource_id=[A-Za-z0-9_-]{1,255}(?:&cursor=[A-Za-z0-9._~%+-]+)?$/.test(
+        request.path
+      )
+    )
+      continue;
+    if (
+      endpoint === readTransferAction &&
+      !/^\/v1\/actions\?reference_id=[A-Za-z0-9_-]{1,255}&include=steps$/.test(request.path)
+    )
+      continue;
+    if (
+      (endpoint === rejectTransferIntent || endpoint.method === "GET") &&
+      request.body !== "" &&
+      provider.data === "privy"
+    )
+      continue;
     const inBody = endpoint.body === undefined ? {} : namedInBody(endpoint.body, request.body);
     if (inBody === null) continue;
-    return {
+    const matched = {
       allowed: true,
       provider: provider.data,
       cluster,
       host,
       endpoint,
-      resource: { ...namedInPath(endpoint, segments), ...inBody },
-    };
+    } as const;
+    const resource = { ...namedInPath(endpoint, segments), ...inBody };
+    return { ...matched, ...matchResource(endpoint, resource) };
   }
   return { allowed: false, code: "body_not_allowed" };
+}
+
+function matchResource(endpoint: AllowedEndpoint, resource: EndpointResource): MatchedResource {
+  // Narrow the already matched path at the boundary. Forwarders never handle optional IDs.
+  if (endpoint === createTransferIntent)
+    return {
+      operation: "create_intent",
+      resource: z.object({ wallet: z.string() }).parse(resource),
+    };
+  if (endpoint === readTransferIntent || endpoint === rejectTransferIntent)
+    return {
+      operation: endpoint === readTransferIntent ? "read_intent" : "reject_intent",
+      resource: z.object({ transaction: z.string() }).parse(resource),
+    };
+  return { operation: "forward", resource };
 }

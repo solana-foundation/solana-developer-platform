@@ -47,6 +47,7 @@ export type Send = (request: ProviderRequest) => Promise<ProviderResponse>;
 
 /** The wallet as SDP recorded it: the provider's id for it and the address on the wallet row. */
 export interface WalletRef {
+  privyOwnerId?: string;
   walletId: string;
   address: Address;
 }
@@ -75,6 +76,9 @@ export interface CreateTransferRequest {
 
 /** What a transfer was created for: an answer about any other request is not a verdict. */
 export interface TransferExpectation {
+  destinationAddress?: string;
+  amount?: string;
+  providerId?: string;
   wallet: WalletRef;
   assetId: string;
 }

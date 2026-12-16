@@ -785,7 +785,8 @@ describe("createCustodyClient", () => {
     const privy = createCustodyClient("privy", unused, hooks);
 
     expect(privy.proposal).toBeUndefined();
-    expect(privy.transfer).toBeUndefined();
+    expect(privy.transfer).toBeDefined();
+    expect(privy.sign).toBeDefined();
     expect(createCustodyClient("fireblocks", unused, hooks).sign).toBeUndefined();
   });
 });
