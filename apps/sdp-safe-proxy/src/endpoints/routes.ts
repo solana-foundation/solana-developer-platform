@@ -14,7 +14,7 @@ import {
 } from "@/credentials/payload";
 import type { CredentialStore } from "@/credentials/store";
 import type { AllowedEndpoint } from "@/endpoints/endpoint";
-import { FIREBLOCKS_GENERATED_KEY_ENDPOINTS } from "@/endpoints/fireblocks";
+import { FIREBLOCKS_GENERATED_KEY_ENDPOINTS, FIREBLOCKS_SUBMISSIONS } from "@/endpoints/fireblocks";
 import { type MatchResult, matchEndpoint } from "@/endpoints/match";
 import { badGateway, badRequest, credentialUnusable, forbidden, notFound } from "@/errors";
 import type { RequestLogEntry } from "@/logger";
@@ -28,6 +28,7 @@ import {
   assertWalletOwner,
   readApprovalJson,
 } from "./approval";
+import { fireblocksSubmissionAllowed } from "./fireblocks-policy";
 import { approvalEndpoints, createRpcIntent, createWallet, signMessage } from "./privy";
 import { privyDirectSigningAllowed } from "./privy-policy";
 
@@ -207,14 +208,14 @@ export function forwardRoutes(options: {
     const auth = await authHeaders(credential, target, body);
     for (const [name, value] of Object.entries(auth)) headers.set(name, value);
 
-    return forward(
-      match,
-      source,
-      target,
-      headers,
-      body,
-      AbortSignal.timeout(options.providerTimeoutMs)
-    );
+    const signal = AbortSignal.timeout(options.providerTimeoutMs);
+    if (source.mode === "byok" && FIREBLOCKS_SUBMISSIONS.includes(endpoint)) {
+      const allowed = await fireblocksSubmissionAllowed(credential, match.host, body, signal).catch(
+        () => false
+      );
+      if (!allowed) throw forbidden("signing_policy_unverified");
+    }
+    return forward(match, source, target, headers, body, signal);
   });
 
   return app;

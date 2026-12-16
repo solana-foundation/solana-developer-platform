@@ -38,6 +38,8 @@ For async custody, approve the request at the provider. The provider
 broadcasts the transaction. Fund the custody wallet with SOL for network fees
 and account rent. SDP sponsorship doesn't apply and `terms.fees` is `null`.
 
+For a BYOK vault, SDP must be able to read the active policy and verify independent approval for the program call.
+
 For a Privy wallet with `signingMode: "approval_required"`, open
 `nextAction.handoffUrl` and match `nextAction.providerTransactionId` to the
 intent in Privy Approvals. Check the program, accounts and amount before

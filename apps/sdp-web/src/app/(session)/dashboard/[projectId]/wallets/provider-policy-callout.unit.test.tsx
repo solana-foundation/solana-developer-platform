@@ -23,7 +23,7 @@ describe("provider policy advisory", () => {
     render(view({ status: "missing", reason: "no_policy", checkedAt: null }));
     expect(screen.getByText("No provider policy detected")).toBeTruthy();
     expect(screen.getByText(/At least one connected wallet/)).toBeTruthy();
-    expect(screen.getByText(/Signing is not blocked/)).toBeTruthy();
+    expect(screen.getByText(/checks the active policy before submitting/)).toBeTruthy();
     expect(screen.queryByRole("button")).toBeNull();
   });
   it("distinguishes Privy direct-signing limits from the periodic observation", () => {

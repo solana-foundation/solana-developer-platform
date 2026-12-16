@@ -163,6 +163,8 @@ const readActivePolicy: AllowedEndpoint = {
   requestHeaders: [],
 };
 
+export const FIREBLOCKS_SUBMISSIONS: readonly AllowedEndpoint[] = [signProgramCall, createTransfer];
+
 const endpoints: readonly AllowedEndpoint[] = [
   readVaultAddresses,
   listVaults,
@@ -175,8 +177,7 @@ const endpoints: readonly AllowedEndpoint[] = [
   createVault,
   activateVaultAsset,
   cancelTransaction,
-  signProgramCall,
-  createTransfer,
+  ...FIREBLOCKS_SUBMISSIONS,
   readActivePolicy,
 ];
 

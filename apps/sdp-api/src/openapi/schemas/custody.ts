@@ -271,7 +271,7 @@ export const custodyWalletByIdResponseSchema = z
         providerPolicy: providerPolicySchema.openapi({
           [CUSTODY_MODE_GATE]: "byok",
           description:
-            "Periodic BYOK policy observation. A detected policy does not guarantee signing permission. SDP checks Privy spending rules again before every direct signature and checks the reviewer quorum for approval requests.",
+            "Periodic BYOK policy observation. A detected policy does not guarantee signing permission. SDP checks Privy spending rules before direct signing, the quorum for approval requests and the active policy before each new vault submission.",
         }),
         provider: orgCustodyProviderSchema.openapi({
           description: "Wallet signing provider.",

@@ -903,7 +903,7 @@ wallets omit this creation advisory.
 
 For supported BYOK wallets, the connection and wallet detail pages show
 an advisory policy state. SDP checks within about a minute, then hourly.
-The periodic check does not authorize signing. A failed or
+The periodic check does not authorize signing. BYOK vault submissions also require a readable active policy. A failed or
 denied read shows **Provider policy not verified**. Review the policy in the
 provider before sending funds.
 
@@ -2484,6 +2484,8 @@ Never prepare a replacement just because the status is still `prepared`.
 For async custody, approve the request at the provider. The provider
 broadcasts the transaction. Fund the custody wallet with SOL for network fees
 and account rent. SDP sponsorship doesn't apply and `terms.fees` is `null`.
+
+For a BYOK vault, SDP must be able to read the active policy and verify independent approval for the program call.
 
 For a Privy wallet with `signingMode: "approval_required"`, open
 `nextAction.handoffUrl` and match `nextAction.providerTransactionId` to the
@@ -4087,7 +4089,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
       - **`providerPolicy`** · `object`
 
-        Periodic BYOK policy observation. A detected policy does not guarantee signing permission. SDP checks Privy spending rules again before every direct signature and checks the reviewer quorum for approval requests.
+        Periodic BYOK policy observation. A detected policy does not guarantee signing permission. SDP checks Privy spending rules before direct signing, the quorum for approval requests and the active policy before each new vault submission.
 
         - **`status`** · `string` · required · one of `present`, `missing`, `unknown`
 
@@ -16341,7 +16343,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/execute-payment-
 
 `POST /v1/payments/transfers/execute`
 
-Privy BYOK requires a spending cap for direct signing or approval for individual SOL or USDC payments. Track the same transfer ID during [approval](/docs/payments/concepts#transfer-execution).
+For BYOK, SDP checks the provider spending cap or approval policy before a new submission. Track the same transfer ID during [approval](/docs/payments/concepts#transfer-execution).
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transfers.execute` action.
 
@@ -41652,7 +41654,8 @@ this path returns `400 BAD_REQUEST` with `details.reason` set to
 `async_custody_required`.
 
 A bring-your-own-key (BYOK) connection that supports provider-submitted
-transfers can send direct SOL and canonical USDC payments. The provider
+transfers can send direct SOL and canonical USDC payments. For provider vaults,
+verify access to the active policy before submitting. The provider
 submits the transaction. Track the same transfer through approval and
 [check its status](/docs/payments/accept-verification) before marking it paid.
 
@@ -44418,7 +44421,7 @@ workspace. A Testnet workspace can't be connected.
    never a private key. Register within **seven days**.
 
 2. **Register an API user in Fireblocks.** Open **Developer center → API users →
-   Add API user**. Name it, choose **Editor**, upload the CSR, and click **Add user**.
+   Add API user**. Name it, upload the CSR, and click **Add user**. The **Editor** role supports vault import only in SDP. Before sending, review policy access with your workspace owner.
    Have the workspace owner approve it; wait until active.
 
    For [IP-restricted keys](https://developers.fireblocks.com/docs/whitelist-ips-for-api-keys),
@@ -44451,30 +44454,28 @@ Publish the rule. SDP uses
 so set **Settings → General → One-time address transactions** to **Allow**.
 Complete the required approvals for both changes.
 
-**Check the policy yourself:** SDP checks policy presence within about a
-minute, then hourly. The connection and wallet detail pages show the result.
+### Verify policy access
 
-The Editor user cannot read policies, so this setup shows **Provider policy not
-verified**; ask an authorized operator to review the published policy.
+Before each new transfer or program call, SDP reads the active policy with
+the connection credential. Editor cannot read it. If the read fails or the
+rules cannot be verified, SDP stops before submitting the transaction.
+The connection and wallet pages show a separate periodic check. A policy
+shown there does not guarantee that a request can proceed.
 
-When SDP can read the policy, it checks Transfer rules for SOL and canonical
-USDC, and RAW and Program Call rules for the vault's native Solana asset. A rule
-counts when it requires approval, blocks, or is an `ALLOW` with a designated
-signer and limits: whitelisted or named destinations for Transfer, a source
-naming this vault for RAW and Program Call. A missing Transfer rule, or any `ALLOW` without those limits, shows
-**No provider policy detected**.
+For transfers, require independent reviewers with the initiator excluded
+from approval. To allow transfers without review, put a **Block** rule
+above the **Allow** rule for the same asset, initiator, source and destination
+selectors. Set a positive threshold in native asset units for a single
+transaction. The minimum amount on an Allow rule alone cannot limit spending.
 
-Fireblocks blocks RAW and Program Call requests no rule allows, so leaving those
-rules out does not raise the warning.
+Use an exact asset and keep both rules' selectors identical. SDP checks the
+requested amount against the block threshold. Fireblocks still decides who
+signs. The policy read cannot establish whether that signer is automated.
 
-A workspace that prefers automated verification can register the connection
-with an API user whose role may read the workspace's active policy, accepting
-that wider permission on the credential SDP stores; the check only reads
-policies, never edits or publishes them.
-
-Neither warning blocks signing. A detected rule does not prove its approvals or
-limits are appropriate. The check cannot see amount limits, Co-Signer callbacks or
-what a RAW request signs.
+For program calls, require independent approval. A transfer cap cannot bound
+what a program spends. An unrestricted Allow rule covering the same vault,
+asset and operation prevents submission even when another rule requires
+review. Status reads and cancellation of existing transactions remain available.
 
 ### Fund and test
 

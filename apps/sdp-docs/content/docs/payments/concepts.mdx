@@ -36,7 +36,8 @@ this path returns `400 BAD_REQUEST` with `details.reason` set to
 `async_custody_required`.
 
 A bring-your-own-key (BYOK) connection that supports provider-submitted
-transfers can send direct SOL and canonical USDC payments. The provider
+transfers can send direct SOL and canonical USDC payments. For provider vaults,
+verify access to the active policy before submitting. The provider
 submits the transaction. Track the same transfer through approval and
 [check its status](/docs/payments/accept-verification) before marking it paid.
 
