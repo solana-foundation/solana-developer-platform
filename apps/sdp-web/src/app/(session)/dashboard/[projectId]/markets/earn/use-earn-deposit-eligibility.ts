@@ -39,24 +39,24 @@ function useDepositSwapChoices(
   failed: boolean
 ) {
   const [, projectId, strategyId, walletId] = key ?? [];
-  const confirmedMints = data?.eligible ? data.swapMints : undefined;
-  const unverifiedMints = data?.eligible ? data.unverifiedSwapMints : undefined;
+  const confirmedSwapMints = data?.eligible ? (data.swapMints ?? []) : [];
+  const confirmed = new Set(confirmedSwapMints);
+  const unverified = new Set(data?.eligible ? data.unverifiedSwapMints : undefined);
   const [last, setLast] = useState({
     projectId,
     strategyId,
     walletId,
-    swapMints: confirmedMints ?? [],
+    swapMints: confirmedSwapMints,
   });
   const sameWallet =
     last.projectId === projectId && last.strategyId === strategyId && last.walletId === walletId;
   // SWR retains the last response when a poll fails. That response can keep
   // choices visible, but Review needs a verified mint from a successful read.
+  const previouslyOffered = new Set(last.swapMints);
   const swapMints = candidates.filter(
     (mint) =>
-      confirmedMints?.includes(mint) ||
-      (sameWallet &&
-        last.swapMints.includes(mint) &&
-        (data === undefined || unverifiedMints?.includes(mint)))
+      confirmed.has(mint) ||
+      (sameWallet && previouslyOffered.has(mint) && (data === undefined || unverified.has(mint)))
   );
   if (
     !sameWallet ||
@@ -65,7 +65,7 @@ function useDepositSwapChoices(
   ) {
     setLast({ projectId, strategyId, walletId, swapMints });
   }
-  return { swapMints, confirmedSwapMints: failed ? [] : (confirmedMints ?? []) };
+  return { swapMints, confirmedSwapMints: failed ? [] : confirmedSwapMints };
 }
 
 /**
