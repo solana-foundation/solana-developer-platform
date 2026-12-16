@@ -15,12 +15,20 @@ import {
 import type { CredentialStore } from "@/credentials/store";
 import type { AllowedEndpoint } from "@/endpoints/endpoint";
 import { FIREBLOCKS_GENERATED_KEY_ENDPOINTS } from "@/endpoints/fireblocks";
-import { matchEndpoint } from "@/endpoints/match";
+import { type MatchResult, matchEndpoint } from "@/endpoints/match";
 import { badGateway, badRequest, credentialUnusable, forbidden, notFound } from "@/errors";
 import type { RequestLogEntry } from "@/logger";
 import { type AppEnv, bodyWithinLimit } from "@/middleware";
 import { authHeaders, type ProviderCredential, type ProviderCredentials } from "@/provider-auth";
 import { inReleaseChannel, providerTarget } from "@/utils";
+import {
+  approvalBody,
+  assertRejectableTransfer,
+  assertTransferIntent,
+  assertWalletOwner,
+  readApprovalJson,
+} from "./approval";
+import { approvalEndpoints, createWallet } from "./privy";
 
 type CredentialSource =
   | { mode: "managed" }
@@ -199,24 +207,66 @@ export function forwardRoutes(options: {
     const auth = await authHeaders(credential, target, body);
     for (const [name, value] of Object.entries(auth)) headers.set(name, value);
 
-    let answer: Response;
-    try {
-      answer = await fetch(`https://${match.host}${target}`, {
-        method: endpoint.method,
-        headers,
-        body: body === "" ? null : body,
-        redirect: "manual",
-        signal: AbortSignal.timeout(options.providerTimeoutMs),
-      });
-    } catch {
-      throw badGateway();
-    }
-
-    const answerHeaders = new Headers({ [SAFE_PROXY_FROM_PROVIDER_HEADER]: "1" });
-    const contentType = answer.headers.get("content-type");
-    if (contentType !== null) answerHeaders.set("content-type", contentType);
-    return new Response(answer.body, { status: answer.status, headers: answerHeaders });
+    return forward(
+      match,
+      source,
+      target,
+      headers,
+      body,
+      AbortSignal.timeout(options.providerTimeoutMs)
+    );
   });
 
   return app;
+}
+
+async function forward(
+  match: Extract<MatchResult, { allowed: true }>,
+  source: CredentialSource,
+  target: string,
+  headers: Headers,
+  body: string,
+  signal: AbortSignal
+) {
+  const { endpoint } = match;
+  let outgoing = body;
+  if (approvalEndpoints.includes(endpoint) && source.mode !== "byok")
+    throw forbidden("caller_not_allowed");
+  if (endpoint === createWallet && source.mode === "byok")
+    await assertWalletOwner(body, match.host, headers, signal);
+  if (match.operation === "create_intent") {
+    outgoing = await approvalBody({
+      wallet: match.resource.wallet,
+      cluster: match.cluster,
+      host: match.host,
+      headers,
+      body,
+      signal,
+    });
+  }
+  if (match.operation === "reject_intent") {
+    await assertRejectableTransfer(match.host, match.resource.transaction, headers, signal);
+  }
+  let answer: Response;
+  try {
+    answer = await fetch(`https://${match.host}${target}`, {
+      method: endpoint.method,
+      headers,
+      body: outgoing === "" ? null : outgoing,
+      redirect: "manual",
+      signal,
+    });
+  } catch {
+    throw badGateway();
+  }
+
+  if (match.operation === "read_intent" && answer.ok) {
+    const data = await readApprovalJson(answer);
+    assertTransferIntent(data, match.resource.transaction);
+    return Response.json(data, { headers: { [SAFE_PROXY_FROM_PROVIDER_HEADER]: "1" } });
+  }
+  const answerHeaders = new Headers({ [SAFE_PROXY_FROM_PROVIDER_HEADER]: "1" });
+  const contentType = answer.headers.get("content-type");
+  if (contentType !== null) answerHeaders.set("content-type", contentType);
+  return new Response(answer.body, { status: answer.status, headers: answerHeaders });
 }

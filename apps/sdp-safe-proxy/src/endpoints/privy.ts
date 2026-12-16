@@ -19,7 +19,7 @@ const readWallet: AllowedEndpoint = {
   requestHeaders: [],
 };
 
-const createWallet: AllowedEndpoint = {
+export const createWallet: AllowedEndpoint = {
   method: "POST",
   path: "/v1/wallets",
   parameters: {},
@@ -48,7 +48,69 @@ const signMessage: AllowedEndpoint = {
   body: z.looseObject({ method: z.literal("signMessage") }).transform(() => ({})),
 };
 
+const address = z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/);
+export const transferBody = z.strictObject({
+  sdp_owner_id: token,
+  sdp_address: address,
+  reference_id: token,
+  amount: z.string().regex(/^\d{1,20}(?:\.\d{1,9})?$/),
+  source: z.union([
+    z.strictObject({ chain: z.enum(["solana", "solana_devnet"]), asset: z.literal("sol") }),
+    z.strictObject({ chain: z.enum(["solana", "solana_devnet"]), asset_address: address }),
+  ]),
+  destination: z.strictObject({ address }),
+});
+export const createTransferIntent: AllowedEndpoint = {
+  method: "POST",
+  path: "/v1/intents/wallets/{wallet}/transfer",
+  parameters: { wallet: token },
+  query: [],
+  callers: ["api"],
+  requestHeaders: [],
+  body: transferBody.transform(() => ({})),
+};
+export const rejectTransferIntent: AllowedEndpoint = {
+  method: "POST",
+  path: "/v1/intents/{transaction}/reject",
+  parameters: { transaction: token },
+  query: [],
+  callers: ["cron"],
+  requestHeaders: [],
+};
+export const readTransferIntent: AllowedEndpoint = {
+  method: "GET",
+  path: "/v1/intents/{transaction}",
+  parameters: { transaction: token },
+  query: [],
+  callers: ["api", "cron"],
+  requestHeaders: [],
+};
+export const listTransferIntents: AllowedEndpoint = {
+  method: "GET",
+  path: "/v1/intents",
+  parameters: {},
+  query: ["intent_type", "resource_id", "cursor"],
+  callers: ["api", "cron"],
+  requestHeaders: [],
+};
+export const readTransferAction: AllowedEndpoint = {
+  method: "GET",
+  path: "/v1/actions",
+  parameters: {},
+  query: ["reference_id", "include"],
+  callers: ["api", "cron"],
+  requestHeaders: [],
+};
+export const approvalEndpoints = [
+  createTransferIntent,
+  rejectTransferIntent,
+  readTransferIntent,
+  listTransferIntents,
+  readTransferAction,
+];
+
 const endpoints: readonly AllowedEndpoint[] = [
+  ...approvalEndpoints,
   listWallets,
   readWallet,
   createWallet,

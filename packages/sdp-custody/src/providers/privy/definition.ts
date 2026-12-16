@@ -17,10 +17,13 @@ import {
 import { createPrivyWallet } from "./provisioning";
 import { privySignRefusal } from "./status";
 
-/** Privy server wallets. Direct Signing only: one request, a signature or a policy refusal. */
+import { privyAccount, privyTransfer } from "./transfer";
+/** Direct signing for regular wallets. Customer quorum wallets use transfer intents. */
 export const privyProvider = {
   id: "privy",
   walletIdPrefix: "privy_",
+  account: privyAccount,
+  transfer: privyTransfer,
   async getWallet(send, walletId): Promise<{ address: Address }> {
     const answer = parseAnswer(
       privyWalletAnswerSchema,
