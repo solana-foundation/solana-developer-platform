@@ -624,6 +624,7 @@ describe("Private Channels — transfer access and routes", () => {
     expect(response.status).toBe(200);
     expect(providerSignerMock).toHaveBeenCalledOnce();
     expect(createCustodySender).toHaveBeenLastCalledWith(expect.anything(), {
+      organizationId: ORGANIZATION_ID,
       provider: "privy",
       credential: { mode: "byok", ref: testSecretManagerCredential("pcred-pct").secretVersionRef },
     });
