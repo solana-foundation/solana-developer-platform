@@ -142,11 +142,6 @@ function preparedStrategyFee(
     : { kind: "caller-provided", feePayer: address(feePayer) };
 }
 
-function preparedFeePayer(fee: VaultFeeMode): ReturnType<typeof address> | undefined {
-  const payer = vaultRentPayer(fee);
-  return payer === undefined ? undefined : address(payer);
-}
-
 function storedFeeMode(fee: VaultFeeMode): "wallet" | "partner" | "sponsored" {
   switch (fee.kind) {
     case "provider-executed":
@@ -486,12 +481,7 @@ export async function buildWalletDepositTransaction(
         ...(rentPayer === undefined ? {} : { rentPayer }),
       });
       if (swapLeg === undefined && !compact) {
-        const binding = bindDirectDeposit(
-          built,
-          transactionId,
-          preparedFeePayer(fee) ?? address(input.ownerAddress),
-          fee
-        );
+        const binding = bindDirectDeposit(built, transactionId, address(input.ownerAddress), fee);
         plan = binding.plan;
         compactedLocally = binding.compact;
       } else {
@@ -577,7 +567,7 @@ export async function buildWalletDepositTransaction(
       expectedAssetIdentity,
       plan,
       owner: address(input.ownerAddress),
-      feePayer: preparedFeePayer(fee),
+      feePayer: rentPayer,
       prepared: simulation.prepared,
     });
     return {
@@ -619,10 +609,10 @@ export async function buildWalletDepositTransaction(
     amountRequested: depositAmount,
     minSharesOut,
     createsShareAccount: plan.createsShareAccount === true,
-    feePayer: vaultRentPayer(fee) ?? null,
+    feePayer: rentPayer ?? null,
     // Carry the planned rent payer onto the movement at submit. An idempotent
     // create can be a no-op; Kamino never uses this claim to authorize a refund.
-    shareAtaRentFunder: plan.createsShareAccount === true ? (vaultRentPayer(fee) ?? null) : null,
+    shareAtaRentFunder: plan.createsShareAccount === true ? (rentPayer ?? null) : null,
     unsignedTransaction: Buffer.from(unsigned.bytes).toString("base64"),
     lastValidBlockHeight: unsigned.lastValidBlockHeight,
     createdBy: input.userId ?? null,
@@ -785,7 +775,7 @@ export async function buildWalletWithdrawalTransaction(
       expectedAssetIdentity,
       plan,
       owner: address(input.ownerAddress),
-      feePayer: preparedFeePayer(fee),
+      feePayer: rentPayer,
       prepared: simulation.prepared,
     });
   };
@@ -832,9 +822,9 @@ export async function buildWalletWithdrawalTransaction(
     // protection column `min_shares_out`; direction disambiguates the unit.
     minSharesOut: input.minAmountOut ?? null,
     createsShareAccount: plan.createsShareAccount === true,
-    feePayer: vaultRentPayer(fee) ?? null,
+    feePayer: rentPayer ?? null,
     // Same planning claim as the deposit build; this is not execution evidence.
-    shareAtaRentFunder: plan.createsShareAccount === true ? (vaultRentPayer(fee) ?? null) : null,
+    shareAtaRentFunder: plan.createsShareAccount === true ? (rentPayer ?? null) : null,
     unsignedTransaction: Buffer.from(unsigned.bytes).toString("base64"),
     lastValidBlockHeight: unsigned.lastValidBlockHeight,
     createdBy: input.userId ?? null,

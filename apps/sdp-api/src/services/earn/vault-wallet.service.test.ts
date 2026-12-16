@@ -1880,23 +1880,47 @@ describe("partner fee payer (caller-provided)", () => {
     );
   });
 
-  it("rejects a payer that collides with the request memo before sizing a direct deposit", async () => {
-    buildVaultDeposit.mockResolvedValue(
-      depositPlan({
-        instructions: [{ ...ownerSignerInstruction(), programAddress: VAULT }],
-        lookupTableIfOversized: VAULT,
-      })
-    );
-    await expect(
-      buildDepositRow(depositInput({ feePayer: MEMO_PROGRAM_ADDRESS }))
-    ).rejects.toMatchObject({
-      statusCode: 400,
-      code: "BAD_REQUEST",
-      message: expect.stringContaining("omit feePayer"),
-    });
-    expect(simulateVaultPlan).not.toHaveBeenCalled();
-    expect(await countRows("earn_wallet_transactions")).toBe(0);
-  });
+  it.each([
+    {
+      scenario: "separate payer",
+      overrides: { feePayer: MEMO_PROGRAM_ADDRESS },
+      field: "feePayer",
+    },
+    {
+      scenario: "implicit owner",
+      overrides: { ownerAddress: MEMO_PROGRAM_ADDRESS },
+      field: "source.ownerAddress",
+    },
+    {
+      scenario: "owner named as payer",
+      overrides: { ownerAddress: MEMO_PROGRAM_ADDRESS, feePayer: MEMO_PROGRAM_ADDRESS },
+      field: "source.ownerAddress",
+    },
+  ])(
+    "rejects a collision with the appended memo before sizing ($scenario)",
+    async ({ overrides, field }) => {
+      const input = depositInput(overrides);
+      buildVaultDeposit.mockResolvedValue(
+        depositPlan({
+          instructions: [
+            {
+              ...providerInstruction(),
+              programAddress: VAULT,
+              accounts: [{ address: input.ownerAddress, role: AccountRole.READONLY_SIGNER }],
+            },
+          ],
+          lookupTableIfOversized: VAULT,
+        })
+      );
+      await expect(buildDepositRow(input)).rejects.toMatchObject({
+        statusCode: 400,
+        code: "BAD_REQUEST",
+        message: expect.stringContaining(field),
+      });
+      expect(simulateVaultPlan).not.toHaveBeenCalled();
+      expect(await countRows("earn_wallet_transactions")).toBe(0);
+    }
+  );
 
   it("refuses a fee-payer build whose plan does not require the owner's signature", async () => {
     // Without the owner in the fee-payer seat, a plan that never names the
