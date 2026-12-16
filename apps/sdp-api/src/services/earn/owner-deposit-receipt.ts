@@ -37,7 +37,7 @@ async function matchOwnerMessage(
   const { message, signatures } = receipt.transaction;
   if (signatures.length !== signers.length) return null;
   const compiled = getCompiledTransactionMessageDecoder().decode(prepared.messageBytes);
-  // Only Kit's compiled-message encoder can supply these branded wire bytes.
+  // SAFETY: Kit's compiled-message encoder supplies these branded wire bytes.
   const messageBytes = getCompiledTransactionMessageEncoder().encode({
     ...compiled,
     lifetimeToken: blockhash(message.recentBlockhash),
