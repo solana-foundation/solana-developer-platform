@@ -1464,3 +1464,88 @@ describe("Earn withdraw outcome", () => {
     expect(mocks.onClose).toHaveBeenCalledOnce();
   });
 });
+
+describe("payout stablecoin", () => {
+  const USDT = WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address;
+  const mainnet = { ...strategy, cluster: "mainnet-beta" } as const;
+  const menu = () => screen.queryByRole("button", { name: /^Receive as/ });
+
+  it("keeps the unit plain where no swap can pay out", () => {
+    renderWithdraw();
+    expect(menu()).toBeNull();
+    renderWithdraw({ strategy: { ...strategy, cluster: "devnet" } });
+    expect(menu()).toBeNull();
+  });
+
+  it("offers the stablecoins on the unit, defaulting to the one deposits were swapped from", async () => {
+    const user = userEvent.setup();
+    const read = vi
+      .spyOn(earnDashboardClient, "position")
+      .mockResolvedValue({ suggestedPayoutMint: USDT } as never);
+    mocks.withdraw.mockResolvedValue(withdrawal());
+    renderWithdraw({ strategy: mainnet, initialPosition: position({ id: "position-suggested" }) });
+    expect(await screen.findByRole("button", { name: "Receive as: USDT" })).toBeDefined();
+    expect(read).toHaveBeenCalledExactlyOnceWith("position-suggested");
+
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    expect(mocks.withdraw.mock.calls[0]?.[0]).toMatchObject({
+      amount: { kind: "token", mint: USDC, value: "10" },
+      payoutMint: USDT,
+    });
+  });
+
+  it("pays in the position's token until another is chosen", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(earnDashboardClient, "position").mockResolvedValue({
+      suggestedPayoutMint: null,
+    } as never);
+    mocks.withdraw.mockResolvedValue(withdrawal());
+    renderWithdraw({ strategy: mainnet, initialPosition: position({ id: "position-plain" }) });
+    await user.click(await screen.findByRole("button", { name: "Receive as: USDC" }));
+    expect((await screen.findAllByRole("menuitemradio")).map((item) => item.textContent)).toEqual([
+      "USDC",
+      "USDG",
+      "PYUSD",
+      "USDT",
+    ]);
+    await user.click(screen.getByRole("menuitemradio", { name: "USDC" }));
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    expect(mocks.withdraw.mock.calls[0]?.[0]).not.toHaveProperty("payoutMint");
+  });
+
+  it("shows the payout swap, what it is quoted to pay and the least it pays", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(earnDashboardClient, "position").mockResolvedValue({
+      suggestedPayoutMint: USDT,
+    } as never);
+    const prepared = withdrawal();
+    prepared.terms.payout = {
+      swapInput: { mint: USDC, value: "9.94" },
+      quotedOutput: { mint: USDT, value: "9.938" },
+      minimumOutput: { mint: USDT, value: "9.936" },
+    };
+    mocks.withdraw.mockResolvedValue(prepared);
+    renderWithdraw({ strategy: mainnet, initialPosition: position({ id: "position-review" }) });
+    await screen.findByRole("button", { name: "Receive as: USDT" });
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    await screen.findByRole("button", { name: "Confirm withdrawal" });
+    expect(labels()).toEqual([
+      "Estimated proceeds",
+      "Slippage tolerance",
+      "Minimum received",
+      "Swap",
+      "You receive",
+      "Minimum received",
+      "Paid to",
+      "Paid out",
+      "Solana network fee",
+      "Account rent",
+    ]);
+    expect(row("Swap")).toBe("USDC to USDT, in the same transaction");
+    expect(row("You receive")).toBe("9.938 USDT");
+    expect(screen.getByText("9.936 USDT")).toBeDefined();
+  });
+});
