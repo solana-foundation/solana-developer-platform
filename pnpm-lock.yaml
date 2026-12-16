@@ -1000,6 +1000,9 @@ importers:
       decimal.js:
         specifier: 10.6.0
         version: 10.6.0
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@sdp/custody':
         specifier: workspace:*

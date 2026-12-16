@@ -186,6 +186,7 @@ describe("shared strategy withdrawal routes", () => {
     ["an option stored before route ids", { id: "solver_queue:25:120", mechanism: "solver_queue" }],
   ])("prepares the queue when %s names it", async (_, wanted) => {
     const selection = prepared(await route({ position, shares: "2" }, wanted));
+    expect(selection.choice.minimumRemainingShares).toBe("1");
     expect(selection.choice.terms).toEqual({
       mechanism: "solver_queue",
       shares: "2",
@@ -335,6 +336,7 @@ describe("shared strategy withdrawal routes", () => {
     resolve.mockReturnValue(par);
     const selection = prepared(await route({ position, intermediateAmount: "2000" }));
     expect(optionIds(selection)).toEqual(["operator_redemption"]);
+    expect(selection.choice.minimumRemainingShares).toBeUndefined();
     expect(selection.choice.terms).toEqual({
       mechanism: "operator_redemption",
       intermediateAmount: "2000",
@@ -352,6 +354,7 @@ describe("shared strategy withdrawal routes", () => {
       await route({ position: { ...position, provider: "hastra" }, shares: "2" })
     );
     expect(optionIds(selection)).toEqual(["operator_redemption"]);
+    expect(selection.choice.minimumRemainingShares).toBe("1");
     expect(direct.quoteVaultWithdrawal).not.toHaveBeenCalled();
   });
 

@@ -29,6 +29,7 @@ import { projectHref } from "@/lib/dashboard-project-path";
 import { filterEnabledRampProviderAccess } from "@/lib/provider-availability";
 import { createTimedTrace } from "@/lib/request-tracing";
 import { requestMemberRole, requestProjectId, type SdpApiClient } from "@/lib/sdp-api";
+import { formatListTokenAmount } from "@/lib/token-amount-format";
 import { fetchCounterparties } from "./counterparty/counterparty-page.data";
 import {
   fetchIssuedTokenSymbolsWhenIssuanceEnabled,
@@ -53,7 +54,6 @@ import {
 } from "./payments-command-center-skeletons";
 import {
   formatCurrencyAmount,
-  formatTokenAmount,
   formatTotalBalance,
   normalizeAggregateBalances,
   resolveTokenByMint,
@@ -214,7 +214,7 @@ async function AvailableBalance({ apiClientPromise }: { apiClientPromise: ApiCli
                     <UnknownMintBadge mint={balance.mint} issued={Boolean(resolved.tokenId)} />
                   </span>
                   <span className="block text-meta text-secondary tabular-nums">
-                    {formatTokenAmount(balance.uiAmount, locale)}
+                    {formatListTokenAmount(balance.uiAmount, locale)}
                   </span>
                 </span>
                 {usdValue === null ? null : (
@@ -474,9 +474,12 @@ function transferRow(
         amount: transfer.amount,
         unit: resolveTransferTokenLabel(transfer.token, issuedTokenSymbolsByMint),
         direction: isRamp ? rampDirection : direction,
+        kind: "token" as const,
       }
-    : rampFiat && { ...rampFiat, direction: rampDirection };
-  const amount = lead ? formatSignedAmount(lead.amount, lead.direction, lead.unit, locale) : null;
+    : rampFiat && { ...rampFiat, direction: rampDirection, kind: "fiat" as const };
+  const amount = lead
+    ? formatSignedAmount(lead.amount, lead.direction, lead.unit, lead.kind, locale)
+    : null;
   const fiat = rampFiat ? `${formatDecimalAmount(rampFiat.amount, locale)} ${rampFiat.unit}` : null;
   const wallet = walletName(walletsById, transfer.custodyWalletId);
   const kind = t(ACTIVITY_KIND_MESSAGE_KEYS[activityKind(transfer)]);
@@ -528,6 +531,7 @@ function batchRow(
       batch.totalAmount ?? undefined,
       "outbound",
       resolveTransferTokenLabel(batch.token, issuedTokenSymbolsByMint),
+      "token",
       locale
     ),
     mint:

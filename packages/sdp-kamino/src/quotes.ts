@@ -34,6 +34,8 @@ export interface KaminoDepositQuote {
   /** Estimated shares minted, canonical to the share mint's decimals. */
   sharesOut: string;
   shareDecimals: number;
+  /** Crank funds included in the deposit, in deposit tokens. */
+  providerFee?: string;
   issues: KaminoQuoteIssue[];
 }
 
@@ -49,6 +51,10 @@ export interface KaminoWithdrawQuote {
   /** Estimated tokens returned after penalties, canonical to the token mint's decimals. */
   assetsOut: string;
   assetDecimals: number;
+  /** Total penalties already deducted from the estimated payout. */
+  providerFee?: string;
+  /** Smallest balance that clears one redemption at the quoted rate. */
+  minimumRemainingShares?: string;
   issues: KaminoQuoteIssue[];
 }
 
@@ -145,20 +151,50 @@ function depositIssue(estimate: KaminoDepositEstimate): KaminoQuoteIssue | null 
 /** Report one reason, even when a full vault would also mint zero shares. */
 export function deriveKaminoDepositQuote(estimate: KaminoDepositEstimate): KaminoDepositQuote {
   const issue = depositIssue(estimate);
-  return {
+  const quote: KaminoDepositQuote = {
     sharesOut: formatDecimalAmount(estimate.sharesOutBaseUnits, estimate.shareDecimals),
     shareDecimals: estimate.shareDecimals,
     issues: issue === null ? [] : [issue],
   };
+  if (issue === null) {
+    quote.providerFee = formatDecimalAmount(estimate.crankFundsBaseUnits, estimate.tokenDecimals);
+  }
+  return quote;
 }
 
 /** Net proceeds of each withdrawal instruction, or the liquidity shortfall. */
 export interface KaminoExitPlanObservation {
   instructionNets: readonly bigint[];
+  totalPenaltyBaseUnits: bigint;
   remainingBaseUnits: bigint;
   minimumWithdrawalBaseUnits: bigint;
+  flatPenaltyBaseUnits: bigint;
+  penaltyBps: bigint;
+  tokensPerShare: { numerator: bigint; denominator: bigint };
+  shareDecimals: number;
   assetDecimals: number;
   assetSymbol: string | null;
+}
+
+/**
+ * A single future redemption must pay strictly more than the minimum.
+ * Subtracting a rounded-up percentage leaves the rounded-down complement.
+ * Invert both fee rules before converting the larger gross amount to shares.
+ */
+function minimumRemainingShares(observation: KaminoExitPlanObservation): string | undefined {
+  const { penaltyBps, tokensPerShare, assetDecimals, shareDecimals } = observation;
+  if (penaltyBps >= 10_000n || tokensPerShare.numerator === 0n) return undefined;
+  const required = observation.minimumWithdrawalBaseUnits + 1n;
+  const flat = required + observation.flatPenaltyBaseUnits;
+  const proportional = ceilRatio(required * 10_000n, 10_000n - penaltyBps);
+  // biome-ignore lint/complexity/useMathMinMax: Math.max rejects bigint operands.
+  const gross = flat > proportional ? flat : proportional;
+  if (gross > MAX_TOKEN_BASE_UNITS) return undefined;
+  const shares = ceilRatio(
+    gross * tokensPerShare.denominator * 10n ** BigInt(shareDecimals),
+    tokensPerShare.numerator * 10n ** BigInt(assetDecimals)
+  );
+  return shares <= MAX_TOKEN_BASE_UNITS ? formatDecimalAmount(shares, shareDecimals) : undefined;
 }
 
 /** A split can fail on just one part, even when the total is large. */
@@ -211,5 +247,14 @@ export function deriveKaminoWithdrawQuote(
       ),
     });
   }
-  return { assetsOut: formatDecimalAmount(net, assetDecimals), assetDecimals, issues };
+  const quote: KaminoWithdrawQuote = {
+    assetsOut: formatDecimalAmount(net, assetDecimals),
+    assetDecimals,
+    issues,
+  };
+  if (issues.length > 0) return quote;
+  quote.providerFee = formatDecimalAmount(observation.totalPenaltyBaseUnits, assetDecimals);
+  const threshold = minimumRemainingShares(observation);
+  if (threshold !== undefined) quote.minimumRemainingShares = threshold;
+  return quote;
 }

@@ -10,7 +10,6 @@ import {
   type GetSignatureStatusesApi,
   getBase64Decoder,
   lamports,
-  type Signature,
   type TransactionError,
 } from "@solana/kit";
 import type { SolanaRpc } from "./solana";
@@ -19,6 +18,7 @@ import {
   type JsonParsedTransactionResponse,
   jsonParsedTransactionMeta,
   jsonParsedTransactionResponse,
+  FIXTURE_SIGNATURE as SIG,
 } from "./test-fixtures";
 import { verifyTransactionLanded } from "./verified-confirmation";
 
@@ -29,7 +29,6 @@ type SignatureStatus = NonNullable<
 type EncodedAccountValue = AccountInfoBase &
   AccountInfoWithBase64EncodedData & { rentEpoch: bigint };
 
-const SIG = "sig111" as Signature;
 const MINT = "mint111" as Address;
 const TOKEN_2022_PROGRAM = address("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
 const MINT_AUTHORITY = address("k7FaK87WHGVXzkaoHb7CdVPgkKDQhZ29VLDeBVbDfYn");

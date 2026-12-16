@@ -48,7 +48,6 @@ import {
   partnerDepositLimitExceeded,
 } from "@/lib/errors";
 import { assertCallerWalletInScope } from "@/lib/money-admission";
-import { success } from "@/lib/response";
 import { type AuthorizeInput, getAuthorized } from "@/middleware/authorize";
 import {
   getIdempotencyFingerprint,
@@ -64,6 +63,7 @@ import { type AppContext, requireEarnStrategyForCaller } from "@/routes/earn/con
 import { assertVaultDepositAdmissible } from "@/routes/earn/handlers/admission";
 import { resolveDepositSwapRequest } from "@/routes/earn/handlers/shared";
 import { resolveEarnCustodyWallet } from "@/routes/earn/wallet-scope";
+import { operationSuccess } from "@/routes/operations/response";
 import { logVendorCallFailure } from "@/runtime/vendor-calls";
 import {
   CustodyRuntimeTargets,
@@ -419,6 +419,8 @@ async function prepareDepositAction(
       depositAmount: { mint: tokenMint, value: result.built.amount_requested },
     };
   }
+  if (result.quote?.providerFee !== undefined)
+    terms.providerFee = { mint: tokenMint, value: result.quote.providerFee };
   if (result.quote !== undefined)
     terms.estimate = { mint: strategy.share_mint, value: result.quote.sharesOut };
   if (result.built.min_shares_out !== null)
@@ -624,6 +626,13 @@ async function prepareWithdrawalAction(
   terms.description = selected.option.label;
   terms.estimate = selected.option.amount ?? null;
   terms.minimum = selected.option.minimum ?? null;
+  if (selected.providerFee !== undefined)
+    terms.providerFee = { mint: position.token_mint, value: selected.providerFee };
+  if (selected.minimumRemainingShares !== undefined)
+    terms.minimumRemainingShares = {
+      mint: position.share_mint,
+      value: selected.minimumRemainingShares,
+    };
   try {
     return await buildSelectedWithdrawalAction(c, resolved, position, amounts, selected, terms);
   } catch (cause) {
@@ -736,11 +745,14 @@ async function buildSelectedWithdrawalAction(
       ...signing,
       discoveredStrategyId: discovered ? (position.strategy_id ?? undefined) : undefined,
     });
-    if (built.build.quoted_assets !== null)
-      terms.estimate = {
-        mint: built.build.token_mint,
-        value: built.build.quoted_assets,
-      };
+    if (built.build.quoted_assets !== null) {
+      // The build can reprice the request after route selection.
+      const amount = { mint: built.build.token_mint, value: built.build.quoted_assets };
+      terms.estimate = amount;
+      terms.options = terms.options.map((option) =>
+        option.id === selected.id ? { ...option, amount } : option
+      );
+    }
     return preparedTransactionAction(source, built, terms, signing.fee, "earn.queued_transaction");
   }
   if (shares === undefined) throw internalError("Direct withdrawal has no share amount");
@@ -792,7 +804,9 @@ function earnOperationAnswer(
   return {
     fingerprint: record.fingerprint,
     respond: async () =>
-      success(c, { operation: await projectEarnOperation(c.env, actor, record.operation) }),
+      operationSuccess(c, {
+        operation: await projectEarnOperation(c.env, actor, record.operation),
+      }),
   };
 }
 
@@ -846,7 +860,7 @@ async function recordPreparedOperation(
   switch (result.kind) {
     case "created":
       markIdempotencyCommitted(c);
-      return success(c, { operation: result.operation }, 202);
+      return operationSuccess(c, { operation: result.operation }, 202);
     // Lost the insert race to a same-key request.
     case "replayed":
       return answerFromRecord(c, earnOperationAnswer(c, resolved.actor, result.record));

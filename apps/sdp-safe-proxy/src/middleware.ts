@@ -29,6 +29,7 @@ export const logRequest: MiddlewareHandler<AppEnv> = async (c, next) => {
     provider: null,
     cluster: null,
     endpoint: null,
+    custody_mode: null,
     resource: null,
     credential_id: null,
     credential_version: null,

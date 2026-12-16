@@ -158,6 +158,7 @@ export function forwardRoutes(options: {
       c.req.header(SAFE_PROXY_FIREBLOCKS_API_KEY_HEADER),
       endpoint
     );
+    requestLogEntry.custody_mode = source.mode;
     if (source.mode === "byok") {
       const version = options.credentialStore.versionOf(source.ref);
       if (version !== null) {

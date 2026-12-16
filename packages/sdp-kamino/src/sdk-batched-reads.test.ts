@@ -564,7 +564,7 @@ describe("KaminoVaultDirectClient quote and build request counts", () => {
     });
     expect(quote).toEqual({
       status: "fulfilled",
-      value: { sharesOut: "1", shareDecimals: 6, blockingIssues: [] },
+      value: { sharesOut: "1", shareDecimals: 6, providerFee: "0", blockingIssues: [] },
     });
   });
 
@@ -588,7 +588,13 @@ describe("KaminoVaultDirectClient quote and build request counts", () => {
     });
     expect(quote).toEqual({
       status: "fulfilled",
-      value: { assetsOut: "0.5", assetDecimals: 6, blockingIssues: [] },
+      value: {
+        assetsOut: "0.5",
+        assetDecimals: 6,
+        providerFee: "0",
+        minimumRemainingShares: "0.000001",
+        blockingIssues: [],
+      },
     });
   });
 

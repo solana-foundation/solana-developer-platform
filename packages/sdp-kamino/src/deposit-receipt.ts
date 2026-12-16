@@ -1,14 +1,14 @@
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
-import { formatDecimalAmount, parseDecimalAmount } from "@sdp/solana/amount";
+import { formatDecimalAmount, MAX_TOKEN_BASE_UNITS, parseDecimalAmount } from "@sdp/solana/amount";
 import { SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
 import { type GetTransactionApi, getBase58Encoder, type Rpc, signature } from "@solana/kit";
 import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
+import { z } from "zod";
 import { kaminoClusterConfig } from "./programs";
 import type { KaminoRuntime } from "./types";
 
 const DEPOSIT = [242, 35, 198, 137, 82, 225, 242, 182];
 const DEPOSIT_WITH_FLOOR = [74, 127, 128, 80, 4, 221, 193, 91];
-const U64_MAX = (1n << 64n) - 1n;
 
 export interface KaminoDepositReceiptInput {
   signature: string;
@@ -24,53 +24,119 @@ export interface KaminoDepositReceipt {
   sharesOut: string;
 }
 
-function object(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
+// Kit may return RPC integers as bigint. Reject strings and lossy coercions.
+const byte = z.number().or(z.bigint()).transform(Number).pipe(z.int().min(0).max(255));
+const atoms = z
+  .string()
+  .regex(/^\d{1,20}$/)
+  .transform(BigInt)
+  .pipe(z.bigint().max(MAX_TOKEN_BASE_UNITS));
+const balance = z.object({
+  accountIndex: byte,
+  mint: z.string(),
+  owner: z.string().optional(),
+  uiTokenAmount: z.object({ decimals: byte }),
+});
+const outerInstruction = z.object({
+  programId: z.string(),
+  data: z.string().optional(),
+  accounts: z.array(z.string()).optional(),
+});
+const innerInstruction = z.object({ programId: z.string(), parsed: z.unknown().optional() });
+const depositReceipt = z.object({
+  meta: z.object({
+    err: z.null(),
+    preTokenBalances: z.array(balance),
+    postTokenBalances: z.array(balance),
+    innerInstructions: z.array(z.object({ index: byte, instructions: z.array(innerInstruction) })),
+  }),
+  transaction: z.object({
+    signatures: z.array(z.string()),
+    message: z.object({
+      accountKeys: z.array(z.object({ pubkey: z.string(), signer: z.boolean() })),
+      instructions: z.array(outerInstruction),
+    }),
+  }),
+});
 
-function atoms(value: unknown): bigint | null {
-  if (typeof value !== "string" || !/^\d{1,20}$/.test(value)) return null;
-  const amount = BigInt(value);
-  return amount <= U64_MAX ? amount : null;
-}
+const transfer = { source: z.string(), destination: z.string(), authority: z.string() };
+const mintTo = {
+  mint: z.string(),
+  account: z.string(),
+  mintAuthority: z.string(),
+  source: z.never().optional(),
+};
+const unchecked = { amount: atoms, tokenAmount: z.never().optional() };
+const checked = {
+  tokenAmount: z.object({ amount: atoms, decimals: byte }),
+  amount: z.never().optional(),
+};
+const tokenInstruction = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("transfer"),
+    info: z.object({ ...transfer, mint: z.string().optional(), ...unchecked }),
+  }),
+  z.object({
+    type: z.literal(["transferChecked", "transferCheckedWithFee"]),
+    info: z.object({ ...transfer, mint: z.string(), ...checked }),
+  }),
+  z.object({ type: z.literal("mintTo"), info: z.object({ ...mintTo, ...unchecked }) }),
+  z.object({ type: z.literal("mintToChecked"), info: z.object({ ...mintTo, ...checked }) }),
+]);
 
-function index(value: unknown): number | null {
-  if (typeof value !== "number" && typeof value !== "bigint") return null;
-  const numeric = Number(value);
-  return Number.isSafeInteger(numeric) && numeric >= 0 ? numeric : null;
+// Deposits can also invoke unrelated token instructions for reserve maintenance.
+const tokenAccounts = z.object({
+  type: z.string(),
+  info: z.object({ source: z.string().optional(), mint: z.string().optional() }),
+});
+
+function depositTokenInstructions(
+  instructions: z.infer<typeof innerInstruction>[],
+  programs: readonly string[],
+  source: string,
+  shareMint: string
+) {
+  const tokens = [];
+  for (const { programId, parsed } of instructions) {
+    if (!programs.includes(programId)) continue;
+    const token = tokenInstruction.safeParse(parsed);
+    if (token.success) {
+      tokens.push({ programId, token: token.data });
+      continue;
+    }
+    // Never ignore an invalid second debit or share mint in an otherwise valid sum.
+    const other = tokenAccounts.safeParse(parsed);
+    if (!other.success || other.data.info.source === source || other.data.info.mint === shareMint)
+      return null;
+  }
+  return tokens;
 }
 
 function tokenDecimals(
-  meta: Record<string, unknown>,
-  accountKeys: unknown[],
+  receipt: z.infer<typeof depositReceipt>,
   account: string,
   mint: string,
   owner: string
 ): number | null {
-  const accountIndex = accountKeys.findIndex((key) => object(key)?.pubkey === account);
+  const { meta, transaction } = receipt;
+  const accountIndex = transaction.message.accountKeys.findIndex((key) => key.pubkey === account);
   if (accountIndex < 0) return null;
-  const observations = [meta.preTokenBalances, meta.postTokenBalances]
-    .flatMap((balances) => (Array.isArray(balances) ? balances : []))
-    .map(object)
-    .filter((balance) => balance && index(balance.accountIndex) === accountIndex);
-  if (observations.length === 0) return null;
   let decimals: number | null = null;
-  for (const balance of observations) {
-    if (balance?.mint !== mint || balance.owner !== owner) return null;
-    const observed = index(object(balance.uiTokenAmount)?.decimals);
-    if (observed === null || observed > 255 || (decimals !== null && observed !== decimals)) {
-      return null;
-    }
+  for (const rows of [meta.preTokenBalances, meta.postTokenBalances]) {
+    const observations = rows.filter((row) => row.accountIndex === accountIndex);
+    if (observations.length > 1) return null;
+    const balance = observations[0];
+    if (!balance) continue;
+    if (balance.mint !== mint || balance.owner !== owner) return null;
+    const observed = balance.uiTokenAmount.decimals;
+    if (decimals !== null && observed !== decimals) return null;
     decimals = observed;
   }
   return decimals;
 }
 
-function decodeDepositInstruction(value: unknown, program: string) {
-  const instruction = object(value);
-  if (instruction?.programId !== program || typeof instruction.data !== "string") return null;
+function decodeDepositInstruction(instruction: z.infer<typeof outerInstruction>, program: string) {
+  if (instruction.programId !== program || instruction.data === undefined) return null;
   // A 24-byte deposit encodes to at most 33 base58 characters.
   if (instruction.data.length > 33) return null;
   let bytes: readonly number[];
@@ -84,7 +150,12 @@ function decodeDepositInstruction(value: unknown, program: string) {
   return hasFloor || isDeposit ? { instruction, bytes, hasFloor } : null;
 }
 
-function observeTransfers(instructions: unknown[], accounts: unknown[]) {
+function observeTransfers(
+  instructions: z.infer<typeof innerInstruction>[],
+  accounts: string[],
+  decimals: number,
+  shareDecimals: number
+) {
   const [
     owner,
     ,
@@ -100,37 +171,36 @@ function observeTransfers(instructions: unknown[], accounts: unknown[]) {
   ] = accounts;
   let debit = 0n;
   let minted = 0n;
-  for (const value of instructions) {
-    const child = object(value);
-    if (!child) return null;
-    if (![tokenProgram, shareProgram].includes(child.programId)) continue;
-    const parsed = object(child.parsed);
-    const info = object(parsed?.info);
-    if (!parsed || !info) return null;
-    if (info.source === source) {
+  const tokens = depositTokenInstructions(
+    instructions,
+    [tokenProgram, shareProgram],
+    source,
+    shareMint
+  );
+  if (!tokens) return null;
+  for (const { programId, token } of tokens) {
+    const { amount, tokenAmount } = token.info;
+    if (token.type === "mintTo" || token.type === "mintToChecked") {
+      if (token.info.mint !== shareMint) continue;
       if (
-        child.programId !== tokenProgram ||
-        info.destination !== tokenVault ||
-        info.authority !== owner ||
-        !["transfer", "transferChecked", "transferCheckedWithFee"].includes(String(parsed.type)) ||
-        (info.mint !== undefined && info.mint !== tokenMint)
+        programId !== shareProgram ||
+        token.info.account !== destination ||
+        token.info.mintAuthority !== vaultAuthority ||
+        (tokenAmount && tokenAmount.decimals !== shareDecimals)
       )
         return null;
-      const amount = atoms(info.amount ?? object(info.tokenAmount)?.amount);
-      if (amount === null) return null;
-      debit += amount;
-    }
-    if (info.mint === shareMint && ["mintTo", "mintToChecked"].includes(String(parsed.type))) {
+      minted += amount ?? tokenAmount.amount;
+    } else {
+      if (token.info.source !== source) continue;
       if (
-        child.programId !== shareProgram ||
-        info.account !== destination ||
-        info.mintAuthority !== vaultAuthority
-      ) {
+        programId !== tokenProgram ||
+        token.info.destination !== tokenVault ||
+        token.info.authority !== owner ||
+        (token.info.mint !== undefined && token.info.mint !== tokenMint) ||
+        (tokenAmount && tokenAmount.decimals !== decimals)
+      )
         return null;
-      }
-      const amount = atoms(info.amount ?? object(info.tokenAmount)?.amount);
-      if (amount === null) return null;
-      minted += amount;
+      debit += amount ?? tokenAmount.amount;
     }
   }
   return { debit, minted };
@@ -146,21 +216,12 @@ export function parseKaminoDepositReceipt(
   cluster: KaminoRuntime["cluster"],
   input: KaminoDepositReceiptInput
 ): KaminoDepositReceipt | null {
-  const receipt = object(response);
-  const meta = object(receipt?.meta);
-  const transaction = object(receipt?.transaction);
-  const message = object(transaction?.message);
-  if (
-    !meta ||
-    meta.err !== null ||
-    !message ||
-    !Array.isArray(transaction?.signatures) ||
-    transaction.signatures[0] !== input.signature ||
-    !Array.isArray(message.instructions) ||
-    !Array.isArray(message.accountKeys) ||
-    !Array.isArray(meta.innerInstructions)
-  )
-    return null;
+  const receipt = depositReceipt.safeParse(response);
+  if (!receipt.success || receipt.data.transaction.signatures[0] !== input.signature) return null;
+  const {
+    meta,
+    transaction: { message },
+  } = receipt.data;
 
   const config = kaminoClusterConfig(cluster);
   const deposits = message.instructions.flatMap((value, instructionIndex) => {
@@ -170,7 +231,7 @@ export function parseKaminoDepositReceipt(
   if (deposits.length !== 1) return null;
   const { instruction, instructionIndex, bytes, hasFloor } = deposits[0];
   const accounts = instruction.accounts;
-  if (!Array.isArray(accounts) || accounts.length < 13) return null;
+  if (!accounts || accounts.length < 13) return null;
   const [
     owner,
     vault,
@@ -195,22 +256,12 @@ export function parseKaminoDepositReceipt(
     vaultProgram !== config.kvaultProgramId ||
     shareProgram !== TOKEN_PROGRAM_ADDRESS ||
     (tokenProgram !== TOKEN_PROGRAM_ADDRESS && tokenProgram !== SPL_TOKEN_PROGRAMS["token-2022"]) ||
-    typeof source !== "string" ||
-    typeof destination !== "string" ||
-    !message.accountKeys.some(
-      (key) => object(key)?.pubkey === owner && object(key)?.signer === true
-    )
+    !message.accountKeys.some((key) => key.pubkey === owner && key.signer)
   )
     return null;
 
-  const decimals = tokenDecimals(meta, message.accountKeys, source, input.tokenMint, input.owner);
-  const shareDecimals = tokenDecimals(
-    meta,
-    message.accountKeys,
-    destination,
-    input.shareMint,
-    input.owner
-  );
+  const decimals = tokenDecimals(receipt.data, source, input.tokenMint, input.owner);
+  const shareDecimals = tokenDecimals(receipt.data, destination, input.shareMint, input.owner);
   if (decimals === null || shareDecimals === null) return null;
   const view = new DataView(Uint8Array.from(bytes).buffer);
   const maximum = view.getBigUint64(8, true);
@@ -219,14 +270,12 @@ export function parseKaminoDepositReceipt(
   } catch {
     return null;
   }
-  const groups = meta.innerInstructions
-    .map(object)
-    .filter((group) => group && index(group.index) === instructionIndex);
-  if (groups.length !== 1 || !Array.isArray(groups[0]?.instructions)) return null;
-  const transfers = observeTransfers(groups[0].instructions, accounts);
+  const groups = meta.innerInstructions.filter((group) => group.index === instructionIndex);
+  if (groups.length !== 1) return null;
+  const transfers = observeTransfers(groups[0].instructions, accounts, decimals, shareDecimals);
   if (!transfers) return null;
   const { debit, minted } = transfers;
-  if (debit <= 0n || debit > maximum || minted <= 0n || minted > U64_MAX) return null;
+  if (debit <= 0n || debit > maximum || minted <= 0n || minted > MAX_TOKEN_BASE_UNITS) return null;
   if (hasFloor && minted < view.getBigUint64(16, true)) return null;
   return {
     amount: formatDecimalAmount(debit, decimals),

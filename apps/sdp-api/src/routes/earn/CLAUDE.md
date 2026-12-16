@@ -31,6 +31,11 @@ There are no other Earn catalogue, preview, build, submit, movement or program
 HTTP wrappers. Only current operation history and async recovery belong in operations.
 Protocol-specific builders and ledger repositories remain shared domain code.
 
+Use `operationSuccess` for every operation response. The API ships before web,
+so dashboard sessions omit hidden quote fields before idempotency stores the
+response. API keys receive the available inline quote. Keep this projection
+until every supported proxy strips these fields for older tabs.
+
 Every route declares an action. Reads use `earn.read`; preparation and execution
 use `earn.execute`; safe preparation cancellation uses `earn.manage`.
 
@@ -319,6 +324,16 @@ Preserve minimum-slot context from `afterMovementIds`; dashboard balances and
 positions must both observe that context before replacing their paired snapshot.
 Queue escrow and intermediate holdings cannot disappear as zero positions.
 
+The dashboard's `includeCustomerRoutes=true` adds observed owner deposits to
+the project-wide address summary only. Each new preparation watches that
+wallet and instrument, even if unsigned. The cluster cron uses finalized
+balances to update `earn_customer_routes`. A wallet can replace the blockhash.
+Close a pending watch only on a finalized zero from a check started at least
+24 hours after the latest preparation. Retry failed checks.
+A funded watch ends on a finalized exit or handoff to a tracked position.
+The dashboard reads amounts live. A tracked holding wins over a watch.
+A catalogue mismatch leaves only the original instrument unavailable.
+
 Summary totals cover the whole selected scope, not just a position page.
 Unavailable values remain absent; a partial total cannot appear complete.
 Customer drill-down requires explicit owner/position flags. Discovered holdings
@@ -365,7 +380,13 @@ Past expiry, each proof reads floored status once per pool endpoint.
 Direct movement and queued-action signatures share bounded status batches in
 the fast observer. The minute recovery sweep reads one unleased snapshot and
 shares its status, conditional finalized height and expired-absence proof reads
-across the batch. It then acquires the same fenced claims four rows at a time.
+across the batch. A vault movement whose blockhash expired records its first
+finalized miss; a later miss fails it only when every pool endpoint, floored at
+the sweep's finalized slot, misses it with at least two distinct endpoints
+answering (`unsentVerdictsAtFinalized`, one read per endpoint for the batch).
+A single answering endpoint, a status on any endpoint, or an endpoint that
+cannot answer leaves it pending. It
+then acquires the same fenced claims four rows at a time.
 Evidence stays within that invocation and must match the fresh row's exact
 signed transaction; changed state or absence markers invalidate negative
 evidence. Never add signing, rebroadcast or expiry inference to the fast lane:

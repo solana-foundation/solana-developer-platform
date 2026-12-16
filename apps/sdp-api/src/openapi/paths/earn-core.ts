@@ -17,6 +17,7 @@ import {
 } from "@/openapi/schemas/earn-operation-examples";
 import {
   earnDashboardDiscoveryQuerySchema,
+  earnDashboardPositionsQuerySchema,
   earnDiscoveryQuerySchema,
   earnPositionParamsSchema,
   earnPositionQuerySchema,
@@ -68,7 +69,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
     summary: "List positions",
     description:
       "Lists open positions you can access, newest first. Set `includeSummary=true` for [totals and earnings](/docs/earn/balances#totals-and-earnings) across all matching positions.",
-    request: { query: earnPositionsQuerySchema },
+    request: { query: publicOnly ? earnPositionsQuerySchema : earnDashboardPositionsQuerySchema },
     responses: {
       200: {
         description:
@@ -103,7 +104,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
     },
   });
   for (const direction of ["deposit", "withdraw"] as const) {
-    const response = operationResponseExample(EARN_OPERATION_EXAMPLES[direction]);
+    const response = operationResponseExample(EARN_OPERATION_EXAMPLES[direction], publicOnly);
     const errors = earnErrorResponses([401, 403, 404, 409, 422, 429, 500, 501, 503]);
     if (direction === "deposit") {
       errors[403].description = depositRegionRefusal;
@@ -125,8 +126,8 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
       summary: direction === "deposit" ? "Prepare a deposit" : "Prepare a withdrawal",
       description:
         direction === "deposit"
-          ? "Prepares a deposit without signing or sending it. Review the [deposit terms](/docs/earn/deposits#review), then follow `nextAction` to sign and submit."
-          : "Prepares a withdrawal for review. Check [withdrawal options](/docs/earn/withdrawals#how-sdp-picks-the-route) in `terms.options`. If `nextAction.type` is `select_option`, choose a route with `/refresh`.",
+          ? "Prepares a deposit without signing or sending it. Review [estimated shares and fees](/docs/earn/deposits#review), then follow `nextAction` to sign and submit. The deposit includes any `terms.providerFee`."
+          : "Prepares a withdrawal. The estimate already deducts any quoted provider fee or queue discount. If `nextAction.type` is `select_option`, choose a [route](/docs/earn/withdrawals#how-sdp-picks-the-route) from `terms.options` with `/refresh`.",
       request: {
         headers: declaredIdempotencyHeaders({
           key: "required",

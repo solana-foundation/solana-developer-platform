@@ -77,6 +77,7 @@ function depositAmount(
     isFiat ? deposit.fiatAmount : deposit.amount,
     "inbound",
     undefined,
+    isFiat ? "fiat" : "token",
     locale
   );
   if (amount === null) return null;
