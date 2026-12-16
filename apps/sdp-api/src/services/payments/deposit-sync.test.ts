@@ -929,6 +929,28 @@ describe("deposit sync scan position", () => {
       account(1),
     ]);
   });
+
+  it("orders checks by instant, an unreadable time first", () => {
+    const done = (checkedAt: string) => ({
+      until: sig(1),
+      upper: null,
+      before: null,
+      first: false,
+      read: 0,
+      checkedAt,
+    });
+    const scan = {
+      // 09:30 UTC, later than 09:00Z although its text sorts first.
+      [account(1)]: done("2026-12-16T08:30:00.000-01:00"),
+      [account(2)]: done("2026-12-16T09:00:00.000Z"),
+      [account(3)]: done("not a time"),
+    };
+    expect(tokenAccountsToScan(scan, [account(1), account(2), account(3)])).toEqual([
+      account(3),
+      account(2),
+      account(1),
+    ]);
+  });
 });
 
 describe("toDeposit", () => {

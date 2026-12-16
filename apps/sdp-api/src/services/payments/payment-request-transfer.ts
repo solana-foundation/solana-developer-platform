@@ -53,15 +53,16 @@ export interface PaymentRequestTransferFields {
  * @param signature - The transaction that carries the payment request's reference.
  * @param fields - The request's recipient, exact base-unit amount, mint facts and reference.
  * @returns The finalized transaction response the transfer was validated against, with the index
- *   of the outer instruction that pays: the last one, so another movement in the same
- *   transaction is never taken for the payment.
+ *   of the outer instruction that pays (the last one, so another movement in the same
+ *   transaction is never taken for the payment) and the base units it moved, which can exceed the
+ *   request's amount.
  * @throws ValidateTransferError when the transaction fails, or its last instruction is not the
  *   expected transfer, or the recipient received less than the amount.
  */
 export async function validatePaymentRequestTransfer(
   signature: Signature,
   fields: PaymentRequestTransferFields
-): Promise<NonNullable<TransactionResponse> & { instructionIndex: number }> {
+): Promise<NonNullable<TransactionResponse> & { instructionIndex: number; paidAmount: bigint }> {
   const response = await readTransaction(signature);
   if (response === null) {
     throw new ValidateTransferError("Transaction not found");
@@ -96,6 +97,7 @@ export async function validatePaymentRequestTransfer(
   const instruction = { ...candidate, accounts: candidate.accounts, data: candidate.data };
   let recipientAccount: Address;
   let requiredAccounts: number;
+  let paidAmount: bigint;
   if (fields.splToken === undefined) {
     if (
       instruction.programAddress !== SYSTEM_PROGRAM_ADDRESS ||
@@ -112,6 +114,7 @@ export async function validatePaymentRequestTransfer(
       throw new ValidateTransferError("Wrong recipient");
     recipientAccount = fields.recipient;
     requiredAccounts = Object.keys(parsed.accounts).length;
+    paidAmount = parsed.data.amount;
   } else {
     if (instruction.programAddress !== fields.tokenProgram)
       throw new ValidateTransferError("Wrong token program");
@@ -138,6 +141,7 @@ export async function validatePaymentRequestTransfer(
         )
           throw new ValidateTransferError("Wrong token transfer");
         requiredAccounts = Object.keys(parsed.accounts).length;
+        paidAmount = parsed.data.amount;
         break;
       }
       case TokenInstruction.Transfer: {
@@ -148,6 +152,7 @@ export async function validatePaymentRequestTransfer(
         if (parsed.accounts.destination.address !== recipientAccount)
           throw new ValidateTransferError("Wrong token recipient");
         requiredAccounts = Object.keys(parsed.accounts).length;
+        paidAmount = parsed.data.amount;
         break;
       }
       default:
@@ -166,7 +171,7 @@ export async function validatePaymentRequestTransfer(
   ).findIndex((account) => account.address === recipientAccount);
   if (accountIndex === -1) throw new ValidateTransferError("Missing recipient account");
   validateReceivedAmount(response.meta, accountIndex, fields);
-  return Object.assign({}, response, { instructionIndex });
+  return Object.assign({}, response, { instructionIndex, paidAmount });
 }
 
 /**

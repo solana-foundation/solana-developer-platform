@@ -14,6 +14,7 @@
 import { createClusterHistoryRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { getSignaturesForAddress, type SolanaRpc } from "@sdp/rpc/solana";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { address, type Signature, signature } from "@solana/kit";
 import { getDb } from "@/db/client";
 import { generatePaymentTransferId } from "@/db/repositories/payments.repository";
@@ -256,11 +257,17 @@ export function tokenAccountsToScan(scan: WalletScan, accounts: readonly string[
     if (state === undefined) return 1;
     return isReadThrough(state) ? 2 : 0;
   };
+  // An address never checked, or with a time that does not parse, counts as the oldest.
+  const checkedAtMs = (account: string): number => {
+    const checkedAt = scan[account]?.checkedAt;
+    const parsed = checkedAt == null ? Number.NaN : parseStoredTimestamp(checkedAt);
+    return Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed;
+  };
   return [...accounts]
     .sort(
       (left, right) =>
         rank(left) - rank(right) ||
-        (scan[left]?.checkedAt ?? "").localeCompare(scan[right]?.checkedAt ?? "") ||
+        Math.sign(checkedAtMs(left) - checkedAtMs(right)) ||
         left.localeCompare(right)
     )
     .slice(0, MAX_TOKEN_ACCOUNT_SIGNATURE_LOOKUPS);

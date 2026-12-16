@@ -170,11 +170,12 @@ function mockNoSignatures() {
 /** The `getTransaction` response the validator reads. */
 type TransactionResponse = Omit<
   Awaited<ReturnType<typeof paymentRequestTransfer.validatePaymentRequestTransfer>>,
-  "instructionIndex"
+  "instructionIndex" | "paidAmount"
 >;
 
 function validatedTransfer(
-  blockTime: UnixTimestamp | null
+  blockTime: UnixTimestamp | null,
+  paidAmount = 1_500_000_000n
 ): Awaited<ReturnType<typeof paymentRequestTransfer.validatePaymentRequestTransfer>> {
   const transaction = compileTransaction(
     pipe(
@@ -193,6 +194,7 @@ function validatedTransfer(
   return {
     // The paying transfer is the last instruction; the one before it can move other funds.
     instructionIndex: 1,
+    paidAmount,
     slot: 1n,
     blockTime,
     version: 0,
@@ -1653,6 +1655,33 @@ describe("settlement with recorded deposits", () => {
     });
 
     expect((await listInboundTransfers()).map((row) => row.amount).sort()).toEqual(["0.25", "1.5"]);
+  });
+
+  // Validation accepts more than the request asks for: an overpayment the sync recorded first
+  // is still the payment.
+  it("adopts a recorded overpayment at the verified instruction", async () => {
+    const request = await createRequest({ token: SOL_MINT, expiresAt: null });
+    await recordDeposit("xfr_recorded_overpayment", "2", 1);
+    mockSettlementSucceeds(null);
+
+    const settled = await reconcileOnSandbox(request);
+
+    expect(settled).toMatchObject({
+      status: "paid",
+      fulfilled_by_transfer_id: "xfr_recorded_overpayment",
+    });
+  });
+
+  it("records what the verified instruction paid, not the amount requested", async () => {
+    const request = await createRequest({ token: SOL_MINT, expiresAt: null });
+    validateTransferSpy.mockResolvedValue(validatedTransfer(null, 2_000_000_000n));
+    mockStatus(FINALIZED);
+    mockSignatures(signatureInfo(SIGNATURE, { blockTime: null, err: null }));
+
+    const settled = await reconcileOnSandbox(request);
+
+    expect(settled.status).toBe("paid");
+    expect(await listInboundTransfers()).toMatchObject([{ amount: "2" }]);
   });
 
   it("adopts the recorded deposit that is exactly the payment", async () => {

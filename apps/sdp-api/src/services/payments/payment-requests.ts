@@ -3,7 +3,7 @@ import { SdpRpcError } from "@sdp/rpc/errors";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { getSignatureStatuses, getSignaturesForAddress, type SignatureInfo } from "@sdp/rpc/solana";
 import { assertValidAddress } from "@sdp/solana/address";
-import { AmountError, parseTokenAmount } from "@sdp/solana/amount";
+import { AmountError, formatDecimalAmount, parseTokenAmount } from "@sdp/solana/amount";
 import {
   type ClosedUnpaidPaymentRequestStatus,
   isClosedUnpaidPaymentRequestStatus,
@@ -100,6 +100,8 @@ const foundPaymentSchema = z.object({
   blockTime: z.bigint().nullable(),
   /** The verified outer instruction: the one that carries the reference. */
   instructionIndex: z.number().int().nonnegative(),
+  /** What that instruction paid, as a decimal: the request's amount or more. */
+  paidAmount: z.string(),
 });
 type FoundPayment = z.infer<typeof foundPaymentSchema>;
 
@@ -506,6 +508,7 @@ async function judgeCandidate(
       slot: candidate.slot,
       blockTime: validated.blockTime ?? candidate.blockTime,
       instructionIndex: validated.instructionIndex,
+      paidAmount: formatDecimalAmount(validated.paidAmount, expected.decimals),
     },
   };
 }
@@ -775,7 +778,7 @@ async function recordInboundTransfer(
     walletId: row.wallet_id,
     destinationAddress: row.destination_address,
     token: row.token,
-    amount: row.amount,
+    amount: found.paidAmount,
     signature: found.signature,
     instructionIndex: found.instructionIndex,
     slot: Number(found.slot),
@@ -783,7 +786,7 @@ async function recordInboundTransfer(
       found.blockTime === null ? null : new Date(Number(found.blockTime) * 1_000).toISOString(),
   });
   if (recorded !== null) {
-    if (!isThisPayment(recorded, row)) {
+    if (!isRecordedPayment(recorded, row)) {
       throw internalError("The movement recorded at the payment's instruction is not this payment");
     }
     return recorded;
@@ -813,14 +816,36 @@ async function recordInboundTransfer(
   return finalized ?? existing;
 }
 
-/** Whether a recorded transfer is this payment request's own inbound movement. */
+/**
+ * Whether the movement recorded at the verified instruction is this request's: the address,
+ * mint and direction it paid, and at least its amount, as validation requires. A movement may
+ * have come through a twin wallet at the same address.
+ */
+function isRecordedPayment(transfer: PaymentTransferRow, row: PaymentRequestRow): boolean {
+  return (
+    transfer.recorded_movement !== null &&
+    transfer.destination_address === row.destination_address &&
+    transfer.token === row.token &&
+    transfer.type === "transfer" &&
+    transfer.direction === "inbound" &&
+    transfer.amount !== null &&
+    atLeast(transfer.amount, row.amount)
+  );
+}
+
+function atLeast(left: string, right: string): boolean {
+  try {
+    return compareDecimalAmounts(left, right) >= 0;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a transfer an earlier revision recorded for a settlement is this request's. */
 function isThisPayment(transfer: PaymentTransferRow, row: PaymentRequestRow): boolean {
   return (
-    // A movement recorded at the verified instruction may have come through a twin wallet at
-    // the same address; the address is what it paid.
-    (transfer.recorded_movement !== null ||
-      (transfer.custody_wallet_id === row.custody_wallet_id &&
-        transfer.wallet_id === row.wallet_id)) &&
+    transfer.custody_wallet_id === row.custody_wallet_id &&
+    transfer.wallet_id === row.wallet_id &&
     transfer.destination_address === row.destination_address &&
     transfer.token === row.token &&
     transfer.type === "transfer" &&
