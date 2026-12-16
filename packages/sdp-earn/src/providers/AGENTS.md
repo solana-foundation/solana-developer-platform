@@ -92,8 +92,9 @@ The hourly `apps/sdp-api/src/cron/earn-catalogue-sync.ts` calls registered
 through `earn.repository.postgres.ts`. Provider failures are isolated. Do not
 seed rows that bypass this validation.
 
-Sync updates catalogue-owned fields. Operator `paused` and `deprecated` statuses
-survive later syncs. Delisting or pausing stops new deposits, while existing
+Sync updates catalogue-owned fields. A workflow pause survives delisting and
+relisting. Releasing it preserves any delisting or independent stop.
+Delisting or pausing stops new deposits, while existing
 positions retain their exit metadata. Never delete a strategy referenced by
 positions or movements. Deposit admission and withdrawal availability are
 separate policies.
