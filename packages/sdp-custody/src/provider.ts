@@ -117,6 +117,11 @@ export interface ProposalRef {
   id: string;
 }
 
+export interface AsyncTransactionRef extends ProposalRef {
+  providerId?: string | null;
+  unsignedTransaction?: string;
+}
+
 export interface CreateWalletRequest {
   privyOwnerId?: string;
   organizationId: string;
@@ -202,7 +207,7 @@ export interface CustodyProviderDefinition {
       executed: TransactionMessage & TransactionMessageWithFeePayer & TransactionMessageWithLifetime
     ): AsyncExecutionComparison;
     create(send: Send, request: CreateProposalRequest): Promise<AsyncTransaction>;
-    read(send: Send, ref: ProposalRef, wallet: WalletRef): Promise<AsyncTransaction | null>;
+    read(send: Send, ref: AsyncTransactionRef, wallet: WalletRef): Promise<AsyncTransaction | null>;
     cancel(send: Send, providerId: string): Promise<boolean>;
   };
   /** A transfer the provider builds, signs and broadcasts itself. */
@@ -227,7 +232,7 @@ export interface CustodyProviderDefinition {
   createWallet?(
     send: Send,
     request: CreateWalletRequest
-  ): Promise<{ walletId: string; address: Address }>;
+  ): Promise<CreatedWallet & { address: Address }>;
   /** Vault accounts, each holding one wallet per asset. */
   vaults?: {
     /** Throws when the answer is about another vault. */
@@ -245,6 +250,8 @@ export interface CustodyProviderDefinition {
 
 /** A wallet the provider created, under the id SDP stores for it. */
 export interface CreatedWallet {
+  /** Policy attachment reported in the creation answer, never a signing authorization. */
+  providerPolicy?: ProviderPolicyCheck;
   walletId: string;
   address: string;
 }

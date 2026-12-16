@@ -1,3 +1,4 @@
+import { privyProgramCallSchema } from "@sdp/types/custody-proposals";
 import { z } from "zod";
 import { type AllowedEndpoint, type ProviderDeclaration, token } from "./endpoint";
 
@@ -28,7 +29,7 @@ export const createWallet: AllowedEndpoint = {
   requestHeaders: ["privy-idempotency-key"],
 };
 
-const signTransaction: AllowedEndpoint = {
+export const signTransaction: AllowedEndpoint = {
   method: "POST",
   path: "/v1/wallets/{wallet}/rpc",
   parameters: { wallet: token },
@@ -38,7 +39,7 @@ const signTransaction: AllowedEndpoint = {
   body: z.looseObject({ method: z.literal("signTransaction") }).transform(() => ({})),
 };
 
-const signMessage: AllowedEndpoint = {
+export const signMessage: AllowedEndpoint = {
   method: "POST",
   path: "/v1/wallets/{wallet}/rpc",
   parameters: { wallet: token },
@@ -60,6 +61,19 @@ export const transferBody = z.strictObject({
   ]),
   destination: z.strictObject({ address }),
 });
+export const rpcBody = privyProgramCallSchema.extend({
+  sdp_owner_id: token,
+  sdp_address: address,
+});
+export const createRpcIntent: AllowedEndpoint = {
+  method: "POST",
+  path: "/v1/intents/wallets/{wallet}/rpc",
+  parameters: { wallet: token },
+  query: [],
+  callers: ["api", "cron"],
+  requestHeaders: [],
+  body: rpcBody.transform(() => ({})),
+};
 export const createTransferIntent: AllowedEndpoint = {
   method: "POST",
   path: "/v1/intents/wallets/{wallet}/transfer",
@@ -102,6 +116,7 @@ export const readTransferAction: AllowedEndpoint = {
   requestHeaders: [],
 };
 export const approvalEndpoints = [
+  createRpcIntent,
   createTransferIntent,
   rejectTransferIntent,
   readTransferIntent,

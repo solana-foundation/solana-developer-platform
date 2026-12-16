@@ -188,7 +188,7 @@ export const CUSTODY_PROVIDER_CAPABILITIES: Record<CustodyProvider, CustodyProvi
   privy: {
     supportsSigning: true,
     supportsSynchronousSigning: true,
-    supportsAsyncTransactions: false,
+    supportsAsyncTransactions: true,
     supportsAdditionalWalletCreation: true,
   },
   coinbase_cdp: {
@@ -543,6 +543,17 @@ export const PRIVY_OWNER_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
 export const WALLET_SIGNING_MODES = ["automated", "approval_required"] as const;
 export type WalletSigningMode = (typeof WALLET_SIGNING_MODES)[number];
 
+/** Quorum approval is a wallet property. Unconfigured wallets retain their provider's default. */
+export function canSignSynchronously(
+  provider: CustodyProvider,
+  mode: WalletSigningMode | null | undefined
+): boolean {
+  return (
+    mode !== "approval_required" &&
+    CUSTODY_PROVIDER_CAPABILITIES[provider].supportsSynchronousSigning
+  );
+}
+
 export interface CustodyWalletSummary {
   /** Requested mode. Omitted on wallets created without an explicit selection. */
   signingMode?: WalletSigningMode;
@@ -591,7 +602,10 @@ export type CustodyWalletWithBalance = CustodyWalletMetadata & {
 };
 
 export interface CustodyWalletResponse {
-  wallet: CustodyWalletSummary;
+  wallet: CustodyWalletSummary & {
+    /** Advisory on BYOK creation only. Missing or unknown does not prevent creation. */
+    providerPolicy?: ProviderPolicyCheck;
+  };
 }
 
 export interface CustodyWalletsResponse {

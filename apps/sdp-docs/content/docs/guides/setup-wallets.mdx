@@ -51,10 +51,15 @@ The first wallet in a provider account is a transfer wallet.
 
 For your own Privy account, choose how the wallet handles signing.
 
-- **Automated** lets SDP request signatures directly, subject to your provider controls. Set spending and destination rules before funding the wallet. Choosing this mode does not configure a policy.
-- **Requires approval** makes your [Privy reviewer quorum](https://docs.privy.io/controls/dashboard/overview) the wallet owner. Enter its ID before creating the wallet. Check the quorum members and threshold in Privy. Use this wallet for individual transfers only. Recurring payments, batches and other direct signing operations require a different wallet.
+- **Automated** lets SDP request signatures without a reviewer. Before funding the wallet, attach a [spending policy](/docs/wallet-operations#direct-signing-in-privy) in Privy. SDP checks the rules before each signature. Creating the wallet does not install a policy.
+- **Requires approval** makes your [Privy reviewer quorum](https://docs.privy.io/controls/dashboard/overview) the wallet owner. Enter its ID before creating the wallet. Check the quorum members and threshold in Privy. Review each supported transaction in Privy Approvals. Recurring payments, batches and other direct signing operations require a different wallet.
 
-When creating a Privy wallet with the API, send `connectionId`, `signingMode` and, for approval, `privyOwnerId`. Omit the signing fields to keep the previous behavior. You cannot change a wallet’s mode by editing its label.
+When creating a Privy wallet with the API, send `connectionId`, `signingMode` and, for approval, `privyOwnerId`. Omitting the signing fields still requires a spending policy for direct signing. You cannot change a wallet’s mode by editing its label.
+
+You can create a wallet before configuring its spending policy. For automated
+wallets, check `data.wallet.providerPolicy` in the `201` response. If the status
+is `missing`, attach a spending policy in Privy. If it is `unknown`, ask a
+provider administrator to check the policy before you fund the wallet.
 
 ### 5. Create more wallets
 

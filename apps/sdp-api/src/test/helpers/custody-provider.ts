@@ -50,12 +50,16 @@ const privyCreateBodySchema = z.object({
 });
 
 /** Privy's answer to a wallet create: the Solana wallet, under the external id the create named. */
-export function privyWalletCreated(wallet: { id: string; address: string }): CustodyProviderAnswer {
+export function privyWalletCreated(wallet: {
+  id: string;
+  address: string;
+  policy_ids?: unknown;
+}): CustodyProviderAnswer {
   return ({ request }) => {
     const { external_id } = privyCreateBodySchema.parse(request.body);
     return {
       status: 200,
-      body: { id: wallet.id, address: wallet.address, chain_type: "solana", external_id },
+      body: { ...wallet, chain_type: "solana", external_id },
     };
   };
 }

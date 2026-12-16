@@ -127,7 +127,10 @@ export function fireblocksByokDashboard(testEnv: Env) {
       crypto.randomUUID()
     );
     expect(completed.status).toBe(200);
-    expect((await completed.json()).data.completion.status).toBe("success");
+    expect((await completed.json()).data).toMatchObject({
+      completion: { status: "success" },
+      providerPolicy: { status: "unknown", reason: "not_checked", checkedAt: null },
+    });
     return connectedSchema.parse(data);
   }
 

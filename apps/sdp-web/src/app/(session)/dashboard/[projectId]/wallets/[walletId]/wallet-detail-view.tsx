@@ -75,7 +75,7 @@ export function WalletDetailView({
     <DashboardWorkspaceOverviewPanel data-wallet-detail={tab} data-balance-watch={balanceWatch}>
       <DashboardPageTitle title={wallet.name} mark={mark} actions={actions} />
       <ProviderPolicyCallout
-        check={wallet.providerPolicy}
+        check={wallet.signingMode === "approval_required" ? undefined : wallet.providerPolicy}
         provider={wallet.provider}
         scope="wallet"
         className="mb-4"

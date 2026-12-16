@@ -12,6 +12,39 @@ and refuses the former for both Managed and BYOK wallets. Sandbox permits either
 custody mode; production permits BYOK only. That setup policy does not require a
 different execution protocol on devnet.
 
+## Privy quorum wallets
+
+Privy BYOK wallets marked `approval_required` use an RPC intent for Earn. The
+wallet pays its own fees. The provider receives the unsigned transaction with
+the execution ID as `reference_id`. Safe Proxy checks the live wallet, owner
+quorum, signer and cluster and strips the SDP binding. It permits only
+`signAndSendTransaction` on this intent route. The caller cannot authorize it.
+
+After a lost response the worker searches the bound wallet's RPC intents by
+reference. Once the ID is known it reads that intent directly. It checks
+wallet, network, method, reference and original bytes before accepting a
+signature. The finalized message may refresh its recent blockhash. The payer,
+account roles, instruction order and instruction data must still match. No
+nonce instruction or additional fee instruction is authorized.
+
+Individual approval payments use transfer intents and their own settlement
+checks. They share the Privy approval inbox with Earn.
+
+## Privy direct signing
+
+For customer credentials, Safe Proxy gates the actual RPC endpoint independently
+of the API's wallet mode. It reads the live wallet and its one Solana policy
+before each direct transaction signature. An owner, additional signer, unbounded
+allow rule, unsupported rule or failed read prevents submission. Message signing
+cannot prove a transaction bound and is refused. No policy read is forwarded
+to callers. The hourly observation is advisory and cannot authorize dispatch.
+
+The provider enforces the policy on the signed instructions. The accepted
+[transfer limits](../../apps/sdp-docs/content/docs/wallet-operations/index.mdx#direct-signing-in-privy)
+bound each instruction separately. A wallet without an explicit mode has the
+same checks. An arbitrary Earn program cannot prove its internal value movement
+from these fields and needs the approval flow. Managed signing is unchanged.
+
 ## Launch scope
 
 Earn's durable operations drive the new execution capability, including deposits,

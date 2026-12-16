@@ -11,6 +11,25 @@ export const PRIVY_INTENT_STATUSES = [
   "rejected",
 ] as const;
 export type PrivyIntentStatus = (typeof PRIVY_INTENT_STATUSES)[number];
+export const PRIVY_SOLANA_CAIP2 = {
+  // biome-ignore lint/security/noSecrets: public Solana cluster identifiers
+  devnet: "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
+  // biome-ignore lint/security/noSecrets: public Solana cluster identifiers
+  "mainnet-beta": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+} as const;
+
+/** The approval inbox may receive only a self-funded Solana transaction. */
+export const privyProgramCallSchema = z.strictObject({
+  method: z.literal("signAndSendTransaction"),
+  caip2: z.enum([PRIVY_SOLANA_CAIP2.devnet, PRIVY_SOLANA_CAIP2["mainnet-beta"]]),
+  reference_id: z
+    .string()
+    .regex(/^catx_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
+  params: z.strictObject({
+    encoding: z.literal("base64"),
+    transaction: z.base64().min(4).max(1644),
+  }),
+});
 export const PRIVY_ACTION_STATUSES = ["pending", "succeeded", "rejected", "failed"] as const;
 export type PrivyActionStatus = (typeof PRIVY_ACTION_STATUSES)[number];
 

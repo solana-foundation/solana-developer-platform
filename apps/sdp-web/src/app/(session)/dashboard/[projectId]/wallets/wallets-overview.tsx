@@ -1,6 +1,6 @@
 "use client";
 
-import type { CustodyWalletSummary } from "@sdp/types/custody";
+import { type CustodyWalletSummary, canSignSynchronously } from "@sdp/types/custody";
 import { Button } from "@sdp/ui/button";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { SearchInput } from "@sdp/ui/search-input";
@@ -13,7 +13,6 @@ import { useRouter } from "next/navigation";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   formatCustodyProviderName,
-  getCustodyProviderEntry,
   isKnownCustodyProvider,
   type KnownCustodyProvider,
 } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
@@ -108,7 +107,7 @@ function toFavorite(item: WalletItem): WalletFavorite {
 /** The same test the wallet page uses: a known provider says; an unknown one is the local signer. */
 function walletSupportsSignerCheck(item: WalletItem): boolean {
   return item.provider
-    ? getCustodyProviderEntry(item.provider).technicalCapabilities.supportsSynchronousSigning
+    ? canSignSynchronously(item.provider, item.wallet.signingMode)
     : !item.wallet.provider;
 }
 

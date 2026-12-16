@@ -35,6 +35,7 @@ export const SAFE_PROXY_ERROR_CODES = [
   "sdp_safe_proxy_endpoint_not_allowed",
   "sdp_safe_proxy_api_key_header_not_allowed",
   "sdp_safe_proxy_body_not_allowed",
+  "sdp_safe_proxy_signing_policy_unverified",
   "sdp_safe_proxy_provider_not_in_release_channel",
   "sdp_safe_proxy_caller_not_allowed",
   "sdp_safe_proxy_credential_ref_invalid",

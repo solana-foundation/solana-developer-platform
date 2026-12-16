@@ -50,7 +50,10 @@ If your integration doesn't use custody, [create a production key](#4-create-a-p
 For Privy, keep or rename the **Credential label**. Enter your **Privy app ID** and
 **Privy app secret** from the [Privy dashboard](https://dashboard.privy.io),
 then a **Wallet label**. Click **Connect and create wallet** to verify the
-connection and create your first Privy wallet.
+connection and create your first Privy wallet. For automated signing, attach a
+[spending policy](/docs/wallet-operations#direct-signing-in-privy) in Privy
+before funding the wallet. For approvals, choose the reviewer quorum when
+you create the wallet.
 
 [![Privy credential form with an example app ID and a masked app secret](/images/go-to-mainnet/04-connect-privy.png)](/docs/images/go-to-mainnet/04-connect-privy.png)
 

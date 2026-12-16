@@ -641,11 +641,19 @@ describe("whose account", () => {
     expect(footerHint()).toBe("SDP checks the credentials with Privy, then creates the wallet.");
 
     fillPrivyCredentials();
+    const warning = vi.spyOn(toast, "warning").mockReturnValue("warning");
+    submitCredential.mockResolvedValueOnce({
+      status: "success",
+      connectionId: "conn_new",
+      providerPolicy: { status: "unknown", reason: "not_checked", checkedAt: null },
+    });
     await act(async () => {
       fireEvent.click(connectButton());
     });
     expect(submitted(submitCredential).get("walletLabel")).toBe("Ops");
-    expect(toastSuccess).toHaveBeenCalledWith("Ops created");
+    expect(warning).toHaveBeenCalledWith("Ops created", {
+      description: expect.stringContaining("could not confirm"),
+    });
     // The credential check settles without a wallet id, so the list is where it lands.
     expect(dashboardRouter.push).toHaveBeenCalledWith("/dashboard/prj_test_sandbox/wallets");
   });
@@ -818,7 +826,17 @@ describe("whose account", () => {
     expect(document.getElementById("wallet-details-form")).toBeNull();
   });
 
-  it("creates the wallet in the connection picked, with its purpose", async () => {
+  it("warns about a missing policy after creating the wallet in the selected connection", async () => {
+    const warning = vi.spyOn(toast, "warning").mockReturnValue("warning");
+    createWallet.mockResolvedValueOnce({
+      status: "success",
+      walletId: "wallet_created",
+      providerPolicy: {
+        status: "missing",
+        reason: "no_policy",
+        checkedAt: "2026-01-01T00:00:00.000Z",
+      },
+    });
     renderFlow({
       initialProvider: "privy",
       connections: [connection()],
@@ -840,6 +858,12 @@ describe("whose account", () => {
       purpose: "transfer",
       idempotencyKey: expect.any(String),
     });
+    expect(warning).toHaveBeenCalledWith("Ops created", {
+      description: "No spending policy is attached. Add one in Privy before funding this wallet.",
+    });
+    expect(dashboardRouter.push).toHaveBeenCalledWith(
+      "/dashboard/prj_test_sandbox/wallets/wallet_created"
+    );
   });
 
   it("creates the wallet in SDP's set-up account when that is picked", async () => {

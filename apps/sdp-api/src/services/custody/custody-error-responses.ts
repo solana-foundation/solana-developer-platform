@@ -115,6 +115,17 @@ function providerCallErrorDetails({
 }
 
 export function providerCallErrorResponse(err: ProviderCallError): AppError {
+  if (
+    err.fault.kind === "refused_by_proxy" &&
+    err.fault.proxyCode === "sdp_safe_proxy_signing_policy_unverified"
+  ) {
+    return new AppError(
+      "CUSTODY_ERROR",
+      `SDP could not verify the signing policy in ${CUSTODY_PROVIDER_CATALOG_BY_ID[err.provider].label}. Check policy access and spending limits before retrying.`,
+      providerCallErrorDetails(err),
+      { cause: err }
+    );
+  }
   const { code, message } = PROVIDER_CALL_ERROR_RESPONSES[err.kind];
   return new AppError(
     code,

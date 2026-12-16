@@ -26,6 +26,19 @@ describe("provider policy advisory", () => {
     expect(screen.getByText(/Signing is not blocked/)).toBeTruthy();
     expect(screen.queryByRole("button")).toBeNull();
   });
+  it("distinguishes Privy direct-signing limits from the periodic observation", () => {
+    render(
+      <I18nProvider locale="en" messages={getMessages("en")}>
+        <ProviderPolicyCallout
+          check={{ status: "present", reason: "policy_detected", checkedAt: null }}
+          provider="privy"
+          scope="wallet"
+        />
+      </I18nProvider>
+    );
+    expect(screen.getByText(/before each signature/)).toBeTruthy();
+    expect(screen.queryByText(/Signing is not blocked/)).toBeNull();
+  });
   it("scopes the missing-policy copy to the wallet it warns about", () => {
     render(view({ status: "missing", reason: "no_policy", checkedAt: null }, "wallet"));
     expect(screen.getByText(/signing for this wallet on its own/)).toBeTruthy();

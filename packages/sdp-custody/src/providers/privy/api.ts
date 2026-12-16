@@ -53,6 +53,8 @@ export const privyWalletRecordSchema = z
     owner_id: z.string().nullish(),
     additional_signers: z.array(z.unknown()).optional(),
     archived_at: z.unknown().optional(),
+    // An absent or malformed advisory field must never invalidate a created wallet.
+    policy_ids: z.unknown().optional(),
     chain_type: z.string().nullish(),
     external_id: z.string().nullish(),
   })
@@ -64,6 +66,7 @@ export const privyWalletRecordSchema = z
     externalId: wallet.external_id ?? undefined,
     chain: wallet.chain_type ?? undefined,
     archived: wallet.archived_at != null,
+    policyIds: wallet.policy_ids,
   }));
 
 /** Privy answers a wrong secret or an unknown app ID with this 400 code, never with 401. */

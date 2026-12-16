@@ -27,7 +27,9 @@ import {
 } from "#/outcome";
 import {
   type AsyncExecutionComparison,
+  type AsyncTransactionRef,
   asyncExecutionComparisonSchema,
+  type CreatedWallet,
   type CreateProposalRequest,
   type CreateTransferRequest,
   type CreateWalletRequest,
@@ -174,7 +176,7 @@ export interface CustodyClient {
     | ((
         request: CreateWalletRequest,
         signal?: AbortSignal
-      ) => Promise<{ walletId: string; address: Address }>)
+      ) => Promise<CreatedWallet & { address: Address }>)
     | undefined;
   sign: ClientSign | undefined;
   proposal:
@@ -198,7 +200,7 @@ export interface CustodyClient {
           signal?: AbortSignal
         ): Promise<AsyncTransaction>;
         read(
-          ref: ProposalRef,
+          ref: AsyncTransactionRef,
           wallet: WalletRef,
           signal?: AbortSignal
         ): Promise<AsyncTransaction | null>;
@@ -427,7 +429,7 @@ export function createCustodyClient(
             signal,
             async (send) => {
               const created = await createWallet(send, request);
-              return { walletId: storedWalletId(created.walletId), address: created.address };
+              return { ...created, walletId: storedWalletId(created.walletId) };
             },
             () => null
           )

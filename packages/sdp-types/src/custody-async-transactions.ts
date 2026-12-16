@@ -139,6 +139,7 @@ export const custodyAsyncTransactionBindingSchema = z.object({
   provider: z.enum(CUSTODY_PROVIDERS),
   walletId: z.string().min(1),
   sourceAddress: z.string().min(1),
+  privyOwnerId: z.string().min(1).optional(),
   account: z.discriminatedUnion("mode", [
     z.object({ mode: z.literal("managed") }),
     z.object({
