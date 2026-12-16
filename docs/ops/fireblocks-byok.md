@@ -80,7 +80,13 @@ Discovery uses the project's generated signing key and API user ID to call the r
 the CSR or persist the API user ID. Only configured server endpoints are contacted; provider
 pagination URLs are never followed. Up to 20 vaults can be selected per connection. Completion
 re-reads their names, verifies every address through SDP's custody client, and imports the entire
-selection atomically under one credential. Vaults already connected in the project are refused.
+selection atomically under one credential. An active wallet on another Fireblocks connection in
+the project blocks the entire selection unless that connection is deactivated.
+
+Migration 0264 deactivated some legacy connections and retained their wallet records. To reconnect
+a vault from one of those connections, start a new setup. SDP verifies the address again and creates
+a new wallet record. The original wallet ID, connection and history stay together. A failed
+installation has already consumed its CSR, so start with a new CSR and API user.
 
 The API accepts only a generated signing-key reference, API user ID, and selected vault IDs. Generation
 is authenticated, entitlement-gated, rate-limited, audited, and idempotent. Registrations are

@@ -39,6 +39,11 @@ workspace. A Testnet workspace can't be connected.
    and each wallet's address, then lists imported wallets on the connection page
    and under **Wallets**. This does not test signing or transfer policies.
 
+If a vault already belongs to an active connection in this project, use that
+connection. If the old connection was deactivated, follow the steps above to
+connect the vault again. SDP keeps the old wallet's history and gives the
+reconnected wallet a new SDP record. Its Solana address stays the same.
+
 ## Transfers
 
 These steps enable direct **SOL and canonical USDC transfers**. Fireblocks signs

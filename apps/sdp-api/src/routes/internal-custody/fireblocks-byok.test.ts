@@ -1362,6 +1362,7 @@ describe("Fireblocks vault discovery and selection", () => {
       })
       .parse((await submitted.json()).data);
     const completed = await request(`/connections/${data.connectionId}/complete-installation`, {});
+    expect(completed.status, await completed.clone().text()).toBe(200);
     expect((await completed.json()).data.completion.status).toBe("success");
     return data;
   }
@@ -1669,6 +1670,44 @@ describe("Fireblocks vault discovery and selection", () => {
         [connectionId]
       )
     ).toEqual([{ wallet_id: "fb_0" }, { wallet_id: "fb_7" }]);
+  });
+
+  it("reconnects a vault retained by migration 0264 without reactivating the old wallet", async () => {
+    selectedVaultResponses();
+    const previous = await connect(PROJECT_ID);
+    const db = getDb(env);
+    const targets = new CustodyRuntimeTargets(db, testEnv);
+    const scope = { organizationId: ORGANIZATION_ID, projectId: PROJECT_ID };
+    const previousWallet = required(
+      await targets.findOperationalWallet({ ...scope, walletId: "fb_0" })
+    );
+    const history = await attachedState(previous.connectionId);
+    await db.execute(
+      "UPDATE custody_connections SET status = 'deactivated', deactivated_at = sdp_iso_now() WHERE id = ?",
+      [previous.connectionId]
+    );
+    await db.execute(
+      "UPDATE provider_credentials SET status = 'deactivated', deactivated_at = sdp_iso_now() WHERE id = ?",
+      [previous.providerCredential.id]
+    );
+
+    body.fields.signingKeyId = (await newRegistration(PROJECT_ID)).signingKeyId;
+    const next = await connectSelectedVaults();
+    expect(await attachedState(previous.connectionId)).toEqual(history);
+    const wallets = await targets.listWallets({ ...scope, provider: "fireblocks" });
+    expect(wallets).toHaveLength(2);
+    const reconnected = required(wallets.find((wallet) => wallet.publicKey === ADDRESS));
+    expect(reconnected).toMatchObject({
+      custodyConnectionId: next.connectionId,
+      walletId: "fb_0",
+    });
+    expect(
+      await targets.findOperationalWalletIdsByAddress({ ...scope, publicKey: ADDRESS })
+    ).toEqual([reconnected.id]);
+    await targets.admitRuntimeExecution({ ...scope, custodyWalletId: reconnected.id });
+    await expect(
+      targets.admitRuntimeExecution({ ...scope, custodyWalletId: previousWallet.id })
+    ).rejects.toMatchObject({ details: { reason: "runtime_execution_unavailable" } });
   });
 
   it("refuses a vault already attached through another connection", async () => {

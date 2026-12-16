@@ -180,6 +180,23 @@ describe("connection detail banners", () => {
     expect(screen.queryByText(UNKNOWN_TITLE)).toBeNull();
   });
 
+  it("explains a duplicate installation without suggesting rotation or a retry", () => {
+    renderView({
+      connection: makeConnection({
+        status: "failed",
+        completion: {
+          status: "failed",
+          attemptedAt: "2026-09-17T13:20:00.000Z",
+          code: "provider_account_already_connected",
+        },
+      }),
+    });
+
+    expect(screen.getByText("This account or vault is already connected.")).toBeTruthy();
+    expect(screen.queryByText(/Rotation only replaces/)).toBeNull();
+    expect(button("Check again")).toBeNull();
+  });
+
   // Re-checking cannot reconcile a wallet conflict, so the retry is withheld even though the
   // viewer may act and the API would accept the call.
   it("withholds the retry on an outcome that cannot converge", () => {

@@ -19,6 +19,8 @@ function outcomeTitle(kind: CustodyOutcomeKind, t: Translate): string {
   switch (kind) {
     case "invalid_credentials":
       return t("DashboardCustody.outcomeInvalidTitle");
+    case "already_connected":
+      return t("DashboardCustody.connectionFailureAccountAlreadyConnected");
     case "account_mismatch":
       return t("DashboardCustody.outcomeMismatchTitle");
     case "temporary":
@@ -36,6 +38,8 @@ function outcomeBody(kind: CustodyOutcomeKind, t: Translate): string {
   switch (kind) {
     case "invalid_credentials":
       return t("DashboardCustody.outcomeInvalidBody");
+    case "already_connected":
+      return t("DashboardCustody.outcomeAlreadyConnectedBody");
     case "account_mismatch":
       return t("DashboardCustody.outcomeMismatchBody");
     case "temporary":
@@ -109,8 +113,6 @@ export function VerificationOutcomeCallout({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <p>{outcomeBody(outcome.kind, t)}</p>
         <span className="flex shrink-0 items-center gap-2">
-          {/* `retryable` excludes the one outcome no amount of re-checking can
-              settle; everything else is the caller's call. */}
           {onRecheck && outcome.retryable ? (
             <Button
               size="sm"
