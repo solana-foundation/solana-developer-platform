@@ -31,6 +31,27 @@ function depositEligibilityStatus(
   return data.eligible ? "approved" : "not_approved";
 }
 
+/** Keep the last confirmed choices visible during a same-wallet candidate refresh. */
+function useDepositSwapChoices(
+  key: ReturnType<typeof earnQueryKeys.depositEligibility> | null,
+  data: Awaited<ReturnType<typeof earnDashboardClient.depositEligibility>> | undefined,
+  failed: boolean
+) {
+  const [, projectId, strategyId, walletId, requested] = key ?? [];
+  const confirmedMints = !failed && data?.eligible ? data.swapMints : undefined;
+  const checkingSwapMints = Boolean(requested && !data && !failed);
+  const [last, setLast] = useState({ projectId, strategyId, walletId, swapMints: confirmedMints });
+  const sameWallet =
+    last.projectId === projectId && last.strategyId === strategyId && last.walletId === walletId;
+  // A new candidate list has its own SWR key. Keep this wallet's choices on
+  // screen while it loads, but only the current key can authorize Review.
+  const swapMints = checkingSwapMints && sameWallet ? last.swapMints : confirmedMints;
+  if (!sameWallet || swapMints !== last.swapMints) {
+    setLast({ projectId, strategyId, walletId, swapMints });
+  }
+  return { swapMints: swapMints ?? [], checkingSwapMints };
+}
+
 /**
  * An in-flight recheck retains the last verdict for this key; a changed wallet
  * never inherits it, and a failed recheck drops approval.
@@ -44,10 +65,12 @@ export function useEarnDepositEligibility(
   const projectId = useOptionalDashboardWorkspace()?.selectedProjectId;
   const required = !reviewing && strategy.capabilities.depositEligibilityOnboarding != null;
   const requested = candidates.length > 0 ? candidates.join(",") : undefined;
-  const { data, error, mutate } = useSWR(
+  const key =
     walletId && (required || requested)
       ? earnQueryKeys.depositEligibility(projectId, strategy.id, walletId, requested)
-      : null,
+      : null;
+  const { data, error, mutate } = useSWR(
+    key,
     ([, , strategyId, walletId, swapMints]) =>
       earnDashboardClient.depositEligibility({ strategyId, walletId, swapMints }),
     {
@@ -61,23 +84,9 @@ export function useEarnDepositEligibility(
       errorRetryCount: Infinity,
     }
   );
-  const status = depositEligibilityStatus(required, walletId, data, Boolean(error));
-  const confirmedMints = !error && data?.eligible ? data.swapMints : undefined;
-  const checkingSwapMints = Boolean(walletId && requested && !data && !error);
-  const [last, setLast] = useState({
-    projectId,
-    strategyId: strategy.id,
-    walletId,
-    swapMints: confirmedMints,
-  });
-  const sameWallet =
-    last.projectId === projectId && last.strategyId === strategy.id && last.walletId === walletId;
-  // A new candidate list has its own SWR key. Keep this wallet's choices on
-  // screen while it loads, but only the current key can authorize Review.
-  const swapMints = checkingSwapMints && sameWallet ? last.swapMints : confirmedMints;
-  if (!sameWallet || swapMints !== last.swapMints) {
-    setLast({ projectId, strategyId: strategy.id, walletId, swapMints });
-  }
+  const failed = Boolean(error);
+  const status = depositEligibilityStatus(required, walletId, data, failed);
+  const swapChoices = useDepositSwapChoices(key, data, failed);
 
   async function recheckOnRefusal(caught: EarnApiError, mint?: string): Promise<boolean> {
     // The full transaction can rule out a route that passed the pair check.
@@ -107,8 +116,7 @@ export function useEarnDepositEligibility(
 
   return {
     status,
-    swapMints: swapMints ?? [],
-    checkingSwapMints,
+    ...swapChoices,
     reviewAllowed: isEarnDepositReviewAllowed(status),
     recheckOnRefusal,
     // The bound mutate never rejects; SWR owns the error state.
