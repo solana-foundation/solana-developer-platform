@@ -1,7 +1,7 @@
 ---
 module: earn
 title: Withdraw funds
-description: Prepare a withdrawal on its best route, take another route when you need to, and track the payout.
+description: Choose a withdrawal route, review the terms and track the payout.
 ---
 
 Send `POST /v1/earn/withdraw` with a position from
@@ -51,9 +51,8 @@ the transaction doesn't guarantee a payout amount.
 
 ## How SDP picks the route
 
-A strategy pays out through one or more routes. SDP prepares the first open
-route in this order, so a withdrawal is instant whenever the strategy can pay
-instantly. A strategy with one route always takes it.
+Unless you specify a route, SDP selects the first open route in this order.
+If a [recovery](#recoveries) is available, SDP asks you to choose.
 
 | Route `id` | `settlement` | What the transaction does |
 | --- | --- | --- |
@@ -62,10 +61,10 @@ instantly. A strategy with one route always takes it.
 | `operator_redemption` | `delayed` | Files a redemption at par that the provider's operator settles later. |
 | `solver_queue` | `delayed` | Escrows the shares in a discounted request that a solver fills before its deadline. |
 
-`terms.selectedOptionId` names the route the transaction takes. `terms.options`
-lists it first, then every other route open right now, each with its
-`settlement` and estimated `amount`. A delayed route's `estimatedSeconds` is the soonest it can
-start paying out, when the provider states one; otherwise it's `null`.
+`terms.selectedOptionId` identifies the selected route. `terms.options`
+lists that route first, followed by the other open routes. Check each
+option's `settlement` and estimated `amount`. For delayed payouts,
+`estimatedSeconds` is the earliest payout estimate, or `null` if unknown.
 
 Check `terms.fees` for the [network fee and payer](/docs/earn/integration-details#fees-and-rates)
 when quoted. The position's `feeSponsored` applies only to direct custody
@@ -77,35 +76,10 @@ solver takes to fill it, already off its `amount`, and `fillWindowSeconds` is
 how long solvers have once it matures. If none fills it in time, the request
 expires and its shares wait in escrow until you [recover them](#recoveries).
 
-```json title="Prepared withdrawal terms (trimmed)"
-{
-  "selectedOptionId": "direct",
-  "options": [
-    {
-      "id": "direct",
-      "label": "Instant withdrawal",
-      "settlement": "instant",
-      "estimatedSeconds": null,
-      "amount": { "mint": "<deposit-token-mint>", "value": "25.81" }
-    },
-    {
-      "id": "solver_queue",
-      "label": "Queued withdrawal",
-      "settlement": "delayed",
-      "estimatedSeconds": 86400,
-      "amount": { "mint": "<deposit-token-mint>", "value": "25.80" },
-      "discountBps": 25,
-      "fillWindowSeconds": 259200
-    }
-  ]
-}
-```
-
-SDP passes over a route only when it's refused, for example while a vault has
-instant withdrawals closed, the amount is under the route's minimum, or a swap
-has no route. If SDP can't read a route it would take, the withdrawal returns
-`503 PROVIDER_UNAVAILABLE` instead of falling back to a slower one, so retry
-it. With no route open, `400 BAD_REQUEST` gives each route's reason.
+SDP skips unavailable routes, including closed vaults, amounts below the
+minimum and swaps without a quote. If no route is open, `400 BAD_REQUEST`
+lists each reason. If SDP can't check the preferred route, it returns
+`503 PROVIDER_UNAVAILABLE`. Retry with the same key and body.
 
 If SDP can't fit a withdrawal in one Solana transaction, it returns
 `400 BAD_REQUEST` with `details.reason` `transaction_too_large` before anything
@@ -124,30 +98,53 @@ To take a different route, prepare the withdrawal with that route's `id` as
 }
 ```
 
-A route you name that's closed returns `400 BAD_REQUEST` with the provider's
-reason. SDP never swaps in another one. Don't sign the transaction from your
-first preparation: nothing executes, and you don't need to call SDP about it.
+If the route you choose is closed, you get `400 BAD_REQUEST` with the
+provider's reason. SDP won't substitute another route.
 
-A vault without enough of its asset to pay instantly only shows it when SDP
-builds the transaction. Then the `400` says so in `details`: `reason` is
-`withdrawal_route_unavailable`, `route` is the route SDP tried, and `routes`
-lists the other open routes. Prepare again with one of them as `route`. SDP
-can tell only when it read the position's shares itself, so this applies to
-every `amount.kind` except `shares`.
+- **Owner address.** If the first transaction is unsigned, leave it unsigned.
+  Prepare the new route with a new key. If you already submitted or broadcast
+  the first transaction, track it before starting another withdrawal.
+- **Custody wallet.** Before submission, switch the existing operation with
+  `POST /v1/operations/{operationId}/refresh`. Send the route's `id` as
+  `optionId` with the current `actionId` and `version`.
 
-For an SDP custody wallet, you can switch the operation you already prepared
-instead. Call `POST /v1/operations/{operationId}/refresh` with the route's `id`
-as `optionId`, plus the current `actionId` and `version`. An owner wallet can't
-switch this way, because SDP can't take back a transaction the owner already
-holds.
+Switching a Veda withdrawal to the queue puts that option first.
+
+```json title="Withdrawal terms after refresh (trimmed)"
+{
+  "selectedOptionId": "solver_queue",
+  "options": [
+    {
+      "id": "solver_queue",
+      "label": "Queued withdrawal",
+      "settlement": "delayed",
+      "estimatedSeconds": 86400,
+      "amount": { "mint": "<deposit-token-mint>", "value": "25.80" },
+      "discountBps": 25,
+      "fillWindowSeconds": 259200
+    },
+    {
+      "id": "direct",
+      "label": "Instant withdrawal",
+      "settlement": "instant",
+      "estimatedSeconds": null,
+      "amount": { "mint": "<deposit-token-mint>", "value": "25.81" }
+    }
+  ]
+}
+```
+
+Sometimes a vault's liquidity shortfall appears only when SDP builds the
+transaction. For `400` with `details.reason` set to
+`withdrawal_route_unavailable`, check `details.route` for the failed route.
+Prepare again with a route from `details.routes`. This check applies when
+SDP calculates the shares, so it excludes `amount.kind: "shares"`.
 
 ## Routes by strategy
 
-Tokenized funds often have two ways out: a swap at the market price, which
-pays now, and a redemption with the issuer at par or net asset value, which
-pays later. This is how SDP withdraws from each strategy on offer. Exits don't
-depend on discovery, so a position keeps its routes even when its strategy
-stops taking deposits.
+A strategy can stop accepting deposits and still allow withdrawals. For
+tokenized funds, an instant swap uses the market price. A delayed issuer
+redemption can pay at par or net asset value.
 
 | Strategy | Instant | Delayed |
 | --- | --- | --- |
@@ -157,21 +154,21 @@ stops taking deposits.
 
 ## Recoveries
 
-A delayed route can leave something to give back: shares in an expired queued
-request, or a pending redemption at par. A withdrawal with
-`amount: { "kind": "all" }` on that position then lists the recovery in
-`terms.options` with `nextAction.type` `select_option`. A recovery pays
-nothing, so SDP never picks it, even when it's the only option.
+For a position with [expired escrow](/docs/earn/integration-details#recover-expired-withdrawal-escrow)
+or a [pending redemption](/docs/earn/integration-details#release-a-pending-redemption),
+prepare a withdrawal with `amount: { "kind": "all" }`.
 
-Choose an `id` with `POST /v1/operations/{operationId}/refresh` as `optionId`,
-plus the current `actionId` and `version`, and review the new transaction.
-While the withdrawal waits for your choice, `canCancel` is `true` and
-`POST /v1/operations/{operationId}/cancel` cancels it with the Earn **Manage**
-permission (`earn.manage`).
-[Recover expired escrow](/docs/earn/integration-details#recover-expired-withdrawal-escrow)
-and
-[release a pending redemption](/docs/earn/integration-details#release-a-pending-redemption)
-cover what each one does.
+A recovery returns shares or releases tokens **without a payout**. If one
+is available, `nextAction.type` is `select_option`. SDP never chooses a
+recovery automatically, even if it's the only option.
+
+1. Choose an `id` from `terms.options`.
+2. Send it as `optionId` with `actionId` and `version` to
+   `POST /v1/operations/{operationId}/refresh`.
+3. Review the new transaction before signing.
+
+While you're choosing, `canCancel` is `true`. With `earn.manage`, you can
+cancel the preparation at `POST /v1/operations/{operationId}/cancel`.
 
 ## Sign, submit and track
 
@@ -189,11 +186,15 @@ poll the [operation](/docs/earn/api-overview#operation):
   `result.settledAmount` means there's no verified amount, so don't show it as
   zero.
 
-You can't refresh or cancel a withdrawal once it's submitted, even while it's
-queued. If it ends `failed`, you can prepare a new one with a new
-`Idempotency-Key`, unless `error.code` is `REDEMPTION_SUPERSEDED`. That code
-ends tracking without proving the withdrawal never ran, so never retry it
-automatically. An unknown outcome isn't a failure, so keep tracking it.
+After submission you can't refresh. While `canCancel` is true, you can
+[request cancellation](/docs/earn/integration-details#cancellation) before
+custody dispatch or during approval. Keep polling the same operation. An
+on-chain withdrawal request can still settle.
+
+For `CUSTODY_EXECUTION_REFUSED`, contact support and keep polling. Never
+retry that code or `REDEMPTION_SUPERSEDED` automatically. Only prepare a
+replacement with a new `Idempotency-Key` after confirming the withdrawal
+never ran.
 
 ### Track a queued request
 

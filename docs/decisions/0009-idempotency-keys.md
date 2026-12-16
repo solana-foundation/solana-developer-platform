@@ -219,9 +219,9 @@ renewal cap plus the lease, and a retry before then gets 409 `IDEMPOTENCY_KEY_IN
 `Retry-After` of the time left (at most 60 seconds). After that the claim is treated as dead (a
 crash, a failed write of the outcome, a request past the renewal cap).
 
-A dead claim is taken over only on a route that recovers from its domain row: a `rerun` route, or a
-`store` route declared `idempotent({ ..., recovery: "record" })` because it mounts
-`replayFromRecord`, which answers the takeover from the row. Both steps carry markers
+A route takes over a dead claim when it declares `serverErrors: "rerun"` or
+`recovery: "record"`. A retry can run the handler again. When the route mounts
+`replayFromRecord`, an existing domain row answers the retry. Both steps carry markers
 (`declaredIdempotencyRecovery`, `declaresRecordReplay`), and the route inventory pins that every
 route mounting `replayFromRecord` sets it. On any other route nothing
 would stop the retry from running the handler twice, so it gets the terminal 409
@@ -283,9 +283,9 @@ handler runs. A request still running after 15 minutes (`maxLeaseRenewalSeconds`
 hung: renewal stops and logs `sdp_idempotency_lease_renewal_cap`. Statement and signing timeouts
 end requests well before that.
 
-Crash recovery waits for the whole window: a crashed request's key is taken over (on a route that
-recovers from its row), or answered `IDEMPOTENCY_KEY_OUTCOME_UNKNOWN` (on any other), only once
-`claimed_at` plus the renewal cap plus the lease has passed, about 16 minutes by default. The
+Crash recovery waits until `claimed_at` plus the renewal cap plus the lease,
+about 16 minutes by default. Routes that rerun or recover from a record can
+then take over the claim. Other routes return `IDEMPOTENCY_KEY_OUTCOME_UNKNOWN`. The
 trade-off is deliberate: a retry of a request that really crashed waits up to that long, getting
 409 `IDEMPOTENCY_KEY_IN_FLIGHT` meanwhile, so that a live request whose renewals fail is never run
 twice or reported unknown while it still finishes. A refusal or a `rerun` 5xx releases its claim
@@ -305,6 +305,8 @@ both log at error level for alerting.
 lives in `@sdp/types`.
 - A route mounts the step itself, directly after its `authorize` step. A future composite route
   declaration can call the exported `runIdempotency` in the same position.
+- The OpenAPI inventory reads `Symbol.for("sdp.idempotency.serverErrors")`
+  alongside the recovery marker to check the interrupted-request guidance.
 - `recovery: "record"` is carried as `Symbol.for("sdp.idempotency.recovery")`, `replayFromRecord`
   as `Symbol.for("sdp.replayFromRecord")`, and each route validator as `Symbol.for("sdp.validate")`
   with its target, for the route inventory.

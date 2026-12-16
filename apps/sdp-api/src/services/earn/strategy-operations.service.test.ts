@@ -17,7 +17,9 @@ import {
   createTransactionMessage,
   generateKeyPair,
   getAddressFromPublicKey,
+  getBase64Encoder,
   getSignatureFromTransaction,
+  getTransactionDecoder,
   getTransactionEncoder,
   partiallySignTransaction,
   pipe,
@@ -27,12 +29,17 @@ import {
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
+import {
+  type CustodyAsyncTransactionRow,
+  CustodyAsyncTransactionsRepository,
+} from "@/db/repositories/custody-async-transactions.repository";
 import * as earnRepositories from "@/db/repositories/earn.repository.postgres";
 import * as movementRepositories from "@/db/repositories/earn-movements.repository";
 import type { EarnVaultWithdrawalRequestRow } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import * as withdrawalRepositories from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import type { OperationClaim, OperationScope } from "@/db/repositories/operations.repository";
 import {
+  AppError,
   badRequest,
   conflict,
   custodyPolicyRefused,
@@ -45,6 +52,7 @@ import * as moneyAdmission from "@/lib/money-admission";
 import * as idempotency from "@/middleware/idempotency";
 import * as depositAdmission from "@/routes/earn/handlers/admission";
 import * as catalogue from "@/routes/earn/strategy-catalogue";
+import { getLogger } from "@/runtime/logger";
 import type {
   CustodyTransactionProposer,
   TransactionProposalObservation,
@@ -53,6 +61,11 @@ import {
   ProposalAdmissionRefusedError,
   ProposalNotSentError,
 } from "@/services/custody/signing/admitted-transfer-proposer";
+import {
+  asyncTransactionFingerprint,
+  type CustodyAsyncTransactionHandle,
+} from "@/services/custody/signing/async-transaction-execution";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import * as executionAudit from "@/services/operation-execution-audit.service";
 import * as operationServices from "@/services/operations.service";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
@@ -292,6 +305,7 @@ function useExistingProposal() {
 
 beforeEach(async () => {
   mocks = spyOnCollaborators();
+  vi.spyOn(CustodyRuntimeTargets.prototype, "asyncTransactionHandle").mockResolvedValue(null);
   keyPair = await generateKeyPair();
   owner = await getAddressFromPublicKey(keyPair.publicKey);
   const built = await transaction("reviewed deposit");
@@ -326,6 +340,8 @@ beforeEach(async () => {
       signedTransaction: null,
       signature: null,
       lastValidBlockHeight: null,
+      executionLane: "sync",
+      executionRefusal: null,
       dispatchStartedAt: null,
       executionRequestedAt: null,
       auditIntentId: null,
@@ -399,6 +415,523 @@ function walletBuild() {
 }
 
 describe("asynchronous operation execution", () => {
+  it("keeps a pending approval after consecutive transient recovery and admission failures", async () => {
+    claim.operation.error = { code: "SERVICE_UNAVAILABLE", message: "Provider read timed out" };
+    const row = pendingAsyncRow();
+    const handle = asyncProvider(row);
+    mocks.moneyAdmission.mockRejectedValue(new Error("Eligibility unavailable"));
+    vi.mocked(handle.read).mockResolvedValue({
+      phase: "pending",
+      providerId: "provider-id",
+      providerStatus: "PENDING_AUTHORIZATION",
+      providerSubStatus: null,
+    });
+    vi.spyOn(CustodyAsyncTransactionsRepository.prototype, "observe").mockResolvedValue(undefined);
+    expect(await advance()).toMatchObject({
+      status: "awaiting_signature",
+      error: null,
+      nextAction: { type: "sign_in_provider" },
+    });
+    expect(handle.cancel).not.toHaveBeenCalled();
+    expect(handle.create).not.toHaveBeenCalled();
+  });
+
+  it("interprets legacy acceptance clocks as UTC outside UTC", async () => {
+    const handle = asyncProvider(null);
+    claim.attempt.executionRequestedAt = "2026-12-10 12:00:00";
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-11T12:00:00.000Z"));
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    try {
+      expect(await advance()).toMatchObject({
+        status: "failed",
+        error: { code: "CUSTODY_APPROVAL_EXPIRED" },
+      });
+      expect(handle.prepare).not.toHaveBeenCalled();
+      expect(handle.create).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("never replaces a missing ledger row for a previously reserved async attempt", async () => {
+    const handle = asyncProvider(null);
+    claim.attempt.executionLane = "async";
+    claim.attempt.observationOnly = true;
+    claim.attempt.executionRequestedAt = new Date().toISOString();
+    await expect(advance()).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(mocks.moneyAdmission).not.toHaveBeenCalled();
+    expect(handle.prepare).not.toHaveBeenCalled();
+    expect(handle.create).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unreadable acceptance time before provider dispatch", async () => {
+    const handle = asyncProvider(null);
+    claim.attempt.executionRequestedAt = "unreadable";
+    await expect(advance()).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+    expect(handle.prepare).not.toHaveBeenCalled();
+    expect(handle.create).not.toHaveBeenCalled();
+  });
+
+  function asyncProvider(row: CustodyAsyncTransactionRow | null) {
+    if (row !== null) {
+      claim.attempt.executionLane = "async";
+      claim.attempt.observationOnly = true;
+    }
+    const handle: CustodyAsyncTransactionHandle = {
+      provider: "fireblocks",
+      scope: {
+        organizationId: scope.organizationId,
+        projectId: scope.projectId,
+        custodyWalletId: "wallet",
+      },
+      movement: target.movement,
+      address: address(owner),
+      prepare: vi.fn(),
+      create: vi.fn(),
+      read: vi.fn(),
+      cancel: vi.fn(),
+    };
+    vi.mocked(CustodyRuntimeTargets.prototype.asyncTransactionHandle).mockResolvedValue(handle);
+    vi.spyOn(CustodyAsyncTransactionsRepository.prototype, "get").mockResolvedValue(row);
+    vi.spyOn(CustodyAsyncTransactionsRepository.prototype, "claimCancellation").mockImplementation(
+      async (current) => ({
+        ...current,
+        cancel_state: "requested",
+        cancel_attempt: current.cancel_attempt + 1,
+        cancel_requested_at: new Date(),
+      })
+    );
+    vi.spyOn(CustodyAsyncTransactionsRepository.prototype, "recordCancellation").mockResolvedValue(
+      undefined
+    );
+    return handle;
+  }
+
+  function pendingAsyncRow(): CustodyAsyncTransactionRow {
+    return {
+      id: "catx_test",
+      organization_id: scope.organizationId,
+      project_id: scope.projectId,
+      environment: scope.environment,
+      custody_wallet_id: "wallet",
+      external_id: claim.attempt.id,
+      movement: target.movement,
+      principal: claim.attempt.principal,
+      binding: {
+        provider: "fireblocks",
+        walletId: "fb_42",
+        sourceAddress: owner,
+        account: { mode: "managed" },
+      },
+      unsigned_transaction: target.unsigned_transaction,
+      fingerprint: asyncTransactionFingerprint(
+        getTransactionDecoder().decode(getBase64Encoder().encode(target.unsigned_transaction))
+      ),
+      status: "pending",
+      provider_transaction_id: "provider-id",
+      provider_status: "PENDING_AUTHORIZATION",
+      signature: null,
+      verification_status: "unverified",
+      finalized_context: null,
+      cancel_state: "not_requested",
+      cancel_attempt: 0,
+      cancel_requested_at: null,
+      verified_transaction: null,
+      executed_block_height: null,
+      resolved_lookup_accounts: {},
+      error: null,
+      version: 1,
+      approval_deadline: new Date(Date.now() + 60_000),
+      created_at: new Date(claim.operation.createdAt),
+      updated_at: new Date(claim.operation.updatedAt),
+    };
+  }
+
+  it("observes an old Managed signed attempt without opening another execution", async () => {
+    const handle = asyncProvider(null);
+    claim.attempt.signedTransaction = signed;
+    await advance();
+    expect(handle.create).not.toHaveBeenCalled();
+    expect(handle.prepare).not.toHaveBeenCalled();
+    expect(mocks.sign).not.toHaveBeenCalled();
+    expect(mocks.sponsor).not.toHaveBeenCalled();
+  });
+
+  it("does not start async custody after a new operation loses authority", async () => {
+    claim.attempt.executionRequestedAt = new Date().toISOString();
+    const handle = asyncProvider(null);
+    mocks.moneyAdmission.mockRejectedValue(forbidden("Permission withdrawn"));
+    expect(await advance()).toMatchObject({
+      status: "failed",
+      error: { code: "SIGNING_REJECTED" },
+    });
+    expect(handle.prepare).not.toHaveBeenCalled();
+    expect(handle.create).not.toHaveBeenCalled();
+    expect(handle.read).not.toHaveBeenCalled();
+    expect(mocks.sign).not.toHaveBeenCalled();
+    expect(mocks.sponsor).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("keeps the original async deposit refusal while observing and cancelling a pending request", async () => {
+    const refusal = { code: "DEPOSIT_REFUSED", message: "Strategy no longer accepts deposits" };
+    claim.attempt.executionRefusal = refusal;
+    claim.operation.error = { code: "SERVICE_UNAVAILABLE", message: "Provider read timed out" };
+    claim.attempt.observationOnly = true;
+    const row = pendingAsyncRow();
+    const handle = asyncProvider(row);
+    vi.mocked(handle.read).mockResolvedValue({
+      phase: "pending",
+      providerId: "provider-id",
+      providerStatus: "PENDING_AUTHORIZATION",
+      providerSubStatus: null,
+    });
+    vi.mocked(handle.cancel).mockResolvedValue(true);
+    vi.spyOn(CustodyAsyncTransactionsRepository.prototype, "observe").mockResolvedValue(undefined);
+    expect(await advance()).toMatchObject({
+      status: "awaiting_signature",
+      error: refusal,
+      nextAction: { type: "wait" },
+    });
+    expect(handle.create).not.toHaveBeenCalled();
+    expect(handle.cancel).toHaveBeenCalledExactlyOnceWith(row.binding, "provider-id");
+    expect(mocks.submit).not.toHaveBeenCalled();
+    expect(mocks.sign).not.toHaveBeenCalled();
+    expect(mocks.sponsor).not.toHaveBeenCalled();
+  });
+
+  it.each(["standard", "swap"] as const)(
+    "closes the %s approval window before the provider sees a stale queued operation",
+    async (policy) => {
+      const now = Date.now();
+      const age = policy === "standard" ? 86_400_000 : 300_000;
+      claim.attempt.executionRequestedAt = new Date(now - age).toISOString();
+      if (policy === "swap")
+        claim.operation.terms.swap = {
+          quotedOutput: { mint: "mint", value: "11" },
+          depositAmount: { mint: "mint", value: "10" },
+        };
+      const handle = asyncProvider(null);
+      vi.spyOn(Date, "now").mockReturnValue(now);
+      expect(await advance()).toMatchObject({
+        status: "failed",
+        nextAction: null,
+        error: { code: "CUSTODY_APPROVAL_EXPIRED" },
+      });
+      expect(handle.prepare).not.toHaveBeenCalled();
+      expect(handle.create).not.toHaveBeenCalled();
+      expect(mocks.moneyAdmission).not.toHaveBeenCalled();
+    }
+  );
+
+  it("checks current permission without repeating deposit eligibility during approval", async () => {
+    const handle = asyncProvider(pendingAsyncRow());
+    vi.mocked(handle.read).mockResolvedValue(null);
+    mocks.depositAdmission.mockRejectedValue(forbidden("Shelf changed"));
+    await advance();
+    expect(mocks.moneyAdmission).toHaveBeenCalledTimes(1);
+    expect(mocks.depositAdmission).not.toHaveBeenCalled();
+    expect(mocks.eligibility).not.toHaveBeenCalled();
+    expect(handle.cancel).not.toHaveBeenCalled();
+  });
+
+  it("requests cancellation on permission loss without re-running deposit admission", async () => {
+    const row = pendingAsyncRow();
+    const handle = asyncProvider(row);
+    mocks.moneyAdmission.mockRejectedValue(forbidden("Permission withdrawn"));
+    vi.mocked(handle.read).mockResolvedValue({
+      phase: "pending",
+      providerId: "provider-id",
+      providerStatus: "PENDING_AUTHORIZATION",
+      providerSubStatus: null,
+    });
+    vi.spyOn(CustodyAsyncTransactionsRepository.prototype, "observe").mockResolvedValue(undefined);
+    vi.mocked(handle.cancel).mockResolvedValue(true);
+    expect(await advance()).toMatchObject({
+      status: "awaiting_signature",
+      error: { code: "SIGNING_REJECTED" },
+      nextAction: { type: "wait" },
+    });
+    expect(handle.cancel).toHaveBeenCalledExactlyOnceWith(row.binding, "provider-id");
+    expect(mocks.depositAdmission).not.toHaveBeenCalled();
+    expect(mocks.eligibility).not.toHaveBeenCalled();
+  });
+
+  it.each([1, 300_000])("keeps a missing dispatch open %d ms after the cutoff", async (elapsed) => {
+    const row = pendingAsyncRow();
+    row.status = "dispatching";
+    row.provider_transaction_id = null;
+    row.approval_deadline = new Date(Date.now() - elapsed);
+    const handle = asyncProvider(row);
+    vi.mocked(handle.read).mockResolvedValue(null);
+    expect(await advance()).toMatchObject({
+      status: "awaiting_signature",
+      error: { code: "CUSTODY_APPROVAL_EXPIRED" },
+      nextAction: {
+        type: "wait",
+        reason:
+          elapsed < 300_000
+            ? "Waiting for custody provider execution"
+            : expect.stringContaining("support"),
+      },
+    });
+    expect(handle.create).not.toHaveBeenCalled();
+    expect(handle.cancel).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("withdraws the approval prompt at the stored deadline, even if eligibility is unavailable", async () => {
+    claim.operation.error = { code: "SERVICE_UNAVAILABLE", message: "Recovery read timed out" };
+    const row = pendingAsyncRow();
+    row.approval_deadline = new Date(Date.now() - 1);
+    const handle = asyncProvider(row);
+    mocks.moneyAdmission.mockRejectedValue(new Error("admission unavailable"));
+    vi.mocked(handle.read).mockResolvedValue({
+      phase: "pending",
+      providerId: "provider-id",
+      providerStatus: "PENDING_AUTHORIZATION",
+      providerSubStatus: null,
+    });
+    vi.spyOn(CustodyAsyncTransactionsRepository.prototype, "observe").mockResolvedValue(undefined);
+    vi.mocked(handle.cancel).mockResolvedValue(true);
+    expect(await advance()).toMatchObject({
+      status: "awaiting_signature",
+      error: { code: "CUSTODY_APPROVAL_EXPIRED" },
+      nextAction: { type: "wait" },
+    });
+    expect(handle.cancel).toHaveBeenCalledExactlyOnceWith(row.binding, "provider-id");
+    expect(mocks.moneyAdmission).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("keeps an open approval's durable deadline internal until every reader accepts it", async () => {
+    const row = pendingAsyncRow();
+    const handle = asyncProvider(row);
+    vi.mocked(handle.read).mockResolvedValue(null);
+    const operation = await advance();
+    expect(operation).toMatchObject({
+      status: "awaiting_signature",
+      error: null,
+      nextAction: { type: "sign_in_provider" },
+    });
+    // Previous releases read `sign_in_provider` with a strict schema that rejects `expiresAt`,
+    // so returning the deadline waits for a release whose readers all accept it.
+    expect(operation.nextAction).not.toHaveProperty("expiresAt");
+    expect(handle.cancel).not.toHaveBeenCalled();
+  });
+
+  it("cancels a pending async request without inventing an authority refusal", async () => {
+    claim.operation.error = { code: "SERVICE_UNAVAILABLE", message: "Recovery read timed out" };
+    claim.operation.cancelRequestedAt = claim.operation.updatedAt;
+    const row = pendingAsyncRow();
+    const handle = asyncProvider(row);
+    vi.mocked(handle.read).mockResolvedValue({
+      phase: "pending",
+      providerId: "provider-id",
+      providerStatus: "PENDING_AUTHORIZATION",
+      providerSubStatus: null,
+    });
+    vi.mocked(handle.cancel).mockResolvedValue(true);
+    vi.spyOn(CustodyAsyncTransactionsRepository.prototype, "observe").mockResolvedValue(undefined);
+    expect(await advance()).toMatchObject({
+      status: "awaiting_signature",
+      error: null,
+      nextAction: { type: "wait" },
+    });
+    expect(handle.create).not.toHaveBeenCalled();
+    expect(handle.cancel).toHaveBeenCalledExactlyOnceWith(row.binding, "provider-id");
+    expect(mocks.moneyAdmission).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("ends a reservation cap refusal before the provider can accept it", async () => {
+    claim.attempt.executionRequestedAt = new Date().toISOString();
+    const handle = asyncProvider(null);
+    vi.spyOn(CustodyAsyncTransactionsRepository.prototype, "prepare").mockRejectedValue(
+      new AppError("VAULT_EXPOSURE_CAP", "Vault cap reached")
+    );
+    expect(await advance()).toMatchObject({ status: "failed", error: { code: "DEPOSIT_REFUSED" } });
+    expect(handle.create).not.toHaveBeenCalled();
+  });
+
+  it("observes a pending request through an eligibility outage", async () => {
+    const row = pendingAsyncRow();
+    const handle = asyncProvider(row);
+    mocks.moneyAdmission.mockRejectedValue(new Error("Eligibility unavailable"));
+    vi.mocked(handle.read).mockResolvedValue(null);
+    expect(await advance()).toMatchObject({
+      status: "awaiting_signature",
+      nextAction: { type: "sign_in_provider" },
+    });
+    expect(handle.read).toHaveBeenCalled();
+    expect(handle.create).not.toHaveBeenCalled();
+  });
+
+  describe("finalized withdrawal evidence", () => {
+    const rpc = installClusterRpcStub();
+
+    function cachedWithdrawal(
+      mechanism: EarnVaultWithdrawalRequestRow["mechanism"],
+      currentRelease: boolean,
+      blockTime: string | null
+    ) {
+      claim.operation.kind = "earn.withdraw";
+      claim.operation.intent = {
+        kind: "earn.withdraw",
+        positionId: "position",
+        amount: { kind: "all" },
+      };
+      target.movement = currentRelease
+        ? "earn.queued_withdraw_cancel"
+        : "earn.queued_withdraw_request";
+      target.mechanism = mechanism;
+      mocks.build.mockImplementation(async () => custodyBuild(currentRelease));
+      asyncProvider({
+        ...pendingAsyncRow(),
+        status: "completed",
+        signature: transactionSignature,
+        verification_status: "verified",
+        verified_transaction: signed,
+        executed_block_height: "40",
+        finalized_context: { slot: "50", blockTime },
+      });
+    }
+
+    it.each([
+      { currentRelease: false, blockTime: null, missing: "request timestamp" },
+      { currentRelease: true, blockTime: "1", missing: "release events" },
+    ])(
+      "rechecks an operator redemption missing its $missing before settlement",
+      async ({ currentRelease, blockTime }) => {
+        cachedWithdrawal("operator_redemption", currentRelease, blockTime);
+        rpc.answer("getTransaction", { slot: 50, meta: null, transaction: [signed, "base64"] });
+        await expect(advance()).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+        expect(rpc.calls.filter((call) => call.method === "getTransaction")).toHaveLength(1);
+        expect(mocks.recordSigned).not.toHaveBeenCalled();
+        expect(mocks.submit).not.toHaveBeenCalled();
+      }
+    );
+
+    it.each([
+      { mechanism: "solver_queue", blockTime: null },
+      { mechanism: "operator_redemption", blockTime: "1" },
+    ] as const)(
+      "reuses sufficient $mechanism request evidence without a chain read",
+      async ({ mechanism, blockTime }) => {
+        cachedWithdrawal(mechanism, false, blockTime);
+        mocks.submit.mockResolvedValue({ kind: "earn.withdrawal_request", id: target.id });
+        expect(await advance()).toMatchObject({ status: "submitted" });
+        expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(signed, false, claim.attempt.id);
+        expect(rpc.calls).toHaveLength(0);
+      }
+    );
+  });
+
+  it.each([
+    { code: "CUSTODY_APPROVAL_EXPIRED", status: "submitted" },
+    { code: "SERVICE_UNAVAILABLE", status: "submitted" },
+    { code: "CUSTODY_EXECUTION_REFUSED", status: "settling" },
+  ] as const)(
+    "records a finalized current-release receipt without carrying a stale $code error",
+    async ({ code, status }) => {
+      if (code === "CUSTODY_EXECUTION_REFUSED") claim.operation.status = "settling";
+      claim.operation.error = { code, message: "Earlier recovery error" };
+      mocks.moneyAdmission.mockRejectedValue(new Error("Eligibility unavailable"));
+      target.movement = "earn.queued_withdraw_cancel";
+      claim.operation.kind = "earn.withdraw";
+      claim.operation.intent = {
+        kind: "earn.withdraw",
+        positionId: "position",
+        amount: { kind: "all" },
+      };
+      mocks.build.mockImplementation(async () => custodyBuild(true));
+      const row: CustodyAsyncTransactionRow = {
+        ...pendingAsyncRow(),
+        status: "completed",
+        approval_deadline: new Date(Date.now() - 1),
+        signature: transactionSignature,
+        verification_status: "verified",
+        verified_transaction: signed,
+        executed_block_height: "40",
+        finalized_context: { slot: "50", blockTime: "1", logs: ["provider event"] },
+      };
+      asyncProvider(row);
+      mocks.submit.mockResolvedValue({ kind: "earn.redemption_release", id: target.id });
+      expect(await advance()).toMatchObject({
+        status,
+        error: null,
+        resourceRef: { kind: "earn.redemption_release", id: target.id },
+      });
+      expect(mocks.recordSigned).toHaveBeenCalledExactlyOnceWith(scope, claim, {
+        signedTransaction: signed,
+        signature: transactionSignature,
+        lastValidBlockHeight: target.last_valid_block_height,
+      });
+      expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(signed, false, claim.attempt.id);
+      expect(mocks.sign).not.toHaveBeenCalled();
+      expect(mocks.sponsor).not.toHaveBeenCalled();
+    }
+  );
+
+  it("keeps the historical request fenced pending review of a disputed release", async () => {
+    const fatal = vi.spyOn(getLogger(), "fatal").mockImplementation(() => {});
+    target.movement = "earn.queued_withdraw_cancel";
+    target.mechanism = "operator_redemption";
+    claim.operation.kind = "earn.withdraw";
+    claim.operation.intent = {
+      kind: "earn.withdraw",
+      positionId: "position",
+      amount: { kind: "all" },
+    };
+    mocks.build.mockImplementation(async () => custodyBuild(true));
+    asyncProvider({
+      ...pendingAsyncRow(),
+      status: "completed",
+      signature: transactionSignature,
+      verification_status: "refused",
+      verified_transaction: null,
+      executed_block_height: null,
+    });
+    claim.operation = await advance();
+    expect(claim.operation).toMatchObject({
+      status: "settling",
+      resourceRef: null,
+      error: { code: "CUSTODY_EXECUTION_REFUSED" },
+      nextAction: { type: "wait", reason: expect.stringContaining("Contact support") },
+    });
+    expect(await advance()).toEqual(claim.operation);
+    expect(mocks.submit).not.toHaveBeenCalled();
+    expect(fatal).toHaveBeenCalledTimes(1);
+  });
+
+  it("alerts when a refused execution lands after cancellation was requested", async () => {
+    const fatal = vi.spyOn(getLogger(), "fatal").mockImplementation(() => {});
+    claim.attempt.executionRefusal = { code: "SIGNING_REJECTED", message: "Access withdrawn" };
+    claim.operation.error = { code: "SERVICE_UNAVAILABLE", message: "Provider read timed out" };
+    claim.operation.cancelRequestedAt = claim.operation.updatedAt;
+    asyncProvider({
+      ...pendingAsyncRow(),
+      status: "completed",
+      signature: transactionSignature,
+      verification_status: "verified",
+      verified_transaction: signed,
+      executed_block_height: "40",
+      finalized_context: { slot: "50", blockTime: "1" },
+    });
+    mocks.submit.mockResolvedValue({ kind: "earn.movement", id: "movement" });
+    expect(await advance()).toMatchObject({
+      status: "submitted",
+      error: { code: "SIGNING_REJECTED" },
+    });
+    expect(fatal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: "sdp_api_custody_async_committed_after_refusal",
+        execution_id: "catx_test",
+      })
+    );
+  });
+
   it("acknowledges a custody action without resolving a signer, proposal or broadcast", async () => {
     expect(await submit(body())).toMatchObject({
       status: "queued",
@@ -446,13 +979,14 @@ describe("asynchronous operation execution", () => {
       claim.attempt.signedTransaction = signed;
       claim.attempt.signature = transactionSignature;
       claim.attempt.lastValidBlockHeight = target.last_valid_block_height;
-      mocks.submit.mockRejectedValueOnce(vaultExposureCapExceeded("Vault is exit-only"));
+      const refusal = vaultExposureCapExceeded(target.vault_address);
+      mocks.submit.mockRejectedValueOnce(refusal);
 
       claim.operation = await advance();
       expect(claim.operation).toMatchObject({
         status: "awaiting_signature",
         nextAction: { type: "wait" },
-        error: { code: "DEPOSIT_REFUSED", message: "Vault is exit-only" },
+        error: { code: "DEPOSIT_REFUSED", message: refusal.message },
       });
       expect(mocks.restrict).toHaveBeenCalledWith(
         scope,
@@ -475,7 +1009,7 @@ describe("asynchronous operation execution", () => {
       } else {
         expect(result).toMatchObject({
           status: verdict === "expired" ? "failed" : "awaiting_signature",
-          error: { code: "DEPOSIT_REFUSED", message: "Vault is exit-only" },
+          error: { code: "DEPOSIT_REFUSED", message: refusal.message },
         });
         expect(mocks.submit).toHaveBeenCalledTimes(1);
       }

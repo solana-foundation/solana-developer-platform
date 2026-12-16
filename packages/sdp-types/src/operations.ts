@@ -58,13 +58,22 @@ export function isUnsuccessfulOperationStatus(status: OperationStatus): boolean 
   return UNSUCCESSFUL_OPERATION_STATUS_SET.has(status);
 }
 
+/** Work is accepted but submission to the chain is still unconfirmed. */
+export const PRE_SUBMISSION_OPERATION_STATUSES = [
+  "queued",
+  "awaiting_signature",
+] as const satisfies readonly OperationStatus[];
+
+export function isAwaitingSubmission(status: OperationStatus): boolean {
+  return PRE_SUBMISSION_OPERATION_STATUSES.some((value) => value === status);
+}
+
 /**
  * Accepted work SDP's own pipeline is moving (queue, custody signature, confirmation), as
  * opposed to waiting on the user (`prepared`) or on a provider (`settling`, which can take days).
  */
 export const SDP_PROGRESS_OPERATION_STATUSES = [
-  "queued",
-  "awaiting_signature",
+  ...PRE_SUBMISSION_OPERATION_STATUSES,
   "submitted",
 ] as const satisfies readonly OperationStatus[];
 
@@ -148,11 +157,13 @@ export const operationAmountSchema = z.strictObject({ mint: identifier, value: d
 /** The owner's wallet signs; an SDP custody wallet is the optional alternative. */
 export const operationSourceSchema = z.union([
   z.strictObject({
-    ownerAddress: identifier.describe("The wallet that signs and owns the position."),
+    ownerAddress: identifier.describe(
+      "The wallet that signs and owns the position. It doesn't need to be registered with SDP."
+    ),
   }),
   z.strictObject({
     walletId: identifier.describe(
-      "Alternative to ownerAddress: an SDP custody wallet, signed through its custody provider."
+      "The custody wallet's SDP `id` (cwlt_…) from `GET /v1/wallets`. Submit to start provider execution."
     ),
   }),
 ]);
@@ -165,22 +176,50 @@ export const operationWithdrawalAmountSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("intermediate"), mint: identifier, value: positiveDecimal }),
 ]);
 
+const operationFeePayer = identifier
+  .optional()
+  .describe(
+    "Owner addresses only. This wallet must also sign and pays the network fee and account rent."
+  );
+const operationSlippage = z
+  .number()
+  .int()
+  .min(0)
+  .max(EARN_SWAP_MAX_SLIPPAGE_BPS)
+  .optional()
+  .describe(
+    "Slippage tolerance in basis points. For example, 50 means 0.5%. Check the quoted minimum before signing."
+  );
+
 /** Immutable caller-authorized economic input; arbitrary JSON is never executable intent. */
 export const operationIntentSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("earn.deposit"),
-    strategyId: identifier,
-    source: operationSourceSchema,
-    amount: z.strictObject({ mint: identifier, value: positiveDecimal }),
-    slippageBps: z.number().int().min(0).max(EARN_SWAP_MAX_SLIPPAGE_BPS).optional(),
-    feePayer: identifier.optional(),
+    strategyId: identifier.describe("Use a strategy ID from Earn discovery."),
+    source: operationSourceSchema.describe("Choose an owner address or a custody wallet ID."),
+    amount: z.strictObject({
+      mint: identifier.describe(
+        "Funding token mint. Use the strategy's deposit mint on devnet and for delayed settlement. A different supported mint adds a swap on mainnet."
+      ),
+      value: positiveDecimal.describe(
+        "Positive decimal amount in whole tokens, using the funding token's precision. For example, 10.5 means ten and a half tokens."
+      ),
+    }),
+    slippageBps: operationSlippage,
+    feePayer: operationFeePayer,
   }),
   z.strictObject({
     kind: z.literal("earn.withdraw"),
-    positionId: z.string().min(1).max(1024),
-    amount: operationWithdrawalAmountSchema,
-    slippageBps: z.number().int().min(0).max(EARN_SWAP_MAX_SLIPPAGE_BPS).optional(),
-    feePayer: identifier.optional(),
+    positionId: z
+      .string()
+      .min(1)
+      .max(1024)
+      .describe("Identifies the position, its strategy and the wallet that receives the payout."),
+    amount: operationWithdrawalAmountSchema.describe(
+      "Withdraw all, a number of shares, a value in the deposit token or a held intermediate token."
+    ),
+    slippageBps: operationSlippage,
+    feePayer: operationFeePayer,
     // Any id parses here, so a row naming a route a later revision adds still reads; requests
     // take the exit ids.
     route: identifier
@@ -246,7 +285,7 @@ export const operationTermsSchema = z.strictObject({
         settlement: z
           .enum(EARN_WITHDRAWAL_SETTLEMENTS)
           .describe(
-            "instant pays out in the withdrawal's own transaction. delayed files a request or order that pays out later."
+            "Instant exits pay in the withdrawal transaction. Delayed exits open a request for later payout. Recoveries release assets without a payout."
           ),
         estimatedSeconds: z
           .number()
@@ -325,12 +364,12 @@ export const operationNextActionSchema = z.discriminatedUnion("type", [
   z
     .strictObject({ type: z.literal("submit") })
     .describe(
-      "SDP custody wallets only. Call /submit with actionId and version, without signedTransaction, to request the custody provider's signature."
+      "For a custody wallet, call /submit with actionId and version. Omit signedTransaction and follow any provider approval instructions."
     ),
   z
     .strictObject({ type: z.literal("select_option") })
     .describe(
-      "The position holds a recovery (expired escrow or a pending redemption), which pays nothing, so SDP doesn't pick for you. Choose an id from terms.options and call /refresh with it as optionId and the current actionId and version. Review the returned transaction before submitting."
+      "A recovery is available and pays nothing. Choose an id from terms.options. Send it as optionId to /refresh with actionId and version. Review the new transaction."
     ),
   z
     .strictObject({ type: z.literal("refresh") })
@@ -342,6 +381,13 @@ export const operationNextActionSchema = z.discriminatedUnion("type", [
       type: z.literal("sign_in_provider"),
       provider: identifier,
       providerTransactionId: identifier,
+      expiresAt: z
+        .string()
+        .datetime()
+        .optional()
+        .describe(
+          "Custody approval deadline in UTC. After this time, keep polling the same operation while SDP requests cancellation where possible."
+        ),
       instructions: z.string().min(1).max(2000),
       handoffUrl: z.url().nullable(),
     })
@@ -395,9 +441,15 @@ export const operationSchema = z.strictObject({
   canCancel: z
     .boolean()
     .describe(
-      "Whether this preparation can still be cancelled, before any submission is accepted. It doesn't grant permission, and cancelling can't revoke a transaction the wallet already has."
+      "Whether you can cancel a preparation or request cancellation before custody dispatch or during approval. Requires earn.manage. A transaction can still execute after a cancellation request."
     ),
-  cancelRequestedAt: z.string().datetime().nullable(),
+  cancelRequestedAt: z
+    .string()
+    .datetime()
+    .nullable()
+    .describe(
+      "When cancellation was requested. Wait for status cancelled before treating it as final."
+    ),
   error: z.strictObject({ code: identifier, message: z.string().min(1).max(2000) }).nullable(),
   result: z
     .strictObject({
@@ -423,8 +475,12 @@ export const operationSchema = z.strictObject({
 
 /** Submission authorizes only the displayed transaction and terms version. */
 export const submitOperationSchema = z.strictObject({
-  actionId: identifier,
-  version: z.number().int().positive(),
+  actionId: identifier.describe("The current action ID from the operation you reviewed."),
+  version: z
+    .number()
+    .int()
+    .positive()
+    .describe("The version paired with that action ID. A refresh changes both."),
   signedTransaction: z
     .string()
     .min(1)
@@ -432,7 +488,7 @@ export const submitOperationSchema = z.strictObject({
     .regex(/^[A-Za-z0-9+/]+={0,2}$/)
     .optional()
     .describe(
-      "Required for an ownerAddress source. Send the prepared transaction unchanged, signed by its required signers and base64-encoded. Omit it for an SDP custody wallet, whose custody provider signs."
+      "For `ownerAddress`, return the unchanged transaction signed by the owner and any separate fee payer, encoded as base64. Omit for `walletId`."
     ),
 });
 
@@ -443,7 +499,7 @@ export const refreshOperationSchema = submitOperationSchema
     optionId: identifier
       .optional()
       .describe(
-        "An id from terms.options: the route to prepare instead of the current one. Required while nextAction is select_option. An owner wallet that already holds the transaction can't switch here; prepare a new withdrawal with route instead."
+        "The `id` from `terms.options` for the new route. Required for `select_option`. You can't switch here once the owner's wallet has the transaction."
       ),
   });
 

@@ -1,208 +1,202 @@
 ---
 module: earn
 title: Integration details
-description: Next actions, retries, refresh and cancellation, withdrawal recovery, fees, permissioned tokens and eligibility.
+description: Handle Earn operations, retries, settlement, fees and eligibility checks.
 ---
-
-## Vault composition, liquidity and timing
-
-`GET /v1/earn/discovery` includes an optional `composition` for mainnet Kamino
-vaults after their first successful refresh. It describes how the vault's
-reported assets are allocated:
-
-- `allocations[].marketName` names the lending market; `reserve` is the
-  reserve's address.
-- `allocations[].actualPct` is that holding's percentage of reported vault assets.
-  `"90"` means 90%, not a target weight, utilization rate or APY.
-- `unallocated.pct` is the percentage held as liquid assets. For Kamino this is
-  idle capital.
-- `asOf` is the provider's observation time. `fetchedAt` is SDP's last
-  successful fetch.
-
-SDP refreshes the database cache about every five minutes. Discovery reads the
-cache without calling the provider. The dashboard's mainnet preview in sandbox uses
-the same public snapshot; devnet vaults have no composition from this source. A provider outage
-retains the last successful snapshot and both timestamps, so check `asOf` before
-presenting it as recent. An absent field means no snapshot is available, not
-zero allocation. These figures explain the vault; deposits and withdrawals
-still use their live preparation terms.
 
 ## Next actions
 
-Every operation says what to do next in `nextAction`:
+Read `nextAction` on the latest operation. If it's `null`, check the final
+[outcome](/docs/earn/api-overview#operation).
 
 | `nextAction.type` | What to do |
 | --- | --- |
-| `sign_transaction` | Have the owner, and any `feePayer`, sign `transaction` unchanged. Call `/submit` with `signedTransaction` and the current `actionId` and `version`. |
-| `select_option` | A recovery is on record, and it pays nothing, so you choose. Call `/refresh` with an `id` from `terms.options` as `optionId`, plus the current `actionId` and `version`. Review the new transaction. |
+| `sign_transaction` | Sign the unchanged `transaction` with the owner's wallet and any `feePayer`. Call `/submit` with `signedTransaction` and the current `actionId` and `version`. |
+| `select_option` | A recovery is available and pays nothing. Choose an `id` from `terms.options`. Send it as `optionId` to `/refresh` and review the new terms. |
 | `wait` | Keep polling. `reason` says what SDP is waiting for. |
-| `submit` | SDP custody wallets only. Call `/submit` with the current `actionId` and `version` and no `signedTransaction`. SDP requests the custody provider's signature. |
-| `sign_in_provider` | SDP custody wallets only. Sign at the custody provider by following `instructions`, or `handoffUrl` when present, then keep polling. Don't call `/submit` again. |
+| `submit` | SDP custody wallets only. Call `/submit` with the current `actionId` and `version` and no `signedTransaction`. Follow any [custody approval steps](#async-custody-execution). |
+| `sign_in_provider` | Follow `instructions` or `handoffUrl` to approve with your provider before `expiresAt` if supplied. Keep polling. Don't submit again. |
 | `refresh` | Earn doesn't return this type today. If it appears, call `/refresh` with the current `actionId` and `version`, then review the new transaction. |
 | `null` | Nothing left to do. The operation is final. |
 
-Treat any other `type` as unsupported. Don't submit, refresh or prepare again
-because of it, and stop polling the operation automatically until someone
-reviews it.
+For an unknown action, stop automation and review the operation. Don't
+submit, refresh or prepare a replacement.
 
-These calls live under `/v1/operations/{operationId}`. SDP sends a transaction
-only after you call `/submit`, and there's no separate approval step. `actionId`
-and `version` identify the exact transaction you were shown. Each refresh
-issues a new pair, and submitting an old pair returns `409`. Submit and refresh
-with the API key that prepared the operation: another key gets `409`.
+Use the same API key or dashboard member account to prepare, submit and
+refresh an operation. Send the
+current `actionId` and `version` to `/v1/operations/{operationId}/submit`
+or `/v1/operations/{operationId}/refresh`.
+Refresh replaces both values. A different caller or a stale pair returns `409`.
 
-Signing or broadcasting outside SDP doesn't update the operation. Send the same
-signed transaction to `/submit` even if you already broadcast it yourself, so
-SDP can track it.
+For `sign_transaction`, send the signed transaction to `/submit`. If the
+wallet already broadcast it, use the same signed bytes so SDP can track it.
+Never prepare a replacement just because the status is still `prepared`.
+
+## Async custody execution
+
+For async custody, approve the request at the provider. The provider
+broadcasts the transaction.
+Fund the custody wallet with SOL for network fees and account rent. The
+provider can add instructions and set a priority fee, so `terms.fees` is
+`null` and SDP sponsorship doesn't apply.
+
+1. Call `/submit` once without `signedTransaction`. Keep polling the same
+   operation, even if you don't know whether the provider got the request.
+2. For `sign_in_provider`, approve at the provider. Send
+   `sdp-operation-features: custody-deadline` on either operation `GET`
+   to include the UTC deadline in `nextAction.expiresAt`.
+3. Stop approving at the deadline. The window starts when SDP accepts the
+   submission. It's **five minutes for a deposit with a funding swap** and
+   **24 hours otherwise**. The prepared blockhash doesn't set this deadline.
+
+### Cancellation
+
+With `earn.manage`, send `{}` to `POST /v1/operations/{operationId}/cancel`
+with an `Idempotency-Key` while `canCancel` is true. This can be before
+dispatch or during approval. You can't cancel while dispatch is uncertain
+or execution is underway.
+
+A request clears the approval prompt. **Wait for `status: "cancelled"`.**
+Even with `cancelRequestedAt` set, a transaction can still land. SDP polls
+acknowledged cancellations and retries uncertain or declined requests at
+least five minutes apart.
+
+### Execution outcomes
+
+SDP reserves exposure for pending deposits and verifies finalized execution
+before recording settlement. For a queued withdrawal, custody execution
+creates the request. Keep tracking the operation for the actual payout.
+
+| Code | What to do |
+| --- | --- |
+| `CUSTODY_NOT_SENT` | Preflight failed or its one-minute lease expired before dispatch. Check the error before preparing again. |
+| `TRANSACTION_EXPIRED` before a queued withdrawal proposal | The address reservation expired. Prepare new terms. |
+| `CUSTODY_APPROVAL_EXPIRED` | Stop approving. SDP requests cancellation where possible. Keep polling because execution can still settle. |
+| `CUSTODY_EXECUTION_REFUSED` | Keep polling and contact support. A finalized receipt can fail checks on instructions, fee payer, lifetime or fees. Reservations stay in place during review. Verified execution resumes settlement. If review confirms no Earn effect, the operation ends `failed`. Never retry automatically. |
+
+A verified custody transaction stays recorded even if the withdrawal later
+ends `cancelled` or a [release](#release-a-pending-redemption) supersedes it.
+Endpoints that require synchronous signing, including the signer check,
+return `400 BAD_REQUEST` with `details.reason` set to `async_custody_required`
+for an async-only wallet.
 
 ## Provider settlement
 
-An opening transfer can be finalized while its operation stays `settling`.
-Completion requires provider-correlated, finalized delivery to the recorded
-owner. Order estimates and unrelated balance changes do not prove delivery.
+The opening transfer can finalize before the provider delivers the assets.
+SDP verifies a finalized credit to the recorded owner in a later slot and
+matches it to the provider's order. An estimate, unrelated balance change
+or reported refund doesn't prove delivery.
 
-Keep polling when an order is missing or inaccessible, or its delivery hash is
-not available yet. A provider refusal or refund status alone does not prove a
-payout, a refund, or that the original transaction never executed.
+| While `settling` | What to do |
+| --- | --- |
+| Missing order, delivery hash, chain history or ownership details | Keep polling. SDP needs evidence of the credit. |
+| Conflicting issuer reports or amounts | Keep polling. A corrected report can settle automatically. |
+| `PROVIDER_SETTLEMENT_MISMATCH` | Contact support. Don't resubmit. A hold doesn't prove the original transaction failed. |
 
-Delivery must land in a later slot than the finalized source transaction. A
-missing source history, execution metadata or token-balance ownership keeps
-settlement pending. An unobservable credit stays pending too.
-
-With complete token metadata, a finalized receipt with no owner credit is held.
-The same applies to a wrong token account or program, an observed non-positive
-credit, or a delivery slot at or before the finalized source slot. The operation
-stays `settling` with `error.code: PROVIDER_SETTLEMENT_MISMATCH`.
-
-Conflicting issuer reports, including reported output amounts, remain retryable
-and emit diagnostics. A corrected report can settle through the usual verifier.
-
-For a hold based on finalized chain evidence, automatic checks pause for
-investigation. Contact support; do not resubmit the original transaction or
-treat the hold as proof of nonexecution.
+SDP pauses automatic checks for a mismatch in finalized chain data. This can
+mean a missing or nonpositive credit, the wrong token account or program, or
+delivery at or before the source transaction's slot.
 
 ## Refresh and cancel
 
-For an owner address, both work only while an operation waits for a route
-choice (`select_option`), before SDP gives you a transaction to sign. For an
-SDP custody wallet, both work on any preparation until it's submitted:
+Check `nextAction` and `canCancel` before changing an operation.
 
-- **Refresh** prepares new terms, or the route you name as `optionId`. It
-  doesn't sign, send or cancel anything. Without `optionId` the withdrawal
-  keeps its route, and refresh returns `400` if that route has closed.
-- **Cancel** stops the operation while `canCancel` is `true`, and needs the
-  `earn.manage` grant. Check `canCancel` instead of inferring it from `status`
-  or time.
+- With an owner address, you can refresh or cancel only during
+  `select_option`. Once you have a transaction, SDP can't revoke it.
+  If you decline to sign, close the prompt.
+- With a custody wallet, you can refresh or cancel before submission.
+- After submission, refresh is unavailable. While `canCancel` is true, you can
+  [request cancellation](#cancellation) before custody dispatch or during approval.
 
-After SDP accepts a `/submit`, both return `409 CONFLICT` with `details.reason`
-`operation_already_submitted`, even if the operation later fails. Track the
-operation to the end instead.
+Refresh returns new terms without signing or sending. Pass `optionId` to
+switch routes. It's required for `select_option`. Otherwise, omitting it
+keeps the current route or returns `400`
+if the route closed. Cancellation requires `earn.manage` and `canCancel: true`.
 
-Once an operation shows `sign_transaction`, refresh and cancel return `409`
-with `details.reason` `wallet_transaction_outcome_unknown`, because you could
-still sign and broadcast that transaction. SDP can't revoke a signature or pull
-a broadcast transaction back. If the customer declines to sign, close the
-prompt. Nothing executes, and you don't need to call SDP.
+For `409 CONFLICT`, check `details.reason`.
 
-The other `409` reasons:
-
-| `details.reason` | When |
+| Reason | What to do |
 | --- | --- |
-| `stale_operation_action` | The `actionId` and `version` aren't the current pair, for example after a refresh. |
-| `operation_in_progress` | SDP is working on the operation at that moment, such as sending an accepted submit. Poll it, or retry shortly. |
-| `operation_not_cancellable` | A `/cancel` while `canCancel` is `false`. |
-| `deposit_ineligible` | The custody wallet failed the [issuer's eligibility check](#provider-eligibility) on refresh. Retry only after eligibility changes. |
+| `operation_already_submitted` | Track the accepted submission, even if it later fails. |
+| `wallet_transaction_outcome_unknown` | The owner has a transaction that could still land. Check its status. |
+| `stale_operation_action` | Read the latest action and review it again. |
+| `operation_in_progress` | Keep polling or retry shortly. |
+| `operation_not_cancellable` | Check `canCancel` before requesting cancellation. |
+| `deposit_ineligible` | Wait for [wallet eligibility](#provider-eligibility) to change before refreshing. |
 
 ## Recover expired withdrawal escrow
 
-When `result.withdrawalRequest.status` reads `expired_cancelable`, the solver's
-payment window has passed. Its `sharesRecoverableAfter` gives the stored
-deadline. To get escrowed shares back, send `POST /v1/earn/withdraw` for
-the same tracked `positionId` with `amount: { "kind": "all" }`. When the
-provider proves the recorded request still holds those expired shares,
-`terms.options` offers **Recover expired escrowed shares** through
-`select_option`.
+When `result.withdrawalRequest.status` is `expired_cancelable`, the payment
+window has passed. Check `sharesRecoverableAfter` for the deadline.
 
-Select it with `/refresh`, review the new transaction, then sign and submit as
-usual. Recovery returns the shares to the same owner. It doesn't pay out the
-deposit token. Once SDP verifies the transaction and the provider's outcome,
-the result has `settlementOutcome: "recovered"` with the returned share mint and
-amount. The original withdrawal then reads `cancelled`, with no payout.
+1. [Prepare a recovery](/docs/earn/withdrawals#recoveries) for the tracked
+   position. Expiry alone doesn't prove the request still holds shares.
+2. If offered, choose **Recover expired escrowed shares** with `/refresh`.
+   Review the transaction, then sign and submit.
+3. Check for `settlementOutcome: "recovered"` and the returned share mint
+   and amount. The original withdrawal becomes `cancelled`. There's no payout.
 
-Each preparation checks up to three recorded requests, oldest first, and offers
-the first escrow that can still be recovered. It skips closed requests and
-requests that are no longer expired. If all three are stale and more remain,
-the recovery option is left out and the other withdrawal routes still work.
-Preparation returns `503 SERVICE_UNAVAILABLE` only when no route is left.
-
-Recover one request at a time, then prepare another withdrawal for the next.
-Recovery doesn't reopen the original operation, and its `/cancel` stays
-unavailable. Expiry alone doesn't make shares recoverable, and neither does a
-missing provider request.
+Recover one request at a time. SDP checks up to three requests, oldest first,
+and offers the first verified recovery. If all three are stale, other routes
+remain available but no recovery appears, even if more requests exist.
+With no route left, preparation returns `503 SERVICE_UNAVAILABLE`.
 
 ## Release a pending redemption
 
-If a tracked position has a pending redemption at par (`operator_redemption`)
-on record, send the same `POST /v1/earn/withdraw` with
-`amount: { "kind": "all" }`. SDP checks the current provider request and offers
-**Release current pending redemption** (`release_current_redemption`), even
-when the wallet holds no free shares or intermediate token. Select it with
-`/refresh`, review the transaction, then sign and submit as usual.
+For `operator_redemption`, [prepare a recovery](/docs/earn/withdrawals#recoveries)
+and select **Release current pending redemption** (`release_current_redemption`)
+with `/refresh`. This option can appear even with no free shares or
+intermediate tokens. An issuer freeze can still block it.
 
-The release closes whichever request is current **when the transaction
-executes**, including a replacement created after you reviewed it. It revokes
-the provider's burn delegation if it's still there and leaves other delegates
-alone. The provider's instruction can't target an earlier request cycle or
-guarantee an unlocked amount, so review that before signing.
+**The release closes the request current at execution.** That includes a
+replacement created after review. You can't target an earlier request or
+guarantee an unlocked amount. The transaction removes the provider's burn
+delegation if present and leaves other delegates unchanged.
 
-A release doesn't return shares or deliver the deposit token. Once SDP verifies
-the cancellation transaction, the result is `settlementOutcome: "recovered"`
-with `settledAmount: null`. Read the position's `parIntermediate` for its
-current intermediate token balance. An issuer freeze can still block a release.
+| Operation | Verified result |
+| --- | --- |
+| Release | `recovered` with `settledAmount: null`. No shares or payout are delivered. Check `parIntermediate` for the current balance. |
+| Original redemption | `failed` with `REDEMPTION_SUPERSEDED`. Tracking ends without a proven payout or failure. Its financial record stays unchanged. |
 
-The earlier redemption's financial record doesn't change. Its operation ends
-`failed` with `REDEMPTION_SUPERSEDED`, with no settled amount or settlement
-outcome. That ends tracking, but it doesn't prove the redemption never ran or
-that it paid out. Don't retry the original withdrawal automatically. The
-release operation completes on its own and doesn't reopen the original or
-enable its `/cancel`. If you're unsure whether a release was broadcast, don't
-build another one.
+Don't retry the original withdrawal automatically or build another release
+while its outcome is uncertain. The original stays closed to `/cancel`.
 
-A release that never lands ends `failed` with `TRANSACTION_EXPIRED`. SDP
-decides that only after the blockhash expires and two finalized-history checks,
-at least 30 seconds apart, both miss the transaction. The second check must
-miss it on every RPC endpoint SDP uses, with at least two different endpoints
-answering. With only one endpoint, the outcome stays pending. Once SDP proves
-the release never ran, it drops its hold on the redemption address and you can
-prepare a new release.
+For an SDP broadcast, `TRANSACTION_EXPIRED` means the blockhash expired
+and two finalized history checks at least 30 seconds apart found no
+transaction. The second check must miss on every configured RPC endpoint,
+with at least two answering. With only one, the operation stays pending.
+
+Once SDP proves the transaction never ran, it releases the redemption
+address and you can prepare again.
 
 ## Retries and idempotency
 
-Generate a new `Idempotency-Key` for each request and save it with the body
+Generate a new `Idempotency-Key` for each distinct `POST`. Save it with the body
 before you send it. After an uncertain response, such as a timeout or a `5xx`,
 resend the same body with the same key, including the same signed transaction.
 Don't rebuild a retry from a newer quote or balance.
 
-SDP replays stored responses for 24 hours. While the original request is still
-running, the retry gets `409 IDEMPOTENCY_KEY_IN_FLIGHT`, so resend after
-`Retry-After`. If a retry returns the same `5xx`, read the operation instead.
+While the original request is running, a retry gets `409 IDEMPOTENCY_KEY_IN_FLIGHT`.
+Wait for `Retry-After`. If a retry returns the same `5xx`, read the operation.
 
-After 24 hours, or after the original crashed before answering, a deposit or
-withdrawal retried with its key returns the operation's current state, marked
-`Idempotent-Replayed: true`. A different body
-under the same key gets `422 IDEMPOTENCY_KEY_REUSED`.
+For 24 hours, a saved response replays with its original status and body.
+A deposit can still return `202 prepared` after it completes. On
+`Idempotent-Replayed: true`, read `GET /v1/operations/{operationId}` before
+following `nextAction`.
 
-To resume work you already started, list `GET /v1/operations?ownerAddress=...`
-and continue from each operation's `nextAction` instead of preparing another
-deposit or withdrawal.
+After the key expires, or after an [interrupted request](/docs/developing-with-sdp/idempotency#interrupted-requests)
+can be retried, preparation returns `200` with the current state if it finds
+the original operation. A different body under its key returns
+`422 IDEMPOTENCY_KEY_REUSED`. Interrupted submit, refresh and cancel requests
+can run again with the same key and body.
 
-To track several known operations in one request, use
-`GET /v1/operations?ownerAddress=...&operationIds=op_a,op_b&limit=100`.
-`operationIds` takes up to 100 comma-separated IDs. The usual wallet visibility
-and filters still apply, and missing or inaccessible IDs are left out. Keep the
-owner filter for owner-address operations. Poll quickly right after a user
-acts, then back off while a provider settles. Reading a status never runs
-anything.
+Resume from each operation's `nextAction`. For an external wallet, include
+`ownerAddress` even when querying known IDs.
+
+`GET /v1/operations?ownerAddress=...&operationIds=op_a,op_b&limit=100`
+tracks up to 100 operations at once. Filters still apply. Missing and
+inaccessible IDs are omitted. Poll frequently after submission and back off
+during settlement. See [activity filters](/docs/earn/balances#activity).
 
 For 24 hours, replaying a refresh with its original key returns the original
 response, even after a later submit. It doesn't build anything new. Read
@@ -210,23 +204,29 @@ response, even after a later submit. It doesn't build anything new. Read
 
 After you submit, start over with a new key only when the operation is `failed`
 because the transaction was definitively rejected or proven never to have run.
-`REDEMPTION_SUPERSEDED` ends tracking without that proof, so never retry it
-automatically.
+Never retry `REDEMPTION_SUPERSEDED` or `CUSTODY_EXECUTION_REFUSED`
+automatically. Investigate both before taking further action.
 
-SDP sponsors fees only for SDP custody wallets. For those, a definitive refusal
-from the fee sponsor's transaction signing call ends the operation `failed`
-with `SIGNING_REJECTED` and `nextAction: null`. Retrying the
-same transaction will not help; check the transaction and sponsorship policy
-before preparing a corrected one with a new key. Its sponsorship reservation is
-released. Fee-payer discovery failures, sponsor authentication failures and
-unknown sponsor outcomes keep their recovery and accounting protection.
+SDP rechecks the credential, `earn.execute`, project membership and wallet
+access before each new signing or broadcast step. Losing access stops new
+steps. Keep tracking any transaction that might already have gone through.
+
+### Signing failures
+
+| Error | What to do |
+| --- | --- |
+| `CUSTODY_POLICY_REFUSED` | Check the custody wallet's signing policy before preparing a replacement. |
+| `SIGNING_REJECTED` from the fee sponsor | Check the transaction and sponsorship policy. A definitive refusal releases the reservation and ends the operation with `failed` and `nextAction: null`. Prepare a corrected transaction with a new key. |
+
+A fee payer lookup failure, sponsor authentication error or uncertain
+response leaves the reservation and recovery process in place.
 
 A timeout, an expired blockhash, an unknown provider response or missing RPC
 history doesn't prove a submitted transaction never ran. Keep tracking until
 SDP knows. A transaction you never submitted or sent can't land once the
 network passes its `lastValidBlockHeight`, so you can prepare a new one then.
 
-If SDP stops before sending a signed transaction, for example because the key
+For SDP broadcasts, if SDP stops before sending a signed transaction because the key
 lost `earn.execute`, it keeps watching for it. Once its blockhash has expired
 and every configured RPC endpoint misses the signature in a finalized read,
 with at least two different endpoints answering, the operation ends `failed`
@@ -242,7 +242,8 @@ caps or an unreadable exposure figure block new deposits.
 
 When enabled, SDP sponsors eligible custody deposits and withdrawals, including
 direct Kamino and Jupiter Lend transactions. The custody wallet pays on other
-routes. SDP checks spend limits at signing.
+routes. [Async custody](#async-custody-execution) always uses the wallet's
+SOL. SDP checks spend limits at signing.
 
 `feeSponsored` describes direct custody deposits or withdrawals. A deposit
 with a funding swap qualifies separately. Sponsorship covers the Solana
@@ -276,6 +277,27 @@ pauses until the refreshed terms appear.
 after costs, and Earn doesn't normalize rates across providers into one net
 yield.
 
+## Vault composition, liquidity and timing
+
+`GET /v1/earn/discovery` includes an optional `composition` for mainnet Kamino
+vaults after their first successful refresh. It describes how the vault's
+reported assets are allocated:
+
+- `allocations[].marketName` names the lending market; `reserve` is the
+  reserve's address.
+- `allocations[].actualPct` is that holding's percentage of reported vault assets.
+  `"90"` means 90%, not a target weight, utilization rate or APY.
+- `unallocated.pct` is the percentage held as liquid assets. For Kamino this is
+  idle capital.
+- `asOf` is the provider's observation time. `fetchedAt` is SDP's last
+  successful fetch.
+
+Discovery uses a snapshot refreshed about every five minutes. Check `asOf`
+before displaying it. If the provider is unavailable, the last successful
+snapshot keeps both timestamps. A missing snapshot says nothing about
+allocation. Sandbox previews use the mainnet snapshot. Devnet vaults have
+none. Always review live terms when preparing a transaction.
+
 ## Permissioned tokens and transfer hooks
 
 Earn supports specific provider instruments and their token programs. When a
@@ -292,30 +314,24 @@ Earn doesn't issue tokens, configure access lists or enroll issuer policies.
 
 ## Provider eligibility
 
-An SDP API key gives you API access. It doesn't make your customers eligible to
-invest. For each customer and wallet, confirm the issuer's rules on
-jurisdiction, investor qualification or accreditation, KYC/AML, subscriptions
-and redemptions. The rules differ by product, and Earn has no universal
-compliance approval or jurisdiction screen.
-
-Read `requiresKyc`, `requiresKyb`, `geographicallyRestricted` and `termsUrl`
-on each strategy before offering it. `true` confirms a requirement;
-`false` confirms it is not required for that route; `null` means unknown or
-conditional. These fields do not approve a customer, enforce geography or
-record agreement acceptance. The terms link is a starting point; additional
-product agreements can apply.
+Check the issuer's rules for each investor and wallet before offering a
+strategy, even when the provider has no automated check. Confirm jurisdiction,
+qualification or accreditation, KYC/AML and any subscription or redemption
+agreements. [Participation fields](/docs/earn/strategies#check-participation-requirements)
+describe requirements. They don't grant approval or record acceptance.
 
 Where a provider supports an eligibility check, Earn runs it when you prepare
-or refresh a deposit and again before the first broadcast, including after
-delayed custody signing.
+or refresh a deposit and again before SDP broadcasts or requests provider
+execution. During async approval, SDP rechecks the caller's permission
+without repeating the eligibility check.
 
 If the wallet is ineligible, preparation or refresh returns `409 CONFLICT`.
 `details.reason` is `deposit_ineligible`. `details.owner` and `details.provider`
 identify the wallet and provider. The response keeps the underlying
 restriction private. Check with the issuer before retrying.
 
-If the wallet fails the last check before broadcast, Earn reports
-`DEPOSIT_REFUSED` and stops the broadcast. Earn keeps watching any signed
+If the wallet fails the last check, Earn reports `DEPOSIT_REFUSED` and
+stops new sends. Earn keeps watching any signed
 transaction the owner could still send. If Earn can't verify eligibility,
 preparation or refresh returns `503`. Earn retries verification before sending
 a pending transaction.
@@ -327,7 +343,5 @@ the selected fund for that wallet or the wallet's fund token account is
 frozen on-chain. Eligibility can still change before the issuer delivers the
 shares.
 
-Where a provider has no eligibility check, screen customers yourself and confirm
-the issuer's terms before you offer a strategy. Earn adds no eligibility check
-to withdrawals, but issuer hooks, freezes, liquidity and redemption decisions
-can still delay or block a payout.
+Withdrawals skip this deposit check. Issuer restrictions, freezes, liquidity
+and redemption decisions can still delay or block a payout.

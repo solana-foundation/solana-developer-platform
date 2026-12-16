@@ -24,9 +24,13 @@ import {
 } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
-import { generateEarnPositionId } from "@/db/repositories/earn-movements.repository";
+import {
+  createPostgresEarnMovementsRepository,
+  generateEarnPositionId,
+} from "@/db/repositories/earn-movements.repository";
 import { createPostgresEarnOnboardingRepository } from "@/db/repositories/earn-onboarding.repository.postgres";
 import { badRequest, serviceUnavailable, vaultExposureCapExceeded } from "@/lib/errors";
+import { asyncTransactionFingerprint } from "@/services/custody/signing/async-transaction-execution";
 import { installClusterRpcResponder, signatureStatusesReplyAt } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
@@ -37,6 +41,7 @@ import {
 } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
 import type { Env } from "@/types/env";
+import { reserveAsyncEarnDeposit } from "./async-custody";
 import { JupiterIntermediateAtaRequiredError } from "./jupiter-swap.service";
 import { submitPreparedStrategyTransaction } from "./strategy-transactions.service";
 import * as exposure from "./vault-exposure";
@@ -363,7 +368,7 @@ describe("shared asynchronous strategy ledger writer", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it.each([
-    ["an enforced cap", () => vaultExposureCapExceeded("Vault is exit-only")],
+    ["an enforced cap", () => vaultExposureCapExceeded(VAULT)],
     ["unreadable exposure", () => serviceUnavailable("Vault exposure is unavailable")],
   ])("records observed deposit bytes despite %s without broadcasting", async (_name, refusal) => {
     const built = await buildDepositRow(depositInput());
@@ -444,6 +449,82 @@ describe("shared asynchronous strategy ledger writer", () => {
         built.id,
       ])
     ).toEqual({ consumed_at: null });
+  });
+
+  it("persists and replays a verified deposit without signature history or a rebroadcast", async () => {
+    const custodyWalletId = "wallet_receipt_only";
+    const db = getDb(env);
+    await seedManagedCustodyWallet(db, {
+      organizationId: ORG,
+      projectId: PROJECT,
+      provider: "fireblocks",
+      id: custodyWalletId,
+      publicKey: ownerAddress,
+    });
+    const built = await buildDepositRow(depositInput({ custodyWalletId }));
+    const signed = await signBuiltTransaction(built);
+    const decode = (wire: string) =>
+      getTransactionDecoder().decode(getBase64Encoder().encode(wire));
+    const signature = getSignatureFromTransaction(decode(signed));
+    const asyncExecutionId = `operation_${built.id}`;
+    // Start after verification, with the original input cutoff already past.
+    await db.execute(
+      `INSERT INTO custody_async_transactions
+       (id, organization_id, project_id, environment, custody_wallet_id, external_id, movement,
+        binding, approval_deadline, unsigned_transaction, fingerprint, principal, status,
+        provider_transaction_id, signature, verification_status, verified_transaction,
+        executed_block_height, finalized_context)
+       VALUES ('verified_deposit', ?, ?, 'sandbox', ?, ?, 'earn.deposit', ?::jsonb, now(),
+        ?, ?, 'null'::jsonb, 'completed', 'provider-deposit', ?, 'verified', ?, '1000', ?::jsonb)`,
+      [
+        ORG,
+        PROJECT,
+        custodyWalletId,
+        asyncExecutionId,
+        JSON.stringify({
+          provider: "fireblocks",
+          walletId: "test",
+          sourceAddress: ownerAddress,
+          account: { mode: "managed" },
+        }),
+        built.unsigned_transaction,
+        asyncTransactionFingerprint(decode(built.unsigned_transaction)),
+        signature,
+        signed,
+        JSON.stringify({ slot: "1500", blockTime: "1710000000" }),
+      ]
+    );
+    const reserve = reserveAsyncEarnDeposit(
+      env,
+      { organizationId: ORG, projectId: PROJECT },
+      built.id
+    );
+    await runInClusterScope({ projectId: PROJECT, environment: "sandbox" }, () =>
+      db.transaction((tx) => reserve(tx, "verified_deposit"))
+    );
+    const ledger = createPostgresEarnMovementsRepository(db);
+    const exposureAmount = () =>
+      ledger.sumVaultDepositExposure({
+        environment: built.environment,
+        provider: built.provider,
+        vaultAddress: built.vault_address,
+      });
+    expect(await exposureAmount()).toBe(built.amount_requested);
+    clusterRpc.answer("getBlockHeight", 10_000);
+    clusterRpc.respond("getSignatureStatuses", () => signatureStatusesReplyAt(10_000, [null]));
+    const readCount = clusterRpc.calls.length;
+    const submit = () => submitCore(built, signed, { custodyWalletId, asyncExecutionId });
+    const result = await submit();
+    expect(result.movement).toMatchObject({ status: "finalized", signature });
+    expect(result.movement.settled_at).not.toBeNull();
+    expect(await exposureAmount()).toBe(built.amount_requested);
+    await expect(submit()).resolves.toMatchObject({
+      replayed: true,
+      movement: { id: result.movement.id, status: "finalized", signature },
+    });
+    expect(await exposureAmount()).toBe(built.amount_requested);
+    expect(clusterRpc.calls).toHaveLength(readCount);
+    expect(broadcastVaultTransaction).not.toHaveBeenCalled();
   });
 
   it("uses the custody ledger identity for a custody-funded prepared strategy", async () => {

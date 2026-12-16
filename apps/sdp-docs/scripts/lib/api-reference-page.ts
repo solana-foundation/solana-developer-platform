@@ -243,16 +243,11 @@ function fieldLines(
 }
 
 function parameterLines(parameter: ApiParameter): string[] {
+  // The shared header already describes the key format in plain language.
   const sharedIdempotency =
     parameter.in === "header" &&
     parameter.name === "Idempotency-Key" &&
-    parameter.description?.includes(
-      "Within 24 hours, a retry with the same key and the same request"
-    );
-  // Keep the full contract in OpenAPI. The reference links to it instead of repeating it per route.
-  const description = sharedIdempotency
-    ? `Use a unique 1–255 printable ASCII key per operation. Reuse it with the same request on retries. An in-flight attempt returns \`409\`; a changed request returns \`422\`. [Retry and recovery rules](${IDEMPOTENCY_GUIDE}).`
-    : parameter.description;
+    parameter.description?.includes(IDEMPOTENCY_GUIDE);
   const displaySchema = sharedIdempotency
     ? {
         ...parameter.schema,
@@ -262,7 +257,13 @@ function parameterLines(parameter: ApiParameter): string[] {
         example: undefined,
       }
     : parameter.schema;
-  return fieldLines(codeSpan(parameter.name), parameter.required, displaySchema, description, 0);
+  return fieldLines(
+    codeSpan(parameter.name),
+    parameter.required,
+    displaySchema,
+    parameter.description,
+    0
+  );
 }
 
 function parameterSections(parameters: ApiParameter[]): string[] {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { it } from "node:test";
 import {
   SAFE_PROXY_CREDENTIAL_REF_HEADER,
@@ -11,7 +12,11 @@ import { importSPKI, jwtVerify } from "jose";
 import { localCaller } from "@/middleware";
 import type { ProviderCredentials } from "@/provider-auth";
 import { SERVED_CLUSTER, servedHost } from "@/test/helpers/clusters";
-import { SIGN_ONLY_BODY, TRANSFER_BODY } from "@/test/helpers/fireblocks-bodies";
+import {
+  DURABLE_NONCE_BODY,
+  SIGN_ONLY_BODY,
+  TRANSFER_BODY,
+} from "@/test/helpers/fireblocks-bodies";
 import {
   createForwardApp,
   FIREBLOCKS_PUBLIC_KEY_PEM,
@@ -233,16 +238,16 @@ it("signs the Fireblocks target and body exactly as sent", async (t) => {
         claims: {
           ...claims,
           uri: "/v1/transactions",
-          bodyHash: "15a5d74dfb2b0d779b252d5052f9eab821cda5eb8bd4c7ecf3229ce79e84dc81",
+          bodyHash: createHash("sha256").update(TRANSFER_BODY).digest("hex"),
         },
       },
     ]
   );
 });
 
-it("sends Fireblocks the idempotency key of a sign-only program call and of a transfer", async (t) => {
+it("sends Fireblocks the idempotency key of a program call and of a transfer", async (t) => {
   const forwardApp = createForwardApp(t);
-  for (const body of [SIGN_ONLY_BODY, TRANSFER_BODY]) {
+  for (const body of [SIGN_ONLY_BODY, DURABLE_NONCE_BODY, TRANSFER_BODY]) {
     const headers = { "idempotency-key": "idem-3c8" };
     await forwardApp.send(`${FIREBLOCKS_BASE}/v1/transactions`, { method: "POST", body, headers });
   }
@@ -251,6 +256,7 @@ it("sends Fireblocks the idempotency key of a sign-only program call and of a tr
   assert.deepEqual(
     forwardApp.calls.map(({ headers: { authorization, ...headers } }) => headers),
     [
+      { ...sent, "idempotency-key": "idem-3c8" },
       { ...sent, "idempotency-key": "idem-3c8" },
       { ...sent, "idempotency-key": "idem-3c8" },
     ]

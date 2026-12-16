@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { getMessages } from "@/i18n/messages";
 import { I18nProvider } from "@/i18n/provider";
+import { dashboardFetch } from "@/lib/dashboard-fetch";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
 import { stubClipboard } from "@/test/clipboard";
 import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
@@ -18,6 +19,7 @@ import { required } from "@/test/required";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
 import { createdRequestLinkCopied, forgetCreatedRequestLink } from "./created-request-link";
 import { PaymentRequestCreateWorkspace } from "./payment-request-create-workspace";
+import { expiresAtForAction } from "./payment-request-expiry";
 
 /** An ISO 8601 instant, as a frozen expiry is sent. */
 const ISO_INSTANT = expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
@@ -273,6 +275,51 @@ describe("New request page", () => {
 
     expect(sends).toHaveLength(2);
     expect(sends[0]).toMatchObject({ key: expect.any(String), body: { expiresAt: ISO_INSTANT } });
+    expect(sends[1]).toEqual(sends[0]);
+  });
+
+  // `25.0` and `25` are one request to the API; re-spelled after a lost answer, the
+  // resend must carry the first key, or it creates a second link.
+  it("resends a re-spelled amount as the first request, under its key", async () => {
+    const sends = recordSends("lost", 201);
+    const user = userEvent.setup();
+    await fillRequest(user, "25.0");
+    const amount = () => screen.getByRole("textbox", { name: "Amount" });
+
+    await createLater(user, sends, 0);
+    await user.clear(amount());
+    await user.type(amount(), "25");
+    await createLater(user, sends, 1);
+
+    expect(sends.map((send) => send.body.amount)).toEqual(["25", "25"]);
+    expect(sends[1]).toEqual(sends[0]);
+  });
+
+  // The previous release kept a lost send's expiry and key under the amount as typed: after the
+  // update the same press must resend that request, or it creates a second link.
+  it("resends a request the previous release could not confirm, as it sent it", async () => {
+    const sends = recordSends("lost", 201);
+    const usdc = requiredWellKnownMint("USDC", "devnet");
+    const previousInput = JSON.stringify([wallet.walletId, usdc, "25.0", "oneHour"]);
+    const previous = required(
+      expiresAtForAction(previousInput, () => new Date(Date.now() + 60 * 60 * 1000))
+    );
+    const lost = await dashboardFetch("/api/dashboard/payments/requests", {
+      method: "POST",
+      body: {
+        walletId: wallet.walletId,
+        token: usdc,
+        amount: "25.0",
+        expiresAt: previous.expiresAt,
+      },
+    });
+    expect(lost.ok).toBe(false);
+
+    const user = userEvent.setup();
+    await fillRequest(user, "25.0");
+    await createLater(user, sends, 5);
+
+    expect(sends).toHaveLength(2);
     expect(sends[1]).toEqual(sends[0]);
   });
 

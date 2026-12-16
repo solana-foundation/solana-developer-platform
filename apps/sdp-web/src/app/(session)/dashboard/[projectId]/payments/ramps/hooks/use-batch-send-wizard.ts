@@ -51,7 +51,10 @@ import type { TranslationValues } from "@/i18n/translate";
 import { MOVEMENT_POLL_INTERVAL_MS } from "@/lib/dashboard-fetch";
 import { isMovementInFlight } from "@/lib/idempotency";
 import { useProjectHref, useProjectId } from "@/lib/use-dashboard-project";
-import { usePaymentsActionWallets } from "./use-payments-action-wallets";
+import {
+  supportsSynchronousSigning,
+  usePaymentsActionWallets,
+} from "./use-payments-action-wallets";
 import type { RampWizardStep } from "./use-ramp-wizard";
 
 type Translate = (key: MessageKey, values?: TranslationValues) => string;
@@ -360,9 +363,16 @@ export function useBatchSendWizard({
   );
   const recovering = unconfirmedSend !== null;
 
-  const { liveWallets, walletsLoading, liveWalletsError } = usePaymentsActionWallets(
-    wallets,
-    walletsError
+  const {
+    liveWallets: sources,
+    walletsLoading,
+    liveWalletsError,
+  } = usePaymentsActionWallets(wallets, walletsError);
+  // Once sent, retries must keep the original source, body and idempotency key.
+  const liveWallets = useMemo(
+    () =>
+      recovering || batchResult !== null ? sources : sources.filter(supportsSynchronousSigning),
+    [sources, recovering, batchResult]
   );
 
   const {
@@ -560,15 +570,21 @@ export function useBatchSendWizard({
     [estimate]
   );
   // Create would refuse the batch (409): nothing to send until it is fixed.
-  // Review sends only once the estimate has answered (or failed, as before)
-  // and named no recipient create would refuse.
+  // A wallet summary may predate a custody change. An explicit refusal from
+  // the estimate still blocks new work when that summary has no provider.
+  const custodyRefused =
+    estimateError instanceof TransferBatchRequestError &&
+    estimateError.reason === "async_custody_required";
   const estimateSettled = estimate !== undefined || estimateError !== undefined;
   const canSend =
     recovering ||
     (canProceed &&
       (currentStepId !== "REVIEW" ||
         batchResult !== null ||
-        (estimateSettled && belowRentMinimum.size === 0 && sourceRentShortfall === null)));
+        (estimateSettled &&
+          !custodyRefused &&
+          belowRentMinimum.size === 0 &&
+          sourceRentShortfall === null)));
 
   const submitBatch = async () => {
     setSubmitting(true);

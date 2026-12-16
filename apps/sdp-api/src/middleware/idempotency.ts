@@ -34,6 +34,7 @@ export const IDEMPOTENT_REPLAYED_HEADER = "Idempotent-Replayed";
 const IDEMPOTENCY_MARKER = Symbol.for("sdp.idempotency");
 /** Marks an {@link idempotent} handler with its `recovery` option, for route inventory tests. */
 const IDEMPOTENCY_RECOVERY_MARKER = Symbol.for("sdp.idempotency.recovery");
+const IDEMPOTENCY_SERVER_ERRORS_MARKER = Symbol.for("sdp.idempotency.serverErrors");
 
 export interface IdempotencyOptions {
   key: IdempotencyKeyMode;
@@ -551,6 +552,7 @@ export function idempotent(options: IdempotencyOptions): MiddlewareHandler<{ Bin
   return Object.assign(middleware, {
     [IDEMPOTENCY_MARKER]: options.key,
     [IDEMPOTENCY_RECOVERY_MARKER]: options.recovery,
+    [IDEMPOTENCY_SERVER_ERRORS_MARKER]: options.serverErrors,
   });
 }
 
@@ -558,6 +560,14 @@ export function idempotent(options: IdempotencyOptions): MiddlewareHandler<{ Bin
 export function declaredIdempotencyRecovery(handler: RouteHandler): "record" | undefined {
   if (!(IDEMPOTENCY_RECOVERY_MARKER in handler)) return undefined;
   return handler[IDEMPOTENCY_RECOVERY_MARKER] === "record" ? "record" : undefined;
+}
+
+/** Whether this handler declares `serverErrors: "rerun"`, for route inventories. */
+export function declaresIdempotencyRerun(handler: RouteHandler): boolean {
+  return (
+    IDEMPOTENCY_SERVER_ERRORS_MARKER in handler &&
+    handler[IDEMPOTENCY_SERVER_ERRORS_MARKER] === "rerun"
+  );
 }
 
 /** Reads the key mode an {@link idempotent} handler declares. */

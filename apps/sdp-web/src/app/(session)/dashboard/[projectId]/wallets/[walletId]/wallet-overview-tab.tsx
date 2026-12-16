@@ -1,6 +1,7 @@
 "use client";
 
-import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
+import { CUSTODY_PROVIDER_CAPABILITIES } from "@sdp/types/custody";
+import { SOL_MINT, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { TableCell } from "@sdp/ui/table";
@@ -10,7 +11,6 @@ import Link from "next/link";
 import { Suspense, use, useState } from "react";
 import {
   formatCurrencyAmount,
-  formatDisplayAmount,
   formatTotalBalance,
   resolveTotalBalance,
   resolveUsdBalanceValue,
@@ -47,6 +47,7 @@ import {
   useWalletEarnHoldings,
   withReceiptHoldingValues,
 } from "@/lib/earn-receipt-tokens";
+import { formatListTokenAmount } from "@/lib/token-amount-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { FireblocksProposals } from "./fireblocks-proposals";
 import { useWalletActivity } from "./use-wallet-activity";
@@ -59,6 +60,8 @@ import {
 } from "./wallet-detail.shared";
 
 const RECENT_ACTIVITY = 5;
+// Advisory buffer only. Actual network fees and rent depend on the approved instructions.
+const LOW_FEE_BALANCE_LAMPORTS = 10_000_000n;
 
 /** A part with nothing in it yet: what is missing and when it appears. */
 export function EmptyNote({ title, children }: { title: string; children: string }) {
@@ -103,16 +106,20 @@ function WalletStateBand({ wallet }: { wallet: WalletPageView }) {
 }
 
 function BalanceFigure({
-  custodyWalletId,
+  wallet,
   balancesPromise,
 }: {
-  custodyWalletId: string;
+  wallet: WalletPageView;
   balancesPromise: Promise<WalletBalancesResult>;
 }) {
   const locale = useLocale();
+  const t = useTranslations();
   const { balances: read, error } = use(balancesPromise);
   // Earn receipt tokens count at their deposit-token value, as their rows below show it.
-  const balances = withReceiptHoldingValues(read, useWalletEarnHoldings(custodyWalletId, read));
+  const balances = withReceiptHoldingValues(
+    read,
+    useWalletEarnHoldings(wallet.custodyWalletId, read)
+  );
   if (error) {
     return (
       <div className="flex flex-col gap-1">
@@ -121,14 +128,33 @@ function BalanceFigure({
       </div>
     );
   }
+  // The balances API puts the native account first, even when it holds zero.
+  // Wrapped SOL and similarly named tokens cannot pay the transaction fee.
+  const [native] = read;
+  const lowFeeBalance =
+    wallet.provider !== null &&
+    CUSTODY_PROVIDER_CAPABILITIES[wallet.provider].supportsAsyncTransactions &&
+    native?.mint === SOL_MINT &&
+    native.token === "SOL" &&
+    /^\d+$/.test(native.amount) &&
+    BigInt(native.amount) < LOW_FEE_BALANCE_LAMPORTS;
   return (
-    <p
-      className="flex items-center gap-2 text-amount font-medium text-primary tabular-nums"
-      data-wallet-balance
-    >
-      {formatTotalBalance(resolveTotalBalance(balances), locale)}
-      <UnpricedHoldingsHint balances={balances} />
-    </p>
+    <>
+      <p
+        className="flex items-center gap-2 text-amount font-medium text-primary tabular-nums"
+        data-wallet-balance
+      >
+        {formatTotalBalance(resolveTotalBalance(balances), locale)}
+        <UnpricedHoldingsHint balances={balances} />
+      </p>
+      {lowFeeBalance ? (
+        <p role="status" className="mt-1 text-body text-warning">
+          {t("DashboardCustody.lowFeeBalance", {
+            balance: formatListTokenAmount(native.uiAmount, locale),
+          })}
+        </p>
+      ) : null}
+    </>
   );
 }
 
@@ -150,7 +176,7 @@ function BalanceBlock({
       <Suspense
         fallback={<div className="h-11 w-48 animate-pulse rounded-control bg-fill-subtle" />}
       >
-        <BalanceFigure custodyWalletId={wallet.custodyWalletId} balancesPromise={balancesPromise} />
+        <BalanceFigure wallet={wallet} balancesPromise={balancesPromise} />
       </Suspense>
       {refreshFailed ? (
         <p className="mt-1 text-body text-tertiary" role="status">
@@ -258,10 +284,10 @@ function TokenValue({
   if (depositValue) {
     return (
       <span data-wallet-token-deposit-value>
-        {formatDisplayAmount(
+        {formatListTokenAmount(
           depositValue.amount,
-          depositTokenSymbol(depositValue.tokenMint),
-          locale
+          locale,
+          depositTokenSymbol(depositValue.tokenMint)
         )}
       </span>
     );
@@ -378,7 +404,7 @@ function TokensTable({
                 <TableCell
                   className={cn(PAYMENTS_TABLE_CELL, "text-right text-primary tabular-nums")}
                 >
-                  {formatDisplayAmount(balance.uiAmount, amountUnit, locale)}
+                  {formatListTokenAmount(balance.uiAmount, locale, amountUnit)}
                 </TableCell>
                 <TableCell
                   className={cn(PAYMENTS_TABLE_CELL, "text-right text-primary tabular-nums")}

@@ -18,6 +18,8 @@ import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "rea
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { useTimeZone } from "@/i18n/time-zone";
+import { formatDateTimeWithZone } from "@/lib/date-format";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { isEarnOperationTerminal, useEarnOperation } from "@/lib/earn-operations";
 import { useClientNow } from "@/lib/use-client-now";
@@ -33,6 +35,7 @@ import {
   formatTokenValue,
   tokenSymbol,
 } from "./earn-format";
+import { useProviderSetsFee } from "./earn-funding-wallets";
 import { EARN_TRANSACTION_MODAL_FRAME } from "./earn-modal";
 import { durableKey, operationKeys } from "./earn-operation-keys";
 import { type EarnReviewRenewal, reviewButtonState, reviewDescription } from "./earn-review-rules";
@@ -139,6 +142,7 @@ function EarnReviewDialogFrame({
  */
 export function EarnOperationReviewModal({
   operation,
+  position,
   name,
   provider,
   shareMint,
@@ -148,6 +152,7 @@ export function EarnOperationReviewModal({
   onUpdated,
 }: {
   operation: Operation;
+  position?: EarnVaultPosition;
   name: string | undefined;
   provider?: string;
   shareMint: string | undefined;
@@ -170,6 +175,7 @@ export function EarnOperationReviewModal({
     >
       <EarnOperationReview
         operation={operation}
+        position={position}
         onUpdated={onUpdated}
         onDone={onClose}
         onRecover={canAct ? onRecover : undefined}
@@ -233,6 +239,7 @@ export function EarnWithdrawalRecoveryModal({
       {prepared ? (
         <EarnOperationReview
           operation={prepared}
+          position={position}
           onUpdated={update}
           onDone={onClose}
           canAct
@@ -313,7 +320,6 @@ export function useEarnOperationReview(
     pressing,
     error,
     expired,
-    terminal: operation !== undefined && isEarnOperationTerminal(operation),
     renewalStage: review.stage,
     act: review.act,
     /** Prepares another route's terms through the same version-bound refresh. */
@@ -324,6 +330,7 @@ export function useEarnOperationReview(
 /** The same review and signing UI resumes an operation recovered after reload. */
 export function EarnOperationReview({
   operation: initial,
+  position,
   onUpdated,
   onDone,
   onRecover,
@@ -332,6 +339,7 @@ export function EarnOperationReview({
   strategy,
 }: {
   operation: Operation;
+  position?: EarnVaultPosition;
   onUpdated?: (operation: Operation) => void;
   /** Closes the dialog hosting this review. */
   onDone?: () => void;
@@ -357,7 +365,7 @@ export function EarnOperationReview({
     reviewVisible: canAct,
   });
   const operation = review.operation ?? initial;
-  const { busy, error, expired, readError, terminal } = review;
+  const { busy, error, expired, readError } = review;
   const description = reviewDescription(operation);
   const statusKey = `DashboardEarn.core.status.${operation.status}` as const;
   const statusTone = EARN_OPERATION_STATUS_TONE[operation.status];
@@ -391,6 +399,7 @@ export function EarnOperationReview({
       {description ? <p className="text-body text-secondary">{description}</p> : null}
       <EarnOperationTerms
         operation={operation}
+        position={position}
         shareMint={shareMint}
         strategyName={strategy?.name}
       />
@@ -405,7 +414,7 @@ export function EarnOperationReview({
           onChoose={(optionId) => void review.chooseRoute(optionId)}
         />
       ) : null}
-      <EarnOperationStatus operation={operation} expired={expired} terminal={terminal} />
+      <EarnOperationStatus operation={operation} expired={expired} />
       {operation.error ? <Callout variant="danger">{operation.error.message}</Callout> : null}
       {error ? <Callout variant="danger">{error}</Callout> : null}
       {readError ? (
@@ -602,10 +611,12 @@ function EarnOperationActionButtons({
  */
 function EarnOperationTerms({
   operation,
+  position,
   shareMint,
   strategyName,
 }: {
   operation: Operation;
+  position?: EarnVaultPosition;
   shareMint: string | undefined;
   strategyName: string | undefined;
 }) {
@@ -628,22 +639,7 @@ function EarnOperationTerms({
       </DetailRow>
       <EarnSwapRouteRow operation={operation} strategyName={strategyName} />
       <EarnWithdrawalRouteRow operation={operation} />
-      {operation.terms.estimate ? (
-        <DetailRow
-          label={
-            deposit ? (
-              <EarnSummaryLabel
-                label={t("DashboardEarn.core.youGet")}
-                hint={t("DashboardEarn.core.youGetHelp")}
-              />
-            ) : (
-              t("DashboardEarn.core.estimate")
-            )
-          }
-        >
-          {formatReviewAmount(operation.terms.estimate, shareMint, locale, t)}
-        </DetailRow>
-      ) : null}
+      <EarnEstimateRow operation={operation} shareMint={shareMint} />
       {tolerance === undefined ? null : (
         <DetailRow label={t("DashboardEarn.core.slippageTolerance")} fit="figure">
           {tolerance}
@@ -669,8 +665,45 @@ function EarnOperationTerms({
           {formatReviewAmount(operation.terms.minimum, shareMint, locale, t)}
         </DetailRow>
       ) : null}
-      <EarnOperationCosts operation={operation} />
+      <EarnOperationCosts operation={operation} position={position} />
     </DetailList>
+  );
+}
+
+/** Pair the quoted shares with the amount going into the strategy, including after a swap. */
+export function EarnEstimateRow({
+  operation,
+  shareMint,
+}: {
+  operation: Operation;
+  shareMint: string | undefined;
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const { estimate, swap, inputAmount } = operation.terms;
+  if (!estimate) return null;
+  const amount = formatReviewAmount(estimate, shareMint, locale, t);
+  if (operation.intent.kind !== "earn.deposit" || estimate.mint !== shareMint) {
+    return <DetailRow label={t("DashboardEarn.core.estimate")}>{amount}</DetailRow>;
+  }
+  const deposit = swap?.depositAmount ?? inputAmount ?? operation.intent.amount;
+  return (
+    <DetailRow
+      fit="figure"
+      label={
+        <EarnSummaryLabel
+          label={t("DashboardEarn.core.estimatedShares")}
+          hint={t("DashboardEarn.core.estimatedSharesHelp")}
+        />
+      }
+    >
+      <span className="block tabular-nums">{amount}</span>
+      <span className="block text-meta text-secondary tabular-nums">
+        {t("DashboardEarn.core.sharesForDeposit", {
+          amount: formatReviewTokenQuantity(deposit, locale),
+        })}
+      </span>
+    </DetailRow>
   );
 }
 
@@ -716,12 +749,19 @@ export function EarnSwapRouteRow({
  * The network fee and who pays it, then, until submission, that account rent is charged on its
  * own. A route still to be chosen (`select_option`) shows neither.
  */
-export function EarnOperationCosts({ operation }: { operation: Operation }) {
+export function EarnOperationCosts({
+  operation,
+  position,
+}: {
+  operation: Operation;
+  position?: EarnVaultPosition;
+}) {
   const t = useTranslations();
+  const providerSetsFee = useProviderSetsFee(operation, position);
   if (operation.nextAction?.type === "select_option") return null;
   return (
     <>
-      <EarnNetworkFee fees={operation.terms.fees} />
+      <EarnNetworkFee fees={operation.terms.fees} providerSetsFee={providerSetsFee} />
       {operation.status === "prepared" ? (
         <DetailRow label={t("DashboardEarn.core.accountRent")} fit="wrap">
           {t("DashboardEarn.core.accountRentSeparate")}
@@ -731,33 +771,49 @@ export function EarnOperationCosts({ operation }: { operation: Operation }) {
   );
 }
 
+export function CustodyApprovalPrompt({
+  action,
+}: {
+  action: Extract<Operation["nextAction"], { type: "sign_in_provider" }>;
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const zone = useTimeZone();
+  const now = useClientNow(1_000);
+  const { expiresAt } = action;
+  // Wait for the browser clock before exposing a time-limited approval link.
+  if (expiresAt !== undefined) {
+    if (now === null) return null;
+    if (isStoredDeadlineReached(expiresAt, now))
+      return <Callout variant="warning">{t("DashboardCustody.approvalWindowClosed")}</Callout>;
+  }
+  const deadline = formatDateTimeWithZone(locale, zone, expiresAt);
+  return (
+    <Callout variant="info">
+      <p>{action.instructions}</p>
+      {deadline && <p>{t("DashboardCustody.approveBy", { deadline })}</p>}
+      {action.handoffUrl && new URL(action.handoffUrl).protocol === "https:" ? (
+        <a className="underline" href={action.handoffUrl} target="_blank" rel="noopener noreferrer">
+          {t("DashboardEarn.core.openProvider", { provider: action.provider })}
+        </a>
+      ) : null}
+    </Callout>
+  );
+}
+
 export function EarnOperationStatus({
   operation,
   expired,
-  terminal,
 }: {
   operation: Operation;
   expired: boolean;
-  terminal: boolean;
 }) {
   const t = useTranslations();
   const nextAction = operation.nextAction;
   return (
     <>
       {nextAction?.type === "sign_in_provider" ? (
-        <Callout variant="info">
-          <p>{nextAction.instructions}</p>
-          {nextAction.handoffUrl && new URL(nextAction.handoffUrl).protocol === "https:" ? (
-            <a
-              className="underline"
-              href={nextAction.handoffUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {t("DashboardEarn.core.openProvider", { provider: nextAction.provider })}
-            </a>
-          ) : null}
-        </Callout>
+        <CustodyApprovalPrompt action={nextAction} />
       ) : null}
       {nextAction?.type === "wait" ? (
         <EarnOperationPending
@@ -771,7 +827,7 @@ export function EarnOperationStatus({
       {operation.status === "settling" ? (
         <p className="text-meta text-secondary">{t("DashboardEarn.core.settlementNote")}</p>
       ) : null}
-      {expired && !terminal ? (
+      {expired && operation.status === "prepared" ? (
         <Callout variant="warning">{t("DashboardEarn.core.expired")}</Callout>
       ) : null}
     </>
@@ -846,9 +902,25 @@ function networkFeePayerLabel(kind?: string): MessageKey | undefined {
   }
 }
 
-function EarnNetworkFee({ fees }: { fees: Operation["terms"]["fees"] }) {
+function EarnNetworkFee({
+  fees,
+  providerSetsFee,
+}: {
+  fees: Operation["terms"]["fees"];
+  providerSetsFee: boolean;
+}) {
   const t = useTranslations();
   const locale = useLocale();
+  if (fees === null && providerSetsFee) {
+    return (
+      <DetailRow label={t("DashboardEarn.core.networkFee")} fit="wrap">
+        <span className="block">{t("DashboardEarn.core.providerSetsNetworkFee")}</span>
+        <span className="block text-meta text-secondary">
+          {t("DashboardEarn.core.walletPaysNetworkFee")}
+        </span>
+      </DetailRow>
+    );
+  }
   const networkFee = fees?.find(({ kind }) => networkFeePayerLabel(kind) !== undefined);
   const payer = networkFeePayerLabel(networkFee?.kind);
   if (networkFee !== undefined && payer !== undefined) {

@@ -1,5 +1,4 @@
 import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
-import { RECURRING_PAYMENT_COLLECTION_CONFIG } from "@sdp/types/payments";
 import { z } from "zod";
 import { errorResponseSchema } from "@/openapi/schemas/base";
 
@@ -79,6 +78,9 @@ export const PAYMENT_GROUPS = {
   ramps: "Ramps",
 } as const;
 
+const synchronousWalletRequired =
+  "For `async_custody_required`, use a wallet that supports synchronous signing.";
+
 // Each matches the route's `idempotent()` step (ADR 0009); spec.test.ts checks.
 // Transfers and batches store any answer once their row is written.
 const movementKeyHeaders = declaredIdempotencyHeaders({
@@ -114,7 +116,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Get wallet balances",
     operationId: "getPaymentWalletBalances",
     description:
-      "Retrieves balances for a custody wallet. Each SPL balance is what the wallet's associated token account for that mint holds; tokens in any other token account the wallet owns are not counted. If any SOL or SPL balance read fails, returns 503 instead of partial or zero balances. Optional minimumSlot requires confirmed account state at or after that Solana slot; the response acknowledges the bound in data.balanceReadContext.minimumSlot. Wallet lifecycle and provisioning are managed through /v1/wallets.",
+      "Returns SOL and token balances for a custody wallet. Each token balance covers only the wallet's associated token account for that mint.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: paymentWalletIdParamsSchema,
@@ -135,7 +137,9 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
           })
         ),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503], {
+        503: "A balance read failed. SDP returns no partial totals or zero substitutes.",
+      }),
     },
   });
 
@@ -151,7 +155,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Execute a provider-signed transfer",
     operationId: "executePaymentTransfer",
     description:
-      "Executes an on-chain transfer using the exact SDP Wallet ID (`id` from `/v1/wallets`) and server-side signing through the connected provider. Requires an Idempotency-Key: a retry with the same key and request returns the original transfer instead of sending a second one. A 200 may return a processing transfer with its signature when broadcast or confirmation is still being reconciled; do not create a replacement transfer for that payment. A native SOL transfer is refused with 409 `AMOUNT_BELOW_RENT_MINIMUM`, before anything is written or sent, when it pays less than the rent-exempt minimum to an address with no account or would leave the source wallet holding more than nothing but less than the minimum. When the source wallet's policy at its custody provider refuses to sign, the transfer fails with 422 `CUSTODY_POLICY_REFUSED` and nothing is signed or sent; the message names the provider whose policy to review. An SPL transfer spends only from the source wallet's associated token account for the mint, never from another token account it owns. When the source wallet holds less SOL, or less of the token in its associated token account, than the amount, the transfer fails with 400 `TRANSACTION_FAILED` and is recorded `failed` with that reason in `error`; a retry with the same Idempotency-Key returns the same error, so fund the wallet and send again with a new key. A source wallet with no associated token account for the token is refused earlier with 400 `BAD_REQUEST`.",
+      "Sends a transfer from a custody wallet. Track a `processing` transfer by ID, including during [provider approval](/docs/payments/concepts#transfer-execution). Sending a replacement could pay twice.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: movementKeyHeaders,
@@ -162,10 +166,15 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     },
     responses: {
       200: {
-        description: "Transfer executed",
+        description:
+          "Check the transfer status. A `processing` transfer may already have a signature.",
         content: jsonContent(transferResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503], {
+        400: `A source wallet without an associated token account for the mint returns \`BAD_REQUEST\`. For \`TRANSACTION_FAILED\` due to insufficient funds, fund the source wallet and use a new key after confirming failure. ${synchronousWalletRequired}`,
+        409: "`AMOUNT_BELOW_RENT_MINIMUM` means the SOL payment would leave a new recipient or the source with a positive balance below the rent minimum. Nothing was sent.",
+        422: "For `CUSTODY_POLICY_REFUSED`, the provider declined to sign. Check the named provider's wallet policy. For `IDEMPOTENCY_KEY_REUSED`, restore the original request.",
+      }),
     },
   });
 
@@ -177,7 +186,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "List transfers",
     operationId: "listPaymentTransfers",
     description:
-      "Lists persisted payment transfers for the authenticated scope. Set custodyWalletId to select one exact SDP wallet; observed address history is opt-in with includeObserved=true.",
+      "Lists recorded transfers. Filter by `custodyWalletId` for one wallet or set `includeObserved=true` to include transfers observed on-chain.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: paymentListTransfersQuerySchema,
@@ -198,7 +207,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.transfers,
     summary: "Get transfer",
     operationId: "getPaymentTransfer",
-    description: "Retrieves details for a specific transfer.",
+    description: "Returns a transfer's status, signature and any error.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: paymentTransferIdParamsSchema,
@@ -220,7 +229,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Estimate transfer batch",
     operationId: "estimatePaymentTransferBatch",
     description:
-      "Validates an exact-wallet transfer batch request and estimates transaction chunking and fees. `warnings` lists what would make the batch fail: a native SOL amount below the rent-exempt minimum sent to an address with no account, or a source wallet left below the minimum; execute refuses those with 409 `AMOUNT_BELOW_RENT_MINIMUM`. Returns 503 `ESTIMATE_NOT_AVAILABLE` when Solana RPC cannot price a chunk's fee; the estimate stores nothing, so retry it.",
+      "Estimates the number of transactions and network fees for a batch without sending it. Check `warnings` for SOL balances below the rent minimum.",
     security: [{ apiKeyAuth: [] }],
     request: {
       body: {
@@ -233,7 +242,10 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         description: "Transfer batch estimate",
         content: jsonContent(transferBatchEstimateResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 500, 503], {
+        400: synchronousWalletRequired,
+        503: "For `ESTIMATE_NOT_AVAILABLE`, retry the estimate. SDP couldn't price every transaction.",
+      }),
     },
   });
 
@@ -245,11 +257,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Execute a provider-signed transfer batch",
     operationId: "executePaymentTransferBatch",
     description:
-      "Executes an outbound transfer batch from one exact SDP Wallet ID, chunks recipients into Solana transactions, and returns the batch, recipient, and transfer records. Requires an Idempotency-Key: a retry with the same key and request returns the original batch without another on-chain submission. Recipient order does not change the request. A native SOL batch is refused with 409 `AMOUNT_BELOW_RENT_MINIMUM`, before anything is written or sent, when a recipient whose address has no account gets less than the rent-exempt minimum (`details.recipientIndexes`) or the source wallet would be left holding more than nothing but less than the minimum (`details.sourceRemainder`). A token batch is refused with 409 `SPONSORED_RENT_OVER_CAP` when one recipient's new token account costs more rent than the sponsor funds in a transaction (`details.recipientIndex`). A recipient's counterparty account archived while the batch is being prepared returns 404, and one whose address changed returns 409 `TRANSFER_BATCH_DESTINATION_CHANGED` (`details.counterpartyAccountIds`); either way nothing is written or sent, so the same request can be sent again. " +
-      "A token batch pays every recipient from the source wallet's associated token account for the mint; a source wallet with no associated token account for it is refused with 400 `BAD_REQUEST` before anything is written or sent. " +
-      "A chunk the source wallet cannot fund fails its recipients and transfer with the reason in `error` (the wallet does not have enough funds); the batch still returns 200. " +
-      "An `externalId` already used by a batch on the same project and source wallet never pays again: the same request from the same credential returns that batch, and any other returns `409 TRANSFER_BATCH_RUN_EXISTS` with its `batchId` in `error.details`. " +
-      "To finish a batch after a partial failure, call `POST /v1/payments/transfer-batches/{batchId}/retry`: it sends only the batch's `failed` recipients. Never resend the whole batch under a new Idempotency-Key, which pays the recipients that succeeded again.",
+      "Pays multiple recipients from one wallet in one or more provider-signed transactions. Check each recipient's status and [retry only failures](/docs/payments/send-payouts#recovering-from-a-partial-failure).",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: movementKeyHeaders,
@@ -260,10 +268,15 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     },
     responses: {
       200: {
-        description: "Transfer batch created",
+        description:
+          "The batch can include failed payments. Check each recipient’s status and `error`, even on a successful response.",
         content: jsonContent(transferBatchResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503], {
+        400: `${synchronousWalletRequired} Token payments require the source wallet's associated token account for the mint.`,
+        404: "Check that every counterparty account is active and belongs to the project.",
+        409: "Check `error.details` for the [payout run](/docs/payments/send-payouts#one-batch-per-payout-run) or affected recipients. Look for `TRANSFER_BATCH_RUN_EXISTS`, `TRANSFER_BATCH_DESTINATION_CHANGED`, `AMOUNT_BELOW_RENT_MINIMUM` or `SPONSORED_RENT_OVER_CAP`.",
+      }),
     },
   });
 
@@ -275,10 +288,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Retry a transfer batch's failed recipients",
     operationId: "retryPaymentTransferBatch",
     description:
-      "Sends the batch's `failed` recipients again, from the same source wallet, and no other recipient. A failed recipient was not paid: its transaction never reached the network or the network rejected it. Recipients still `pending` or `processing` may land and are never sent again. Each resent recipient keeps its row and links to its new chunk transfer.\n\n" +
-      "Takes no body and requires an `Idempotency-Key`. A retry with the same key sends nothing again: while its response is stored, it returns that saved response, and after a server error or once the response has expired, the batch as it stands. Read the batch's current state with `GET /v1/payments/transfer-batches/{batchId}`, and use a new key for each retry you mean to send.\n\n" +
-      "Any credential that may send from the batch's wallet can retry it. Each recipient is paid the address the batch recorded for it. Only recipients that are still `failed` are ever sent, so a retry under a new key never pays anyone twice.\n\n" +
-      "Returns `409`, sending nothing: `TRANSFER_BATCH_NOTHING_TO_RETRY` when the batch has no failed recipients (while it is `processing`, its unsent recipients become `failed` only once its request can no longer send them), `TRANSFER_BATCH_RETRY_CLAIMED` when a concurrent retry claimed them first, and `TRANSFER_BATCH_DESTINATION_CHANGED` (`details.recipientIds`) when a failed recipient's counterparty account has changed its address since (send that recipient in a new batch). A native SOL retry is refused with `409` `AMOUNT_BELOW_RENT_MINIMUM`, as create is, when a failed recipient would still be paid less than the rent-exempt minimum at an address with no account; its recipients stay `failed`.",
+      "Resends only failed payments to the addresses recorded in the batch. Use a new key for each deliberate retry. Reuse that key if the response is lost.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: movementKeyHeaders,
@@ -286,10 +296,14 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     },
     responses: {
       200: {
-        description: "Failed recipients resent",
+        description:
+          "Resent recipients link to their new transfers. Pending and processing payments may still land and are excluded.",
         content: jsonContent(transferBatchResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503], {
+        400: synchronousWalletRequired,
+        409: "For `TRANSFER_BATCH_NOTHING_TO_RETRY` or `TRANSFER_BATCH_RETRY_CLAIMED`, read the batch again. For `TRANSFER_BATCH_DESTINATION_CHANGED`, review `details.recipientIds` before paying separately. Check SOL amounts for `AMOUNT_BELOW_RENT_MINIMUM`.",
+      }),
     },
   });
 
@@ -300,7 +314,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.transferBatches,
     summary: "List transfer batches",
     operationId: "listPaymentTransferBatches",
-    description: "Lists transfer batches for the authenticated organization or project scope.",
+    description: "Lists transfer batches for the current project or organization.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: paymentListTransferBatchesQuerySchema,
@@ -321,7 +335,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.transferBatches,
     summary: "Get transfer batch",
     operationId: "getPaymentTransferBatch",
-    description: "Retrieves a transfer batch with recipient rows and chunk transfer summaries.",
+    description: "Returns a batch with each recipient's status and a summary of each transfer.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: paymentTransferBatchIdParamsSchema,
@@ -343,7 +357,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Create recurring payment",
     operationId: "createPaymentRecurringPayment",
     description:
-      "Creates an outbound recurring payment intent from a custody wallet to a counterparty crypto-wallet account. This stores backend state only; activation and collection are added by follow-up endpoints.",
+      "Saves a schedule for payments from a custody wallet to a counterparty's wallet. Activate it before collecting payments.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyRequiredRerunHeaders,
@@ -357,7 +371,9 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         description: "Recurring payment created",
         content: jsonContent(paymentRecurringPaymentResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 503], {
+        400: synchronousWalletRequired,
+      }),
     },
   });
 
@@ -368,8 +384,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.recurringPayments,
     summary: "List recurring payments",
     operationId: "listPaymentRecurringPayments",
-    description:
-      "Lists outbound recurring payments for the authenticated organization or project scope.",
+    description: "Lists outgoing recurring payments for the current project or organization.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: paymentListRecurringPaymentsQuerySchema,
@@ -391,9 +406,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Update recurring payment",
     operationId: "updatePaymentRecurringPayment",
     description:
-      "Updates a recurring payment. Pending records are updated directly. Active metadata and due-date edits are applied in place, while active term, source, destination, or token edits create a replacement Solana subscription, authorize it, cancel the old subscription, and then swap the recurring payment to the replacement records.\n\n" +
-      "Send `expectedUpdatedAt` from the version you reviewed to make the edit apply to that version only: when the recurring payment has changed since, the edit returns `409` `RECURRING_PAYMENT_CHANGED` and changes nothing.\n\n" +
-      "Requires an `Idempotency-Key`, because an edit can sign and broadcast a replacement subscription. A same-key retry of a completed edit replays its answer. A retry of an interrupted edit gets `409` `IDEMPOTENCY_KEY_IN_FLIGHT` with `Retry-After` until the attempt is stale, then resumes from the last step SDP recorded. If a step was sent but not yet recorded when the edit was interrupted, which is rare, the retry can fail or send that step again, so read the recurring payment with `GET` before editing it again.",
+      "Updates a recurring payment. Changing an active schedule's terms, wallet, recipient or token replaces its on-chain subscription. Metadata and due dates update in place.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyRequiredRerunHeaders,
@@ -408,7 +421,11 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         description: "Recurring payment updated",
         content: jsonContent(paymentRecurringPaymentResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503], {
+        400: synchronousWalletRequired,
+        409: "For `RECURRING_PAYMENT_CHANGED`, read the current schedule and review it again. For `IDEMPOTENCY_KEY_IN_FLIGHT`, wait for `Retry-After` and reuse the key.",
+        503: "After an interrupted edit, read the schedule before retrying with the same key. SDP resumes from the last recorded step. An unrecorded step may run again.",
+      }),
     },
   });
 
@@ -420,10 +437,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Activate recurring payment",
     operationId: "activatePaymentRecurringPayment",
     description:
-      "Activates a pending recurring payment by creating the Solana subscriptions plan, authorizing the subscription, and storing the resulting on-chain identifiers and signatures.\n\n" +
-      "A fresh activation signs the terms it read: when an edit lands while it runs, or `expectedUpdatedAt` names an earlier version, it returns `409` `RECURRING_PAYMENT_CHANGED` before claiming the schedule or signing.\n\n" +
-      "Both the counterparty and its account must be active before a fresh activation; an unavailable recipient returns `404` before claiming the schedule or signing. Recovery can confirm saved transactions, but cannot sign a new step for an unavailable recipient.\n\n" +
-      "The source wallet gives the Subscriptions program's authority for that token an approval of 0, and each collection approves exactly its own amount in the same transaction as the pull, so the token program's `Approve` instruction appears in activation and collection transactions. If your custody provider's wallet policy allowlists programs or instructions, allow `Approve` to that authority, or the provider refuses the collection and SDP pauses the recurring payment with `pausedReason` `custody_policy_refused`.",
+      "Creates the on-chain plan and authorizes a pending recurring payment. Allow the token program's `Approve` instruction in the wallet policy for activation and collection.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyRequiredRerunHeaders,
@@ -435,10 +449,15 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     },
     responses: {
       200: {
-        description: "Recurring payment activated",
+        description:
+          "Activation approves zero tokens. Each collection approves only its own amount in the same transaction as the transfer.",
         content: jsonContent(paymentRecurringPaymentResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503], {
+        400: synchronousWalletRequired,
+        404: "Both the counterparty and its account must be active. A missing recipient blocks new signatures. Previously submitted transactions can still confirm.",
+        409: "If activation is already processing, poll the schedule for its outcome. For `RECURRING_PAYMENT_CHANGED`, review the updated terms. If the account address changed (`CONFLICT`), cancel the schedule and create one for the new address.",
+      }),
     },
   });
 
@@ -450,8 +469,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Cancel recurring payment",
     operationId: "cancelPaymentRecurringPayment",
     description:
-      "Permanently stops an active or paused recurring payment by submitting the Solana subscriptions immediate cancellation, which ends its on-chain subscription at once rather than at the end of the billing period. A canceled recurring payment never collects or resumes again.\n\n" +
-      "Every recurring payment from one wallet in one token relies on one token approval. When no other live recurring payment uses it, it is revoked right after the cancel; otherwise it stays for the schedules that still use it. The response's `tokenApproval` says which: `revoked`, `kept` with the recurring payments still using it in `sharedWith`, or `revoking` while a collection that was already processing settles, after which the background sweep revokes it. `GET` returns the same `tokenApproval` for a canceled recurring payment.",
+      "Permanently stops a pending, active or paused schedule. Pending schedules cancel off chain. Check `tokenApproval` to see whether another schedule still uses the approval.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyRequiredRerunHeaders,
@@ -462,7 +480,9 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         description: "Recurring payment canceled",
         content: jsonContent(paymentRecurringPaymentResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503], {
+        400: synchronousWalletRequired,
+      }),
     },
   });
 
@@ -474,7 +494,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Create payment request",
     operationId: "createPaymentRequest",
     description:
-      "Creates a payment request: an amount of one token for a payer to send to a custody wallet in the caller's project, through the request's hosted payment link. Requires `payment_requests.manage`. `walletId` is the provider wallet ID (`walletId` from `GET /v1/wallets`), not the SDP Wallet ID transfers take; an unknown wallet, or one outside the project, returns 404. `amount` is a decimal string with at most the mint's decimals, so `0.05` and `0.050` are the same request; more decimals return 400. A native SOL request is refused with 409 `AMOUNT_BELOW_RENT_MINIMUM` when the wallet has no account and the amount is below the rent-exempt minimum. The response is the only one besides `GET /v1/payments/requests/{paymentRequestId}/link-token` that carries `publicToken`. Accepts an Idempotency-Key: a retry with the same key and request returns the original payment request instead of creating a second one.",
+      "Creates a hosted link for a payment to a custody wallet. Use the provider's `walletId` from `GET /v1/wallets`. Save `publicToken` to share the link.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,
@@ -488,7 +508,11 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         description: "Payment request created",
         content: jsonContent(createdPaymentRequestResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 503], {
+        400: "Use a positive decimal amount with at most the token's precision.",
+        404: "The provider wallet ID is unknown or outside this project.",
+        409: "`AMOUNT_BELOW_RENT_MINIMUM` means the SOL request would fund a new account below the rent minimum.",
+      }),
     },
   });
 
@@ -500,7 +524,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "List payment requests",
     operationId: "listPaymentRequests",
     description:
-      "Lists the caller's project's payment requests, newest first. Requires `payment_requests.read`. An open request past its `expiresAt` reads as `expired`. Records never carry `publicToken`.",
+      "Lists the project's payment requests, newest first. Expired links show `expired`. Use the link token endpoint to retrieve `publicToken`.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: paymentListRequestsQuerySchema,
@@ -522,7 +546,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Get payment request",
     operationId: "getPaymentRequest",
     description:
-      "Retrieves one payment request in the caller's project; another project's request returns 404. Requires `payment_requests.read`. An open request past its `expiresAt` reads as `expired`. The record never carries `publicToken`; use `GET /v1/payments/requests/{paymentRequestId}/link-token`.",
+      "Returns a payment request and its current status. Use the link token endpoint to retrieve `publicToken`.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: paymentRequestIdParamsSchema,
@@ -544,7 +568,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Get payment request link token",
     operationId: "getPaymentRequestLinkToken",
     description:
-      "Returns the token behind a payment request's hosted payment link, `/pay/{publicToken}`. Anyone holding it can build the request's fee-sponsored payment transaction, so this route requires `payment_requests.manage`, not `payment_requests.read`. Another project's request returns 404. The token is returned whatever the request's status.",
+      "Returns the token for a hosted payment link, even after expiry. Anyone with the token can build a sponsored payment while the request is open.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: paymentRequestIdParamsSchema,
@@ -566,7 +590,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Cancel payment request",
     operationId: "cancelPaymentRequest",
     description:
-      "Cancels an open payment request, so its payment link stops building and sponsoring transactions. Requires `payment_requests.manage`. Canceling a request that is already canceled returns it unchanged. A paid or expired request returns 409, and so does one whose fee-sponsored transaction can still land: retry once that transaction's blockhash expires. A payer who signed before the cancel can still land the payment; SDP records it as paid, with `paidLate` set when it landed after the cancel.",
+      "Closes a payment link to new transactions. A previously signed payment can still land. If it does, the request shows `paid` with `paidLate` set.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedRerunHeaders,
@@ -574,10 +598,12 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     },
     responses: {
       200: {
-        description: "Payment request canceled",
+        description: "The payment link is closed. Cancelling again returns the same request.",
         content: jsonContent(paymentRequestResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503], {
+        409: "Paid or expired requests can't be cancelled. If a sponsored transaction could still land, wait for its blockhash to expire and check the request again.",
+      }),
     },
   });
 
@@ -589,10 +615,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Collect recurring payment",
     operationId: "collectPaymentRecurringPayment",
     description:
-      "Manually starts a due active recurring payment collection, creating a linked payment transfer and collection attempt.\n\n" +
-      "When admitting a new collection, SDP requires an active counterparty and account in the schedule's project. Archival that commits before admission prevents a new collection from signing. If either recipient record is archived or unavailable, the schedule pauses with `pausedReason` `destination_unavailable` and the request returns `409` without signing. That `409`, and every later collect or resume while the recipient stays unavailable, tells the caller to cancel the schedule and create a new one. A collection admitted earlier may still finish or recover.\n\n" +
-      "If submission cannot be confirmed immediately, a `200` response returns the same transfer as `processing` with its known signature; reconciliation settles it, and the next due time advances only after exact on-chain confirmation.\n\n" +
-      "When the source wallet cannot cover the amount, the request returns `400` `TRANSACTION_FAILED`, and the failed collection attempt and its transfer record the same reason in `error`, so the collection history shows why.",
+      "Starts a collection for a payment that's due. Track the returned transfer if it's still `processing`. The next due date advances only after confirmation.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyRequiredRerunHeaders,
@@ -603,7 +626,10 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         description: "Recurring payment collection result",
         content: jsonContent(paymentRecurringPaymentCollectionResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503], {
+        400: `For \`TRANSACTION_FAILED\` due to insufficient funds, check \`error\` on the attempt and transfer, then fund the wallet. ${synchronousWalletRequired}`,
+        409: "Poll collection attempts while a collection is processing. If `pausedReason` is `destination_unavailable`, cancel the schedule and create one with an active recipient. SDP signs no new collection while paused. An earlier one may still settle.",
+      }),
     },
   });
 
@@ -614,7 +640,8 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.recurringPayments,
     summary: "Resume recurring payment",
     operationId: "resumePaymentRecurringPayment",
-    description: `Resumes a paused recurring payment. SDP pauses a recurring payment when a due period fails ${RECURRING_PAYMENT_COLLECTION_CONFIG.maxFailedAttemptsBeforePause} times, at once when the custody provider's policy refuses to sign a collection, or before a new collection when its counterparty or account is archived or unavailable.\n\nResume requires both recipient records to be active; while either is archived or unavailable it returns 409, telling the caller to cancel the schedule and create a new one. Its on-chain subscription is still in place, so nothing is signed: the recurring payment returns to active, the failure count starts again, and a due period that has already ended moves to the next one. A canceled recurring payment cannot be resumed.`,
+    description:
+      "Resumes a paused schedule without signing again. This resets the failure count and skips billing periods that have ended. Cancelled schedules can't resume.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyRequiredRerunHeaders,
@@ -625,7 +652,10 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         description: "Recurring payment resumed",
         content: jsonContent(paymentRecurringPaymentResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500, 502, 503], {
+        400: synchronousWalletRequired,
+        409: "Resume requires an active counterparty and account with the original `destinationAddress`. To pay a new address, cancel the schedule and create a new one.",
+      }),
     },
   });
 
@@ -636,7 +666,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.recurringPayments,
     summary: "Get recurring payment",
     operationId: "getPaymentRecurringPayment",
-    description: "Retrieves an outbound recurring payment record.",
+    description: "Returns a recurring payment's schedule and status.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: paymentRecurringPaymentIdParamsSchema,
@@ -658,7 +688,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "List recurring payment collection attempts",
     operationId: "listPaymentRecurringPaymentCollectionAttempts",
     description:
-      "Lists every collection attempt a recurring payment has made over its whole history, newest first: its current subscription and every subscription an edit replaced. A recurring payment that has not been activated has none.",
+      "Lists collection attempts, newest first, including those from replaced subscriptions. A schedule has no attempts before activation.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: paymentRecurringPaymentIdParamsSchema,
@@ -681,7 +711,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Create subscription plan",
     operationId: "createPaymentSubscriptionPlan",
     description:
-      "Creates a recurring-payment subscription plan record. This stores SDP backend state and Solana subscriptions program identifiers; it does not by itself create the on-chain plan.",
+      "Saves the plan in SDP. Build, sign and submit the plan creation transaction to create it on-chain.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,
@@ -706,7 +736,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptionPlans,
     summary: "List subscription plans",
     operationId: "listPaymentSubscriptionPlans",
-    description: "Lists recurring-payment subscription plans.",
+    description: "Lists subscription plans.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: paymentListSubscriptionPlansQuerySchema,
@@ -728,7 +758,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Build unsigned subscription plan creation transaction",
     operationId: "buildPaymentSubscriptionPlanCreateUnsignedTransaction",
     description:
-      "Prepares an unsigned Solana subscriptions program create-plan transaction from an SDP subscription plan. This derives and stores the plan PDA but does not submit the transaction.",
+      "Builds an unsigned transaction to create the plan on-chain. SDP saves the plan address. Your app must sign and submit the transaction.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: paymentSubscriptionPlanIdParamsSchema,
@@ -753,7 +783,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptionPlans,
     summary: "Get subscription plan",
     operationId: "getPaymentSubscriptionPlan",
-    description: "Retrieves a recurring-payment subscription plan record.",
+    description: "Returns a subscription plan and its on-chain identifiers.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: paymentSubscriptionPlanIdParamsSchema,
@@ -801,7 +831,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Create subscription",
     operationId: "createPaymentSubscription",
     description:
-      "Creates a recurring-payment subscription record tied to a counterparty. The customer must still sign the Solana subscription authorization transaction. The subscriber must be the customer's own wallet: a subscriber that is one of the organization's SDP wallets answers 409, because to pay on a schedule from an SDP wallet you create a recurring payment, which keeps the wallet's token approval bounded.",
+      "Creates a subscription for a counterparty. The subscriber must still sign the authorization. For a wallet in your organization, use a recurring payment instead.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,
@@ -815,7 +845,9 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         description: "Subscription created",
         content: jsonContent(paymentSubscriptionResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500], {
+        409: "Use a recurring payment for a subscriber wallet managed by your organization in SDP.",
+      }),
     },
   });
 
@@ -827,7 +859,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "List subscriptions",
     operationId: "listPaymentSubscriptions",
     description:
-      "Lists recurring-payment subscriptions. `dueBefore` includes subscriptions whose next collection is due at or before that instant.",
+      "Lists subscriptions. Use `dueBefore` to include payments due at or before a given time.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: paymentListSubscriptionsQuerySchema,
@@ -849,7 +881,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Build unsigned subscription authorization transaction",
     operationId: "buildPaymentSubscriptionAuthorizationUnsignedTransaction",
     description:
-      "Prepares the subscriber-signed Solana transaction that initializes the subscription authority and subscribes to the plan. The transaction must still be signed and submitted by the client. A subscriber that is one of the organization's SDP wallets answers 409: pay from an SDP wallet through a recurring payment.",
+      "Builds an unsigned transaction to authorize the subscription and join the plan. The subscriber signs it and your app submits it.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: paymentSubscriptionIdParamsSchema,
@@ -863,7 +895,9 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         description: "Subscription authorization prepared",
         content: jsonContent(preparePaymentSubscriptionAuthorizationResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503], {
+        409: "Use a recurring payment for a subscriber wallet managed by your organization in SDP.",
+      }),
     },
   });
 
@@ -875,7 +909,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Build unsigned subscription cancellation transaction",
     operationId: "buildPaymentSubscriptionCancelUnsignedTransaction",
     description:
-      "Prepares the subscriber-signed Solana transaction that cancels a subscription. The transaction must still be signed and submitted by the client.",
+      "Builds an unsigned transaction to cancel a subscription. The subscriber signs it and your app submits it.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: paymentSubscriptionIdParamsSchema,
@@ -901,7 +935,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Build unsigned subscription resume transaction",
     operationId: "buildPaymentSubscriptionResumeUnsignedTransaction",
     description:
-      "Prepares the subscriber-signed Solana transaction that resumes a canceled subscription before revocation. The transaction must still be signed and submitted by the client. A subscription that belongs to a recurring payment answers 409: a recurring payment's cancel is final.",
+      "Builds an unsigned transaction to resume a cancelled subscription before revocation. The subscriber signs it and your app submits it.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: paymentSubscriptionIdParamsSchema,
@@ -915,7 +949,9 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         description: "Subscription resume prepared",
         content: jsonContent(preparePaymentSubscriptionLifecycleResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503], {
+        409: "Cancelling a recurring payment is final. Its underlying subscription can't resume.",
+      }),
     },
   });
 
@@ -927,7 +963,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Build unsigned subscription collection transaction",
     operationId: "buildPaymentSubscriptionCollectionUnsignedTransaction",
     description:
-      "Prepares the collector-signed Solana subscriptions transfer transaction for an active subscription. The transaction must still be signed and submitted by the collector/fee-payer flow. A subscription that belongs to a recurring payment, or whose subscriber is one of the organization's SDP wallets, answers 409: SDP collects from an SDP wallet only through a recurring payment.",
+      "Builds an unsigned transaction to collect from an active subscription. The collector signs and submits it with the fee payer.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: paymentSubscriptionIdParamsSchema,
@@ -941,7 +977,9 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
         description: "Subscription collection prepared",
         content: jsonContent(preparePaymentSubscriptionCollectionResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503], {
+        409: "For an organization wallet or a subscription tied to a recurring payment, collect through the recurring payment.",
+      }),
     },
   });
 
@@ -952,7 +990,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
     summary: "Get subscription",
     operationId: "getPaymentSubscription",
-    description: "Retrieves a recurring-payment subscription record.",
+    description: "Returns a subscription and its current status.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: paymentSubscriptionIdParamsSchema,
@@ -973,7 +1011,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
     summary: "List subscription collection attempts",
     operationId: "listPaymentSubscriptionCollectionAttempts",
-    description: "Lists collection attempts for a recurring-payment subscription.",
+    description: "Lists collection attempts for a subscription.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: paymentSubscriptionIdParamsSchema,
@@ -996,7 +1034,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "List supported on-ramp pairs",
     operationId: "listPaymentOnrampSupportedPairs",
     description:
-      "Lists generated fiat-to-crypto on-ramp pairs and the providers that support each pair. Supports optional source, destination rail, and provider filters.",
+      "Lists fiat-to-crypto pairs and their providers. Filter by source currency, destination rail or provider.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: paymentOnrampCurrenciesQuerySchema,
@@ -1018,7 +1056,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "List supported off-ramp pairs",
     operationId: "listPaymentOfframpSupportedPairs",
     description:
-      "Lists generated crypto-to-fiat off-ramp pairs and the providers that support each pair. Supports optional source rail, destination fiat, and provider filters.",
+      "Lists crypto-to-fiat pairs and their providers. Filter by source rail, destination currency or provider.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: paymentOfframpCurrenciesQuerySchema,
@@ -1040,7 +1078,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Start on-ramp",
     operationId: "startPaymentOnramp",
     description:
-      "Creates an on-ramp quote with the provider you name, and the transfer that follows it. `quote.deliveryMode` says how to hand the customer to the provider: `hosted` returns a provider-hosted URL, and `session_widget` a provider session to mount.",
+      "Creates an on-ramp quote and transfer. Check `quote.deliveryMode` to open the provider's hosted URL or embed its session widget.",
     security: [{ apiKeyAuth: [] }],
     request: {
       body: {
@@ -1065,8 +1103,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Simulate sandbox transfer",
     operationId: "simulateSandboxTransfer",
     description:
-      "Sandbox-only, and unavailable for every ramp provider SDP integrates: none offers a simulated pay-in, so a transfer that passes the checks below gets `400`. To complete a sandbox on-ramp, pay in the provider's own hosted page or session with its test payment details.\n\n" +
-      "After the action check (`403`) and body validation (`400`), the checks run in order: a project outside Sandbox gets `403`, an unknown transfer `404`, a transfer that isn't an on-ramp `400`, one that isn't `awaiting_payment` `409`, and one whose provider the project can't use `403` or `503`.",
+      "Checks a sandbox on-ramp for simulated payment support. No current provider supports simulation. Use the provider's test payment details on its hosted page or in its widget.",
     security: [{ apiKeyAuth: [] }],
     request: {
       body: {
@@ -1075,10 +1112,15 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       },
     },
     responses: {
-      ...errorResponses(errorResponseSchema, [401, 403, 404, 409, 500, 503]),
+      ...errorResponses(errorResponseSchema, [401, 403, 404, 409, 500, 503], {
+        403: "Use a Sandbox project with access to the selected provider.",
+        404: "The transfer doesn't exist in this project.",
+        409: "The transfer must be `awaiting_payment`.",
+        503: "The provider is unavailable for this project.",
+      }),
       400: {
         description:
-          "An invalid body, a transfer that isn't an on-ramp, or one that passes every check: no ramp provider SDP integrates offers a simulated pay-in.",
+          "The body is invalid, the transfer is not an on-ramp or the provider does not support simulation.",
         content: jsonContent(errorResponseSchema),
       },
     },

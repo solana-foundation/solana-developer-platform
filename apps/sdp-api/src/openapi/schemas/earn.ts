@@ -131,7 +131,7 @@ const earnStrategySchema = z
     }),
     feeSponsored: z.boolean().openapi({
       description:
-        "Whether SDP can sponsor a custody-wallet deposit in the strategy's deposit token for your project. Check the prepared operation's terms.fees for the actual payer.",
+        "Whether a direct custody deposit qualifies for sponsorship. Swaps qualify separately. Check `terms.fees` for the payer.",
     }),
     createdAt: isoDateTimeSchema,
     updatedAt: isoDateTimeSchema,
@@ -203,12 +203,7 @@ export const earnWalletPositionSchema = z
       }),
     tokenValue: earnLiveDecimalAmountSchema.optional().openapi({
       description:
-        "Live value of the position in the deposit token (`tokenMint`), as the " +
-        "provider reports it. Rate-based strategies multiply shares by the rate. " +
-        "Quote-based providers such as Veda quote a withdrawal of the " +
-        "whole position, which already includes spread and price impact, so it " +
-        "doesn't scale to other share amounts. It's a deposit-token amount, not " +
-        "a share count or a USD value. Absent when the live read or conversion rate is unavailable. Shares remain visible when only their value is unavailable.",
+        "Value in the deposit token. A whole-position quote includes spread and price impact, so don't scale it to smaller amounts. If pricing fails, this field can be absent even when shares are available.",
     }),
     parIntermediate: z
       .object({
@@ -224,12 +219,10 @@ export const earnWalletPositionSchema = z
       .optional()
       .openapi({
         description:
-          "The operator redemption's intermediate token the wallet holds outside any open " +
-          "request, such as after a canceled operator redemption. It belongs to this " +
-          "position and is not included in `tokenValue`. Present only while non-zero.",
+          "Intermediate tokens held outside an open redemption request. Excluded from `tokenValue` and omitted when the balance is zero.",
       }),
   })
-  .openapi({ description: "One live position held by a customer wallet." });
+  .openapi({ description: "One wallet's position in a strategy." });
 
 const earnWalletTokenTotalSchema = z.object({
   tokenMint: z.string().openapi({ example: EARN_DEVNET_USDC_MINT }),
@@ -255,15 +248,10 @@ const earnWalletStrategyTotalSchema = z.object({
       "otherwise the stored position label.",
     example: EARN_EXAMPLE_VAULT.label,
   }),
-  ownerAddresses: z
-    .array(earnOwnerAddressSchema)
-    .optional()
-    .openapi({
-      description:
-        "The customer wallets behind this total. Absent unless the request " +
-        "passes `includeOwnerAddresses=true`. The list is personal data about " +
-        "your customers, so opt in only where you show per-customer detail.",
-    }),
+  ownerAddresses: z.array(earnOwnerAddressSchema).optional().openapi({
+    description:
+      "Wallets included in this total. Returned only with `includeOwnerAddresses=true`. Treat addresses as personal data.",
+  }),
   positions: z
     .array(earnWalletPositionSchema)
     .optional()

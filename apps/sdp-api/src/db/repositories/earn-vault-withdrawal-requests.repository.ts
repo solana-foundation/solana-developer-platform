@@ -1,4 +1,5 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import { CUSTODY_ASYNC_ENDED_STATUSES } from "@sdp/types/custody-async-transactions";
 import {
   EARN_CLOSED_VAULT_WITHDRAWAL_REQUEST_STATUSES,
   EARN_IN_FLIGHT_VAULT_WITHDRAWAL_ACTION_STATUSES,
@@ -220,6 +221,8 @@ export interface CreateSignedQueuedWithdrawalRequestInput {
   walletTransactionId?: string;
   /** Only after the exact externally signed transaction succeeded at finality. */
   recoverFinalizedWalletBuild?: boolean;
+  /** Chain execution already verified before this write. Provider payout remains separate. */
+  chainFinalized?: boolean;
   createdBy?: string | null;
   initiatedByKeyId?: string | null;
 }
@@ -238,6 +241,8 @@ interface CreateSignedQueuedWithdrawalCancelInput {
   walletTransactionId?: string;
   /** Exact verified wallet bytes already match the authenticated terminal closing transaction. */
   recoverFinalizedWalletBuild?: boolean;
+  /** Chain execution already verified before this write. Provider payout remains separate. */
+  chainFinalized?: boolean;
   createdBy?: string | null;
   initiatedByKeyId?: string | null;
 }
@@ -739,6 +744,12 @@ async function consumeWalletBuild(
   }
   if (build.action === "request") {
     await db
+      .prepare(
+        "UPDATE earn_vault_withdrawal_request_reservations SET custody_held = FALSE WHERE id = ? AND custody_held"
+      )
+      .bind(build.id)
+      .run();
+    await db
       .prepare(`DELETE FROM earn_vault_withdrawal_request_reservations WHERE id = ?`)
       .bind(build.id)
       .run();
@@ -785,7 +796,7 @@ async function promoteRequestAddressLease(
   const promoted = await db
     .prepare(
       `UPDATE earn_vault_withdrawal_request_pda_leases
-          SET lease_token = ?, expires_at = '9999-12-31T23:59:59.999Z',
+          SET lease_token = ?, custody_held = FALSE, expires_at = '9999-12-31T23:59:59.999Z',
               last_valid_block_height = NULL, occupied = TRUE
         WHERE environment = ? AND request_address = ?
           AND lease_token = ? AND NOT occupied
@@ -1103,6 +1114,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
            AND position_id = ? AND owner_address = ?
            AND custody_wallet_id IS NOT DISTINCT FROM ?::text
            AND mechanism = 'solver_queue'
+           AND async_cancel_build_id IS NULL
            AND status IN (${sqlLiteralList(EARN_LIVE_VAULT_WITHDRAWAL_REQUEST_STATUSES)})
            AND nonce IS NOT NULL AND creation_timestamp IS NOT NULL
            AND deadline_timestamp IS NOT NULL AND deadline_timestamp::numeric < ?::numeric
@@ -1269,8 +1281,11 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
             `INSERT INTO earn_vault_withdrawal_request_actions (
                id, organization_id, project_id, environment, withdrawal_request_id,
                action, status, signature, signed_transaction, last_valid_block_height,
-               client_request_id, idempotency_fingerprint, created_by, initiated_by_key_id
-             ) VALUES (?, ?, ?, ?, ?, 'request', 'requested', ?, ?, ?, ?, ?, ?, ?)
+               client_request_id, idempotency_fingerprint, created_by, initiated_by_key_id,
+               confirmed_at, settled_at
+             ) VALUES (?, ?, ?, ?, ?, 'request', ?, ?, ?, ?, ?, ?, ?, ?,
+                       CASE WHEN ? THEN sdp_iso_now() ELSE NULL END,
+                       CASE WHEN ? THEN sdp_iso_now() ELSE NULL END)
              RETURNING *`
           )
           .bind(
@@ -1279,13 +1294,16 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
             input.projectId,
             input.environment,
             input.requestId,
+            input.chainFinalized ? "finalized" : "requested",
             input.signature,
             input.signedTransaction,
             input.lastValidBlockHeight,
             input.clientRequestId,
             input.idempotencyFingerprint,
             input.createdBy ?? null,
-            input.initiatedByKeyId ?? null
+            input.initiatedByKeyId ?? null,
+            input.chainFinalized === true,
+            input.chainFinalized === true
           )
           .first<Record<string, unknown>>();
         if (!actionRow) throw new Error("Failed to record queued withdrawal request action");
@@ -1374,6 +1392,11 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
           .first<Record<string, unknown>>();
         if (!locked) throw new Error(`Missing queued withdrawal ${input.withdrawalRequestId}`);
         const request = mapRequest(locked);
+        if (
+          locked.async_cancel_build_id != null &&
+          locked.async_cancel_build_id !== input.walletTransactionId
+        )
+          throw conflict("Another custody operation owns this withdrawal recovery");
         const finalizedRecovery =
           input.recoverFinalizedWalletBuild === true &&
           request.status === "cancelled" &&
@@ -1402,6 +1425,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
           )
             throw conflict("Finalized escrow recovery does not match its canonical build");
         }
+        const chainFinalized = finalizedRecovery || input.chainFinalized === true;
         const cancelFromStatus =
           request.mechanism === "operator_redemption" ? "pending" : "expired_cancelable";
         if (!finalizedRecovery && request.status !== cancelFromStatus) {
@@ -1432,7 +1456,7 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
             input.projectId,
             input.environment,
             input.withdrawalRequestId,
-            finalizedRecovery ? "finalized" : "requested",
+            chainFinalized ? "finalized" : "requested",
             input.signature,
             input.signedTransaction,
             input.lastValidBlockHeight,
@@ -1440,11 +1464,18 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
             input.idempotencyFingerprint,
             input.createdBy ?? null,
             input.initiatedByKeyId ?? null,
-            finalizedRecovery,
-            finalizedRecovery
+            chainFinalized,
+            chainFinalized
           )
           .first<Record<string, unknown>>();
         if (!actionRow) throw new Error("Failed to record queued withdrawal cancellation");
+        if (locked.async_cancel_build_id != null)
+          await tx
+            .prepare(
+              "UPDATE earn_vault_withdrawal_requests SET async_cancel_build_id = NULL WHERE id = ? AND async_cancel_build_id = ?"
+            )
+            .bind(input.withdrawalRequestId, input.walletTransactionId)
+            .run();
         if (finalizedRecovery) {
           const recovered = await tx
             .prepare(
@@ -1920,15 +1951,46 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
     async cleanupExpiredWalletBuilds(params) {
       return db.transaction(async (executor) => {
         const tx = asTransactionalClient(executor);
+        // Both expiry and async preparation lock the reservation before the PDA lease.
+        // A separate statement rechecks custody ownership after the locks have been acquired.
+        const candidates = await tx.queryMany<{ id: string }>(
+          `SELECT r.id FROM earn_vault_withdrawal_request_reservations r
+           JOIN earn_wallet_withdrawal_request_transactions b ON b.id = r.id
+           WHERE b.environment = ? AND NOT r.custody_held AND b.consumed_action_id IS NULL AND b.last_valid_block_height < ?
+           ORDER BY r.id FOR UPDATE OF r SKIP LOCKED`,
+          [params.environment, params.currentBlockHeight]
+        );
+        if (candidates.length === 0) return 0;
         const expired = await tx
           .prepare(
             `DELETE FROM earn_vault_withdrawal_request_reservations r
               USING earn_wallet_withdrawal_request_transactions b
               WHERE r.id = b.id AND b.environment = ?
+                AND r.id = ANY(?::text[])
                 AND b.consumed_action_id IS NULL AND b.last_valid_block_height < ?
+                -- An execution the custody provider owns still works from its
+                -- build: no block height protects the nonce while the provider
+                -- holds it, so its approval window does, and the build (and
+                -- the PDA lease it holds) survives until the execution ends.
+                AND NOT EXISTS (
+                  SELECT 1
+                    FROM custody_async_transactions execution
+                    JOIN operation_attempts attempt
+                          ON attempt.id = execution.external_id
+                        AND attempt.organization_id = execution.organization_id
+                        AND attempt.project_id = execution.project_id
+                        AND attempt.environment = execution.environment
+                    WHERE attempt.build_ref ->> 'kind' = 'earn.queued_transaction'
+                      AND attempt.build_ref ->> 'id' = b.id
+                      AND execution.status NOT IN (${sqlLiteralList(CUSTODY_ASYNC_ENDED_STATUSES)}) AND execution.verification_status <> 'failed'
+                )
               RETURNING r.id`
           )
-          .bind(params.environment, params.currentBlockHeight)
+          .bind(
+            params.environment,
+            candidates.map((row) => row.id),
+            params.currentBlockHeight
+          )
           .all<{ id: string }>();
         const ids = expired.results.map((row) => row.id);
         if (ids.length > 0) {
