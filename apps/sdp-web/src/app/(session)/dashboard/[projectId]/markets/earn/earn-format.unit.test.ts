@@ -12,10 +12,10 @@ import {
   formatEpochSeconds,
   formatIntentAmount,
   formatNetEarningsUsd,
-  formatPositionAmount,
   formatProviderAmount,
   formatShareAmount,
   formatSignedPositionAmount,
+  formatTickerAmount,
   formatTokenQuantity,
   formatTokenValue,
   formatUsd,
@@ -40,7 +40,7 @@ describe("Earn operation amounts", () => {
       source: { walletId: "wallet" },
       amount: { mint: USDC_MINT, value: "200" },
     } as const;
-    expect(formatIntentAmount(deposit, "en-US", t)).toBe("$200.00");
+    expect(formatIntentAmount(deposit, "en-US", t)).toBe("200 USDC");
     const withdraw = (
       amount: Parameters<typeof formatIntentAmount>[0] extends infer I
         ? I extends { kind: "earn.withdraw"; amount: infer A }
@@ -50,14 +50,24 @@ describe("Earn operation amounts", () => {
     ) => formatIntentAmount({ kind: "earn.withdraw", positionId: "p", amount }, "en-US", t);
     expect(withdraw({ kind: "all" })).toBe("allHoldings");
     expect(withdraw({ kind: "shares", value: "50" })).toBe("50 shareUnit");
-    expect(withdraw({ kind: "token", mint: USDC_MINT, value: "50" })).toBe("$50.00");
+    expect(withdraw({ kind: "token", mint: USDC_MINT, value: "50" })).toBe("50 USDC");
     expect(withdraw({ kind: "intermediate", mint: "wYLDSintermediate", value: "5" })).toBe(
-      "5 wYLD…iate"
+      "5 intermediateUnit"
     );
   });
 });
 
 describe("Earn display formatting", () => {
+  it("preserves every significant token and share digit in the viewer's locale", () => {
+    expect(formatTokenQuantity("6.999000", "en-US", "USDC")).toBe("6.999 USDC");
+    expect(formatTokenQuantity("0.000000001", "de-DE", "SOL")).toBe("0,000000001 SOL");
+    expect(formatShareAmount("9007199254740993.000000001", "en-US", t)).toBe(
+      "9,007,199,254,740,993.000000001 shareUnit"
+    );
+    const tiny = `0.${"0".repeat(100)}1`;
+    expect(formatTokenQuantity(tiny, "en-US", "TOKEN")).toBe(`${tiny} TOKEN`);
+  });
+
   it("renders provider decimals exactly, past the safe-integer boundary", () => {
     expect(formatProviderAmount("9007199254740993.129", "en-US", "USDC", 3, 3)).toBe(
       "9,007,199,254,740,993.129 USDC"
@@ -74,10 +84,12 @@ describe("Earn display formatting", () => {
     expect(formatUsd("0.01", "en-US")).toBe("$0.01");
   });
 
-  it("renders a deposit-token amount as dollars only for a USD-stable mint", () => {
+  it("preserves the full quantity and unit on position and token balances", () => {
     expect(USDC_MINT).not.toBe("");
     expect(SOL_MINT).not.toBe("");
-    expect(formatTokenValue("1250.4212", USDC_MINT, "en-US")).toBe("$1,250.42");
+    expect(formatTokenValue("1250.4212", USDC_MINT, "en-US")).toBe("1,250.4212 USDC");
+    expect(formatTickerAmount("6.999000", USDC_MINT, "en-US")).toBe("6.999 USDC");
+    expect(formatTickerAmount("0.000001", USDC_MINT, "de-DE")).toBe("0,000001 USDC");
     expect(formatTokenValue("1.5", SOL_MINT, "en-US")).toBe("1.5 SOL");
     expect(formatTokenValue("1.5", "NotAWellKnownMint111111111111111111111111", "en-US")).toBe(
       "1.5 NotA…1111"
@@ -86,16 +98,16 @@ describe("Earn display formatting", () => {
     expect(formatTokenValue(undefined, USDC_MINT, "en-US")).toBe("—");
   });
 
-  it("truncates rather than rounding a balance up", () => {
-    // Rounding up would offer an amount the provider then refuses.
-    expect(formatProviderAmount("1.9999999", "en-US")).toBe("1.999999");
+  it("preserves the full balance unless a display limit is explicit", () => {
+    expect(formatProviderAmount("1.9999999", "en-US")).toBe("1.9999999");
+    expect(formatProviderAmount("1.9999999", "en-US", undefined, 6)).toBe("1.999999");
   });
 
-  it("preserves sub-cent differences on the record without overstating balances", () => {
-    expect(formatPositionAmount("10.9999999", USDC_MINT, "en-US")).toBe("10.999999 USDC");
-    expect(formatPositionAmount("1000.0000", USDC_MINT, "en-US", true)).toBe("1,000.00");
-    expect(formatPositionAmount("0.0000001", USDC_MINT, "de-DE")).toBe("<0,000001 USDC");
-    expect(formatPositionAmount("0", USDC_MINT, "en-US")).toBe("0.00 USDC");
+  it("keeps every token unit on records, including amounts beyond six decimals", () => {
+    expect(formatTickerAmount("10.999999999", SOL_MINT, "en-US")).toBe("10.999999999 SOL");
+    expect(formatTickerAmount("1000.0000", USDC_MINT, "en-US", true)).toBe("1,000.00");
+    expect(formatTickerAmount("0.000000001", SOL_MINT, "de-DE")).toBe("0,000000001 SOL");
+    expect(formatTickerAmount("0", USDC_MINT, "en-US")).toBe("0.00 USDC");
   });
 
   it("groups digits per the caller's locale", () => {

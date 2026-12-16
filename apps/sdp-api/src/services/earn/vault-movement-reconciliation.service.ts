@@ -5,13 +5,14 @@ import { readStamp, withReadFloor } from "@sdp/rpc/read-context";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import {
   type ChainHeight,
+  type FetchedTransaction,
   getChainHeight,
   getSignatureStatuses,
   getTransaction,
   proveExpiredAbsence,
   type SignatureStatusInfo,
   type SolanaRpc,
-  tokenBalanceDelta,
+  tokenBalanceEvidence,
 } from "@sdp/rpc/solana";
 import { formatDecimalAmount, isDecimalString } from "@sdp/solana/amount";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
@@ -570,6 +571,8 @@ interface ChainObservation {
    */
   unsentVerdict: UnsentTransactionVerdict | null;
   observeOnly?: boolean;
+  /** An expiry check may already have fetched this movement's finalized receipt. */
+  receipt?: FetchedTransaction;
   /** Fast observation leaves optional holding closure to normal live hydration. */
   observationTimeoutMs?: number;
 }
@@ -723,7 +726,7 @@ async function reconcileExpiredMovement(
         err: null,
         confirmationStatus: "finalized",
       },
-      chain
+      { ...chain, receipt: transaction }
     );
   }
   if (movement.unknown_signature_observed_at === null) {
@@ -876,7 +879,7 @@ async function settleMovement(
       : null;
   const tokenAmountSettled =
     position && movement.direction === "withdrawal"
-      ? await observeWithdrawalPayout(chain.rpc, movement, position, chain.observationTimeoutMs)
+      ? await observeWithdrawalPayout(chain, movement, position)
       : null;
   const depositReceipt =
     position && movement.direction === "deposit" && movement.provider === "kamino"
@@ -1009,26 +1012,41 @@ function withdrawalReceiver(movement: EarnMovementRow): string | null {
 /**
  * A withdrawal's payout in the position's deposit token, observed as the
  * receiving wallet's post-minus-pre token balance in the landed transaction
- * and formatted at the mint's own decimals. Null whenever that cannot be
- * stated: no landed transaction, no token balances for the pair, a
- * non-positive delta, or an RPC failure. Never estimated.
+ * and formatted at the mint's own decimals. The payout stays null if the
+ * receipt is unavailable or unsuccessful, balances or owners are missing,
+ * balances conflict, the account changes owner or mint, the receiving wallet
+ * has no positive credit, or the RPC fails. Never estimated.
  */
 async function observeWithdrawalPayout(
-  rpc: SolanaRpc,
+  {
+    rpc,
+    receipt,
+    observationTimeoutMs,
+  }: Pick<ChainObservation, "rpc" | "receipt" | "observationTimeoutMs">,
   movement: EarnMovementRow,
-  position: EarnPositionRow,
-  timeoutMs?: number
+  position: EarnPositionRow
 ): Promise<string | null> {
   const receiver = withdrawalReceiver(movement);
   const tokenMint = position.token_mint;
   if (!movement.signature || !receiver || !tokenMint) return null;
   try {
-    const transaction = await createVaultDeadline(timeoutMs).run(
-      "Withdrawal payout observation",
-      () => getTransaction(rpc, movement.signature as Signature, "finalized")
-    );
-    if (!transaction || transaction.err !== null) return null;
-    const delta = tokenBalanceDelta(transaction, { mint: tokenMint, owner: receiver });
+    // SAFETY: the ledger stores the signed transaction's signature as text.
+    const signature = movement.signature as Signature;
+    const transaction =
+      receipt ??
+      (await createVaultDeadline(observationTimeoutMs).run("Withdrawal payout observation", () =>
+        getTransaction(rpc, signature, "finalized")
+      ));
+    if (!transaction?.executionResultKnown || transaction.err !== null) return null;
+    const evidence = tokenBalanceEvidence(transaction, { mint: tokenMint, owner: receiver });
+    if ("reason" in evidence) {
+      getLogger().warn(
+        { movementId: movement.id, signature: movement.signature, reason: evidence.reason },
+        "earn vault reconciliation: withdrawal payout not observed"
+      );
+      return null;
+    }
+    const { delta } = evidence;
     if (!delta || delta.baseUnits <= 0n) return null;
     return formatDecimalAmount(delta.baseUnits, delta.decimals);
   } catch (error) {
@@ -1163,7 +1181,7 @@ export async function repairUnvaluedWithdrawalPayouts(
         environment: movement.environment,
         positionId: movement.position_id,
       });
-      const payout = position ? await observeWithdrawalPayout(rpc, movement, position) : null;
+      const payout = position ? await observeWithdrawalPayout({ rpc }, movement, position) : null;
       if (payout === null) {
         stats.unobserved += 1;
         continue;

@@ -66,6 +66,14 @@ export class RpcHttpStatusError extends Error {
   }
 }
 
+/** An RPC returned a receipt that cannot prove the requested transaction. */
+export class TransactionSignatureMismatchError extends SdpRpcError {
+  constructor() {
+    super("SOLANA_RPC_ERROR", "Transaction receipt does not match the requested signature");
+    this.name = "TransactionSignatureMismatchError";
+  }
+}
+
 /**
  * An RPC attempt cut off by SDP's own deadline. Callers classify it by type, never by message.
  * `details.timedOut` stays for readers that walk error records.

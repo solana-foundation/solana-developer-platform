@@ -41,8 +41,9 @@ function movement(
   status: MovementStatus,
   settlementOutcome: Outcome = null,
   error: Operation["error"] = null
-): EarnMovement<Pick<Operation, "kind" | "status" | "result" | "error">> {
+): EarnMovement {
   return {
+    ...testEarnOperation(),
     kind,
     status,
     error,
@@ -352,8 +353,19 @@ describe("movement rows", () => {
     ...overrides,
   });
 
-  it("shows what was delivered, else the token amount asked", () => {
-    expect(movementTokenAmount(testEarnOperation())).toEqual({ mint: USDC, value: "250" });
+  it("names the ask only before completion and ignores premature delivery fields", () => {
+    expect(movementTokenAmount(testEarnOperation())).toBeUndefined();
+    expect(
+      movementTokenAmount(
+        testEarnOperation({
+          status: "submitted",
+          result: result({
+            settlementOutcome: "delivered",
+            settledAmount: { mint: USDC, value: "200" },
+          }),
+        })
+      )
+    ).toEqual({ mint: USDC, value: "250" });
     expect(
       movementTokenAmount(
         withdrawal({
@@ -390,10 +402,17 @@ describe("movement rows", () => {
     ).toBeUndefined();
   });
 
-  it("signs a deposit out of the wallet and a withdrawal back into it", () => {
-    expect(movementAmountSign(testEarnOperation())).toBe("−");
-    expect(movementAmountSign(testEarnOperation({ status: "settling" }))).toBe("−");
-    expect(movementAmountSign(withdrawal())).toBe("+");
+  it("signs only a proven wallet debit or credit", () => {
+    const delivered = result({
+      settlementOutcome: "delivered",
+      settledAmount: { mint: USDC, value: "6.999" },
+    });
+    expect(movementAmountSign(testEarnOperation({ result: delivered }))).toBe("−");
+    expect(movementAmountSign(testEarnOperation({ status: "settling", result: delivered }))).toBe(
+      ""
+    );
+    expect(movementAmountSign(testEarnOperation())).toBe("");
+    expect(movementAmountSign(withdrawal({ result: delivered }))).toBe("+");
   });
 
   it("leaves a movement that moved nothing unsigned", () => {

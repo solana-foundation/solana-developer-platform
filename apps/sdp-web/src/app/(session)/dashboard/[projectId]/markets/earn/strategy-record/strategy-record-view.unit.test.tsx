@@ -739,7 +739,7 @@ describe("EarnStrategyRecord", () => {
     renderRecord();
 
     const ready = request("ready");
-    expect(ready.textContent).toContain("500.00 USDC");
+    expect(ready.textContent).toContain("500 USDC");
     // Any withdrawal from the position lists the recovery beside its open exits, to be chosen.
     await user.click(within(ready).getByRole("button", { name: "Get shares back" }));
     expect(await screen.findByRole("region", { name: "Get shares back" })).toBeTruthy();

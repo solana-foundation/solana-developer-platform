@@ -4,7 +4,6 @@ import {
   address,
   createSolanaRpcFromTransport,
   type RpcTransport,
-  type Signature,
   signature,
   stringifiedBigInt,
   stringifiedNumber,
@@ -12,6 +11,7 @@ import {
 } from "@solana/kit";
 import { getTransaction, type SolanaRpc, tokenBalanceDelta } from "./solana";
 import {
+  FIXTURE_SIGNATURE,
   type JsonParsedTransactionResponse,
   jsonParsedTransactionMeta,
   jsonParsedTransactionResponse,
@@ -127,7 +127,8 @@ test("getTransaction surfaces v1 pre/post token balances from jsonParsed meta", 
     },
   } as unknown as SolanaRpc;
 
-  const parsed = await getTransaction(rpc, "sig" as Signature);
+  const parsed = await getTransaction(rpc, FIXTURE_SIGNATURE);
+  assert.equal(parsed?.signature, FIXTURE_SIGNATURE);
   assert.deepEqual(request, {
     commitment: "confirmed",
     encoding: "jsonParsed",
@@ -151,12 +152,7 @@ test("getTransaction surfaces the block time, null when the RPC has none", async
         id: 1,
         result: jsonParsedTransactionResponse({ meta: null, instructions: [], blockTime }),
       }) as TResponse;
-    return getTransaction(
-      createSolanaRpcFromTransport(transport),
-      signature(
-        "5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW"
-      )
-    );
+    return getTransaction(createSolanaRpcFromTransport(transport), FIXTURE_SIGNATURE);
   };
 
   assert.equal((await read(unixTimestamp(1_792_000_000n)))?.blockTime, 1_792_000_000n);
@@ -196,7 +192,7 @@ for (const { name, meta, known } of [
       }),
     } as unknown as SolanaRpc;
 
-    const parsed = await getTransaction(rpc, "sig" as Signature, "finalized");
+    const parsed = await getTransaction(rpc, FIXTURE_SIGNATURE, "finalized");
 
     assert.ok(parsed);
     assert.equal(parsed.executionResultKnown, known);
@@ -206,5 +202,25 @@ for (const { name, meta, known } of [
     );
     assert.ok(Array.isArray(parsed.preTokenBalances));
     assert.ok(Array.isArray(parsed.postTokenBalances));
+  });
+}
+
+for (const signatures of [[], [signature("1".repeat(64)), FIXTURE_SIGNATURE]]) {
+  test(`getTransaction rejects a ${signatures.length ? "mismatched" : "missing"} first signature`, async () => {
+    const result = jsonParsedTransactionResponse({ meta: null, instructions: [] });
+    const transport: RpcTransport = async <TResponse>() =>
+      // SAFETY: this test transport answers only getTransaction.
+      ({
+        jsonrpc: "2.0",
+        id: 1,
+        result: { ...result, transaction: { ...result.transaction, signatures } },
+      }) as TResponse;
+    await assert.rejects(
+      getTransaction(createSolanaRpcFromTransport(transport), FIXTURE_SIGNATURE, "finalized"),
+      {
+        code: "SOLANA_RPC_ERROR",
+        message: /does not match the requested signature/,
+      }
+    );
   });
 }

@@ -54,6 +54,7 @@ function rowTokens(): string[] {
 
 beforeEach(() => {
   vi.spyOn(earnReceiptTokens, "useEarnReceiptTokens").mockReturnValue(new Map());
+  vi.spyOn(earnReceiptTokens, "useEarnReceiptDepositMints").mockReturnValue(new Map());
   vi.spyOn(earnReceiptTokens, "useProjectEarnHoldings").mockReturnValue(new Map());
 });
 

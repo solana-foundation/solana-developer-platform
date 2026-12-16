@@ -42,7 +42,6 @@ import {
   earnStrategyLiquidityLabel,
   formatBasisPoints,
   formatReviewAmount,
-  formatReviewTokenQuantity,
   formatTokenQuantity,
   tokenSymbol,
 } from "./earn-format";
@@ -118,11 +117,6 @@ export function EarnDepositSection({
   const form = useEarnDepositForm(strategy, section);
   const consent = useEarnDepositConsentLine(strategy.provider);
   const { operation, step } = section;
-  // The step's input once terms carry it, else the amount asked for.
-  const spends =
-    operation?.intent.kind === "earn.deposit"
-      ? (operation.terms.inputAmount ?? operation.intent.amount)
-      : undefined;
   const asking = step === "details" || step === "review";
   useEarnSubmissionHandoff(
     section,
@@ -145,13 +139,7 @@ export function EarnDepositSection({
             reviewBlocked={form.reviewBlocked}
             section={section}
             submitBlocked={!consent.ready}
-            submitLabel={
-              spends === undefined
-                ? t("DashboardEarn.core.deposit")
-                : t("DashboardEarn.core.submitDeposit", {
-                    amount: formatReviewTokenQuantity(spends, locale),
-                  })
-            }
+            submitLabel={t("DashboardEarn.core.submitDeposit")}
           />
         }
         fields={<EarnDepositFields canImportFireblocks={canImportFireblocks} form={form} />}
