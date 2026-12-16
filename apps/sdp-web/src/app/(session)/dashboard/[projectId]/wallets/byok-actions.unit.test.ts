@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { JsonValue } from "@/lib/idempotency";
+import { SdpApiResponseError } from "@/lib/sdp-api";
 import { translateServerMessagesToKeys } from "@/test/i18n-server";
 import { revalidatePath } from "@/test/next-cache";
 import { PRODUCTION_PROJECT } from "@/test/projects";
@@ -47,6 +48,22 @@ function submitForm(): FormData {
   formData.set("appId", "app_test");
   formData.set("appSecret", "secret_test");
   return formData;
+}
+
+function fireblocksForm(): FormData {
+  const data = new FormData();
+  for (const [name, value] of Object.entries({
+    provider: "fireblocks",
+    credentialLabel: "Treasury",
+    idempotencyKey: "fireblocks-key",
+    apiKey: "api-user",
+    signingKeyId: "fbcsr_11111111-1111-4111-8111-111111111111",
+    vaultAccountId: "0",
+  }))
+    data.set(name, value);
+  data.append("fireblocksVaultAccountIds", "0");
+  data.append("fireblocksVaultAccountIds", "7");
+  return data;
 }
 
 describe("recheckPrivyCredentialAction", () => {
@@ -152,6 +169,32 @@ describe("recheckPrivyCredentialAction", () => {
 });
 
 describe("submitPrivyCredentialAction outcome classification", () => {
+  it.each([
+    [
+      "provider_account_already_connected",
+      "failed",
+      "DashboardCustody.byokAccountOrVaultAlreadyConnected",
+    ],
+    ["completion_in_progress", "refused", "Provider credential installation is unavailable"],
+  ])("handles %s on the first Fireblocks completion", async (reason, status, message) => {
+    const error = {
+      message: "Provider credential installation is unavailable",
+      details: { reason },
+    };
+    client.fetch
+      .mockResolvedValueOnce({
+        providerCredential: { ...credential, provider: "fireblocks" },
+        connectionId: "conn_test",
+      })
+      .mockRejectedValueOnce(new SdpApiResponseError(409, JSON.stringify({ error })));
+
+    await expect(submitPrivyCredentialAction(fireblocksForm())).resolves.toEqual({
+      status,
+      message,
+      connectionId: "conn_test",
+    });
+  });
+
   it("submits Fireblocks credentials and refreshes the Fireblocks integration", async () => {
     const fireblocksCredential = { ...credential, provider: "fireblocks" };
     client.fetch
@@ -163,18 +206,7 @@ describe("submitPrivyCredentialAction outcome classification", () => {
         ...completionResult("success"),
         providerCredential: fireblocksCredential,
       });
-    const data = new FormData();
-    for (const [name, value] of Object.entries({
-      provider: "fireblocks",
-      credentialLabel: "Treasury",
-      idempotencyKey: "fireblocks-key",
-      apiKey: "api-user",
-      signingKeyId: "fbcsr_11111111-1111-4111-8111-111111111111",
-      vaultAccountId: "0",
-    }))
-      data.set(name, value);
-    data.append("fireblocksVaultAccountIds", "0");
-    data.append("fireblocksVaultAccountIds", "7");
+    const data = fireblocksForm();
     expect(await submitPrivyCredentialAction(data)).toEqual({
       status: "success",
       connectionId: "conn_test",
@@ -203,18 +235,8 @@ describe("submitPrivyCredentialAction outcome classification", () => {
 
   // The vault the connection signs from has to be one of the vaults it may use.
   it("refuses a Fireblocks vault outside the chosen vaults without sending anything", async () => {
-    const data = new FormData();
-    for (const [name, value] of Object.entries({
-      provider: "fireblocks",
-      credentialLabel: "Treasury",
-      idempotencyKey: "fireblocks-key",
-      apiKey: "api-user",
-      signingKeyId: "fbcsr_11111111-1111-4111-8111-111111111111",
-      vaultAccountId: "3",
-    }))
-      data.set(name, value);
-    data.append("fireblocksVaultAccountIds", "0");
-    data.append("fireblocksVaultAccountIds", "7");
+    const data = fireblocksForm();
+    data.set("vaultAccountId", "3");
 
     expect(await submitPrivyCredentialAction(data)).toEqual({
       status: "invalid",

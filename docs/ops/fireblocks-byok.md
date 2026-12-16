@@ -85,8 +85,10 @@ the project blocks the entire selection unless that connection is deactivated.
 
 Migration 0264 deactivated some legacy connections and retained their wallet records. To reconnect
 a vault from one of those connections, start a new setup. SDP verifies the address again and creates
-a new wallet record. The original wallet ID, connection and history stay together. A failed
-installation has already consumed its CSR, so start with a new CSR and API user.
+a new wallet record. The original wallet ID, connection and history stay together. Update any API
+key scoped to the old wallet to include the new one, then use the new wallet's SDP ID as
+`sourceCustodyWalletId` for transfers. A failed installation has already consumed its CSR, so
+start with a new CSR and API user.
 
 The API accepts only a generated signing-key reference, API user ID, and selected vault IDs. Generation
 is authenticated, entitlement-gated, rate-limited, audited, and idempotent. Registrations are

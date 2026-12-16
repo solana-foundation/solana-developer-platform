@@ -1710,15 +1710,19 @@ describe("Fireblocks vault discovery and selection", () => {
     ).rejects.toMatchObject({ details: { reason: "runtime_execution_unavailable" } });
   });
 
-  it("refuses a vault already attached through another connection", async () => {
+  it("rejects the whole selection for a live duplicate and accepts a corrected replacement", async () => {
     selectedVaultResponses();
     await connect(PROJECT_ID);
     body.fields.signingKeyId = (await newRegistration(PROJECT_ID)).signingKeyId;
     const submitted = await request("/provider-credentials", selectedPayload(["7", "0"]));
     expect(submitted.status).toBe(201);
     const { connectionId } = (await submitted.json()).data;
-    const completed = await request(`/connections/${connectionId}/complete-installation`, {});
-    expect(completed.status, await completed.clone().text()).toBe(409);
+    const path = `/connections/${connectionId}/complete-installation`;
+    const completed = await request(path, {});
+    expect(completed.status).toBe(409);
+    expect(await completed.json()).toMatchObject({
+      error: { details: { reason: "provider_account_already_connected" } },
+    });
     expect(
       await getDb(env).queryOne(
         "SELECT status, last_check_failure_code FROM custody_connections WHERE id = ?",
@@ -1733,6 +1737,23 @@ describe("Fireblocks vault discovery and selection", () => {
         connectionId,
       ])
     ).toEqual([]);
+
+    const replay = await request(path, {});
+    expect(replay.status).toBe(200);
+    expect((await replay.json()).data.completion).toMatchObject({
+      status: "failed",
+      code: "provider_account_already_connected",
+    });
+
+    body.fields.signingKeyId = (await newRegistration(PROJECT_ID)).signingKeyId;
+    const replacement = await request(
+      `/connections/${connectionId}/provider-credentials`,
+      selectedPayload(["7"])
+    );
+    expect(replacement.status).toBe(201);
+    const retried = await request(path, {});
+    expect((await retried.json()).data.completion.status).toBe("success");
+    expect(await attachedState(connectionId)).toMatchObject([{ wallet_id: "fb_7" }]);
   });
 
   it("rejects duplicate, oversized and mismatched selections before storing credentials", async () => {
