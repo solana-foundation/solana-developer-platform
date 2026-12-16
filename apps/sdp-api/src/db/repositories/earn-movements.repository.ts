@@ -1,5 +1,6 @@
 import { compareDecimalAmounts, isDecimalString } from "@sdp/solana/amount";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import { CUSTODY_ASYNC_OPEN_STATUSES } from "@sdp/types/custody-async-transactions";
 import type {
   EarnExecutionModel,
   EarnMovementDirection,
@@ -383,25 +384,9 @@ export interface EarnMovementsRepository {
     changedSince: string;
   }): Promise<Map<string, PositionLedgerTotals>>;
   /**
-   * SDP-wide money INTO one vault, summed across every organization on the
-   * environment (ADR 0004 layer 1, PRO-1934): non-failed vault deposits
-   * (`requested`, `submitted`, `confirmed`, `finalized`) in the vault's
-   * deposit-token units. In-flight deposits count on purpose, so a burst of
-   * concurrent deposits cannot each see the pre-burst figure. Never negative.
-   *
-   * Withdrawals are deliberately NOT subtracted: a vault exit is ledgered in
-   * SHARES (`denomination` = the share mint, and `amount_settled` is stamped
-   * from `amount_requested` on finalization, also shares), so the ledger holds
-   * no token-denominated figure for money OUT, and this table's own rule is
-   * that no read sums across denominations. The result is therefore GROSS
-   * inflow: an over-estimate of exposure that only ever errs toward refusing a
-   * deposit, never toward admitting one, which is the ADR's fail-closed side.
-   * Recording the observed token payout at exit settlement is the follow-up
-   * that turns this into a net figure (the earnings read has the same gap,
-   * `withdrawals_not_valued`).
-   *
-   * Cross-tenant by design; the caller runs it under the system database
-   * identity and folds the answer into one aggregate.
+   * Net deposits across all organizations in one vault (ADR 0004).
+   * Only observed token payouts reduce a position's settled deposits.
+   * Pending deposits reserve their full amount until settlement or failure.
    */
   sumVaultDepositExposure(params: {
     environment: SdpEnvironment;
@@ -632,7 +617,7 @@ function earnVaultDepositWriteLockKey(key: {
   return `earn:vault-deposit-write:${key.environment}:${key.provider}:${key.vaultAddress}`;
 }
 
-async function lockVaultDepositWrites(
+export async function lockVaultDepositWrites(
   transaction: AppDb,
   key: { environment: SdpEnvironment; provider: string; vaultAddress: string }
 ): Promise<void> {
@@ -1433,6 +1418,59 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                     WHERE persisted.id =
                       '${QUEUED_FULFILLMENT_MOVEMENT_PREFIX}' || request.id
                  )
+               UNION ALL
+               -- An execution the custody provider owns is a movement in
+               -- flight: while it is open the provider may still settle it,
+               -- and a completed one whose ledger row is not yet recorded
+               -- already raises the live position value. Either way the
+               -- ledger withholds it, so an in-flight deposit never counts
+               -- as yield. Failed and cancelled executions settle nothing.
+               SELECT COALESCE(direct.position_id, queued.position_id, pending_position.id),
+                      0::numeric,
+                      0,
+                      0::numeric,
+                      0,
+                      0,
+                      CASE WHEN execution.status IN (${sqlLiteralList(CUSTODY_ASYNC_OPEN_STATUSES)})
+                                OR (execution.status = 'completed' AND execution.verification_status <> 'failed'
+                                    AND (CASE WHEN queued.consumed_attempt_id IS NOT NULL
+                                              THEN queued.release_finalized_at IS NULL
+                                              WHEN queued.id IS NOT NULL
+                                              THEN queued.consumed_action_id IS NULL
+                                              ELSE direct.movement_id IS NULL END))
+                           THEN 1 ELSE 0 END,
+                      0,
+                      CASE WHEN execution.updated_at >= ? THEN 1 ELSE 0 END
+                 FROM custody_async_transactions execution
+                 JOIN operation_attempts attempt
+                       ON attempt.id = execution.external_id
+                      AND attempt.organization_id = execution.organization_id
+                      AND attempt.project_id = execution.project_id
+                      AND attempt.environment = execution.environment
+                 LEFT JOIN earn_wallet_transactions direct
+                       ON attempt.build_ref ->> 'kind' = 'earn.strategy_transaction'
+                      AND attempt.build_ref ->> 'id' = direct.id
+                      AND direct.organization_id = attempt.organization_id
+                      AND direct.project_id = attempt.project_id
+                      AND direct.environment = attempt.environment
+                 LEFT JOIN earn_wallet_withdrawal_request_transactions queued
+                       ON attempt.build_ref ->> 'kind' = 'earn.queued_transaction'
+                      AND attempt.build_ref ->> 'id' = queued.id
+                      AND queued.organization_id = attempt.organization_id
+                      AND queued.project_id = attempt.project_id
+                      AND queued.environment = attempt.environment
+                 LEFT JOIN earn_positions pending_position
+                       ON direct.position_id IS NULL AND direct.direction = 'deposit'
+                      AND pending_position.kind = 'vault_direct'
+                      AND pending_position.organization_id = execution.organization_id
+                      -- The position key is wallet-scoped, including historical rows with no project.
+                      AND pending_position.environment = execution.environment
+                      AND pending_position.provider = direct.provider
+                      AND pending_position.vault_address = direct.vault_address
+                      AND pending_position.custody_wallet_id = execution.custody_wallet_id
+                WHERE execution.organization_id = ?
+                  AND execution.environment = ?
+                  AND COALESCE(direct.position_id, queued.position_id, pending_position.id) = ANY(?::text[])
             )
            SELECT position_id,
                   COALESCE(SUM(finalized_deposits), 0)::text AS finalized_deposits,
@@ -1448,6 +1486,10 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
             GROUP BY position_id`
         )
         .bind(
+          params.changedSince,
+          params.organizationId,
+          params.environment,
+          params.positionIds,
           params.changedSince,
           params.organizationId,
           params.environment,
@@ -1485,14 +1527,8 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
     },
 
     async sumVaultDepositExposure(params) {
-      // One definition of SDP-wide exposure, in SQL (migration 0101): the
-      // function widens its own read to the system isolation identity for the
-      // duration of the aggregate, so the same figure comes back whether the
-      // caller is the admission gate on a pooled connection or the ledger
-      // write inside a tenant-stamped transaction. Postgres numeric is exact
-      // and every summed row shares the vault's deposit-token denomination, so
-      // the text rendering loses nothing. Served by
-      // idx_earn_movements_vault_exposure (migration 0100).
+      // The function scopes its own cross-tenant read. Both admission checks
+      // use the same exact numeric result, even inside a tenant transaction.
       const row = await db
         .prepare(`SELECT earn_vault_deposit_exposure(?, ?, ?)::text AS exposure`)
         .bind(params.environment, params.provider, params.vaultAddress)

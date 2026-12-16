@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { formatDateTime } from "@/lib/date-format";
 import { useClientNow } from "@/lib/use-client-now";
-import { formatBasisPoints, formatReviewAmount } from "./earn-format";
+import { formatBasisPoints, formatReviewAmount, formatShareAmount } from "./earn-format";
 import { EarnOperationCosts } from "./earn-operation-review";
 import { EarnSummaryLabel } from "./earn-transaction-fields";
 import type { EarnSectionStep } from "./earn-transaction-section";
@@ -73,8 +73,27 @@ export function EarnWithdrawSummary({
       </>
     );
   }
-  const Summary = SUMMARIES[withdrawSummaryKind(operation)];
-  return <Summary operation={operation} {...props} />;
+  const kind = withdrawSummaryKind(operation);
+  const Summary = SUMMARIES[kind];
+  const input = operation.terms.inputAmount;
+  const showShares =
+    kind !== "choice" && kind !== "recovery" && input?.mint === props.position.shareMint;
+  return (
+    <>
+      {showShares ? <WithdrawalShares value={input.value} /> : null}
+      <Summary operation={operation} {...props} />
+    </>
+  );
+}
+
+function WithdrawalShares({ value }: { value: string }) {
+  const t = useTranslations();
+  const locale = useLocale();
+  return (
+    <DetailRow fit="figure" label={t("DashboardEarn.core.redeeming")}>
+      {formatShareAmount(value, locale, t)}
+    </DetailRow>
+  );
 }
 
 function PaidToRow({ position, walletName }: Pick<SummaryProps, "position" | "walletName">) {
@@ -115,7 +134,7 @@ function InstantSummary(props: SummaryProps) {
       <DetailRow fit="wrap" label={t("DashboardEarn.core.paidOut")}>
         {t("DashboardEarn.core.paidOutSameTransaction")}
       </DetailRow>
-      <EarnOperationCosts operation={props.operation} />
+      <EarnOperationCosts operation={props.operation} position={props.position} />
     </>
   );
 }
@@ -126,7 +145,7 @@ function QuotedSummary(props: SummaryProps) {
     <>
       <ExpectedProceedsRows {...props} />
       {props.showPaidTo ? <PaidToRow {...props} /> : null}
-      <EarnOperationCosts operation={props.operation} />
+      <EarnOperationCosts operation={props.operation} position={props.position} />
     </>
   );
 }
@@ -138,11 +157,11 @@ function ExpectedProceedsRows({ operation, slippage, strategy }: SummaryProps) {
   const tolerance = preparedTolerance(operation, locale);
   return (
     <>
-      {estimate ? (
-        <DetailRow fit="figure" label={t("DashboardEarn.core.expectedProceeds")}>
-          {formatReviewAmount(estimate, strategy.shareMint, locale, t)}
-        </DetailRow>
-      ) : null}
+      <DetailRow fit="figure" label={t("DashboardEarn.core.estimate")}>
+        {estimate
+          ? formatReviewAmount(estimate, strategy.shareMint, locale, t)
+          : t("DashboardEarn.core.quoteUnavailable")}
+      </DetailRow>
       {minimum ? slippage : null}
       {minimum ? (
         <DetailRow
@@ -191,7 +210,7 @@ function DelayedSummary(props: SummaryProps) {
   const option = preparedWithdrawalOption(operation);
   if (option === null) return <QuotedSummary {...props} />;
   // The route's amount is already net of a solver's discount.
-  const receive = option.amount ?? operation.terms.estimate;
+  const receive = operation.terms.estimate ?? option.amount;
   const dates = withdrawalDates(operation, option, now);
   // Only a request that can lapse returns its shares: the solver queue's, with its fill window.
   const lapses =
@@ -200,11 +219,11 @@ function DelayedSummary(props: SummaryProps) {
     operation.result?.withdrawalRequest !== undefined;
   return (
     <>
-      {receive ? (
-        <DetailRow fit="figure" label={t("DashboardEarn.core.youReceive")}>
-          {formatReviewAmount(receive, strategy.shareMint, locale, t)}
-        </DetailRow>
-      ) : null}
+      <DetailRow fit="figure" label={t("DashboardEarn.core.estimate")}>
+        {receive
+          ? formatReviewAmount(receive, strategy.shareMint, locale, t)
+          : t("DashboardEarn.core.quoteUnavailable")}
+      </DetailRow>
       {option.discountBps === undefined ? null : (
         <DetailRow
           fit="figure"
@@ -232,7 +251,7 @@ function DelayedSummary(props: SummaryProps) {
         </DetailRow>
       ) : null}
       {props.showPaidTo ? <PaidToRow {...props} /> : null}
-      <EarnOperationCosts operation={operation} />
+      <EarnOperationCosts operation={operation} position={props.position} />
     </>
   );
 }
@@ -252,7 +271,7 @@ function RecoverySummary({ operation, position, strategy, walletName }: SummaryP
       <DetailRow fit="wrap" label={t("DashboardEarn.core.returnedTo")}>
         {walletName(position.custodyWalletId)}
       </DetailRow>
-      <EarnOperationCosts operation={operation} />
+      <EarnOperationCosts operation={operation} position={position} />
     </>
   );
 }

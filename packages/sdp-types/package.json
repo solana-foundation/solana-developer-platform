@@ -139,6 +139,11 @@
       "import": "./src/jupiter-lend-programs.ts",
       "default": "./src/jupiter-lend-programs.ts"
     },
+    "./jupiter-swap-programs": {
+      "types": "./src/jupiter-swap-programs.ts",
+      "import": "./src/jupiter-swap-programs.ts",
+      "default": "./src/jupiter-swap-programs.ts"
+    },
     "./kamino-programs": {
       "types": "./src/kamino-programs.ts",
       "import": "./src/kamino-programs.ts",
@@ -338,6 +343,11 @@
       "types": "./src/earn-composition.ts",
       "import": "./src/earn-composition.ts",
       "default": "./src/earn-composition.ts"
+    },
+    "./custody-async-transactions": {
+      "types": "./src/custody-async-transactions.ts",
+      "import": "./src/custody-async-transactions.ts",
+      "default": "./src/custody-async-transactions.ts"
     }
   },
   "scripts": {

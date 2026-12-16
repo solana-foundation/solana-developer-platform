@@ -100,6 +100,58 @@ const signed = {
 };
 
 describe("durable operations repository", () => {
+  it.each(["cancel", "lease expiry"])("checks %s at the async dispatch fence", async (stop) => {
+    const claim = await createClaim();
+    await repository().requestExecution(scope, claim);
+    const check = () =>
+      getDb(env).transaction((tx) => repository().assertAsyncDispatchAllowed(tx, scope, claim));
+    await check();
+    if (stop === "cancel") await repository().requestCancellation(scope, claim.operation.id);
+    else await expireLease(claim);
+    await expect(check()).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("retains automatic refusal through a failed provider read without recording owner cancellation", async () => {
+    const claim = await createClaim();
+    const repo = repository();
+    await repo.requestExecution(scope, claim);
+    await getDb(env).transaction((tx) => repo.markAsyncDispatchStarted(scope, claim, tx));
+    const refusal = { code: "SIGNING_REJECTED", message: "Permission withdrawn" };
+    await repo.restrictToObservation(scope, claim, refusal);
+    await repo.transition(scope, claim, {
+      status: "awaiting_signature",
+      resourceRef: null,
+      error: { code: "SERVICE_UNAVAILABLE", message: "Retry provider read" },
+      nextAction: { type: "wait", reason: "Recovery will retry this operation" },
+    });
+    await expect(
+      getDb(env).transaction((tx) => repo.assertAsyncDispatchAllowed(tx, scope, claim))
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    await expireLease(claim);
+    const recovered = await repo.claimRecovery(scope, claim.operation.id);
+    expect(recovered?.attempt.executionRefusal).toEqual(refusal);
+    expect(recovered?.operation.cancelRequestedAt).toBeNull();
+    expect(recovered?.operation.error?.code).toBe("SERVICE_UNAVAILABLE");
+  });
+
+  it("wakes cancellation immediately and preserves it when the stale worker releases", async () => {
+    const claim = await createClaim();
+    await repository().requestExecution(scope, claim);
+    await getDb(env).execute(
+      "UPDATE operations SET next_check_at = now() + interval '5 minutes', recovery_check_count = 5 WHERE id = ?",
+      [claim.operation.id]
+    );
+    await repository().requestCancellation(scope, claim.operation.id);
+    expect(await repository().releaseRecovery(scope, claim)).toBe(true);
+    const due = await getDb(env).queryOne<{ due: boolean }>(
+      "SELECT next_check_at <= now() AS due FROM operations WHERE id = ?",
+      [claim.operation.id]
+    );
+    expect(due?.due).toBe(true);
+    const recovered = await repository().claimRecovery(scope, claim.operation.id);
+    expect(recovered?.operation.cancelRequestedAt).not.toBeNull();
+  });
+
   beforeEach(async () => {
     await seedTestDatabase(env);
     const db = getDb(env);
@@ -157,16 +209,22 @@ describe("durable operations repository", () => {
     });
   });
 
-  it("omits stale swap terms after a previous image replaces the reviewed action", async () => {
+  it("omits stale swap and provider quotes after a previous image replaces the reviewed action", async () => {
     const deposit = input();
     const swap = {
       quotedOutput: { mint: "deposit-token", value: "0.999" },
       depositAmount: { mint: "deposit-token", value: "0.998" },
     };
     deposit.prepared.terms.swap = swap;
+    const providerFee = { mint: "deposit-token", value: "0" };
+    deposit.prepared.terms.providerFee = providerFee;
     const repo = repository();
     const { record } = await repo.createOrReplay(deposit);
-    expect(record.operation.terms.swap).toEqual(swap);
+    expect(record.operation.terms).toMatchObject({ swap, providerFee });
+    const row = await getDb(env).queryOne("SELECT terms FROM operations WHERE id = ?", [
+      record.operation.id,
+    ]);
+    expect(row).not.toHaveProperty("terms.providerFee");
 
     await getDb(env).execute(
       "UPDATE operations SET action_id = ?, action_version = action_version + 1 WHERE id = ?",
@@ -176,6 +234,7 @@ describe("durable operations repository", () => {
     const updated = await repo.findByRequest(scope, "earn.deposit", deposit.requestKey);
     expect(updated?.operation.actionId).toBe("opa_from_previous_image");
     expect(updated?.operation.terms.swap).toBeUndefined();
+    expect(updated?.operation.terms.providerFee).toBeUndefined();
   });
 
   it("health watches accepted due actions, excluding unsigned, leased and future work", async () => {
@@ -600,6 +659,36 @@ describe("durable operations repository", () => {
         error: null,
       })
     ).rejects.toThrow("authoritative resource");
+  });
+
+  it("rolls back async ownership with its reservation and permits the same attempt to retry", async () => {
+    const claim = await createClaim();
+    const repo = repository();
+    await expect(
+      getDb(env).transaction(async (tx) => {
+        expect(await repo.markAsyncDispatchStarted(scope, claim, tx)).toBe(true);
+        throw new Error("Reservation failed");
+      })
+    ).rejects.toThrow("Reservation failed");
+    expect(await repo.getAttempt(scope, claim.operation.id)).toMatchObject({
+      executionLane: "sync",
+      dispatchStartedAt: null,
+      observationOnly: false,
+    });
+    await getDb(env).transaction(async (tx) => {
+      expect(await repo.markAsyncDispatchStarted(scope, claim, tx)).toBe(true);
+      expect(await repo.markAsyncDispatchStarted(scope, claim, tx)).toBe(false);
+    });
+    expect(await repo.getAttempt(scope, claim.operation.id)).toMatchObject({
+      executionLane: "async",
+      observationOnly: true,
+    });
+    await expect(
+      getDb(env).execute(
+        "UPDATE operation_attempts SET proposal_binding = '{}'::jsonb WHERE id = ?",
+        [claim.attempt.id]
+      )
+    ).rejects.toThrow("Async custody attempt permits observation only");
   });
 
   it("retains observation-only recovery after takeover and cannot restore dispatch", async () => {
@@ -1370,6 +1459,7 @@ describe("durable operations repository", () => {
     expect(replay.attempt).toMatchObject({
       id: first.attempt.id,
       executionRequestedAt: requested.executionRequestedAt,
+      executionLane: "sync",
       dispatchStartedAt: null,
       signedTransaction: signed.signedTransaction,
     });
@@ -1499,7 +1589,7 @@ describe("durable operations repository", () => {
         const result = await getDb(env).queryOne<{ waiting: boolean }>(
           `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
              WHERE datname = current_database() AND pid <> pg_backend_pid()
-               AND wait_event_type = 'Lock' AND query LIKE '%FROM operations WHERE id%') AS waiting`
+               AND wait_event_type = 'Lock' AND query LIKE 'SELECT id, organization_id, project_id,%') AS waiting`
         );
         waiting = result?.waiting === true;
         if (!waiting) await new Promise((resolve) => setTimeout(resolve, 10));

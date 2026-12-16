@@ -42,7 +42,6 @@ import {
   earnStrategyLiquidityLabel,
   formatBasisPoints,
   formatReviewAmount,
-  formatReviewTokenQuantity,
   formatTokenQuantity,
   tokenSymbol,
 } from "./earn-format";
@@ -52,6 +51,7 @@ import {
   walletDisplayName,
 } from "./earn-funding-wallets";
 import {
+  EarnEstimateRow,
   EarnOperationCosts,
   EarnSwapRouteRow,
   useEarnDepositConsentLine,
@@ -118,11 +118,6 @@ export function EarnDepositSection({
   const form = useEarnDepositForm(strategy, section);
   const consent = useEarnDepositConsentLine(strategy.provider);
   const { operation, step } = section;
-  // The step's input once terms carry it, else the amount asked for.
-  const spends =
-    operation?.intent.kind === "earn.deposit"
-      ? (operation.terms.inputAmount ?? operation.intent.amount)
-      : undefined;
   const asking = step === "details" || step === "review";
   const outcome =
     section.submitted && operation !== undefined
@@ -147,13 +142,7 @@ export function EarnDepositSection({
             reviewBlocked={form.reviewBlocked}
             section={section}
             submitBlocked={!consent.ready}
-            submitLabel={
-              spends === undefined
-                ? t("DashboardEarn.core.deposit")
-                : t("DashboardEarn.core.submitDeposit", {
-                    amount: formatReviewTokenQuantity(spends, locale),
-                  })
-            }
+            submitLabel={t("DashboardEarn.core.submitDeposit")}
           />
         }
         fields={<EarnDepositFields canImportFireblocks={canImportFireblocks} form={form} />}
@@ -601,19 +590,7 @@ function EarnDepositSummary({
   return (
     <>
       {operation ? <EarnSwapRouteRow operation={operation} strategyName={strategy.name} /> : null}
-      {operation?.terms.estimate ? (
-        <DetailRow
-          fit="figure"
-          label={
-            <EarnSummaryLabel
-              hint={t("DashboardEarn.core.youGetHelp")}
-              label={t("DashboardEarn.core.youGet")}
-            />
-          }
-        >
-          {formatReviewAmount(operation.terms.estimate, strategy.shareMint, locale, t)}
-        </DetailRow>
-      ) : null}
+      {operation ? <EarnEstimateRow operation={operation} shareMint={strategy.shareMint} /> : null}
       <EarnDepositSlippageRow form={form} section={section} strategy={strategy} />
       {operation?.terms.minimum ? (
         <DetailRow

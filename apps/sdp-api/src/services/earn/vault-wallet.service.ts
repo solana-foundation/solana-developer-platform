@@ -17,7 +17,9 @@ import {
   getPublicKeyFromAddress,
   getSignatureFromTransaction,
   getTransactionDecoder,
+  isSolanaError,
   type SignatureBytes,
+  SOLANA_ERROR__TRANSACTION__TOO_MANY_ACCOUNT_ADDRESSES,
   verifySignature,
 } from "@solana/kit";
 import { getDb } from "@/db/client";
@@ -53,6 +55,7 @@ import {
   simulateVaultPlan,
   type UnsignedVaultTransaction,
   type VaultSimulationFailure,
+  type VaultSimulationReads,
   VaultTransactionTooLargeError,
 } from "./vault-execution.service";
 import { assertVaultExposureWithinCap } from "./vault-exposure";
@@ -146,6 +149,7 @@ function preparedFeePayer(fee: VaultFeeMode): ReturnType<typeof address> | undef
 
 function storedFeeMode(fee: VaultFeeMode): "wallet" | "partner" | "sponsored" {
   switch (fee.kind) {
+    case "provider-executed":
     case "wallet-pays":
       return "wallet";
     case "caller-provided":
@@ -326,11 +330,17 @@ async function buildDepositWithCompactRetry(
   fee: VaultFeeMode,
   swapDepositMint: string | undefined
 ): Promise<WalletDepositAttempt> {
+  // Kit may reject a wide route at the account limit before it can even
+  // serialize the transaction for the packet-size check.
+  const tooLarge = (error: unknown) =>
+    error instanceof VaultTransactionTooLargeError ||
+    (swapDepositMint !== undefined &&
+      isSolanaError(error, SOLANA_ERROR__TRANSACTION__TOO_MANY_ACCOUNT_ADDRESSES));
   try {
     return await attemptBuild();
   } catch (error) {
     if (
-      !(error instanceof VaultTransactionTooLargeError) &&
+      !tooLarge(error) &&
       !(swapDepositMint !== undefined && error instanceof JupiterIntermediateAtaRequiredError)
     ) {
       throw error;
@@ -346,7 +356,7 @@ async function buildDepositWithCompactRetry(
         { reason: "atomic_swap_route_unavailable", depositTokenMint: swapDepositMint }
       );
     }
-    if (!(error instanceof VaultTransactionTooLargeError)) throw error;
+    if (!tooLarge(error)) throw error;
     if (swapDepositMint !== undefined) {
       throw badRequest(
         "This swap and strategy deposit cannot fit in one Solana transaction. " +
@@ -393,6 +403,7 @@ export async function buildWalletDepositTransaction(
   const feePayer = input.feePayer === input.ownerAddress ? undefined : input.feePayer;
   const fee = preparedStrategyFee(input, feePayer);
   const rentPayer = vaultRentPayer(fee);
+  const sponsored = fee.kind === "sponsored";
 
   // Provider-side KYC/eligibility for the END-USER wallet, before the build.
   // This is the B2B2C path's whole point of failure for regulated funds: the
@@ -411,6 +422,30 @@ export async function buildWalletDepositTransaction(
     { organizationId: input.organizationId, projectId: input.projectId, database: env }
   );
 
+  const buildSwap = async (compact: boolean) => {
+    if (!input.swap) return undefined;
+    try {
+      return await fetchJupiterSwapLeg(env, deadline, {
+        inputMint: input.swap.sourceTokenMint,
+        outputMint: input.tokenMint,
+        sourceAmount: input.amount,
+        owner: input.ownerAddress,
+        payer: rentPayer,
+        sponsored,
+        slippageBps: input.swap.slippageBps,
+        ...(compact ? COMPACT_SWAP_ROUTE : undefined),
+      });
+    } catch (error) {
+      if (error instanceof AppError && error.details?.reason === "swap_route_unavailable") {
+        throw badRequest(
+          `${error.message} You can also fund the wallet with the strategy's deposit token.`,
+          error.details
+        );
+      }
+      throw error;
+    }
+  };
+
   /**
    * One build attempt at a given swap route width. Swap-funded builds may run
    * it twice: the composed transaction's size is only knowable after
@@ -418,33 +453,9 @@ export async function buildWalletDepositTransaction(
    * needs an intermediate token account. Each route has its own output floor.
    */
   const attemptBuild = async (compact = false): Promise<WalletDepositAttempt> => {
-    let swapLeg: JupiterSwapLeg | undefined;
-    let depositAmount = input.amount;
-    if (input.swap) {
-      try {
-        swapLeg = await fetchJupiterSwapLeg(env, deadline, {
-          inputMint: input.swap.sourceTokenMint,
-          outputMint: input.tokenMint,
-          sourceAmount: input.amount,
-          owner: input.ownerAddress,
-          payer: rentPayer,
-          slippageBps: input.swap.slippageBps,
-          ...(compact ? COMPACT_SWAP_ROUTE : undefined),
-        });
-      } catch (error) {
-        if (error instanceof AppError && error.details?.reason === "swap_route_unavailable") {
-          throw badRequest(
-            `${error.message} You can also fund the wallet with the strategy's deposit token.`,
-            error.details
-          );
-        }
-        throw error;
-      }
-      // Sized to the swap's guaranteed floor, never its quote: the deposit
-      // instruction encodes a static amount, and an ExactIn swap only promises
-      // the threshold. Output above it stays in the owner's token account.
-      depositAmount = swapLeg.minOutAmount;
-    }
+    const swapLeg = await buildSwap(compact);
+    // ExactIn only guarantees its floor. Any excess stays with the owner.
+    const depositAmount = swapLeg?.minOutAmount ?? input.amount;
 
     await assertVaultExposureWithinCap(
       env,
@@ -470,23 +481,25 @@ export async function buildWalletDepositTransaction(
         owner: input.ownerAddress,
         amount: depositAmount,
         minSharesOut,
-        // The partner fee payer funds account rent too, or nobody but the
-        // owner does — the one-identity rule from vault-sponsorship.ts. This
-        // is the CALLER's wallet co-signing, not Kora: SDP-side sponsorship
-        // for caller-signed movements stays PRO-1744, a separate decision.
+        // The same payer funds both the swap and the vault account setup.
         ...(rentPayer === undefined ? {} : { rentPayer }),
       });
       if (swapLeg === undefined && !compact) {
         const binding = bindDirectDeposit(
           built,
           transactionId,
-          preparedFeePayer(fee) ?? address(input.ownerAddress)
+          preparedFeePayer(fee) ?? address(input.ownerAddress),
+          fee
         );
         plan = binding.plan;
         compactedLocally = binding.compact;
       } else {
         plan = appendVaultRequestMemo(
-          swapLeg ? prependSwapLegToVaultPlan(built, swapLeg) : built,
+          swapLeg
+            ? prependSwapLegToVaultPlan(built, swapLeg, {
+                includeFallbackTable: compact && fee.kind !== "wallet-pays",
+              })
+            : built,
           "strategy-deposit",
           transactionId,
           { compact }
@@ -518,14 +531,18 @@ export async function buildWalletDepositTransaction(
     // then pin the buffered, capped consumption as the plan's first
     // instruction. Without it, a high-CU route under the 1.4M ceiling would
     // die on Solana's per-instruction default budget despite being valid.
+    let swapProbe: VaultSimulationReads | undefined;
     if (swapLeg) {
-      plan = await pinProbedComputeUnitLimit({
+      const probe = await probeSwapComputeUnits({
         deadline,
         expectedAssetIdentity,
         plan,
         ownerAddress: input.ownerAddress,
         fee,
       });
+      const { lookupTables, blockhash, lastValidBlockHeight } = probe.prepared;
+      swapProbe = { lookupTables, blockhash, lastValidBlockHeight };
+      plan = withComputeUnitLimit(plan, bufferedComputeUnitLimit(probe.unitsConsumed));
     }
 
     // Simulate with the resolved fee payer, using the exact shape that will be
@@ -542,6 +559,8 @@ export async function buildWalletDepositTransaction(
       plan,
       owner: address(input.ownerAddress),
       fee,
+      swapProbe,
+      sponsoredSwapPrograms: swapLeg && sponsored ? client.sponsoredPrograms(cluster) : undefined,
     }).catch((error: unknown) => {
       // A provider can require the same table even with a full memo. Only
       // skip the rebuild if local sizing already tried the compact binding.
@@ -617,16 +636,16 @@ export async function buildWalletDepositTransaction(
 }
 
 /**
- * Probe-simulate the composed plan at the maximum compute-unit limit, then
- * pin the buffered observed consumption as its limit.
+ * Probe the composed plan at the maximum compute-unit limit. Only the limit
+ * changes before the final simulation, so it can reuse the same RPC reads.
  */
-async function pinProbedComputeUnitLimit(input: {
+async function probeSwapComputeUnits(input: {
   deadline: ReturnType<typeof createVaultDeadline>;
   expectedAssetIdentity: { depositTokenMint: string; shareMint: string };
   plan: EarnVaultTransactionPlan;
   ownerAddress: string;
   fee: VaultFeeMode;
-}): Promise<EarnVaultTransactionPlan> {
+}) {
   const probe = await simulateVaultPlan({
     deadline: input.deadline,
     expectedAssetIdentity: input.expectedAssetIdentity,
@@ -635,7 +654,7 @@ async function pinProbedComputeUnitLimit(input: {
     fee: input.fee,
   });
   if (!probe.ok) throwDepositSimulationRefusal(probe, true, "probe");
-  return withComputeUnitLimit(input.plan, bufferedComputeUnitLimit(probe.unitsConsumed));
+  return probe;
 }
 
 /** A wallet exit build. The open cluster scope decides its environment and cluster. */

@@ -5,13 +5,14 @@ import { readStamp, withReadFloor } from "@sdp/rpc/read-context";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import {
   type ChainHeight,
+  type FetchedTransaction,
   getChainHeight,
   getSignatureStatuses,
   getTransaction,
   proveExpiredAbsence,
   type SignatureStatusInfo,
   type SolanaRpc,
-  tokenBalanceDelta,
+  tokenBalanceEvidence,
 } from "@sdp/rpc/solana";
 import { formatDecimalAmount, isDecimalString } from "@sdp/solana/amount";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
@@ -35,16 +36,22 @@ import {
   renewEarnObservation,
 } from "@/db/repositories/earn-observation-claims";
 import { mapSettledWithConcurrency } from "@/lib/concurrency";
+import { conflict } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { describeError, logEvent } from "@/runtime/money-path-events";
 import {
   resolveRecordedVaultWithdrawClient,
   resolveVaultDirectClient,
 } from "@/services/earn/execution-registry";
+import {
+  type UnsentTransactionVerdict,
+  unsentVerdictsAtFinalized,
+} from "@/services/earn/operation-observation-rpc";
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import { broadcastVaultTransaction } from "@/services/earn/vault-execution.service";
 import { describeVaultSimulationError } from "@/services/earn/vault-simulation-error";
 import type { Env } from "@/types/env";
+import { custodyRecoverySignatures } from "./async-custody-observation";
 import {
   matchesEarnRecoveryTransaction,
   unchangedEarnRecoveryState,
@@ -162,6 +169,7 @@ async function observeEarnVaultMovement(
   await reconcileMovement(env, ledger, movement, status ?? null, {
     rpc,
     currentBlockHeight: null,
+    unsentVerdict: null,
   });
 
   return (
@@ -277,8 +285,19 @@ export async function reconcileEarnVaultMovementBatch(
   // alone spent a discarded chain call every minute AND let its failure fail a
   // tick that had done its entire job. Gate the READ, so the failure
   // accounting below is correct by construction.
+  const { providerSignatures, legacySignatures } = await custodyRecoverySignatures(
+    env,
+    rows.flatMap((row, index) =>
+      statuses[index] == null && row.status !== "confirmed" && row.signature !== null
+        ? [{ organizationId: row.organization_id, signature: row.signature }]
+        : []
+    )
+  );
   const needsBlockHeight = rows.some(
-    (row, index) => (statuses[index] ?? null) === null && row.status !== "confirmed"
+    (row, index) =>
+      (statuses[index] ?? null) === null &&
+      row.status !== "confirmed" &&
+      !providerSignatures.has(signatures[index])
   );
   let finalized: ChainHeight | null = null;
   if (needsBlockHeight) {
@@ -300,17 +319,45 @@ export async function reconcileEarnVaultMovementBatch(
   const expiry =
     finalized === null
       ? { statuses, unproven: new Set<number>() }
-      : await proveExpiredMovements(rpc, environment, rows, signatures, statuses, finalized);
+      : await proveExpiredMovements(
+          rpc,
+          environment,
+          rows,
+          signatures,
+          statuses,
+          finalized,
+          providerSignatures
+        );
   if (expiry.unproven.size > 0) stats.statusReadFailures = 1;
   const currentBlockHeight = finalized?.blockHeight ?? null;
+  const unsent =
+    finalized === null
+      ? { verdicts: [], statuses: [], unreadable: false }
+      : await proveUnsentMovements(
+          environment,
+          rows,
+          signatures,
+          expiry,
+          finalized,
+          providerSignatures
+        );
+  if (unsent.unreadable) stats.statusReadFailures = 1;
 
   const observations = new Map(
     rows.map((snapshot, index) => [
       snapshot.id,
       {
         snapshot,
-        status: expiry.statuses[index] ?? null,
-        currentBlockHeight: expiry.unproven.has(index) ? null : currentBlockHeight,
+        // A pool endpoint that holds the signature at the finalized floor answers for it when the
+        // primary still misses, so the row records the finality that endpoint reports. Only a
+        // finalized answer is used (`proveUnsentMovements`).
+        status: expiry.statuses[index] ?? unsent.statuses[index] ?? null,
+        observeOnly: legacySignatures.has(signatures[index]),
+        currentBlockHeight:
+          expiry.unproven.has(index) || providerSignatures.has(signatures[index])
+            ? null
+            : currentBlockHeight,
+        unsentVerdict: unsent.verdicts[index] ?? null,
       },
     ])
   );
@@ -343,9 +390,13 @@ export async function reconcileEarnVaultMovementBatch(
               rpc,
               // A previous miss cannot expire or resend a row that advanced while
               // awaiting its claim, including a newly recorded first absence.
-              currentBlockHeight: unchangedEarnRecoveryState(observation.snapshot, movement)
-                ? observation.currentBlockHeight
-                : null,
+              observeOnly: observation.observeOnly,
+              ...(unchangedEarnRecoveryState(observation.snapshot, movement)
+                ? {
+                    currentBlockHeight: observation.currentBlockHeight,
+                    unsentVerdict: observation.unsentVerdict,
+                  }
+                : { currentBlockHeight: null, unsentVerdict: null }),
             });
             if (outcome === "settled") stats.settled += 1;
             else if (outcome === "failed") stats.failed += 1;
@@ -406,7 +457,8 @@ function proveExpiredMovements(
   rows: readonly EarnMovementRow[],
   signatures: readonly Signature[],
   statuses: ReadonlyArray<SignatureStatusInfo | null>,
-  finalized: ChainHeight
+  finalized: ChainHeight,
+  providerSignatures: ReadonlySet<string>
 ): Promise<{ statuses: Array<SignatureStatusInfo | null>; unproven: Set<number> }> {
   return proveExpiredAbsence(
     rpc,
@@ -419,6 +471,7 @@ function proveExpiredMovements(
       return signature !== undefined &&
         (statuses[index] ?? null) === null &&
         row.status !== "confirmed" &&
+        !providerSignatures.has(signature) &&
         lastValidBlockHeight !== null
         ? { signature, lastValidBlockHeight: BigInt(lastValidBlockHeight) }
         : null;
@@ -436,9 +489,90 @@ function proveExpiredMovements(
   );
 }
 
+/**
+ * Prove unsent every expired row that already recorded one finalized miss and that the re-read at
+ * the finalized slot still misses (`unsentVerdictsAtFinalized`): one floored status read per pool
+ * endpoint for all of them. Only those rows can reach the expiry failure this tick; a row's first
+ * miss needs no proof, since it only records the observation.
+ *
+ * @param environment - The environment the rows belong to.
+ * @param rows - The selected snapshot rows.
+ * @param signatures - Each row's signature, by index.
+ * @param expiry - The re-read statuses and the rows whose re-read failed.
+ * @param finalized - The finalized height read and the slot it was read at.
+ * @returns Each row's verdict by index (`undefined` for rows not proven), and whether the read
+ * failed or any endpoint could not answer, either of which leaves the affected rows pending.
+ */
+async function proveUnsentMovements(
+  environment: SdpEnvironment,
+  rows: readonly EarnMovementRow[],
+  signatures: readonly Signature[],
+  expiry: { statuses: ReadonlyArray<SignatureStatusInfo | null>; unproven: ReadonlySet<number> },
+  finalized: ChainHeight,
+  // Provider-owned rows never expire here, so their absence is never read.
+  providerSignatures: ReadonlySet<string>
+): Promise<{
+  verdicts: Array<UnsentTransactionVerdict | undefined>;
+  statuses: Array<SignatureStatusInfo | undefined>;
+  unreadable: boolean;
+}> {
+  const candidates = rows.flatMap((row, index) => {
+    const signature = signatures[index];
+    const lastValidBlockHeight = row.last_valid_block_height;
+    return signature !== undefined &&
+      !providerSignatures.has(signature) &&
+      !expiry.unproven.has(index) &&
+      (expiry.statuses[index] ?? null) === null &&
+      row.status !== "confirmed" &&
+      row.unknown_signature_observed_at !== null &&
+      lastValidBlockHeight !== null
+      ? [{ index, signature, lastValidBlockHeight: BigInt(lastValidBlockHeight) }]
+      : [];
+  });
+  const verdicts: Array<UnsentTransactionVerdict | undefined> = [];
+  const statuses: Array<SignatureStatusInfo | undefined> = [];
+  if (candidates.length === 0) return { verdicts, statuses, unreadable: false };
+  try {
+    const proven = await unsentVerdictsAtFinalized(environment, candidates, finalized);
+    let unreadable = false;
+    for (const [position, { index }] of candidates.entries()) {
+      const proof = proven[position];
+      if (proof === undefined) {
+        throw new Error("Earn vault absence proof returned fewer verdicts than candidates");
+      }
+      verdicts[index] = proof.verdict;
+      // Only finality moves the row. A confirmed row leaves this candidate set and the primary
+      // may never serve it, so an earlier answer leaves the row submitted and read again here.
+      if (proof.status?.confirmationStatus === "finalized") statuses[index] = proof.status;
+      // An endpoint that failed or could not reach the floor leaves the row
+      // pending, but the sweep still reports the failed history read.
+      if (proof.unresolved) unreadable = true;
+    }
+    return { verdicts, statuses, unreadable };
+  } catch (error) {
+    logEvent("error", {
+      event: "sdp_api_earn_vault_reconciliation_status_read_failed",
+      environment,
+      rows: candidates.length,
+      min_context_slot: finalized.absoluteSlot.toString(),
+      ...describeError(error),
+      error_message: errorMessage(error),
+    });
+    return { verdicts, statuses, unreadable: true };
+  }
+}
+
 interface ChainObservation {
   rpc: SolanaRpc;
   currentBlockHeight: bigint | null;
+  /**
+   * The every-endpoint absence proof for an expired row's second finalized miss, or null when this
+   * observation may not expire the row. Only `expired` fails it.
+   */
+  unsentVerdict: UnsentTransactionVerdict | null;
+  observeOnly?: boolean;
+  /** An expiry check may already have fetched this movement's finalized receipt. */
+  receipt?: FetchedTransaction;
   /** Fast observation leaves optional holding closure to normal live hydration. */
   observationTimeoutMs?: number;
 }
@@ -458,7 +592,12 @@ export function observeEarnVaultMovementStatus(
     createPostgresEarnMovementsRepository(getDb(env)),
     movement,
     status,
-    { rpc, currentBlockHeight: null, observationTimeoutMs: INTERACTIVE_RPC_TIMEOUT_MS }
+    {
+      rpc,
+      currentBlockHeight: null,
+      unsentVerdict: null,
+      observationTimeoutMs: INTERACTIVE_RPC_TIMEOUT_MS,
+    }
   );
 }
 
@@ -541,14 +680,15 @@ async function reconcileMovement(
     );
   }
 
+  if (chain.currentBlockHeight === null) return "unchanged";
+  // Provider-owned entries receive a null height in the shared recovery snapshot.
   if (
     chain.currentBlockHeight !== null &&
     chain.currentBlockHeight > BigInt(lastValidBlockHeight)
   ) {
     return reconcileExpiredMovement(env, ledger, movement, chain);
   }
-  if (chain.currentBlockHeight === null) return "unchanged";
-
+  if (chain.observeOnly !== false) return "unchanged";
   await broadcastVaultTransaction({
     deadline: createVaultDeadline(),
     bytes: Uint8Array.from(Buffer.from(signedTransaction, "base64")),
@@ -586,7 +726,7 @@ async function reconcileExpiredMovement(
         err: null,
         confirmationStatus: "finalized",
       },
-      chain
+      { ...chain, receipt: transaction }
     );
   }
   if (movement.unknown_signature_observed_at === null) {
@@ -600,6 +740,12 @@ async function reconcileExpiredMovement(
     });
     return "unchanged";
   }
+  // A second pooled miss is still not proof: one lagging or pruned endpoint can answer null for a
+  // landed transaction. Fail only when every endpoint, read at the finalized slot past the expiry,
+  // missed it with at least two distinct endpoints answering (`proveUnsentMovements`). An endpoint
+  // that holds it reaches this function as the observed status instead; one that cannot answer or
+  // answers alone leaves the row for a later tick.
+  if (chain.unsentVerdict !== "expired") return "unchanged";
   await failMovement(ledger, movement, "Transaction blockhash expired before confirmation");
   return "failed";
 }
@@ -642,6 +788,32 @@ function usesProviderOrderSettlement(env: Env, movement: EarnMovementRow): boole
   }
   const client = resolveRecordedVaultWithdrawClient(env, movement.provider, createVaultDeadline());
   return client === null || supportsVaultProviderOrderWithdraw(client);
+}
+
+/**
+ * Consume an already verified receipt in the transaction that inserts the movement.
+ * No RPC runs under the ledger locks. Payout and Kamino receipt repair can fill
+ * missing amounts later, but a provider order still needs proof of delivery.
+ */
+export async function recordVerifiedCustodyMovement(
+  env: Env,
+  ledger: EarnMovementsLedger,
+  movement: EarnMovementRow
+): Promise<EarnMovementRow> {
+  const identity = { movementId: movement.id, organizationId: movement.organization_id };
+  const observedAt = new Date().toISOString();
+  const providerOrder = usesProviderOrderSettlement(env, movement);
+  const advanced = await ledger.advanceVaultMovement({
+    ...identity,
+    toStatus: providerOrder ? "confirmed" : "finalized",
+    confirmedAt: observedAt,
+    settledAt: providerOrder ? undefined : observedAt,
+  });
+  if (advanced === null) throw conflict("Verified custody movement changed before settlement");
+  if (!providerOrder) return advanced;
+  const recorded = await ledger.recordVaultMovementChainFinalization({ ...identity, observedAt });
+  if (recorded === null) throw conflict("Could not record provider order chain finality");
+  return recorded;
 }
 
 async function markSubmitted(
@@ -707,7 +879,7 @@ async function settleMovement(
       : null;
   const tokenAmountSettled =
     position && movement.direction === "withdrawal"
-      ? await observeWithdrawalPayout(chain.rpc, movement, position, chain.observationTimeoutMs)
+      ? await observeWithdrawalPayout(chain, movement, position)
       : null;
   const depositReceipt =
     position && movement.direction === "deposit" && movement.provider === "kamino"
@@ -840,26 +1012,41 @@ function withdrawalReceiver(movement: EarnMovementRow): string | null {
 /**
  * A withdrawal's payout in the position's deposit token, observed as the
  * receiving wallet's post-minus-pre token balance in the landed transaction
- * and formatted at the mint's own decimals. Null whenever that cannot be
- * stated: no landed transaction, no token balances for the pair, a
- * non-positive delta, or an RPC failure. Never estimated.
+ * and formatted at the mint's own decimals. The payout stays null if the
+ * receipt is unavailable or unsuccessful, balances or owners are missing,
+ * balances conflict, the account changes owner or mint, the receiving wallet
+ * has no positive credit, or the RPC fails. Never estimated.
  */
 async function observeWithdrawalPayout(
-  rpc: SolanaRpc,
+  {
+    rpc,
+    receipt,
+    observationTimeoutMs,
+  }: Pick<ChainObservation, "rpc" | "receipt" | "observationTimeoutMs">,
   movement: EarnMovementRow,
-  position: EarnPositionRow,
-  timeoutMs?: number
+  position: EarnPositionRow
 ): Promise<string | null> {
   const receiver = withdrawalReceiver(movement);
   const tokenMint = position.token_mint;
   if (!movement.signature || !receiver || !tokenMint) return null;
   try {
-    const transaction = await createVaultDeadline(timeoutMs).run(
-      "Withdrawal payout observation",
-      () => getTransaction(rpc, movement.signature as Signature, "finalized")
-    );
-    if (!transaction || transaction.err !== null) return null;
-    const delta = tokenBalanceDelta(transaction, { mint: tokenMint, owner: receiver });
+    // SAFETY: the ledger stores the signed transaction's signature as text.
+    const signature = movement.signature as Signature;
+    const transaction =
+      receipt ??
+      (await createVaultDeadline(observationTimeoutMs).run("Withdrawal payout observation", () =>
+        getTransaction(rpc, signature, "finalized")
+      ));
+    if (!transaction?.executionResultKnown || transaction.err !== null) return null;
+    const evidence = tokenBalanceEvidence(transaction, { mint: tokenMint, owner: receiver });
+    if ("reason" in evidence) {
+      getLogger().warn(
+        { movementId: movement.id, signature: movement.signature, reason: evidence.reason },
+        "earn vault reconciliation: withdrawal payout not observed"
+      );
+      return null;
+    }
+    const { delta } = evidence;
     if (!delta || delta.baseUnits <= 0n) return null;
     return formatDecimalAmount(delta.baseUnits, delta.decimals);
   } catch (error) {
@@ -994,7 +1181,7 @@ export async function repairUnvaluedWithdrawalPayouts(
         environment: movement.environment,
         positionId: movement.position_id,
       });
-      const payout = position ? await observeWithdrawalPayout(rpc, movement, position) : null;
+      const payout = position ? await observeWithdrawalPayout({ rpc }, movement, position) : null;
       if (payout === null) {
         stats.unobserved += 1;
         continue;

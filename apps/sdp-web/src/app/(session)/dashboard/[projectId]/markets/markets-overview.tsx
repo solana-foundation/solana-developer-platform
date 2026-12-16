@@ -52,11 +52,9 @@ import { useProjectHref } from "@/lib/use-dashboard-project";
 import {
   earnDetailLine,
   earnProviderLabel,
-  formatIntentAmount,
   formatProviderApy,
   formatTokenValue,
   formatUsd,
-  netReturnReading,
   tokenSymbol,
 } from "./earn/earn-format";
 import {
@@ -64,11 +62,15 @@ import {
   earnMovementHolding,
   earnMovementKindKey,
   earnMovementStatus,
-  movementAmountSign,
+  formatMovementTickerAmount,
   movementTokenAmount,
 } from "./earn/earn-movement-status";
 import { EarnNeedsYouBlock, useEarnNeedsYouItems } from "./earn/earn-needs-you-block";
-import { BalanceRefreshing, EarnSummaryStatLine } from "./earn/earn-page-blocks";
+import {
+  BalanceRefreshing,
+  EarnSummaryStatLine,
+  useNetEarningsStat,
+} from "./earn/earn-page-blocks";
 import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn/earn-table-layout";
 import {
   type HoldingsAllocation,
@@ -189,7 +191,7 @@ function HeldStrategyRow({ row }: { row: MarketsHeldStrategy }) {
         </span>
         <span className="block truncate text-body text-secondary">{detail}</span>
       </span>
-      <span className="shrink-0 whitespace-nowrap text-field text-primary tabular-nums">
+      <span className="max-w-11/20 shrink-0 text-right text-field text-primary tabular-nums wrap-anywhere">
         {formatTokenValue(row.value, row.tokenMint, locale)}
       </span>
     </>
@@ -243,7 +245,7 @@ function MarketsHero({
       ),
     [offShelfPositionIds, positions, strategies, unrecordedShareMints]
   );
-  const net = netReturnReading(earned);
+  const netEarnings = useNetEarningsStat(earned, refreshing || earnedPending);
   return (
     <section aria-labelledby="markets-in-strategies" data-markets-section="hero">
       <MarketsHeroFrame
@@ -257,19 +259,7 @@ function MarketsHero({
                 hint: t(hints.cash),
                 refreshing,
               },
-              {
-                id: "earned",
-                label: t(
-                  net.loss ? "DashboardMarkets.overview.loss" : "DashboardMarkets.overview.earned"
-                ),
-                value: formatUsd(net.amount, locale),
-                hint: t(
-                  earned === undefined
-                    ? "DashboardMarkets.overview.earnedUnavailable"
-                    : "DashboardMarkets.overview.earnedCaption"
-                ),
-                refreshing: refreshing || earnedPending,
-              },
+              netEarnings,
             ]}
           />
         }
@@ -359,12 +349,8 @@ function RecentMovementRow({
   const word = t(`DashboardEarn.movementStatus.${status.word}` as const);
   const holding = earnMovementHolding(operation, strategies, positions);
   const name = holding.name ?? t(earnMovementKindKey(operation));
-  // Signed by where the money went; a withdrawal with no token amount yet reads as asked.
-  const token = movementTokenAmount(operation);
-  const mint = token?.mint ?? holding.position?.tokenMint;
-  const amount = token
-    ? `${movementAmountSign(operation)}${formatTokenValue(token.value, token.mint, locale)}`
-    : formatIntentAmount(operation.intent, locale, t);
+  const mint = movementTokenAmount(operation)?.mint ?? holding.position?.tokenMint;
+  const amount = formatMovementTickerAmount(operation, locale, t);
   const time = formatDateTime(locale, timeZone, operation.createdAt);
   return (
     <TableRow className={DASHBOARD_TABLE_ROW_LINK.row}>
@@ -402,7 +388,7 @@ function RecentMovementRow({
         className={cn(
           PAYMENTS_TABLE_CELL,
           MARKETS_MOVEMENT_COLUMNS.amount,
-          "whitespace-nowrap text-primary tabular-nums"
+          "whitespace-normal text-primary tabular-nums wrap-anywhere"
         )}
       >
         {amount}

@@ -54,6 +54,8 @@ export type ErrorCode =
   // A custody provider block that is not a confirmed policy refusal
   | "SIGNING_BLOCKED"
   | "CUSTODY_POLICY_REFUSED"
+  // The custody provider executed a transaction SDP did not approve
+  | "CUSTODY_EXECUTION_REFUSED"
   | "PROVIDER_NOT_CONFIGURED"
   | "PROVIDER_UNAVAILABLE"
   | "PROVIDER_RESPONSE_INVALID"
@@ -135,6 +137,9 @@ const ERROR_STATUS_CODES: Record<ErrorCode, number> = {
   SIGNING_BLOCKED: 400,
   // Policy refusals need a policy review or request change before retrying.
   CUSTODY_POLICY_REFUSED: 422,
+  // 409: the provider's execution is terminal and already recorded; the operation is never
+  // replayed and must be rebuilt.
+  CUSTODY_EXECUTION_REFUSED: 409,
   PROVIDER_NOT_CONFIGURED: 503,
   PROVIDER_UNAVAILABLE: 503,
   // 502, never 503: the provider answered success, so the action may have
@@ -210,6 +215,7 @@ const DEFAULT_ERROR_MESSAGES: Record<ErrorCode, string> = {
   SIGNING_BLOCKED: "The custody provider blocked this signing request",
   CUSTODY_POLICY_REFUSED:
     "Your custody provider refused to sign this request because of a wallet policy. Review the wallet's policy or adjust the request before retrying.",
+  CUSTODY_EXECUTION_REFUSED: "The custody provider executed a transaction SDP did not approve",
   PROVIDER_NOT_CONFIGURED: "Payment provider is not configured for this environment",
   PROVIDER_UNAVAILABLE: "Payment provider is temporarily unavailable",
   PROVIDER_RESPONSE_INVALID: "Payment provider returned a response SDP could not read",
@@ -218,7 +224,7 @@ const DEFAULT_ERROR_MESSAGES: Record<ErrorCode, string> = {
   UNSUPPORTED_CORRIDOR: "Provider does not support this currency corridor",
   // Earn volume caps (ADR 0004)
   VAULT_EXPOSURE_CAP:
-    "This deposit would take SDP's total holdings in the vault past its exposure cap",
+    "This deposit would exceed the vault's exposure cap. Try a smaller amount or wait for capacity. Withdrawals are unaffected.",
   PARTNER_DEPOSIT_LIMIT: "This deposit exceeds the project's rolling allowance",
   AMOUNT_BELOW_RENT_MINIMUM:
     "A SOL amount sent to an address with no account must be at least the rent-exempt minimum",
@@ -392,6 +398,13 @@ export function internalError(message?: string): AppError {
   return new AppError("INTERNAL_ERROR", message);
 }
 
+export function custodyExecutionRefused(): AppError {
+  return new AppError(
+    "CUSTODY_EXECUTION_REFUSED",
+    "The custody provider executed a transaction SDP did not approve"
+  );
+}
+
 export function transactionFailed(message?: string, details?: Record<string, unknown>): AppError {
   return new AppError("TRANSACTION_FAILED", message, details);
 }
@@ -411,17 +424,9 @@ export function providerNotConfigured(
   return new AppError("PROVIDER_NOT_CONFIGURED", message, details);
 }
 
-/**
- * ADR 0004 layer 1: the deposit would push SDP-wide holdings in one vault past
- * its cap. A 409 rather than a 400 because nothing about the request is
- * malformed; the vault is full for SDP right now, and the same request may be
- * admissible after other customers exit. Never raised on a withdrawal.
- */
-export function vaultExposureCapExceeded(
-  message?: string,
-  details?: Record<string, unknown>
-): AppError {
-  return new AppError("VAULT_EXPOSURE_CAP", message, details);
+/** Exposure spans tenants. Only the caller's vault may appear in the 409. */
+export function vaultExposureCapExceeded(vaultAddress: string): AppError {
+  return new AppError("VAULT_EXPOSURE_CAP", undefined, { vaultAddress });
 }
 
 /** The project has insufficient rolling capacity for this caller-signed deposit. */

@@ -6,6 +6,13 @@ It reads positions, quotes and builds unsigned plans through the pinned
 `@jup-ag/lend` SDK; it never signs or submits. The RPC budget rule in
 `packages/sdp-earn/CLAUDE.md` applies to every path here.
 
+## Custody sponsorship
+
+The owner authorizes Earn. The sponsor can fund the owner's associated
+token account and pay the network fee. `sponsoredPrograms` includes the
+Liquidity program called by Earn. Keep Liquidity out of the top-level plan
+guard. The API owns swap admission and [rollout flags](../../docs/decisions/0002-earn-provider-pluggability.md#sponsorship-scope-and-exit-safety).
+
 ## One read Connection per RPC URL (`src/rpc.ts`)
 
 `jupiterLendConnection(url)` keeps one web3.js Connection per URL (the 32 most
@@ -73,6 +80,14 @@ rules.
 
 ## Amount limits and rounding
 
+The admitted markets charge no fee on a direct deposit or redemption.
+Return `providerFee: "0"` only on successful quotes. The [deposit] and
+[redemption] programs round the conversion. Interest fees affect the rate.
+Recheck both paths before admitting another market or changing the program.
+
+[deposit]: https://github.com/Instadapp/fluid-solana-programs/blob/626b177f235224bc5d074d39439cd2558f542886/programs/lending/src/utils/deposit.rs#L53-L102
+[redemption]: https://github.com/Instadapp/fluid-solana-programs/blob/626b177f235224bc5d074d39439cd2558f542886/programs/lending/src/utils/withdraw.rs#L34-L108
+
 The [Jupiter programs][programs] check at least 10 underlying atoms on deposits
 and redemption payouts. For USDC and USDT this is 0.00001 tokens. A share
 count alone cannot establish that a redemption meets the minimum.
@@ -81,9 +96,13 @@ The SDK rounds the exchange price and its reciprocal to the market's token
 precision. Use the highest 12-decimal price consistent with both rates and
 floor the payout as Jupiter does. Reject a payout below the minimum only if
 even that payout falls short. The liquidity check and Max both require room
-for that payout. This can leave a small amount of liquidity unused. Rates and
-liquidity can still change before execution. The on-chain instruction checks
-the caller's exact minimum against the actual payout.
+for that payout. This can leave a small amount of liquidity unused.
+
+For `minimumRemainingShares`, use the lowest price consistent with both
+rates. Round the shares needed for ten underlying atoms up. This warns
+about a remainder that might fall short while still allowing an exit that
+could succeed. Rates and liquidity can change before execution. The on-chain
+instruction checks the caller's exact minimum against the actual payout.
 
 For deposits, `withDepositAccounts` batches the lending, liquidity reserve,
 supply position and rewards accounts for one quote. Both admitted markets

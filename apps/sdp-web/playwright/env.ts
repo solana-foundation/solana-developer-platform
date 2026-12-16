@@ -10,12 +10,8 @@ const BASE_URL = "http://localhost:3100";
 // app-preview.solana.com) scopes its client cookie to its own domain, so the page under
 // test must live there; a localhost or vercel.app page can never complete the sign-in.
 const GCP_DEPLOYED_WEB_URLS = ["https://app-preview.solana.com"];
-const GCP_EXTERNAL_API_URLS = [
-  "https://api-dev.solana.com",
-  "https://api-stage.solana.com",
-  "https://api-preview.solana.com",
-];
-const GCP_DEV_API_URL = GCP_EXTERNAL_API_URLS[0];
+const GCP_DEV_API_URL = "https://sdp-api-dev.solana.com";
+export const GCP_EXTERNAL_API_URLS = [GCP_DEV_API_URL, "https://api-preview.solana.com"];
 // A deployed dashboard sits behind Vercel Bot Protection; a Vercel Firewall custom
 // rule lets requests carrying this token through (playwright/support/vercel-bypass.ts).
 const vercelBypassTokenSchema = z

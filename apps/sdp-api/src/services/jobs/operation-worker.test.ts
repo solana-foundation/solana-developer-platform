@@ -62,6 +62,8 @@ function claimed(id: string, environment: SdpEnvironment = "sandbox"): ClaimedOp
       signedTransaction: null,
       signature: null,
       lastValidBlockHeight: null,
+      executionLane: "sync",
+      executionRefusal: null,
       dispatchStartedAt: null,
       executionRequestedAt: operation.createdAt,
       auditIntentId: "audit",

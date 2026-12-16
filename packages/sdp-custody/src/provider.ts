@@ -3,9 +3,22 @@ import type {
   CustodyProvider,
   ProviderPolicyCheck,
 } from "@sdp/types/custody";
-import type { Address, Transaction } from "@solana/kit";
-import type { z } from "zod";
-import type { CustodySignOnlyPhase, ProposalAnswer, SignResult, Transfer } from "#/outcome";
+import {
+  type Address,
+  isAddress,
+  type Transaction,
+  type TransactionMessage,
+  type TransactionMessageWithFeePayer,
+  type TransactionMessageWithLifetime,
+} from "@solana/kit";
+import { z } from "zod";
+import type {
+  AsyncTransaction,
+  CustodySignOnlyPhase,
+  ProposalAnswer,
+  SignResult,
+  Transfer,
+} from "#/outcome";
 
 /** One request in a provider's own vocabulary. It carries no auth and no host: the sender adds both. */
 export interface ProviderRequest {
@@ -122,6 +135,29 @@ export interface CustodyVault {
   hasSolanaWallet: boolean;
 }
 
+const feePayerSchema: z.ZodType<Address, string> = z.string().refine(isAddress);
+
+/** Only a match permits automatic accounting. A review can acknowledge differences
+ * in how the provider submitted the same instructions, never a change of authority. */
+export const asyncExecutionComparisonSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("matched") }),
+  z
+    .strictObject({
+      kind: z.literal("envelope_mismatch"),
+      feePayer: feePayerSchema.nullable(),
+      lifetime: z.literal("blockhash").nullable(),
+    })
+    .refine(({ feePayer, lifetime }) => feePayer !== null || lifetime !== null, {
+      message: "An envelope mismatch must identify a changed fee payer or lifetime.",
+    }),
+  z.strictObject({
+    kind: z.literal("instruction_mismatch"),
+    hasRequestedInstruction: z.boolean(),
+  }),
+]);
+
+export type AsyncExecutionComparison = z.infer<typeof asyncExecutionComparisonSchema>;
+
 /**
  * One custody provider: stateless functions that build requests and read answers in that
  * provider's vocabulary. A provider that cannot do something has no handler for it.
@@ -147,6 +183,21 @@ export interface CustodyProviderDefinition {
      */
     read(send: Send, ref: ProposalRef, wallet: WalletRef): Promise<ProposalAnswer | null>;
     /** Whether the provider took the cancellation request. That is not proof the proposal is cancelled. */
+    cancel(send: Send, providerId: string): Promise<boolean>;
+  };
+  /** An unsigned program call the provider finalizes, signs and broadcasts itself. */
+  asyncTransaction?: {
+    /** Bytes reserved for provider-added instructions, accounts and signatures before signing. */
+    additionalTransactionBytes: number;
+    /** Checks the provider's permitted message transformations against the finalized chain receipt. */
+    verifyExecution(
+      requested: TransactionMessage &
+        TransactionMessageWithFeePayer &
+        TransactionMessageWithLifetime,
+      executed: TransactionMessage & TransactionMessageWithFeePayer & TransactionMessageWithLifetime
+    ): AsyncExecutionComparison;
+    create(send: Send, request: CreateProposalRequest): Promise<AsyncTransaction>;
+    read(send: Send, ref: ProposalRef, wallet: WalletRef): Promise<AsyncTransaction | null>;
     cancel(send: Send, providerId: string): Promise<boolean>;
   };
   /** A transfer the provider builds, signs and broadcasts itself. */

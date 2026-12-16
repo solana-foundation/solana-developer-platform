@@ -12,7 +12,6 @@ import { getAuth } from "@/lib/auth";
 import { badRequest, conflict, notFound } from "@/lib/errors";
 import { assertCallerWalletInScope, assertMoneyStartAdmitted } from "@/lib/money-admission";
 import { requireModuleForOrganization } from "@/lib/private-preview";
-import { success } from "@/lib/response";
 import { unifiedAuthMiddleware } from "@/middleware/auth";
 import { type AuthorizeInput, authorize, getAuthorized } from "@/middleware/authorize";
 import { idempotent, markIdempotencyCommitted } from "@/middleware/idempotency";
@@ -41,6 +40,8 @@ import {
   createOperationsService,
 } from "@/services/operations.service";
 import type { Env } from "@/types/env";
+import { approvalDeadlines } from "./approval-deadlines";
+import { operationSuccess } from "./response";
 import {
   emptyOperationBodySchema as emptyBody,
   operationIdParamsSchema as paramsSchema,
@@ -167,9 +168,13 @@ operations.get(
       operationIds,
       allowedWalletIds: wallets.map((wallet) => wallet.id),
     });
-    return success(c, {
+    return operationSuccess(c, {
       ...page,
-      operations: await projectEarnOperations(c.env, actor, page.operations),
+      operations: await approvalDeadlines(
+        c,
+        actor,
+        await projectEarnOperations(c.env, actor, page.operations)
+      ),
     });
   }
 );
@@ -182,9 +187,9 @@ operations.get(
   authorize((c) => authorizeOperation(c, false)),
   async (c) => {
     const { record } = getAuthorized<AuthorizedOperation>(c);
-    return success(c, {
-      operation: await projectEarnOperation(c.env, record.scope, record.operation),
-    });
+    const projected = await projectEarnOperation(c.env, record.scope, record.operation);
+    const [operation] = await approvalDeadlines(c, record.scope, [projected]);
+    return operationSuccess(c, { operation });
   }
 );
 
@@ -207,7 +212,7 @@ operations.post(
       );
       await assertRecordedStrategyDepositAdmitted(c.env, record.scope, strategy);
     }
-    return success(
+    return operationSuccess(
       c,
       { operation: await submitEarnOperation(c.env, record.scope, record.operation.id, body, c) },
       202
@@ -267,7 +272,7 @@ operations.post(
       evidence
     );
     markIdempotencyCommitted(c);
-    return success(c, { operation }, 202);
+    return operationSuccess(c, { operation }, 202);
   }
 );
 
@@ -284,6 +289,6 @@ operations.post(
     const service = createOperationsService(c.env);
     const operation = await service.cancelPreparation(record.scope, record.operation.id);
     markIdempotencyCommitted(c);
-    return success(c, { operation });
+    return operationSuccess(c, { operation });
   }
 );

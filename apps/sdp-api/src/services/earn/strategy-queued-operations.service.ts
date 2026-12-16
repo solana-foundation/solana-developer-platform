@@ -63,6 +63,8 @@ export interface PreparedStrategyWithdrawalChoice {
   /** Which builder prepares it: the vault's own exit, a provider request, or a recovery. */
   kind: "direct" | "queued" | "recovery";
   option: OperationOption;
+  providerFee?: string;
+  minimumRemainingShares?: string;
   terms?: AsyncWithdrawalTermsInput;
   recovery?: EarnVaultWithdrawalRequestRow;
   /** Reuse only the live proof from this call's choice planning. Never store it. */
@@ -265,18 +267,20 @@ async function prepareCurrentRedemptionReleaseChoice(
 function parRedemptionTerms(
   input: { shares?: string; intermediateAmount?: string },
   par: { minimumIntermediateAmount: string; minimumShares: string | null }
-): ParRedemptionTermsInput | null {
+): { terms: ParRedemptionTermsInput; minimumRemainingShares?: string } | { reason: string } {
   if (input.intermediateAmount !== undefined)
     return compareDecimalAmounts(input.intermediateAmount, par.minimumIntermediateAmount) >= 0
-      ? { mechanism: "operator_redemption", intermediateAmount: input.intermediateAmount }
-      : null;
-  if (
-    input.shares !== undefined &&
-    par.minimumShares !== null &&
-    compareDecimalAmounts(input.shares, par.minimumShares) >= 0
-  )
-    return { mechanism: "operator_redemption", shares: input.shares };
-  return null;
+      ? {
+          terms: { mechanism: "operator_redemption", intermediateAmount: input.intermediateAmount },
+        }
+      : { reason: `Redeem at least ${par.minimumIntermediateAmount} intermediate tokens.` };
+  if (par.minimumShares === null) return { reason: "The redemption rate is unavailable." };
+  if (input.shares === undefined || compareDecimalAmounts(input.shares, par.minimumShares) < 0)
+    return { reason: `Redeem at least ${shareQuantity(par.minimumShares)}.` };
+  return {
+    terms: { mechanism: "operator_redemption", shares: input.shares },
+    minimumRemainingShares: par.minimumShares,
+  };
 }
 
 const NO_ADAPTER = "This strategy has no supported withdrawal adapter";
@@ -369,6 +373,8 @@ export async function planStrategyWithdrawal(
       return open({
         id: route.id,
         kind: "direct",
+        providerFee: quote?.providerFee,
+        minimumRemainingShares: quote?.minimumRemainingShares,
         option: routeOption(
           route,
           route.id,
@@ -423,6 +429,7 @@ export async function planStrategyWithdrawal(
         id: route.id,
         kind: "queued",
         terms,
+        minimumRemainingShares: queueAsset.minimumShares,
         option: {
           ...routeOption(route, route.id, {
             // A solver can fill the request once it matures; that is the soonest it pays.
@@ -445,13 +452,9 @@ export async function planStrategyWithdrawal(
       const par = parRead.value;
       if (par === null || par.assetMint !== tokenMint)
         return closed("Redemption at par pays another token");
-      const terms = parRedemptionTerms(input, par);
-      if (terms === null) {
-        if (intermediateAmount !== undefined)
-          return closed(`Redeem at least ${par.minimumIntermediateAmount} intermediate tokens.`);
-        if (par.minimumShares === null) return closed("The redemption rate is unavailable.");
-        return closed(`Redeem at least ${shareQuantity(par.minimumShares)}.`);
-      }
+      const redemption = parRedemptionTerms(input, par);
+      if ("reason" in redemption) return closed(redemption.reason);
+      const { terms } = redemption;
       const quote = await parClient.quoteParRedemption(
         runtime,
         terms.intermediateAmount === undefined
@@ -464,7 +467,7 @@ export async function planStrategyWithdrawal(
       return open({
         id: route.id,
         kind: "queued",
-        terms,
+        ...redemption,
         option: routeOption(route, route.id, {
           estimatedSeconds: null,
           amount: { mint: quote.assetMint, value: quote.assets },
@@ -722,6 +725,7 @@ export async function submitPreparedQueuedStrategyAction(
     clientRequestId: string;
     /** False only when operation recovery has already observed this signature. */
     broadcast?: boolean;
+    asyncExecutionId?: string;
   }
 ) {
   const build = await requirePreparedQueuedStrategyTransaction(

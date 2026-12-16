@@ -30,7 +30,10 @@ import type {
   EarnVaultWithdrawQuoteProvider,
 } from "@sdp/earn/types";
 import { readStamp } from "@sdp/rpc/read-context";
-import type { JupiterLendMarket } from "@sdp/types/jupiter-lend-programs";
+import {
+  JUPITER_LEND_LIQUIDITY_PROGRAM_IDS,
+  type JupiterLendMarket,
+} from "@sdp/types/jupiter-lend-programs";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import {
   type AccountInfo,
@@ -43,12 +46,10 @@ import {
 import BN from "bn.js";
 import { fromAtoms, toAtoms } from "./amounts";
 import { SdpJupiterLendError } from "./errors";
-import { assertJupiterLendPlanPrograms, permittedJupiterLendPrograms } from "./guards";
+import { ATA_PROGRAM, assertJupiterLendPlanPrograms, permittedJupiterLendPrograms } from "./guards";
 import { type AdmittedMarket, LENDING_MARKETS } from "./markets";
 import { canJoinJupiterLendRead, jupiterLendConnection } from "./rpc";
 
-// biome-ignore lint/security/noSecrets: public Solana program address
-const ATA_PROGRAM = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
 // biome-ignore lint/security/noSecrets: public Solana program address
 const TOKEN_PROGRAM = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 const U64_MAX = new BN(1).ushln(64).subn(1);
@@ -214,28 +215,32 @@ function redemptionShares(value: string, market: AdmittedMarket): BN {
   return shares;
 }
 
-// getLendingTokenDetails rounds both rates from one 12-decimal exchange
-// price. The asset rate excludes its upper half-atom. The reciprocal includes
-// its lower half-atom. Use the tighter upper bound in program price units.
-function highestRedemptionPrice(assetsPerShare: BN, sharesPerAsset: BN, scale: BN) {
+function ceilDiv(numerator: BN, denominator: BN) {
+  return numerator.add(denominator).subn(1).div(denominator);
+}
+
+// The SDK rounds both rates from one 12-decimal price, including the
+// lower half-atom and excluding the upper. Inverting the reciprocal
+// reverses both inequalities. Intersect the two integer price ranges.
+function redemptionPriceBounds(assetsPerShare: BN, sharesPerAsset: BN, scale: BN) {
   const twiceScale = scale.muln(2);
-  const fromAssets = assetsPerShare
-    .muln(2)
-    .addn(1)
-    .mul(EXCHANGE_PRICE_PRECISION)
-    .subn(1)
-    .div(twiceScale);
-  const fromShares = twiceScale.mul(EXCHANGE_PRICE_PRECISION).div(sharesPerAsset.muln(2).subn(1));
-  const price = BN.min(fromAssets, fromShares);
-  if (
-    !price.mul(scale).divRound(EXCHANGE_PRICE_PRECISION).eq(assetsPerShare) ||
-    !scale.mul(EXCHANGE_PRICE_PRECISION).divRound(price).eq(sharesPerAsset)
-  )
+  const twiceAssets = assetsPerShare.muln(2);
+  const twiceShares = sharesPerAsset.muln(2);
+  const reciprocal = twiceScale.mul(EXCHANGE_PRICE_PRECISION);
+  const lowest = BN.max(
+    ceilDiv(twiceAssets.subn(1).mul(EXCHANGE_PRICE_PRECISION), twiceScale),
+    reciprocal.div(twiceShares.addn(1)).addn(1)
+  );
+  const highest = BN.min(
+    twiceAssets.addn(1).mul(EXCHANGE_PRICE_PRECISION).subn(1).div(twiceScale),
+    reciprocal.div(twiceShares.subn(1))
+  );
+  if (lowest.gt(highest))
     throw new SdpJupiterLendError(
       "PROGRAM_MISMATCH",
       "Jupiter Lend returned inconsistent exchange rates."
     );
-  return price;
+  return { lowest, highest };
 }
 
 export class JupiterLendVaultDirectClient
@@ -253,7 +258,8 @@ export class JupiterLendVaultDirectClient
   }
 
   sponsoredPrograms(cluster: SolanaCluster): readonly string[] {
-    return [...permittedJupiterLendPrograms(cluster)];
+    const liquidity = JUPITER_LEND_LIQUIDITY_PROGRAM_IDS[cluster];
+    return [...permittedJupiterLendPrograms(cluster), ...(liquidity ? [liquidity] : [])];
   }
 
   private async withConnection<T>(
@@ -322,16 +328,22 @@ export class JupiterLendVaultDirectClient
       withdrawableAssetsRaw
     );
     const scale = new BN(10).pow(new BN(details.decimals));
-    const price = highestRedemptionPrice(details.convertToAssets, details.convertToShares, scale);
-    const highestPayout = (shares: BN) => shares.mul(price).div(EXCHANGE_PRICE_PRECISION);
+    const price = redemptionPriceBounds(details.convertToAssets, details.convertToShares, scale);
+    const highestPayout = (shares: BN) => shares.mul(price.highest).div(EXCHANGE_PRICE_PRECISION);
     const estimate = (shares: BN) =>
       BN.min(shares.mul(details.convertToAssets).div(scale), highestPayout(shares));
     // Max inverts the same floored payout the quote checks against liquidity.
     const capacity = BN.min(withdrawableAssets, MAX_OPERATE_AMOUNT);
     const withdrawableShares = capacity.lt(MIN_OPERATE_AMOUNT)
       ? new BN(0)
-      : capacity.addn(1).mul(EXCHANGE_PRICE_PRECISION).subn(1).div(price);
-    return { estimate, highestPayout, withdrawableAssets, withdrawableShares };
+      : capacity.addn(1).mul(EXCHANGE_PRICE_PRECISION).subn(1).div(price.highest);
+    return {
+      estimate,
+      highestPayout,
+      lowestPrice: price.lowest,
+      withdrawableAssets,
+      withdrawableShares,
+    };
   }
 
   /**
@@ -432,6 +444,8 @@ export class JupiterLendVaultDirectClient
           return {
             sharesOut: fromAtoms(sharesOut, details.decimals),
             shareDecimals: details.decimals,
+            // Jupiter Lend rounds credited supply but charges no deposit fee.
+            providerFee: "0",
             blockingIssues: [],
           };
         }
@@ -602,10 +616,8 @@ export class JupiterLendVaultDirectClient
         ctx,
         "Quoting the Jupiter Lend withdrawal",
         async (connection) => {
-          const { estimate, highestPayout, withdrawableAssets } = await this.withdrawalAccounting(
-            connection,
-            market
-          );
+          const { estimate, highestPayout, lowestPrice, withdrawableAssets } =
+            await this.withdrawalAccounting(connection, market);
           const payout = highestPayout(shares);
           const display = (amount: BN) => `${fromAtoms(amount, market.decimals)} ${market.symbol}`;
           if (payout.lt(MIN_OPERATE_AMOUNT)) {
@@ -629,11 +641,28 @@ export class JupiterLendVaultDirectClient
               ? `Rounding could push the payout above the available ${available}. Try a smaller amount.`
               : `Jupiter Lend can pay out up to ${available} right now.`;
           }
-          return {
+          const quote = {
             assetsOut: fromAtoms(estimatedPayout, market.decimals),
             assetDecimals: market.decimals,
-            blockingIssues:
-              message === undefined ? [] : [{ code: "INSUFFICIENT_WITHDRAWAL_LIQUIDITY", message }],
+          };
+          if (message !== undefined) {
+            return {
+              ...quote,
+              blockingIssues: [{ code: "INSUFFICIENT_WITHDRAWAL_LIQUIDITY", message }],
+            };
+          }
+          // Allow a possible exit, but only call a remainder large enough
+          // when even the lowest compatible price clears Jupiter's minimum.
+          const minimumShares = ceilDiv(
+            MIN_OPERATE_AMOUNT.mul(EXCHANGE_PRICE_PRECISION),
+            lowestPrice
+          );
+          return {
+            ...quote,
+            // The direct redemption pays the converted assets in full.
+            providerFee: "0",
+            minimumRemainingShares: fromAtoms(minimumShares, market.decimals),
+            blockingIssues: [],
           };
         }
       );

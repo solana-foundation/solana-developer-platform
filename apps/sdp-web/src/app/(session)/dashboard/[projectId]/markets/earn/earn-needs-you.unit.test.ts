@@ -197,6 +197,16 @@ describe("earnNeedsYouItems", () => {
     );
   });
 
+  it.each(["SIGNING_REJECTED", "CUSTODY_EXECUTION_REFUSED"])(
+    "keeps an automatically stopped deposit visible after %s",
+    (code) => {
+      const deposit = failedDeposit({ error: { code, message: "Access was revoked" } });
+      expect(earnNeedsYouItems([deposit])).toMatchObject([
+        { operation: deposit, reason: "deposit_failed" },
+      ]);
+    }
+  );
+
   it("skips a deposit its owner cancelled, even when it ends failed", () => {
     const cancelled = failedDeposit({ cancelRequestedAt: "2026-11-12T00:01:00Z" });
     expect(earnNeedsYouItems([cancelled])).toEqual([]);

@@ -3,11 +3,20 @@ title: Wallet balances
 description: Per-wallet token balances with optional USD valuation via SDP.
 ---
 
-`GET /v1/payments/wallets/{walletId}/balances` returns a custody wallet's native **SOL** balance and every **SPL token** it holds, with raw and human-readable amounts, decimals, and a USD valuation where SDP has a price. SOL always comes first, as `token: "SOL"` with `mint: "So11111111111111111111111111111111111111112"`. Each token's balance is what the wallet's [associated token account](/docs/payments/concepts#associated-token-accounts) for that mint holds; tokens in any other token account are not counted. Zero balances are left out.
+`GET /v1/payments/wallets/{walletId}/balances` lists SOL and SPL token
+balances. Each row includes the raw amount, display amount, decimals and
+a USD value when a price is available.
+
+SOL comes first with `token: "SOL"` and mint
+`So11111111111111111111111111111111111111112`. For SPL tokens, only the
+[associated token account](/docs/payments/concepts#associated-token-accounts)
+counts. The list omits zero balances.
 
 ## Request
 
-`walletId` is the provider wallet ID: the `walletId` field from `GET /v1/wallets`, not the wallet's `id` (`cwlt_…`) or its address. The request needs an API key with `wallets.read`; a key limited to selected wallets reads only those.
+Use the provider's `walletId` from `GET /v1/wallets`. The SDP `id`
+(`cwlt_…`) and wallet address won't work here. Your key needs
+`wallets.read` and access to the wallet.
 
 <Tabs items={["curl", "TypeScript", "Java"]}>
 <Tab value="curl">
@@ -27,7 +36,9 @@ HttpRequest request = HttpRequest.newBuilder()
 </Tab>
 </Tabs>
 
-If SDP can't read the SOL balance or any token balance, the request returns `503` instead of partial or zero balances. To read state no older than a slot you already saw, pass `minimumSlot`; the response echoes it in `data.balanceReadContext.minimumSlot`.
+Set `minimumSlot` to read balances at or after a known slot. The response
+echoes it in `data.balanceReadContext.minimumSlot`. If a balance read
+fails, the endpoint returns `503` without partial results.
 
 ## Response shape
 

@@ -49,7 +49,7 @@ Open the strategy links to its record.
 positions, Available strategies and No longer offered. The project's own shelf
 (`holdingsShelfScope`) decides what counts: an open position in a strategy it no
 longer lists is withdraw only, listed under No longer offered and left out of In
-strategies, est. APY, earned to date and the overview's held rows
+strategies, est. APY, net earnings and the overview's held rows
 (`offShelfPositionIds`, `onShelfPositions`). Until that shelf reads, nothing
 leaves it, and Active positions keeps its loading rows so an off-shelf holding
 never shows there first. Stablecoins to deposit uses the same funding mints
@@ -80,9 +80,10 @@ say.
 
 Activity is `?tab=movements`: the slug, files and message keys keep `movements`,
 and a row is still a movement. `earn-movements.tsx` lists every movement newest
-first, 25 a page: Movement (token, Deposit or Withdrawal, strategy), Amount (a
-deposit negative, a withdrawal positive; the delivered amount once SDP verifies
-it, the one asked until then), Status (word and reason), Wallet and Created.
+first, 25 a page. It shows the movement, amount, status, wallet and timestamp.
+Only verified deliveries carry a sign. A swap shows the amount deposited
+without implying a wallet debit in that token. An open request shows its
+input. A completed movement without a verified amount shows a dash.
 On a phone only Movement and Amount show, so Amount carries the word and the
 whole reason.
 The word comes from `status` and `settlementOutcome` as SDP projects them
@@ -127,8 +128,10 @@ on the move, and the failure panel replaces the hero only when a first positions
 or wallets read failed. With Earn off it draws DvP's tiles and reads nothing
 from Earn; with DvP off it names no trade. Earnings come from the API's custody
 position summary on the first positions page, and wait on a settlement as
-Strategies' do (see Positions and balances). A negative net return displays as a
-loss. A holding off the shelf is in none of its figures but keeps the hero off
+Strategies' do (see Positions and balances). Both use `useNetEarningsStat`.
+It shows `≈$0.00` for a nonzero change under a cent in either direction and
+keeps the signed amount in the hint. Zero reads `$0.00`. A holding off the
+shelf is in none of its figures but keeps the hero off
 zero. Derivations live in `markets-overview.data.ts`, the tiles rule in
 `markets-overview-layout.ts` and the footprint in `markets-overview-frame.tsx`,
 both shared with the route skeleton.
@@ -167,17 +170,18 @@ positions read names the position, then leaves the URL; one this member can't
 act on opens nothing. The blocks: the state band, Position (the APY alone when
 nothing is held), Withdrawal requests, By wallet (more than one wallet), Details
 and Questions. A missing fact reads Not published yet or Could not read, never 0
-or a dash; Earned and Deposited, which the API withholds while a movement
+or a dash. Net earnings and Deposited, which the API withholds while a movement
 settles, read Waiting for settlement while one waits on its provider
 (`settlingStrategyKeys`). While a targeted read withholds the summary, Deposited
 sums the strategy's open positions' own `costBasis` (`withheldCostBasis`), which
 the summary's total equals, so it shows as soon as a deposit lands. Once Position
-and Deposited are visible, Earned says Updating until a full read states it.
+and Deposited are visible, Net earnings says Updating until the next full read.
 The summary counts a shared holding only once, even if two positions claim it.
-Position amounts show up to six decimal places (`formatPositionAmount`) so a
-balance of 1.999999 beside a deposit of 2.00 doesn't suggest a full cent lost.
-A negative return reads as Net change with its minus sign. Its hint explains
-how fees, rounding and changes in value affect the figure.
+Position amounts keep every significant digit (`formatTickerAmount`), so a
+balance of 1.999999 beside a deposit of 2.00 shows the exact difference.
+Net earnings and the wallet breakdown keep the signed token amount at full
+precision, including `−0.000001 USDC`. While balances refresh, withhold
+previous earnings from the summary hint, the position and its wallets.
 
 Withdrawal requests lists the strategy's custody requests only
 (`strategyRecordRequests`), each in the state the API last recorded
@@ -235,7 +239,9 @@ Questions promises a swap.
   (`earn-section-outcome.ts`, worded from the movement's word, as Activity's)
   takes the form's place, never a toast. A funding swap reads as the Route row:
   the quoted output, then the encoded deposit amount, both from the current
-  action's `terms.swap`; no swap fee row until the quote carries one. The
+  action's `terms.swap`. Pair estimated shares with the deposit amount from the
+  same terms. For swaps use `terms.swap.depositAmount` since the quoted output
+  can include tokens that stay in the wallet. Only show quoted fees. The
   fields come from `earn-transaction-fields.tsx`, which both sections share, so
   keep them free of deposit logic.
 - The withdraw section's From the position of lists each wallet that holds the
@@ -249,8 +255,9 @@ Questions promises a swap.
   (`earn-withdraw-summary.tsx`) draws the prepared route's rows: an instant
   exit's estimated proceeds and, only when enforced, its tolerance and
   minimum. Use discovery's `withdrawalSlippage` for current strategies and
-  the provider policy for older positions. Show gross token balances before
-  fees. Invalidate an unprepared Max when its share quantity or unit changes.
+  the provider policy for older positions. Label the available share value
+  separately from estimated proceeds. Invalidate an unprepared Max when its
+  share quantity or unit changes.
   A queued exit shows dates in UTC and labels missing dates as unknown.
 - A deposit's tolerance follows how it funds (`defaultDepositSlippageBps`):
   Jupiter's default for a swap, else `depositSlippage.defaultToleranceBps`,
@@ -273,9 +280,8 @@ Questions promises a swap.
   refusal clears stale approval and triggers a fresh wallet check. Failed
   checks block Review. The API rechecks at preparation and broadcast.
   Exits do not read eligibility.
-- `earn-movements.tsx` shows the amount asked until SDP verifies what was
-  delivered, and its Status word says which. Queue acceptance or Solana
-  submission never means payout.
+- Queue acceptance and Solana submission never establish a payout. The
+  Activity tab rules above apply to every history surface.
 - BFF routes under `src/app/api/dashboard/markets/earn` forward the five core
   endpoints, including single-position reads. Shared operation proxies live under `api/dashboard/operations`.
   Preserve project, environment, auth and idempotency headers through the seam.
@@ -360,7 +366,9 @@ message is safe to replace. A pending or uncertain provider outcome remains
 review and submission. An open custody review renews its action after 25
 seconds while visible. Use the same version-bound Refresh action as route
 selection and pause confirmation until the new terms arrive. Use the prepared
-fee entry to show the Solana network fee and payer. Account rent has its own row.
+fee entry to show the Solana network fee and payer. For an async-only wallet,
+the custody provider sets the fee and the source wallet pays it. Reserve the
+unavailable-quote label for missing quotes. Account rent has its own row.
 
 Definitively failed submissions stay terminal. A new intent needs a new
 deposit or withdrawal request.
@@ -429,10 +437,24 @@ request with its key and refuses to send one the browser can't keep). A lost
 response retries the same request and exact signed bytes. Wire amounts stay
 fixed across an ambiguous retry, Max's included; live quotes and balances cannot
 change the retained request. Do not prepare another transaction because an RPC read
-is missing or a signature expired. Show cancellation only when the API returns
-`canCancel: true`. It discards an unsubmitted preparation. Once `/submit` has
-been accepted, cancellation and refresh stay unavailable. Cancellation never
-revokes an onchain transaction or a provider withdrawal request.
+is missing or a signature expired. After an accepted submit, refresh stays
+unavailable. Show Cancel only with `canCancel: true` and management authority.
+Before submission, Cancel discards the preparation. For async custody,
+Cancel requests best-effort cancellation before dispatch or during pending approval. When `cancelRequestedAt`
+is set, remove the approval prompt and keep polling the same operation until
+it ends. A request can still settle. Cancel does not revoke a landed transaction
+or cancel an onchain withdrawal request.
+
+The API deploys first and omits hidden quote details for dashboard sessions.
+The proxy also strips them so older tabs stay readable when the API starts
+returning them again. List and detail reads request `custody-deadline` in
+`sdp-operation-features`.
+For `sign_in_provider`, show `nextAction.expiresAt` in the viewer's time zone. Earn
+allows 24 hours from accepted submit, or five minutes for swap-funded deposits.
+After the deadline, stop prompting for approval. Keep polling through
+`CUSTODY_APPROVAL_EXPIRED` with `wait`. Never offer a replacement on timeout.
+The input blockhash does not determine the provider approval deadline.
+
 
 ## Positions and balances
 
@@ -538,10 +560,17 @@ report is stated as a gap, never an invented or zero figure.
 
 An amount in the strategy's own share mint reads as shares
 (`formatShareAmount`); every other mint formats as itself, never as shares.
-A review (its rows, a section's summary and the route cards) states amounts
-in the units of the button that sends them (`formatReviewAmount`): a token
-quantity to six places, never dollars to the cent, which would read 0.994999
-USDC as $0.99 and hide the tolerance. Lists and totals keep dollars.
+Keep every significant digit in token and share amounts, including balances,
+reviews, Activity and confirmations. Only aggregate USD valuations and USD
+fields use cents. A withdrawal's token input sizes the redemption. Review
+shows shares and estimated proceeds. Keep network fees, rent and queue
+discounts separate.
+
+The stored quote retains `terms.providerFee` and `terms.minimumRemainingShares`.
+Review omits both. Only an explicit zero fee means No fee. A positive estimate
+already factors into shares or proceeds. A partial exit may leave fewer shares
+than the selected route currently accepts. Never resize the withdrawal.
+
 Only statuses `isSdpProgressOperationStatus` (`@sdp/types/operations`) names
 pulse; provider settlement can take days and stays still.
 

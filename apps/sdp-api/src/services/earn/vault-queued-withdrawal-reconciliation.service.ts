@@ -36,6 +36,7 @@ import {
 import { mapSettledWithConcurrency } from "@/lib/concurrency";
 import { getLogger } from "@/runtime/logger";
 import { logEvent } from "@/runtime/money-path-events";
+import { asyncCustodySignatures } from "@/services/custody/signing/async-transaction-receipt";
 import {
   resolveVaultParRedemptionClient,
   resolveVaultQueuedWithdrawClient,
@@ -48,6 +49,7 @@ import {
   unchangedEarnRecoveryState,
 } from "@/services/earn/vault-recovery-observation";
 import type { Env } from "@/types/env";
+import { custodyRecoverySignatures, legacyCustodySignatures } from "./async-custody-observation";
 
 const ACTION_BATCH_SIZE = 128;
 const ACTION_RECOVERY_CONCURRENCY = 4;
@@ -160,7 +162,8 @@ function proveExpiredActions(
   environment: SdpEnvironment,
   rows: readonly EarnVaultWithdrawalRequestActionRow[],
   statuses: ReadonlyArray<SignatureStatusInfo | null>,
-  height: ChainHeight
+  height: ChainHeight,
+  providerSignatures: ReadonlySet<string>
 ): Promise<{ statuses: Array<SignatureStatusInfo | null>; unproven: Set<number> }> {
   return proveExpiredAbsence(
     rpc,
@@ -168,7 +171,7 @@ function proveExpiredActions(
     statuses,
     height,
     (row, index) =>
-      awaitsChain(row, statuses[index])
+      awaitsChain(row, statuses[index]) && !providerSignatures.has(row.signature)
         ? {
             // SAFETY: an action row stores the base58 signature of the owner-signed transaction
             // SDP verified at submit, the same value the batch status read sent.
@@ -203,13 +206,19 @@ async function readActionExpiry(
   environment: SdpEnvironment,
   rows: readonly EarnVaultWithdrawalRequestActionRow[],
   statuses: Array<SignatureStatusInfo | null>,
-  stats: QueueReconciliationStats
+  stats: QueueReconciliationStats,
+  providerSignatures: ReadonlySet<string>
 ): Promise<{
   statuses: Array<SignatureStatusInfo | null>;
   heightFor: (index: number) => bigint | null;
 }> {
   const unjudged = { statuses, heightFor: () => null };
-  if (!rows.some((row, index) => awaitsChain(row, statuses[index]))) return unjudged;
+  if (
+    !rows.some(
+      (row, index) => awaitsChain(row, statuses[index]) && !providerSignatures.has(row.signature)
+    )
+  )
+    return unjudged;
   let height: ChainHeight;
   try {
     height = await getChainHeight(rpc, "finalized");
@@ -221,11 +230,21 @@ async function readActionExpiry(
     );
     return unjudged;
   }
-  const expiry = await proveExpiredActions(rpc, environment, rows, statuses, height);
+  const expiry = await proveExpiredActions(
+    rpc,
+    environment,
+    rows,
+    statuses,
+    height,
+    providerSignatures
+  );
   if (expiry.unproven.size > 0) stats.errors += 1;
   return {
     statuses: expiry.statuses,
-    heightFor: (index) => (expiry.unproven.has(index) ? null : height.blockHeight),
+    heightFor: (index) =>
+      expiry.unproven.has(index) || providerSignatures.has(rows[index].signature)
+        ? null
+        : height.blockHeight,
   };
 }
 
@@ -353,11 +372,31 @@ async function reconcileActions(
     return;
   }
 
-  const expiry = await readActionExpiry(rpc, environment, candidates, statuses, stats);
+  const { providerSignatures, legacySignatures } = await custodyRecoverySignatures(
+    env,
+    candidates.flatMap((row, index) =>
+      awaitsChain(row, statuses[index])
+        ? [{ organizationId: row.organization_id, signature: row.signature }]
+        : []
+    )
+  );
+  const expiry = await readActionExpiry(
+    rpc,
+    environment,
+    candidates,
+    statuses,
+    stats,
+    providerSignatures
+  );
   const observations = new Map<string, ActionRecoveryObservation>(
     candidates.map((row, index) => [
       row.id,
-      { row, status: expiry.statuses[index] ?? null, height: expiry.heightFor(index) },
+      {
+        row,
+        status: expiry.statuses[index] ?? null,
+        height: expiry.heightFor(index),
+        observeOnly: legacySignatures.has(row.signature),
+      },
     ])
   );
   const db = getDb(env);
@@ -380,6 +419,7 @@ interface ActionRecoveryObservation {
   row: EarnVaultWithdrawalRequestActionRow;
   status: SignatureStatusInfo | null;
   height: bigint | null;
+  observeOnly: boolean;
 }
 
 async function reconcileClaimedActions(
@@ -406,6 +446,7 @@ async function reconcileClaimedActions(
           rpc,
           // A saved miss cannot count as a later observation after another
           // worker records the first absence or changes this action's state.
+          observeOnly: observed.observeOnly,
           currentHeight: unchangedEarnRecoveryState(observed.row, actionRow)
             ? observed.height
             : null,
@@ -495,7 +536,12 @@ export async function reconcileAction(
   ledger: QueueLedger,
   actionRow: EarnVaultWithdrawalRequestActionRow,
   status: SignatureStatusInfo | null,
-  chain: { rpc: HistoryRpc; currentHeight: bigint | null; observationTimeoutMs?: number }
+  chain: {
+    rpc: HistoryRpc;
+    currentHeight: bigint | null;
+    observationTimeoutMs?: number;
+    observeOnly?: boolean;
+  }
 ): Promise<"advanced" | "failed" | "rebroadcast" | "unchanged"> {
   // A current release may affect a replacement at the same owner PDA. Keep
   // older financial history isolated while that accepted action can execute.
@@ -549,6 +595,15 @@ export async function reconcileAction(
     return "unchanged";
   }
 
+  if (chain.currentHeight === null) return "unchanged";
+  // A batched provider-owned signature already received a null height. Single-action
+  // callers still need to classify the signature before considering expiry.
+  const request = { organizationId: actionRow.organization_id, signature: actionRow.signature };
+  if (
+    chain.observeOnly === undefined &&
+    (await asyncCustodySignatures(env, [request])).has(actionRow.signature)
+  )
+    return "unchanged";
   if (actionRow.status === "confirmed") return "unchanged";
   if (actionRow.status !== "requested" && actionRow.status !== "submitted") return "unchanged";
   if (
@@ -570,8 +625,8 @@ export async function reconcileAction(
     // durable recovery queue merely because signature history was incomplete.
     return recoverExpiredUnknownAction(env, ledger, actionRow, chain.rpc);
   }
-  if (chain.currentHeight === null) return "unchanged";
-
+  if (chain.observeOnly ?? (await legacyCustodySignatures(env, [request])).has(actionRow.signature))
+    return "unchanged";
   await broadcastVaultTransaction({
     deadline: createVaultDeadline(),
     bytes: Uint8Array.from(Buffer.from(actionRow.signed_transaction, "base64")),
@@ -797,14 +852,7 @@ async function recoverAbsentCreation(
   request: EarnVaultWithdrawalRequestRow,
   rpc: HistoryRpc
 ): Promise<"advanced" | "failed" | "unchanged"> {
-  const transaction = await rpc
-    // SAFETY: the durable signature came from the verified signed intent.
-    .getTransaction(actionRow.signature as Signature, {
-      commitment: "finalized",
-      encoding: "json",
-      maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
-    })
-    .send();
+  const transaction = await finalizedQueueTransaction(rpc, actionRow.signature);
   if (transaction !== null) {
     if (transaction.meta === null || transaction.meta.err === undefined) {
       throw new Error(
@@ -857,20 +905,30 @@ async function failAction(
   });
 }
 
+/** A foreign receipt proves neither a closing event nor a failed or absent creation. */
+async function finalizedQueueTransaction(
+  rpc: HistoryRpc,
+  signature: string
+): Promise<RawTransactionResponse | null> {
+  const transaction = await rpc
+    // SAFETY: the signature comes from a verified intent or finalized address history.
+    .getTransaction(signature as Signature, {
+      commitment: "finalized",
+      encoding: "json",
+      maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
+    })
+    .send();
+  if (transaction !== null && transaction.transaction?.signatures?.[0] !== signature)
+    throw new Error("Queued withdrawal receipt does not match the requested signature");
+  return transaction;
+}
+
 async function transactionObservation(
   rpc: HistoryRpc,
   signature: string,
   observed?: RawTransactionResponse
 ): Promise<{ logs: readonly string[] | null; blockTime: string | null } | null> {
-  const transaction =
-    observed ??
-    (await rpc
-      .getTransaction(signature as Signature, {
-        commitment: "finalized",
-        encoding: "json",
-        maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
-      })
-      .send());
+  const transaction = observed ?? (await finalizedQueueTransaction(rpc, signature));
   if (
     transaction === null ||
     transaction.meta === null ||

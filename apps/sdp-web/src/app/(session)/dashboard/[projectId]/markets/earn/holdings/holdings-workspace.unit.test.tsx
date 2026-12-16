@@ -120,7 +120,7 @@ const mocks = vi.hoisted(() => ({
       }>
     | undefined,
   livePositionTokenValue: "125.25" as string | undefined,
-  // The read's portfolio summary, behind earned to date.
+  // The read's portfolio summary, behind net earnings.
   positionSummary: undefined as EarnCorePositionSummary | undefined,
   // The last certified summary a targeted read carries while it withholds its own.
   positionLastCertifiedSummary: undefined as EarnCorePositionSummary | undefined,
@@ -798,10 +798,10 @@ function summaryFigure(): string | undefined {
   return label.nextElementSibling?.textContent ?? undefined;
 }
 
-/** What earned to date shows: its figure, or its placeholder's words while it refreshes. */
+/** What net earnings shows: its figure, or its placeholder's words while it refreshes. */
 function earnedReading(): string | undefined {
-  const reading = screen.getByText("earned to date").closest("div");
-  if (!reading) throw new Error("Expected the earned to date reading");
+  const reading = screen.getByText("net earnings").closest("div");
+  if (!reading) throw new Error("Expected the net earnings reading");
   return reading.firstElementChild?.textContent ?? undefined;
 }
 
@@ -936,11 +936,11 @@ describe("EarnHoldingsWorkspace", () => {
     await observe(coreOperation("submitted"));
     expect(mocks.refreshPositions).not.toHaveBeenCalled();
     expect(mocks.refreshWalletBalances).not.toHaveBeenCalled();
-    expect(within(livePositionRow()).getByText("$125.25")).toBeTruthy();
+    expect(within(livePositionRow()).getByText("125.25 USDC")).toBeTruthy();
     await observe(coreOperation("completed"));
     expect(mocks.refreshPositions).toHaveBeenCalledWith(["core-movement"]);
     expect(mocks.refreshWalletBalances).toHaveBeenCalledWith(101, ["cwlt_live"]);
-    expect(screen.queryByText("$225.25")).toBeNull();
+    expect(screen.queryByText("225.25 USDC")).toBeNull();
     await observe(coreOperation("completed"));
     expect(mocks.refreshPositions).toHaveBeenCalledTimes(1);
   });
@@ -1266,7 +1266,7 @@ describe("EarnHoldingsWorkspace", () => {
       "Includes 2,000 wYLDS"
     );
     expect(residualRow.querySelector("[data-earn-vault-balance-value]")?.textContent).toBe(
-      "$2,000.00"
+      "2,000 USDC"
     );
     expect(within(residualRow).queryByRole("button", { name: "Withdraw" })).toBeNull();
     // Its vault is off the shelf: listed under No longer offered, out of In strategies.
@@ -1313,7 +1313,7 @@ describe("EarnHoldingsWorkspace", () => {
         .map((header) => header.textContent)
     ).toEqual(["Strategy", "Your position", "APY", "TVL", "Liquidity", "Actions"]);
     expect(within(instantRow).getByText("$12.3M")).toBeTruthy();
-    expect(within(instantRow).getAllByRole("cell")[1]?.textContent).toBe("$125.25");
+    expect(within(instantRow).getAllByRole("cell")[1]?.textContent).toBe("125.25 USDC");
 
     const delayedRow = screen.getByText("Veda Treasury Fund").closest("tr");
     if (!delayedRow) throw new Error("Expected the delayed strategy row");
@@ -1582,11 +1582,7 @@ describe("EarnHoldingsWorkspace", () => {
     expect(screen.getByText("stablecoins to deposit").previousElementSibling?.textContent).toBe(
       "$40.00"
     );
-    expect(
-      screen.getByLabelText(
-        "USD stablecoins that can fund a strategy directly or through a Mainnet swap."
-      )
-    ).toBeTruthy();
+    expect(screen.getByLabelText("USD stablecoins you can deposit into a strategy.")).toBeTruthy();
     expect(screen.queryByText("$1,040.00")).toBeNull();
   });
 
@@ -1673,36 +1669,45 @@ describe("EarnHoldingsWorkspace", () => {
     expect(screen.getByRole("heading", { name: "In strategies" })).toBeTruthy();
     expect(screen.getByText("est. APY")).toBeTruthy();
     expect(screen.getByText("stablecoins to deposit")).toBeTruthy();
-    expect(screen.getByText("earned to date")).toBeTruthy();
+    expect(screen.getByText("net earnings")).toBeTruthy();
   });
 
-  it("holds only earned to date while the API withholds it after a settlement", () => {
+  it("keeps a sub-cent change in the net earnings hint and the balance unchanged", () => {
+    mocks.positionSummary = liveStrategySummary("-0.000001", "125.250001");
+    renderWorkspace();
+
+    expect(earnedReading()).toBe("≈$0.00");
+    expect(screen.getByRole("button", { name: /Net earnings are −\$0\.000001\./ })).toBeDefined();
+    expect(summaryFigure()).toBe("$125.25");
+  });
+
+  it("holds only net earnings while the API withholds them after settlement", () => {
     // The API states the live value and cost basis but withholds earned for 30 s after a
     // movement settles.
     mocks.positionSummary = liveStrategySummary(null);
     renderWorkspace();
 
-    const earned = screen.getByText("earned to date").closest("div");
-    if (!earned) throw new Error("Expected the earned to date reading");
+    const earned = screen.getByText("net earnings").closest("div");
+    if (!earned) throw new Error("Expected the net earnings reading");
     expect(within(earned).getByRole("status").textContent).toBe("Updating balance…");
     // In strategies, APY and cash never wait on earned.
     expect(summaryFigure()).toBe("$125.25");
     expect(section("In strategies").querySelectorAll('[role="status"]')).toHaveLength(1);
   });
 
-  it("holds earned to date while a targeted read withholds a summary read mid-deposit", () => {
+  it("holds net earnings while a targeted read withholds a summary read mid-deposit", () => {
     // A poll landed while the deposit settled, so the last certified summary has no cost basis;
     // the deposit's targeted read then withholds the summary until the next full read.
     mocks.positionLastCertifiedSummary = liveStrategySummary(null, null);
     renderWorkspace();
 
-    const earned = screen.getByText("earned to date").closest("div");
-    if (!earned) throw new Error("Expected the earned to date reading");
+    const earned = screen.getByText("net earnings").closest("div");
+    if (!earned) throw new Error("Expected the net earnings reading");
     expect(within(earned).getByRole("status").textContent).toBe("Updating balance…");
     expect(summaryFigure()).toBe("$125.25");
   });
 
-  it("holds earned to date from a read mid-deposit until a read after the deposit", async () => {
+  it("holds net earnings from a read mid-deposit until a read after the deposit", async () => {
     // A poll landed while SDP confirmed a deposit, so the read states no cost basis for its
     // strategy. Unexplained, that reads as unavailable.
     const midDeposit = liveStrategySummary(null, null);
@@ -1729,10 +1734,10 @@ describe("EarnHoldingsWorkspace", () => {
     mocks.positionSummary = liveStrategySummary("0.25");
     mocks.positionLastCertifiedSummary = undefined;
     view.rerender(workspaceElement());
-    expect(earnedReading()).toBe("$0.25");
+    expect(earnedReading()).toBe("+$0.25");
   });
 
-  it("holds earned to date after a deposit fails until the next read", async () => {
+  it("holds net earnings after a deposit fails until the next read", async () => {
     // A failed deposit starts no settlement refresh, so the read from before it waits on the
     // next poll rather than reading as unavailable.
     mocks.positionSummary = liveStrategySummary(null, null);
@@ -1750,10 +1755,10 @@ describe("EarnHoldingsWorkspace", () => {
 
     mocks.positionSummary = liveStrategySummary("0.25");
     view.rerender(workspaceElement());
-    expect(earnedReading()).toBe("$0.25");
+    expect(earnedReading()).toBe("+$0.25");
   });
 
-  it("leaves earned to date unavailable once a withdrawal waits on its provider", async () => {
+  it("leaves net earnings unavailable once a withdrawal waits on its provider", async () => {
     mocks.positionSummary = liveStrategySummary(null, null);
     renderWorkspace();
     await observe(liveExit({ status: "submitted" }));
@@ -1800,7 +1805,7 @@ describe("EarnHoldingsWorkspace", () => {
     mocks.positionsError = true;
     renderWorkspace();
 
-    expect(within(livePositionRow()).getByText("$125.25")).toBeTruthy();
+    expect(within(livePositionRow()).getByText("125.25 USDC")).toBeTruthy();
     expect(within(livePositionRow()).getByText("Last verified balance")).toBeTruthy();
     expect(livePositionRow().querySelector('[data-earn-vault-balance="stale"]')).toBeTruthy();
 
@@ -1888,7 +1893,7 @@ describe("EarnHoldingsWorkspace", () => {
     // the one readable value appears only as that position's own balance,
     // never as a wallet or summary total.
     expect(screen.getAllByText("Live value unavailable").length).toBeGreaterThan(0);
-    const readableValues = screen.getAllByText("$5.25");
+    const readableValues = screen.getAllByText("5.25 USDC");
     expect(readableValues.length).toBeGreaterThan(0);
     expect(readableValues.every((el) => el.closest("[data-earn-vault-balance]") !== null)).toBe(
       true
@@ -1965,7 +1970,7 @@ describe("EarnHoldingsWorkspace", () => {
     expect(within(row).getByText("Steakhouse USDC")).toBeTruthy();
     // Beside the name, or under the amount in a narrow container.
     expect(within(row).getAllByText("Deposit failed")).toHaveLength(2);
-    expect(within(row).getByText("400.00 USDC")).toBeTruthy();
+    expect(within(row).getByText("400 USDC")).toBeTruthy();
     expect(within(row).getByText("The wallet was short of SOL for the fee.")).toBeTruthy();
 
     // The next read carries the retry, so the failure leaves without a reload.

@@ -45,12 +45,13 @@ export function registerCustodyAdministrationPaths(registry: OpenAPIRegistry) {
     summary: "List this wallet's Fireblocks proposals",
     operationId: "listFireblocksProposals",
     description:
-      "Dashboard administrators only. Lists signing requests or native transfers for an exact project wallet, 20 per page. Pending status reads are throttled to 15 seconds per proposal; unavailable provider reads preserve the last known state. Independent background reconciliation is scheduled every 30 seconds for transfers and signing requests, without resuming timed-out signing. Sign-only requests retain their original signing deadline; reconciliation requests cancellation after that deadline and withholds late signatures. Native-transfer approvals have no age-based expiry. canCancel comes from the recorded proposal stage. No Solana RPC is used.",
+      "Lists a wallet's signing requests or native transfers for dashboard admins. Results show the last known state if Fireblocks is unavailable. Use `canCancel` to check whether you can request cancellation.",
     security: [{ clerkBearerAuth: [] }],
     request: { query: listFireblocksProposalsSchema },
     responses: {
       200: {
-        description: "Proposal page",
+        description:
+          "Up to 20 proposals. Signing requests keep their original deadline. Native transfers don't expire by age.",
         content: jsonContent(
           z.object({
             data: z.object({
@@ -70,7 +71,7 @@ export function registerCustodyAdministrationPaths(registry: OpenAPIRegistry) {
     summary: "Request cancellation of a Fireblocks proposal",
     operationId: "cancelFireblocksProposal",
     description:
-      "Dashboard administrators only. Checks project and wallet access before idempotency replay. Uses the proposal's stored connection, vault and external ID, including when execution is disabled. Acknowledgement is not confirmed cancellation: Fireblocks can still complete a racing transfer. A locally cancelled signing request cannot deliver a late signature. Unknown outcomes remain pending; inspect the final status before replacing a transaction.",
+      "Requests cancellation in Fireblocks for a dashboard admin. A transfer can still complete while cancellation is pending. Check the final status before replacing it.",
     security: [{ clerkBearerAuth: [] }],
     request: {
       params: cancelFireblocksProposalParams,
@@ -81,7 +82,8 @@ export function registerCustodyAdministrationPaths(registry: OpenAPIRegistry) {
     },
     responses: {
       200: {
-        description: "Cancellation acknowledgement and last known proposal state",
+        description:
+          "Acknowledges the request. SDP withholds late signatures for locally cancelled signing requests.",
         content: jsonContent(
           z.object({
             data: z.object({
@@ -104,10 +106,7 @@ export function registerCustodyPaths(registry: OpenAPIRegistry) {
     summary: "Create wallet",
     operationId: "createWallet",
     description:
-      "Provisions a new wallet under exactly one provider account: SDP's Managed account for `provider`, or the Custody Connection named by `connectionId`. A body naming both, or neither, is rejected with `400`. A Managed wallet's response carries no `custodyConnectionId`; a BYOK wallet's carries its Connection.\n\n" +
-      "With an `Idempotency-Key`, SDP never records a second wallet for one key: a retry returns the wallet an earlier attempt recorded, even after the 24-hour key window. A provider that accepts a request id also receives one derived from the key.\n\n" +
-      "On a provider that dedupes on the request id, a `5xx` is not stored: a same-key retry runs again and gets back the wallet the first attempt made, even when SDP failed to record it, for as long as the provider keeps the request id (permanently, or for 24 hours; the Idempotency guide lists each provider). On any other provider a failure is stored as a `503`, and a new key is a new provider request. A `503` can mean the provider created the wallet before the error. With a provider that accepts no request id, a failure that left no SDP wallet row makes even the same key a new provider request after 24 hours. Before any retry after an ambiguous failure, whatever the key, check `GET /v1/wallets` and, if the wallet is not there, the provider account.\n\n" +
-      "The provider request id and the recorded-wallet lookup both include the credential. After an API key rotation, once the key's 24-hour record has expired, the same key under the new credential is a new provider request and can create a second wallet: list wallets with `GET /v1/wallets` and check the provider account before retrying a create.",
+      "Creates a wallet with a managed provider or your custody connection. Set exactly one of `provider` or `connectionId`. Check [retry rules](/docs/developing-with-sdp/idempotency#creating-wallets) before retrying a timeout.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: walletCreateKeyHeaders,
@@ -121,10 +120,13 @@ export function registerCustodyPaths(registry: OpenAPIRegistry) {
         description: "Wallet created",
         content: jsonContent(custodyWalletResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 404, 409, 422, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 404, 409, 422, 500, 503], {
+        400: "Choose either a managed provider or a custody connection.",
+        503: "The provider may have created the wallet. Check `GET /v1/wallets` and the provider account before retrying, even if you reuse the key.",
+      }),
       403: {
         description:
-          "Forbidden: the caller lacks the route's action or the API key is wallet-scoped, or the provider account was refused. A refusal's details.reason names the failed check: custody_mode_not_allowed when provider names a Managed provider in a Production project (Production is BYOK only: create the wallet in a Custody Connection with connectionId), custody_provider_not_in_release_channel, or provider_not_entitled.",
+          "For `custody_mode_not_allowed`, use `connectionId` in Production. Check provider access for `custody_provider_not_in_release_channel` or `provider_not_entitled`.",
         content: jsonContent(errorResponseSchema),
       },
     },
@@ -137,7 +139,7 @@ export function registerCustodyPaths(registry: OpenAPIRegistry) {
     summary: "List wallets",
     operationId: "listWallets",
     description:
-      "Lists active Managed wallets and active wallets under active Custody Connections, oldest first. Provider narrows the list to one custody provider.",
+      "Lists active wallets, oldest first. Wallets on inactive custody connections are excluded.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: z.object({
@@ -162,7 +164,7 @@ export function registerCustodyPaths(registry: OpenAPIRegistry) {
     summary: "Aggregate wallet balances",
     operationId: "aggregateWalletBalances",
     description:
-      "Aggregates tracked balances for active wallets under the same owner-aware inclusion rules as the wallet list, without exposing one aggregate-level owner or runtime-admission value. Returns 503 if any included wallet balance cannot be read, rather than returning an incomplete total.",
+      "Totals the tracked balances of active wallets visible to you. If any balance is unavailable, the request returns 503 rather than returning an incomplete total.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: z.object({
@@ -185,7 +187,7 @@ export function registerCustodyPaths(registry: OpenAPIRegistry) {
     summary: "Check signer via simulated memo transaction",
     operationId: "checkWalletSigner",
     description:
-      "Signs a server-authored memo transaction with the named wallet, verifies the signature, and simulates the transaction. Authorize transaction signing in the custody provider's policy and complete any approval within the bounded signing window (75 seconds by default, capped at 90). Timeout triggers best-effort cancellation of a provider-side signing proposal, not confirmation that the proposal was cancelled. Nothing is broadcast and no sponsorship is spent. The wallet is the only readonly signer and the request cannot supply memo text.",
+      "Asks the provider to sign a test memo, verifies the signature and simulates the transaction. Nothing is broadcast and no sponsorship is spent. Approve within 75 seconds by default, up to 90 seconds.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,
@@ -199,7 +201,9 @@ export function registerCustodyPaths(registry: OpenAPIRegistry) {
         description: "Signer check verified in simulation",
         content: jsonContent(custodySignerCheckResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 429, 500, 502, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 429, 500, 502, 503], {
+        400: "For `async_custody_required`, choose a wallet that supports synchronous signing. Check its signing policy. After a timeout, confirm cancellation with the provider.",
+      }),
     },
   });
 
@@ -210,7 +214,7 @@ export function registerCustodyPaths(registry: OpenAPIRegistry) {
     summary: "Get wallet by ID",
     operationId: "getWalletById",
     description:
-      "Returns active wallet metadata, exact Config or Connection ownership, runtime execution admission, Provider, public key, and by default the current SOL balance. If the balance read fails, returns 503 instead of a zero balance. Set includeBalance=false for a metadata-only read.",
+      "Returns the wallet's provider, public key, signing availability and SOL balance. Set `includeBalance=false` to skip the balance lookup.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -229,7 +233,9 @@ export function registerCustodyPaths(registry: OpenAPIRegistry) {
         description: "Wallet details",
         content: jsonContent(custodyWalletByIdResponse),
       },
-      ...errorResponses(errorResponseSchema, [401, 403, 404, 409, 500, 503]),
+      ...errorResponses(errorResponseSchema, [401, 403, 404, 409, 500, 503], {
+        503: "The SOL balance is unavailable. Retry with `includeBalance=false` if you only need metadata.",
+      }),
     },
   });
 
@@ -239,8 +245,7 @@ export function registerCustodyPaths(registry: OpenAPIRegistry) {
     tags: ["Wallets"],
     summary: "Update wallet",
     operationId: "updateWallet",
-    description:
-      "Updates the display label of an active wallet under its exact Config or Connection owner.",
+    description: "Changes the display label of an active wallet.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({

@@ -221,15 +221,23 @@ export const custodyWalletByIdResponseSchema = z
       .extend({
         providerPolicy: z
           .object({
-            status: z.enum(PROVIDER_POLICY_STATUSES),
+            status: z
+              .enum(PROVIDER_POLICY_STATUSES)
+              .describe(
+                "`present` indicates a matching policy. `missing` means none matched or a transfer rule allows transfers without approvers. `unknown` means the check is unavailable or stale."
+              ),
             reason: z.enum(PROVIDER_POLICY_REASONS),
-            checkedAt: isoDateTimeSchema.nullable(),
+            checkedAt: isoDateTimeSchema
+              .nullable()
+              .describe(
+                "Checks run within about a minute, then hourly. Results older than two hours are stale."
+              ),
           })
           .optional()
           .openapi({
             [CUSTODY_MODE_GATE]: "byok",
             description:
-              "Advisory policy presence for supported BYOK wallets. present means a provider policy attached to the wallet, or a native Transfer rule covering its vault and supported assets, was observed; it does not verify policy strength, initiators, limits or permission to sign. missing means a successful read found no matching policy, or a matching Transfer rule that allows transfers without approvers, whether alone or beside a gated rule. unknown covers denied access, provider failures, unsupported responses, unchecked wallets, replaced credentials and observations older than two hours. Checks run within about a minute, then hourly. This does not block signing. Omitted for managed custody.",
+              "Advisory BYOK policy check. A detected policy doesn't guarantee signing permission or adequate limits. Missing or unknown status doesn't block signing.",
           }),
         provider: orgCustodyProviderSchema.openapi({
           description: "Wallet signing provider.",

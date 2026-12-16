@@ -47,7 +47,6 @@ import {
   partnerDepositLimitExceeded,
 } from "@/lib/errors";
 import { assertCallerWalletInScope } from "@/lib/money-admission";
-import { success } from "@/lib/response";
 import { type AuthorizeInput, getAuthorized } from "@/middleware/authorize";
 import {
   getIdempotencyFingerprint,
@@ -63,6 +62,7 @@ import { type AppContext, requireEarnStrategyForCaller } from "@/routes/earn/con
 import { assertVaultDepositAdmissible } from "@/routes/earn/handlers/admission";
 import { resolveDepositSwapRequest } from "@/routes/earn/handlers/shared";
 import { resolveEarnCustodyWallet } from "@/routes/earn/wallet-scope";
+import { operationSuccess } from "@/routes/operations/response";
 import { logVendorCallFailure } from "@/runtime/vendor-calls";
 import {
   CustodyRuntimeTargets,
@@ -266,6 +266,7 @@ async function preparedTransactionAction(
   source: EarnStrategySource,
   built: WalletBuiltTransaction | PreparedQueuedStrategyTransaction,
   terms: OperationTerms,
+  fee: VaultFeeMode | undefined,
   kind: "earn.strategy_transaction" | "earn.queued_transaction"
 ): Promise<PreparedOperationAction> {
   const { transaction, lastValidBlockHeight, feeMode } =
@@ -280,6 +281,12 @@ async function preparedTransactionAction(
           lastValidBlockHeight: built.last_valid_block_height,
           feeMode: built.fee_mode,
         };
+  // The provider sets compute pricing and can add instructions after approval.
+  // Pricing SDP's input message would understate the wallet's liability.
+  if (fee?.kind === "provider-executed") {
+    terms.fees = null;
+    return { nextAction: { type: "submit" }, terms, buildRef: { kind, id: built.id } };
+  }
   const startedAt = Date.now();
   try {
     const { fee } = await getTransactionNetworkFee(
@@ -373,6 +380,7 @@ async function prepareDepositAction(
   );
   if (swap === null) assertStrategyTokenAmount(intent.amount, "deposit");
   const policy = earnDepositSlippagePolicy(provider, actor.environment, strategy.host_cluster);
+  const signing = await strategySigning(c, resolved, "earn.deposit", provider, swap !== null);
   const result = await buildWalletDepositTransaction(c.env, {
     ...context,
     provider,
@@ -389,7 +397,7 @@ async function prepareDepositAction(
     label: strategy.name,
     amount: intent.amount.value,
     slippageBps: intent.slippageBps ?? policy?.defaultToleranceBps ?? DEFAULT_DEPOSIT_SLIPPAGE_BPS,
-    ...(await strategySigning(c, resolved, "earn.deposit", provider, swap !== null)),
+    ...signing,
     swap: swap ?? undefined,
   });
   const terms = emptyTerms();
@@ -401,11 +409,19 @@ async function prepareDepositAction(
       depositAmount: { mint: tokenMint, value: result.built.amount_requested },
     };
   }
+  if (result.quote?.providerFee !== undefined)
+    terms.providerFee = { mint: tokenMint, value: result.quote.providerFee };
   if (result.quote !== undefined)
     terms.estimate = { mint: strategy.share_mint, value: result.quote.sharesOut };
   if (result.built.min_shares_out !== null)
     terms.minimum = { mint: strategy.share_mint, value: result.built.min_shares_out };
-  return preparedTransactionAction(source, result.built, terms, "earn.strategy_transaction");
+  return preparedTransactionAction(
+    source,
+    result.built,
+    terms,
+    signing.fee,
+    "earn.strategy_transaction"
+  );
 }
 
 type WithdrawalPosition = EarnPositionRow & {
@@ -600,6 +616,13 @@ async function prepareWithdrawalAction(
   terms.description = selected.option.label;
   terms.estimate = selected.option.amount ?? null;
   terms.minimum = selected.option.minimum ?? null;
+  if (selected.providerFee !== undefined)
+    terms.providerFee = { mint: position.token_mint, value: selected.providerFee };
+  if (selected.minimumRemainingShares !== undefined)
+    terms.minimumRemainingShares = {
+      mint: position.share_mint,
+      value: selected.minimumRemainingShares,
+    };
   try {
     return await buildSelectedWithdrawalAction(c, resolved, position, amounts, selected, terms);
   } catch (cause) {
@@ -673,7 +696,7 @@ async function buildRecoveryAction(
     terms.minimum = null;
     terms.description =
       "Release the wallet's current pending redemption at execution, including any replacement request. Available wYLDS stays in the wallet; this does not return PRIME or pay USDC.";
-    return preparedTransactionAction(source, built, terms, "earn.queued_transaction");
+    return preparedTransactionAction(source, built, terms, signing.fee, "earn.queued_transaction");
   }
   if (selected.recovery === undefined) throw internalError("Escrow recovery request is missing");
   const built = await prepareQueuedStrategyRecovery(c.env, {
@@ -684,7 +707,7 @@ async function buildRecoveryAction(
     ...signing,
   });
   terms.inputAmount = { mint: selected.recovery.share_mint, value: selected.recovery.shares };
-  return preparedTransactionAction(source, built, terms, "earn.queued_transaction");
+  return preparedTransactionAction(source, built, terms, signing.fee, "earn.queued_transaction");
 }
 
 async function buildSelectedWithdrawalAction(
@@ -704,21 +727,26 @@ async function buildSelectedWithdrawalAction(
   const provider = findEarnProviderId(position.provider);
   if (selected.kind === "queued") {
     if (selected.terms === undefined) throw internalError("Queued withdrawal terms are missing");
+    const signing = await strategySigning(c, resolved, "earn.queued_withdraw_request", provider);
     const built = await prepareQueuedStrategyWithdrawal(c.env, {
       actor: context,
       position: queuedPosition,
       terms: selected.terms,
-      ...(await strategySigning(c, resolved, "earn.queued_withdraw_request", provider)),
+      ...signing,
       discoveredStrategyId: discovered ? (position.strategy_id ?? undefined) : undefined,
     });
-    if (built.build.quoted_assets !== null)
-      terms.estimate = {
-        mint: built.build.token_mint,
-        value: built.build.quoted_assets,
-      };
-    return preparedTransactionAction(source, built, terms, "earn.queued_transaction");
+    if (built.build.quoted_assets !== null) {
+      // The build can reprice the request after route selection.
+      const amount = { mint: built.build.token_mint, value: built.build.quoted_assets };
+      terms.estimate = amount;
+      terms.options = terms.options.map((option) =>
+        option.id === selected.id ? { ...option, amount } : option
+      );
+    }
+    return preparedTransactionAction(source, built, terms, signing.fee, "earn.queued_transaction");
   }
   if (shares === undefined) throw internalError("Direct withdrawal has no share amount");
+  const signing = await strategySigning(c, resolved, "earn.withdraw", provider);
   const built = await buildWalletWithdrawalTransaction(c.env, {
     ...context,
     provider: position.provider,
@@ -736,9 +764,9 @@ async function buildSelectedWithdrawalAction(
     shareAtaRentFunder: position.share_ata_rent_funder,
     shares,
     minAmountOut: terms.minimum?.value,
-    ...(await strategySigning(c, resolved, "earn.withdraw", provider)),
+    ...signing,
   });
-  return preparedTransactionAction(source, built, terms, "earn.strategy_transaction");
+  return preparedTransactionAction(source, built, terms, signing.fee, "earn.strategy_transaction");
 }
 
 /** Refresh's dispatcher; never signs or broadcasts. */
@@ -766,7 +794,9 @@ function earnOperationAnswer(
   return {
     fingerprint: record.fingerprint,
     respond: async () =>
-      success(c, { operation: await projectEarnOperation(c.env, actor, record.operation) }),
+      operationSuccess(c, {
+        operation: await projectEarnOperation(c.env, actor, record.operation),
+      }),
   };
 }
 
@@ -820,7 +850,7 @@ async function recordPreparedOperation(
   switch (result.kind) {
     case "created":
       markIdempotencyCommitted(c);
-      return success(c, { operation: result.operation }, 202);
+      return operationSuccess(c, { operation: result.operation }, 202);
     // Lost the insert race to a same-key request.
     case "replayed":
       return answerFromRecord(c, earnOperationAnswer(c, resolved.actor, result.record));

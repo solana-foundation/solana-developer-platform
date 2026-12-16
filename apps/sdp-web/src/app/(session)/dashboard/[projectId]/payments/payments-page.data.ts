@@ -8,6 +8,7 @@ import type {
 } from "@sdp/types/payments";
 import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { z } from "zod";
+import { custodyWalletTokenBalanceSchema } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-balances.data";
 import type { SdpApiClient } from "@/lib/sdp-api";
 import { parsePaymentApiErrorText } from "./payment-api-errors";
 
@@ -20,19 +21,7 @@ const paymentsWalletSchema = z.object({
   // Absent on a Managed wallet; a BYOK wallet names its Connection.
   custodyConnectionId: z.string().min(1).optional(),
   isRuntimeExecutionAllowed: z.boolean(),
-  balances: z
-    .array(
-      z.object({
-        token: z.string(),
-        mint: z.string(),
-        amount: z.string(),
-        uiAmount: z.string(),
-        decimals: z.number(),
-        usdPrice: z.number().optional(),
-        usdValue: z.number().optional(),
-      })
-    )
-    .optional(),
+  balances: z.array(custodyWalletTokenBalanceSchema).optional(),
 });
 
 export const paymentsWalletsResponseSchema = z.object({

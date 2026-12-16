@@ -165,7 +165,10 @@ export function buildPaymentsPlaygroundEndpointConfigs(
       path: "/v1/payments/transfers/execute",
       pathFields: [],
       bodyFields: [
-        sourceCustodyWalletIdField,
+        {
+          ...sourceCustodyWalletIdField,
+          description: t("DashboardPayments.playground.transferSourceSigning"),
+        },
         {
           key: "destination",
           label: "destination",

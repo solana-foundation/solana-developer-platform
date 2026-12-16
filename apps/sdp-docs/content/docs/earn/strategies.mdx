@@ -38,102 +38,77 @@ Add `includeCatalogueOnly=true` to also list strategies SDP recognizes but
 doesn't take deposits for, such as the strategy behind a
 [holding opened outside SDP](/docs/earn/balances#holdings-opened-outside-sdp).
 
-The strategy's `name` is its display title. For Kamino vaults, SDP uses a saved
-title from Kamino's website when available, otherwise the provider-supplied
-catalogue name. The same saved title applies to existing holdings; without an
-override, a holding keeps its stored label. Saved titles are maintained manually.
-Use `id` or `providerReference` to identify a strategy rather than its title.
+Use `id` or `providerReference` to identify a strategy. Display `name`.
+For Kamino vaults, a saved title from Kamino's website overrides the
+catalogue name and existing holding labels. Without one, holdings keep
+their stored labels.
 
 ## Pick one that accepts deposits
 
-Choose a strategy whose `capabilities.deposit` and `fundable` are both `true`,
-and pass its `id` as `strategyId` when you [prepare a deposit](/docs/earn/deposits):
+Check that `fundable` and `capabilities.deposit` are both `true`. Discovery
+only lists strategies on your cluster, so `fundable` is always `true` there.
+Use the strategy's `id` as `strategyId` to [prepare a deposit](/docs/earn/deposits).
+Preparation checks current provider limits and SDP's exposure caps.
 
-- `fundable` says whether the strategy runs on your environment's cluster.
-  Discovery lists only your cluster's strategies, so it's always `true` there.
-- When `capabilities.deposit` is `false`, `capabilities.depositUnavailableReason` says why:
-  `catalogue_only` (returned only with `includeCatalogueOnly=true`, not open to
-  deposits), `adapter_unavailable` (Earn can't build deposits for this provider)
-  or `region_unavailable` (the provider's terms, or the vault's own, don't cover
-  the jurisdiction your organization declared when it requested mainnet access).
+If `capabilities.deposit` is `false`, check `capabilities.depositUnavailableReason`.
 
-Production projects also return `region_unavailable` when your organization
-has declared no jurisdiction, or when SDP hasn't reviewed the provider's terms.
-Preparing or submitting a deposit into such a strategy returns `403 FORBIDDEN`
-with `details.reason` set to `region_unavailable`. `details.jurisdictionReason`
-says why: `jurisdiction_undeclared`, `jurisdiction_prohibited`,
-`jurisdiction_sanctioned` or `terms_unreviewed`.
+| Reason | Meaning |
+| --- | --- |
+| `catalogue_only` | You requested `includeCatalogueOnly=true`. The strategy is closed to new deposits. |
+| `adapter_unavailable` | Earn can't build deposits for this provider. |
+| `region_unavailable` | The organization's jurisdiction is missing or excluded, or SDP hasn't reviewed the terms. |
 
-Withdrawals are never blocked by region. If you think a strategy is unavailable
-in error, contact SDP to request a review.
-
-A listed strategy can still refuse a deposit. SDP checks the strategy's status,
-the provider's availability and limits, and SDP's own exposure caps live when
-you prepare it.
+On production, preparing or submitting a region-restricted deposit returns
+`403 FORBIDDEN` with `details.reason` set to `region_unavailable`.
+Check `details.jurisdictionReason` for `jurisdiction_undeclared`,
+`jurisdiction_prohibited`, `jurisdiction_sanctioned` or `terms_unreviewed`.
+Contact SDP for a review if needed. This check doesn't block withdrawals.
 
 ## Minimum mainnet vault size
 
-A mainnet strategy must have at least **$10 million in provider-reported USD
-TVL** to be offered for new deposits. Missing or invalid TVL does not qualify.
-Devnet test vaults are exempt. A mainnet preview from a sandbox project uses
-the mainnet rule.
+Mainnet deposits require **$10 million in total value locked (TVL)**.
+This also applies to mainnet previews in sandbox. Devnet test vaults and
+withdrawals skip this check.
 
-Discovery checks the latest successful catalogue or metrics snapshot stored
-by SDP, without making a provider request. For providers with metrics refresh,
-production figures normally update every five minutes; other figures and
-sandbox mainnet previews update with the hourly catalogue pass. Failed reads
-retain the last successful figure, so this is a cached policy rather than an
-instantaneous on-chain TVL guarantee.
+SDP uses the last successful provider report in USD. Failed refreshes
+keep the previous figure until it expires.
 
-A figure counts only while it is recent: 15 minutes for a figure on the
-five-minute refresh, 2 hours for one on the hourly pass. Past that, the
-strategy leaves default discovery and refuses new deposits until a refresh
-succeeds.
+| Refresh schedule | Maximum age |
+| --- | --- |
+| Every five minutes for providers with metrics refresh | 15 minutes |
+| Hourly catalogue update, including sandbox mainnet previews | 2 hours |
 
-A strategy below the floor, or without a valid, current figure, is absent from default
-discovery. With `includeCatalogueOnly=true`, it can appear with
-`capabilities.deposit: false` and `depositUnavailableReason: "catalogue_only"`.
+Default discovery omits strategies without a qualifying figure. SDP checks
+at preparation, submission and before broadcasting or requesting provider
+execution. A refusal at preparation
+or submission returns `400 BAD_REQUEST` with `details.reason` set to
+`catalogue_only`. Check `details.catalogueReason`.
 
-Preparation, submit and the worker's pre-broadcast admission check the latest
-stored figure again. Preparation and submit refuse with `400 BAD_REQUEST`
-and `details.reason: "catalogue_only"`. `details.catalogueReason` says why:
-`off_shelf` (the strategy is not on SDP's Earn shelf), `missing_tvl` (no valid
-stored figure), `stale_tvl` (the latest figure is older than its refresh bound)
-or `low_tvl` (the latest figure is below the floor).
+| Reason | Meaning |
+| --- | --- |
+| `off_shelf` | SDP doesn't offer this strategy for new deposits. |
+| `missing_tvl` | There's no valid report. |
+| `stale_tvl` | The latest report is too old. |
+| `low_tvl` | The latest figure is below $10 million. |
 
-An accepted deposit that later loses eligibility records `DEPOSIT_REFUSED` and
-SDP will not broadcast it. Exposed signed bytes remain under observation until
-their outcome is known.
-
-A refusal recorded while custody approval is still pending stays the reported
-reason unless a recovery error replaces it. For example, a cancellation timeout
-can replace `DEPOSIT_REFUSED` with `SERVICE_UNAVAILABLE`; if the provider later
-reports the proposal cancelled, the operation can finish with `SIGNING_REJECTED`.
-
-A later successful snapshot at or above the floor
-restores eligibility if the strategy still meets the other deposit checks.
-
-Positions remain readable and withdrawals do not check this deposit floor.
-Already broadcast transactions continue to be tracked.
+A fresh qualifying report can restore eligibility. If an accepted deposit
+loses eligibility before broadcast, SDP reports `DEPOSIT_REFUSED` and
+keeps tracking any transaction that could still land. During [async custody approval](/docs/earn/integration-details#async-custody-execution),
+SDP checks permission without repeating the deposit checks. A temporary
+recovery error alone doesn't trigger cancellation.
 
 ## Catalogue and availability
 
-Earn keeps indexing registered providers independently of whether it offers
-new deposits. Hidden providers are absent from discovery. Hiding a provider,
-pausing a strategy or disabling new deposits does not remove your tracked
-positions or apply those deposit restrictions to withdrawals.
+New strategies usually appear after the next successful hourly catalogue
+update and any required approval. Visibility changes to existing strategies
+apply immediately. Refresh the dashboard to see them.
 
-New strategies normally arrive in the hourly catalogue update, after a
-successful provider read and any required enablement. Visibility changes to
-already indexed rows do not wait for that update. Refresh or reload an open
-dashboard to update its list; the server checks deposit admission again when
-you prepare and submit.
+If a provider disappears from discovery or a strategy stops accepting
+deposits, you can still read positions and request withdrawals.
 
 ## Check participation requirements
 
-Every strategy includes `requiresKyc`, `requiresKyb`,
-`geographicallyRestricted` and `termsUrl`. These describe the supported
-strategy route and may differ between products from one provider.
+Check each strategy separately. Products from the same provider can have different requirements.
 
 | Field | Meaning |
 | --- | --- |
@@ -142,16 +117,11 @@ strategy route and may differ between products from one provider.
 | `geographicallyRestricted` | Whether published geographic restrictions apply. |
 | `termsUrl` | A verified HTTPS terms link, or `null` when unverified. |
 
-For the three flags, `true` means a confirmed requirement or restriction,
-`false` means confirmed not required, and `null` means unknown or conditional.
-Keep unknown values visible instead of treating them as `false`. Participation
-requirements come from provider defaults.
+For the three flags, `true` confirms a requirement and `false` rules it out.
+A `null` value means unknown or conditional.
 
-These fields describe requirements, not your customer's approval status.
-`geographicallyRestricted` does not mean SDP performs an IP or jurisdiction
-check. A terms link does not record acceptance, and none of these fields adds
-a withdrawal gate. See [provider eligibility](/docs/earn/integration-details#provider-eligibility)
-for the live admission checks.
+These flags don't verify an investor's location or approval. A terms link
+doesn't record acceptance. Check [eligibility with the issuer](/docs/earn/integration-details#provider-eligibility).
 
 ## Read rates and withdrawal terms
 

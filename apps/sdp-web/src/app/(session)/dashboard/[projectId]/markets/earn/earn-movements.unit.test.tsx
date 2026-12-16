@@ -314,8 +314,8 @@ describe("Activity rows", () => {
     const landed = row("landed").textContent;
     expect(landed).toContain("Deposit");
     expect(landed).toContain("Treasury USDC");
-    expect(landed).toContain("−$99.50");
-    expect(landed).not.toContain("$100.00");
+    expect(landed).toContain("−99.5 USDC");
+    expect(landed).not.toContain("100 USDC");
     expect(landed).toContain("Deposited");
     expect(landed).toContain("Treasury");
     // A withdrawal of everything reads as asked until it delivers, and says where it stands.
@@ -326,6 +326,61 @@ describe("Activity rows", () => {
     expect(leaving).toContain("Withdrawing");
     expect(leaving).toContain("Waiting for provider settlement");
     expect(row("leaving").querySelector("time")?.getAttribute("dateTime")).toBe(at(2));
+  });
+
+  it("shows exact delivered amounts and leaves an unknown payout unresolved", () => {
+    const terms = {
+      ...deposit("swap", "completed").terms,
+      inputAmount: { mint: requiredWellKnownMint("PYUSD", "mainnet-beta"), value: "7.01" },
+      swap: {
+        quotedOutput: { mint: USDC, value: "7.001" },
+        depositAmount: { mint: USDC, value: "7" },
+      },
+    };
+    feed.operations = [
+      withdrawal("paid", "completed", {
+        result: settled("delivered", { mint: USDC, value: "6.999000" }),
+      }),
+      withdrawal("unknown", "completed", {
+        intent: {
+          kind: "earn.withdraw",
+          positionId: "treasury-position",
+          amount: { kind: "token", mint: USDC, value: "7" },
+        },
+        result: settled("delivered", null),
+      }),
+      deposit("swap", "completed", {
+        terms,
+        result: settled("delivered", { mint: USDC, value: "6.999999" }),
+      }),
+      deposit("swap-missing", "completed", { terms }),
+    ];
+    renderActivity();
+    const amount = (id: string) =>
+      within(row(id)).getAllByRole("cell")[1]?.firstElementChild?.textContent;
+    expect(amount("paid")).toBe("+6.999 USDC");
+    expect(amount("unknown")).toBe("—");
+    expect(row("unknown").textContent).toContain("The exact amount is unavailable.");
+    expect(amount("swap")).toBe("6.999999 USDC");
+    expect(amount("swap-missing")).toBe("—");
+  });
+
+  it("never displays the requested shares as a completed recovery without evidence", () => {
+    const recovery = withdrawal("recovery", "completed");
+    recovery.terms.inputAmount = { mint: SHARES, value: "9.999065" };
+    recovery.terms.options = [
+      {
+        id: "recover_expired_escrow:request",
+        label: "Recover escrowed shares",
+        settlement: "instant",
+        estimatedSeconds: null,
+        mechanism: "recover_expired_escrow",
+      },
+    ];
+    feed.operations = [recovery];
+    renderActivity();
+    expect(row("recovery").textContent).toContain("The exact amount is unavailable.");
+    expect(row("recovery").textContent).not.toContain("9.999065");
   });
 
   it("reads each word from the status, never from which fields are present", () => {
@@ -353,7 +408,8 @@ describe("Activity rows", () => {
     expect(row("settling-early").textContent).toContain("Withdrawing");
     expect(row("settling-early").textContent).not.toContain("Withdrawn");
     expect(row("returned").textContent).toContain("Shares returned");
-    expect(row("returned").textContent).toContain("Returned: 10 shares");
+    expect(row("returned").textContent).toContain("10 shares");
+    expect(row("returned").textContent).not.toContain("All holdings");
     expect(row("lapsed").textContent).toContain("Expired");
     expect(row("lapsed").textContent).toContain("The transaction expired before signing");
     expect(row("refused").textContent).toContain("Withdrawal failed");
@@ -381,12 +437,13 @@ describe("Activity rows", () => {
   });
 
   it("opens a movement under way in its review in one click, and draws no review in its row", () => {
-    const pending = withdrawal("pending", "settling");
+    const pending = withdrawal("pending", "settling", { canCancel: true });
     feed.operations = [pending];
     const { onReview } = renderActivity();
 
     expect(screen.queryByText(/Progress continues/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+    expect(within(row("pending")).queryByRole("button", { name: "Cancel" })).toBeNull();
     const opener = within(row("pending")).getByRole("button", {
       name: "Review Withdrawal, Treasury vault",
     });
