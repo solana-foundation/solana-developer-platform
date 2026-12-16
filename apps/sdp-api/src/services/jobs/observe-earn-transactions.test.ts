@@ -23,6 +23,7 @@ import {
   reconcileEarnVaultQueuedWithdrawals,
 } from "@/services/earn/vault-queued-withdrawal-reconciliation.service";
 import {
+  enableCorroboratingTestRpc,
   epochInfoResult,
   installClusterRpcResponder,
   signatureStatusesRead,
@@ -204,6 +205,7 @@ async function seedQueuedAction() {
 }
 
 function finalized() {
+  answerQueuedTransaction();
   rpc.respondSignatureStatuses(() => ({
     slot: 50,
     confirmations: null,
@@ -232,6 +234,7 @@ function queuedEvents(
 }
 
 function answerQueuedTransaction(onRead?: () => void) {
+  enableCorroboratingTestRpc();
   rpc.respond("getTransaction", ({ params }) => {
     onRead?.();
     return {
@@ -777,11 +780,21 @@ describe("shared Earn transaction observation", () => {
     await Promise.all(Array.from({ length: 6 }, () => seedWithdrawal()));
     const queued = await seedQueuedAction();
     finalized();
-    decodeEvents.mockResolvedValue(queuedEvents(queued.request));
+    const queuedProjection = deferred<void>();
+    decodeEvents.mockImplementation(async () => {
+      queuedProjection.resolve();
+      return queuedEvents(queued.request);
+    });
     const startedAt = Date.now();
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(startedAt);
-    answerQueuedTransaction(() => vi.setSystemTime(startedAt + 4_001));
+    const readReceipt = solanaRpc.getTransactionWithReceipt;
+    vi.spyOn(solanaRpc, "getTransactionWithReceipt").mockImplementation(async (...args) => {
+      const receipt = await readReceipt(...args);
+      await queuedProjection.promise;
+      vi.setSystemTime(startedAt + 4_001);
+      return receipt;
+    });
     await observe();
     expect(
       (

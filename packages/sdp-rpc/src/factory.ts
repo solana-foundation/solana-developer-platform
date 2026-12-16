@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { ManagedRpcProvider } from "@sdp/types/rpc";
 import {
   GENESIS_HASH_BY_CLUSTER,
@@ -714,8 +715,77 @@ export function assertManagedRpcConfigured(
 /** Behaviour options for a cluster client: never a cluster or URL, which come from the scope. */
 export type ClusterRpcOptions = Readonly<{
   /** End-to-end deadline for each request, failover hops and genesis probes included. */
-  timeoutMs: number;
+  timeoutMs?: number;
+  /** Require matching finalized receipts and block headers from independent nodes. */
+  corroborateFinalizedReceipts?: boolean;
 }>;
+
+/**
+ * A receipt can contain value-bearing balances and program logs. Compare the
+ * entire result, not just its signature. Only finalized, immutable evidence
+ * takes a second read. Ordinary status polling, builds and sends use the pool.
+ */
+function settlementTransport(
+  cluster: SolanaCluster,
+  endpoints: readonly PoolEndpoint[],
+  pool: RpcTransport
+): RpcTransport {
+  const sources = endpoints
+    .filter((endpoint, index) => {
+      const host = new URL(endpoint.endpointUrl).hostname;
+      return !endpoints
+        .slice(0, index)
+        .some(
+          (previous) =>
+            previous.provider === endpoint.provider ||
+            new URL(previous.endpointUrl).hostname === host
+        );
+    })
+    .map(
+      (endpoint) =>
+        pooledClusterTransport(cluster, [endpoint], managedPools.transports).poolTransport
+    );
+  return async <T>(request: Parameters<RpcTransport>[0]): Promise<T> => {
+    const payload = request.payload;
+    if (!isJsonRpcPayload(payload) || !Array.isArray(payload.params)) return pool<T>(request);
+    const commitment = payload.params[1]?.commitment;
+    const finalizedReceipt =
+      (payload.method === "getTransaction" || payload.method === "getBlock") &&
+      (commitment === undefined || commitment === "finalized");
+    // A reusable redemption address has no nonce. Its latest confirmed history
+    // must also agree so one lagging node cannot hide a replacement creation.
+    const currentHistory =
+      payload.method === "getSignaturesForAddress" && commitment === "confirmed";
+    if (!finalizedReceipt && !currentHistory) return pool<T>(request);
+    const unavailable = () =>
+      new RpcUnavailableError(
+        "upstream_unavailable",
+        "Two independent RPC providers must agree on Earn chain evidence",
+        { cluster }
+      );
+    if (sources.length < 2) throw unavailable();
+    const read = async (source: RpcTransport) => {
+      const response = await source<T>(request);
+      if (typeof response !== "object" || response === null || !("result" in response))
+        throw unavailable();
+      return { result: response.result, response };
+    };
+    const first = await Promise.allSettled(sources.slice(0, 2).map(read));
+    const answers = first.flatMap((answer) =>
+      answer.status === "fulfilled" ? [answer.value] : []
+    );
+    if (answers.length === 2 && isDeepStrictEqual(answers[0].result, answers[1].result))
+      return answers[0].response;
+    for (const source of sources.slice(2)) {
+      const [next] = await Promise.allSettled([read(source)]);
+      if (next.status === "rejected") continue;
+      if (answers.some((answer) => isDeepStrictEqual(answer.result, next.value.result)))
+        return next.value.response;
+      answers.push(next.value);
+    }
+    throw unavailable();
+  };
+}
 
 /**
  * The Solana RPC client for the open cluster scope, over that cluster's managed provider pool
@@ -741,11 +811,18 @@ export function createClusterRpc(options?: ClusterRpcOptions): SolanaRpc {
     endpoints,
     managedPools.transports
   );
-  const clientKey = `${options.timeoutMs} ${poolKey}`;
+  const clientKey = `${options.timeoutMs ?? "pool"} ${options.corroborateFinalizedReceipts ?? false} ${poolKey}`;
   const memoizedRpc = boundedRpcs.get(clientKey);
   if (memoizedRpc) return memoizedRpc;
+  const transport = withRpcReadContext(
+    options.corroborateFinalizedReceipts
+      ? settlementTransport(cluster, endpoints, poolTransport)
+      : poolTransport
+  );
   const rpc = createSolanaRpcFromTransport(
-    withTransportDeadline(withRpcReadContext(poolTransport), options.timeoutMs, "caller")
+    options.timeoutMs === undefined
+      ? transport
+      : withTransportDeadline(transport, options.timeoutMs, "caller")
   );
   boundedRpcs.set(clientKey, rpc);
   return rpc;

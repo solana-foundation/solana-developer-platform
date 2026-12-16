@@ -335,6 +335,41 @@ describe("createClusterRpc", () => {
 
   afterEach(restoreRpcEnv);
 
+  it("requires two independent providers to agree on every value in a finalized receipt", async () => {
+    const first = "https://receipt-a.example.test/";
+    const second = "https://receipt-b.example.test/";
+    const third = "https://receipt-c.example.test/";
+    configurePool({ SOLANA_RPC_TRITON_DEVNET_API_KEY_URL: first });
+    const sig = signature(getBase58Decoder().decode(new Uint8Array(64).fill(1)));
+    const read = () =>
+      runInClusterScope(SANDBOX, () => createClusterRpc({ corroborateFinalizedReceipts: true }))
+        .getTransaction(sig, { commitment: "finalized", encoding: "json" })
+        .send();
+    const amounts = new Map([
+      [first, 1],
+      [second, 2],
+      [third, 1],
+    ]);
+    const calls: string[] = [];
+    globalThis.fetch = async (input, init) => {
+      const r = readRequest(input, init);
+      if (r.method === "getGenesisHash")
+        return respond(r.id, { result: GENESIS_HASH_BY_CLUSTER.devnet });
+      calls.push(r.url);
+      return respond(r.id, { result: { slot: 7, meta: { postBalances: [amounts.get(r.url)] } } });
+    };
+    await assert.rejects(read(), RpcUnavailableError);
+    configurePool({ SOLANA_RPC_HELIUS_DEVNET_API_KEY_URL: `${first}alias` });
+    await assert.rejects(read(), RpcUnavailableError);
+    assert.deepEqual(calls, []);
+    configurePool({ SOLANA_RPC_HELIUS_DEVNET_API_KEY_URL: second });
+    await assert.rejects(read(), RpcUnavailableError);
+    configurePool({ SOLANA_RPC_QUICKNODE_DEVNET_API_KEY_URL: third });
+    const receipt = await read();
+    assert.deepEqual(receipt?.meta?.postBalances, [1n]);
+    assert.deepEqual(calls.sort(), [first, first, second, second, third].sort());
+  });
+
   it("logs one attempt per request sent, each genesis probe first, around a 429's cooldown and failover", async (t) => {
     const throttled = "https://devnet-throttled.example.test/?api-key=private";
     const healthy = "https://devnet-healthy.example.test/?api-key=private";

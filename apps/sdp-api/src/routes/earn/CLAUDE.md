@@ -422,9 +422,10 @@ operation's post-submit cancellation barrier intact.
 
 Hastra release uses `release_current_redemption`, with explicit selection even
 when it is the only route. A bounded project/position lookup must find a known
-pending operator redemption before one live provider request read. This is
-consent to release the request current at execution, including a replacement;
-never describe it as cancelling a historical amount or cycle. Its canonical
+pending operator redemption. Bind consent to the live amount, creation time
+and authenticated creation signature. Recheck before signing or broadcasting.
+The provider instruction targets the reusable address, so an external broadcast
+can still release a replacement. Its canonical
 operation-only operator-cancel build has no historical request ID, and its
 consumed attempt and PDA reservation fence competing SDP actions while pending.
 Complete only from its own finalized cancellation signature and provider

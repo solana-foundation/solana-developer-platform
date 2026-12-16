@@ -8,15 +8,26 @@ import {
   type OperationScope,
 } from "@/db/repositories/operations.repository";
 import * as auditServices from "@/services/audit.service";
+import { repairEarnAcceptanceAudits } from "@/services/operation-execution-audit.service";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
+import { alertRecoveryUse } from "./redemption-release-approval";
 import {
   parseRedemptionReleaseRecoveryArgs,
   type RedemptionReleaseRecoveryInput,
   recoverCurrentRedemptionRelease,
 } from "./redemption-release-recovery";
 
+vi.mock("./redemption-release-approval", () => ({
+  alertRecoveryUse: vi.fn(async () => {}),
+  verifyRecoveryApproval: vi.fn(async () => ({
+    operator: "operator",
+    approver: "reviewer",
+    approvalRun: "123",
+  })),
+}));
+const credential = { runId: "123", token: "fixture" };
 const scope: OperationScope = {
   organizationId: "org_operator_release",
   projectId: "prj_org_operator_release_sandbox",
@@ -98,6 +109,9 @@ beforeEach(async () => {
     shareDecimals: 6,
     assetDecimals: 6,
     intermediateMint: "intermediate",
+    releaseAmount: "9",
+    releaseCreationSignature: "creation",
+    releaseCreatedAt: "2026-12-01T00:00:00.000Z",
     unsignedTransaction: "AQ==",
     lastValidBlockHeight: "1000",
   });
@@ -153,7 +167,6 @@ beforeEach(async () => {
     transactionId: BUILD,
     attemptId: claim.attempt.id,
     signature: SIGNATURE,
-    operator: "security-operator",
     reason: "Finalized release verified independently; provider event evidence unavailable",
     ticket: "PRO-1958",
     evidence: "https://www.notion.so/operator-reviewed-release-evidence",
@@ -163,9 +176,58 @@ beforeEach(async () => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("operator redemption release recovery", () => {
+  it("backfills missing exit acceptance atomically with the original identity, once across overlapping sweeps", async () => {
+    const repair = () =>
+      scoped(() => repairEarnAcceptanceAudits(env, scope.environment, Date.now() + 120_000));
+    await Promise.all([repair(), repair()]);
+    await repair();
+    const rows = await getDb(env).queryMany<{
+      action: string;
+      user_id: string;
+      resource_id: string;
+      metadata: Record<string, unknown>;
+    }>(
+      "SELECT action, user_id, resource_id, metadata::jsonb AS metadata FROM audit_logs WHERE organization_id = ?",
+      [scope.organizationId]
+    );
+    const intent = rows.filter((r) => r.metadata.auditPhase === "intent");
+    const outcomes = rows.filter((r) => r.metadata.auditPhase === "outcome");
+    expect(intent).toHaveLength(1);
+    expect(intent[0]?.user_id).toBe(USER);
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]).toMatchObject({
+      user_id: USER,
+      resource_id: input.operationId,
+      metadata: {
+        auditIntentId: intent[0]?.resource_id,
+        backfilled: true,
+        attemptId: input.attemptId,
+        acceptedAt: expect.any(String),
+        executionStage: "accepted",
+      },
+    });
+    expect((await operations().get(scope, input.operationId))?.operation.status).toBe("settling");
+  });
+
+  it("requires alert delivery before operator recovery can write", async () => {
+    vi.mocked(alertRecoveryUse).mockRejectedValueOnce(new Error("alert unavailable"));
+    await expect(
+      scoped(() => recoverCurrentRedemptionRelease(env, input, credential, async () => receipt()))
+    ).rejects.toThrow("alert unavailable");
+    expect((await state()).operation?.status).toBe("settling");
+  });
+
   it("atomically audits the attested exact finalized release and frees only its PDA fence", async () => {
+    expect((await state()).release).toMatchObject({
+      release_creation_signature: "creation",
+      release_amount: "9",
+      release_created_at: "2026-12-01T00:00:00.000Z",
+      intermediate_amount: null,
+    });
     const read = vi.fn(async () => receipt());
-    expect(await scoped(() => recoverCurrentRedemptionRelease(env, input, read))).toEqual({
+    expect(
+      await scoped(() => recoverCurrentRedemptionRelease(env, input, credential, read))
+    ).toEqual({
       operationId: input.operationId,
       status: "completed",
       replayed: false,
@@ -179,7 +241,9 @@ describe("operator redemption release recovery", () => {
     expect(after.audits).toHaveLength(1);
     expect(after.audits[0]?.metadata).toMatchObject({
       operation: "recover_current_redemption_release",
-      operator: input.operator,
+      operator: "operator",
+      approver: "reviewer",
+      approvalRun: "123",
       reason: input.reason,
       ticket: input.ticket,
       evidence: input.evidence,
@@ -189,9 +253,9 @@ describe("operator redemption release recovery", () => {
   });
   it("replays the same completed identity without another receipt read or audit", async () => {
     const read = vi.fn(async () => receipt());
-    await scoped(() => recoverCurrentRedemptionRelease(env, input, read));
+    await scoped(() => recoverCurrentRedemptionRelease(env, input, credential, read));
     await expect(
-      scoped(() => recoverCurrentRedemptionRelease(env, input, read))
+      scoped(() => recoverCurrentRedemptionRelease(env, input, credential, read))
     ).resolves.toMatchObject({ replayed: true });
     expect(read).toHaveBeenCalledTimes(1);
     expect((await state()).audits).toHaveLength(1);
@@ -203,7 +267,7 @@ describe("operator redemption release recovery", () => {
   ])("refuses another accepted identity before any receipt read (%j)", async (change) => {
     const read = vi.fn(async () => receipt());
     await expect(
-      scoped(() => recoverCurrentRedemptionRelease(env, { ...input, ...change }, read))
+      scoped(() => recoverCurrentRedemptionRelease(env, { ...input, ...change }, credential, read))
     ).rejects.toThrow("exact accepted");
     expect(read).not.toHaveBeenCalled();
     expect((await state()).lease?.occupied).toBe(true);
@@ -211,16 +275,28 @@ describe("operator redemption release recovery", () => {
   it("refuses foreign tenant, project and cluster scope before any receipt read", async () => {
     const read = vi.fn(async () => receipt());
     await expect(
-      scoped(() => recoverCurrentRedemptionRelease(env, { ...input, projectId: "foreign" }, read))
-    ).rejects.toThrow("cluster scope");
-    await expect(
       scoped(() =>
-        recoverCurrentRedemptionRelease(env, { ...input, environment: "production" }, read)
+        recoverCurrentRedemptionRelease(env, { ...input, projectId: "foreign" }, credential, read)
       )
     ).rejects.toThrow("cluster scope");
     await expect(
       scoped(() =>
-        recoverCurrentRedemptionRelease(env, { ...input, organizationId: "foreign" }, read)
+        recoverCurrentRedemptionRelease(
+          env,
+          { ...input, environment: "production" },
+          credential,
+          read
+        )
+      )
+    ).rejects.toThrow("cluster scope");
+    await expect(
+      scoped(() =>
+        recoverCurrentRedemptionRelease(
+          env,
+          { ...input, organizationId: "foreign" },
+          credential,
+          read
+        )
       )
     ).rejects.toThrow("not found");
     expect(read).not.toHaveBeenCalled();
@@ -233,7 +309,7 @@ describe("operator redemption release recovery", () => {
     { ...receipt(), error: { InstructionError: [0, "InvalidAccountData"] } },
   ])("refuses absent, mismatched or unsuccessful finalized receipts (%j)", async (observed) => {
     await expect(
-      scoped(() => recoverCurrentRedemptionRelease(env, input, async () => observed))
+      scoped(() => recoverCurrentRedemptionRelease(env, input, credential, async () => observed))
     ).rejects.toThrow("finalized success");
     const after = await state();
     expect(after.operation?.status).toBe("settling");
@@ -252,9 +328,9 @@ describe("operator redemption release recovery", () => {
     });
     await operations().release(scope, claim);
     const read = vi.fn(async () => receipt());
-    await expect(scoped(() => recoverCurrentRedemptionRelease(env, input, read))).rejects.toThrow(
-      "Only a settling redemption release"
-    );
+    await expect(
+      scoped(() => recoverCurrentRedemptionRelease(env, input, credential, read))
+    ).rejects.toThrow("Only a settling redemption release");
     expect(read).not.toHaveBeenCalled();
     const after = await state();
     expect(after.operation?.status).toBe("failed");
@@ -266,7 +342,7 @@ describe("operator redemption release recovery", () => {
     const worker = await operations().claimRecovery(scope, input.operationId);
     if (worker === null) throw new Error("Expected a worker claim");
     await expect(
-      scoped(() => recoverCurrentRedemptionRelease(env, input, async () => receipt()))
+      scoped(() => recoverCurrentRedemptionRelease(env, input, credential, async () => receipt()))
     ).rejects.toThrow("leased");
     const current = await operations().get(scope, input.operationId);
     expect(current?.claimToken).toBe(worker.token);
@@ -283,7 +359,7 @@ describe("operator redemption release recovery", () => {
       })
     );
     await expect(
-      scoped(() => recoverCurrentRedemptionRelease(env, input, async () => receipt()))
+      scoped(() => recoverCurrentRedemptionRelease(env, input, credential, async () => receipt()))
     ).rejects.toThrow("audit persistence failed");
     const after = await state();
     expect(after.operation?.status).toBe("settling");

@@ -153,6 +153,8 @@ async function scenario(direction: EarnMovementDirection) {
   sequence += 1;
   const rpcUrl = `https://wt-settlement-${sequence}.rpc.test`;
   vi.stubEnv("SOLANA_RPC_DEFAULT_MAINNET_API_KEY_URL", rpcUrl);
+  const corroboratingUrl = `https://wt-second-${sequence}.rpc.test`;
+  vi.stubEnv("SOLANA_RPC_HELIUS_MAINNET_API_KEY_URL", corroboratingUrl);
   const tokenMint = purchase ? fund.mint : usdc;
   const tokenProgram = purchase
     ? SPL_TOKEN_PROGRAMS["token-2022"]
@@ -198,7 +200,7 @@ async function scenario(direction: EarnMovementDirection) {
         token_amount: providerAmount,
         net_value: "2.49",
       });
-    if (url.toString() === `${rpcUrl}/`) {
+    if ([rpcUrl, corroboratingUrl].includes(url.origin)) {
       const request = parseJsonRpcRequest(init);
       if (request.method === "getGenesisHash")
         return Response.json({
@@ -206,24 +208,21 @@ async function scenario(direction: EarnMovementDirection) {
           id: request.id,
           result: GENESIS_HASH_BY_CLUSTER["mainnet-beta"],
         });
-      if (request.method === "getSignatureStatuses") {
+      if (request.method === "getTransaction" && request.params[0] === SOURCE) {
         rpcReads.push("source");
         return Response.json({
           jsonrpc: "2.0",
           id: request.id,
-          result: {
-            context: { slot: 50 },
-            value: [
-              sourceVisible
-                ? {
-                    slot: 41,
-                    confirmations: null,
-                    err: null,
-                    confirmationStatus: "finalized",
-                  }
-                : null,
-            ],
-          },
+          result: sourceVisible
+            ? {
+                slot: 41,
+                transaction: {
+                  signatures: [SOURCE],
+                  message: { accountKeys: [], instructions: [] },
+                },
+                meta: { err: null },
+              }
+            : null,
         });
       }
       if (request.method === "getTransaction") {
@@ -367,7 +366,7 @@ describe("WisdomTree through shared provider reconciliation", () => {
       await flow.allowRetry();
       await flow.poll();
       expect(flow.calls).toHaveLength(calls);
-      expect(flow.rpcReads).toEqual(["destination", "source"]);
+      expect(flow.rpcReads).toEqual(["destination", "destination", "source", "source"]);
     }
   );
   it("retries missing RPC balance owners and settles once ownership is observable", async () => {
@@ -385,7 +384,7 @@ describe("WisdomTree through shared provider reconciliation", () => {
     const flow = await scenario("deposit");
     flow.deliver(INITIAL);
     await expect(flow.poll()).rejects.toThrow("Earn provider settlement reconciliation failed");
-    expect(flow.rpcReads).toEqual(["destination"]);
+    expect(flow.rpcReads).toEqual(["destination", "destination"]);
     expect(await flow.read()).toMatchObject({ status: "confirmed", settled_at: null });
     expect((await flow.read())?.provider_data.providerSettlementHold).toBeUndefined();
     await flow.allowRetry();
@@ -465,7 +464,14 @@ describe("WisdomTree through shared provider reconciliation", () => {
         { method: "GET", path: `/api/orders/hash/${SOURCE}` },
         { method: "GET", path: `/api/orders/hash/${SOURCE}` },
       ]);
-      expect(flow.rpcReads).toEqual(["destination", "destination", "source"]);
+      expect(flow.rpcReads).toEqual([
+        "destination",
+        "destination",
+        "destination",
+        "destination",
+        "source",
+        "source",
+      ]);
       await flow.poll();
       expect(flow.calls.filter((call) => call.path.startsWith("/api/orders/"))).toHaveLength(2);
       expect(flow.calls.filter((call) => call.method === "POST" && call.path !== "/")).toEqual([

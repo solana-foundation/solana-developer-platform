@@ -46,11 +46,16 @@ const getSignatureStatusesFromEveryEndpoint = vi.spyOn(
 vi.mock("@sdp/kamino/deposit-receipt", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@sdp/kamino/deposit-receipt")>()),
   readKaminoDepositReceipt,
+  parseKaminoDepositReceipt: (...args: unknown[]) => readKaminoDepositReceipt(...args),
 }));
 
 vi.mock("@sdp/rpc/solana", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@sdp/rpc/solana")>()),
   getSignatureStatuses,
+  getTransactionWithReceipt: async (...args: unknown[]) => {
+    const parsed = await getTransaction(...args);
+    return parsed ? { parsed, response: {} } : null;
+  },
   getTransaction,
 }));
 vi.mock("@/services/earn/execution-registry", async (importOriginal) => ({
@@ -162,9 +167,19 @@ beforeEach(async () => {
     publicKey: "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
   });
   broadcastVaultTransaction.mockResolvedValue(undefined);
-  // Settlement observations default to "nothing observed": no landed
-  // transaction to read a payout from, no live snapshot to close a holding on.
-  getTransaction.mockResolvedValue(null);
+  // The chain fixture normally agrees with its reported status. Individual
+  // tests override the receipt independently for incomplete or conflicting data.
+  getTransaction.mockImplementation(async (_rpc, signature: string) => {
+    const statuses = getSignatureStatuses.mock.settledResults.at(-1);
+    const status = statuses?.type === "fulfilled" ? statuses.value?.[0] : null;
+    return status?.confirmationStatus === "finalized"
+      ? {
+          ...landedPayout({ signature }, OWNER_ADDRESS, "0"),
+          err: status.err,
+          tokenBalancesKnown: false,
+        }
+      : null;
+  });
   readVaultPositions.mockResolvedValue([]);
   reconcileEarnVaultQueuedWithdrawals.mockResolvedValue(undefined);
   // The every-endpoint absence proof reads the one test endpoint unless a test corroborates it.
@@ -432,7 +447,8 @@ describe("Kamino deposit receipts", () => {
       shares_out: "0.39",
     });
     expect(readKaminoDepositReceipt).toHaveBeenCalledWith(
-      expect.objectContaining({ cluster: "devnet" }),
+      expect.anything(),
+      "devnet",
       expect.objectContaining({
         owner: OWNER_ADDRESS,
         vault: seeded.position.vault_address,
@@ -446,7 +462,7 @@ describe("Kamino deposit receipts", () => {
 
   it("finalizes on missing history, then repairs without duplicating the movement", async () => {
     const seeded = await seedMovement();
-    readKaminoDepositReceipt.mockRejectedValue(new Error("history unavailable"));
+    readKaminoDepositReceipt.mockResolvedValue(null);
     getSignatureStatuses.mockResolvedValue([
       { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
     ]);
@@ -551,7 +567,10 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
     getSignatureStatuses.mockResolvedValue([
       { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
     ]);
-    getTransaction.mockRejectedValue(new Error("rpc unavailable"));
+    getTransaction.mockResolvedValue({
+      ...landedPayout(seeded.movement, OWNER_ADDRESS, "0"),
+      tokenBalancesKnown: false,
+    });
     readVaultPositions.mockRejectedValue(new Error("provider unavailable"));
 
     const movement = await readThrough(seeded.movement);
@@ -616,10 +635,10 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
   });
 
   it.each([
-    { executionResultKnown: false },
-    { err: { InstructionError: [0, "InvalidArgument"] } },
-    { preTokenBalances: [] },
-  ])("leaves an unproven withdrawal unvalued with %j", async (changes) => {
+    [{ executionResultKnown: false }, "submitted"],
+    [{ err: { InstructionError: [0, "InvalidArgument"] } }, "failed"],
+    [{ preTokenBalances: [] }, "finalized"],
+  ] as const)("leaves an unproven withdrawal unvalued with %j", async (changes, status) => {
     const seeded = await seedWalletWithdrawal();
     getSignatureStatuses.mockResolvedValue([
       { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
@@ -629,7 +648,7 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
       ...changes,
     });
     expect(await readThrough(seeded.movement)).toMatchObject({
-      status: "finalized",
+      status,
       token_amount_settled: null,
     });
   });
@@ -655,7 +674,10 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
     getSignatureStatuses.mockResolvedValue([
       { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
     ]);
-    getTransaction.mockRejectedValue(new Error("rpc unavailable"));
+    getTransaction.mockResolvedValue({
+      ...landedPayout(seeded.movement, OWNER_ADDRESS, "0"),
+      tokenBalancesKnown: false,
+    });
     readVaultPositions.mockRejectedValue(new Error("provider unavailable"));
     await readThrough(seeded.movement);
     await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
@@ -686,7 +708,10 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
     getSignatureStatuses.mockResolvedValue([
       { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
     ]);
-    getTransaction.mockRejectedValue(new Error("rpc unavailable"));
+    getTransaction.mockResolvedValue({
+      ...landedPayout(seeded.movement, OWNER_ADDRESS, "0"),
+      tokenBalancesKnown: false,
+    });
     readVaultPositions.mockRejectedValue(new Error("provider unavailable"));
     await readThrough(seeded.movement);
 
@@ -776,7 +801,7 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
   });
 
   it.each(["veda", "jupiter_lend", "ondo", "hastra"])(
-    "settles the signed exact input for %s without another history read",
+    "settles the signed exact input for %s from one corroborated receipt",
     async (provider) => {
       const seeded = await seedMovement("100", provider);
       getSignatureStatuses.mockResolvedValue([
@@ -791,7 +816,7 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
         amount_settled: "1",
         token_amount_settled: "1",
       });
-      expect(getTransaction).not.toHaveBeenCalled();
+      expect(getTransaction).toHaveBeenCalledTimes(1);
       expect(readKaminoDepositReceipt).not.toHaveBeenCalled();
       expect(readVaultPositions).not.toHaveBeenCalled();
     }
@@ -912,7 +937,7 @@ describe("provider-order settlement boundary", () => {
       backlog: 0,
       backlogConfirmed: 0,
     });
-    expect(getTransaction).not.toHaveBeenCalled();
+    expect(getTransaction).toHaveBeenCalledTimes(1);
     expect(readVaultPositions).not.toHaveBeenCalled();
 
     const parked = await ledgerRow(seeded.movement.id);
@@ -973,7 +998,7 @@ describe("provider-order settlement boundary", () => {
       })
     ).resolves.toBe(false);
     await expect(positionRow(seeded.position.id)).resolves.toMatchObject({ closed_at: null });
-    expect(getTransaction).not.toHaveBeenCalled();
+    expect(getTransaction).toHaveBeenCalledTimes(1);
     expect(readVaultPositions).not.toHaveBeenCalled();
 
     // Read-through sees the durable marker and does not spend another RPC call.
@@ -1002,7 +1027,7 @@ describe("provider-order settlement boundary", () => {
       token_amount_settled: null,
     });
     await expect(positionRow(withdrawal.position.id)).resolves.toMatchObject({ closed_at: null });
-    expect(getTransaction).not.toHaveBeenCalled();
+    expect(getTransaction).toHaveBeenCalledTimes(2);
     expect(readVaultPositions).not.toHaveBeenCalled();
   });
 
@@ -1810,6 +1835,7 @@ describe("reconcileEarnVaultMovements", () => {
       ]);
 
       await sweep("sandbox");
+      getTransaction.mockResolvedValue(landedPayout(seeded.movement, OWNER_ADDRESS, "0"));
       await sweep("sandbox");
 
       await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
@@ -1842,6 +1868,7 @@ describe("reconcileEarnVaultMovements", () => {
       });
 
       getSignatureStatusesFromEveryEndpoint.mockResolvedValue(foundAt("finalized"));
+      getTransaction.mockResolvedValue(landedPayout(seeded.movement, OWNER_ADDRESS, "0"));
       await sweep("sandbox");
 
       await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
@@ -1971,6 +1998,7 @@ describe("reconcileEarnVaultMovements", () => {
         err: null,
         confirmationStatus: "finalized",
       });
+      getTransaction.mockResolvedValue(landedPayout(seeded.movement, OWNER_ADDRESS, "0"));
       await sweep("sandbox");
 
       await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
@@ -2153,12 +2181,14 @@ describe("reconcileEarnVaultMovements: environment scope", () => {
           .bind(other.movement.id)
           .first()
       ).resolves.toEqual({ status: "requested", reconciliation_attempted_at: null });
-      expect(getSignatureStatuses.mock.calls.map(([rpc]) => clusterOfRpcClient(rpc))).toEqual([
-        cluster,
-      ]);
-      expect(readKaminoDepositReceipt.mock.calls.map(([chain]) => chain.cluster)).toEqual([
-        cluster,
-      ]);
+      expect(
+        getSignatureStatuses.mock.calls.map(([rpc]) =>
+          clusterOfRpcClient(rpc, { corroborateFinalizedReceipts: true })
+        )
+      ).toEqual([cluster]);
+      expect(
+        readKaminoDepositReceipt.mock.calls.map(([, receiptCluster]) => receiptCluster)
+      ).toEqual([cluster]);
       expect(logEvent).toHaveBeenCalledWith(
         "info",
         expect.objectContaining({

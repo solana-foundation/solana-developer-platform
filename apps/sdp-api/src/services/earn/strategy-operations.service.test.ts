@@ -68,7 +68,7 @@ import {
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import * as executionAudit from "@/services/operation-execution-audit.service";
 import * as operationServices from "@/services/operations.service";
-import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
+import { enableCorroboratingTestRpc, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { spyOnCustodyTransactionHandle } from "@/test/helpers/custody-runtime-targets";
 import { env } from "@/test/helpers/env";
 import { required } from "@/test/helpers/required";
@@ -794,7 +794,7 @@ describe("asynchronous operation execution", () => {
         verification_status: "verified",
         verified_transaction: signed,
         executed_block_height: "40",
-        finalized_context: { slot: "50", blockTime },
+        finalized_context: { corroborated: true, slot: "50", blockTime },
       });
     }
 
@@ -804,10 +804,11 @@ describe("asynchronous operation execution", () => {
     ])(
       "rechecks an operator redemption missing its $missing before settlement",
       async ({ currentRelease, blockTime }) => {
+        enableCorroboratingTestRpc();
         cachedWithdrawal("operator_redemption", currentRelease, blockTime);
         rpc.answer("getTransaction", { slot: 50, meta: null, transaction: [signed, "base64"] });
         await expect(advance()).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
-        expect(rpc.calls.filter((call) => call.method === "getTransaction")).toHaveLength(1);
+        expect(rpc.calls.filter((call) => call.method === "getTransaction")).toHaveLength(2);
         expect(mocks.recordSigned).not.toHaveBeenCalled();
         expect(mocks.submit).not.toHaveBeenCalled();
       }
@@ -854,7 +855,12 @@ describe("asynchronous operation execution", () => {
         verification_status: "verified",
         verified_transaction: signed,
         executed_block_height: "40",
-        finalized_context: { slot: "50", blockTime: "1", logs: ["provider event"] },
+        finalized_context: {
+          corroborated: true,
+          slot: "50",
+          blockTime: "1",
+          logs: ["provider event"],
+        },
       };
       asyncProvider(row);
       mocks.submit.mockResolvedValue({ kind: "earn.redemption_release", id: target.id });
@@ -917,7 +923,7 @@ describe("asynchronous operation execution", () => {
       verification_status: "verified",
       verified_transaction: signed,
       executed_block_height: "40",
-      finalized_context: { slot: "50", blockTime: "1" },
+      finalized_context: { corroborated: true, slot: "50", blockTime: "1" },
     });
     mocks.submit.mockResolvedValue({ kind: "earn.movement", id: "movement" });
     expect(await advance()).toMatchObject({

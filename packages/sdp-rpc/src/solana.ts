@@ -1016,6 +1016,16 @@ export async function getTransaction(
   signature: Signature,
   commitment: "confirmed" | "finalized" = "confirmed"
 ): Promise<FetchedTransaction | null> {
+  const receipt = await getTransactionWithReceipt(rpc, signature, commitment);
+  return receipt?.parsed ?? null;
+}
+
+/** Preserve the RPC instruction groups when a provider needs its receipt too. */
+export async function getTransactionWithReceipt(
+  rpc: SolanaRpc,
+  signature: Signature,
+  commitment: "confirmed" | "finalized"
+) {
   const response = await withTransientRpcRetry(() =>
     fetchJsonParsedTransaction(rpc, signature, commitment)
   );
@@ -1033,7 +1043,7 @@ export async function getTransaction(
     (group) => group.instructions ?? []
   );
 
-  return {
+  const parsed: FetchedTransaction = {
     slot: response.slot,
     blockTime: response.blockTime,
     signature,
@@ -1051,4 +1061,5 @@ export async function getTransaction(
     postTokenBalances: (response.meta?.postTokenBalances ?? []).map(toParsedTokenBalance),
     instructions: [...topLevel, ...inner].map(toParsedInstruction),
   };
+  return { parsed, response };
 }

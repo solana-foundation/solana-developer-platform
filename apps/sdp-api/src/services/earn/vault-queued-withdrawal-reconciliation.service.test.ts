@@ -9,11 +9,12 @@ import {
   QueuedWithdrawalLeaseConflictError,
 } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import * as custodyReceipts from "@/services/custody/signing/async-transaction-receipt";
-import { installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
+import { enableCorroboratingTestRpc, installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
 import { env } from "@/test/helpers/env";
 import { recordSignedWalletQueuedRequest } from "./vault-queued-withdraw.service";
 import {
   assertClosingIdentity,
+  currentRedemptionCycle,
   findClosingEventInHistoryPage,
   findClosingParEventInHistoryPage,
   nextQueuedWithdrawalCheckAt,
@@ -223,10 +224,49 @@ describe("queued withdrawal reconciliation", () => {
   const clusterRpc = installClusterRpcResponder();
 
   beforeEach(() => {
+    enableCorroboratingTestRpc();
     vi.clearAllMocks();
     vi.spyOn(custodyReceipts, "asyncCustodySignatures").mockResolvedValue(new Set());
     provider.client = null;
     parProvider.client = null;
+  });
+
+  it("uses the last authenticated creation in the newest transaction and refuses incomplete logs", async () => {
+    const current = parRequest();
+    const event = {
+      requestAddress: current.request_address,
+      owner: OWNER,
+      intermediateAmount: "3",
+      intermediateMint: INTERMEDIATE_MINT,
+      occurredAt: "1700000000",
+    };
+    const client = {
+      decodeParRedemptionLifecycleEvents: vi.fn().mockResolvedValue([
+        { ...event, kind: "redemptionCancelled" },
+        { ...event, kind: "redemptionRequested" },
+      ]),
+    };
+    clusterRpc.answer("getSignaturesForAddress", [
+      { signature: "latest", err: null },
+      { signature: "old", err: null },
+    ]);
+    const read = () =>
+      inSandboxScope(() => currentRedemptionCycle(env, client, current, OWNER, "3"));
+    clusterRpc.respond("getTransaction", ({ params }) => ({
+      result: historicalTransaction(1700000000, null, String(params[0])),
+    }));
+    expect(await read()).toEqual({
+      signature: "latest",
+      amount: "3",
+      mint: INTERMEDIATE_MINT,
+      createdAt: "2023-11-14T22:13:20.000Z",
+    });
+    expect(client.decodeParRedemptionLifecycleEvents).toHaveBeenCalledTimes(1);
+    const latest = historicalTransaction(1700000000, null, "latest");
+    clusterRpc.respond("getTransaction", () => ({
+      result: { ...latest, meta: { ...latest.meta, logMessages: ["Log truncated"] } },
+    }));
+    await expect(read()).rejects.toThrow("complete finalized creation evidence");
   });
 
   describe.each([true, false])("late par submissions with own lease held: %s", (leaseHeld) => {
@@ -311,7 +351,7 @@ describe("queued withdrawal reconciliation", () => {
           });
           expect(write).not.toHaveBeenCalled();
           expect(clusterRpc.calls.filter((call) => call.method === "getTransaction")).toHaveLength(
-            1
+            2
           );
           return;
         }
@@ -323,7 +363,7 @@ describe("queued withdrawal reconciliation", () => {
           }
           expect(write).toHaveBeenCalledTimes(1);
           expect(clusterRpc.calls.filter((call) => call.method === "getTransaction")).toHaveLength(
-            1
+            2
           );
           return;
         }
@@ -344,7 +384,7 @@ describe("queued withdrawal reconciliation", () => {
           expect.objectContaining({ until: "request-signature", limit: 16 }),
         ]);
         expect(clusterRpc.calls.filter((call) => call.method === "getTransaction")).toHaveLength(
-          transactionReads
+          transactionReads * 2
         );
       }
     );
@@ -363,7 +403,7 @@ describe("queued withdrawal reconciliation", () => {
       )
     ).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
     expect(write).not.toHaveBeenCalled();
-    expect(clusterRpc.calls.filter(({ method }) => method === "getTransaction")).toHaveLength(1);
+    expect(clusterRpc.calls.filter(({ method }) => method === "getTransaction")).toHaveLength(2);
   });
 
   it("rejects foreign async creation evidence before recording a solver request", async () => {
@@ -476,7 +516,7 @@ describe("queued withdrawal reconciliation", () => {
         recoverFinalizedWalletBuild: true,
       });
     }
-    expect(clusterRpc.requests.filter((call) => call.method === "getTransaction")).toHaveLength(1);
+    expect(clusterRpc.requests.filter((call) => call.method === "getTransaction")).toHaveLength(2);
   });
 
   it.each([
@@ -1059,7 +1099,15 @@ describe("queued withdrawal reconciliation", () => {
         action(),
         { err: "program rejected the queued request", confirmationStatus: "finalized" } as never,
         {
-          rpc: emptyRpc as never,
+          rpc: {
+            ...emptyRpc,
+            getTransaction: (sig: string) => ({
+              send: async () => ({
+                transaction: { signatures: [sig] },
+                meta: { err: "program rejected the queued request" },
+              }),
+            }),
+          } as never,
           currentHeight: 2n,
         }
       )
