@@ -29,6 +29,7 @@ import {
   formatAskedWithdrawal,
   formatBasisPoints,
   formatIntentAmount,
+  formatProviderAmount,
   formatReviewAmount,
   formatReviewTokenQuantity,
   formatShareAmount,
@@ -38,12 +39,18 @@ import { useProviderSetsFee } from "./earn-funding-wallets";
 import { EARN_TRANSACTION_MODAL_FRAME } from "./earn-modal";
 import {
   deliveredAmount,
+  depositInputAmount,
   movementRecoveryRoute,
   movementSettlement,
   returnedShares,
 } from "./earn-movement-status";
 import { durableKey, operationKeys } from "./earn-operation-keys";
-import { type EarnReviewRenewal, reviewButtonState, reviewDescription } from "./earn-review-rules";
+import {
+  type EarnReviewRenewal,
+  quotedSwapRate,
+  reviewButtonState,
+  reviewDescription,
+} from "./earn-review-rules";
 import { EarnSummaryLabel } from "./earn-transaction-fields";
 import { earnWithdrawalRecoveryRequest } from "./earn-withdraw-request";
 import { withdrawSubmitLabel } from "./earn-withdraw-terms";
@@ -754,12 +761,13 @@ export function EarnEstimateRow({
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const { estimate, swap, inputAmount } = operation.terms;
+  const { estimate, swap } = operation.terms;
+  const input = depositInputAmount(operation);
   const amount = estimate
     ? formatReviewAmount(estimate, shareMint, locale, t)
     : t("DashboardEarn.core.quoteUnavailable");
-  const setAside = operation.intent.kind === "earn.deposit" ? swap?.depositAmount : undefined;
-  if (operation.intent.kind !== "earn.deposit" || (estimate && estimate.mint !== shareMint)) {
+  const setAside = input ? swap?.depositAmount : undefined;
+  if (!input || (estimate && estimate.mint !== shareMint)) {
     const label = movementRecoveryRoute(operation)
       ? t("DashboardEarn.core.youGetBack")
       : t("DashboardEarn.core.estimate");
@@ -786,10 +794,7 @@ export function EarnEstimateRow({
         />
       }
     >
-      <EarnEstimateFigure
-        amount={amount}
-        deposit={setAside ?? inputAmount ?? operation.intent.amount}
-      />
+      <EarnEstimateFigure amount={amount} deposit={setAside ?? input} />
     </DetailRow>
   );
 }
@@ -818,24 +823,34 @@ function EarnEstimateFigure({
 }
 
 /**
- * A funding swap in one row: the token the deposit pays with, then the strategy's token. Its
- * amounts stay in the rows that own them: what the deposit spends, and what enters the vault
- * beside the shares. Nothing when the deposit pays in the strategy's own token.
+ * A funding swap: one row naming the token the deposit pays with and the strategy's token, then
+ * the quoted rate. Its amounts stay in the rows that own them: what the deposit spends, and what
+ * enters the vault beside the shares. Nothing when the deposit pays in the strategy's own token.
  */
 export function EarnSwapRow({ operation }: { operation: Operation }) {
   const t = useTranslations();
-  const { swap, inputAmount } = operation.terms;
-  const paidMint =
-    inputAmount?.mint ??
-    (operation.intent.kind === "earn.deposit" ? operation.intent.amount.mint : undefined);
-  if (!swap || paidMint === undefined) return null;
+  const locale = useLocale();
+  const { swap } = operation.terms;
+  const input = depositInputAmount(operation);
+  if (!swap || !input) return null;
+  const rate = quotedSwapRate(input.value, swap.quotedOutput.value);
   return (
-    <DetailRow label={t("DashboardEarn.core.swap")} fit="wrap">
-      {t("DashboardEarn.core.swapPair", {
-        from: tokenSymbol(paidMint),
-        to: tokenSymbol(swap.depositAmount.mint),
-      })}
-    </DetailRow>
+    <>
+      <DetailRow label={t("DashboardEarn.core.swap")} fit="wrap">
+        {t("DashboardEarn.core.swapPair", {
+          from: tokenSymbol(input.mint),
+          to: tokenSymbol(swap.depositAmount.mint),
+        })}
+      </DetailRow>
+      {rate !== undefined ? (
+        <DetailRow label={t("DashboardEarn.core.quotedRate")} fit="figure">
+          {t("DashboardEarn.core.swapRate", {
+            source: tokenSymbol(input.mint),
+            rate: formatProviderAmount(rate, locale, tokenSymbol(swap.quotedOutput.mint), 9),
+          })}
+        </DetailRow>
+      ) : null}
+    </>
   );
 }
 

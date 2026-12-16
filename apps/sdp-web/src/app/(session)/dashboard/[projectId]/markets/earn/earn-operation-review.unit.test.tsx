@@ -597,12 +597,24 @@ describe("Earn operation review", () => {
     render(<EarnOperationReview operation={step} canAct />);
     expect(screen.getByText("100 USDC")).toBeDefined();
     const labels = [...document.querySelectorAll("dt")].map((label) => label.textContent);
-    expect(labels.slice(0, 2)).toEqual(["stepInput", "swap"]);
+    expect(labels.slice(0, 3)).toEqual(["stepInput", "swap", "quotedRate"]);
     expect(screen.getByText("swapPair")).toBeDefined();
     // With no share mint the estimate reads as proceeds, yet what enters the vault stays beside it.
     expect(screen.getByText("estimate")).toBeDefined();
     expect(screen.getByText("sharesForDeposit")).toBeDefined();
     expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("omits a rate for a zero input instead of crashing review", () => {
+    const step = operation();
+    step.terms.inputAmount = { mint: "usdt", value: "0" };
+    step.terms.swap = {
+      quotedOutput: { mint: "usdc", value: "99.9097" },
+      depositAmount: { mint: "usdc", value: "99.889719" },
+    };
+    render(<EarnOperationReview operation={step} canAct />);
+    expect(screen.queryByText("quotedRate")).toBeNull();
+    expect(screen.getByText("swapPair")).toBeDefined();
   });
 
   it("shows provider signing instructions without inventing a transaction or completing", () => {

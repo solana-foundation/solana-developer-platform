@@ -70,8 +70,15 @@ export async function custodyWalletExecutionProfile(
   env: Env,
   scope: WalletScope & { movement: MovementId }
 ): Promise<CustodyExecutionProfile> {
-  const provider = await walletProvider(env, scope);
-  return custodyExecutionMode(provider, scope.movement) === "async"
+  return custodyExecutionProfile(await walletProvider(env, scope), scope.movement);
+}
+
+/** Reuse the scoped wallet's provider when the caller has already resolved it. */
+export function custodyExecutionProfile(
+  provider: CustodyProvider,
+  movement: MovementId
+): CustodyExecutionProfile {
+  return custodyExecutionMode(provider, movement) === "async"
     ? {
         mode: "async",
         additionalTransactionBytes: asyncTransactionAdditionalBytes(provider),
