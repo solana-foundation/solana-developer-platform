@@ -20,6 +20,7 @@ import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { createFakeChain, installFakeChain, observedRow } from "@/test/helpers/deposit-sync-chain";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
+import { required } from "@/test/helpers/required";
 import { createDepositSyncsRepository, syncClaimedWallet } from "./deposit-sync";
 
 const chain = createFakeChain("empty");
@@ -210,7 +211,7 @@ async function scanState(): Promise<
       [custodyWalletId]
     )
   );
-  return row?.scan ?? {};
+  return required(row).scan;
 }
 
 beforeEach(async () => {
@@ -307,7 +308,7 @@ describe("deposit sync simulation", () => {
     const next = random(99);
     grow(next, 80, expected);
     chain.missingOnce.clear();
-    const shared = chain.history.get(TOKEN_ACCOUNT)?.length ?? 0;
+    const shared = required(chain.history.get(TOKEN_ACCOUNT)).length;
 
     await sync();
 

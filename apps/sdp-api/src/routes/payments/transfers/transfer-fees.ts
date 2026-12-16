@@ -23,10 +23,21 @@ const transferFeeSchema = z.object({
   transferFeeBasisPoints: integer,
 });
 
-const mintExtensionsSchema = z.object({
-  extensions: z
-    .array(z.object({ extension: z.string(), state: z.unknown().optional() }))
-    .optional(),
+/** A mint account as `getAccountInfo` serves it `jsonParsed`: null when no account is there. */
+const mintAccountSchema = z.object({
+  value: z
+    .object({
+      data: z.object({
+        parsed: z.object({
+          info: z.object({
+            extensions: z
+              .array(z.object({ extension: z.string(), state: z.unknown().optional() }))
+              .optional(),
+          }),
+        }),
+      }),
+    })
+    .nullable(),
 });
 
 const transferFeeConfigSchema = z.object({
@@ -47,38 +58,35 @@ type EpochSchedule = z.infer<typeof epochScheduleSchema>;
 /** Terms change rarely and name the epoch they apply from; a read that fails is never kept. */
 const TERMS_TTL_MS = 10 * 60_000;
 const SCHEDULE_TTL_MS = 60 * 60_000;
-const termsCache = new Map<string, { terms: TransferFeeTerms; expiresAt: number }>();
-const scheduleCache = new Map<string, { schedule: EpochSchedule; expiresAt: number }>();
+const termsCache = new Map<string, { terms: TransferFeeTerms; expiresAtMs: number }>();
+const scheduleCache = new Map<string, { schedule: EpochSchedule; expiresAtMs: number }>();
 
 async function readTerms(mint: string): Promise<TransferFeeTerms> {
   const key = `${currentClusterScope().cluster} ${mint}`;
   const cached = termsCache.get(key);
-  if (cached !== undefined && cached.expiresAt > Date.now()) return cached.terms;
-  const account = await createClusterHistoryRpc()
-    .getAccountInfo(address(mint), { encoding: "jsonParsed", commitment: "finalized" })
-    .send();
-  const data = account.value?.data;
-  const info =
-    data !== undefined && typeof data === "object" && data !== null && "parsed" in data
-      ? z.object({ info: z.unknown() }).parse(data.parsed).info
-      : undefined;
-  if (info === undefined) throw new Error(`Mint ${mint} has no parsed account`);
-  const config = mintExtensionsSchema
-    .parse(info)
-    .extensions?.find((extension) => extension.extension === "transferFeeConfig");
+  if (cached !== undefined && cached.expiresAtMs > Date.now()) return cached.terms;
+  const account = mintAccountSchema.parse(
+    await createClusterHistoryRpc()
+      .getAccountInfo(address(mint), { encoding: "jsonParsed", commitment: "finalized" })
+      .send()
+  );
+  if (account.value === null) throw new Error(`Mint ${mint} has no account`);
+  const config = account.value.data.parsed.info.extensions?.find(
+    (extension) => extension.extension === "transferFeeConfig"
+  );
   const terms = config === undefined ? null : transferFeeConfigSchema.parse(config.state);
-  termsCache.set(key, { terms, expiresAt: Date.now() + TERMS_TTL_MS });
+  termsCache.set(key, { terms, expiresAtMs: Date.now() + TERMS_TTL_MS });
   return terms;
 }
 
 async function readEpochSchedule(): Promise<EpochSchedule> {
   const key = currentClusterScope().cluster;
   const cached = scheduleCache.get(key);
-  if (cached !== undefined && cached.expiresAt > Date.now()) return cached.schedule;
+  if (cached !== undefined && cached.expiresAtMs > Date.now()) return cached.schedule;
   const schedule = epochScheduleSchema.parse(
     await createClusterHistoryRpc().getEpochSchedule().send()
   );
-  scheduleCache.set(key, { schedule, expiresAt: Date.now() + SCHEDULE_TTL_MS });
+  scheduleCache.set(key, { schedule, expiresAtMs: Date.now() + SCHEDULE_TTL_MS });
   return schedule;
 }
 

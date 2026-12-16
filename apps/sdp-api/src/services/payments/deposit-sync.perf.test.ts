@@ -10,6 +10,7 @@ import { runWithSystemDatabaseIdentity, runWithTenantDatabaseIdentity } from "@/
 import { createPostgresUnifiedTransactionsRepository } from "@/db/repositories/unified-transactions.repository.postgres";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
+import { required } from "@/test/helpers/required";
 import { createDepositSyncsRepository, requestDepositSync } from "./deposit-sync";
 
 const ORG = "org_perf";
@@ -24,17 +25,17 @@ const report = (line: string) => process.stderr.write(`${line}\n`);
 const system = <T>(work: () => Promise<T>) => runWithSystemDatabaseIdentity("test:perf", work);
 
 async function time<T>(label: string, work: () => Promise<T>, runs = 20) {
-  await work();
   const samples: number[] = [];
-  let result: T | undefined;
+  // Warms the plan cache; the timed runs follow.
+  let result = await work();
   for (let run = 0; run < runs; run++) {
     const started = performance.now();
     result = await work();
     samples.push(performance.now() - started);
   }
   samples.sort((a, b) => a - b);
-  const p50 = samples[Math.floor(runs / 2)] ?? 0;
-  const p95 = samples[Math.floor(runs * 0.95)] ?? 0;
+  const p50 = required(samples[Math.floor(runs / 2)]);
+  const p95 = required(samples[Math.floor(runs * 0.95)]);
   report(`PERF ${label}: p50 ${p50.toFixed(1)} ms, p95 ${p95.toFixed(1)} ms`);
   return { p50, p95, result };
 }
@@ -202,7 +203,7 @@ describe.skipIf(!process.env.SIM_PERF)("deposit sync load", () => {
         })
       )
     );
-    report(`PERF summary counted ${summary.result?.transactionCount ?? 0} transactions`);
+    report(`PERF summary counted ${summary.result.transactionCount} transactions`);
     // Before this change the busy project held only SDP sends: drop its deposits and read again.
     const sends = await time(
       "GET /v1/transactions query, sends only in the table (tenant)",

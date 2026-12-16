@@ -833,12 +833,9 @@ function isRecordedPayment(transfer: PaymentTransferRow, row: PaymentRequestRow)
   );
 }
 
+/** Both are stored decimals: a recorded movement's amount and the request's, checked at creation. */
 function atLeast(left: string, right: string): boolean {
-  try {
-    return compareDecimalAmounts(left, right) >= 0;
-  } catch {
-    return false;
-  }
+  return compareDecimalAmounts(left, right) >= 0;
 }
 
 /** Whether a transfer an earlier revision recorded for a settlement is this request's. */
