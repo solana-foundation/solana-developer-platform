@@ -4,13 +4,23 @@ import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { earnDashboardClient } from "@/lib/earn-dashboard-client";
+import { getMessages } from "@/i18n/messages";
+import { I18nProvider } from "@/i18n/provider";
 import * as earnReceiptTokens from "@/lib/earn-receipt-tokens";
-import { stubClerkSession } from "@/test/clerk";
-import { walletsWorkspace } from "@/test/wallets";
-import { HoldingsWorkspace } from "./holdings-workspace";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
+// The request's project and environment: the ambient input every dashboard surface reads.
+vi.mock("@/contexts/dashboard-workspace-context", () => ({
+  useDashboardWorkspace: () => ({ sdpEnvironment: "sandbox", selectedProjectId: "prj_test" }),
+  // Earn off: the token marks look up no receipt tokens, so this list reads nothing of Earn's.
+  useOptionalDashboardWorkspace: () => ({
+    sdpEnvironment: "sandbox",
+    selectedProjectId: "prj_test",
+    flags: { markets: false, earn: false },
+  }),
+}));
+
+const { HoldingsWorkspace } = await import("./holdings-workspace");
 
 function balance(index: number): CustodyWalletTokenBalance {
   return {
@@ -25,13 +35,14 @@ function balance(index: number): CustodyWalletTokenBalance {
 
 function renderHoldings(balances: CustodyWalletTokenBalance[], walletsUnavailable = false) {
   return render(
-    <HoldingsWorkspace
-      balances={balances}
-      wallets={[]}
-      walletsUnavailable={walletsUnavailable}
-      issuedMints={[]}
-    />,
-    { wrapper: walletsWorkspace("member") }
+    <I18nProvider locale="en" messages={getMessages("en")}>
+      <HoldingsWorkspace
+        balances={balances}
+        wallets={[]}
+        walletsUnavailable={walletsUnavailable}
+        issuedMints={[]}
+      />
+    </I18nProvider>
   );
 }
 
@@ -42,13 +53,8 @@ function rowTokens(): string[] {
 }
 
 beforeEach(() => {
-  stubClerkSession();
-  vi.spyOn(earnDashboardClient, "discovery").mockResolvedValue({
-    strategies: [],
-    total: 0,
-    page: 1,
-    pageSize: 100,
-  });
+  vi.spyOn(earnReceiptTokens, "useEarnReceiptTokens").mockReturnValue(new Map());
+  vi.spyOn(earnReceiptTokens, "useEarnReceiptDepositMints").mockReturnValue(new Map());
   vi.spyOn(earnReceiptTokens, "useProjectEarnHoldings").mockReturnValue(new Map());
 });
 

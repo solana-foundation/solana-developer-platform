@@ -9,7 +9,8 @@ import { EarnApiError } from "./earn-client";
 export const EARN_OPERATION_OBSERVATION_MS = 1_000;
 const MAX_BATCH_SIZE = 100;
 const FAST_WINDOW_MS = 30_000;
-const WATCH_WINDOW_MS = 120_000;
+/** How long a focused operation stays watched before only project-change hints read it. */
+export const EARN_OPERATION_WATCH_WINDOW_MS = 120_000;
 const BACKGROUND_MS = 5_000;
 const MAX_RETRY_MS = 30_000;
 const MAX_MISSING_READS = 3;
@@ -185,7 +186,7 @@ export class EarnOperationObserver {
       return;
     }
     for (const [id, watch] of this.watches) {
-      if (now - watch.startedAt >= WATCH_WINDOW_MS) {
+      if (now - watch.startedAt >= EARN_OPERATION_WATCH_WINDOW_MS) {
         this.watches.delete(id);
         this.retired.add(id);
       }

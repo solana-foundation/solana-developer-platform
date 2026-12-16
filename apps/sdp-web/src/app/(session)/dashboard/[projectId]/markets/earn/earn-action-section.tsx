@@ -15,7 +15,6 @@ import {
   useState,
 } from "react";
 import { joinSkeletonPulse } from "@/lib/skeleton-pulse";
-import { useStepFade } from "@/lib/use-step-fade";
 
 /** A note's line length in the design: 32em, so a sentence never runs the page's width. */
 const MEASURE = "max-w-[32em]";
@@ -24,9 +23,8 @@ const MEASURE = "max-w-[32em]";
  * The design's inline action section (`move-panel`): a deposit or withdrawal drawn on the page it
  * acts on, never in a dialog. The title; the fields, with what they come to beside them from a
  * 42rem container (stacked under them below it); then whatever the step reports, the terms the
- * action agrees to, the actions and a closing note. Once the work is submitted, its outcome takes
- * the form's place over the actions, as the design's panel gives way to its progress, and fades
- * in.
+ * action agrees to, the actions and a closing note. Once SDP accepts the work the section closes
+ * and a toast follows it (`use-earn-submission-handoff.ts`).
  *
  * @param props.kind - What the section moves, for tests and tooling.
  * @param props.headingRef - The heading, which takes focus when the section opens.
@@ -36,7 +34,6 @@ const MEASURE = "max-w-[32em]";
  * @param props.terms - The line the action agrees to, right above its button.
  * @param props.actions - The buttons: the action first, then Cancel.
  * @param props.note - A closing line under the buttons.
- * @param props.outcome - The submitted work's outcome (`EarnSectionResult`), in the form's place.
  * @param props.framed - Rules above and below, where the section sits inside another block; a
  *   record page's section stands on its own.
  */
@@ -50,7 +47,6 @@ export function EarnActionSection({
   terms,
   actions,
   note,
-  outcome,
   framed = false,
 }: {
   kind: "deposit" | "withdraw";
@@ -62,12 +58,9 @@ export function EarnActionSection({
   terms?: ReactNode;
   actions: ReactNode;
   note?: ReactNode;
-  outcome?: ReactNode;
   framed?: boolean;
 }) {
   const headingId = useId();
-  const submitted = outcome !== undefined;
-  const stepRef = useStepFade<HTMLDivElement>(submitted ? "outcome" : "form");
   return (
     <section
       aria-labelledby={headingId}
@@ -82,32 +75,26 @@ export function EarnActionSection({
       >
         {title}
       </h3>
-      <div className="flex flex-col gap-6" ref={stepRef}>
-        {submitted ? (
-          outcome
-        ) : (
-          <>
-            <div className="grid gap-6 @2xl:grid-cols-2 @2xl:gap-12">
-              <div className="flex min-w-0 flex-col gap-6">{fields}</div>
-              {summary ? (
-                <DetailList className="flex min-w-0 flex-col self-start tabular-nums [&>div:first-child]:pt-0">
-                  {summary}
-                </DetailList>
-              ) : null}
-            </div>
-            {slot}
-            {terms ? (
-              <div
-                className={cn("-mb-2 text-meta text-pretty text-secondary", MEASURE)}
-                data-earn-action-terms
-              >
-                {terms}
-              </div>
-            ) : null}
-          </>
-        )}
+      <div className="flex flex-col gap-6">
+        <div className="grid gap-6 @2xl:grid-cols-2 @2xl:gap-12">
+          <div className="flex min-w-0 flex-col gap-6">{fields}</div>
+          {summary ? (
+            <DetailList className="flex min-w-0 flex-col self-start tabular-nums [&>div:first-child]:pt-0">
+              {summary}
+            </DetailList>
+          ) : null}
+        </div>
+        {slot}
+        {terms ? (
+          <div
+            className={cn("-mb-2 text-meta text-pretty text-secondary", MEASURE)}
+            data-earn-action-terms
+          >
+            {terms}
+          </div>
+        ) : null}
         <div className="flex flex-wrap items-center gap-2">{actions}</div>
-        {note && !submitted ? (
+        {note ? (
           <p className={cn("text-meta text-pretty text-secondary", MEASURE)}>{note}</p>
         ) : null}
       </div>
@@ -207,7 +194,7 @@ function easeHeight(
 /**
  * An action section's place on the page it acts on. It opens from nothing on a press and closes
  * back to nothing, and between the two eases each change of the section's height (Review's terms
- * arriving, the form giving way to its outcome), so the blocks under it glide rather than jump.
+ * arriving, a route choice opening), so the blocks under it glide rather than jump.
  * One open on the page's first render, such as a link that opens it, starts at its height, so the
  * page never moves when it lands. Only the frame's height animates, off React's render path, and
  * at rest it takes its content's height with nothing clipped; reduced motion snaps. The space

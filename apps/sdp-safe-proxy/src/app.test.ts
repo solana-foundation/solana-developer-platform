@@ -5,6 +5,7 @@ import {
   SAFE_PROXY_CREDENTIAL_REF_HEADER,
   SAFE_PROXY_FROM_PROVIDER_HEADER,
   SAFE_PROXY_LOCAL_CALLER_HEADER,
+  SAFE_PROXY_ORGANIZATION_HEADER,
   type SafeProxyErrorCode,
   type SafeProxyProvider,
 } from "@sdp/types/safe-proxy";
@@ -317,7 +318,51 @@ const written = (level: LoggedLine["level"], severity: string, line: Written): L
 };
 const NO_CREDENTIAL = { credential_id: null, credential_version: null } as const;
 
-it("logs the request id, the cluster, the endpoint's pattern, the resource it names and the outcome at its severity, never a path, body, secret or token", async (t) => {
+it("logs startup refusals with their request IDs and leaves health probes out", async (t) => {
+  let ready = false;
+  const proxy = createForwardApp(t, {
+    isReady: () => ready,
+    keys: () => Promise.reject(new Error("keys unreachable")),
+  });
+  assert.equal((await proxy.send("/health", { token: null })).status, 200);
+  assert.equal((await proxy.send("/health/ready", { token: null })).status, 503);
+  assert.deepEqual(proxy.logged, []);
+
+  const expectRefusal = async (path: string, requestId: string) => {
+    const response = await proxy.send(path, { headers: { "x-request-id": requestId } });
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get("x-request-id"), requestId);
+    assert.deepEqual(await response.json(), { error: "sdp_safe_proxy_caller_check_unavailable" });
+  };
+  await expectRefusal(WALLETS, "req-forward");
+  await expectRefusal("/credentials/test/versions", "req-credentials");
+
+  // A failed key lookup after startup must produce the same request event.
+  ready = true;
+  await expectRefusal(WALLETS, "req-key-lookup");
+  assert.deepEqual(
+    proxy.logged,
+    ["req-forward", "req-credentials", "req-key-lookup"].map((requestId) =>
+      written("error", "ERROR", {
+        request_id: requestId,
+        organization_id: null,
+        caller: null,
+        provider: null,
+        cluster: null,
+        endpoint: null,
+        custody_mode: null,
+        resource: null,
+        ...NO_CREDENTIAL,
+        error: "sdp_safe_proxy_caller_check_unavailable",
+        store_cause: null,
+        status: 503,
+      })
+    )
+  );
+  assert.equal(proxy.calls.length, 0);
+});
+
+it("logs the request id, the cluster, the endpoint's pattern, the custody mode, the resource it names and the outcome at its severity, never a path, body, secret or token", async (t) => {
   const forwardApp = createForwardApp(t, {
     answer: () => new Response('{"signed":"resp-body-c63"}'),
     credentials: FAILING_CREDENTIALS,
@@ -337,10 +382,12 @@ it("logs the request id, the cluster, the endpoint's pattern, the resource it na
   assert.deepEqual(forwardApp.logged, [
     written("info", "INFO", {
       request_id: "req-7d1",
+      organization_id: null,
       caller: "api",
       provider: "privy",
       cluster: SERVED_CLUSTER,
       endpoint: "POST /v1/wallets/{wallet}/rpc",
+      custody_mode: "managed",
       resource: { wallet: "wallet-d41" },
       ...NO_CREDENTIAL,
       error: null,
@@ -349,10 +396,12 @@ it("logs the request id, the cluster, the endpoint's pattern, the resource it na
     }),
     written("warn", "WARNING", {
       request_id: "req-7d1",
+      organization_id: null,
       caller: "cron",
       provider: "privy",
       cluster: SERVED_CLUSTER,
       endpoint: "GET /v1/wallets",
+      custody_mode: "managed",
       resource: {},
       ...NO_CREDENTIAL,
       error: "sdp_safe_proxy_caller_not_allowed",
@@ -361,10 +410,12 @@ it("logs the request id, the cluster, the endpoint's pattern, the resource it na
     }),
     written("warn", "WARNING", {
       request_id: "req-7d1",
+      organization_id: null,
       caller: null,
       provider: null,
       cluster: null,
       endpoint: null,
+      custody_mode: null,
       resource: null,
       ...NO_CREDENTIAL,
       error: "sdp_safe_proxy_not_found",
@@ -373,10 +424,12 @@ it("logs the request id, the cluster, the endpoint's pattern, the resource it na
     }),
     written("error", "ERROR", {
       request_id: replacedId,
+      organization_id: null,
       caller: "api",
       provider: "fireblocks",
       cluster: SERVED_CLUSTER,
       endpoint: "GET /v1/vault/accounts_paged",
+      custody_mode: "managed",
       resource: {},
       ...NO_CREDENTIAL,
       error: "Error",
@@ -384,6 +437,23 @@ it("logs the request id, the cluster, the endpoint's pattern, the resource it na
       status: 500,
     }),
   ]);
+});
+
+it("attributes only authenticated requests and keeps the organization inside Safe Proxy", async (t) => {
+  const app = createForwardApp(t);
+  const organizationId = "org_6934322b-f789-4bdd-81bc-64c5396c3297";
+  const headers = { [SAFE_PROXY_ORGANIZATION_HEADER]: organizationId };
+  await app.send(WALLETS, { headers });
+  await app.send(WALLETS, { headers, token: "forged" });
+  await app.send(WALLETS, { headers: { [SAFE_PROXY_ORGANIZATION_HEADER]: "org_1, secret" } });
+  await app.send(WALLETS, { headers, token: "cron" });
+  assert.deepEqual(
+    app.logged.map((line) => line.organization_id),
+    [organizationId, null, null, organizationId]
+  );
+  assert.equal(app.calls.length, 2);
+  for (const call of app.calls)
+    assert.equal(call.headers[SAFE_PROXY_ORGANIZATION_HEADER], undefined);
 });
 
 const ALLOWED_ENDPOINTS = {

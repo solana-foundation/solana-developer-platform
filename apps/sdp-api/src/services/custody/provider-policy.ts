@@ -79,7 +79,7 @@ async function inspectBatch(
         connectionId: target.custody_connection_id,
         providerCredentialId: target.provider_credential_id,
         credentialVersion: target.credential_version,
-        route: { env, provider: "fireblocks", credential },
+        route: { env, provider: "fireblocks", credential, organizationId: target.organization_id },
       },
       address(mint)
     );
@@ -93,14 +93,20 @@ async function inspectBatch(
     try {
       const credential = byokCredentialRef({ secretVersionRef: target.secret_version_ref });
       if (target.provider === "privy") {
-        const sender = await providerCheckSender(env, { provider: "privy", credential });
+        const sender = await providerCheckSender(env, {
+          provider: "privy",
+          credential,
+          organizationId: target.organization_id,
+        });
         return { result: await readPrivyWalletPolicy(sender, target.wallet_id) };
       }
       let policyRead = policies.get(target.provider_credential_id);
       if (!policyRead) {
-        policyRead = providerCheckSender(env, { provider: "fireblocks", credential }).then(
-          readFireblocksPolicy
-        );
+        policyRead = providerCheckSender(env, {
+          provider: "fireblocks",
+          credential,
+          organizationId: target.organization_id,
+        }).then(readFireblocksPolicy);
         policies.set(target.provider_credential_id, policyRead);
       }
       const policy = await policyRead;
