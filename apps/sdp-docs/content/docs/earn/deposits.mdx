@@ -37,6 +37,11 @@ If a deposit funded in the strategy's deposit token can't fit in one Solana
 transaction, preparation returns `400 BAD_REQUEST` with `details.reason` set
 to `transaction_too_large`. If you set `feePayer`, retry without it.
 
+If the wallet paying fees is a program the transaction invokes, preparation
+returns `400 BAD_REQUEST`. When you omit `feePayer` or set it to the owner's
+address, correct `source.ownerAddress` to use the owner's signing wallet.
+For a separate `feePayer`, use a signing wallet or omit the field.
+
 ### Funding swaps
 
 On mainnet you can pay with USDC, USDG, PYUSD or USDT when a route is

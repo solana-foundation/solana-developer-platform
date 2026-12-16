@@ -45,7 +45,7 @@ export function failureHint(
     case "invalid_credentials":
       return t("DashboardCustody.connectionFailureInvalidCredentials");
     case "provider_account_already_connected":
-      return t("DashboardCustody.connectionFailureAccountAlreadyConnected");
+      return t("DashboardCustody.outcomeAlreadyConnectedTitle");
     case "wallet_conflict":
       return t("DashboardCustody.connectionFailureWalletConflict");
     case "provider_response_unknown":

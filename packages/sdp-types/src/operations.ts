@@ -173,7 +173,7 @@ export const operationAmountSchema = z.strictObject({ mint: identifier, value: d
 export const operationSourceSchema = z.union([
   z.strictObject({
     ownerAddress: identifier.describe(
-      "The wallet that signs and owns the position. It doesn't need to be registered with SDP."
+      "The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP."
     ),
   }),
   z.strictObject({
@@ -194,7 +194,7 @@ export const operationWithdrawalAmountSchema = z.discriminatedUnion("kind", [
 const operationFeePayer = identifier
   .optional()
   .describe(
-    "Owner addresses only. This wallet must also sign and pays the network fee and account rent."
+    "Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes."
   );
 const operationSlippage = z
   .number()

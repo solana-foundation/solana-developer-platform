@@ -198,7 +198,7 @@ export const earnDashboardPositionsQuerySchema = earnPositionsQuerySchema
   .safeExtend({
     includeCustomerRoutes: booleanFlag
       .describe(
-        "Dashboard sessions only. Adds the full wallet balance in each strategy watched for this project to the address summary, including funds deposited outside SDP. Leaves the position page unchanged."
+        "Dashboard sessions only. Limits tracked positions to routes where this project prepared a deposit for the owner. The summary also includes the full live balance on watched routes, including deposits made outside SDP."
       )
       .optional(),
   })

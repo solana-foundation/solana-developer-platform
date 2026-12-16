@@ -31,13 +31,14 @@ import {
 } from "@solana/kit";
 import { partiallySignTransactionMessageWithSigners } from "@solana/signers";
 import { z } from "zod";
+import { badRequest } from "@/lib/errors";
 import { assertSponsoredSwapPrograms } from "./sponsored-swap";
 import type { VaultDeadline } from "./vault-deadline";
 import {
   describeVaultSimulationError,
   type VaultSimulationVerdict,
 } from "./vault-simulation-error";
-import type { VaultFeeMode } from "./vault-sponsorship";
+import { type VaultFeeMode, vaultRentPayer } from "./vault-sponsorship";
 
 /**
  * Validate, simulate and compile provider-neutral strategy plans. Signing is
@@ -381,6 +382,28 @@ export async function sizeVaultPlans(
 }
 
 /**
+ * Resolve the same payer for sizing and simulation after adding the swap and memo.
+ * An omitted payer and one equal to the owner both arrive as wallet-pays.
+ * Kit rejects an invoked payer before simulation can return a verdict.
+ */
+function validatedVaultFeePayer(
+  plan: EarnVaultTransactionPlan,
+  owner: Address,
+  fee: VaultFeeMode
+): Address {
+  const payer = vaultRentPayer(fee) ?? owner;
+  if (fee.kind === "sponsored" || fee.kind === "provider-executed") return payer;
+  if (plan.instructions.some((instruction) => instruction.programAddress === payer)) {
+    throw badRequest(
+      payer === owner
+        ? "source.ownerAddress cannot be a program this transaction invokes. Use the owner's signing wallet."
+        : "feePayer cannot be a program this transaction invokes. Use a wallet that can sign or omit feePayer."
+    );
+  }
+  return payer;
+}
+
+/**
  * Size the actual payer and signer set. Try the compact binding locally
  * before reading a fallback table or rebuilding the same deposit. Simulation
  * and signing still enforce the packet limit on the compressed transaction.
@@ -388,10 +411,11 @@ export async function sizeVaultPlans(
 export function bindDirectDeposit(
   plan: EarnVaultTransactionPlan,
   requestId: string,
-  feePayer: Address,
+  owner: Address,
   fee: VaultFeeMode
 ): { plan: EarnVaultTransactionPlan; compact: boolean } {
   const full = appendVaultRequestMemo(plan, "strategy-deposit", requestId);
+  const feePayer = validatedVaultFeePayer(full, owner, fee);
   const table = plan.lookupTableIfOversized;
   const allowance = providerTransactionAllowance(fee);
   if (
@@ -583,13 +607,8 @@ export async function simulateVaultPlan(
   | VaultSimulationFailure
 > {
   assertExpectedPlan(input.plan, input.expectedAssetIdentity);
+  const feePayer = validatedVaultFeePayer(input.plan, input.owner, input.fee);
   if (input.plan.providerTransaction !== undefined) {
-    const feePayer =
-      input.fee.kind === "sponsored"
-        ? input.fee.sponsor
-        : input.fee.kind === "caller-provided"
-          ? input.fee.feePayer
-          : input.owner;
     const transaction = immutableVaultTransaction(
       input.plan,
       input.owner,
@@ -635,20 +654,6 @@ export async function simulateVaultPlan(
     };
   }
 
-  // The owner stays a writable signer through the plan's own instruction
-  // accounts either way, so the sponsored shape simulates as it will be sent:
-  // funded sponsor as fee payer, owner unfunded, both signature slots still
-  // empty (`sigVerify: false` is what makes that legal).
-  // The SAME fee payer the transaction will carry: sponsorship's sponsor, a
-  // caller-provided partner wallet, or the owner. Simulating any other payer
-  // would check the wrong wallet's lamports AND produce a message that differs
-  // from the compiled one.
-  const feePayer =
-    input.fee.kind === "sponsored"
-      ? input.fee.sponsor
-      : input.fee.kind === "caller-provided"
-        ? input.fee.feePayer
-        : input.owner;
   const additionalTransactionBytes = providerTransactionAllowance(input.fee);
   const extraSigner =
     input.fee.kind === "sponsored"

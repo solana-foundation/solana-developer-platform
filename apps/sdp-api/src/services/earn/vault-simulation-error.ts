@@ -40,6 +40,17 @@
  */
 
 import { safeStringify } from "@sdp/solana/token-2022.utils";
+import {
+  isSolanaError,
+  SOLANA_ERROR__INSTRUCTION_ERROR__CUSTOM,
+  SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE,
+  SOLANA_ERROR__TRANSACTION_ERROR__ACCOUNT_NOT_FOUND,
+  SOLANA_ERROR__TRANSACTION_ERROR__ALREADY_PROCESSED,
+  SOLANA_ERROR__TRANSACTION_ERROR__BLOCKHASH_NOT_FOUND,
+  SOLANA_ERROR__TRANSACTION_ERROR__INSUFFICIENT_FUNDS_FOR_FEE,
+  SOLANA_ERROR__TRANSACTION_ERROR__INSUFFICIENT_FUNDS_FOR_RENT,
+  SOLANA_ERROR__TRANSACTION_ERROR__INVALID_ACCOUNT_FOR_FEE,
+} from "@solana/kit";
 import { SYSTEM_PROGRAM_ADDRESS } from "@solana-program/system";
 import { ASSOCIATED_TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { z } from "zod";
@@ -331,6 +342,48 @@ function anchorErrorFromLogs(
       return { name, message };
   }
   return undefined;
+}
+
+// Production Kit messages contain only numeric codes. Keep the code even for
+// causes we don't name, and never send the RPC's free-form logs to telemetry.
+const PREFLIGHT_CAUSES = new Map<number, string>([
+  [SOLANA_ERROR__TRANSACTION_ERROR__ACCOUNT_NOT_FOUND, "AccountNotFound"],
+  [SOLANA_ERROR__TRANSACTION_ERROR__ALREADY_PROCESSED, "AlreadyProcessed"],
+  [SOLANA_ERROR__TRANSACTION_ERROR__BLOCKHASH_NOT_FOUND, BLOCKHASH_NOT_FOUND_VARIANT],
+  [SOLANA_ERROR__TRANSACTION_ERROR__INSUFFICIENT_FUNDS_FOR_FEE, "InsufficientFundsForFee"],
+  [SOLANA_ERROR__TRANSACTION_ERROR__INSUFFICIENT_FUNDS_FOR_RENT, "InsufficientFundsForRent"],
+  [SOLANA_ERROR__TRANSACTION_ERROR__INVALID_ACCOUNT_FOR_FEE, "InvalidAccountForFee"],
+]);
+
+/** Only a typed preflight refusal tells us this particular send was rejected. */
+export function vaultPreflightDetails(error: unknown) {
+  if (
+    !isSolanaError(error, SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE)
+  )
+    return null;
+  const rpcCode = error.context.__code;
+  const cause = error.cause;
+  if (!isSolanaError(cause)) return { rpcCode };
+  const causeCode = cause.context.__code;
+  if (isSolanaError(cause, SOLANA_ERROR__INSTRUCTION_ERROR__CUSTOM)) {
+    const { index, code } = cause.context;
+    const logs = error.context.logs;
+    return {
+      rpcCode,
+      causeCode,
+      causeName: "InstructionError",
+      instructionIndex: index,
+      programErrorCode: code,
+      programErrorName:
+        ANCHOR_FRAMEWORK_ERRORS.get(code)?.name ?? (logs && anchorErrorFromLogs(logs, code)?.name),
+    };
+  }
+  return {
+    rpcCode,
+    causeCode,
+    causeName: PREFLIGHT_CAUSES.get(causeCode),
+    instructionIndex: "index" in cause.context ? cause.context.index : undefined,
+  };
 }
 
 /**

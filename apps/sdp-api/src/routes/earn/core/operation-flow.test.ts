@@ -53,7 +53,10 @@ import {
   claimCustomerRoutes,
   reconcileCustomerRoutes,
 } from "@/db/repositories/earn-customer-routes.repository";
-import { generateEarnPositionId } from "@/db/repositories/earn-movements.repository";
+import {
+  claimDiscoveredStrategyPosition,
+  generateEarnPositionId,
+} from "@/db/repositories/earn-movements.repository";
 import {
   createPostgresEarnVaultWithdrawalRequestsRepository,
   type EarnVaultWithdrawalRequestRow,
@@ -902,6 +905,42 @@ describe("Earn customer balances", () => {
     await refresh();
     expect(await (await dashboard()).json()).toMatchObject({
       data: { summary: { totalsByToken: [{ tokenValue: "500" }] } },
+    });
+  });
+
+  it("keeps a prepared route visible after cron hands it to a withdrawal-only claim", async () => {
+    await prepare();
+    await refresh();
+    const position = await getDb(env).transaction((tx) =>
+      claimDiscoveredStrategyPosition(
+        {
+          organizationId: tenant.org.id,
+          projectId: tenant.project.id,
+          environment: "sandbox",
+          provider: "kamino",
+          strategyId,
+          strategyReference: VAULT,
+          tokenMint: TOKEN,
+          shareMint: SHARE,
+          label: "Test strategy",
+          source: { ownerAddress: owner },
+        },
+        tx
+      )
+    );
+    await refresh();
+    expect(await routes()).toEqual([expect.objectContaining({ status: "archived" })]);
+    expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 0 });
+    mocks.readPositions.mockClear();
+    expect(await (await dashboard()).json()).toMatchObject({
+      data: {
+        positions: [{ id: position.id }],
+        summary: { positionCount: 1, totalsByToken: [{ tokenValue: "1100", costBasis: null }] },
+      },
+    });
+    expect(mocks.readPositions).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+      owner,
+      providerReferences: [VAULT],
     });
   });
 

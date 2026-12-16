@@ -790,7 +790,7 @@ export const createPaymentRequestRequestSchema = createPaymentRequestSchemaBase
     }),
     amount: withOpenApi(createPaymentRequestSchemaBase.shape.amount, {
       description:
-        "Amount to request in UI units, as a decimal string greater than zero with no more decimal places than the mint has.",
+        "Amount to request in UI units, as a decimal string greater than zero with no more decimal places than the mint has. The destination wallet receives exactly this amount: for a Token-2022 mint that charges a transfer fee, the payer sends it plus the fee.",
       example: "10.00",
     }),
     expiresAt: withOpenApi(createPaymentRequestSchemaBase.shape.expiresAt, {

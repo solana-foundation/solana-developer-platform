@@ -3,6 +3,7 @@ import { getDb } from "@/db/client";
 import { HeliusRingsConnectionStore } from "@/services/stores/helius-rings-connection.store";
 import { ProviderCredentialStore } from "@/services/stores/provider-credential.store";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
+import { testSecretManagerCredential } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -72,7 +73,7 @@ async function insertRingsConnection(tag: string) {
     label: tag,
     scope: "project",
     source: "stored",
-    stored: { secretRef: `projects/sdp-test/secrets/${credentialId}` },
+    stored: testSecretManagerCredential(credentialId),
     credentialFingerprint: null,
     displayMetadata: {},
     version: 1,

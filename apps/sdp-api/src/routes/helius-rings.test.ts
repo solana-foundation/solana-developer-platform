@@ -18,6 +18,7 @@ import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { InMemoryRingsGateway } from "@/test/fixtures/in-memory-rings-gateway";
 import { testApiKey } from "@/test/helpers/api-keys";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { testSecretManagerCredential } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
@@ -140,7 +141,7 @@ async function seedRingsConnection(): Promise<void> {
     label: "Route test",
     scope: "project",
     source: "stored",
-    stored: { secretRef: `projects/sdp-test/secrets/${credentialId}` },
+    stored: testSecretManagerCredential(credentialId),
     credentialFingerprint: null,
     displayMetadata: {},
     version: 1,

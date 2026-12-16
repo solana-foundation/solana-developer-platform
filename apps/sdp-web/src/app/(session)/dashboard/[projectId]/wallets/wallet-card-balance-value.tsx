@@ -1,12 +1,12 @@
 "use client";
 
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
+import { useMemo } from "react";
 import useSWR from "swr";
-import {
-  formatTotalBalance,
-  resolveTotalBalance,
-} from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
+import { resolveTotalBalance } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
+import { UsdTotal } from "@/components/usd-count-up";
 import { useTranslations } from "@/i18n/provider";
+import { marketQuotes, useWalletValuedBalances } from "@/lib/earn-receipt-tokens";
 import { custodyQueryKeys } from "./custody-query-key";
 import {
   BALANCE_REFRESH_INTERVAL_MS,
@@ -15,9 +15,15 @@ import {
 } from "./wallet-balances.data";
 
 interface WalletCardBalanceValueProps {
+  /** The provider's wallet id, which keys the balance reads. */
   walletId: string;
-  initialBalances: CustodyWalletTokenBalance[];
+  /** The custody wallet's id (`cwlt_…`), which its Earn positions name. */
+  custodyWalletId: string;
+  /** The server's read; undefined when the page rendered without balances (a cold visit). */
+  initialBalances: CustodyWalletTokenBalance[] | undefined;
 }
+
+const NO_QUOTES: ReadonlyMap<string, number> = new Map();
 
 /**
  * Every wallet's balances in one request, refreshed every 30 seconds. SWR shares the one read
@@ -38,11 +44,43 @@ export function useWalletCardBalances(enabled = true) {
   );
 }
 
-export function WalletCardBalanceValue({ walletId, initialBalances }: WalletCardBalanceValueProps) {
-  const t = useTranslations();
+/**
+ * Market prices from every wallet's balances, for a wallet page that must value its receipt
+ * tokens as its card does. It reads only when `enabled` (the wallet holds something unpriced),
+ * shares the cards' one read, and quotes nothing from a read that failed, never an old price.
+ */
+export function useCrossWalletQuotes(enabled: boolean): {
+  quotes: ReadonlyMap<string, number>;
+  pending: boolean;
+} {
+  const { data, error } = useWalletCardBalances(enabled);
+  const quotes = useMemo(() => (error ? NO_QUOTES : marketQuotes(data)), [data, error]);
+  return { quotes, pending: enabled && data === undefined && error === undefined };
+}
+
+interface WalletCardRead {
+  /** This wallet's rows: the shared read's, else its own, else the server's. */
+  read: CustodyWalletTokenBalance[];
+  /** Market prices from the shared read, only when it succeeded. */
+  quotes: ReadonlyMap<string, number>;
+  /** Neither read is current: the rows shown are the last known. */
+  stale: boolean;
+  /** A cold visit with no read landed yet (and not both failed). */
+  firstReadPending: boolean;
+}
+
+/**
+ * A card's balance rows: the shared read of every wallet, falling back to the wallet's own read
+ * when the shared one fails or leaves it out.
+ */
+function useWalletCardRead(
+  walletId: string,
+  initialBalances: CustodyWalletTokenBalance[] | undefined
+): WalletCardRead {
   const { data: batchBalances, error: batchError } = useWalletCardBalances(Boolean(walletId));
+  const batchRows = batchBalances?.[walletId];
   const batchFailed =
-    Boolean(batchError) || (batchBalances !== undefined && batchBalances[walletId] === undefined);
+    Boolean(batchError) || (batchBalances !== undefined && batchRows === undefined);
   const { data: fallbackBalances, error: fallbackError } = useSWR<CustodyWalletTokenBalance[]>(
     batchFailed && walletId ? custodyQueryKeys.walletCardBalanceFallback({ walletId }) : null,
     () => fetchWalletBalance(walletId),
@@ -54,17 +92,53 @@ export function WalletCardBalanceValue({ walletId, initialBalances }: WalletCard
       keepPreviousData: true,
     }
   );
+  // Quotes from every wallet's rows, so a wallet that deposited all its USDC still values its
+  // receipt tokens, and the cards add up to the Overview's total. Only from a batch read that
+  // succeeded: SWR keeps a failed refresh's old data, whose prices are not this read's. A
+  // read that left out only this wallet still prices the others.
+  const quotes = useMemo(
+    () => (batchError ? NO_QUOTES : marketQuotes(batchBalances)),
+    [batchError, batchBalances]
+  );
+  const ownRows = batchFailed ? fallbackBalances : undefined;
+  const landed = ownRows ?? batchRows;
+  const bothFailed = batchFailed && Boolean(fallbackError);
+  return {
+    read: landed ?? initialBalances ?? [],
+    quotes,
+    stale: batchFailed && (fallbackBalances === undefined || Boolean(fallbackError)),
+    // A cold visit renders without balances: hold the total until a first read lands (or both
+    // reads fail), so it counts up once rather than mounting on a dash.
+    firstReadPending:
+      initialBalances === undefined &&
+      landed === undefined &&
+      fallbackBalances === undefined &&
+      !bothFailed,
+  };
+}
 
-  const balances = batchFailed
-    ? (fallbackBalances ?? batchBalances?.[walletId] ?? initialBalances)
-    : (batchBalances?.[walletId] ?? initialBalances);
-  const hasError = batchFailed && (fallbackBalances === undefined || Boolean(fallbackError));
-  const totalBalance = resolveTotalBalance(balances);
+/**
+ * A wallet card's total, with its Earn receipt tokens valued as the wallet's own Overview values
+ * them, so the cards add up to the Overview's total. It holds while that valuation reads, then
+ * counts up whole.
+ */
+export function WalletCardBalanceValue({
+  walletId,
+  custodyWalletId,
+  initialBalances,
+}: WalletCardBalanceValueProps) {
+  const t = useTranslations();
+  const { read, quotes, stale, firstReadPending } = useWalletCardRead(walletId, initialBalances);
+  const { balances, valuing } = useWalletValuedBalances(custodyWalletId, read, quotes);
 
   return (
-    <span className={`font-medium ${hasError ? "text-muted" : "text-primary"}`}>
-      {formatTotalBalance(totalBalance)}
-      {hasError ? <span className="sr-only"> {t("DashboardCustody.stale")}</span> : null}
+    <span className={`font-medium ${stale ? "text-muted" : "text-primary"}`}>
+      <UsdTotal
+        value={resolveTotalBalance(balances)}
+        pending={valuing || firstReadPending}
+        pendingLabel={t("Shared.SharedComponents.loading")}
+      />
+      {stale ? <span className="sr-only"> {t("DashboardCustody.stale")}</span> : null}
     </span>
   );
 }

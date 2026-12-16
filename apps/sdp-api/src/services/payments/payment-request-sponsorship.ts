@@ -4,6 +4,7 @@ import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { getRecentBlockhash } from "@sdp/rpc/solana";
 import { assertValidAddress } from "@sdp/solana/address";
+import { parseTokenAmount } from "@sdp/solana/amount";
 import { buildTransactionMessage } from "@sdp/solana/transaction-message";
 import {
   isPayablePaymentRequestStatus,
@@ -22,19 +23,32 @@ import {
   getBase64Decoder,
   getBase64Encoder,
   getCompiledTransactionMessageDecoder,
+  getInstructionsFromCompiledTransactionMessage,
   getSignatureFromTransaction,
   getTransactionDecoder,
   getTransactionEncoder,
   type Instruction,
 } from "@solana/kit";
-import { getTransferSolInstruction } from "@solana-program/system";
+import {
+  getTransferSolInstruction,
+  getTransferSolInstructionDataDecoder,
+  SYSTEM_PROGRAM_ADDRESS,
+} from "@solana-program/system";
+import {
+  getTransferCheckedInstructionDataDecoder,
+  getTransferCheckedWithFeeInstructionDataDecoder,
+  TOKEN_2022_PROGRAM_ADDRESS,
+  TRANSFER_CHECKED_DISCRIMINATOR,
+  TRANSFER_CHECKED_WITH_FEE_DISCRIMINATOR,
+  TRANSFER_CHECKED_WITH_FEE_TRANSFER_FEE_DISCRIMINATOR,
+} from "@solana-program/token-2022";
 import type { Context } from "hono";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import type { PaymentRequestRow } from "@/db/repositories/payment-requests.repository";
 import { createSystemPaymentRequestsRepository } from "@/db/repositories/repository-factory";
 import { notifyWalletChannel, WALLET_WATCH_CHANNEL } from "@/db/wallet-watch-notifications";
-import { AppError, badRequest, rateLimited } from "@/lib/errors";
+import { AppError, badRequest, conflict, internalError, rateLimited } from "@/lib/errors";
 import { enforceRateLimit } from "@/middleware/rate-limit";
 import { buildSplTransferInstructions } from "@/routes/payments/token-accounts";
 import { getLogger } from "@/runtime/logger";
@@ -42,6 +56,10 @@ import { AuditService } from "@/services/audit.service";
 import { isPaymentRequestExpired } from "@/services/payments/payment-requests";
 import { assertNoSolRentShortfall } from "@/services/payments/sol-rent-minimum";
 import { loadPaymentMint } from "@/services/payments/token-amount";
+import {
+  type PaymentRequestTransferTerms,
+  quotePaymentRequestTransfer,
+} from "@/services/payments/transfer-fee";
 import {
   createSponsorshipFeePayment,
   resolveProjectSponsorshipScope,
@@ -132,6 +150,8 @@ export async function issuePaymentRequestTransaction(
     payer: Address;
     recipient: Address;
     reference: Address;
+    /** The total the payer was shown (the link's `debit`), or undefined when the link has none. */
+    expectedDebit: string | undefined;
   }
 ): Promise<SponsoredPaymentTransaction> {
   const issued = await issueSponsoredTransaction(c, params);
@@ -150,12 +170,16 @@ async function issueSponsoredTransaction(
     payer: Address;
     recipient: Address;
     reference: Address;
+    expectedDebit: string | undefined;
   }
 ): Promise<SponsoredPaymentTransaction> {
   const { request, payer } = params;
   const repository = createSystemPaymentRequestsRepository(c.env);
   const rpc = createClusterRpc();
   const currentBlockHeight = await rpc.getBlockHeight({ commitment: "confirmed" }).send();
+  // One quote per post: the debit check, a saved claim's check and a fresh build all use it.
+  const terms = await quotePaymentRequestTransfer(request);
+  assertDebitMatchesTerms(params.expectedDebit, terms);
 
   const serveLiveClaim = async (): Promise<SponsoredPaymentTransaction | null> => {
     const claim = await repository.getSponsoredTransactionClaim(request.id);
@@ -168,11 +192,19 @@ async function issueSponsoredTransaction(
       return null;
     }
     assertNotExpired(request);
-    if (claim.account !== payer) {
+    const heldUntilClaimExpires = (): SponsoredPaymentTransaction => {
       const retryAfterSeconds = Math.ceil(
         Number(claim.lastValidBlockHeight - currentBlockHeight) * 0.4
       );
       return { kind: "held", retryAfterSeconds: Math.max(retryAfterSeconds, 1) };
+    };
+    if (claim.account !== payer) {
+      return heldUntilClaimExpires();
+    }
+    // A claim built under other terms (a fee that changed since, or an older build) is never
+    // signed or replayed: it waits out its blockhash and the next post builds afresh.
+    if (!transferMatchesTerms(readIssuedTransferTerms(claim.unsignedTransaction), terms)) {
+      return heldUntilClaimExpires();
     }
     // Check the saved fee payer, including across sponsor rotations, before
     // signing an old claim or replaying bytes signed before this admission rule.
@@ -330,6 +362,7 @@ async function issueSponsoredTransaction(
   const { blockhash, lastValidBlockHeight } = await getRecentBlockhash(rpc, "confirmed");
   const unsignedBase64 = await buildPaymentTransaction({
     ...params,
+    terms,
     feePayer,
     blockhash,
     lastValidBlockHeight,
@@ -418,6 +451,7 @@ function leaseDestinationWatch(env: Env, request: PaymentRequestRow): void {
  */
 async function buildPaymentTransaction(params: {
   request: PaymentRequestRow;
+  terms: PaymentRequestTransferTerms;
   payer: Address;
   recipient: Address;
   reference: Address;
@@ -460,6 +494,7 @@ async function buildPaymentTransaction(params: {
         mint: assertValidAddress(request.token, "token"),
         amount: request.amount,
         ataRentPayer: feePayer,
+        transferFee: params.terms.quote,
       });
     instructions = [createDestinationAtaInstruction, withReference(transferInstruction)];
   }
@@ -471,4 +506,85 @@ async function buildPaymentTransaction(params: {
   });
   const txBytes = new Uint8Array(getTransactionEncoder().encode(compileTransaction(message)));
   return getBase64Decoder().decode(txBytes);
+}
+
+/** What an issued `/pay` transaction's transfer debits from the payer, as its bytes say. */
+export interface IssuedTransferTerms {
+  /** The transfer amount in base units: what leaves the payer's account. */
+  debit: bigint;
+  /** The fee the transfer states, in base units; zero when it states none. */
+  fee: bigint;
+  /** Whether the transfer is `TransferCheckedWithFee`, which fails on chain if `fee` is wrong. */
+  withFee: boolean;
+}
+
+/**
+ * Reads the transfer an issued `/pay` transaction makes: its last instruction, as
+ * `buildPaymentTransaction` compiled it.
+ *
+ * @param transactionBase64 - The issued transaction, signed or not.
+ * @returns The debit and fee its transfer instruction states.
+ * @throws AppError `INTERNAL_ERROR` when its last instruction is not a transfer `/pay` builds.
+ */
+export function readIssuedTransferTerms(transactionBase64: string): IssuedTransferTerms {
+  const transaction = getTransactionDecoder().decode(getBase64Encoder().encode(transactionBase64));
+  const transfer = getInstructionsFromCompiledTransactionMessage(
+    getCompiledTransactionMessageDecoder().decode(transaction.messageBytes)
+  ).at(-1);
+  const data = transfer?.data;
+  if (transfer !== undefined && data !== undefined) {
+    if (transfer.programAddress === SYSTEM_PROGRAM_ADDRESS) {
+      const { amount } = getTransferSolInstructionDataDecoder().decode(data);
+      return { debit: amount, fee: 0n, withFee: false };
+    }
+    if (
+      transfer.programAddress === TOKEN_2022_PROGRAM_ADDRESS &&
+      data[0] === TRANSFER_CHECKED_WITH_FEE_DISCRIMINATOR &&
+      data[1] === TRANSFER_CHECKED_WITH_FEE_TRANSFER_FEE_DISCRIMINATOR
+    ) {
+      const { amount, fee } = getTransferCheckedWithFeeInstructionDataDecoder().decode(data);
+      return { debit: amount, fee, withFee: true };
+    }
+    if (data[0] === TRANSFER_CHECKED_DISCRIMINATOR) {
+      const { amount } = getTransferCheckedInstructionDataDecoder().decode(data);
+      return { debit: amount, fee: 0n, withFee: false };
+    }
+  }
+  throw internalError("Issued payment transaction does not end in a transfer /pay builds");
+}
+
+/** Whether an issued transfer is the one these terms would build now. */
+function transferMatchesTerms(
+  issued: IssuedTransferTerms,
+  terms: PaymentRequestTransferTerms
+): boolean {
+  return (
+    issued.debit === terms.debit &&
+    issued.fee === (terms.quote?.fee ?? 0n) &&
+    issued.withFee === (terms.quote?.pinned ?? false)
+  );
+}
+
+/**
+ * Refuses a post whose link names a total other than the one the payer would now send, so a payer
+ * who scanned an older quote refreshes the page instead of signing a different amount.
+ *
+ * @throws AppError `CONFLICT` when `expectedDebit` is not the terms' debit.
+ */
+function assertDebitMatchesTerms(
+  expectedDebit: string | undefined,
+  terms: PaymentRequestTransferTerms
+): void {
+  if (expectedDebit === undefined) return;
+  let shown: bigint | null;
+  try {
+    shown = parseTokenAmount(expectedDebit, terms.decimals);
+  } catch {
+    shown = null;
+  }
+  if (shown !== terms.debit) {
+    throw conflict("The payment amount changed; refresh the payment page and scan again", {
+      payerAmount: terms.payerAmount,
+    });
+  }
 }
