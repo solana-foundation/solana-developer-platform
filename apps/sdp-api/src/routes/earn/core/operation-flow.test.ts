@@ -1016,7 +1016,10 @@ describe("Earn customer balances", () => {
     // the live share read still shows the pre-withdrawal balance.
     clusterRpc.answer("getTransaction", {
       ...receipt,
-      meta: { ...receipt.meta, postTokenBalances: receipt.meta.preTokenBalances },
+      meta: {
+        ...receipt.meta,
+        postTokenBalances: [receipt.meta.postTokenBalances[0], receipt.meta.preTokenBalances[1]],
+      },
     });
     await expect(observe()).rejects.toThrow("Could not check 1 Earn owner transactions");
     await expectFigures(null, null);
