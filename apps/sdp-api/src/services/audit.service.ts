@@ -639,7 +639,7 @@ function assertIntentOrganization(c: Context<{ Bindings: Env }>, entry: AuditLog
 }
 
 /** The ledger record that admits the critical operation `entry` describes under `intentId`. */
-function criticalIntentRecord(entry: AuditLogEntry, intentId: string): AuditLogEntry {
+export function criticalIntentRecord(entry: AuditLogEntry, intentId: string): AuditLogEntry {
   return {
     anonymousRequester: entry.anonymousRequester,
     organizationId: entry.organizationId,

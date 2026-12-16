@@ -383,7 +383,7 @@ async function prepareDepositAction(
     provider,
     strategyId: strategy.id,
     providerReference: strategy.provider_reference,
-    riskMetadata: strategy.risk_metadata,
+    exposureFigures: strategy,
     ownerAddress: source.ownerAddress,
     tokenMint,
     shareMint: strategy.share_mint,
@@ -691,8 +691,7 @@ async function buildRecoveryAction(
     terms.inputAmount = null;
     terms.estimate = null;
     terms.minimum = null;
-    terms.description =
-      "Release the wallet's current pending redemption at execution, including any replacement request. Available wYLDS stays in the wallet; this does not return PRIME or pay USDC.";
+    terms.description = built.description;
     return preparedTransactionAction(source, built, terms, signing.fee, "earn.queued_transaction");
   }
   if (selected.recovery === undefined) throw internalError("Escrow recovery request is missing");

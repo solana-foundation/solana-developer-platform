@@ -159,6 +159,9 @@ export interface EarnWalletWithdrawalRequestTransactionRow {
   last_valid_block_height: string;
   consumed_action_id: string | null;
   consumed_attempt_id?: string | null;
+  release_creation_signature?: string | null;
+  release_amount?: string | null;
+  release_created_at?: string | null;
   release_finalized_at?: string | null;
   release_absence_observed_at?: string | null;
   consumed_at: string | null;
@@ -275,6 +278,9 @@ interface CreateWalletQueuedTransactionInput {
   deadlineTimestamp?: string | null;
   intermediateMint?: string | null;
   intermediateAmount?: string | null;
+  releaseAmount?: string;
+  releaseCreationSignature?: string;
+  releaseCreatedAt?: string;
   feePayer?: string | null;
   unsignedTransaction: string;
   lastValidBlockHeight: string;
@@ -494,9 +500,16 @@ function mapAction(row: Record<string, unknown>): EarnVaultWithdrawalRequestActi
   };
 }
 
+function releaseCreatedAt(value: unknown): string | null {
+  if (value == null) return null;
+  if (value instanceof Date) return value.toISOString();
+  return timestampInputSchema.parse(value);
+}
+
 function mapWalletBuild(row: Record<string, unknown>): EarnWalletWithdrawalRequestTransactionRow {
   return {
     ...(row as unknown as EarnWalletWithdrawalRequestTransactionRow),
+    release_created_at: releaseCreatedAt(row.release_created_at),
     custody_wallet_id: (row.custody_wallet_id as string | null | undefined) ?? null,
     fee_mode: (row.fee_mode ?? (row.fee_payer ? "partner" : "wallet")) as
       | "wallet"
@@ -2105,8 +2118,8 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
              asset_decimals, intermediate_mint, intermediate_amount,
              discount_bps, maturity_timestamp, deadline_timestamp,
              fee_payer, unsigned_transaction, last_valid_block_height,
-             created_by, initiated_by_key_id, custody_wallet_id, fee_mode, strategy_id, operation_only, created_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+             created_by, initiated_by_key_id, custody_wallet_id, fee_mode, strategy_id, operation_only, release_amount, release_creation_signature, release_created_at, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
              to_char(timezone('UTC', clock_timestamp()), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
            ON CONFLICT DO NOTHING
            RETURNING *`
@@ -2143,7 +2156,10 @@ export function createPostgresEarnVaultWithdrawalRequestsRepository(
             input.custodyWalletId ?? null,
             input.feeMode ?? (input.feePayer ? "partner" : "wallet"),
             input.strategyId ?? null,
-            input.operationOnly ?? false
+            input.operationOnly ?? false,
+            input.releaseAmount ?? null,
+            input.releaseCreationSignature ?? null,
+            input.releaseCreatedAt ?? null
           )
           .first<Record<string, unknown>>();
         if (row) return mapWalletBuild(row);

@@ -303,7 +303,12 @@ describe("current Hastra redemption release", () => {
       verification_status: "verified",
       verified_transaction: signed,
       executed_block_height: "100",
-      finalized_context: { slot: "110", blockTime: "1800000100", logs: cancelledLogs(50_000_000n) },
+      finalized_context: {
+        corroborated: true,
+        slot: "110",
+        blockTime: "1800000100",
+        logs: cancelledLogs(50_000_000n),
+      },
     });
     const result = await scoped(() =>
       advanceCurrentRedemptionRelease(env, scope, claim, absence, read)

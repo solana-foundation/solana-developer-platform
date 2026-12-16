@@ -24,7 +24,6 @@ import {
   verifySignature,
 } from "@solana/kit";
 import { getDb } from "@/db/client";
-import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
 import {
   createPostgresEarnWalletTransactionsRepository,
   type EarnWalletTransactionRow,
@@ -58,7 +57,7 @@ import {
   type VaultSimulationReads,
   VaultTransactionTooLargeError,
 } from "./vault-execution.service";
-import { assertVaultExposureWithinCap } from "./vault-exposure";
+import { assertVaultExposureWithinCap, type ExposureFigures } from "./vault-exposure";
 import { isSlippageSimulationFailure } from "./vault-intent-execution.service";
 import {
   rethrowVaultProviderFailure,
@@ -191,7 +190,7 @@ export type WalletDepositBuildInput = WalletBuildContext & {
   /** Vault address — the strategy's providerReference. */
   providerReference: string;
   /** Catalogue TVL used with the vault's exposure cap. */
-  riskMetadata: EarnStrategyRow["risk_metadata"];
+  exposureFigures: ExposureFigures;
   /** The wallet that will sign and own the shares. */
   ownerAddress: string;
   /**
@@ -474,9 +473,8 @@ export async function buildWalletDepositTransaction(
     await assertVaultExposureWithinCap(
       env,
       {
-        provider: input.provider,
+        ...input.exposureFigures,
         provider_reference: input.providerReference,
-        risk_metadata: input.riskMetadata,
       },
       depositAmount
     );

@@ -137,6 +137,7 @@ export interface Env extends ManagedRpcEnv {
    * `https://hooks.slack.com/…` URL, the deployment posts nothing; email is unaffected.
    */
   SDP_REQUESTS_SLACK_WEBHOOK_URL?: string;
+  SLACK_ALERT_WEBHOOK_URL?: string;
 
   // Allowlist configuration
   ALLOWLIST_ADMIN_KEY?: string;
