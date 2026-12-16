@@ -18,8 +18,12 @@ description: Strategies, positions and operations, who signs, and where the fund
 
 For `source.ownerAddress`, the wallet that owns the position signs. It can
 be your wallet or one connected to your app. It must support v0 transactions.
-If you set `feePayer`, that wallet must also sign. For `source.walletId`,
-submit without `signedTransaction`. Your [custody provider](/docs/earn/integration-details#async-custody-execution)
+The owner pays the network fee if you omit `feePayer` or set it to the owner's
+address. A separate `feePayer` must also sign. A program the transaction
+invokes cannot pay its fees.
+
+For `source.walletId`, submit without `signedTransaction`. Your
+[custody provider](/docs/earn/integration-details#async-custody-execution)
 may also require approval or broadcast the transaction itself.
 
 Some real-world-asset funds accept only
