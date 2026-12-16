@@ -52,6 +52,11 @@ const examples = [
       },
       {
         path: "/v1/earn/withdraw",
+        title: "withdrawal-payout.json",
+        schema: withdrawal,
+      },
+      {
+        path: "/v1/earn/withdraw",
         title: "withdrawal-route.json",
         schema: withdrawal,
       },

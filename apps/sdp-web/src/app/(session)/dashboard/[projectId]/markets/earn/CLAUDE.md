@@ -260,6 +260,12 @@ Questions promises a swap.
   separately from estimated proceeds. Invalidate an unprepared Max when its
   share quantity or unit changes.
   A queued exit shows dates in UTC and labels missing dates as unknown.
+  On a mainnet strategy whose token is a swap stablecoin, the amount's unit is
+  a menu of the stablecoins to receive (`earnPayoutMints`), defaulting to the
+  position detail's `suggestedPayoutMint`. The amount stays in the position's
+  token; a chosen payout adds `payoutMint`, and the summary shows the swap from
+  `terms.payout`. Operation requests advertise `payout-terms` so the API keeps
+  those fields for this tab.
 - A deposit's tolerance follows how it funds (`defaultDepositSlippageBps`):
   Jupiter's default for a swap, else `depositSlippage.defaultToleranceBps`,
   else none sent. A choice holds only while the deposit funds the same way.

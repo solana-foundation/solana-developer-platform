@@ -106,6 +106,10 @@ export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddre
 /** Detail reads attach the floor needed for a paired wallet balance refresh. */
 export const earnCorePositionDetailSchema = earnCorePositionSchema.extend({
   balanceReadContext: earnBalanceReadContextSchema.optional(),
+  suggestedPayoutMint: z.string().nullable().optional().openapi({
+    description:
+      "The stablecoin every recorded deposit was swapped from, to suggest as a withdrawal's `payoutMint`. Null when deposits used the deposit token, more than one token, or a token SDP has no record of.",
+  }),
 });
 const summarySchema = earnWalletPositionSummaryResponse.shape.data.shape.summary;
 const strategyTotalSchema = summarySchema.shape.totalsByStrategy.element;

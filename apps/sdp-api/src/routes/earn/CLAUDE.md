@@ -167,6 +167,15 @@ On sponsored swaps, keep the same payer and venue restriction on both
 attempts. Check the final simulation's inner programs before persisting a
 build. A sponsorship refusal must never change the payer.
 
+A direct withdrawal can name `payoutMint` (a swap-source stablecoin, mainnet
+only): the build appends an ExactIn Jupiter leg after the exit, sized to the
+exit's floor (or its quote less 10 bps where the exit encodes none), with the
+same compact retry and sponsored-venue checks as a swap-funded deposit. Any
+other route, or a swap that won't compose, refuses with `payout_swap_unavailable`
+and its `cause`. The build stores the swap's input; settlement adds it back to
+the deposit-token change, so `token_amount_settled` stays the full exit
+(migration 0310), and `payout_swap_settled` records what the swap delivered.
+
 Every withdrawal binds the full idempotency memo first, then the compact one if
 the full one pushes it past 1232 bytes: a sponsored first Veda queue request is
 1248 bytes full and 1163 compact. Queued actions (request, recovery, release)

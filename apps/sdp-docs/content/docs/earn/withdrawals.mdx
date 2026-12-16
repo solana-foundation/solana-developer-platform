@@ -64,6 +64,36 @@ and available liquidity can change.
 After delivery, show the verified `result.settledAmount` in its own mint.
 Keep all significant decimals. If it's `null`, leave the payout unknown.
 
+## Receive another stablecoin
+
+On mainnet, a withdrawal can pay out in another supported stablecoin. Set
+`payoutMint` to USDC, USDG, PYUSD or USDT. SDP adds a swap after the
+withdrawal, in the same transaction, so both happen or neither does.
+`payoutSlippageBps` sets the swap's tolerance, 2 (0.02%) by default.
+
+```json title="withdrawal-payout.json"
+{
+  "positionId": "<position-id>",
+  "amount": { "kind": "all" },
+  "payoutMint": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
+}
+```
+
+The swap spends a fixed amount of the deposit token, set to the withdrawal's
+minimum. Anything the withdrawal pays above that stays in the wallet in the
+deposit token. `terms.payout` shows the swap's input, its quoted output and
+the least it pays. `terms.estimate` and `result.settledAmount` stay in the
+deposit token. `result.settledPayout` is what the swap delivered.
+
+Only the `direct` route can swap. If SDP can't pay out in `payoutMint`, it
+returns `400 BAD_REQUEST` with `details.reason` `payout_swap_unavailable` and
+`details.cause`: `no_route`, `too_large`, `delayed_route` or `unsupported`.
+Withdraw in the deposit token instead.
+
+A position read returns `suggestedPayoutMint` when every recorded deposit was
+swapped from one stablecoin. It's `null` when deposits used the deposit token,
+more than one token, or a token SDP has no record of.
+
 ## How SDP picks the route
 
 Unless you specify a route, SDP selects the first open route in this order.
