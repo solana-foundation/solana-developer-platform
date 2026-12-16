@@ -22,7 +22,7 @@ const PENDING = `WITH pending AS (
   FROM custody_proposals cp JOIN projects p ON p.id = cp.project_id
   LEFT JOIN payment_transfers pt ON pt.id = cp.payment_transfer_id
     AND pt.organization_id = cp.organization_id AND pt.project_id = cp.project_id
-  WHERE p.environment = ? AND cp.provider = 'fireblocks' AND cp.status = 'active'
+  WHERE p.environment = ? AND (cp.provider = 'fireblocks' OR (cp.provider='privy' AND cp.kind='transfer')) AND cp.status = 'active'
     AND cp.provider_phase IN (${ACTIVE_PHASES_SQL})
     AND (cp.kind = 'sign_only' OR pt.status = 'processing')
 )`;

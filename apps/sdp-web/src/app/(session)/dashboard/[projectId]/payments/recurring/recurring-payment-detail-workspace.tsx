@@ -24,7 +24,10 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import type { PaymentsIssuedTokenSymbol } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
 import { formatDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
-import { usePaymentsActionWallets } from "@/app/(session)/dashboard/[projectId]/payments/ramps/hooks/use-payments-action-wallets";
+import {
+  supportsSynchronousSigning,
+  usePaymentsActionWallets,
+} from "@/app/(session)/dashboard/[projectId]/payments/ramps/hooks/use-payments-action-wallets";
 import { WalletMetadataCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
 import { DashboardPageTitle } from "@/components/dashboard-page-title";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
@@ -936,7 +939,7 @@ export function RecurringPaymentDetailWorkspace({
               <RecurringPaymentEditForm
                 recurringPayment={recurringPayment}
                 wallet={wallet}
-                liveWallets={liveWallets}
+                liveWallets={liveWallets.filter(supportsSynchronousSigning)}
                 counterpartyAccounts={counterpartyAccounts}
                 hasPendingAction={pendingAction !== null}
                 saving={saving}

@@ -141,8 +141,15 @@ async function proposalAuditEntry(
           metadata: {
             status: updated.status,
             provider: next.provider,
-            fireblocksTransactionId: next.state.providerTransactionId,
-            fireblocksStatus: next.state.providerStatus,
+            ...(next.provider === "privy"
+              ? {
+                  privyIntentId: next.state.providerTransactionId,
+                  privyStatus: next.state.providerStatus,
+                }
+              : {
+                  fireblocksTransactionId: next.state.providerTransactionId,
+                  fireblocksStatus: next.state.providerStatus,
+                }),
             signature: updated.signature,
             error: updated.error,
           },

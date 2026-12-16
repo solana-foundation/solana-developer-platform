@@ -14,6 +14,7 @@ import {
   RecordList,
   RecordRow,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-record";
+import { PrivyApprovalLink } from "@/app/(session)/dashboard/[projectId]/payments/privy-approval-link";
 import { useTranslations } from "@/i18n/provider";
 import { explorerTxUrl } from "@/lib/explorer";
 import { useProjectHref } from "@/lib/use-dashboard-project";
@@ -25,6 +26,8 @@ function resultMessage(transfer: PaymentTransferSummary, t: ReturnType<typeof us
   switch (kind) {
     case "failed":
       return transfer.error?.trim() || t("DashboardPayments.onchainSend.transferFailedNoReason");
+    case "privyPending":
+      return t("DashboardPayments.onchainSend.privyPending");
     case "fireblocksPending":
       return t("DashboardPayments.onchainSend.fireblocksPending");
     case "fireblocksUnknown":
@@ -65,7 +68,8 @@ export function OnchainSendResult({
         )}
       </RecordList>
       {summary}
-      {transferResult.fireblocks ? (
+      {sendResultKind(transferResult) === "privyPending" && <PrivyApprovalLink />}
+      {transferResult.fireblocks || transferResult.privy ? (
         <Button asChild variant="secondary">
           <Link
             href={href(`/dashboard/payments/transactions/${encodeURIComponent(transferResult.id)}`)}

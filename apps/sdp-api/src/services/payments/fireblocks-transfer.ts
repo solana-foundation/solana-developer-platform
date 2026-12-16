@@ -38,7 +38,10 @@ import {
   type ProposalEventResult,
   type ProposalLedger,
 } from "./custody-proposal-ledger";
-import { fireblocksProposalBindingSchema } from "./fireblocks-proposal-binding";
+import {
+  fireblocksProposalBindingSchema,
+  transferBindingSchema,
+} from "./fireblocks-proposal-binding";
 
 export async function transferProposal(
   ledger: Pick<ProposalLedger, "proposals">,
@@ -52,7 +55,9 @@ export async function transferProposal(
   });
   // Written in the same statement as the transfer, so a missing one is a broken invariant.
   if (!proposal) throw internalError("A Fireblocks transfer has no custody proposal");
-  fireblocksProposalBindingSchema.parse(proposal.binding);
+  const binding = transferBindingSchema.parse(proposal.binding);
+  if (binding.provider !== proposal.provider || row.proposal?.provider !== proposal.provider)
+    throw conflict("The transfer provider changed");
   return proposal;
 }
 
@@ -140,7 +145,16 @@ async function persistResult(
     case "failed":
     case "cancelled":
       phase = transfer.phase;
-      failure = failureRecord(transfer);
+      failure =
+        proposal.provider === "privy"
+          ? {
+              error:
+                "Privy transfer " +
+                transfer.providerStatus +
+                ". Review the intent in Privy Approvals.",
+              providerData: {},
+            }
+          : failureRecord(transfer);
       break;
     case "pending":
     case "executing":
@@ -203,6 +217,7 @@ export async function submitProposedTransfer(
   const now = Date.now();
   const claim = await ledger.audited(async (repo, proposals) => {
     const proposal = await transferProposal({ proposals }, row);
+    if (proposal.provider !== proposer.provider) throw conflict("The payment proposer changed");
     return applyProposalEventInTransaction(repo, proposals, row, proposal, {
       type: "submission_claimed",
       at: new Date(now).toISOString(),
@@ -215,7 +230,7 @@ export async function submitProposedTransfer(
     // prepare time is submitted.
     const result = await proposer.propose({
       externalId: row.id,
-      intent: fireblocksProposalBindingSchema.parse(claim.proposal.binding),
+      intent: transferBindingSchema.parse(claim.proposal.binding),
       sourceAddress: row.source_address,
       destination: row.destination_address,
       amount: row.amount,
@@ -254,7 +269,10 @@ export async function submitProposedTransfer(
     // Anything but a refusal may follow acceptance: keep the claim and recover by the payment's
     // id. Uncertainty is never permission to resend.
     if (error instanceof ProviderCallError && isProviderRefusal(error)) {
-      const refused = CREATE_REFUSAL_MESSAGES[error.kind];
+      const refused =
+        proposer.provider === "privy"
+          ? "The Privy approval request was refused. Check the wallet owner and reviewer quorum."
+          : CREATE_REFUSAL_MESSAGES[error.kind];
       return (
         await recordSubmissionRefusal(
           ledger,
@@ -321,6 +339,26 @@ export async function recordProposalObservation(
   return (await applyProposalObservation(ledger, row, result, now, proposal)).transfer;
 }
 
+/**
+ * Both claimForPoll and claimDue exclude new unsent rows during the submission grace.
+ * An expired unsent snapshot proves nobody acquired the durable submission claim.
+ * Only this exact version may close. Never retry the refusal over a concurrent claim.
+ */
+export function closeUnclaimedTransfer(
+  ledger: ProposalLedger,
+  row: PaymentTransferRow,
+  snapshot: CustodyProposalRow
+) {
+  const error = "The transfer was never submitted for approval.";
+  return applyProposalEvent(
+    ledger,
+    row,
+    snapshot,
+    { type: "submission_refused", at: new Date().toISOString(), error },
+    { error }
+  );
+}
+
 /** One leased read with no admission or cancellation capability; provider errors escape. */
 export async function pollFireblocksTransfer(
   env: Env,
@@ -329,7 +367,7 @@ export async function pollFireblocksTransfer(
 ): Promise<{ row: PaymentTransferRow; polled: boolean }> {
   const { repo } = ledger;
   if (
-    !isFireblocksTransfer(row) ||
+    (row.proposal?.provider !== "privy" && !isFireblocksTransfer(row)) ||
     row.status !== "processing" ||
     !row.project_id ||
     !row.custody_wallet_id
@@ -345,8 +383,12 @@ export async function pollFireblocksTransfer(
     polledBefore: new Date(now - 15_000).toISOString(),
   });
   if (!claimed) return { row: await currentRow(repo, row), polled: false };
+  if (claimed.provider === "privy" && claimed.state.providerPhase === "unsent") {
+    const closed = await closeUnclaimedTransfer(ledger, row, claimed);
+    return { row: closed.transfer, polled: false };
+  }
   // Poll claiming changes scheduling only, never the authority worker's clock.
-  const intent = fireblocksProposalBindingSchema.parse(claimed.binding);
+  const intent = transferBindingSchema.parse(claimed.binding);
   const custody = new CustodyRuntimeTargets(getDb(env), env);
   const reader = await custody.proposalReader(
     {
@@ -354,7 +396,13 @@ export async function pollFireblocksTransfer(
       projectId: row.project_id,
       custodyWalletId: row.custody_wallet_id,
     },
-    { ...intent, sourceAddress: row.source_address }
+    {
+      ...intent,
+      sourceAddress: row.source_address,
+      providerId: claimed.state.providerTransactionId ?? undefined,
+      amount: row.amount ?? undefined,
+      destinationAddress: row.destination_address ?? undefined,
+    }
   );
   const result = await reader.read(row.id);
   return {

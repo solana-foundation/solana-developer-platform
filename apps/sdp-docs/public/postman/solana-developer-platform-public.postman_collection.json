@@ -881,7 +881,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/transfers/execute",
-            "description": "Sends a transfer from a custody wallet. Track a `processing` transfer by ID, including during [provider approval](https://platform.solana.com/docs/payments/concepts#transfer-execution). Sending a replacement could pay twice.",
+            "description": "Sends a custody transfer. Privy approval supports individual SOL or USDC payments. Track a `processing` transfer by ID during [provider approval](https://platform.solana.com/docs/payments/concepts#transfer-execution). A replacement could pay twice.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"projectId\": \"prj_example\",\n  \"sourceCustodyWalletId\": \"cwlt_example\",\n  \"destination\": \"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU\",\n  \"token\": \"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v\",\n  \"amount\": \"100.00\"\n}",
@@ -1023,7 +1023,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/payments/recurring-payments",
-            "description": "Saves a schedule for payments from a custody wallet to a counterparty's wallet. Activate it before collecting payments.",
+            "description": "Saves a schedule for payments from a custody wallet to a counterparty's wallet. The wallet must support unattended signing. A Privy wallet requiring approval returns 409. Activate the schedule before collecting payments.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"sourceCustodyWalletId\": \"cwlt_example\",\n  \"counterpartyId\": \"cpty_example\",\n  \"counterpartyAccountId\": \"cpacct_example\",\n  \"token\": \"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v\",\n  \"amount\": \"25.00\",\n  \"periodHours\": 720,\n  \"firstCollectionAt\": \"2099-01-01T00:00:00.000Z\",\n  \"metadataUri\": \"https://example.com/subscriptions/monthly-usdc.json\"\n}",

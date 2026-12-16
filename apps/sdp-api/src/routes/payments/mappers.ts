@@ -1,3 +1,4 @@
+import { PRIVY_ACTION_STATUSES, PRIVY_INTENT_STATUSES } from "@sdp/types/custody-proposals";
 import {
   isRampTransferType,
   type ListPaymentSubscriptionCollectionAttemptsResponse,
@@ -87,6 +88,31 @@ function fireblocksTransferStatus(row: FireblocksPaymentTransferRow) {
   };
 }
 
+const privyStatusSchema = z.union([z.enum(PRIVY_INTENT_STATUSES), z.enum(PRIVY_ACTION_STATUSES)]);
+function privyTransferStatus(proposal: NonNullable<TransferRow["proposal"]>) {
+  const { phase } = proposal;
+  switch (phase) {
+    case "unsent":
+    case "submitting":
+    case "not_sent":
+      return phase;
+    case "pending":
+    case "executing":
+    case "completed":
+    case "failed":
+    case "cancelled":
+      return privyStatusSchema.parse(proposal.providerStatus);
+    case "signed":
+    case "absent":
+    case "never_accepted":
+      throw new Error(`Invalid Privy transfer phase: ${phase}`);
+    default: {
+      const unhandled: never = phase;
+      throw new Error(`Unknown transfer phase: ${unhandled}`);
+    }
+  }
+}
+
 export function mapTransferRow(row: TransferRow) {
   const base = {
     id: row.id,
@@ -106,6 +132,12 @@ export function mapTransferRow(row: TransferRow) {
     confirmedAt: normalizeNullableStoredTimestamp(row.confirmed_at) ?? undefined,
     fee: row.fee,
     error: row.error,
+    ...(row.proposal?.provider === "privy" && {
+      privy: {
+        intentId: row.provider_reference,
+        status: privyTransferStatus(row.proposal),
+      },
+    }),
     fireblocks: isFireblocksTransfer(row) ? fireblocksTransferStatus(row) : undefined,
     ...(row.initiated_by_key_id
       ? {
