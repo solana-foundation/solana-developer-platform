@@ -1951,20 +1951,12 @@ describe("Earn position earnings", () => {
     expect(position).toMatchObject({ costBasis: "4", earned: null });
   });
 
-  it("leaves every summary total null while cost basis coverage is unknown", async () => {
-    const known = await seedSettledHistory({
-      reference: "known-history",
-      deposit: "4",
-      walletId: null,
-    });
-    const strategy = await seedStrategy("imported-holding");
-    await getDb(env).transaction((tx) =>
+  async function importAddressHolding(reference: string) {
+    const strategy = await seedStrategy(reference);
+    return getDb(env).transaction((tx) =>
       claimDiscoveredStrategyPosition(
         {
-          organizationId: tenant.org.id,
-          projectId: tenant.project.id,
-          environment: "sandbox",
-          provider: "veda",
+          ...scope(),
           strategyId: strategy.id,
           strategyReference: strategy.provider_reference,
           tokenMint: TOKEN,
@@ -1975,6 +1967,54 @@ describe("Earn position earnings", () => {
         tx
       )
     );
+  }
+
+  it("reads only the deposit route for Customers when the same owner imported another vault to exit", async () => {
+    const deposited = await seedSettledHistory({
+      reference: "deposited-vault",
+      deposit: "4",
+      walletId: null,
+    });
+    const imported = await importAddressHolding("withdrawal-only");
+    await signExit({
+      reference: "withdrawal-only",
+      positionId: imported.id,
+      shares: "1",
+      walletId: null,
+    });
+
+    const list = await readPositions(`?ownerAddress=${OWNER}`);
+    expect(list.positions.map((position) => position.id).sort()).toEqual(
+      [deposited, imported.id].sort()
+    );
+    readVaultPositions.mockClear();
+    const response = await getAsDashboard(
+      "positions?sourceType=address&includeSummary=true&includeCustomerRoutes=true"
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      data: {
+        positions: [{ id: deposited }],
+        summary: {
+          walletCount: 1,
+          positionCount: 1,
+          totalsByToken: [{ tokenValue: "10", costBasis: "4", earned: "6" }],
+        },
+      },
+    });
+    expect(readVaultPositions).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+      owner: OWNER,
+      providerReferences: ["deposited-vault"],
+    });
+  });
+
+  it("leaves every summary total null while cost basis coverage is unknown", async () => {
+    const known = await seedSettledHistory({
+      reference: "known-history",
+      deposit: "4",
+      walletId: null,
+    });
+    await importAddressHolding("imported-holding");
     const page = await readPositions("?includeSummary=true");
     expect(page.byId(known)).toMatchObject({ costBasis: "4", earned: "6" });
     expect(page.summary).toMatchObject({

@@ -120,6 +120,13 @@ export function claimCustomerRoutes(
   );
 }
 
+/** The same scoped holding must qualify for both cron handoff and Customers. */
+export const CUSTOMER_ROUTE_MATCHES_POSITION_SQL = `r.organization_id = earn_positions.organization_id
+          AND r.project_id = earn_positions.project_id AND r.environment = earn_positions.environment
+          AND r.owner_address = earn_positions.owner_address AND r.provider = earn_positions.provider
+          AND r.vault_address = earn_positions.vault_address AND r.token_mint = earn_positions.token_mint
+          AND r.share_mint = earn_positions.share_mint`;
+
 /** Decide close_on_zero at claim time. A read started before the deadline
  * cannot close a pending watch just because it finished after the deadline. */
 export async function reconcileCustomerRoutes(
@@ -137,14 +144,11 @@ export async function reconcileCustomerRoutes(
         ON r.build_id = o.build_id AND r.next_check_at = o.lease
        AND r.status IN (${sqlLiteralList(EARN_CUSTOMER_ROUTE_TRANSITIONS.archived)})
      WHEN MATCHED AND o.expired AND ((o.close_on_zero AND NOT o.held) OR EXISTS (
-       SELECT 1 FROM earn_positions p
-        WHERE p.organization_id = r.organization_id AND p.project_id = r.project_id
-          AND p.environment = r.environment AND p.owner_address = r.owner_address
-          AND p.provider = r.provider AND p.vault_address = r.vault_address
-          AND p.token_mint = r.token_mint AND p.share_mint = r.share_mint
-          AND p.kind = 'vault_direct' AND p.activated_at IS NOT NULL AND p.closed_at IS NULL
-          AND (NOT p.cost_basis_known OR EXISTS (
-            SELECT 1 FROM earn_movements m WHERE m.position_id = p.id
+       SELECT 1 FROM earn_positions
+        WHERE ${CUSTOMER_ROUTE_MATCHES_POSITION_SQL}
+          AND kind = 'vault_direct' AND activated_at IS NOT NULL AND closed_at IS NULL
+          AND (NOT cost_basis_known OR EXISTS (
+            SELECT 1 FROM earn_movements m WHERE m.position_id = earn_positions.id
               AND m.direction = 'deposit' AND m.status = 'finalized'
           ))
      )) THEN UPDATE SET status = 'archived'
