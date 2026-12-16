@@ -602,7 +602,10 @@ export type CustodyWalletWithBalance = CustodyWalletMetadata & {
 };
 
 export interface CustodyWalletResponse {
-  wallet: CustodyWalletSummary;
+  wallet: CustodyWalletSummary & {
+    /** Advisory on BYOK creation only. Missing or unknown does not prevent creation. */
+    providerPolicy?: ProviderPolicyCheck;
+  };
 }
 
 export interface CustodyWalletsResponse {

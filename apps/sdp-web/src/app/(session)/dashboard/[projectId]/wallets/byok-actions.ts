@@ -1,6 +1,6 @@
 "use server";
 
-import type { ByokCustodyProvider } from "@sdp/types/custody";
+import type { ByokCustodyProvider, ProviderPolicyCheck } from "@sdp/types/custody";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getTranslations } from "@/i18n/server";
@@ -23,6 +23,7 @@ interface ProviderCredentialSubmissionResult {
 }
 
 interface ProviderCredentialCompletionResult {
+  providerPolicy?: ProviderPolicyCheck;
   providerCredential: SafeProviderCredential;
   connectionId: string;
   completion: {
@@ -48,7 +49,7 @@ interface ProviderCredentialCompletionResult {
 export type PrivyByokSubmitResult =
   // Carries the connection it settled so a caller can navigate straight to it;
   // the wizard ignores this and returns to the wallets list.
-  | { status: "success"; connectionId: string }
+  | { status: "success"; connectionId: string; providerPolicy?: ProviderPolicyCheck }
   | { status: "failed"; message: string; connectionId?: string }
   | { status: "refused"; message: string; connectionId: string }
   // No self-service action converges: the connection's provider-account
@@ -132,7 +133,11 @@ async function runCompletion(connectionId: string): Promise<PrivyByokSubmitResul
     revalidatePath(
       await requestProjectHref(`/dashboard/integrations/${result.providerCredential.provider}`)
     );
-    return { status: "success", connectionId };
+    return {
+      status: "success",
+      connectionId,
+      ...(result.providerPolicy && { providerPolicy: result.providerPolicy }),
+    };
   }
   if (result.completion.status === "failed") {
     if (result.completion.code === "wallet_conflict") {

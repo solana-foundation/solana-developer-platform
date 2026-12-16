@@ -188,7 +188,7 @@ const PRIVY_CHECK: CustodyProviderAnswer = () => ({
 });
 const PRIVY_INSTALLATION: CustodyProviderAnswer[] = [
   PRIVY_CHECK,
-  privyWalletCreated({ id: PRIVY_WALLET_ID, address: PRIVY_WALLET_ADDRESS }),
+  privyWalletCreated({ id: PRIVY_WALLET_ID, address: PRIVY_WALLET_ADDRESS, policy_ids: [] }),
 ];
 
 /** The BYOK access a Connection's provider requests carry: its credential's stored version. */
@@ -221,6 +221,7 @@ function completionBody(environment: SdpEnvironment, connectionId: string) {
       },
       connectionId,
       completion: { status: "success", attemptedAt: expect.any(String) },
+      providerPolicy: { status: "missing", reason: "no_policy", checkedAt: expect.any(String) },
     },
     meta: { requestId: expect.any(String), timestamp: expect.any(String) },
   };

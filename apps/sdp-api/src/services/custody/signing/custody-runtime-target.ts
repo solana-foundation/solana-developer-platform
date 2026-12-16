@@ -13,6 +13,7 @@ import {
   isByokCustodyProvider,
   isProviderCredentialRevoked,
   type ProviderCredentialStatus,
+  type ProviderPolicyCheck,
 } from "@sdp/types/custody";
 import type { CustodyAsyncTransactionBinding } from "@sdp/types/custody-async-transactions";
 import type { MovementId, WaistMovement } from "@sdp/types/movements";
@@ -74,6 +75,7 @@ import {
   isManagedCustodyUseAllowed,
 } from "@/services/provider-availability.service";
 import type { CustodyWalletIdempotency } from "@/services/stores/custody-config.store";
+import { initialWalletPolicy, policyNotChecked } from "@/services/stores/custody-policy.store";
 import type { Env } from "@/types/env";
 import {
   admittedTransactionProposer,
@@ -202,6 +204,7 @@ export type CustodyRuntimeTargetQuery =
     };
 
 export interface CreatedCustodyConnectionWallet {
+  providerPolicy?: ProviderPolicyCheck;
   signingMode?: WalletSigningSetup["signingMode"];
   id: string;
   custodyConnectionId: string;
@@ -650,6 +653,10 @@ export class CustodyRuntimeTargets {
         id: custodyWalletId,
         walletId: providerWalletId,
         publicKey: provisioned.address,
+        providerPolicy:
+          params.signingMode === "approval_required"
+            ? undefined
+            : (provisioned.providerPolicy ?? policyNotChecked()),
         label: params.label,
         purpose: params.purpose,
         signingMode: params.signingMode,
@@ -1525,6 +1532,7 @@ export class CustodyRuntimeTargets {
       purpose: CustodyWalletPurpose;
       signingMode?: WalletSigningSetup["signingMode"];
       privyOwnerId?: string;
+      providerPolicy?: ProviderPolicyCheck;
       idempotency: CustodyWalletIdempotency | null;
     }
   ): Promise<CreatedCustodyConnectionWallet> {
@@ -1586,10 +1594,10 @@ export class CustodyRuntimeTargets {
         `INSERT INTO custody_wallets (
            id, custody_connection_id, organization_id, project_id,
            provider, environment, wallet_id, public_key, label, purpose, status,
-           signing_mode,privy_owner_id,idempotency_request_id, idempotency_fingerprint, updated_at
+           signing_mode, privy_owner_id, provider_policy, idempotency_request_id, idempotency_fingerprint, updated_at
          )
          SELECT ?, connection.id, connection.organization_id, connection.project_id,
-                connection.provider, project.environment, ?, ?, ?, ?, 'active', ?, ?, ?, ?, sdp_iso_now()
+                connection.provider, project.environment, ?, ?, ?, ?, 'active', ?, ?, ?::jsonb, ?, ?, sdp_iso_now()
            FROM custody_connections connection
            JOIN projects project ON project.id = connection.project_id
           WHERE connection.id = ?
@@ -1602,6 +1610,7 @@ export class CustodyRuntimeTargets {
           wallet.purpose,
           wallet.signingMode ?? null,
           wallet.privyOwnerId ?? null,
+          initialWalletPolicy(wallet.providerPolicy, credential.provider_credential_id),
           wallet.idempotency?.requestId ?? null,
           wallet.idempotency?.fingerprint ?? null,
           target.connectionId,
@@ -1617,6 +1626,7 @@ export class CustodyRuntimeTargets {
         isRuntimeExecutionAllowed: true,
         walletId: created.wallet_id,
         ...(wallet.signingMode && { signingMode: wallet.signingMode }),
+        ...(wallet.providerPolicy && { providerPolicy: wallet.providerPolicy }),
         publicKey: created.public_key,
         label: created.label,
         purpose: created.purpose,

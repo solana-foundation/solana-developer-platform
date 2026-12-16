@@ -29,6 +29,7 @@ import {
 import {
   custodyWalletAggregateResponseSchema,
   custodyWalletByIdResponseSchema,
+  custodyWalletCreateResponseSchema,
   custodyWalletResponseSchema,
   custodyWalletsResponseSchema,
   signerCheckResponseSchema,
@@ -254,6 +255,7 @@ export const executeUpdateAuthorityResponse = successResponseSchema(
 export const executePauseResponse = successResponseSchema(executePauseResponseSchema);
 export const executeUnpauseResponse = successResponseSchema(executeUnpauseResponseSchema);
 
+export const custodyWalletCreateResponse = successResponseSchema(custodyWalletCreateResponseSchema);
 export const custodyWalletResponse = successResponseSchema(custodyWalletResponseSchema);
 export const custodyWalletsResponse = successResponseSchema(custodyWalletsResponseSchema);
 export const custodyWalletAggregateResponse = successResponseSchema(

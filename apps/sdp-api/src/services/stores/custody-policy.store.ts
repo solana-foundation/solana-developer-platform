@@ -35,11 +35,16 @@ export interface PolicyCheckTarget {
   previous_credential_id: string | null;
 }
 export type PolicyCheckScope = { environment: SdpEnvironment };
-const notChecked = (): ProviderPolicyCheck => ({
+export const policyNotChecked = (): ProviderPolicyCheck => ({
   status: "unknown",
   reason: "not_checked",
   checkedAt: null,
 });
+
+/** Seed only observations the provider actually returned. Unchecked wallets stay due. */
+export function initialWalletPolicy(check: ProviderPolicyCheck | undefined, credentialId: string) {
+  return check?.checkedAt ? JSON.stringify({ ...check, credentialId }) : null;
+}
 
 export class CustodyPolicyStore {
   constructor(private readonly db: DatabaseExecutor) {}
@@ -57,7 +62,7 @@ export class CustodyPolicyStore {
           AND c.provider IN (${BYOK_CUSTODY_PROVIDERS.map((provider) => `'${provider}'`).join(", ")})
           AND p.status = 'active' AND p.environment = ?
           AND (w.policy_check_claimed_at IS NULL OR w.policy_check_claimed_at < NOW() - INTERVAL '5 minutes')
-          AND (w.provider_policy IS NULL OR w.provider_policy->>'credentialId' IS DISTINCT FROM c.provider_credential_id
+          AND (w.policy_check_claimed_at IS NULL OR w.provider_policy IS NULL OR w.provider_policy->>'credentialId' IS DISTINCT FROM c.provider_credential_id
             OR (w.provider_policy->>'checkedAt')::timestamptz < NOW() - INTERVAL '1 hour')
         ORDER BY w.policy_check_claimed_at ASC NULLS FIRST, w.id
         LIMIT ? FOR UPDATE OF w SKIP LOCKED
@@ -118,7 +123,7 @@ export class CustodyPolicyStore {
     );
     const checks = rows.map((row): ProviderPolicyCheck => {
       const value = parsePostgresJson<unknown>(row.provider_policy);
-      if (value === null) return notChecked();
+      if (value === null) return policyNotChecked();
       const check = storedPolicySchema.parse(value);
       if (check.credentialId !== row.provider_credential_id)
         return { status: "unknown", reason: "credential_changed", checkedAt: null };
@@ -133,7 +138,7 @@ export class CustodyPolicyStore {
     if (unknown) return unknown;
     return (
       checks.sort((a, b) => String(a.checkedAt).localeCompare(String(b.checkedAt)))[0] ??
-      notChecked()
+      policyNotChecked()
     );
   }
 }

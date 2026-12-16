@@ -120,7 +120,7 @@
               }
             ],
             "url": "{{baseUrl}}/v1/wallets",
-            "description": "Creates a wallet with a managed provider or your custody connection. Set exactly one of `provider` or `connectionId`. Check [retry rules](https://platform.solana.com/docs/developing-with-sdp/idempotency#creating-wallets) before retrying a timeout.",
+            "description": "Set either `provider` or `connectionId`. A missing or unreadable policy does not prevent creation. Check [retry rules](https://platform.solana.com/docs/developing-with-sdp/idempotency#creating-wallets) before retrying a timeout.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"provider\": \"privy\",\n  \"label\": \"Treasury wallet\",\n  \"purpose\": \"transfer\"\n}",

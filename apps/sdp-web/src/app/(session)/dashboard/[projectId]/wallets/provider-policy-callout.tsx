@@ -3,10 +3,27 @@
 import type { CustodyProvider, ProviderPolicyCheck } from "@sdp/types/custody";
 import { isByokCustodyProvider } from "@sdp/types/custody";
 import { Callout } from "@sdp/ui/callout";
+import { toast } from "sonner";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { formatDateTime } from "@/lib/date-format";
 import { formatCustodyProviderName } from "./provider-catalog";
+
+export function useWalletCreationToast() {
+  const t = useTranslations();
+  return function notifyCreated(title: string, policy?: ProviderPolicyCheck) {
+    if (!policy || policy.status === "present") {
+      toast.success(title);
+      return;
+    }
+    toast.warning(title, {
+      description:
+        policy.status === "missing"
+          ? t("DashboardCustody.walletCreatedMissingPolicy")
+          : t("DashboardCustody.walletCreatedUnknownPolicy"),
+    });
+  };
+}
 
 const POLICY_TITLE = {
   present: "providerPolicyPresent",

@@ -56,6 +56,11 @@ For your own Privy account, choose how the wallet handles signing.
 
 When creating a Privy wallet with the API, send `connectionId`, `signingMode` and, for approval, `privyOwnerId`. Omitting the signing fields still requires a spending policy for direct signing. You cannot change a wallet’s mode by editing its label.
 
+You can create a wallet before configuring its spending policy. For automated
+wallets, check `data.wallet.providerPolicy` in the `201` response. If the status
+is `missing`, attach a spending policy in Privy. If it is `unknown`, ask a
+provider administrator to check the policy before you fund the wallet.
+
 ### 5. Create more wallets
 
 Click **Create a wallet**. Choose an existing connection or **Connect another Privy account** and repeat step 4. If a connection needs attention,

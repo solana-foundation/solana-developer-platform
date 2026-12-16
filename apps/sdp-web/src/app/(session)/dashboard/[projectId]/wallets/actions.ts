@@ -130,9 +130,11 @@ function parseWalletPurpose(value: string | undefined): string | undefined {
  *
  * @param formData - The submitted wallet form: `provider`, optional `connectionId`, optional
  *   `label`, optional `purpose`.
- * @returns The new wallet's ID, the one its dashboard page is addressed by.
+ * @returns The created wallet, including any policy advisory.
  */
-async function createCustodyWalletForProvider(formData: FormData): Promise<string> {
+async function createCustodyWalletForProvider(
+  formData: FormData
+): Promise<CustodyWalletResponse["wallet"]> {
   const label = getOptionalString(formData, "label");
   const purpose = parseWalletPurpose(getOptionalString(formData, "purpose"));
   // A Connection pins the wallet to one specific stored credential, which
@@ -156,7 +158,7 @@ async function createCustodyWalletForProvider(formData: FormData): Promise<strin
     body: JSON.stringify({ ...target, label, purpose }),
     headers: actionIdempotencyHeaders(formData.get("idempotencyKey")),
   });
-  return wallet.walletId;
+  return wallet;
 }
 
 export type WalletSetupActionResult =
@@ -164,6 +166,7 @@ export type WalletSetupActionResult =
       status: "success";
       /** The new wallet's ID, for its page at `/dashboard/wallets/<walletId>`. */
       walletId: string;
+      providerPolicy?: CustodyWalletResponse["wallet"]["providerPolicy"];
     }
   | {
       status: "error";
@@ -177,9 +180,9 @@ export async function createCustodySetupWalletAction(
 ): Promise<WalletSetupActionResult> {
   const t = await getTranslations();
   try {
-    const walletId = await createCustodyWalletForProvider(formData);
+    const { walletId, providerPolicy } = await createCustodyWalletForProvider(formData);
     await revalidateWalletPaths();
-    return { status: "success", walletId };
+    return { status: "success", walletId, ...(providerPolicy && { providerPolicy }) };
   } catch (error) {
     return {
       status: "error",

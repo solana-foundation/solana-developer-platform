@@ -3,7 +3,7 @@ import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
-import { custodyWalletResponse } from "@/openapi/paths/responses";
+import { custodyWalletCreateResponse } from "@/openapi/paths/responses";
 import { getLogger } from "@/runtime/logger";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
@@ -186,6 +186,7 @@ describe("Connection-owned wallet control plane", () => {
           custodyConnectionId: CONNECTION_ID,
           isRuntimeExecutionAllowed: true,
           walletId: "privy_created_wallet",
+          providerPolicy: { status: "unknown", reason: "not_checked", checkedAt: null },
           publicKey: CREATED_PUBLIC_KEY,
           label: "Treasury",
           purpose: "transfer",
@@ -195,7 +196,7 @@ describe("Connection-owned wallet control plane", () => {
       },
       meta: { requestId: expect.any(String), timestamp: expect.any(String) },
     });
-    const body = custodyWalletResponse.parse(json);
+    const body = custodyWalletCreateResponse.parse(json);
     const audit = await getDb(env).queryOne<{
       api_key_id: string;
       request_id: string;
@@ -237,6 +238,30 @@ describe("Connection-owned wallet control plane", () => {
     });
   });
 
+  it.each([
+    { ids: [], status: "missing", reason: "no_policy" },
+    { ids: ["policy-a"], status: "present", reason: "policy_detected" },
+    { ids: [null], status: "unknown", reason: "unsupported_response" },
+  ])(
+    "returns $status without a policy read on automated creation",
+    async ({ ids, status, reason }) => {
+      const sent = stubCustodyProvider(
+        privyWalletCreated({ id: "created_wallet", address: CREATED_PUBLIC_KEY, policy_ids: ids })
+      );
+      const response = await createWalletRequest({
+        connectionId: CONNECTION_ID,
+        signingMode: "automated",
+      });
+      expect(response.status).toBe(201);
+      const {
+        data: { wallet },
+      } = custodyWalletCreateResponse.parse(await response.json());
+      expect(wallet.providerPolicy).toEqual({ status, reason, checkedAt: expect.any(String) });
+      expect(sent).toHaveLength(1);
+      expect(sent[0].request.method).toBe("POST");
+    }
+  );
+
   it("does not call the Provider when the wallet creation intent cannot persist", async () => {
     const db = getDb(env);
     const sent = stubCustodyProvider();
@@ -264,7 +289,7 @@ describe("Connection-owned wallet control plane", () => {
     try {
       const response = await createWalletRequest({ connectionId: CONNECTION_ID });
       expect(response.status).toBe(201);
-      const { data } = custodyWalletResponse.parse(await response.json());
+      const { data } = custodyWalletCreateResponse.parse(await response.json());
       expect(
         await db.queryOne(
           "SELECT custody_connection_id, wallet_id FROM custody_wallets WHERE id = ?",
@@ -419,7 +444,7 @@ describe("Connection-owned wallet control plane", () => {
       await getDb(env).queryOne(
         `SELECT custody_connection_id, organization_id, project_id, provider, environment
            FROM custody_wallets WHERE id = ?`,
-        [custodyWalletResponse.parse(json).data.wallet.id]
+        [custodyWalletCreateResponse.parse(json).data.wallet.id]
       )
     ).toEqual({
       custody_connection_id: null,

@@ -49,7 +49,7 @@ import {
 } from "@/services/provider-credential-installation";
 import type { SafeProviderCredential } from "@/services/provider-credential-submission.service";
 import { destroySecretVersion, queueOrphanedSecretVersion } from "@/services/secret-retirement";
-import { CustodyPolicyStore } from "@/services/stores/custody-policy.store";
+import { CustodyPolicyStore, policyNotChecked } from "@/services/stores/custody-policy.store";
 import {
   getPendingFireblocksVaultIds,
   getPendingSigning,
@@ -88,6 +88,7 @@ export interface SafeInstallationConnection {
 }
 
 export interface ProviderCredentialCompletionResult {
+  providerPolicy?: ProviderPolicyCheck;
   providerCredential: SafeProviderCredential;
   connectionId: string;
   completion: SafeCompletion;
@@ -415,7 +416,14 @@ export async function completeProviderCredentialInstallation(
         throw conflict("Custody wallet cannot be reconciled");
       }
     }
-    return completionResult(completed);
+    const result = completionResult(completed);
+    if (
+      outcome.kind === "success" &&
+      getPendingSigning(loaded.target.setup_metadata)?.signingMode !== "approval_required"
+    ) {
+      result.providerPolicy = outcome.wallet.providerPolicy ?? policyNotChecked();
+    }
+    return result;
   } catch (error) {
     if (completionPersistencePending) {
       getLogger().warn(
@@ -898,7 +906,7 @@ async function lookupProviderWallet(
     return wallet
       ? {
           kind: "success",
-          wallet: { walletId: normalizePrivyWalletId(wallet.walletId), address: wallet.address },
+          wallet: { ...wallet, walletId: normalizePrivyWalletId(wallet.walletId) },
         }
       : { kind: "retry_unknown" };
   } catch (error) {
@@ -947,6 +955,7 @@ async function persistSuccess(
         connectionId: target.id,
         leaseToken,
         providerWalletId: wallet.walletId,
+        providerPolicy: wallet.providerPolicy,
         signing: getPendingSigning(target.setup_metadata),
         publicKey: wallet.address,
         label: getPendingWalletLabel(target.setup_metadata) ?? wallet.label,

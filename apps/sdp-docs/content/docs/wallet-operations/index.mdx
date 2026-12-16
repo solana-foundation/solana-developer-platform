@@ -49,6 +49,14 @@ total spending across instructions or transactions, network fees or account rent
 
 ## Provider policy checks
 
+`POST /v1/wallets` needs no permission to read policies. For BYOK wallets
+other than approval wallets, the `201` response includes
+`data.wallet.providerPolicy`. An empty policy list means `missing`. If the
+provider omits the list or returns an unreadable value, the status is
+`unknown`. Warn the operator in either case. A `present` result only confirms
+attachment. Check the rules before funding the wallet. Managed and approval
+wallets omit this creation advisory.
+
 For supported BYOK wallets, the connection and wallet detail pages show
 an advisory policy state. SDP checks within about a minute, then hourly.
 The periodic check does not authorize signing. A failed or

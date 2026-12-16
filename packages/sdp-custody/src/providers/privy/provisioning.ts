@@ -1,12 +1,13 @@
 import { type Address, isAddress } from "@solana/kit";
 import type { z } from "zod";
 import { parseAnswer, UnattributedCallError } from "#/outcome";
-import type { CreateWalletRequest, ProviderRequest, Send, Sender } from "#/provider";
+import type { CreatedWallet, CreateWalletRequest, ProviderRequest, Send, Sender } from "#/provider";
 import { SigningError, type SigningErrorCode } from "#/signing";
 import {
   PRIVY_WALLETS_PATH,
   privyCreateWalletBody,
   privyExternalWalletPath,
+  privyWalletPolicyAnswerSchema,
   privyWalletRecordSchema,
 } from "./api";
 
@@ -16,15 +17,8 @@ const PRIVY_EXTERNAL_ID_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 
 type PrivyWalletRecord = z.output<typeof privyWalletRecordSchema>;
 
-interface PrivyWallet {
-  walletId: string;
-  address: Address;
-}
-
-export interface ProvisionPrivyResult {
-  walletId: string;
-  address: string;
-}
+type PrivyWallet = CreatedWallet & { address: Address };
+export type ProvisionPrivyResult = CreatedWallet;
 
 /**
  * Creates a Privy wallet. POST first: Privy dedupes a retry on privy-idempotency-key and
@@ -170,7 +164,20 @@ function answeredWallet(wallet: PrivyWalletRecord): PrivyWallet {
   if (!wallet.walletId || !wallet.address || !isAddress(wallet.address)) {
     throw new SigningError("Privy wallet outcome is unknown", "NETWORK_ERROR");
   }
-  return { walletId: wallet.walletId, address: wallet.address };
+  const result: PrivyWallet = { walletId: wallet.walletId, address: wallet.address };
+  if (wallet.policyIds !== undefined) {
+    const ids = privyWalletPolicyAnswerSchema.shape.policy_ids.safeParse(wallet.policyIds);
+    const checkedAt = new Date().toISOString();
+    if (!ids.success) {
+      result.providerPolicy = { status: "unknown", reason: "unsupported_response", checkedAt };
+    } else {
+      result.providerPolicy =
+        ids.data.length > 0
+          ? { status: "present", reason: "policy_detected", checkedAt }
+          : { status: "missing", reason: "no_policy", checkedAt };
+    }
+  }
+  return result;
 }
 
 function validatePrivyExternalWallet(wallet: PrivyWalletRecord, externalId: string): PrivyWallet {

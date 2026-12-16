@@ -632,6 +632,8 @@
     "walletSetupLeaveKeepGoing": "Keep going",
     "walletSetupLeaveConfirm": "Leave",
     "walletCreatedToast": "{label} created",
+    "walletCreatedMissingPolicy": "No spending policy is attached. Add one in Privy before funding this wallet.",
+    "walletCreatedUnknownPolicy": "SDP could not confirm the policy. Ask your provider administrator to check it before funding this wallet.",
     "walletSetupConnectedToast": "{provider} connected",
     "newDesign": {
       "walletLabelPlaceholder": "Settlement wallet"

@@ -232,7 +232,7 @@ export interface CustodyProviderDefinition {
   createWallet?(
     send: Send,
     request: CreateWalletRequest
-  ): Promise<{ walletId: string; address: Address }>;
+  ): Promise<CreatedWallet & { address: Address }>;
   /** Vault accounts, each holding one wallet per asset. */
   vaults?: {
     /** Throws when the answer is about another vault. */
@@ -250,6 +250,8 @@ export interface CustodyProviderDefinition {
 
 /** A wallet the provider created, under the id SDP stores for it. */
 export interface CreatedWallet {
+  /** Policy attachment reported in the creation answer, never a signing authorization. */
+  providerPolicy?: ProviderPolicyCheck;
   walletId: string;
   address: string;
 }
