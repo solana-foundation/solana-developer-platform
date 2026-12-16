@@ -15,7 +15,10 @@ part of this file.
 ## Deployment state: devnet and mainnet confirmed
 
 `VEDA_DEPLOYMENTS` in `@sdp/types/veda-programs` carries the separate devnet
-Test Vault and mainnet USDC PRIME (id 4) / OUSD PRIME (id 5) deployments.
+Test Vault and mainnet USDC PRIME (id 0) / OUSD PRIME (id 1) deployments, on
+the program set Veda redeployed in December 2026 (PRO-1960). The table holds
+one program set per cluster, so replacing a deployment replaces its exits too:
+only do that while no SDP position holds the old vaults' shares.
 `VEDA_MAINNET_VAULTS` pins Veda's supplied names, state addresses, deposit mints
 and share mints. The catalogue feeds these rows to the dashboard; there is no
 second UI vault list. Production exits use BoringQueue's `request_withdraw`.

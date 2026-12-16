@@ -386,8 +386,10 @@ address Veda named rather than to anything a stranger could create.
 
 `VEDA_DEPLOYMENTS.devnet` pins Veda's confirmed Test Vault programs and vault
 state, measured on chain. `VEDA_DEPLOYMENTS["mainnet-beta"]` pins the USDC
-PRIME (id 4) and OUSD PRIME (id 5) vaults Veda supplied for SDP (PRO-1777), each
-pinned to one asset in `VEDA_MAINNET_VAULTS`. Sandbox therefore carries one
+PRIME (id 0) and OUSD PRIME (id 1) vaults Veda redeployed for SDP in December
+2026 (PRO-1960), each pinned to one asset in `VEDA_MAINNET_VAULTS`. Veda named
+the vaults; their programs and ids were read from chain, so a replacement
+vault can bring a new program set. Sandbox therefore carries one
 fundable Veda row and production two. See `packages/sdp-veda/CLAUDE.md` for the
 measured addresses and execution notes.
 

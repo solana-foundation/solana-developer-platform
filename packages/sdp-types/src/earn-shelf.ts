@@ -120,8 +120,9 @@ const EARN_SHELF = {
       // biome-ignore lint/security/noSecrets: vault address constant, not a secret
       "A2wsxhA7pF4B2UKVfXocb6TAAP9ipfPJam6oMKgDE5BK",
     ],
-    // Every vault Veda supplied for SDP (USDC PRIME and OUSD PRIME, November
-    // 2026). To hide one, list the others' `vaultStateAddress` instead.
+    // Every vault Veda supplied for SDP: the USDC PRIME and OUSD PRIME
+    // replacements (2026-12-15, PRO-1960). To hide one, list the others'
+    // `vaultStateAddress` instead.
     veda: VEDA_MAINNET_VAULTS.map((vault) => vault.vaultStateAddress),
     jupiter_lend: [
       // USDT: the original admitted Jupiter Lend market.
