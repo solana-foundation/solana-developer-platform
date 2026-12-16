@@ -173,11 +173,19 @@ export async function hostProjectNumber(projectId: string, fetchFn: typeof fetch
   return parsed.data;
 }
 
-export function createSecretManagerStore(options: SecretManagerStoreOptions): CredentialStore {
-  const { location } = options;
-  // Secret Manager names resources by project number in what it returns; refs are issued with
-  // the project id. Both spellings name this project, so both are accepted.
-  const projectSpellings: readonly string[] = [location.projectId, options.projectNumber];
+interface SecretManagerClient {
+  call(
+    method: "GET" | "POST",
+    path: string,
+    body: Record<string, unknown> | null,
+    signal: AbortSignal
+  ): Promise<Response>;
+}
+
+function createSecretManagerClient(options: {
+  fetch: typeof fetch;
+  now: () => number;
+}): SecretManagerClient {
   let accessToken: { value: string; refreshAtMs: number } | null = null;
 
   async function metadata(url: string, signal: AbortSignal): Promise<Response> {
@@ -225,6 +233,16 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
       throw unanswered("secret manager", signal);
     }
   }
+
+  return { call };
+}
+
+export function createSecretManagerStore(options: SecretManagerStoreOptions): CredentialStore {
+  const { location } = options;
+  // Secret Manager names resources by project number in what it returns; refs are issued with
+  // the project id. Both spellings name this project, so both are accepted.
+  const projectSpellings: readonly string[] = [location.projectId, options.projectNumber];
+  const { call } = createSecretManagerClient(options);
 
   function issuedId(name: string, credentialId: string): CredentialVersionId {
     const id = parseVersionRef(name, location, projectSpellings);
@@ -422,5 +440,46 @@ export function createSecretManagerStore(options: SecretManagerStoreOptions): Cr
     },
 
     changeVersionState,
+  };
+}
+
+export interface PinnedSecretVersion {
+  projectId: string;
+  secretId: string;
+  version: number;
+}
+
+export type PinnedSecretAccess = { kind: "readable"; payload: string } | { kind: "unreadable" };
+
+export type PinnedSecretReader = (
+  pin: PinnedSecretVersion,
+  signal: AbortSignal
+) => Promise<PinnedSecretAccess>;
+
+export function createPinnedSecretReader(options: {
+  projectNumber: string;
+  fetch: typeof fetch;
+  now: () => number;
+}): PinnedSecretReader {
+  const { call } = createSecretManagerClient(options);
+  return async (pin, signal) => {
+    const names = [pin.projectId, options.projectNumber].map(
+      (project) => `projects/${project}/secrets/${pin.secretId}/versions/${pin.version}`
+    );
+    const response = await call("GET", `${names[0]}:access`, null, signal);
+    if (response.status === 404) return { kind: "unreadable" };
+    if (response.status === 400) {
+      const status = await errorStatus(response);
+      if (status === FAILED_PRECONDITION) return { kind: "unreadable" };
+      throw storeUnavailable(`secret manager 400 ${status}`);
+    }
+    const accessed = await json("secret manager", response, accessedVersionSchema);
+    if (!names.includes(accessed.name)) {
+      throw storeUnavailable("secret manager answered another version");
+    }
+    return {
+      kind: "readable",
+      payload: Buffer.from(accessed.payload.data, "base64").toString("utf8"),
+    };
   };
 }

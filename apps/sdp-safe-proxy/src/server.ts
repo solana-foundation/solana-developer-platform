@@ -2,8 +2,19 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { IDENTITY_TOKEN_REFETCH_AFTER_SECONDS } from "@sdp/metadata-server/caller";
 import { createGoogleIdentityKeys } from "@sdp/metadata-server/receiver";
 import { z } from "zod";
+import {
+  checkPlatformCredentials,
+  isRetryablePlatformRead,
+  loadPlatformCredentials,
+  readPlatformPins,
+} from "./credentials/platform";
 import { gcpProjectIdSchema, secretPrefixSchema } from "./credentials/ref";
-import { createSecretManagerStore, hostProjectNumber } from "./credentials/secret-manager";
+import {
+  createPinnedSecretReader,
+  createSecretManagerStore,
+  hostProjectNumber,
+} from "./credentials/secret-manager";
+import { CredentialStoreError } from "./credentials/store";
 import { logger } from "./logger";
 import { googleCaller } from "./middleware";
 import { startSafeProxy } from "./runtime";
@@ -16,33 +27,34 @@ const IDENTITY_TOKEN_LIFETIME_SECONDS = 3600;
 
 // Direct VPC egress can take minutes to come up. Cloud Run's startup probe
 // owns the deadline. Keep retrying one fetch at a time until then.
-async function loadGoogleIdentityKeys(
-  keys: ReturnType<typeof createGoogleIdentityKeys>,
+async function untilLoaded<T>(
+  event: string,
+  load: () => Promise<T>,
+  retryable: (error: unknown) => boolean,
   signal: AbortSignal
-): Promise<void> {
+): Promise<T> {
   let delayMs = 2_000;
-  for (let attempt = 1; !signal.aborted; attempt++) {
+  for (let attempt = 1; ; attempt++) {
+    signal.throwIfAborted();
     try {
-      await keys.reload();
+      const loaded = await load();
+      if (attempt > 1) logger.info({ severity: "INFO", attempt }, `${event}_recovered`);
+      return loaded;
     } catch (error) {
-      if (signal.aborted) return;
+      if (signal.aborted || !retryable(error)) throw error;
       logger.warn(
         {
           severity: "WARNING",
           attempt,
           retry_in_ms: delayMs,
           error: error instanceof Error ? error.name : "unknown",
+          store_cause: error instanceof CredentialStoreError ? error.storeCause : null,
         },
-        "sdp_safe_proxy_identity_keys_retry"
+        `${event}_retry`
       );
       await sleep(delayMs, undefined, { signal });
       delayMs = Math.min(delayMs * 2, 16_000);
-      continue;
     }
-    if (attempt > 1) {
-      logger.info({ severity: "INFO", attempt }, "sdp_safe_proxy_identity_keys_recovered");
-    }
-    return;
   }
 }
 
@@ -60,14 +72,33 @@ await startSafeProxy(async () => {
       .max(IDENTITY_TOKEN_LIFETIME_SECONDS),
     GCP_SECRET_MANAGER_PROJECT_ID: gcpProjectIdSchema,
     GCP_SECRET_MANAGER_SECRET_PREFIX: secretPrefixSchema,
+    SAFE_PROXY_PROVIDER_TIMEOUT_MS: positiveInteger,
   });
   if (cloud.SAFE_PROXY_API_CALLER === cloud.SAFE_PROXY_CRON_CALLER) {
     throw new Error("invalid settings: SAFE_PROXY_CRON_CALLER");
   }
   const projectNumber = await hostProjectNumber(cloud.GCP_SECRET_MANAGER_PROJECT_ID, fetch);
+  const pins = readPlatformPins(cloud.GCP_SECRET_MANAGER_PROJECT_ID);
+  const readPinned = createPinnedSecretReader({ projectNumber, fetch, now: Date.now });
   const keys = createGoogleIdentityKeys();
   return {
-    loadCallerKeys: (signal) => loadGoogleIdentityKeys(keys, signal),
+    loadCallerKeys: (signal) =>
+      untilLoaded(
+        "sdp_safe_proxy_identity_keys",
+        () => keys.reload(),
+        () => true,
+        signal
+      ),
+    loadPlatformCredentials: async (signal) => {
+      const credentials = await untilLoaded(
+        "sdp_safe_proxy_platform_credentials",
+        () => loadPlatformCredentials(pins, readPinned, signal),
+        isRetryablePlatformRead,
+        signal
+      );
+      await checkPlatformCredentials(credentials, cloud.SAFE_PROXY_PROVIDER_TIMEOUT_MS, fetch);
+      return credentials;
+    },
     caller: googleCaller({
       audience: cloud.SAFE_PROXY_AUDIENCE,
       keys,

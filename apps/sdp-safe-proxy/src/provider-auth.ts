@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { SafeProxyProvider } from "@sdp/types/safe-proxy";
 import { SignJWT } from "jose";
 
 export interface FireblocksCredential {
@@ -11,14 +12,25 @@ export interface PrivyCredential {
   appSecret: string;
 }
 
-export interface ProviderCredentials {
-  fireblocks: FireblocksCredential | null;
-  privy: PrivyCredential | null;
-}
-
 export type ProviderCredential =
   | { provider: "fireblocks"; fireblocks: FireblocksCredential }
   | { provider: "privy"; privy: PrivyCredential };
+
+export interface PlatformKey {
+  secretId: string;
+  version: number;
+}
+
+export interface PlatformCredential<Credential extends ProviderCredential = ProviderCredential> {
+  credential: Credential;
+  key: PlatformKey | null;
+}
+
+export type PlatformCredentials = {
+  [Provider in SafeProxyProvider]: PlatformCredential<
+    Extract<ProviderCredential, { provider: Provider }>
+  > | null;
+};
 
 type FireblocksAuthHeaders = { Authorization: string; "X-API-Key": string };
 type PrivyAuthHeaders = { Authorization: string; "privy-app-id": string };

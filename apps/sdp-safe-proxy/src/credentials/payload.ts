@@ -90,6 +90,30 @@ function parseStored<Schema extends z.ZodType>(
   return parsed.success ? parsed.data : null;
 }
 
+export function platformCredentialFromPayload(
+  provider: SafeProxyProvider,
+  text: string
+): ProviderCredential | null {
+  switch (provider) {
+    case "privy": {
+      const privy = parseStored(z.strictObject(privyPayload.shape), text);
+      return privy === null ? null : { provider, privy };
+    }
+    case "fireblocks": {
+      const stored = parseStored(z.strictObject(fireblocksPayload.shape), text);
+      if (stored === null) return null;
+      const privateKey = fireblocksKey(stored.apiSecretPem);
+      return privateKey === null
+        ? null
+        : { provider, fireblocks: { apiKey: stored.apiKey, privateKey } };
+    }
+    default: {
+      const unreachable: never = provider;
+      return unreachable;
+    }
+  }
+}
+
 // Older Fireblocks payloads also name the asset they were stored for.
 const storedFireblocksPayload = fireblocksPayload.extend({ assetId: z.string().optional() });
 

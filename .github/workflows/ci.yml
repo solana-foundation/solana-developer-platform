@@ -644,11 +644,82 @@ jobs:
               const answers = {
                 "/computeMetadata/v1/project/project-id": "sdp-ci-project",
                 "/computeMetadata/v1/project/numeric-project-id": "123456789012",
+                "/computeMetadata/v1/instance/service-accounts/default/token":
+                  JSON.stringify({ access_token: "ci", expires_in: 3600 }),
               };
               require("node:http").createServer((req, res) => {
                 const body = answers[req.url];
                 res.writeHead(body ? 200 : 404).end(body ?? "");
               }).listen(80);'
+
+      # The deployed start reads its pinned platform key from Secret Manager and checks it with
+      # the provider before it is ready. One stub answers for both, behind a CI-only CA.
+      - name: Start a Secret Manager and Privy stub
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/stub-tls"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=sdp-ci-stub" \
+            -addext "subjectAltName=DNS:secretmanager.googleapis.com,DNS:api.privy.io" \
+            -keyout "${RUNNER_TEMP}/stub-tls/key.pem" -out "${RUNNER_TEMP}/stub-tls/cert.pem"
+          chmod 644 "${RUNNER_TEMP}/stub-tls/key.pem"
+          docker run -d --name provider-stub --network safe-proxy-ci \
+            --network-alias secretmanager.googleapis.com --network-alias api.privy.io \
+            -v "${RUNNER_TEMP}/stub-tls:/tls:ro" \
+            --entrypoint node sdp-safe-proxy:ci -e '
+              const { readFileSync } = require("node:fs");
+              const secret = (text) => Buffer.from(text, "utf8").toString("base64");
+              const versions = {
+                "1": secret(JSON.stringify({ appId: "ci", appSecret: "ci" })),
+                "3": secret(JSON.stringify({ appId: "ci", appSecret: "refused" })),
+              };
+              const accessed = /^\/v1\/projects\/sdp-ci-project\/secrets\/sdp-ci-platform-privy\/versions\/([0-9]+):access$/;
+              require("node:https").createServer(
+                { key: readFileSync("/tls/key.pem"), cert: readFileSync("/tls/cert.pem") },
+                (req, res) => {
+                  const json = (status, body) =>
+                    res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+                  if (req.headers.host === "secretmanager.googleapis.com") {
+                    const version = accessed.exec(req.url)?.[1];
+                    if (version === undefined || versions[version] === undefined) {
+                      return json(404, { error: { status: "NOT_FOUND" } });
+                    }
+                    return json(200, {
+                      name: `projects/123456789012/secrets/sdp-ci-platform-privy/versions/${version}`,
+                      payload: { data: versions[version] },
+                    });
+                  }
+                  if (req.headers.host === "api.privy.io" && req.url === "/v1/wallets?limit=1") {
+                    const accepted = req.headers.authorization === `Basic ${secret("ci:ci")}`;
+                    return accepted ? json(200, { data: [] }) : json(401, { error: "unauthorized" });
+                  }
+                  json(404, {});
+                }
+              ).listen(443);'
+
+      - name: A deployed start whose pinned platform key is missing or refused exits non-zero
+        run: |
+          set -euo pipefail
+          for version in 2 3; do
+            if timeout 120 docker run --rm --network safe-proxy-ci \
+              -v "${RUNNER_TEMP}/stub-tls:/tls:ro" -e NODE_EXTRA_CA_CERTS=/tls/cert.pem \
+              -e K_SERVICE=ci -e K_REVISION=ci-1 -e PORT=8787 \
+              -e SDP_RELEASE_CHANNEL=stable -e SAFE_PROXY_PROVIDER_TIMEOUT_MS=30000 \
+              -e SAFE_PROXY_AUDIENCE=https://safe-proxy.invalid \
+              -e SAFE_PROXY_API_CALLER=api@example.iam.gserviceaccount.com \
+              -e SAFE_PROXY_CRON_CALLER=cron@example.iam.gserviceaccount.com \
+              -e SAFE_PROXY_ALLOWED_CLUSTERS=devnet \
+              -e SAFE_PROXY_MAX_TOKEN_AGE_SECONDS=300 \
+              -e GCP_SECRET_MANAGER_PROJECT_ID=sdp-ci-project \
+              -e GCP_SECRET_MANAGER_SECRET_PREFIX=sdp-provider-credentials \
+              -e SAFE_PROXY_PLATFORM_PRIVY_SECRET_VERSION="projects/sdp-ci-project/secrets/sdp-ci-platform-privy/versions/${version}" \
+              sdp-safe-proxy:ci; then
+              echo "the container started with platform key version ${version}" >&2
+              exit 1
+            elif [ $? -eq 124 ]; then
+              echo "the container kept running with platform key version ${version}" >&2
+              exit 1
+            fi
+          done
 
       - name: A deployed start naming another secret project exits non-zero
         run: |
@@ -663,7 +734,7 @@ jobs:
             -e SAFE_PROXY_MAX_TOKEN_AGE_SECONDS=300 \
             -e GCP_SECRET_MANAGER_PROJECT_ID=another-project \
             -e GCP_SECRET_MANAGER_SECRET_PREFIX=sdp-provider-credentials \
-            -e PRIVY_APP_ID=ci -e PRIVY_APP_SECRET=ci \
+            -e SAFE_PROXY_PLATFORM_PRIVY_SECRET_VERSION=projects/another-project/secrets/sdp-ci-platform-privy/versions/1 \
             sdp-safe-proxy:ci; then
             echo "the container started with another project's secrets" >&2
             exit 1
@@ -673,6 +744,7 @@ jobs:
       - name: Start with the deployed settings
         run: |
           docker run -d --name safe-proxy --network safe-proxy-ci -p 8787:8787 \
+            -v "${RUNNER_TEMP}/stub-tls:/tls:ro" -e NODE_EXTRA_CA_CERTS=/tls/cert.pem \
             -e K_SERVICE=ci \
             -e K_REVISION=ci-1 \
             -e PORT=8787 \
@@ -685,8 +757,7 @@ jobs:
             -e SAFE_PROXY_MAX_TOKEN_AGE_SECONDS=300 \
             -e GCP_SECRET_MANAGER_PROJECT_ID=sdp-ci-project \
             -e GCP_SECRET_MANAGER_SECRET_PREFIX=sdp-provider-credentials \
-            -e PRIVY_APP_ID=ci \
-            -e PRIVY_APP_SECRET=ci \
+            -e SAFE_PROXY_PLATFORM_PRIVY_SECRET_VERSION=projects/sdp-ci-project/secrets/sdp-ci-platform-privy/versions/1 \
             sdp-safe-proxy:ci
 
       - name: Readiness reports this revision and commit
@@ -716,11 +787,12 @@ jobs:
         run: |
           docker logs safe-proxy || true
           docker logs metadata || true
+          docker logs provider-stub || true
 
       - name: Tear down
         if: always()
         run: |
-          docker rm -f safe-proxy metadata || true
+          docker rm -f safe-proxy metadata provider-stub || true
           docker network rm safe-proxy-ci || true
 
   build_docs:

@@ -6,12 +6,12 @@ import type { CredentialStore } from "./credentials/store";
 import { forwardRoutes } from "./endpoints/routes";
 import { internal, notFound, serviceUnavailable } from "./errors";
 import { type AppEnv, logRequest } from "./middleware";
-import type { ProviderCredentials } from "./provider-auth";
+import type { PlatformCredentials } from "./provider-auth";
 
 export interface AppDependencies {
   isReady: () => boolean;
   caller: MiddlewareHandler<AppEnv>;
-  credentials: ProviderCredentials;
+  platformCredentials: () => PlatformCredentials;
   credentialStore: CredentialStore;
   providerTimeoutMs: number;
   build: { revision: string; commit: string };

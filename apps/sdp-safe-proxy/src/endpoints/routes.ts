@@ -19,7 +19,7 @@ import { matchEndpoint } from "@/endpoints/match";
 import { badGateway, badRequest, credentialUnusable, forbidden, notFound } from "@/errors";
 import type { RequestLogEntry } from "@/logger";
 import { type AppEnv, bodyWithinLimit } from "@/middleware";
-import { authHeaders, type ProviderCredential, type ProviderCredentials } from "@/provider-auth";
+import { authHeaders, type PlatformCredentials, type ProviderCredential } from "@/provider-auth";
 import { inReleaseChannel, providerTarget } from "@/utils";
 
 type CredentialSource =
@@ -29,22 +29,14 @@ type CredentialSource =
 
 function platformCredential(
   provider: SafeProxyProvider,
-  credentials: ProviderCredentials
+  credentials: PlatformCredentials,
+  requestLogEntry: RequestLogEntry
 ): ProviderCredential {
-  switch (provider) {
-    case "fireblocks": {
-      if (credentials.fireblocks === null) throw new Error("Fireblocks credentials are not loaded");
-      return { provider, fireblocks: credentials.fireblocks };
-    }
-    case "privy": {
-      if (credentials.privy === null) throw new Error("Privy credentials are not loaded");
-      return { provider, privy: credentials.privy };
-    }
-    default: {
-      const unreachable: never = provider;
-      return unreachable;
-    }
-  }
+  const platform = credentials[provider];
+  if (platform === null) throw new Error(`${provider} platform credentials are not loaded`);
+  requestLogEntry.credential_id = platform.key?.secretId ?? null;
+  requestLogEntry.credential_version = platform.key?.version ?? null;
+  return platform.credential;
 }
 
 async function customerCredential(
@@ -129,7 +121,7 @@ function credentialSource(
 
 export function forwardRoutes(options: {
   caller: MiddlewareHandler<AppEnv>;
-  credentials: ProviderCredentials;
+  platformCredentials: () => PlatformCredentials;
   credentialStore: CredentialStore;
   providerTimeoutMs: number;
 }): Hono<AppEnv> {
@@ -173,7 +165,11 @@ export function forwardRoutes(options: {
     let credential: ProviderCredential;
     switch (source.mode) {
       case "managed":
-        credential = platformCredential(match.provider, options.credentials);
+        credential = platformCredential(
+          match.provider,
+          options.platformCredentials(),
+          requestLogEntry
+        );
         break;
       case "byok":
         credential = await byokCredential(
