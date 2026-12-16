@@ -26,11 +26,11 @@ describe("0082 Provider Credential creation", () => {
   it("reserves a GCP location before a version exists, then retains abandoned root cleanup", async () => {
     await getDb(env).execute(
       `INSERT INTO provider_credentials (
-         id, organization_id, project_id, provider, label, scope, source, storage_backend,
+         id, organization_id, project_id, provider, label, scope, source,
          secret_ref, credential_fingerprint, status
        ) VALUES (
          'pcred_creation', 'org_creation', 'prj_creation', 'privy', 'Privy', 'project', 'stored',
-         'gcp_secret_manager', 'projects/p/secrets/sdp-provider-credentials-pcred_creation', ?,
+         'projects/p/secrets/sdp-provider-credentials-pcred_creation', ?,
          'creating'
        )`,
       [testCredentialFingerprint("privy", "pcred_creation")]
@@ -50,11 +50,11 @@ describe("0082 Provider Credential creation", () => {
     await expect(
       getDb(env).execute(
         `INSERT INTO provider_credentials (
-           id, organization_id, project_id, provider, label, scope, source, storage_backend,
+           id, organization_id, project_id, provider, label, scope, source,
            secret_ref, status, deactivated_at, secret_retention_expires_at
          ) VALUES (
            'pcred_unrelated', 'org_creation', 'prj_creation', 'privy', 'Privy', 'project', 'stored',
-           'gcp_secret_manager', 'projects/p/secrets/unrelated',
+           'projects/p/secrets/unrelated',
            'deactivated', sdp_iso_now(), sdp_iso_now()
          )`
       )
@@ -62,16 +62,15 @@ describe("0082 Provider Credential creation", () => {
   });
 
   it.each([
-    "storage_backend = 'encrypted_db', secret_ref = NULL, encrypted_secret_payload = 'v2.payload'",
-    "source = 'runtime', storage_backend = 'runtime_env', secret_ref = NULL",
+    "source = 'runtime', secret_ref = NULL",
     "secret_version_ref = 'projects/p/secrets/creation/versions/7'",
   ])("restricts creating to a stored GCP location without a version: %s", async (change) => {
     await getDb(env).execute(
       `INSERT INTO provider_credentials (
-         id, organization_id, project_id, provider, label, scope, source, storage_backend,
+         id, organization_id, project_id, provider, label, scope, source,
          secret_ref, credential_fingerprint, status
        ) VALUES ('pcred_creating_constraint', 'org_creation', 'prj_creation', 'privy', 'Privy',
-         'project', 'stored', 'gcp_secret_manager', 'projects/p/secrets/creation', ?, 'creating')`,
+         'project', 'stored', 'projects/p/secrets/creation', ?, 'creating')`,
       [testCredentialFingerprint("privy", "pcred_creating_constraint")]
     );
     await expect(
