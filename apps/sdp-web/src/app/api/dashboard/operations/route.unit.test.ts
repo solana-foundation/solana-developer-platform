@@ -1,10 +1,14 @@
+import { operationTermsSchema } from "@sdp/types/operations";
 import { NextResponse } from "next/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { POST as deposit } from "@/app/api/dashboard/markets/earn/deposit/route";
 import { GET as eligibility } from "@/app/api/dashboard/markets/earn/deposit-eligibility/route";
 import { POST as withdraw } from "@/app/api/dashboard/markets/earn/withdraw/route";
 import * as sdpApi from "@/lib/sdp-api";
+import { POST as cancel } from "./[operationId]/cancel/route";
 import { POST as refresh } from "./[operationId]/refresh/route";
+import { GET as detail } from "./[operationId]/route";
+import { POST as submit } from "./[operationId]/submit/route";
 import { GET } from "./route";
 
 function list(search: string): Request {
@@ -23,8 +27,8 @@ it.each([
   [null, undefined],
   ["other", undefined],
   ["custody-deadline", "custody-deadline"],
-  ["quote-details", "quote-details"],
-  ["quote-details, other, custody-deadline, quote-details", "custody-deadline, quote-details"],
+  ["custody-deadline-preview", undefined],
+  ["other, custody-deadline, custody-deadline", "custody-deadline"],
 ])("forwards only operation features the tab requests (%s)", async (feature, expected) => {
   const proxy = captureOperationProxy();
   const request = list("");
@@ -36,21 +40,77 @@ it.each([
   );
 });
 
+const previousTerms = operationTermsSchema.omit({
+  providerFee: true,
+  minimumRemainingShares: true,
+});
+const terms = {
+  estimate: { mint: "usdc", value: "6.999001" },
+  expiresAt: null,
+  minimum: null,
+  fees: null,
+  options: [],
+};
+const quoted = {
+  ...terms,
+  providerFee: { mint: "usdc", value: "0.001" },
+  minimumRemainingShares: { mint: "shares", value: "0.001869" },
+};
+const operation = { id: "operation", terms: quoted, nextAction: { type: "submit" } };
+
 it.each([
   ["/v1/earn/deposit", deposit],
   ["/v1/earn/withdraw", withdraw],
   ["/v1/operations/operation/refresh", refresh],
-] as const)("forwards only the requested quote feature when writing %s", async (path, send) => {
-  const proxy = captureOperationProxy();
-  const request = new Request(`https://dashboard.example.com${path}`, {
-    method: "POST",
-    headers: { "sdp-operation-features": "other, quote-details, custody-deadline" },
+  ["/v1/operations/operation/submit", submit],
+  ["/v1/operations/operation/cancel", cancel],
+  ["/v1/operations/operation", detail],
+] as const)(
+  "keeps %s readable by an open tab without losing replay headers",
+  async (path, send) => {
+    const status = send === detail ? 200 : 202;
+    const proxy = vi.spyOn(sdpApi, "proxyToSdpApi").mockResolvedValue(
+      NextResponse.json(
+        { data: { operation }, meta: { requestId: "request" } },
+        {
+          status,
+          headers: { "Idempotent-Replayed": "true", "X-SDP-Trace-ID": "trace" },
+        }
+      )
+    );
+    const request = new Request(`https://dashboard.example.com${path}`, {
+      method: send === detail ? "GET" : "POST",
+    });
+    const response = await send(request, { params: Promise.resolve({ operationId: "operation" }) });
+    expect(proxy.mock.calls[0]?.[0]).toMatchObject({ path, upstreamHeaders: undefined });
+    expect(response.status).toBe(status);
+    expect(response.headers.get("Idempotent-Replayed")).toBe("true");
+    expect(response.headers.get("X-SDP-Trace-ID")).toBe("trace");
+    const body = await response.json();
+    expect(body).toEqual({
+      data: { operation: { ...operation, terms } },
+      meta: { requestId: "request" },
+    });
+    expect(previousTerms.parse(body.data.operation.terms)).toEqual(terms);
+  }
+);
+
+it("keeps every history row readable by the previous dashboard", async () => {
+  expect(previousTerms.safeParse(quoted).success).toBe(false);
+  const old = { id: "old", terms };
+  vi.spyOn(sdpApi, "proxyToSdpApi").mockResolvedValue(
+    NextResponse.json({ data: { operations: [operation, old], nextCursor: "next" } })
+  );
+  const response = await GET(list(""));
+  expect(await response.json()).toEqual({
+    data: { operations: [{ ...operation, terms }, old], nextCursor: "next" },
   });
-  await send(request, { params: Promise.resolve({ operationId: "operation" }) });
-  expect(proxy.mock.calls[0]?.[0]).toMatchObject({
-    path,
-    upstreamHeaders: { "sdp-operation-features": "quote-details" },
-  });
+});
+
+it("passes through API errors unchanged", async () => {
+  const error = NextResponse.json({ error: { code: "CONFLICT" } }, { status: 409 });
+  vi.spyOn(sdpApi, "proxyToSdpApi").mockResolvedValue(error);
+  expect(await GET(list(""))).toBe(error);
 });
 
 it("keeps operation features off deposit eligibility requests", async () => {
@@ -58,21 +118,10 @@ it("keeps operation features off deposit eligibility requests", async () => {
   const request = new Request(
     "https://dashboard.example.com/api/dashboard/markets/earn/deposit-eligibility",
     {
-      headers: { "sdp-operation-features": "custody-deadline, quote-details" },
+      headers: { "sdp-operation-features": "custody-deadline" },
     }
   );
   await eligibility(request);
-  expect(proxy).toHaveBeenCalledOnce();
-  expect(proxy.mock.calls[0]?.[0].upstreamHeaders).toBeUndefined();
-});
-
-it("keeps a legacy tab's deposit response compatible without an opt-in", async () => {
-  const proxy = captureOperationProxy();
-  await deposit(
-    new Request("https://dashboard.example.com/api/dashboard/markets/earn/deposit", {
-      method: "POST",
-    })
-  );
   expect(proxy).toHaveBeenCalledOnce();
   expect(proxy.mock.calls[0]?.[0].upstreamHeaders).toBeUndefined();
 });

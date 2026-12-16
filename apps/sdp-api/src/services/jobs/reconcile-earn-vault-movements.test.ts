@@ -5,12 +5,13 @@ import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
 import { type FetchedTransaction, VERDICT_HISTORY_HORIZON_BLOCKS } from "@sdp/rpc/solana";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { SOLANA_ERROR__JSON_RPC__INTERNAL_ERROR } from "@solana/kit";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { asTransactionalClient, getDb } from "@/db/client";
 import { createPostgresEarnMovementsRepository } from "@/db/repositories/earn-movements.repository";
 import { readEarnRecoveryHealth } from "@/db/repositories/earn-recovery-health.repository";
 import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositories/earn-wallet-transactions.repository";
 import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
+import { getLogger } from "@/runtime/logger";
 import * as custodyReceipts from "@/services/custody/signing/async-transaction-receipt";
 import { recordVerifiedCustodyMovement } from "@/services/earn/vault-movement-reconciliation.service";
 import {
@@ -566,6 +567,8 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
 
   it("never books the wallet's starting balance while finalizing or repairing a payout", async () => {
     const seeded = await seedWalletWithdrawal("6.538246", "7");
+    const warn = vi.spyOn(getLogger(), "warn");
+    onTestFinished(() => warn.mockRestore());
     const ledger = createPostgresEarnMovementsRepository(getDb(env));
     const exposure = () =>
       ledger.sumVaultDepositExposure({
@@ -590,11 +593,19 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
       status: "finalized",
       token_amount_settled: null,
     });
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ movementId: seeded.movement.id, reason: "token_metadata_missing" }),
+      expect.any(String)
+    );
     expect(await inSandbox(() => repairUnvaluedWithdrawalPayouts(env))).toMatchObject({
       claimed: 1,
       repaired: 0,
       unobserved: 1,
     });
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ movementId: seeded.movement.id, reason: "token_owner_missing" }),
+      expect.any(String)
+    );
     expect(await ledgerRow(seeded.movement.id)).toMatchObject({ token_amount_settled: null });
     expect(await exposure()).toBe("7");
     expect(
@@ -605,7 +616,6 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
   });
 
   it.each([
-    { signature: "different" },
     { executionResultKnown: false },
     { err: { InstructionError: [0, "InvalidArgument"] } },
     { preTokenBalances: [] },
@@ -1583,7 +1593,7 @@ describe("reconcileEarnVaultMovements", () => {
       expect(broadcastVaultTransaction).not.toHaveBeenCalled();
     });
 
-    it("requires the matching historical signature and reuses its withdrawal receipt", async () => {
+    it("retries rejected history and reuses the verified withdrawal receipt", async () => {
       const seeded = await ambiguousMovement("withdrawal");
       const receipt = landedPayout(
         seeded.movement,
@@ -1591,7 +1601,7 @@ describe("reconcileEarnVaultMovements", () => {
         "6999000"
       );
       getTransaction
-        .mockResolvedValueOnce({ ...receipt, signature: "foreign" })
+        .mockRejectedValueOnce(new Error("Mismatched transaction signature"))
         .mockResolvedValueOnce(receipt);
       await expect(sweep("sandbox")).rejects.toThrow();
       expect(await ledgerRow(seeded.movement.id)).toMatchObject({

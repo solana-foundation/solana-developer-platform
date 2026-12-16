@@ -50,7 +50,7 @@ import {
   earnMovementStrategy,
   formatMovementTickerAmount,
   isEarnMovement,
-  movementRecoveryRoute,
+  movementSettlement,
   movementTokenAmount,
   returnedShares,
 } from "./earn-movement-status";
@@ -98,12 +98,11 @@ function movementReason(
     return t(`DashboardEarn.core.status.${operation.status}` as const);
   }
   if (operation.status !== "completed") return undefined;
-  if (
-    movementRecoveryRoute(operation) === "release_current_redemption" &&
-    operation.result?.settlementOutcome === "recovered"
-  ) {
+  const settlement = movementSettlement(operation);
+  if (settlement === "released") {
     return t("DashboardEarn.outcome.releasedNote");
   }
+  if (settlement === "recoveryUnknown") return t("DashboardEarn.outcome.amountUnknown");
   if (!deliveredAmount(operation) && returnedShares(operation) === undefined) {
     return t("DashboardEarn.outcome.amountUnknown");
   }

@@ -365,6 +365,24 @@ describe("Activity rows", () => {
     expect(amount("swap-missing")).toBe("—");
   });
 
+  it("never displays the requested shares as a completed recovery without evidence", () => {
+    const recovery = withdrawal("recovery", "completed");
+    recovery.terms.inputAmount = { mint: SHARES, value: "9.999065" };
+    recovery.terms.options = [
+      {
+        id: "recover_expired_escrow:request",
+        label: "Recover escrowed shares",
+        settlement: "instant",
+        estimatedSeconds: null,
+        mechanism: "recover_expired_escrow",
+      },
+    ];
+    feed.operations = [recovery];
+    renderActivity();
+    expect(row("recovery").textContent).toContain("The exact amount is unavailable.");
+    expect(row("recovery").textContent).not.toContain("9.999065");
+  });
+
   it("reads each word from the status, never from which fields are present", () => {
     feed.operations = [
       withdrawal("settling-early", "settling", {

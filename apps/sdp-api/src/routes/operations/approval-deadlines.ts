@@ -16,6 +16,7 @@ export async function approvalDeadlines(
   scope: OperationScope,
   operations: Operation[]
 ): Promise<Operation[]> {
+  c.header("Vary", OPERATION_FEATURES_HEADER, { append: true });
   const features = operationFeatures(c.req.header(OPERATION_FEATURES_HEADER));
   if (!features.includes(OPERATION_FEATURES.custodyDeadline)) return operations;
   const ids = operations

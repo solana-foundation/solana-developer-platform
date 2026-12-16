@@ -1,9 +1,11 @@
 import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
 import {
+  OPERATION_FEATURES_HEADER,
   operationsPageSchema,
   refreshOperationSchema,
   submitOperationSchema,
 } from "@sdp/types/operations";
+import { z } from "zod";
 import { successResponseSchema, withOpenApi } from "@/openapi/schemas/base";
 import {
   EARN_OPERATION_EXAMPLES,
@@ -20,8 +22,7 @@ import {
   earnErrorResponses,
 } from "./earn-errors";
 import { EARN_GROUPS } from "./earn-groups";
-import { DOCS_GROUP, jsonContent } from "./helpers";
-import { operationReadHeaders, operationWriteHeaders } from "./operation-headers";
+import { DOCS_GROUP, declaredIdempotencyHeaders, jsonContent } from "./helpers";
 
 /** Shared lifecycle contract; publication follows the owning module's release channel. */
 export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = false) {
@@ -29,7 +30,14 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     ? [{ apiKeyAuth: [] }]
     : [{ apiKeyAuth: [] }, { clerkBearerAuth: [] }];
   // Operations track Earn's actions, so the reference nests them under Earn as their own group.
-  const readHeaders = operationReadHeaders(publicOnly);
+  const readHeaders = z.object({
+    [OPERATION_FEATURES_HEADER]: z
+      .string()
+      .optional()
+      .describe(
+        "Comma-separated list of features. Include custody-deadline to request nextAction.expiresAt for pending custody approvals. Unknown features are ignored."
+      ),
+  });
   const common = { tags: ["Earn"], [DOCS_GROUP]: EARN_GROUPS.operations, security };
   registry.registerPath({
     ...common,
@@ -127,7 +135,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
           : `${action[0]?.toUpperCase()}${action.slice(1)} an operation`,
       description: descriptions[action],
       request: {
-        headers: operationWriteHeaders(publicOnly, {
+        headers: declaredIdempotencyHeaders({
           key: "required",
           serverErrors: "rerun",
           committedServerErrors: "store",

@@ -23,7 +23,6 @@ import {
 } from "@/test/earn-funding-wallets";
 import { stubResizeObserver } from "@/test/resize-observer";
 import { EarnDepositSection } from "./earn-deposit-section";
-import * as reviewRules from "./earn-review-rules";
 import * as depositConsent from "./use-earn-deposit-consent";
 
 const mocks = vi.hoisted(() => ({
@@ -920,8 +919,7 @@ describe("Earn deposit review", () => {
     return view;
   }
 
-  it("itemizes a swap-funded deposit charge when quote details are visible", async () => {
-    vi.spyOn(reviewRules, "SHOW_EARN_QUOTE_DETAILS", "get").mockReturnValue(true);
+  it("keeps the swap deposit estimate and network fee separate from the hidden provider fee", async () => {
     const user = userEvent.setup();
     const operation = swapDeposit();
     operation.terms.providerFee = { mint: USDC, value: "0.000004" };
@@ -931,9 +929,9 @@ describe("Earn deposit review", () => {
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
     expect(await screen.findByRole("button", { name: "Confirm deposit" })).toBeDefined();
-    expect(screen.getByText("Provider fee")).toBeDefined();
-    expect(screen.getByText("Est. 0.000004 USDC")).toBeDefined();
-    expect(screen.getByText("Included in deposit")).toBeDefined();
+    expect(screen.queryByText("Provider fee")).toBeNull();
+    expect(screen.queryByText("Est. 0.000004 USDC")).toBeNull();
+    expect(screen.queryByText("Included in deposit")).toBeNull();
     expect(screen.getByText("0.000005 SOL")).toBeDefined();
     expect(screen.getByText("9.5 shares")).toBeDefined();
   });

@@ -6,9 +6,6 @@ import { type Operation, preparedWithdrawalOption } from "@sdp/types/operations"
  * description its terms show, and what its buttons do while the terms renew.
  */
 
-/** Hide the provider fee and small-remainder warning without changing the quote. */
-export const SHOW_EARN_QUOTE_DETAILS: boolean = false;
-
 /** Where a review's terms stand: current, renewing, or stale once a renewal fails. */
 export type EarnReviewRenewal =
   | { type: "current" }

@@ -351,15 +351,18 @@ export function earnMovementStatus(
   };
 }
 
-/** A cancelled preparation has no settlement. A provider cancellation returns shares. */
+/** A selected recovery alone proves neither a release nor a share return. */
 export function movementSettlement(operation: Operation) {
   const { status, result } = operation;
   if (!isSettlementOperationStatus(status)) return null;
+  if (operation.kind === "earn.deposit") return status === "completed" ? operation.kind : null;
   const outcome = result?.settlementOutcome;
   if (status === "cancelled") return outcome === "cancelled" ? "returned" : null;
   const recovery = movementRecoveryRoute(operation);
-  if (recovery === "release_current_redemption" && outcome === "recovered") return "released";
-  if (recovery || outcome === "recovered" || outcome === "cancelled") return "returned";
+  if (outcome === "recovered") {
+    return recovery === "release_current_redemption" ? "released" : "returned";
+  }
+  if (recovery) return "recoveryUnknown";
   return operation.kind;
 }
 
@@ -373,15 +376,10 @@ export function deliveredAmount(operation: Pick<Operation, "status" | "result">)
 
 /** A release makes the intermediate token available. It never returns shares. */
 export function returnedShares(operation: Operation): string | undefined {
-  const { status, result } = operation;
   if (movementRecoveryRoute(operation) === "release_current_redemption") return undefined;
-  if (
-    (status === "completed" && result?.settlementOutcome === "recovered") ||
-    (status === "cancelled" && result?.settlementOutcome === "cancelled")
-  ) {
-    return result.settledAmount?.value;
-  }
-  return undefined;
+  return movementSettlement(operation) === "returned"
+    ? operation.result?.settledAmount?.value
+    : undefined;
 }
 
 /**
@@ -419,12 +417,14 @@ export function formatMovementTickerAmount(
 ): string {
   const { status, intent, terms } = operation;
   if (intent.kind === "earn.withdraw") {
-    const recovery = movementRecoveryRoute(operation);
-    if (recovery === "release_current_redemption") return "—";
-    if (movementSettlement(operation) === "returned") {
+    const settlement = movementSettlement(operation);
+    if (settlement === "recoveryUnknown") return "—";
+    if (settlement === "returned") {
       const shares = returnedShares(operation);
       return shares === undefined ? "—" : formatShareAmount(shares, locale, t);
     }
+    const recovery = movementRecoveryRoute(operation);
+    if (recovery === "release_current_redemption") return "—";
     if (recovery)
       return terms.inputAmount ? formatShareAmount(terms.inputAmount.value, locale, t) : "—";
   }

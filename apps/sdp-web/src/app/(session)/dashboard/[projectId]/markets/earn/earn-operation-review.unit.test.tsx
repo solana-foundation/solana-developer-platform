@@ -21,7 +21,6 @@ import {
   EarnWithdrawalRecoveryModal,
 } from "./earn-operation-review";
 import { earnQueryKeys } from "./earn-query-key";
-import * as reviewRules from "./earn-review-rules";
 import * as depositConsent from "./use-earn-deposit-consent";
 
 const mocks = vi.hoisted(() => ({
@@ -180,15 +179,6 @@ describe("Earn operation review", () => {
     expect(screen.queryByText("providerFee")).toBeNull();
     expect(screen.queryByText("noFee")).toBeNull();
     expect(screen.queryByText(/smallRemainder/)).toBeNull();
-  });
-
-  it("never describes a malformed fee as zero", () => {
-    vi.spyOn(reviewRules, "SHOW_EARN_QUOTE_DETAILS", "get").mockReturnValue(true);
-    const deposit = operation();
-    deposit.terms.providerFee = { mint: "usdc", value: "bad-data" };
-    render(<EarnOperationReview operation={deposit} canAct />);
-    expect(screen.getByText("unavailable")).toBeDefined();
-    expect(screen.queryByText("noFee")).toBeNull();
   });
 
   it.each(["deposit", "withdrawal"])(
@@ -1162,6 +1152,18 @@ describe("Earn withdrawal recovery dialog", () => {
       },
     });
   }
+
+  it("does not claim a share return when the completed recovery lacks evidence", () => {
+    const recovery = recoveryChoice();
+    recovery.status = "completed";
+    recovery.nextAction = null;
+    recovery.terms.selectedOptionId = "recover_expired_escrow:request";
+    render(<EarnOperationReview operation={recovery} canAct />);
+    expect(screen.getByText("recoveryConfirmed")).toBeDefined();
+    expect(screen.getByText("amountUnknown")).toBeDefined();
+    expect(screen.queryByText("returned")).toBeNull();
+    expect(screen.queryByText("delivered")).toBeNull();
+  });
 
   it("prepares a withdrawal of All once, as it opens", async () => {
     const pending = Promise.withResolvers<Operation>();

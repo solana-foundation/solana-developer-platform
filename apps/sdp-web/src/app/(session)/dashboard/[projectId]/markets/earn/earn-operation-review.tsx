@@ -1,6 +1,5 @@
 "use client";
 
-import { sumSignedDecimalAmounts } from "@sdp/payments/decimal";
 import type { EarnVaultPosition } from "@sdp/types/earn";
 import {
   isSdpProgressOperationStatus,
@@ -24,7 +23,6 @@ import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { isEarnOperationTerminal, useEarnOperation } from "@/lib/earn-operations";
 import { useClientNow } from "@/lib/use-client-now";
 import { useModalFocus } from "@/lib/use-modal-focus";
-import { compareUnsignedDecimals, isPositiveDecimal } from "./earn-decimal";
 import {
   EARN_OPERATION_STATUS_TONE,
   earnProviderLabel,
@@ -44,12 +42,7 @@ import {
   returnedShares,
 } from "./earn-movement-status";
 import { durableKey, operationKeys } from "./earn-operation-keys";
-import {
-  type EarnReviewRenewal,
-  reviewButtonState,
-  reviewDescription,
-  SHOW_EARN_QUOTE_DETAILS,
-} from "./earn-review-rules";
+import { type EarnReviewRenewal, reviewButtonState, reviewDescription } from "./earn-review-rules";
 import { EarnSummaryLabel } from "./earn-transaction-fields";
 import { earnWithdrawalRecoveryRequest } from "./earn-withdraw-request";
 import { withdrawSubmitLabel } from "./earn-withdraw-terms";
@@ -600,7 +593,7 @@ function EarnOperationActionButtons({
   );
 }
 
-/** Once an operation ends, its quote and remainder warnings no longer apply. */
+/** Once an operation ends, its quote no longer applies. */
 function EarnReviewSummary({
   operation,
   position,
@@ -624,7 +617,6 @@ function EarnReviewSummary({
         shareMint={shareMint}
         strategyName={strategyName}
       />
-      {position ? <EarnWithdrawalRemainder operation={operation} position={position} /> : null}
       {operation.status === "prepared" && operation.terms.swap ? (
         <p className="text-meta text-secondary">{t("DashboardEarn.core.swapRemainder")}</p>
       ) : null}
@@ -644,6 +636,9 @@ function EarnSettlement({ operation }: { operation: Operation }) {
       return null;
     case "released":
       return <p className="text-body text-secondary">{t("DashboardEarn.outcome.releasedNote")}</p>;
+    case "recoveryUnknown":
+      label = "DashboardEarn.outcome.recoveryConfirmed";
+      break;
     case "returned": {
       label = "DashboardEarn.core.returned";
       const shares = returnedShares(operation);
@@ -857,77 +852,7 @@ export function EarnSwapRouteRow({
   );
 }
 
-/** Warn about a positive balance too small for a second exit on this route. */
-export function EarnWithdrawalRemainder({
-  operation,
-  position,
-}: {
-  operation: Operation;
-  position: EarnVaultPosition;
-}) {
-  const locale = useLocale();
-  const t = useTranslations();
-  if (!SHOW_EARN_QUOTE_DETAILS) return null;
-  const { inputAmount, minimumRemainingShares: minimum } = operation.terms;
-  const { shares, shareMint, withdrawableShares } = position;
-  if (
-    operation.status !== "prepared" ||
-    operation.intent.kind !== "earn.withdraw" ||
-    operation.intent.positionId !== position.id ||
-    operation.intent.amount.kind === "all" ||
-    operation.intent.amount.kind === "intermediate" ||
-    inputAmount?.mint !== shareMint ||
-    minimum?.mint !== shareMint ||
-    shares === undefined ||
-    withdrawableShares === undefined
-  )
-    return null;
-
-  const left = sumSignedDecimalAmounts([shares, `-${inputAmount.value}`]);
-  if (
-    left === undefined ||
-    !isPositiveDecimal(left) ||
-    compareUnsignedDecimals(left, minimum.value) !== -1
-  )
-    return null;
-  return (
-    <Callout variant="warning" live>
-      {t("DashboardEarn.core.smallRemainder", {
-        remaining: formatShareAmount(left, locale, t),
-        minimum: formatShareAmount(minimum.value, locale, t),
-      })}{" "}
-      {compareUnsignedDecimals(withdrawableShares, shares) === 0
-        ? t("DashboardEarn.core.remainderMax")
-        : t("DashboardEarn.core.remainderPartial")}
-    </Callout>
-  );
-}
-
-/** Only an explicit zero on this action can establish that there is no provider fee. */
-function ProviderFeeValue({ operation }: { operation: Operation }) {
-  const t = useTranslations();
-  const locale = useLocale();
-  const { providerFee } = operation.terms;
-  const sign = providerFee && compareUnsignedDecimals(providerFee.value, "0");
-  if (!providerFee || sign === undefined) return t("DashboardEarn.unavailable");
-  if (sign === 0) return t("DashboardEarn.core.noFee");
-  return (
-    <>
-      <span className="block tabular-nums">
-        {t("DashboardEarn.core.estimatedAmount", {
-          amount: formatReviewTokenQuantity(providerFee, locale),
-        })}
-      </span>
-      <span className="block text-meta text-secondary">
-        {operation.kind === "earn.deposit"
-          ? t("DashboardEarn.core.feeInDeposit")
-          : t("DashboardEarn.core.feeInProceeds")}
-      </span>
-    </>
-  );
-}
-
-/** Provider charges are already priced into the quote. Network fees and rent are separate. */
+/** Network fees and rent are separate from the quoted amount. */
 export function EarnOperationCosts({
   operation,
   position,
@@ -940,19 +865,6 @@ export function EarnOperationCosts({
   if (operation.nextAction?.type === "select_option") return null;
   return (
     <>
-      {SHOW_EARN_QUOTE_DETAILS ? (
-        <DetailRow
-          fit="figure"
-          label={
-            <EarnSummaryLabel
-              label={t("DashboardEarn.core.providerFee")}
-              hint={t("DashboardEarn.core.providerFeeHelp")}
-            />
-          }
-        >
-          <ProviderFeeValue operation={operation} />
-        </DetailRow>
-      ) : null}
       <EarnNetworkFee fees={operation.terms.fees} providerSetsFee={providerSetsFee} />
       {operation.status === "prepared" ? (
         <DetailRow label={t("DashboardEarn.core.accountRent")} fit="wrap">

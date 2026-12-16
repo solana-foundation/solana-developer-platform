@@ -146,7 +146,7 @@ describe("provider delivery evidence", () => {
 });
 
 describe("incomplete provider token balances", () => {
-  it.each([{ signature: "wrong-signature" }, { preTokenBalances: [] }, { postTokenBalances: [] }])(
+  it.each([{ preTokenBalances: [] }, { postTokenBalances: [] }])(
     "does not settle or hold an incomplete receipt with %j",
     (changes) => {
       expect(
@@ -178,6 +178,13 @@ describe("incomplete provider token balances", () => {
     const tx = { ...transaction(), preTokenBalances: [], postTokenBalances: [] };
     expect(() => verifyProviderDelivery(movement, position, candidate, tx, sourceSlot)).toThrow(
       "no credit"
+    );
+  });
+  it("holds a receipt when the same mint changes decimals", () => {
+    const tx = transaction();
+    tx.postTokenBalances = tx.postTokenBalances.map((balance) => ({ ...balance, decimals: 9 }));
+    expect(() => verifyProviderDelivery(movement, position, candidate, tx, sourceSlot)).toThrow(
+      "inconsistent token balances"
     );
   });
   it("logs missing token metadata and leaves it retryable", () => {

@@ -2449,7 +2449,8 @@ provider can add instructions and set a priority fee, so `terms.fees` is
    operation, even if you don't know whether the provider got the request.
 2. For `sign_in_provider`, approve at the provider. Send
    `sdp-operation-features: custody-deadline` on either operation `GET`
-   to include the UTC deadline in `nextAction.expiresAt`.
+   to include the UTC deadline in `nextAction.expiresAt`. The header accepts
+   a comma-separated list. SDP ignores unknown features.
 3. Stop approving at the deadline. The window starts when SDP accepts the
    submission. It's **five minutes for a deposit with a funding swap** and
    **24 hours otherwise**. The prepared blockhash doesn't set this deadline.
@@ -2494,13 +2495,13 @@ or reported refund doesn't prove delivery.
 
 | While `settling` | What to do |
 | --- | --- |
-| Missing order, delivery hash, chain history or ownership details | Keep polling. SDP needs evidence of the credit. |
+| Missing order, delivery hash, chain history, balances or ownership details | Keep polling. SDP needs evidence of the credit. |
 | Conflicting issuer reports or amounts | Keep polling. A corrected report can settle automatically. |
 | `PROVIDER_SETTLEMENT_MISMATCH` | Contact support. Don't resubmit. A hold doesn't prove the original transaction failed. |
 
 SDP pauses automatic checks for a mismatch in finalized chain data. This can
-mean a missing or nonpositive credit, the wrong token account or program, or
-delivery at or before the source transaction's slot.
+mean inconsistent token balances, no positive credit, the wrong token account
+or program, or delivery at or before the source transaction's slot.
 
 ## Refresh and cancel
 
@@ -36599,6 +36600,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`error`** · `object | null` · required
 
+        While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending.
+
         - **`code`** · `string` · required · min length 1 · max length 256
 
         - **`message`** · `string` · required · min length 1 · max length 2000
@@ -37350,6 +37353,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`error`** · `object | null` · required
 
+        While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending.
+
         - **`code`** · `string` · required · min length 1 · max length 256
 
         - **`message`** · `string` · required · min length 1 · max length 2000
@@ -37789,9 +37794,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 ## Headers
 
-- **`sdp-operation-features`** · `string` · always `custody-deadline`
+- **`sdp-operation-features`** · `string`
 
-  Include nextAction.expiresAt for pending async custody approvals. Omit for compatibility with older strict readers.
+  Comma-separated list of features. Include custody-deadline to request nextAction.expiresAt for pending custody approvals. Unknown features are ignored.
 
 ## Responses
 
@@ -38098,6 +38103,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
         When cancellation was requested. Wait for status cancelled before treating it as final.
 
       - **`error`** · `object | null` · required
+
+        While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending.
 
         - **`code`** · `string` · required · min length 1 · max length 256
 
@@ -38465,9 +38472,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 ## Headers
 
-- **`sdp-operation-features`** · `string` · always `custody-deadline`
+- **`sdp-operation-features`** · `string`
 
-  Include nextAction.expiresAt for pending async custody approvals. Omit for compatibility with older strict readers.
+  Comma-separated list of features. Include custody-deadline to request nextAction.expiresAt for pending custody approvals. Unknown features are ignored.
 
 ## Responses
 
@@ -38774,6 +38781,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
         When cancellation was requested. Wait for status cancelled before treating it as final.
 
       - **`error`** · `object | null` · required
+
+        While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending.
 
         - **`code`** · `string` · required · min length 1 · max length 256
 
@@ -39393,6 +39402,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
         When cancellation was requested. Wait for status cancelled before treating it as final.
 
       - **`error`** · `object | null` · required
+
+        While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending.
 
         - **`code`** · `string` · required · min length 1 · max length 256
 
@@ -40022,6 +40033,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
         When cancellation was requested. Wait for status cancelled before treating it as final.
 
       - **`error`** · `object | null` · required
+
+        While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending.
 
         - **`code`** · `string` · required · min length 1 · max length 256
 
@@ -40664,6 +40677,8 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
         When cancellation was requested. Wait for status cancelled before treating it as final.
 
       - **`error`** · `object | null` · required
+
+        While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending.
 
         - **`code`** · `string` · required · min length 1 · max length 256
 

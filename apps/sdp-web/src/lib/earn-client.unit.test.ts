@@ -215,7 +215,7 @@ describe("Earn core client", () => {
     const [path, init] = transport.mock.calls[0] ?? [];
     expect(path).toBe("/v1/earn/deposit");
     expect(JSON.parse(String(init.body))).toEqual(intent);
-    expect(new Headers(init.headers).get("sdp-operation-features")).toBe("quote-details");
+    expect(new Headers(init.headers).get("sdp-operation-features")).toBeNull();
     expect(new Headers(init.headers).get("Idempotency-Key")).toBe("stable-prepare-key");
     expect(new Headers(init.headers).has("Authorization")).toBe(false);
   });
@@ -230,12 +230,12 @@ describe("Earn core client", () => {
     await client.submit("operation/with space", action, "stable-submit-key");
     expect(transport.mock.calls[0]?.[0]).toBe("/v1/operations/operation%2Fwith%20space/submit");
     const headers = new Headers(transport.mock.calls[0]?.[1]?.headers);
-    expect(headers.get("sdp-operation-features")).toBe("quote-details");
+    expect(headers.get("sdp-operation-features")).toBeNull();
     expect(headers.get("Idempotency-Key")).toBe("stable-submit-key");
     expect(transport.mock.calls[0]?.[1]).toEqual(transport.mock.calls[1]?.[1]);
   });
 
-  it("requests quote details on every withdrawal step and custody deadlines on reads", async () => {
+  it("reads inline quotes without opting in and requests custody deadlines only on reads", async () => {
     const intent = { positionId: "position", amount: { kind: "all" } } as const;
     const row = operation();
     row.kind = "earn.withdraw";
@@ -260,16 +260,10 @@ describe("Earn core client", () => {
       transport.mock.calls.map(([, init]) =>
         new Headers(init?.headers).get("sdp-operation-features")
       )
-    ).toEqual([
-      "quote-details",
-      "quote-details",
-      "quote-details",
-      "custody-deadline, quote-details",
-      "custody-deadline, quote-details",
-    ]);
+    ).toEqual([null, null, null, "custody-deadline", "custody-deadline"]);
   });
 
-  it("reads legacy approvals when the API ignores both requested features", async () => {
+  it("reads legacy approvals when the API omits custody deadlines", async () => {
     const row = operation();
     row.status = "awaiting_signature";
     row.nextAction = {

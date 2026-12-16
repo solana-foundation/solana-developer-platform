@@ -19,7 +19,6 @@ import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import * as earnOperations from "@/lib/earn-operations";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
 import { stubResizeObserver } from "@/test/resize-observer";
-import * as reviewRules from "./earn-review-rules";
 import { EarnWithdrawSection } from "./earn-withdraw-section";
 import type { EarnWithdrawStrategy } from "./earn-withdraw-summary";
 
@@ -1004,8 +1003,7 @@ describe("Earn withdraw review", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
-  it("separates the share input, estimated net proceeds and included fee on Max", async () => {
-    vi.spyOn(reviewRules, "SHOW_EARN_QUOTE_DETAILS", "get").mockReturnValue(true);
+  it("keeps the exact share input and estimated net proceeds on Max", async () => {
     const user = userEvent.setup();
     const held = position({ shares: "6.538246", withdrawableShares: "6.538246", tokenValue: "7" });
     mocks.withdraw.mockResolvedValue(
@@ -1027,40 +1025,11 @@ describe("Earn withdraw review", () => {
     expect(await screen.findByRole("button", { name: "Confirm withdrawal" })).toBeDefined();
     expect(row("Shares to redeem")).toBe("6.538246 shares");
     expect(row("Estimated proceeds")).toBe("6.999001 USDC");
-    expect(screen.getByText("Est. 0.001 USDC")).toBeDefined();
-    expect(screen.getByText("Already deducted")).toBeDefined();
+    expect(row("Provider fee")).toBeNull();
     expect(screen.queryByText(/This leaves/)).toBeNull();
     expect(row("Minimum received")).toBeNull();
     expect(mocks.submit).not.toHaveBeenCalled();
   });
-
-  it.each([
-    ["9.999065", true],
-    ["9.998131", true],
-    ["9.99813", false],
-    ["10", false],
-  ] as const)(
-    "checks the remainder after redeeming %s shares against the route minimum",
-    async (shares, warn) => {
-      vi.spyOn(reviewRules, "SHOW_EARN_QUOTE_DETAILS", "get").mockReturnValue(true);
-      const user = userEvent.setup();
-      await reviewTen(
-        user,
-        withdrawal({
-          terms: {
-            ...withdrawal().terms,
-            inputAmount: { mint: SHARES, value: shares },
-            minimumRemainingShares: { mint: SHARES, value: "0.00187" },
-          },
-        })
-      );
-      await screen.findByRole("button", { name: "Confirm withdrawal" });
-      const warning = screen.queryByText(/You may need at least 0\.00187 shares/);
-      expect(Boolean(warning)).toBe(warn);
-      if (shares === "9.999065") expect(warning?.textContent).toContain("0.000935 shares");
-      expect(mocks.submit).not.toHaveBeenCalled();
-    }
-  );
 
   it("leaves unquoted proceeds unknown on a route with no output floor", async () => {
     const user = userEvent.setup();
@@ -1169,12 +1138,11 @@ describe("Earn withdraw review", () => {
     vi.setSystemTime(NOW);
     const user = userEvent.setup();
     mocks.refresh.mockResolvedValue(queuedWithdrawal({ actionId: "queued", version: 2 }));
-    vi.spyOn(reviewRules, "SHOW_EARN_QUOTE_DETAILS", "get").mockReturnValue(true);
     const direct = withdrawal();
     direct.terms.providerFee = { mint: USDC, value: "0.000000" };
     await reviewTen(user, direct);
     await user.click(await screen.findByRole("button", { name: "Other ways to withdraw" }));
-    expect(row("Provider fee")).toBe("No fee");
+    expect(row("Provider fee")).toBeNull();
     const routes = within(screen.getByRole("group", { name: "Other ways to withdraw" }));
     expect(routes.getByRole("button", { name: /^Withdraw now/ }).getAttribute("aria-pressed")).toBe(
       "true"
@@ -1199,13 +1167,12 @@ describe("Earn withdraw review", () => {
       "Payment can start after",
       "Get shares back after",
       "Paid to",
-      "Provider fee",
       "Solana network fee",
       "Account rent",
     ]);
     expect(row("Estimated proceeds")).toBe("9.97 USDC");
     expect(row("You accept less")).toBe("0.25%");
-    expect(row("Provider fee")).toBe("Unavailable");
+    expect(row("Provider fee")).toBeNull();
     expect(screen.queryByText("No fee")).toBeNull();
     // Under review, the dates count from now: 3 days, then the 5-day window to fill.
     expect(row("Payment can start after")).toBe(utc("2026-12-13T12:00:00.000Z"));

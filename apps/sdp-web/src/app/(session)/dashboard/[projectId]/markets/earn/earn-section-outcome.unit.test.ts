@@ -721,6 +721,19 @@ describe("earnWithdrawOutcome", () => {
       },
     },
     {
+      name: "a selected escrow recovery alone does not establish a share return",
+      operation: withdrawal(
+        routed(RECOVERY),
+        { status: "completed", result: null },
+        { kind: "all" }
+      ),
+      expected: {
+        tone: "landed",
+        title: t("DashboardEarn.outcome.recoveryConfirmed"),
+        note: t("DashboardEarn.outcome.amountUnknown"),
+      },
+    },
+    {
       name: "an exit that recovered ended with its shares back",
       operation: withdrawal(routed(QUEUE), {
         status: "completed",

@@ -34,7 +34,7 @@ import {
   formatTokenQuantity,
   tokenSymbol,
 } from "./earn-format";
-import { EarnOperationPending, EarnWithdrawalRemainder } from "./earn-operation-review";
+import { EarnOperationPending } from "./earn-operation-review";
 import { reviewDescription } from "./earn-review-rules";
 import { earnWithdrawOutcome } from "./earn-section-outcome";
 import {
@@ -200,7 +200,7 @@ export function EarnWithdrawSection({
             <EarnSectionResult outcome={outcome} section={section} />
           )
         }
-        slot={<EarnWithdrawSlot form={form} section={section} position={position} />}
+        slot={<EarnWithdrawSlot form={form} section={section} />}
         summary={
           <EarnWithdrawSummary
             operation={operation}
@@ -298,11 +298,9 @@ function EarnWithdrawRoutes({
  * when SDP refused the route it tried, then the operation's status.
  */
 function EarnWithdrawSlot({
-  position,
   form,
   section,
 }: {
-  position: EarnVaultPosition;
   form: EarnWithdrawForm;
   section: EarnSectionOperation;
 }) {
@@ -316,9 +314,6 @@ function EarnWithdrawSlot({
           onChoose={form.takeRoute}
           routes={failure.openRoutes}
         />
-      ) : null}
-      {section.step === "review" && section.operation ? (
-        <EarnWithdrawalRemainder operation={section.operation} position={position} />
       ) : null}
       <EarnSectionStatus section={section} />
     </>

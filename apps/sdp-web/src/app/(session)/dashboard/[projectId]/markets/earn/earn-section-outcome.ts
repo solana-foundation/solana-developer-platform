@@ -14,6 +14,7 @@ import {
   earnMovementStatus,
   isEarnMovement,
   movementRecoveryRoute,
+  movementSettlement,
   returnedShares,
 } from "./earn-movement-status";
 import type { EarnSectionOutcome } from "./earn-transaction-section";
@@ -103,7 +104,7 @@ export function earnDepositOutcome(
       note: t("DashboardEarn.outcome.depositingNote", { provider: providerName(context) }),
     };
   }
-  if (word === "deposited") {
+  if (movementSettlement(operation) === "earn.deposit") {
     const landed = deliveredAmount(operation);
     const title = t("DashboardEarn.outcome.depositConfirmed");
     if (!landed) return { tone: "landed", title, note: t("DashboardEarn.outcome.amountUnknown") };
@@ -213,8 +214,8 @@ export function earnWithdrawOutcome(
       note: operation.error.message,
     };
   }
-  const release = movementRecoveryRoute(operation) === "release_current_redemption";
   if (word === "recovering") {
+    const release = movementRecoveryRoute(operation) === "release_current_redemption";
     return {
       tone: "pending",
       title: release
@@ -249,55 +250,63 @@ export function earnWithdrawOutcome(
       note: t("DashboardEarn.outcome.withdrawingNote", { wallet: context.wallet }),
     };
   }
-  if (word === "recovered" || word === "sharesReturned") {
-    if (word === "recovered" && operation.result?.settlementOutcome !== "recovered") {
+  const settlement = movementSettlement(operation);
+  switch (settlement) {
+    case "recoveryUnknown":
       return {
         tone: "landed",
         title: t("DashboardEarn.outcome.recoveryConfirmed"),
         note: t("DashboardEarn.outcome.amountUnknown"),
       };
-    }
-    if (release) {
+    case "released":
       return {
         tone: "landed",
         title: t("DashboardEarn.outcome.released"),
         note: t("DashboardEarn.outcome.releasedNote"),
       };
+    case "returned": {
+      const shares = returnedShares(operation);
+      return {
+        tone: kind === "recovery" ? "landed" : "ended",
+        title: t("DashboardEarn.outcome.sharesReturned"),
+        note:
+          shares === undefined
+            ? t("DashboardEarn.outcome.sharesReturnedNote", { wallet: context.wallet })
+            : t("DashboardEarn.outcome.sharesReturnedAmount", {
+                amount: formatShareAmount(shares, locale, t),
+                wallet: context.wallet,
+              }),
+      };
     }
-    const shares = returnedShares(operation);
-    return {
-      tone: kind === "recovery" ? "landed" : "ended",
-      title: t("DashboardEarn.outcome.sharesReturned"),
-      note:
-        shares === undefined
-          ? t("DashboardEarn.outcome.sharesReturnedNote", { wallet: context.wallet })
-          : t("DashboardEarn.outcome.sharesReturnedAmount", {
-              amount: formatShareAmount(shares, locale, t),
+    case "earn.withdraw": {
+      const paid = deliveredAmount(operation);
+      return {
+        tone: "landed",
+        title: t("DashboardEarn.outcome.withdrawalConfirmed"),
+        note: paid
+          ? t("DashboardEarn.outcome.withdrawalConfirmedNote", {
+              amount: formatReviewTokenQuantity(paid, locale),
               wallet: context.wallet,
-            }),
-    };
+            })
+          : t("DashboardEarn.outcome.amountUnknown"),
+      };
+    }
+    case "earn.deposit":
+      return undefined;
+    case null:
+      return endedOutcome(
+        operation,
+        word,
+        {
+          failed: t("DashboardEarn.outcome.withdrawalFailed"),
+          expired: t("DashboardEarn.outcome.withdrawalExpired"),
+          cancelled: t("DashboardEarn.outcome.withdrawalCancelled"),
+        },
+        t
+      );
+    default: {
+      const exhaustive: never = settlement;
+      throw new Error(`Unhandled settlement: ${String(exhaustive)}`);
+    }
   }
-  if (word === "withdrawn") {
-    const paid = deliveredAmount(operation);
-    return {
-      tone: "landed",
-      title: t("DashboardEarn.outcome.withdrawalConfirmed"),
-      note: paid
-        ? t("DashboardEarn.outcome.withdrawalConfirmedNote", {
-            amount: formatReviewTokenQuantity(paid, locale),
-            wallet: context.wallet,
-          })
-        : t("DashboardEarn.outcome.amountUnknown"),
-    };
-  }
-  return endedOutcome(
-    operation,
-    word,
-    {
-      failed: t("DashboardEarn.outcome.withdrawalFailed"),
-      expired: t("DashboardEarn.outcome.withdrawalExpired"),
-      cancelled: t("DashboardEarn.outcome.withdrawalCancelled"),
-    },
-    t
-  );
 }

@@ -445,10 +445,10 @@ is set, remove the approval prompt and keep polling the same operation until
 it ends. A request can still settle. Cancel does not revoke a landed transaction
 or cancel an onchain withdrawal request.
 
-The browser requests `quote-details` in `sdp-operation-features` on every
-operation read and write, including deposit and withdrawal preparation.
-List and detail reads also request `custody-deadline`. The proxy forwards
-only requested, supported features so older tabs can parse every response.
+The API returns available quote details in operation terms. While the
+dashboard hides them, the proxy omits both fields so older tabs can still
+parse operations. Deploy the proxy before the API. List and detail reads
+request `custody-deadline` in `sdp-operation-features`.
 For `sign_in_provider`, show `nextAction.expiresAt` in the viewer's time zone. Earn
 allows 24 hours from accepted submit, or five minutes for swap-funded deposits.
 After the deadline, stop prompting for approval. Keep polling through
@@ -566,13 +566,10 @@ fields use cents. A withdrawal's token input sizes the redemption. Review
 shows shares and estimated proceeds. Keep network fees, rent and queue
 discounts separate.
 
-`SHOW_EARN_QUOTE_DETAILS` in `earn-review-rules.ts` hides the provider fee
-row and small-remainder warning. Keep requesting both fields. When enabled,
-only an explicit zero in the current action's `terms.providerFee` reads as
-No fee. A missing fee reads as Unavailable. A positive estimate already
-factors into shares or proceeds. Warn when a partial exit leaves a positive
-share balance below `terms.minimumRemainingShares` for the selected route.
-Never resize the withdrawal.
+Keep `terms.providerFee` and `terms.minimumRemainingShares` in the quote.
+Review omits both. Only an explicit zero fee means No fee. A positive estimate
+already factors into shares or proceeds. A partial exit may leave fewer shares
+than the selected route currently accepts. Never resize the withdrawal.
 
 Only statuses `isSdpProgressOperationStatus` (`@sdp/types/operations`) names
 pulse; provider settlement can take days and stays still.

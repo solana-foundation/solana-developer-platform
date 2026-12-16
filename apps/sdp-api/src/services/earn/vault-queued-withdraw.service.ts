@@ -7,6 +7,7 @@ import type {
   EarnVaultQueuedWithdrawalRequestPlan,
   EarnVaultTransactionPlan,
 } from "@sdp/earn/types";
+import { TransactionSignatureMismatchError } from "@sdp/rpc/errors";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { type FetchedTransaction, getTransaction } from "@sdp/rpc/solana";
@@ -1020,22 +1021,23 @@ function queuedCreationEvidence({
 }
 
 async function readQueuedCreation(
-  input: CreateSignedQueuedWithdrawalRequestInput
+  input: CreateSignedQueuedWithdrawalRequestInput,
+  unverified: () => AppError
 ): Promise<QueuedCreationEvidence | null> {
+  let transaction: FetchedTransaction | null;
   try {
     // SAFETY: submit verified the signature against the retained unsigned build.
-    return await getTransaction(createClusterRpc(), input.signature as Signature, "finalized");
+    transaction = await getTransaction(
+      createClusterRpc(),
+      input.signature as Signature,
+      "finalized"
+    );
   } catch (error) {
+    if (error instanceof TransactionSignatureMismatchError) throw unverified();
     rethrowVaultProviderFailure(error);
   }
-}
-
-/** A success or failure can only decide the request whose signature it proves. */
-function matchesQueuedCreation(
-  transaction: QueuedCreationEvidence | null,
-  signature: string
-): transaction is QueuedCreationEvidence {
-  return transaction?.signature === signature && transaction.executionResultKnown;
+  if (transaction && !transaction.executionResultKnown) throw unverified();
+  return transaction;
 }
 
 /**
@@ -1051,20 +1053,21 @@ export async function recordSignedWalletQueuedRequest(
 ): Promise<QueuedWithdrawalMutationResult & { alreadyFinalized: boolean }> {
   if (
     finalizedCreation !== undefined &&
-    (!matchesQueuedCreation(finalizedCreation, input.signature) || finalizedCreation.err !== null)
+    (finalizedCreation.signature !== input.signature ||
+      !finalizedCreation.executionResultKnown ||
+      finalizedCreation.err !== null)
   ) {
     throw internalError("Finalized custody evidence does not prove this withdrawal request");
   }
   let transaction = finalizedCreation ?? null;
   if (input.mechanism === "operator_redemption") {
-    transaction ??= await readQueuedCreation(input);
+    transaction ??= await readQueuedCreation(input, () =>
+      internalError(
+        "Finalized redemption execution is unavailable. Retry the original signed intent."
+      )
+    );
     try {
       if (transaction !== null) {
-        if (!matchesQueuedCreation(transaction, input.signature)) {
-          throw internalError(
-            "Finalized redemption execution is unavailable; retry the original signed intent"
-          );
-        }
         if (transaction.err !== null) {
           throw new AppError(
             "TRANSACTION_FAILED",
@@ -1092,11 +1095,9 @@ export async function recordSignedWalletQueuedRequest(
   } catch (error) {
     if (!(error instanceof QueuedWithdrawalLeaseConflictError)) throw error;
     if (input.mechanism === "solver_queue" && transaction === null) {
-      transaction = await readQueuedCreation(input);
+      transaction = await readQueuedCreation(input, () => error);
     }
-    if (!matchesQueuedCreation(transaction, input.signature)) {
-      throw error;
-    }
+    if (transaction === null) throw error;
     if (transaction.err !== null) {
       throw new AppError(
         "TRANSACTION_FAILED",

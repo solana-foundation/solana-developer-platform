@@ -44,7 +44,8 @@ provider can add instructions and set a priority fee, so `terms.fees` is
    operation, even if you don't know whether the provider got the request.
 2. For `sign_in_provider`, approve at the provider. Send
    `sdp-operation-features: custody-deadline` on either operation `GET`
-   to include the UTC deadline in `nextAction.expiresAt`.
+   to include the UTC deadline in `nextAction.expiresAt`. The header accepts
+   a comma-separated list. SDP ignores unknown features.
 3. Stop approving at the deadline. The window starts when SDP accepts the
    submission. It's **five minutes for a deposit with a funding swap** and
    **24 hours otherwise**. The prepared blockhash doesn't set this deadline.
@@ -89,13 +90,13 @@ or reported refund doesn't prove delivery.
 
 | While `settling` | What to do |
 | --- | --- |
-| Missing order, delivery hash, chain history or ownership details | Keep polling. SDP needs evidence of the credit. |
+| Missing order, delivery hash, chain history, balances or ownership details | Keep polling. SDP needs evidence of the credit. |
 | Conflicting issuer reports or amounts | Keep polling. A corrected report can settle automatically. |
 | `PROVIDER_SETTLEMENT_MISMATCH` | Contact support. Don't resubmit. A hold doesn't prove the original transaction failed. |
 
 SDP pauses automatic checks for a mismatch in finalized chain data. This can
-mean a missing or nonpositive credit, the wrong token account or program, or
-delivery at or before the source transaction's slot.
+mean inconsistent token balances, no positive credit, the wrong token account
+or program, or delivery at or before the source transaction's slot.
 
 ## Refresh and cancel
 

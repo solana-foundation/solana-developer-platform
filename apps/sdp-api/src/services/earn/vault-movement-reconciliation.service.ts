@@ -12,6 +12,7 @@ import {
   proveExpiredAbsence,
   type SignatureStatusInfo,
   type SolanaRpc,
+  tokenBalanceEvidence,
 } from "@sdp/rpc/solana";
 import { formatDecimalAmount, isDecimalString } from "@sdp/solana/amount";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
@@ -51,7 +52,6 @@ import { broadcastVaultTransaction } from "@/services/earn/vault-execution.servi
 import { describeVaultSimulationError } from "@/services/earn/vault-simulation-error";
 import type { Env } from "@/types/env";
 import { custodyRecoverySignatures } from "./async-custody-observation";
-import { earnTokenBalanceEvidence } from "./token-balance-evidence";
 import {
   matchesEarnRecoveryTransaction,
   unchangedEarnRecoveryState,
@@ -709,8 +709,6 @@ async function reconcileExpiredMovement(
   // A history outage throws and leaves the movement recoverable.
   const transaction = await getTransaction(chain.rpc, movement.signature as Signature, "finalized");
   if (transaction) {
-    if (transaction.signature !== movement.signature)
-      throw new Error(`Earn vault movement ${movement.id} has no matching historical signature`);
     if (!transaction.executionResultKnown) {
       throw new Error(`Earn vault movement ${movement.id} has no historical execution result`);
     }
@@ -1014,9 +1012,10 @@ function withdrawalReceiver(movement: EarnMovementRow): string | null {
 /**
  * A withdrawal's payout in the position's deposit token, observed as the
  * receiving wallet's post-minus-pre token balance in the landed transaction
- * and formatted at the mint's own decimals. Null whenever that cannot be
- * stated: no landed transaction, no token balances for the pair, a
- * non-positive delta, or an RPC failure. Never estimated.
+ * and formatted at the mint's own decimals. The payout stays null if the
+ * receipt is unavailable or unsuccessful, balances or owners are missing,
+ * balances conflict, the account changes owner or mint, the receiving wallet
+ * has no positive credit, or the RPC fails. Never estimated.
  */
 async function observeWithdrawalPayout(
   {
@@ -1032,22 +1031,21 @@ async function observeWithdrawalPayout(
   if (!movement.signature || !receiver || !tokenMint) return null;
   try {
     // SAFETY: the ledger stores the signed transaction's signature as text.
-    // Match the fetched receipt to that same signature before reading balances.
     const signature = movement.signature as Signature;
     const transaction =
       receipt ??
       (await createVaultDeadline(observationTimeoutMs).run("Withdrawal payout observation", () =>
         getTransaction(rpc, signature, "finalized")
       ));
-    if (
-      !transaction ||
-      transaction.signature !== signature ||
-      !transaction.executionResultKnown ||
-      transaction.err !== null
-    )
+    if (!transaction?.executionResultKnown || transaction.err !== null) return null;
+    const evidence = tokenBalanceEvidence(transaction, { mint: tokenMint, owner: receiver });
+    if ("reason" in evidence) {
+      getLogger().warn(
+        { movementId: movement.id, signature: movement.signature, reason: evidence.reason },
+        "earn vault reconciliation: withdrawal payout not observed"
+      );
       return null;
-    const evidence = earnTokenBalanceEvidence(transaction, { mint: tokenMint, owner: receiver });
-    if ("reason" in evidence) return null;
+    }
     const { delta } = evidence;
     if (!delta || delta.baseUnits <= 0n) return null;
     return formatDecimalAmount(delta.baseUnits, delta.decimals);

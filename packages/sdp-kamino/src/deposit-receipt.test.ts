@@ -160,6 +160,32 @@ describe("Kamino finalized deposit receipt", () => {
     expect(parseKaminoDepositReceipt(transaction, "mainnet-beta", input)).toBeNull();
   });
 
+  it("accepts unchecked debits and rejects mixed checked and unchecked payloads", () => {
+    const tx = fixture();
+    const [transfer, mint] = tx.meta.innerInstructions[1].instructions;
+    Object.assign(transfer.parsed.info, { amount: "3000000" });
+    expect(parseKaminoDepositReceipt(tx, "mainnet-beta", input)).toBeNull();
+    transfer.parsed.type = "transfer";
+    expect(parseKaminoDepositReceipt(tx, "mainnet-beta", input)).toBeNull();
+    Object.assign(transfer.parsed.info, { tokenAmount: undefined, mint: undefined });
+    expect(parseKaminoDepositReceipt(tx, "mainnet-beta", input)?.amount).toBe("3");
+    Object.assign(mint.parsed.info, { tokenAmount: { amount: "2900000", decimals: 6 } });
+    expect(parseKaminoDepositReceipt(tx, "mainnet-beta", input)).toBeNull();
+  });
+
+  it("never drops an invalid second debit from a valid sum", () => {
+    const tx = fixture();
+    const instructions = tx.meta.innerInstructions[1].instructions;
+    const second = structuredClone(instructions[0]);
+    instructions[2] = second;
+    Object.assign(second.parsed.info, { tokenAmount: { amount: "1", decimals: "6" } });
+    expect(parseKaminoDepositReceipt(tx, "mainnet-beta", input)).toBeNull();
+    second.parsed.type = "unknown";
+    expect(parseKaminoDepositReceipt(tx, "mainnet-beta", input)).toBeNull();
+    Object.assign(second.parsed.info, { source: "reserve" });
+    expect(parseKaminoDepositReceipt(tx, "mainnet-beta", input)?.amount).toBe("3");
+  });
+
   it.each(["-1", "1.5", "1e6", "0", "10000001", "18446744073709551616"])(
     "refuses malformed, empty or excessive debit %s",
     (amount) => {

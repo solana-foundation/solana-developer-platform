@@ -668,7 +668,7 @@ describe("Fireblocks executes asynchronously", () => {
     expect(modern.operation.canCancel).toBe(true);
     const combined = await app.request(
       "/",
-      { headers: { "sdp-operation-features": "quote-details, custody-deadline" } },
+      { headers: { "sdp-operation-features": "other, custody-deadline" } },
       env
     );
     expect(await combined.json()).toEqual(modern);

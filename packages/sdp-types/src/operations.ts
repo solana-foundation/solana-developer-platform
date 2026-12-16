@@ -8,7 +8,6 @@ import { normalizeDecimalString } from "./idempotency";
 export const OPERATION_FEATURES_HEADER = "sdp-operation-features";
 export const OPERATION_FEATURES = {
   custodyDeadline: "custody-deadline",
-  quoteDetails: "quote-details",
 } as const satisfies Record<string, Lowercase<string>>;
 
 /** Keep only known, whole tokens in a stable order across the dashboard proxy. */
@@ -109,9 +108,6 @@ const SETTLEMENT_OPERATION_STATUS_SET = new Set<OperationStatus>(SETTLEMENT_OPER
 export function isSettlementOperationStatus(status: OperationStatus): boolean {
   return SETTLEMENT_OPERATION_STATUS_SET.has(status);
 }
-
-/** The execution transition path requires a domain resource for settlement. */
-export const RESOURCE_REQUIRED_OPERATION_TRANSITION_STATUSES = SETTLEMENT_OPERATION_STATUSES;
 
 /** Whether an execution transition requires an authoritative domain resource reference. */
 export function operationTransitionRequiresResourceReference(status: OperationStatus): boolean {
@@ -500,7 +496,12 @@ export const operationSchema = z.strictObject({
     .describe(
       "When cancellation was requested. Wait for status cancelled before treating it as final."
     ),
-  error: z.strictObject({ code: identifier, message: z.string().min(1).max(2000) }).nullable(),
+  error: z
+    .strictObject({ code: identifier, message: z.string().min(1).max(2000) })
+    .nullable()
+    .describe(
+      "While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending."
+    ),
   result: z
     .strictObject({
       positionId: identifier,

@@ -27,10 +27,7 @@ import {
 export type EarnTransport = (path: string, init?: RequestInit) => Promise<Response>;
 
 const OPERATION_READ_HEADERS = {
-  [OPERATION_FEATURES_HEADER]: [
-    OPERATION_FEATURES.custodyDeadline,
-    OPERATION_FEATURES.quoteDetails,
-  ].join(", "),
+  [OPERATION_FEATURES_HEADER]: OPERATION_FEATURES.custodyDeadline,
 };
 
 /** Filters refer to strategies, while admission remains a server decision. */
@@ -152,7 +149,6 @@ export function createEarnClient(transport: EarnTransport) {
       headers: {
         "Content-Type": "application/json",
         "Idempotency-Key": idempotencyKey,
-        [OPERATION_FEATURES_HEADER]: OPERATION_FEATURES.quoteDetails,
       },
       body: JSON.stringify(body),
       signal,

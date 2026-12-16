@@ -6,7 +6,12 @@ import type {
 } from "@sdp/earn/types";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
-import { type FetchedTransaction, getSignatureStatuses, getTransaction } from "@sdp/rpc/solana";
+import {
+  type FetchedTransaction,
+  getSignatureStatuses,
+  getTransaction,
+  tokenBalanceEvidence,
+} from "@sdp/rpc/solana";
 import { acceptTokenAmount, formatDecimalAmount } from "@sdp/solana/amount";
 import type { EarnProviderSettlement } from "@sdp/types/earn-provider-orders";
 import { EARN_PROVIDERS } from "@sdp/types/provider-access";
@@ -22,7 +27,6 @@ import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
 import { resolveEarnExecutionClient } from "./execution-registry";
 import { earnRuntime } from "./runtime";
-import { earnTokenBalanceEvidence, type TokenMetadataProblem } from "./token-balance-evidence";
 import { createVaultDeadline } from "./vault-deadline";
 
 /** Provider correlation is necessary; an unrelated wallet balance change never settles an order. */
@@ -49,8 +53,6 @@ export function verifyProviderDelivery(
       "identity_mismatch",
       "Provider settlement identity differs from its recorded intent"
     );
-  if (tx.signature !== candidate.destinationSignature)
-    return pendingDelivery(movement, "destination_signature_mismatch");
   if (!tx.executionResultKnown) return pendingDelivery(movement, "execution_metadata_missing");
   if (
     tx.err !== null ||
@@ -62,14 +64,27 @@ export function verifyProviderDelivery(
       "identity_mismatch",
       "Finalized provider receipt does not prove delivery after its source transaction"
     );
-  const evidence = earnTokenBalanceEvidence(tx, { mint: expectedMint, owner });
+  const evidence = tokenBalanceEvidence(tx, { mint: expectedMint, owner });
   if ("reason" in evidence) {
-    if (evidence.reason === "token_identity_changed")
-      throw new ProviderSettlementMismatchError(
-        "identity_mismatch",
-        "Finalized provider receipt changed the recipient account's owner or mint"
-      );
-    return pendingDelivery(movement, evidence.reason);
+    switch (evidence.reason) {
+      case "token_metadata_missing":
+      case "token_owner_missing":
+        return pendingDelivery(movement, evidence.reason);
+      case "token_identity_changed":
+        throw new ProviderSettlementMismatchError(
+          "identity_mismatch",
+          "Finalized provider receipt changed the recipient account's owner or mint"
+        );
+      case "token_metadata_inconsistent":
+        throw new ProviderSettlementMismatchError(
+          "identity_mismatch",
+          "Finalized provider receipt has inconsistent token balances"
+        );
+      default: {
+        const unhandled: never = evidence.reason;
+        throw new Error(`Unhandled provider receipt problem: ${unhandled}`);
+      }
+    }
   }
   const { delta } = evidence;
   if (delta === null)
@@ -264,8 +279,8 @@ function pendingDelivery(
   movement: EarnMovementRow,
   reason:
     | "execution_metadata_missing"
-    | "destination_signature_mismatch"
-    | TokenMetadataProblem
+    | "token_metadata_missing"
+    | "token_owner_missing"
     | "provider_amount_mismatch"
     | "destination_missing"
     | "destination_not_visible"

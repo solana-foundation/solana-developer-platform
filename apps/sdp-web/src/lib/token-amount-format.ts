@@ -13,14 +13,6 @@ import { isDecimalString } from "@sdp/solana/amount";
  * `formatUnsignedDecimal` with the full precision of each token amount.
  */
 
-/** The fraction digits a token amount shows. */
-export type TokenAmountPrecision = 2 | 6;
-
-const SMALLEST_SHOWN = { 2: "0.01", 6: "0.000001" } as const satisfies Record<
-  TokenAmountPrecision,
-  string
->;
-
 const formatters = new Map<string, Intl.NumberFormat>();
 
 function formatter(
@@ -68,41 +60,6 @@ export function formatUnsignedDecimal(
   );
 }
 
-/** Above zero but under the smallest digit `precision` shows: what truncation prints as zero. */
-function isBelowShown(value: string, precision: TokenAmountPrecision): boolean {
-  const [whole = "", fraction = ""] = value.split(".");
-  if (/[1-9]/.test(whole) || /[1-9]/.test(fraction.slice(0, precision))) return false;
-  return /[1-9]/.test(fraction.slice(precision));
-}
-
-/**
- * An unsigned token amount at `precision` places, at least two, with its unit after it.
- *
- * @param value - The unsigned decimal amount.
- * @param locale - The viewer's locale.
- * @param unit - The ticker or unit after the amount, if any.
- * @param precision - The most fraction digits shown.
- * @returns The amount as it reads, or "—" when `value` is not an unsigned decimal.
- */
-export function formatTokenAmountAt(
-  value: string | undefined,
-  locale: string | undefined,
-  unit: string | undefined,
-  precision: TokenAmountPrecision
-): string {
-  if (value === undefined || !isIntlDecimalLiteral(value)) return "—";
-  const below = isBelowShown(value, precision);
-  const amount = formatUnsignedDecimal(
-    below ? SMALLEST_SHOWN[precision] : value,
-    locale,
-    precision,
-    2
-  );
-  if (amount === undefined) return "—";
-  const shown = below ? `<${amount}` : amount;
-  return unit ? `${shown} ${unit}` : shown;
-}
-
 /**
  * A token amount as a list writes one: two places, cut not rounded, "<0.01" for dust, and the
  * unit after it. A leading sign is kept. Input that is not a decimal passes through unchanged.
@@ -130,5 +87,9 @@ export function formatListTokenAmount(
     if (trimmed === "") return unit ? `— ${unit}` : "—";
     return unit ? `${trimmed} ${unit}` : trimmed;
   }
-  return `${sign}${formatTokenAmountAt(unsigned, locale, unit, 2)}`;
+  const [whole = "", fraction = ""] = unsigned.split(".");
+  const below = !/[1-9]/.test(whole) && fraction.startsWith("00") && /[1-9]/.test(fraction);
+  const amount = formatter(locale, 2, 2, "trunc").format(below ? "0.01" : unsigned);
+  const shown = `${sign}${below ? "<" : ""}${amount}`;
+  return unit ? `${shown} ${unit}` : shown;
 }

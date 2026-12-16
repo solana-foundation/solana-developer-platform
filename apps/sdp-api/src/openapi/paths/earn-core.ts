@@ -30,8 +30,7 @@ import {
   earnErrorResponses,
 } from "./earn-errors";
 import { EARN_GROUPS } from "./earn-groups";
-import { DOCS_GROUP, jsonContent } from "./helpers";
-import { operationWriteHeaders } from "./operation-headers";
+import { DOCS_GROUP, declaredIdempotencyHeaders, jsonContent } from "./helpers";
 
 /** Shared core contract; publication follows Earn's release channel. */
 export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = false) {
@@ -130,7 +129,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
           ? "Prepares a deposit without signing or sending it. Review [estimated shares and fees](/docs/earn/deposits#review), then follow `nextAction` to sign and submit. The deposit includes any `terms.providerFee`."
           : "Prepares a withdrawal. The estimate already deducts any quoted provider fee or queue discount. If `nextAction.type` is `select_option`, choose a [route](/docs/earn/withdrawals#how-sdp-picks-the-route) from `terms.options` with `/refresh`.",
       request: {
-        headers: operationWriteHeaders(publicOnly, {
+        headers: declaredIdempotencyHeaders({
           key: "required",
           serverErrors: "rerun",
           committedServerErrors: "store",

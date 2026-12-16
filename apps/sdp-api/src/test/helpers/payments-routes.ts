@@ -410,6 +410,7 @@ export async function recurringCollectionTransactionForSignature(options: {
     });
   return {
     slot: 100n,
+    signature: options.signature,
     accountKeys: [row.subscription_authority_address],
     executionResultKnown: true,
     preTokenBalances: [],
