@@ -36,6 +36,9 @@ export const earnQueryKeys = {
   strategies: ({ cluster }: { cluster: string }) => ["dashboard-earn-strategies", cluster] as const,
   customerPositions: () => "dashboard-earn-wallet-position-summary",
   vaultPositions: () => "dashboard-earn-vault-positions",
+  /** The stablecoin a withdrawal from a position suggests paying out in. */
+  payoutSuggestion: (positionId: string) =>
+    ["dashboard-earn-payout-suggestion", positionId] as const,
   fundingWallets: () => "dashboard-earn-funding-wallets",
   /** One custody wallet's Earn holdings, for its receipt-token balance rows. */
   walletHoldings: (projectId: string, custodyWalletId: string) =>

@@ -1,13 +1,13 @@
 "use client";
 
-import type { EarnVaultPosition } from "@sdp/types/earn";
+import { type EarnVaultPosition, earnSwapSourceTokens } from "@sdp/types/earn";
 import {
   EARN_WITHDRAWAL_EXIT_ROUTE_IDS,
   type EarnWithdrawalExitRouteId,
   earnWithdrawalRouteOf,
 } from "@sdp/types/earn-withdrawal-routes";
 import type { Operation } from "@sdp/types/operations";
-import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
+import { type SolanaCluster, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { Callout } from "@sdp/ui/callout";
 import { DetailRow } from "@sdp/ui/detail-list";
 import { Select, SelectItem } from "@sdp/ui/select";
@@ -20,9 +20,11 @@ import {
   useRef,
   useState,
 } from "react";
+import useSWR from "swr";
 import { z } from "zod";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 import { useZodForm } from "@/lib/use-zod-form";
 import { EarnActionSection } from "./earn-action-section";
 import { earnAmountError, earnAmountSchema } from "./earn-amount";
@@ -35,6 +37,7 @@ import {
   tokenSymbol,
 } from "./earn-format";
 import { EarnOperationPending } from "./earn-operation-review";
+import { earnQueryKeys } from "./earn-query-key";
 import { reviewDescription } from "./earn-review-rules";
 import {
   EARN_SLIPPAGE_PRESETS_BPS,
@@ -151,6 +154,7 @@ export function EarnWithdrawSection({
     section,
     operations,
     withdrawalSlippage: strategy.withdrawalSlippage,
+    cluster: strategy.cluster,
   });
   useRecoveryChoice(section, recover !== undefined);
   const { operation, step } = section;
@@ -372,6 +376,8 @@ const withdrawFormSchema = z.object({
   max: earnWithdrawMaxSchema.optional(),
   slippage: earnSlippageChoiceSchema.optional(),
   route: z.enum(EARN_WITHDRAWAL_EXIT_ROUTE_IDS).optional(),
+  /** The stablecoin chosen to receive; undefined until chosen, so the suggestion applies. */
+  payout: z.string().optional(),
 });
 
 type WithdrawFormValues = z.input<typeof withdrawFormSchema>;
@@ -406,6 +412,7 @@ function useEarnWithdrawForm({
   section,
   operations,
   withdrawalSlippage,
+  cluster,
 }: {
   position: EarnVaultPosition;
   source: EarnWithdrawSource;
@@ -413,6 +420,7 @@ function useEarnWithdrawForm({
   section: EarnSectionOperation;
   operations: readonly Operation[] | undefined;
   withdrawalSlippage: EarnWithdrawStrategy["withdrawalSlippage"];
+  cluster: SolanaCluster | undefined;
 }) {
   const t = useTranslations();
   const workspace = useOptionalDashboardWorkspace();
@@ -425,12 +433,32 @@ function useEarnWithdrawForm({
     max: undefined,
     slippage: undefined,
     route: undefined,
+    payout: undefined,
   });
   const [slippageOpen, setSlippageOpen] = useState(false);
   const { values } = form;
   const limit = section.inputsHeld
     ? earnWithdrawLimitIn(live, values.unit, position.tokenMint)
     : live;
+  const payoutMints =
+    recover === undefined && limit.unit === "token"
+      ? earnPayoutMints(cluster, position.tokenMint)
+      : [];
+  const suggested = useEarnPayoutSuggestion(payoutMints.length > 1 ? position.id : undefined);
+  const heldIntent =
+    section.inputsHeld && section.operation?.intent.kind === "earn.withdraw"
+      ? section.operation.intent
+      : undefined;
+  // What Submit sends while a request is held; else the choice, the suggestion, or the token.
+  const payoutMint =
+    payoutMints.length <= 1
+      ? position.tokenMint
+      : heldIntent !== undefined
+        ? (heldIntent.payoutMint ?? position.tokenMint)
+        : (values.payout ??
+          (suggested !== undefined && payoutMints.includes(suggested)
+            ? suggested
+            : position.tokenMint));
   const maxOffer = earnWithdrawMax(limit);
   // Keep prepared terms intact for retries.
   if (recover === undefined && !section.inputsHeld) {
@@ -486,6 +514,7 @@ function useEarnWithdrawForm({
       unit: parsed.data.unit,
       slippageBps: tolerance.bps,
       route: nextRoute,
+      payoutMint,
     });
     return section.run(fingerprint, intent);
   }
@@ -523,6 +552,9 @@ function useEarnWithdrawForm({
     overFree,
     slippage: tolerance.choice,
     slippageOpen,
+    payoutMint,
+    payoutMints,
+    choosePayout: (mint: string) => edit({ payout: mint }),
     locked: section.inputsLocked,
     reviewBlocked:
       recover === undefined && (amountError !== undefined || overFree || tolerance.invalid),
@@ -548,6 +580,38 @@ function useEarnWithdrawForm({
 }
 
 type EarnWithdrawForm = ReturnType<typeof useEarnWithdrawForm>;
+
+/**
+ * The stablecoins a withdrawal can pay out in: the position's token first, then the other
+ * stablecoins a deposit can swap from on the strategy's cluster. One entry (the token alone)
+ * means no choice: a cluster without swaps, or a token Jupiter swaps aren't approved for.
+ */
+export function earnPayoutMints(
+  cluster: SolanaCluster | undefined,
+  tokenMint: string
+): readonly string[] {
+  if (cluster === undefined) return [tokenMint];
+  const swappable = earnSwapSourceTokens(cluster).map(({ mint }) => mint);
+  if (!swappable.includes(tokenMint)) return [tokenMint];
+  return [tokenMint, ...swappable.filter((mint) => mint !== tokenMint)];
+}
+
+/**
+ * The stablecoin SDP suggests paying out in (the one every recorded deposit was swapped from),
+ * read once per position from its detail. Undefined until it reads, when it fails, or with no
+ * position to ask about; the withdrawal then pays in the position's token until chosen.
+ */
+function useEarnPayoutSuggestion(positionId: string | undefined): string | undefined {
+  const { data } = useSWR(
+    positionId === undefined ? null : earnQueryKeys.payoutSuggestion(positionId),
+    async () =>
+      positionId === undefined
+        ? null
+        : ((await earnDashboardClient.position(positionId)).suggestedPayoutMint ?? null),
+    { revalidateOnFocus: false, revalidateIfStale: false, shouldRetryOnError: false }
+  );
+  return data ?? undefined;
+}
 
 /**
  * Get shares back, answered with a route choice: the member already said they want the shares,
@@ -667,7 +731,17 @@ function EarnWithdrawAmountField({ form }: { form: EarnWithdrawForm }) {
       label={t("DashboardEarn.core.amount")}
       onChange={form.changeAmount}
       onMax={offer === undefined ? undefined : () => form.takeMax(offer)}
-      unit={limitUnit(form.limit, t)}
+      unit={form.payoutMints.length > 1 ? tokenSymbol(form.payoutMint) : limitUnit(form.limit, t)}
+      unitChoice={
+        form.payoutMints.length > 1
+          ? {
+              label: t("DashboardEarn.core.payoutReceiveAs"),
+              value: form.payoutMint,
+              options: form.payoutMints.map((mint) => ({ value: mint, label: tokenSymbol(mint) })),
+              onChange: form.choosePayout,
+            }
+          : undefined
+      }
       value={form.amount}
     />
   );

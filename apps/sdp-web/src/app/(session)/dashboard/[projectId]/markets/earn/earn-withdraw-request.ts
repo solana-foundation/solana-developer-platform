@@ -224,6 +224,11 @@ export interface EarnWithdrawRequestInput {
   readonly slippageBps: number | undefined;
   /** The exit taken after the one SDP tried was refused; SDP picks the route otherwise. */
   readonly route: EarnWithdrawalExitRouteId | undefined;
+  /**
+   * The stablecoin to receive, when it is not the position's token: SDP swaps the proceeds in
+   * the same transaction. Undefined, or the position's token, pays in the position's token.
+   */
+  readonly payoutMint?: string;
 }
 
 type WithdrawIntent = Extract<OperationIntent, { kind: "earn.withdraw" }>;
@@ -266,6 +271,11 @@ export function earnWithdrawalRequest(
   };
   if (input.slippageBps !== undefined) intent.slippageBps = input.slippageBps;
   if (input.route !== undefined) intent.route = input.route;
+  const payoutMint =
+    input.payoutMint !== undefined && input.payoutMint !== position.tokenMint
+      ? input.payoutMint
+      : undefined;
+  if (payoutMint !== undefined) intent.payoutMint = payoutMint;
   const intermediate = input.source === "intermediate";
   const all = input.max?.kind === "all";
   // Max's free shares claim the key a typed shares amount of the same value would: one request.
@@ -285,6 +295,8 @@ export function earnWithdrawalRequest(
     // request and claim one key.
     input.slippageBps === undefined ? null : String(input.slippageBps),
     input.route ?? null,
+    // Only a payout swap adds a field, so every other request keeps the key it claimed before.
+    ...(payoutMint === undefined ? [] : [payoutMint]),
   ]);
   return { intent, fingerprint };
 }

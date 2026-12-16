@@ -27,7 +27,15 @@ import {
 export type EarnTransport = (path: string, init?: RequestInit) => Promise<Response>;
 
 const OPERATION_READ_HEADERS = {
-  [OPERATION_FEATURES_HEADER]: OPERATION_FEATURES.custodyDeadline,
+  [OPERATION_FEATURES_HEADER]: [
+    OPERATION_FEATURES.custodyDeadline,
+    OPERATION_FEATURES.payoutTerms,
+  ].join(", "),
+};
+
+/** Writes answer with the operation too, so they ask for a payout swap's terms. */
+const OPERATION_WRITE_HEADERS = {
+  [OPERATION_FEATURES_HEADER]: OPERATION_FEATURES.payoutTerms,
 };
 
 /** Filters refer to strategies, while admission remains a server decision. */
@@ -149,6 +157,7 @@ export function createEarnClient(transport: EarnTransport) {
       headers: {
         "Content-Type": "application/json",
         "Idempotency-Key": idempotencyKey,
+        ...OPERATION_WRITE_HEADERS,
       },
       body: JSON.stringify(body),
       signal,

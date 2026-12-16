@@ -327,6 +327,23 @@ describe("earnWithdrawalRequest", () => {
     );
   });
 
+  it("pays out in another stablecoin, keyed by it, and keeps every other key as it was", () => {
+    const { intent, fingerprint } = earnWithdrawalRequest(
+      "project-1",
+      POSITION,
+      input({ payoutMint: "usdt-mint" })
+    );
+    expect(intent.payoutMint).toBe("usdt-mint");
+    expect(fingerprint).toBe(
+      '["project-1","prepare","withdraw","position-1","wallet-1","usdc-mint",false,"5",false,"token","50",null,"usdt-mint"]'
+    );
+    const same = earnWithdrawalRequest("project-1", POSITION, input({ payoutMint: TOKEN }));
+    expect(same.intent).not.toHaveProperty("payoutMint");
+    expect(same.fingerprint).toBe(
+      earnWithdrawalRequest("project-1", POSITION, input({})).fingerprint
+    );
+  });
+
   it("asks for a shares amount when the value didn't read", () => {
     const { intent, fingerprint } = earnWithdrawalRequest(
       "project-1",
