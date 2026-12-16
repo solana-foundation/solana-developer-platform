@@ -1,12 +1,16 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import {
+  EARN_DEPOSIT_RECEIPT_STATUSES,
+  EARN_DEPOSIT_SCAN_TRANSITIONS,
+  type EarnDepositScanStatus,
+} from "@sdp/types/earn";
 import { PROJECT_STATUSES_THAT_MAY_AUTHENTICATE } from "@sdp/types/projects";
-import { EARN_PROVIDERS, earnProviderDepositSettlement } from "@sdp/types/provider-access";
+import { EARN_ATOMIC_DEPOSIT_PROVIDERS } from "@sdp/types/provider-access";
 import type { DatabaseExecutor } from "@/db/client";
 import { sqlLiteralList } from "@/db/postgres-utils";
 import { pendingDepositIntervalSql } from "./earn-customer-routes.repository";
 import { earnOrganizationIdsSql } from "./earn-organizations";
 
-const atomic = EARN_PROVIDERS.filter((id) => earnProviderDepositSettlement(id) === "atomic");
 const due = "COALESCE(o.deposit_scan_at, sdp_try_parse_timestamp(o.created_at))";
 
 const ownerDepositJoin = `JOIN earn_wallet_transactions b
@@ -17,11 +21,11 @@ const ownerDepositJoin = `JOIN earn_wallet_transactions b
           AND b.strategy_id = o.intent ->> 'strategyId'`;
 const preparedOwnerDeposit = `o.kind = 'earn.deposit' AND o.status = 'prepared'
           AND o.next_action ->> 'type' = 'sign_transaction'
-          AND o.deposit_scan_finished_at IS NULL
+          AND o.deposit_scan_status <> 'completed'
           AND (o.deposit_scan_at IS NOT NULL OR sdp_try_parse_timestamp(o.created_at) >= now() - interval '24 hours')
           AND b.status = 'active' AND b.direction = 'deposit' AND b.movement_id IS NULL
           AND b.custody_wallet_id IS NULL AND b.fee_mode <> 'sponsored'
-          AND b.provider IN (${sqlLiteralList(atomic)})`;
+          AND b.provider IN (${sqlLiteralList(EARN_ATOMIC_DEPOSIT_PROVIDERS)})`;
 
 /** Only a matched signature can hold a balance with unchanged shares. */
 export const PENDING_OWNER_DEPOSIT_POSITIONS = `
@@ -34,7 +38,7 @@ export const PENDING_OWNER_DEPOSIT_POSITIONS = `
      AND b.provider = p.provider AND b.vault_address = p.vault_address
      AND b.token_mint = p.token_mint AND b.share_mint = p.share_mint
      AND ${preparedOwnerDeposit}
-     AND o.deposit_scan_candidate_signature IS NOT NULL`;
+     AND o.deposit_scan_status IN (${sqlLiteralList(EARN_DEPOSIT_RECEIPT_STATUSES)})`;
 
 /** One admitted operation per signed message, even for repeat deposits into one vault. */
 export interface DepositScan {
@@ -54,7 +58,7 @@ export interface DepositScan {
   deposit_scan_head_signature: string | null;
   deposit_scan_candidate_signature: string | null;
   deposit_scan_candidate_slot: string | null;
-  deposit_scan_final: boolean;
+  deposit_scan_status: EarnDepositScanStatus;
 }
 
 /**
@@ -87,10 +91,10 @@ export function claimDepositScans(
      UPDATE operations o SET
        deposit_scan_at = now() + ${pendingDepositIntervalSql("c.prepared")},
        -- Finish any older page chain before the last pass from the head.
-       deposit_scan_final = o.deposit_scan_final OR (
-         c.prepared + interval '24 hours' <= now()
-         AND o.deposit_scan_before_signature IS NULL
-         AND o.deposit_scan_candidate_signature IS NULL)
+       deposit_scan_status = CASE
+         WHEN o.deposit_scan_status = 'ready' AND c.prepared + interval '24 hours' <= now()
+           THEN '${EARN_DEPOSIT_SCAN_TRANSITIONS.ready.deadline}'
+         ELSE o.deposit_scan_status END
        FROM candidates c WHERE o.id = c.id
        RETURNING o.id, o.organization_id, o.project_id, o.environment, o.action_id,
                  o.action_version, c.build_id, c.owner_address,
@@ -99,7 +103,7 @@ export function claimDepositScans(
                  o.deposit_scan_at::text AS lease, o.deposit_scan_before_signature,
                  o.deposit_scan_until_signature, o.deposit_scan_head_signature,
                  o.deposit_scan_candidate_signature, o.deposit_scan_candidate_slot::text,
-                 o.deposit_scan_final`,
+                 o.deposit_scan_status`,
     [environment]
   );
 }
@@ -109,14 +113,16 @@ export async function pinDepositCandidate(
   db: DatabaseExecutor,
   scan: DepositScan,
   head: string,
+  status: (typeof EARN_DEPOSIT_RECEIPT_STATUSES)[number],
   entry: { signature: string; slot: bigint }
 ) {
   return db.execute(
-    `UPDATE operations SET deposit_scan_candidate_signature = ?,
+    `UPDATE operations SET deposit_scan_status = ?, deposit_scan_candidate_signature = ?,
             deposit_scan_candidate_slot = ?, deposit_scan_head_signature = ?
       WHERE id = ? AND organization_id = ? AND project_id = ? AND environment = ?
-        AND deposit_scan_at = ? AND status = 'prepared' AND action_id = ?`,
+        AND deposit_scan_at = ? AND status = 'prepared' AND action_id = ? AND deposit_scan_status = ?`,
     [
+      status,
       entry.signature,
       entry.slot.toString(),
       head,
@@ -126,6 +132,7 @@ export async function pinDepositCandidate(
       scan.environment,
       scan.lease,
       scan.action_id,
+      scan.deposit_scan_status,
     ]
   );
 }
@@ -133,20 +140,26 @@ export async function pinDepositCandidate(
 /** Only exhausted final passes retire. A ruled-out candidate resumes just behind it. */
 export async function advanceDepositScans(
   db: DatabaseExecutor,
-  pages: readonly { id: string; lease: string; before: string | null; head: string | null }[]
+  pages: readonly {
+    id: string;
+    lease: string;
+    status: EarnDepositScanStatus;
+    before: string | null;
+    head: string | null;
+  }[]
 ) {
   if (!pages.length) return;
   await db.execute(
     `UPDATE operations o SET
        deposit_scan_candidate_signature = NULL,
        deposit_scan_candidate_slot = NULL,
-       deposit_scan_finished_at = CASE WHEN o.deposit_scan_final AND page.before IS NULL THEN now() END,
+       deposit_scan_status = page.status,
        deposit_scan_before_signature = page.before,
        deposit_scan_head_signature = CASE WHEN page.before IS NOT NULL THEN page.head END,
        deposit_scan_until_signature = CASE WHEN page.before IS NULL THEN page.head ELSE o.deposit_scan_until_signature END,
        deposit_scan_at = CASE WHEN page.before IS NULL THEN o.deposit_scan_at
                               ELSE now() + interval '1 minute' END
-     FROM jsonb_to_recordset(?::jsonb) AS page(id text, lease timestamptz, before text, head text)
+     FROM jsonb_to_recordset(?::jsonb) AS page(id text, lease timestamptz, status text, before text, head text)
      WHERE o.id = page.id AND o.status = 'prepared' AND o.deposit_scan_at = page.lease`,
     [JSON.stringify(pages)]
   );

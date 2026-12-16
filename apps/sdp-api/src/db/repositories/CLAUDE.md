@@ -142,6 +142,9 @@ Things that will bite:
   and earnings ignore them without `deposit_receipt_observed_at`. Repair claims
   prioritize rows with no recorded reconciliation attempt, then rotate retries
   by oldest attempt with 15-minute spacing; missing receipts remain retryable.
+  Fixed-input atomic deposits use the same claim to repair missing shares
+  from finalized receipts (0307), including async custody and older rows.
+  Only the provider-order reconciler can establish a later delivery.
   0122 builds the repair index CONCURRENTLY (non-transactional) because
   `earn_movements` is live; keep its ORDER BY and the index expression aligned.
 - **Earnings read the ledger by position, never by project or owner.**

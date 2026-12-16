@@ -17,7 +17,7 @@ import {
   earnProviderSettlementSchema,
 } from "@sdp/types/earn-provider-orders";
 import {
-  EARN_PROVIDER_DEPOSIT_SETTLEMENT,
+  EARN_ATOMIC_DEPOSIT_PROVIDERS,
   EARN_PROVIDER_WITHDRAWAL_SETTLEMENT,
 } from "@sdp/types/provider-access";
 import {
@@ -352,11 +352,17 @@ export interface EarnMovementsRepository {
     tokenAmountSettled: string;
   }): Promise<boolean>;
   /** Bounded, retry-spaced receipt repair in one environment, including historical Kamino deposits. */
-  claimUnvaluedKaminoDeposits(params: {
+  claimUnvaluedDeposits(params: {
     environment: SdpEnvironment;
     limit: number;
     retryBefore: string;
   }): Promise<EarnMovementRow[]>;
+  /** A fixed-input receipt can only fill in missing shares. */
+  recordDepositShares(params: {
+    movementId: string;
+    organizationId: string;
+    sharesOut: string;
+  }): Promise<boolean>;
   /** Record a finalized Kamino receipt once, without rewriting its requested amount. */
   recordKaminoDepositReceipt(params: {
     movementId: string;
@@ -796,10 +802,12 @@ function allowedSourceStatuses(model: EarnExecutionModel, toStatus: string): rea
 const DECIMAL_STRING = /^\d+(?:\.\d+)?$/;
 const NON_ZERO_DIGIT = /[1-9]/;
 
+const fixedInputDeposits = sqlLiteralList(
+  EARN_ATOMIC_DEPOSIT_PROVIDERS.filter((id) => id !== "kamino")
+);
+
 const ATOMIC_VAULT_PROVIDERS_BY_DIRECTION = {
-  deposit: Object.entries(EARN_PROVIDER_DEPOSIT_SETTLEMENT)
-    .filter(([, settlement]) => settlement === "atomic")
-    .map(([provider]) => provider),
+  deposit: EARN_ATOMIC_DEPOSIT_PROVIDERS,
   withdrawal: Object.entries(EARN_PROVIDER_WITHDRAWAL_SETTLEMENT)
     .filter(([, settlement]) => settlement === "atomic")
     .map(([provider]) => provider),
@@ -1315,14 +1323,15 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       return Boolean(row);
     },
 
-    async claimUnvaluedKaminoDeposits(params) {
+    async claimUnvaluedDeposits(params) {
       const result = await db
         .prepare(
           `WITH candidates AS MATERIALIZED (
              SELECT id FROM earn_movements
-              WHERE execution_model = 'vault_direct' AND provider = 'kamino'
-                AND direction = 'deposit' AND status = 'finalized'
-                AND deposit_receipt_observed_at IS NULL AND signature IS NOT NULL
+              WHERE execution_model = 'vault_direct' AND direction = 'deposit'
+                AND status = 'finalized' AND signature IS NOT NULL
+                AND ((provider = 'kamino' AND deposit_receipt_observed_at IS NULL)
+                  OR (provider IN (${fixedInputDeposits}) AND shares_out IS NULL))
                 AND environment = ?
                 AND (reconciliation_attempted_at IS NULL OR reconciliation_attempted_at <= ?)
               ORDER BY (reconciliation_attempted_at IS NOT NULL) ASC,
@@ -1336,6 +1345,19 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
         .bind(params.environment, params.retryBefore, params.limit)
         .all<Record<string, unknown>>();
       return (result.results ?? []).map(mapMovementRow);
+    },
+
+    async recordDepositShares(params) {
+      assertReceiptAmount(params.sharesOut);
+      return Boolean(
+        await db.execute(
+          `UPDATE earn_movements SET shares_out = ?, updated_at = sdp_iso_now()
+          WHERE id = ? AND organization_id = ? AND provider IN (${fixedInputDeposits})
+            AND execution_model = 'vault_direct' AND direction = 'deposit'
+            AND status = 'finalized' AND shares_out IS NULL`,
+          [params.sharesOut, params.movementId, params.organizationId]
+        )
+      );
     },
 
     async recordKaminoDepositReceipt(params) {
@@ -2207,10 +2229,13 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
  * means "someone else got there first".
  */
 function assertDepositReceipt(receipt: { amount: string; sharesOut: string }): void {
-  for (const value of [receipt.amount, receipt.sharesOut]) {
-    if (value.length > 128 || !isDecimalString(value) || compareDecimalAmounts(value, "0") <= 0) {
-      throw new Error("A deposit receipt must contain positive decimal amounts");
-    }
+  assertReceiptAmount(receipt.amount);
+  assertReceiptAmount(receipt.sharesOut);
+}
+
+function assertReceiptAmount(value: string) {
+  if (value.length > 128 || !isDecimalString(value) || compareDecimalAmounts(value, "0") <= 0) {
+    throw new Error("A deposit receipt must contain positive decimal amounts");
   }
 }
 

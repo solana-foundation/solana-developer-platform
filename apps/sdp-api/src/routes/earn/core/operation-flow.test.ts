@@ -930,10 +930,12 @@ describe("Earn customer balances", () => {
     vi.spyOn(solanaRpc, "getTransactionReceipt").mockResolvedValueOnce(null);
     await expect(observe()).rejects.toThrow("Could not check 1 Earn deposits");
     expect(
-      await db.queryOne("SELECT deposit_scan_candidate_signature FROM operations WHERE id = ?", [
-        operation.id,
-      ])
+      await db.queryOne(
+        "SELECT deposit_scan_candidate_signature, deposit_scan_status FROM operations WHERE id = ?",
+        [operation.id]
+      )
     ).toEqual({
+      deposit_scan_status: "receipt",
       deposit_scan_candidate_signature: entry.signature,
     });
     // Even if the balance returns to its old size, the receipt is unresolved.
@@ -949,6 +951,9 @@ describe("Earn customer balances", () => {
     expect(
       clusterRpc.calls.filter(({ method }) => method === "getSignaturesForAddress")
     ).toHaveLength(2);
+    expect(
+      await db.queryOne("SELECT deposit_scan_status FROM operations WHERE id = ?", [operation.id])
+    ).toEqual({ deposit_scan_status: "completed" });
     await expectFigures("19.5", null);
     await ageLedger();
     await expectFigures("19.5", "0.25");
@@ -987,7 +992,16 @@ describe("Earn customer balances", () => {
     await observe();
     expect(clusterRpc.calls.some(({ method }) => method === "getTransaction")).toBe(false);
     await db.execute("UPDATE operations SET deposit_scan_at = now()");
+    expect(await db.queryOne("SELECT deposit_scan_status FROM operations")).toEqual({
+      deposit_scan_status: "final_pass",
+    });
     clusterRpc.answer("getSignaturesForAddress", [{ ...entry, blockTime: now - 600 }]);
+    vi.spyOn(solanaRpc, "getTransactionReceipt").mockResolvedValueOnce(null);
+    await expect(observe()).rejects.toThrow("Could not check 1 Earn deposits");
+    expect(await db.queryOne("SELECT deposit_scan_status FROM operations")).toEqual({
+      deposit_scan_status: "final_receipt",
+    });
+    await db.execute("UPDATE operations SET deposit_scan_at = now()");
     await observe();
     expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
   });
@@ -1040,8 +1054,11 @@ describe("Earn customer balances", () => {
     await db.execute("UPDATE operations SET deposit_scan_at = now()");
     await observe();
     expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
-    expect(await db.queryOne("SELECT deposit_scan_before_signature FROM operations")).toEqual({
+    expect(
+      await db.queryOne("SELECT deposit_scan_before_signature, deposit_scan_status FROM operations")
+    ).toEqual({
       deposit_scan_before_signature: signature,
+      deposit_scan_status: "paging",
     });
     clusterRpc.answer("getSignaturesForAddress", [entry]);
     clusterRpc.answer("getTransaction", receipt);

@@ -941,16 +941,17 @@ async function observeKaminoDepositReceipt(
 }
 
 /**
- * Repair missing receipts in the open cluster scope's environment without
- * guessing from intent, wallet net deltas or current balances.
+ * Repair historical deposits, async custody completions and missed reads.
+ * A fixed-input receipt proves only shares. Kamino also needs the actual
+ * debit from its vault instruction. Provider orders use their own delivery.
  */
-export async function repairUnvaluedKaminoDeposits(
+export async function repairUnvaluedDeposits(
   env: Env,
   { limit = 25, now = Date.now() }: { limit?: number; now?: number } = {}
 ): Promise<WithdrawalPayoutRepairStats> {
   const ledger = createPostgresEarnMovementsRepository(getDb(env));
   const { environment } = currentClusterScope();
-  const movements = await ledger.claimUnvaluedKaminoDeposits({
+  const movements = await ledger.claimUnvaluedDeposits({
     environment,
     limit,
     retryBefore: new Date(now - WITHDRAWAL_PAYOUT_REPAIR_RETRY_MS).toISOString(),
@@ -962,7 +963,7 @@ export async function repairUnvaluedKaminoDeposits(
     rpc = createClusterRpc();
   } catch (error) {
     stats.errors += movements.length;
-    getLogger().error({ error, environment }, "earn Kamino deposit repair: no RPC for the cluster");
+    getLogger().error({ error, environment }, "earn deposit repair: no RPC for the cluster");
     return stats;
   }
   for (const movement of movements) {
@@ -972,22 +973,24 @@ export async function repairUnvaluedKaminoDeposits(
         environment: movement.environment,
         positionId: movement.position_id,
       });
-      const receipt = position ? await observeKaminoDepositReceipt(rpc, movement, position) : null;
-      if (!receipt) {
+      const identity = { movementId: movement.id, organizationId: movement.organization_id };
+      if (!position) {
         stats.unobserved += 1;
-        continue;
+      } else if (movement.provider === "kamino") {
+        const receipt = await observeKaminoDepositReceipt(rpc, movement, position);
+        if (!receipt) stats.unobserved += 1;
+        else if (await ledger.recordKaminoDepositReceipt({ ...identity, ...receipt }))
+          stats.repaired += 1;
+      } else {
+        const sharesOut = await observeMovementCredit({ rpc }, movement, position);
+        if (!sharesOut) stats.unobserved += 1;
+        else if (await ledger.recordDepositShares({ ...identity, sharesOut })) stats.repaired += 1;
       }
-      const recorded = await ledger.recordKaminoDepositReceipt({
-        movementId: movement.id,
-        organizationId: movement.organization_id,
-        ...receipt,
-      });
-      if (recorded) stats.repaired += 1;
     } catch (error) {
       stats.errors += 1;
       getLogger().error(
         { movementId: movement.id, error: errorMessage(error) },
-        "earn Kamino deposit receipt repair failed"
+        "earn deposit receipt repair failed"
       );
     }
   }

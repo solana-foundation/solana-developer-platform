@@ -6,6 +6,11 @@ import {
   type SignatureInfo,
   type TransactionReceipt,
 } from "@sdp/rpc/solana";
+import {
+  EARN_DEPOSIT_RECEIPT_STATUSES,
+  EARN_DEPOSIT_SCAN_TRANSITIONS,
+  type EarnDepositScanStatus,
+} from "@sdp/types/earn";
 import { address, signature } from "@solana/kit";
 import { getDb } from "@/db/client";
 import {
@@ -44,6 +49,8 @@ function findCandidate(scan: DepositScan, page: SignatureInfo[]) {
   const full = vaultRequestMemo("strategy-deposit", scan.build_id, false);
   const compact = vaultRequestMemo("strategy-deposit", scan.build_id, true);
   for (const entry of page) {
+    // A final pass can also see transactions that landed after the cutoff.
+    if (entry.blockTime === null && scan.deposit_scan_status === "final_pass") continue;
     // Allow for skew between block time and the database clock.
     if (entry.blockTime !== null && Number(entry.blockTime) < scan.prepared_epoch - 300)
       return null;
@@ -80,43 +87,76 @@ export async function observeOwnerDeposits(env: Env) {
     );
   }
 
-  const results = await mapSettledWithConcurrency(scans, 8, async (scan) => {
+  async function nextStep(scan: DepositScan) {
     let head = scan.deposit_scan_head_signature;
-    const cursor = (before: string | null) => ({ id: scan.id, lease: scan.lease, before, head });
-    let candidate: Pick<SignatureInfo, "signature" | "slot">;
-    if (
-      scan.deposit_scan_candidate_signature !== null &&
-      scan.deposit_scan_candidate_slot !== null
-    ) {
-      candidate = {
-        signature: signature(scan.deposit_scan_candidate_signature),
-        slot: BigInt(scan.deposit_scan_candidate_slot),
-      };
-    } else {
-      const page = await history(scan);
-      if (!page.length && !scan.deposit_scan_before_signature && !scan.deposit_scan_final)
+    const cursor = (status: EarnDepositScanStatus, before: string | null) => ({
+      id: scan.id,
+      lease: scan.lease,
+      status,
+      before,
+      head,
+    });
+    const check = (
+      status: (typeof EARN_DEPOSIT_RECEIPT_STATUSES)[number],
+      candidate: Pick<SignatureInfo, "signature" | "slot">
+    ) => ({
+      candidate,
+      rejected: cursor(EARN_DEPOSIT_SCAN_TRANSITIONS[status].rejected, candidate.signature),
+    });
+    const stage = scan.deposit_scan_status;
+    switch (stage) {
+      case "completed":
         return null;
-      head ??= page[0]?.signature ?? scan.deposit_scan_until_signature;
-      const match = findCandidate(scan, page);
-      if (match === null || typeof match === "string") return cursor(match);
-      candidate = match;
-      if (!(await pinDepositCandidate(db, scan, head ?? candidate.signature, candidate)))
-        return null;
+      case "receipt":
+      case "final_receipt": {
+        if (!scan.deposit_scan_candidate_signature || scan.deposit_scan_candidate_slot === null)
+          throw new Error("Missing pinned Earn deposit signature or slot");
+        return check(stage, {
+          signature: signature(scan.deposit_scan_candidate_signature),
+          slot: BigInt(scan.deposit_scan_candidate_slot),
+        });
+      }
+      case "ready":
+      case "paging":
+      case "final_pass": {
+        const page = await history(scan);
+        if (!page.length && stage === "ready") return null;
+        head ??= page[0]?.signature ?? scan.deposit_scan_until_signature;
+        const match = findCandidate(scan, page);
+        const next = EARN_DEPOSIT_SCAN_TRANSITIONS[stage];
+        if (match === null) return cursor(next.exhausted, null);
+        if (typeof match === "string") return cursor(next.more, match);
+        const pinned = await pinDepositCandidate(
+          db,
+          scan,
+          head ?? match.signature,
+          next.match,
+          match
+        );
+        return pinned ? check(next.match, match) : null;
+      }
+      default:
+        throw new Error(`Unknown Earn deposit scan status: ${stage satisfies never}`);
     }
+  }
+
+  const results = await mapSettledWithConcurrency(scans, 8, async (scan) => {
+    const step = await nextStep(scan);
+    if (!step || !("candidate" in step)) return step;
     const built = await requirePreparedStrategyTransaction(
       env,
       { organizationId: scan.organization_id, projectId: scan.project_id, custodyWalletId: null },
       scan.build_id
     );
     if (built.movement_id !== null) return null;
-    const { signature: id, slot } = candidate;
+    const { signature: id, slot } = step.candidate;
     const receipt = await receipts(id, () => getTransactionReceipt(rpc, id, "finalized"));
     if (!receipt?.parsed.executionResultKnown || receipt.parsed.slot !== slot)
       throw new PendingOwnerDepositReceipt(
         "Missing finalized transaction for Earn deposit candidate"
       );
     if (receipt.parsed.blockTime != null && Number(receipt.parsed.blockTime) > scan.deadline_epoch)
-      return cursor(id);
+      return step.rejected;
     const verified = await verifyOwnerDepositReceipt(built, receipt);
     logEvent("info", {
       event: "sdp_api_earn_owner_deposit_candidate",
@@ -125,7 +165,7 @@ export async function observeOwnerDeposits(env: Env) {
       outcome: verified ? "verified" : "unmatched",
     });
     // A copied memo must not shadow the actual transaction further back.
-    if (!verified) return cursor(id);
+    if (!verified) return step.rejected;
     await recordOwnerDeposit(env, scan, built, verified);
     return null;
   });
@@ -139,7 +179,7 @@ export async function observeOwnerDeposits(env: Env) {
     const scan = scans[index];
     if (
       result.reason instanceof PendingOwnerDepositReceipt &&
-      scan.deposit_scan_candidate_signature
+      EARN_DEPOSIT_RECEIPT_STATUSES.some((status) => status === scan.deposit_scan_status)
     ) {
       // The first miss failed the tick. Keep retrying this signature without
       // turning every later tick into a new incident for the same receipt.

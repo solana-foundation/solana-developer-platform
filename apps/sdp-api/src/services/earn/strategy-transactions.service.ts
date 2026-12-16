@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { currentClusterScope } from "@sdp/rpc/scope";
+import { EARN_DEPOSIT_RECEIPT_STATUSES } from "@sdp/types/earn";
 import { canonicalJson } from "@sdp/types/idempotency";
 import type { MovementOf } from "@sdp/types/movements";
 import { findEarnProviderId } from "@sdp/types/provider-access";
@@ -19,6 +20,7 @@ import {
   type DatabaseExecutor,
   getDb,
 } from "@/db/client";
+import { sqlLiteralList } from "@/db/postgres-utils";
 import type { DepositScan } from "@/db/repositories/earn-deposit-scans";
 import {
   claimDiscoveredStrategyPosition,
@@ -472,12 +474,13 @@ export async function recordOwnerDeposit(
   };
   await getDb(env).transaction(async (tx) => {
     const current = await tx.queryOne(
-      `SELECT id FROM operations
+      `UPDATE operations SET deposit_scan_status = 'completed'
         WHERE id = ? AND organization_id = ? AND project_id = ? AND environment = ?
           AND deposit_scan_at = ? AND deposit_scan_candidate_signature = ?
+          AND deposit_scan_status IN (${sqlLiteralList(EARN_DEPOSIT_RECEIPT_STATUSES)})
           AND status = 'prepared' AND action_id = ?
           AND build_ref ->> 'id' = ? AND next_action ->> 'type' = 'sign_transaction'
-          AND (claim_until IS NULL OR claim_until <= now()) FOR UPDATE`,
+          AND (claim_until IS NULL OR claim_until <= now()) RETURNING id`,
       [
         scan.id,
         scope.organizationId,

@@ -380,6 +380,27 @@ export const EARN_CUSTOMER_ROUTE_TRANSITIONS = {
   archived: EARN_OPEN_CUSTOMER_ROUTE_STATUSES,
 } as const satisfies Record<EarnCustomerRouteStatus, readonly EarnCustomerRouteStatus[]>;
 
+/** Receipt retries resume the same pass, even across the 24-hour deadline. */
+export const EARN_DEPOSIT_RECEIPT_STATUSES = ["receipt", "final_receipt"] as const;
+export const EARN_DEPOSIT_SCAN_STATUSES = [
+  "ready",
+  "paging",
+  "final_pass",
+  ...EARN_DEPOSIT_RECEIPT_STATUSES,
+  "completed",
+] as const;
+export type EarnDepositScanStatus = (typeof EARN_DEPOSIT_SCAN_STATUSES)[number];
+
+const historyPage = { more: "paging", exhausted: "ready", match: "receipt" } as const;
+export const EARN_DEPOSIT_SCAN_TRANSITIONS = {
+  ready: { ...historyPage, deadline: "final_pass" },
+  paging: historyPage,
+  receipt: { rejected: "paging", verified: "completed" },
+  final_pass: { more: "final_pass", exhausted: "completed", match: "final_receipt" },
+  final_receipt: { rejected: "final_pass", verified: "completed" },
+  completed: {},
+} as const satisfies Record<EarnDepositScanStatus, Record<string, EarnDepositScanStatus>>;
+
 export const EARN_VAULT_MOVEMENT_STATUSES = [
   "pending",
   "submitted",

@@ -13,7 +13,6 @@ import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositorie
 import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
 import { getLogger } from "@/runtime/logger";
 import * as custodyReceipts from "@/services/custody/signing/async-transaction-receipt";
-import { recordVerifiedVaultMovement } from "@/services/earn/vault-movement-reconciliation.service";
 import {
   type ClusterRpcRequest,
   clusterOfRpcClient,
@@ -72,7 +71,8 @@ const {
   reconcileEarnVaultMovementReadThrough,
   observeEarnVaultMovementStatus,
   repairUnvaluedWithdrawalPayouts,
-  repairUnvaluedKaminoDeposits,
+  repairUnvaluedDeposits,
+  recordVerifiedVaultMovement,
 } = await import("@/services/earn/vault-movement-reconciliation.service");
 
 /** One sweep, as the Worker runs it: inside the environment's cluster scope. */
@@ -394,6 +394,15 @@ function landedPayout(
   };
 }
 
+function landedDeposit(movement: { signature: string | null; source_address: string | null }) {
+  const receipt = landedPayout(movement, required(movement.source_address), "0");
+  // The fixture uses wrapped SOL for shares, which has nine decimals.
+  required(receipt.preTokenBalances[1]).decimals = 9;
+  required(receipt.postTokenBalances[1]).decimals = 9;
+  required(receipt.postTokenBalances[1]).amount = "901000000";
+  return receipt;
+}
+
 function liveSnapshot(position: { vault_address: string | null }, owner: string, shares: string) {
   return [
     {
@@ -415,6 +424,71 @@ async function positionRow(positionId: string) {
     .bind(positionId)
     .first<{ closed_at: string | null; updated_at: string }>();
 }
+
+describe("fixed-input deposit receipts", () => {
+  it.each(["async custody", "historical", "missed receipt"])(
+    "repairs %s shares exactly once",
+    async (source) => {
+      const ledger = createPostgresEarnMovementsRepository(getDb(env));
+      const { movement } = await seedMovement("100", "veda", ledger);
+      if (source === "async custody") {
+        // Custody has verified execution, but its context carries no token balances.
+        await inSandbox(() => recordVerifiedVaultMovement(env, ledger, movement));
+        expect(getTransaction).not.toHaveBeenCalled();
+      } else if (source === "historical") {
+        const settledAt = "2026-01-01T00:00:00.000Z";
+        await ledger.advanceVaultMovement({
+          movementId: movement.id,
+          organizationId: ORG,
+          toStatus: "finalized",
+          confirmedAt: settledAt,
+          settledAt,
+        });
+      } else {
+        getSignatureStatuses.mockResolvedValue([
+          { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
+        ]);
+        getTransaction.mockResolvedValue(null);
+        await readThrough(movement);
+      }
+      expect(await ledgerRow(movement.id)).toMatchObject({ status: "finalized", shares_out: null });
+      getTransaction.mockResolvedValue(landedDeposit(movement));
+      const repair = () =>
+        inSandbox(() => repairUnvaluedDeposits(env, { now: Date.now() + 16 * 60_000 }));
+      expect(await repair()).toMatchObject({ claimed: 1, repaired: 1 });
+      expect(await ledgerRow(movement.id)).toMatchObject({
+        shares_out: "0.9",
+        amount_settled: "1",
+        token_amount_settled: "1",
+      });
+      expect(await repair()).toMatchObject({ claimed: 0 });
+      expect(
+        await ledger.recordDepositShares({
+          movementId: movement.id,
+          organizationId: ORG,
+          sharesOut: "2",
+        })
+      ).toBe(false);
+    }
+  );
+
+  it.each(["wisdomtree", "plume"])(
+    "never reads the source transaction for %s delivery",
+    async (provider) => {
+      const { movement } = await seedMovement("100", provider);
+      const settledAt = new Date().toISOString();
+      await createPostgresEarnMovementsRepository(getDb(env)).advanceVaultMovement({
+        movementId: movement.id,
+        organizationId: ORG,
+        toStatus: "finalized",
+        confirmedAt: settledAt,
+        settledAt,
+      });
+      expect(await inSandbox(() => repairUnvaluedDeposits(env))).toMatchObject({ claimed: 0 });
+      expect(getTransaction).not.toHaveBeenCalled();
+    }
+  );
+});
 
 describe("Kamino deposit receipts", () => {
   it("settles the actual debit and minted shares, preserving the requested maximum", async () => {
@@ -455,16 +529,16 @@ describe("Kamino deposit receipts", () => {
       amount_settled: null,
       token_amount_settled: null,
     });
-    expect(await inSandbox(() => repairUnvaluedKaminoDeposits(env))).toEqual({
+    expect(await inSandbox(() => repairUnvaluedDeposits(env))).toEqual({
       claimed: 1,
       repaired: 0,
       unobserved: 1,
       errors: 0,
     });
-    expect(await inSandbox(() => repairUnvaluedKaminoDeposits(env))).toMatchObject({ claimed: 0 });
+    expect(await inSandbox(() => repairUnvaluedDeposits(env))).toMatchObject({ claimed: 0 });
     readKaminoDepositReceipt.mockResolvedValue({ amount: "0.999999", sharesOut: "0.9" });
     expect(
-      await inSandbox(() => repairUnvaluedKaminoDeposits(env, { now: Date.now() + 16 * 60_000 }))
+      await inSandbox(() => repairUnvaluedDeposits(env, { now: Date.now() + 16 * 60_000 }))
     ).toMatchObject({ claimed: 1, repaired: 1 });
     expect(await ledgerRow(seeded.movement.id)).toMatchObject({
       amount_requested: "1",
@@ -473,7 +547,7 @@ describe("Kamino deposit receipts", () => {
       shares_out: "0.9",
     });
     expect(
-      await inSandbox(() => repairUnvaluedKaminoDeposits(env, { now: Date.now() + 32 * 60_000 }))
+      await inSandbox(() => repairUnvaluedDeposits(env, { now: Date.now() + 32 * 60_000 }))
     ).toMatchObject({ claimed: 0 });
   });
 });
@@ -783,12 +857,7 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
         { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
       ]);
 
-      const receipt = landedPayout(seeded.movement, required(seeded.movement.source_address), "0");
-      // The fixture uses wrapped SOL for shares, which has nine decimals.
-      required(receipt.preTokenBalances[1]).decimals = 9;
-      required(receipt.postTokenBalances[1]).decimals = 9;
-      required(receipt.postTokenBalances[1]).amount = "901000000";
-      getTransaction.mockResolvedValue(receipt);
+      getTransaction.mockResolvedValue(landedDeposit(seeded.movement));
       await sweep("sandbox");
 
       await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({

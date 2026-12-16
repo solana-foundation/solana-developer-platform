@@ -499,6 +499,9 @@ function earnProviderDescriptor(provider: string): EarnProviderDescriptor | unde
 export const EARN_PROVIDER_DEPOSIT_STYLE = descriptorColumn("depositStyle");
 /** What finality proves for a deposit (`EarnProviderDescriptor.depositSettlement`). */
 export const EARN_PROVIDER_DEPOSIT_SETTLEMENT = descriptorColumn("depositSettlement");
+export const EARN_ATOMIC_DEPOSIT_PROVIDERS = EARN_PROVIDERS.filter(
+  (id) => EARN_PROVIDER_DEPOSIT_SETTLEMENT[id] === "atomic"
+);
 /** What finality proves for a withdrawal (`EarnProviderDescriptor.withdrawalSettlement`). */
 export const EARN_PROVIDER_WITHDRAWAL_SETTLEMENT = descriptorColumn("withdrawalSettlement");
 /** Provider-declared deposit tolerance (`EarnProviderDescriptor.depositSlippageFloor`). */
