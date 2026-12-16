@@ -3,9 +3,11 @@
 CREATE TABLE earn_strategy_pauses (
   environment TEXT NOT NULL CHECK (environment IN ('sandbox', 'production')),
   scope TEXT NOT NULL,
-  pause_run_id TEXT NOT NULL,
-  PRIMARY KEY (environment, scope)
+  pause_run_id TEXT PRIMARY KEY,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived'))
 );
+CREATE UNIQUE INDEX earn_strategy_pauses_active_scope
+  ON earn_strategy_pauses (environment, scope) WHERE status = 'active';
 
 ALTER TABLE earn_strategy_pauses ENABLE ROW LEVEL SECURITY;
 ALTER TABLE earn_strategy_pauses FORCE ROW LEVEL SECURITY;
@@ -33,6 +35,7 @@ BEGIN
   NEW.workflow_paused := NEW.status = 'active' AND EXISTS (
     SELECT 1 FROM earn_strategy_pauses
     WHERE environment = NEW.environment AND scope IN (NEW.id, NEW.provider)
+      AND status = 'active'
   );
   IF NEW.workflow_paused THEN
     NEW.status := 'paused';

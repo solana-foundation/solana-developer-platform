@@ -11,7 +11,7 @@ import {
 import { EARN_MIN_DEPOSIT_TVL_USD } from "@sdp/types/earn-shelf";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { CLUSTER_BY_SDP_ENVIRONMENT } from "@sdp/types/well-known-tokens";
-import type { DatabaseClient as AppDb } from "@/db/client";
+import type { DatabaseClient as AppDb, DatabaseExecutor } from "@/db/client";
 import { isCoveredByMetricsRefresh } from "@/services/earn/strategy-figure-freshness";
 import type {
   DeprecateUnlistedEarnStrategiesInput,
@@ -332,6 +332,54 @@ function discoveryFilters(input: ListEarnStrategiesInput) {
   }
 
   return { conditions, bindings };
+}
+
+/** Apply one operator hold inside the caller's audit transaction. */
+export async function applyEarnStrategyPause(
+  tx: DatabaseExecutor,
+  input: {
+    environment: SdpEnvironment;
+    scope: string;
+    operation: "pause" | "resume";
+    pauseRunId: string;
+  }
+): Promise<number> {
+  const { environment, scope, operation, pauseRunId } = input;
+  // A concurrent catalogue insert must either finish before this update or
+  // see the hold in its trigger. Discovery and admission can still read.
+  await tx.execute("LOCK TABLE earn_strategies IN SHARE ROW EXCLUSIVE MODE");
+  if (operation === "pause") {
+    if (scope.startsWith("earn_strategy_")) {
+      const strategy = await tx.queryOne(
+        "SELECT id FROM earn_strategies WHERE id = ? AND environment = ?",
+        [scope, environment]
+      );
+      if (!strategy) throw new Error("Strategy not found in the selected environment");
+    }
+    await tx.execute(
+      `UPDATE earn_strategy_pauses SET status = 'archived'
+       WHERE environment = ? AND scope = ? AND status = 'active'`,
+      [environment, scope]
+    );
+    await tx.execute(
+      "INSERT INTO earn_strategy_pauses (environment, scope, pause_run_id) VALUES (?, ?, ?)",
+      [environment, scope, pauseRunId]
+    );
+  } else {
+    const released = await tx.execute(
+      `UPDATE earn_strategy_pauses SET status = 'archived' WHERE environment = ?
+       AND scope = ? AND status = 'active' AND pause_run_id = ?`,
+      [environment, scope, pauseRunId]
+    );
+    if (!released) throw new Error("The referenced pause is no longer current for this scope");
+  }
+  // Re-evaluate remaining holds. A manual pause or delist still owns its row.
+  return tx.execute(
+    `UPDATE earn_strategies SET status = 'active', updated_at = sdp_iso_now()
+     WHERE environment = ? AND ? IN (id, provider)
+       AND ${operation === "pause" ? "status = 'active'" : "workflow_paused"}`,
+    [environment, scope]
+  );
 }
 
 export function createPostgresEarnRepository(db: AppDb): EarnRepository {

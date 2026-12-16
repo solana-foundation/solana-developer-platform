@@ -206,6 +206,17 @@ describe("EarnRepository (postgres)", () => {
       await control(row.id, "203", "201");
       expect((await repo.getStrategyById(row.id))?.status).toBe("deprecated");
       expect((await seedStrategy()).status).toBe("active");
+      await expect(control(row.id, "200")).rejects.toThrow();
+      expect((await repo.getStrategyById(row.id))?.status).toBe("active");
+      expect(
+        await getDb(env).queryMany(
+          "SELECT pause_run_id, status FROM earn_strategy_pauses WHERE scope = ? ORDER BY pause_run_id",
+          [row.id]
+        )
+      ).toEqual([
+        { pause_run_id: "200", status: "archived" },
+        { pause_run_id: "201", status: "archived" },
+      ]);
     });
 
     it("keeps a pause resumable across old cron writes and preserves an independent manual stop", async () => {

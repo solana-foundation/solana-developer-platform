@@ -320,7 +320,22 @@ for (const [label, changes] of [
   });
 }
 
-test("the retry check applies only to payment expiry operations", (t) => {
+for (const action of ["pause", "resume"]) {
+  test(`Earn ${action} requires zero Cloud Run task retries`, (t) => {
+    const args = { ARGS: `earn-strategy|${action}`, GITHUB_RUN_ATTEMPT: "1" };
+    for (const retries of ["3", ""]) {
+      const result = runPaymentExpiryJob(t, { ...args, MAX_RETRIES: retries });
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /require maxRetries=0/);
+      assert.doesNotMatch(result.calls, /run jobs execute/);
+    }
+    const result = runPaymentExpiryJob(t, { ...args, MAX_RETRIES: "0" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.calls, /run jobs execute/);
+  });
+}
+
+test("mainnet access status can run with task retries enabled", (t) => {
   const result = runPaymentExpiryJob(t, {
     ARGS: "mainnet-access|status|--organization-id|org_drill",
     MAX_RETRIES: "3",

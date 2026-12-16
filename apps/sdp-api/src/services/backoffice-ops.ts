@@ -43,6 +43,9 @@ const commandSchema = z
     ...mainnetAccessCorrectionSchema.options.map((schema) =>
       schema.extend({ tool: mainnetAccessTool })
     ),
+    ...earnPauseCommandSchema.options.map((schema) =>
+      schema.extend({ tool: z.literal("earn-strategy") })
+    ),
     z.strictObject({
       tool: z.literal("payment-request-expiry"),
       operation: paymentRequestExpiryOutcomeSchema.shape.operation,
@@ -51,9 +54,7 @@ const commandSchema = z
   .transform(({ tool: _tool, ...command }) => command);
 
 /** An allowlisted command ready to run. */
-export type BackofficeCommand =
-  | z.infer<typeof commandSchema>
-  | z.infer<typeof earnPauseCommandSchema>;
+export type BackofficeCommand = z.infer<typeof commandSchema>;
 
 function parseCommand(input: unknown): BackofficeCommand {
   const parsed = commandSchema.safeParse(input);
@@ -79,12 +80,8 @@ export function parseBackofficeCommand(argv: readonly string[]): BackofficeComma
       },
     });
     const { "run-id": runId, "pause-run-id": pauseRunId, ...fields } = values;
-    return earnPauseCommandSchema.parse({
-      ...fields,
-      operation: argv[1],
-      runId,
-      ...(pauseRunId === undefined ? {} : { pauseRunId }),
-    });
+    const command = { ...fields, tool: argv[0], operation: argv[1], runId };
+    return parseCommand(pauseRunId === undefined ? command : { ...command, pauseRunId });
   }
   if (argv[0] === "payment-request-expiry") {
     if (argv.length !== 2) throw new Error(USAGE);
