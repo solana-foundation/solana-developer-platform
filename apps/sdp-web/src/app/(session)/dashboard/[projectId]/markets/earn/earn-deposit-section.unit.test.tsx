@@ -23,6 +23,7 @@ import {
 } from "@/test/earn-funding-wallets";
 import { stubResizeObserver } from "@/test/resize-observer";
 import { EarnDepositSection } from "./earn-deposit-section";
+import { EarnEstimateRow } from "./earn-operation-review";
 import {
   type EarnSubmission,
   earnSubmissionsForTest,
@@ -931,6 +932,21 @@ describe("Earn deposit review", () => {
     expect(screen.queryByText("Included in deposit")).toBeNull();
     expect(screen.getByText("0.000005 SOL")).toBeDefined();
     expect(screen.getByText("9.5 shares")).toBeDefined();
+  });
+
+  it.each([
+    { reading: "with an unknown share mint", shareMint: undefined, quoted: true },
+    { reading: "without a quote", shareMint: steakhouse.shareMint, quoted: false },
+  ])("keeps what a swap sets aside beside its estimate $reading", ({ shareMint, quoted }) => {
+    const operation = swapDeposit();
+    if (!quoted) operation.terms.estimate = null;
+    render(
+      <EnglishTestI18n>
+        <EarnEstimateRow operation={operation} shareMint={shareMint} />
+      </EnglishTestI18n>
+    );
+    // The Swap row names only tokens, so the amount entering the vault shows here.
+    expect(screen.getByText("For 9.98 USDC")).toBeDefined();
   });
 
   it("reads a swap as one row, with no swap fee row, and deposits under the consent line", async () => {

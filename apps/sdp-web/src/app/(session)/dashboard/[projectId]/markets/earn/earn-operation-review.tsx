@@ -740,7 +740,11 @@ function EarnOperationLimits({
   );
 }
 
-/** Pair the quoted shares with the amount going into the strategy, including after a swap. */
+/**
+ * Pair the estimate with the amount going into the strategy. Shares always pair with it. Another
+ * mint's estimate, or a missing quote, pairs only after a swap: the Swap row names just its
+ * tokens, so the amount the swap sets aside would show nowhere else.
+ */
 export function EarnEstimateRow({
   operation,
   shareMint,
@@ -754,24 +758,24 @@ export function EarnEstimateRow({
   const amount = estimate
     ? formatReviewAmount(estimate, shareMint, locale, t)
     : t("DashboardEarn.core.quoteUnavailable");
+  const setAside = operation.intent.kind === "earn.deposit" ? swap?.depositAmount : undefined;
   if (operation.intent.kind !== "earn.deposit" || (estimate && estimate.mint !== shareMint)) {
     const label = movementRecoveryRoute(operation)
       ? t("DashboardEarn.core.youGetBack")
       : t("DashboardEarn.core.estimate");
     return (
       <DetailRow fit="figure" label={label}>
-        {amount}
+        <EarnEstimateFigure amount={amount} deposit={setAside} />
       </DetailRow>
     );
   }
   if (!estimate) {
     return (
       <DetailRow fit="figure" label={t("DashboardEarn.core.estimatedShares")}>
-        {amount}
+        <EarnEstimateFigure amount={amount} deposit={setAside} />
       </DetailRow>
     );
   }
-  const deposit = swap?.depositAmount ?? inputAmount ?? operation.intent.amount;
   return (
     <DetailRow
       fit="figure"
@@ -782,13 +786,34 @@ export function EarnEstimateRow({
         />
       }
     >
+      <EarnEstimateFigure
+        amount={amount}
+        deposit={setAside ?? inputAmount ?? operation.intent.amount}
+      />
+    </DetailRow>
+  );
+}
+
+/** An estimate, and under it the amount it is for when there is one. */
+function EarnEstimateFigure({
+  amount,
+  deposit,
+}: {
+  amount: string;
+  deposit: { mint: string; value: string } | undefined;
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  if (deposit === undefined) return amount;
+  return (
+    <>
       <span className="block tabular-nums">{amount}</span>
       <span className="block text-meta text-secondary tabular-nums">
         {t("DashboardEarn.core.sharesForDeposit", {
           amount: formatReviewTokenQuantity(deposit, locale),
         })}
       </span>
-    </DetailRow>
+    </>
   );
 }
 

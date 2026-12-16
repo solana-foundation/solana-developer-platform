@@ -599,6 +599,9 @@ describe("Earn operation review", () => {
     const labels = [...document.querySelectorAll("dt")].map((label) => label.textContent);
     expect(labels.slice(0, 2)).toEqual(["stepInput", "swap"]);
     expect(screen.getByText("swapPair")).toBeDefined();
+    // With no share mint the estimate reads as proceeds, yet what enters the vault stays beside it.
+    expect(screen.getByText("estimate")).toBeDefined();
+    expect(screen.getByText("sharesForDeposit")).toBeDefined();
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 

@@ -239,8 +239,9 @@ Questions promises a swap.
   to its toast and closes (`useEarnSubmissionHandoff`, see Submission toasts);
   a refused submit, or one whose answer was lost, keeps the section open with
   its error and its retry. A funding swap reads as one Swap row naming the
-  token paid and the strategy's token (`EarnSwapRow`), with no amounts. Pair
-  estimated shares with `terms.swap.depositAmount`, never the quoted output,
+  token paid and the strategy's token (`EarnSwapRow`), with no amounts, so the
+  estimate row keeps `terms.swap.depositAmount` beside any estimate, in shares
+  or not and even without a quote. Never pair it with the quoted output,
   which can include tokens that stay in the wallet. Only show quoted fees, so a
   swap has no fee row: Jupiter's `/build` quotes no fee and the API refuses a
   swap instruction that encodes one. The fields come from
