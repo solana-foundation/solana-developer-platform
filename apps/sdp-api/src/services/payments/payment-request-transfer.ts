@@ -180,13 +180,11 @@ async function matchTokenTransfer(
     mint: fields.splToken,
     tokenProgram: fields.tokenProgram,
   });
-  const checked = (parsed: {
-    accounts: Record<string, unknown> & {
-      destination: { address: Address };
-      mint: { address: Address };
-    };
-    data: { decimals: number };
-  }): MatchedTransfer => {
+  const checked = (
+    parsed:
+      | ReturnType<typeof parseTransferCheckedInstruction>
+      | ReturnType<typeof parseTransferCheckedWithFeeInstruction>
+  ): MatchedTransfer => {
     if (
       parsed.accounts.destination.address !== recipientAccount ||
       parsed.accounts.mint.address !== fields.splToken ||
