@@ -44261,6 +44261,21 @@ workspace. A Testnet workspace can't be connected.
    and each wallet's address, then lists imported wallets on the connection page
    and under **Wallets**. This does not test signing or transfer policies.
 
+If any selected vault already belongs to an active connection in this project,
+SDP rejects the entire import. Use the existing connection for that vault.
+To import the others, generate a fresh CSR, register a new API user in Fireblocks,
+and select only the remaining vaults.
+
+If the old connection was deactivated, repeat the setup steps above. The vault
+keeps its Solana address, and SDP keeps the old wallet's history. The reconnected
+wallet has a new SDP ID. Update your integration before sending payments again.
+
+1. For each API key scoped to the old wallet, edit its
+   [wallet access](/docs/developing-with-sdp/manage-api-keys#wallet-access)
+   to include the new wallet. Access does not carry over.
+2. Get the new wallet's `id` from `GET /v1/wallets` and use it as
+   `sourceCustodyWalletId` in transfer requests.
+
 ## Transfers
 
 These steps enable direct **SOL and canonical USDC transfers**. Fireblocks signs
