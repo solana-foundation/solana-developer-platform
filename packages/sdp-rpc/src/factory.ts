@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import type { ManagedRpcProvider } from "@sdp/types/rpc";
 import {
@@ -721,9 +722,9 @@ export type ClusterRpcOptions = Readonly<{
 }>;
 
 /**
- * A receipt can contain value-bearing balances and program logs. Compare the
- * entire result, not just its signature. Only finalized, immutable evidence
- * takes a second read. Ordinary status polling, builds and sends use the pool.
+ * Settlement compares the complete RPC result, including balances and logs.
+ * The current redemption cycle also depends on confirmed address history.
+ * Ordinary status polling, builds and sends use the pool.
  */
 function settlementTransport(
   cluster: SolanaCluster,
@@ -764,26 +765,31 @@ function settlementTransport(
         { cluster }
       );
     if (sources.length < 2) throw unavailable();
-    const read = async (source: RpcTransport) => {
-      const response = await source<T>(request);
-      if (typeof response !== "object" || response === null || !("result" in response))
-        throw unavailable();
-      return { result: response.result, response };
+    const finished = new AbortController();
+    const signal = request.signal
+      ? AbortSignal.any([request.signal, finished.signal])
+      : finished.signal;
+    const answers: unknown[] = [];
+    // Two fast replies cost two reads. Start another provider every 150 ms
+    // while agreement is outstanding, even if a previous read is hung.
+    const read = async (source: RpcTransport, index: number) => {
+      if (index >= 2) await delay((index - 1) * 150, undefined, { signal });
+      signal.throwIfAborted();
+      const response = await source<T>({ ...request, signal });
+      if (typeof response === "object" && response !== null && "result" in response) {
+        if (answers.some((answer) => isDeepStrictEqual(answer, response.result))) return response;
+        answers.push(response.result);
+      }
+      throw unavailable();
     };
-    const first = await Promise.allSettled(sources.slice(0, 2).map(read));
-    const answers = first.flatMap((answer) =>
-      answer.status === "fulfilled" ? [answer.value] : []
-    );
-    if (answers.length === 2 && isDeepStrictEqual(answers[0].result, answers[1].result))
-      return answers[0].response;
-    for (const source of sources.slice(2)) {
-      const [next] = await Promise.allSettled([read(source)]);
-      if (next.status === "rejected") continue;
-      if (answers.some((answer) => isDeepStrictEqual(answer.result, next.value.result)))
-        return next.value.response;
-      answers.push(next.value);
+    try {
+      return await Promise.any(sources.map(read));
+    } catch {
+      signal.throwIfAborted();
+      throw unavailable();
+    } finally {
+      finished.abort();
     }
-    throw unavailable();
   };
 }
 

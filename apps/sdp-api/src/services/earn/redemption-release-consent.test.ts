@@ -1,15 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { HastraVaultDirectClient } from "@sdp/hastra/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { env } from "@/test/helpers/env";
 import { matchesReviewedRedemption } from "./redemption-release-consent";
+import * as history from "./vault-queued-withdrawal-reconciliation.service";
 
-const mocks = vi.hoisted(() => ({ read: vi.fn(), cycle: vi.fn() }));
-vi.mock("./execution-registry", () => ({
-  resolveVaultParRedemptionClient: () => ({ readParRedemptionRequest: mocks.read }),
-}));
-vi.mock("./runtime", () => ({ earnRuntime: () => ({}) }));
-vi.mock("./vault-queued-withdrawal-reconciliation.service", () => ({
-  currentRedemptionCycle: mocks.cycle,
-}));
 const built = { provider: "hastra", owner_address: "owner", vault_address: "vault" };
 const release = {
   request_address: "request",
@@ -33,37 +28,46 @@ const cycle = {
   mint: "mint",
   amount: "9",
 };
+function matches(reviewed: Parameters<typeof matchesReviewedRedemption>[3] = release) {
+  return inSandboxScope(() => matchesReviewedRedemption(env, "sandbox", built, reviewed));
+}
+
 describe("release consent before signing or broadcast", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
-    mocks.read.mockResolvedValue({ requestAddress: "request", request });
-    mocks.cycle.mockResolvedValue(cycle);
+    vi.spyOn(HastraVaultDirectClient.prototype, "readParRedemptionRequest").mockResolvedValue({
+      status: "pending",
+      requestAddress: "request",
+      request,
+    });
+    vi.spyOn(history, "currentRedemptionCycle").mockResolvedValue(cycle);
   });
+  afterEach(() => vi.restoreAllMocks());
   it("accepts the exact reviewed cycle", async () => {
-    expect(await matchesReviewedRedemption(env, "sandbox", built, release)).toBe(true);
+    expect(await matches()).toBe(true);
   });
   it.each([{ signature: "second" }, { createdAt: "2026-12-02T00:00:00.000Z" }, { mint: "other" }])(
     "refuses a replacement with the same amount %j",
     async (change) => {
-      mocks.cycle.mockResolvedValue({ ...cycle, ...change });
-      expect(await matchesReviewedRedemption(env, "sandbox", built, release)).toBe(false);
+      vi.mocked(history.currentRedemptionCycle).mockResolvedValue({ ...cycle, ...change });
+      expect(await matches()).toBe(false);
     }
   );
   it("refuses a changed amount before reading history", async () => {
-    mocks.read.mockResolvedValue({
+    vi.mocked(HastraVaultDirectClient.prototype.readParRedemptionRequest).mockResolvedValue({
+      status: "pending",
       requestAddress: "request",
       request: { ...request, intermediateAmount: "8" },
     });
-    expect(await matchesReviewedRedemption(env, "sandbox", built, release)).toBe(false);
-    expect(mocks.cycle).not.toHaveBeenCalled();
+    expect(await matches()).toBe(false);
+    expect(history.currentRedemptionCycle).not.toHaveBeenCalled();
   });
   it("requires a fresh review for a legacy unsigned build", async () => {
     expect(
-      await matchesReviewedRedemption(env, "sandbox", built, {
+      await matches({
         ...release,
         release_creation_signature: null,
       })
     ).toBe(false);
-    expect(mocks.read).not.toHaveBeenCalled();
+    expect(HastraVaultDirectClient.prototype.readParRedemptionRequest).not.toHaveBeenCalled();
   });
 });

@@ -12,21 +12,13 @@ import { repairEarnAcceptanceAudits } from "@/services/operation-execution-audit
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
-import { alertRecoveryUse } from "./redemption-release-approval";
+import * as approval from "./redemption-release-approval";
 import {
   parseRedemptionReleaseRecoveryArgs,
   type RedemptionReleaseRecoveryInput,
   recoverCurrentRedemptionRelease,
 } from "./redemption-release-recovery";
 
-vi.mock("./redemption-release-approval", () => ({
-  alertRecoveryUse: vi.fn(async () => {}),
-  verifyRecoveryApproval: vi.fn(async () => ({
-    operator: "operator",
-    approver: "reviewer",
-    approvalRun: "123",
-  })),
-}));
 const credential = { runId: "123", token: "fixture" };
 const scope: OperationScope = {
   organizationId: "org_operator_release",
@@ -73,6 +65,14 @@ async function state() {
   };
 }
 beforeEach(async () => {
+  vi.spyOn(approval, "alertRecoveryUse").mockResolvedValue(undefined);
+  vi.spyOn(approval, "verifyRecoveryApproval").mockResolvedValue({
+    operator: "operator",
+    operatorId: 11,
+    approver: "reviewer",
+    approverId: 12,
+    approvalRun: "123",
+  });
   await seedTestDatabase(env);
   const db = getDb(env);
   await db.execute(
@@ -210,7 +210,7 @@ describe("operator redemption release recovery", () => {
   });
 
   it("requires alert delivery before operator recovery can write", async () => {
-    vi.mocked(alertRecoveryUse).mockRejectedValueOnce(new Error("alert unavailable"));
+    vi.mocked(approval.alertRecoveryUse).mockRejectedValueOnce(new Error("alert unavailable"));
     await expect(
       scoped(() => recoverCurrentRedemptionRelease(env, input, credential, async () => receipt()))
     ).rejects.toThrow("alert unavailable");

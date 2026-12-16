@@ -335,6 +335,54 @@ describe("createClusterRpc", () => {
 
   afterEach(restoreRpcEnv);
 
+  it("uses a third receipt provider before a stalled read reaches the caller deadline", async () => {
+    const first = "https://stall-a.example.test/";
+    const second = "https://stall-b.example.test/";
+    const third = "https://stall-c.example.test/";
+    configurePool({
+      SOLANA_RPC_TRITON_DEVNET_API_KEY_URL: first,
+      SOLANA_RPC_HELIUS_DEVNET_API_KEY_URL: second,
+      SOLANA_RPC_QUICKNODE_DEVNET_API_KEY_URL: third,
+    });
+    const calls: string[] = [];
+    let stall = false;
+    let cancelled = false;
+    globalThis.fetch = async (input, init) => {
+      const request = readRequest(input, init);
+      if (request.method === "getGenesisHash")
+        return respond(request.id, { result: GENESIS_HASH_BY_CLUSTER.devnet });
+      calls.push(request.url);
+      if (stall && request.url === first) {
+        const signal = init?.signal;
+        assert.ok(signal);
+        return new Promise<Response>((_, reject) => {
+          signal.addEventListener(
+            "abort",
+            () => {
+              cancelled = true;
+              reject(signal.reason);
+            },
+            { once: true }
+          );
+        });
+      }
+      return respond(request.id, { result: { slot: 7 } });
+    };
+    const rpc = runInClusterScope(SANDBOX, () =>
+      createClusterRpc({ corroborateFinalizedReceipts: true, timeoutMs: 2000 })
+    );
+    const sig = signature(getBase58Decoder().decode(new Uint8Array(64).fill(1)));
+    const read = () =>
+      rpc.getTransaction(sig, { commitment: "finalized", encoding: "json" }).send();
+    assert.equal((await read())?.slot, 7n);
+    assert.deepEqual(calls.sort(), [first, second]);
+    calls.length = 0;
+    stall = true;
+    assert.equal((await read())?.slot, 7n);
+    assert.deepEqual(calls.sort(), [first, second, third]);
+    assert.equal(cancelled, true);
+  });
+
   it("requires two independent providers to agree on every value in a finalized receipt", async () => {
     const first = "https://receipt-a.example.test/";
     const second = "https://receipt-b.example.test/";

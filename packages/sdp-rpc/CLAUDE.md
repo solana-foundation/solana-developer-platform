@@ -143,7 +143,8 @@ Earn settlement uses `createClusterRpc({ corroborateFinalizedReceipts: true })`.
 Finalized transaction and block reads require two matching results from
 distinct provider slots and hosts. Confirmed address history uses the same
 rule when identifying a redemption cycle. The first two reads run in parallel.
-On disagreement or failure, another configured provider can supply a match.
+While agreement is pending, one more provider starts every 150 ms. Agreement
+cancels outstanding reads and timers.
 
 ## Earn's URL helpers (transitional, HOO-1881)
 

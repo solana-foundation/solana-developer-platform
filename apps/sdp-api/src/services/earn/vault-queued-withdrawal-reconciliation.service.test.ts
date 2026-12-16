@@ -1092,30 +1092,27 @@ describe("queued withdrawal reconciliation", () => {
 
   it("handles a finalized rejection with one atomic action/request transition", async () => {
     const ledger = fakeLedger(request());
+    clusterRpc.answer("getTransaction", historicalTransaction(1_700_000_000, "AccountNotFound"));
     await expect(
-      reconcileAction(
-        env,
-        ledger,
-        action(),
-        { err: "program rejected the queued request", confirmationStatus: "finalized" } as never,
-        {
-          rpc: {
-            ...emptyRpc,
-            getTransaction: (sig: string) => ({
-              send: async () => ({
-                transaction: { signatures: [sig] },
-                meta: { err: "program rejected the queued request" },
-              }),
-            }),
-          } as never,
-          currentHeight: 2n,
-        }
+      inSandboxScope(() =>
+        reconcileAction(
+          env,
+          ledger,
+          action(),
+          {
+            slot: 123n,
+            confirmations: null,
+            err: "AccountNotFound",
+            confirmationStatus: "finalized",
+          },
+          { rpc: createClusterRpc({ corroborateFinalizedReceipts: true }), currentHeight: 2n }
+        )
       )
     ).resolves.toBe("failed");
     expect(ledger.failActionAndRecoverRequest).toHaveBeenCalledWith({
       actionId: "earn_vault_withdrawal_action_test",
       organizationId: "org_test",
-      failureReason: "program rejected the queued request",
+      failureReason: "AccountNotFound",
     });
     expect(ledger.advanceAction).not.toHaveBeenCalled();
     expect(ledger.advanceRequest).not.toHaveBeenCalled();

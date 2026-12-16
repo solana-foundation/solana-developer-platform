@@ -500,15 +500,16 @@ function mapAction(row: Record<string, unknown>): EarnVaultWithdrawalRequestActi
   };
 }
 
+function releaseCreatedAt(value: unknown): string | null {
+  if (value == null) return null;
+  if (value instanceof Date) return value.toISOString();
+  return timestampInputSchema.parse(value);
+}
+
 function mapWalletBuild(row: Record<string, unknown>): EarnWalletWithdrawalRequestTransactionRow {
   return {
     ...(row as unknown as EarnWalletWithdrawalRequestTransactionRow),
-    release_created_at:
-      row.release_created_at instanceof Date
-        ? row.release_created_at.toISOString()
-        : typeof row.release_created_at === "string"
-          ? row.release_created_at
-          : null,
+    release_created_at: releaseCreatedAt(row.release_created_at),
     custody_wallet_id: (row.custody_wallet_id as string | null | undefined) ?? null,
     fee_mode: (row.fee_mode ?? (row.fee_payer ? "partner" : "wallet")) as
       | "wallet"

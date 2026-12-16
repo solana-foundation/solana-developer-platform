@@ -162,8 +162,8 @@ export async function repairEarnAcceptanceAudits(
      WHERE a.environment = ? AND a.execution_requested_at IS NOT NULL
        AND a.acceptance_audited_at IS NULL
        AND (a.acceptance_audit_retry_at IS NULL OR a.acceptance_audit_retry_at <= now())
-       AND a.execution_requested_at < ?
-     ORDER BY a.execution_requested_at, a.id LIMIT 32`,
+       AND sdp_try_parse_timestamp(a.execution_requested_at) < ?::timestamptz
+     ORDER BY sdp_try_parse_timestamp(a.execution_requested_at), a.id LIMIT 32`,
     [environment, new Date(now - 60_000).toISOString()]
   );
   const audit = createSystemAuditService(env);

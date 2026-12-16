@@ -187,10 +187,10 @@ export async function inspectFinalizedCustodyExecution(row: CustodyAsyncTransact
       // its original cutoff; this observed height never becomes the request's approval deadline.
       const blockHeight = block.blockHeight.toString();
       const context: CustodyFinalizedContext = {
-        ...(corroborated ? { corroborated: true as const } : {}),
         slot: receipt.slot.toString(),
         blockTime: (receipt.blockTime ?? block.blockTime)?.toString() ?? null,
       };
+      if (corroborated) context.corroborated = true;
       if (evidence === "events" && logs?.length) context.logs = [...logs];
       return { blockHeight, context };
     },
