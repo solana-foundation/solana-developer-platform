@@ -318,6 +318,49 @@ const written = (level: LoggedLine["level"], severity: string, line: Written): L
 };
 const NO_CREDENTIAL = { credential_id: null, credential_version: null } as const;
 
+it("logs startup refusals with their request IDs and leaves health probes out", async (t) => {
+  let ready = false;
+  const proxy = createForwardApp(t, {
+    isReady: () => ready,
+    keys: () => Promise.reject(new Error("keys unreachable")),
+  });
+  assert.equal((await proxy.send("/health", { token: null })).status, 200);
+  assert.equal((await proxy.send("/health/ready", { token: null })).status, 503);
+  assert.deepEqual(proxy.logged, []);
+
+  const expectRefusal = async (path: string, requestId: string) => {
+    const response = await proxy.send(path, { headers: { "x-request-id": requestId } });
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get("x-request-id"), requestId);
+    assert.deepEqual(await response.json(), { error: "sdp_safe_proxy_caller_check_unavailable" });
+  };
+  await expectRefusal(WALLETS, "req-forward");
+  await expectRefusal("/credentials/test/versions", "req-credentials");
+
+  // A failed key lookup after startup must produce the same request event.
+  ready = true;
+  await expectRefusal(WALLETS, "req-key-lookup");
+  assert.deepEqual(
+    proxy.logged,
+    ["req-forward", "req-credentials", "req-key-lookup"].map((requestId) =>
+      written("error", "ERROR", {
+        request_id: requestId,
+        caller: null,
+        provider: null,
+        cluster: null,
+        endpoint: null,
+        custody_mode: null,
+        resource: null,
+        ...NO_CREDENTIAL,
+        error: "sdp_safe_proxy_caller_check_unavailable",
+        store_cause: null,
+        status: 503,
+      })
+    )
+  );
+  assert.equal(proxy.calls.length, 0);
+});
+
 it("logs the request id, the cluster, the endpoint's pattern, the custody mode, the resource it names and the outcome at its severity, never a path, body, secret or token", async (t) => {
   const forwardApp = createForwardApp(t, {
     answer: () => new Response('{"signed":"resp-body-c63"}'),
