@@ -634,6 +634,114 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
     });
   });
 
+  describe("payout swap", () => {
+    const USDT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
+
+    /** A withdrawal whose same-transaction swap spent `input` of the deposit token. */
+    async function seedPayoutWithdrawal(input: string) {
+      const seeded = await seedWalletWithdrawal();
+      await createPostgresEarnMovementsRepository(getDb(env)).attachPayoutSwap({
+        movementId: seeded.movement.id,
+        organizationId: ORG,
+        mint: USDT,
+        input,
+      });
+      return {
+        ...seeded,
+        movement: { ...seeded.movement, payout_swap_mint: USDT, payout_swap_input: input },
+      };
+    }
+
+    /** The exit paid `exitBaseUnits` of USDC, the swap spent `inputBaseUnits` of it for USDT. */
+    function landedSwap(
+      movement: { signature: string | null },
+      exitBaseUnits: bigint,
+      inputBaseUnits: bigint,
+      deliveredBaseUnits: string
+    ): FetchedTransaction {
+      const receipt = landedPayout(movement, OWNER_ADDRESS, String(exitBaseUnits - inputBaseUnits));
+      receipt.accountKeys = [...receipt.accountKeys, "USDT account"];
+      receipt.preBalances = [...(receipt.preBalances ?? []), 0n];
+      receipt.postBalances = [...(receipt.postBalances ?? []), 1n];
+      receipt.postTokenBalances = [
+        ...receipt.postTokenBalances,
+        {
+          accountIndex: 3,
+          mint: USDT,
+          owner: OWNER_ADDRESS,
+          amount: deliveredBaseUnits,
+          decimals: 6,
+        },
+      ];
+      return receipt;
+    }
+
+    it("adds the swap's input back to the exit and records what the swap delivered", async () => {
+      const seeded = await seedPayoutWithdrawal("1");
+      getSignatureStatuses.mockResolvedValue([
+        { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
+      ]);
+      // The exit paid 1.0045 USDC; the swap spent 1 of it and delivered 0.9998 USDT.
+      getTransaction.mockResolvedValue(
+        landedSwap(seeded.movement, 1_004_500n, 1_000_000n, "999800")
+      );
+      readVaultPositions.mockResolvedValue(liveSnapshot(seeded.position, OWNER_ADDRESS, "0"));
+
+      await readThrough(seeded.movement);
+
+      await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
+        status: "finalized",
+        token_amount_settled: "1.0045",
+        payout_swap_mint: USDT,
+        payout_swap_input: "1",
+        payout_swap_settled: "0.9998",
+      });
+    });
+
+    it("values an exit the swap spent whole, leaving no deposit-token change", async () => {
+      const seeded = await seedPayoutWithdrawal("1");
+      getSignatureStatuses.mockResolvedValue([
+        { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
+      ]);
+      getTransaction.mockResolvedValue(
+        landedSwap(seeded.movement, 1_000_000n, 1_000_000n, "999900")
+      );
+      readVaultPositions.mockResolvedValue(liveSnapshot(seeded.position, OWNER_ADDRESS, "0"));
+
+      await readThrough(seeded.movement);
+
+      await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
+        token_amount_settled: "1",
+        payout_swap_settled: "0.9999",
+      });
+    });
+
+    it("repairs a swap payout on a later sweep with the same add-back", async () => {
+      const seeded = await seedPayoutWithdrawal("1");
+      getSignatureStatuses.mockResolvedValue([
+        { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
+      ]);
+      getTransaction.mockRejectedValue(new Error("rpc unavailable"));
+      readVaultPositions.mockRejectedValue(new Error("provider unavailable"));
+      await readThrough(seeded.movement);
+      await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
+        token_amount_settled: null,
+        payout_swap_settled: null,
+      });
+
+      getTransaction.mockResolvedValue(
+        landedSwap(seeded.movement, 1_004_500n, 1_000_000n, "999800")
+      );
+      await expect(inSandbox(() => repairUnvaluedWithdrawalPayouts(env))).resolves.toMatchObject({
+        repaired: 1,
+      });
+      await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
+        token_amount_settled: "1.0045",
+        payout_swap_settled: "0.9998",
+      });
+    });
+  });
+
   it("counts a new destination account from zero at the mint's full precision", async () => {
     const seeded = await seedWalletWithdrawal();
     getSignatureStatuses.mockResolvedValue([

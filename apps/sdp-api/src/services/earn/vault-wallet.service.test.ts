@@ -2216,6 +2216,143 @@ describe("wallet withdrawals", () => {
     });
   });
 
+  describe("payout swap", () => {
+    const PAYOUT_MINT = WELL_KNOWN_TOKENS.USDG.mints.devnet.address;
+    const payoutSwap = { mint: PAYOUT_MINT, inputAmount: "9.5", slippageBps: 2 };
+
+    function payoutLeg(overrides: Record<string, unknown> = {}) {
+      return {
+        instructions: [
+          {
+            programAddress: MEMO_PROGRAM_ADDRESS,
+            accounts: [],
+            data: Buffer.from("payout-swap-leg", "utf8").toString("base64"),
+          },
+        ],
+        lookupTableAddresses: [],
+        sourceAmount: "9.5",
+        quotedAmount: "9.49",
+        minOutAmount: "9.48",
+        priceImpactPct: "0",
+        routeLabels: ["Whirlpool"],
+        slippageBps: 2,
+        ...overrides,
+      };
+    }
+
+    it("appends the swap after the exit, stores its input and stamps it on the movement", async () => {
+      const positionId = await seedWalletPosition();
+      fetchJupiterSwapLeg.mockResolvedValue(payoutLeg());
+      simulateVaultPlan.mockImplementation(async ({ plan }) => simulatedPlan(plan, 300_000n));
+
+      const built = await buildWalletWithdrawalTransaction(
+        env,
+        withdrawalInput(positionId, { payoutSwap })
+      );
+
+      // The swap spends the deposit token the exit pays, into the payout stablecoin.
+      expect(fetchJupiterSwapLeg).toHaveBeenCalledWith(
+        env,
+        expect.anything(),
+        expect.objectContaining({
+          inputMint: TOKEN_MINT,
+          outputMint: PAYOUT_MINT,
+          sourceAmount: "9.5",
+          owner: ownerAddress,
+          sponsored: false,
+          slippageBps: 2,
+        })
+      );
+      // A probe at the maximum compute limit, then the final plan: limit, exit, swap, memo.
+      expect(simulateVaultPlan).toHaveBeenCalledTimes(2);
+      const final = simulateVaultPlan.mock.calls[1]?.[0]?.plan;
+      expect(final.instructions[0].programAddress).toBe(
+        "ComputeBudget111111111111111111111111111111"
+      );
+      const datas = final.instructions
+        .slice(1)
+        .map((instruction: { data: string }) =>
+          Buffer.from(instruction.data, "base64").toString("utf8")
+        );
+      expect(datas[0]).toBe("provider-instruction");
+      expect(datas[1]).toBe("payout-swap-leg");
+      expect(datas[2]).toMatch(/^sdp:earn:strategy-withdrawal:/);
+
+      // The ledger still counts the exit in shares; the swap's input rides beside it.
+      expect(built.denomination).toBe(SHARE_MINT);
+      expect(built.payout_swap_mint).toBe(PAYOUT_MINT);
+      expect(built.payout_swap_input).toBe("9.5");
+      expect(built.payoutSwap?.quotedAmount).toBe("9.49");
+
+      const result = await submitPrepared(
+        built,
+        await signBuiltTransaction(built),
+        crypto.randomUUID()
+      );
+      expect(result.movement.payout_swap_mint).toBe(PAYOUT_MINT);
+      expect(
+        await getDb(env).queryOne(
+          "SELECT payout_swap_mint, payout_swap_input, payout_swap_settled FROM earn_movements"
+        )
+      ).toEqual({
+        payout_swap_mint: PAYOUT_MINT,
+        payout_swap_input: "9.5",
+        payout_swap_settled: null,
+      });
+    });
+
+    it("refuses a swap Jupiter can't route, persisting nothing", async () => {
+      const positionId = await seedWalletPosition();
+      fetchJupiterSwapLeg.mockRejectedValue(
+        badRequest("Jupiter could not route this swap", { reason: "swap_route_unavailable" })
+      );
+
+      await expect(
+        buildWalletWithdrawalTransaction(env, withdrawalInput(positionId, { payoutSwap }))
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        details: {
+          reason: "payout_swap_unavailable",
+          cause: "no_route",
+          payoutMint: PAYOUT_MINT,
+          depositTokenMint: TOKEN_MINT,
+        },
+      });
+      expect(buildVaultWithdrawal).not.toHaveBeenCalled();
+      expect(await countRows("earn_wallet_transactions")).toBe(0);
+    });
+
+    it("retries compactly, then refuses an exit and swap that can't share a transaction", async () => {
+      const positionId = await seedWalletPosition();
+      fetchJupiterSwapLeg.mockResolvedValue(payoutLeg());
+      simulateVaultPlan.mockRejectedValue(
+        new VaultTransactionTooLargeError(1300, 1232, "caller-provided")
+      );
+
+      await expect(
+        buildWalletWithdrawalTransaction(env, withdrawalInput(positionId, { payoutSwap }))
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        details: { reason: "payout_swap_unavailable", cause: "too_large" },
+      });
+      // The second route asks Jupiter for its compact width.
+      expect(fetchJupiterSwapLeg.mock.calls.map(([, , request]) => request)).toMatchObject([
+        { inputMint: TOKEN_MINT },
+        { inputMint: TOKEN_MINT, maxAccounts: 24, maxBytes: 700 },
+      ]);
+      expect(await countRows("earn_wallet_transactions")).toBe(0);
+    });
+
+    it("adds no swap when none is asked for", async () => {
+      const positionId = await seedWalletPosition();
+      const built = await buildWalletWithdrawalTransaction(env, withdrawalInput(positionId));
+      expect(fetchJupiterSwapLeg).not.toHaveBeenCalled();
+      expect(simulateVaultPlan).toHaveBeenCalledTimes(1);
+      expect(built.payout_swap_mint).toBeNull();
+      expect(built).not.toHaveProperty("payoutSwap");
+    });
+  });
+
   it("takes the movement direction from the prepared build", async () => {
     const positionId = await seedWalletPosition();
     const built = await buildWalletWithdrawalTransaction(env, withdrawalInput(positionId));

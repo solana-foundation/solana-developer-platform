@@ -726,7 +726,10 @@ describe("Unified earn movement ledger (postgres)", () => {
           DROP COLUMN strategy_reference,
           DROP COLUMN observation_due_at,
           DROP COLUMN observation_claim_token,
-          DROP COLUMN observation_claim_until`);
+          DROP COLUMN observation_claim_until,
+          DROP COLUMN payout_swap_mint,
+          DROP COLUMN payout_swap_input,
+          DROP COLUMN payout_swap_settled`);
         await tx.execute("ALTER TABLE earn_movements DROP COLUMN deposit_receipt_observed_at");
         await tx.execute(
           "UPDATE earn_movements SET amount_settled = amount_requested, token_amount_settled = amount_requested, shares_out = '99'"
@@ -736,7 +739,10 @@ describe("Unified earn movement ledger (postgres)", () => {
           ADD COLUMN strategy_reference TEXT,
           ADD COLUMN observation_due_at TIMESTAMPTZ,
           ADD COLUMN observation_claim_token TEXT,
-          ADD COLUMN observation_claim_until TIMESTAMPTZ`);
+          ADD COLUMN observation_claim_until TIMESTAMPTZ,
+          ADD COLUMN payout_swap_mint TEXT,
+          ADD COLUMN payout_swap_input TEXT,
+          ADD COLUMN payout_swap_settled TEXT`);
         expect(
           await tx.queryOne(
             "SELECT amount_requested, amount_settled, token_amount_settled, shares_out, status, signature FROM earn_movements"
