@@ -7,6 +7,11 @@ import userEvent from "@testing-library/user-event";
 import { type ReactNode, useState } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { earnStrategyReferenceKey } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
+import {
+  announceEarnSubmission,
+  markEarnSubmissionMoving,
+  resetEarnSubmissionsForTest,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-submissions";
 import * as catalogueShelves from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/use-holdings-catalogue-shelves";
 import * as holdingsSummary from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/use-holdings-summary";
 import * as depositConsent from "@/app/(session)/dashboard/[projectId]/markets/earn/use-earn-deposit-consent";
@@ -355,6 +360,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  resetEarnSubmissionsForTest();
 });
 
 beforeAll(async () => {
@@ -517,6 +523,59 @@ describe("EarnStrategyRecord", () => {
 
     await act(async () => preparation.reject(new Error("The vault can't be read")));
     expect(verbsDisabled()).toEqual([false, false]);
+  });
+
+  it.each([
+    { verb: "Withdraw", other: "Redeem", amount: { kind: "all" } },
+    {
+      verb: "Redeem",
+      other: "Withdraw",
+      amount: { kind: "intermediate", mint: USDC, value: "10" },
+    },
+  ] as const)("spins only $verb while the submission is moving", ({ verb, other, amount }) => {
+    mocks.summary = summary({
+      balances: {
+        positions: [
+          position({
+            parIntermediate: {
+              mint: USDC,
+              amount: "10",
+              withdrawableAmount: "10",
+              tokenValue: "10",
+            },
+          }),
+        ],
+      },
+    });
+    const names = { strategy: "Steakhouse USDC", provider: "kamino", wallet: "Treasury" };
+    announceEarnSubmission({
+      projectId: "prj_test_sandbox",
+      operation: testEarnOperation({
+        id: "withdrawal-1",
+        kind: "earn.withdraw",
+        status: "submitted",
+        intent: { kind: "earn.withdraw", positionId: "position-1", amount },
+      }),
+      names,
+      moving: true,
+    });
+    // A deposit into another strategy moves nothing here.
+    announceEarnSubmission({
+      projectId: "prj_test_sandbox",
+      operation: testEarnOperation({ id: "deposit-elsewhere", status: "submitted" }),
+      names,
+      moving: true,
+    });
+    renderRecord();
+    const busy = (name: RegExp) =>
+      headerActions().getByRole("button", { name }).getAttribute("aria-busy") === "true";
+    expect(busy(new RegExp(`^${verb}`))).toBe(true);
+    expect(busy(new RegExp(`^${other}`))).toBe(false);
+    expect(busy(/^Deposit/)).toBe(false);
+
+    // Waiting on a person or the provider, or once its watch goes cold, the verb is free again.
+    act(() => markEarnSubmissionMoving("withdrawal-1", false));
+    expect(busy(new RegExp(`^${verb}`))).toBe(false);
   });
 
   it("shows the rate alone where nothing is held, open to deposits", () => {

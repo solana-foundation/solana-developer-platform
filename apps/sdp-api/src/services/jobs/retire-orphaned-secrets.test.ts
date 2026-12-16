@@ -102,7 +102,9 @@ describe("retireOrphanedSecrets", () => {
     await queue(`${SECRET_REF}/versions/1`);
 
     expect(await retireOrphanedSecrets(env, NOW)).toEqual({ retired: 1, failed: 0 });
-    expect(safeProxy.spies.destroy.mock.calls).toEqual([[env, `${SECRET_REF}/versions/1`]]);
+    expect(safeProxy.spies.destroy.mock.calls).toEqual([
+      [env, `${SECRET_REF}/versions/1`, { organizationId: "org_orphaned_secrets" }],
+    ]);
     expect(await queued()).toEqual([]);
   });
 

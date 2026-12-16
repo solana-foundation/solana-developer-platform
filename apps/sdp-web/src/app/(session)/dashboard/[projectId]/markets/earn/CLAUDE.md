@@ -234,10 +234,11 @@ Questions promises a swap.
   amount was entered in (`depositPayment`), its swap and tolerance with it, a
   withdrawal's amount keeps its unit (`earnWithdrawLimitIn`), and From keeps
   listing its wallet or position as last read, so no select settles on its own.
-  The read-driven resets below wait until an edit lets the terms go. Once
-  submitted, the outcome
-  (`earn-section-outcome.ts`, worded from the movement's word, as Activity's)
-  takes the form's place, never a toast. A funding swap reads as the Route row:
+  The read-driven resets below wait until an edit lets the terms go. Once SDP
+  accepts the submission (its status leaves `prepared`), the section hands it
+  to its toast and closes (`useEarnSubmissionHandoff`, see Submission toasts);
+  a refused submit, or one whose answer was lost, keeps the section open with
+  its error and its retry. A funding swap reads as the Route row:
   the quoted output, then the encoded deposit amount, both from the current
   action's `terms.swap`. Pair estimated shares with the deposit amount from the
   same terms. For swaps use `terms.swap.depositAmount` since the quoted output
@@ -292,6 +293,41 @@ Questions promises a swap.
   shared API catalog. The deposit example fills in the selected strategy ID
   and deposit mint.
 
+## Submission toasts
+
+A deposit or withdrawal submitted from its section reports in a toast, as the
+design does, never in the section: Earn's exception to a flow that says how it
+went on its record, since the section never leaves the record and the design
+closes it on the press. The review and recovery dialogs keep reporting in place.
+`earn-submissions.ts` holds what this tab submitted, outside React, so the work
+outlives the section and the page. `EarnSubmissionToasts`, in the dashboard
+shell, mounts one `EarnSubmissionToastWatch` per submission, loaded on first
+use; with none it loads no code and reads nothing. A watch retains the shared
+observer like an open review (`useEarnOperation`), so it adds no read, and keeps
+one sonner toast current by id (`earnSubmissionToast`), worded by
+`earn-section-outcome.ts` from the movement's word, as Activity's. It loads only
+while SDP's own pipeline moves the work (`isEarnSubmissionMoving`) and the
+observer still watches it (`EARN_OPERATION_WATCH_WINDOW_MS`). Waiting on a
+custody approval (the provider's instructions, its deadline in the viewer's
+zone, and its handoff when https), a wallet signature or the provider's
+settlement, or once the watch goes cold, it says the same in a toast that stays
+until it is updated or closed: sonner never times out or closes a loading toast.
+The review and toast share approval instructions and the HTTPS handoff. A
+browser timer closes the approval at its deadline, even after reads stop.
+A `wait` before dispatch is confirmed, or with an error, shows its reason
+instead of the deposit or payout note, and an error on unfinished work warns
+with its message over that reason, even once reads stop. Otherwise, once the
+observer stops reading the work (three reads omitted it) or its reads fail, a
+toast that names no person's step says what the record does (`refreshFailed`)
+instead of loading. Landed, failed or ended is its last toast, on the toaster's
+timer, with View transaction once it landed. Leaving the project dismisses it
+and closing it ends the watch. A shell that unmounts with none mounted again by
+the next task (the tab left every project) closes every followed toast, since no
+watch is left to finish one, while StrictMode's remount keeps them. While its
+toast loads, the record's verb for it spins (`useEarnSubmissionsMoving`) and
+keeps its words. Intermediate redemptions spin Redeem. Other withdrawals spin
+Withdraw.
+
 ## Operations and recovery
 
 Preparation never signs or broadcasts. `submit` returns 202 after durable
@@ -302,7 +338,7 @@ Recent and foreground work shares one `operationIds` batch per second, capped
 at 100 IDs per request and scoped to the dashboard cache. Recent work stays hot
 for 30 seconds, then backs off to five seconds until two minutes and stops.
 The active feed stays at 15 seconds; explicitly reopening restores a fast watch. Never add per-row poll timers.
-Open reviews and sections subscribe to that same feed cache for provider-settlement updates;
+Open reviews, sections and submission toasts subscribe to that same feed cache for provider-settlement updates;
 they must not freeze after their fast watch stops or add another provider poller.
 Stop an ID's automatic watch after three successful batch reads omit it. Keep
 its last financial status and scope the unavailable error to that operation.
