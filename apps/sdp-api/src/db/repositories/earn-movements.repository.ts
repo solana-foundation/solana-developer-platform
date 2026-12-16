@@ -1450,7 +1450,13 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                      -- Requests the filter below drops count through the
                      -- updated_at their fulfilment movement copies.
                      CASE WHEN request.updated_at >= ? THEN 1 ELSE 0 END,
-                     CASE WHEN request.status = 'fulfilled' THEN -request.shares::numeric ELSE 0 END
+                     -- An operator redemption burns its shares into the
+                     -- intermediate when it lands, so a cancel hands back the
+                     -- intermediate and the shares stay gone.
+                     CASE WHEN request.status = 'fulfilled'
+                            OR (request.status = 'cancelled'
+                                AND request.mechanism = 'operator_redemption')
+                          THEN -request.shares::numeric ELSE 0 END
                 FROM earn_vault_withdrawal_requests request
                WHERE request.organization_id = ?
                  AND request.environment = ?
