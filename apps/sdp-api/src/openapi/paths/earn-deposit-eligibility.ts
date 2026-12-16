@@ -14,14 +14,15 @@ export function registerEarnDepositEligibilityPath(registry: OpenAPIRegistry) {
     operationId: "getEarnDepositEligibility",
     summary: "Check deposit wallet eligibility",
     description:
-      "Checks the selected custody wallet and strategy in the authenticated project and environment. Requires earn.read and the caller's wallet binding. Returns an uncached advisory verdict without preparing, signing or submitting a transaction. An ineligible wallet returns 200 with eligible=false and a generic reason. Only an authorized dashboard session bound to the custody wallet can also receive restriction=fund_frozen. This means the issuer reports a freeze on the selected fund for that wallet or its fund token account is frozen on-chain, even if its credential is active. API key responses omit restriction. Unavailable or malformed issuer or chain state returns 503. SDP checks again at preparation and before initial broadcast, including after custody approval. Withdrawals and settlement skip this check.",
+      "Checks whether a custody wallet can deposit into a strategy. This result is advisory. SDP checks again at preparation and before broadcast, including after custody approval.",
     tags: ["Earn"],
     [DOCS_GROUP]: EARN_GROUPS.onboarding,
     security: [{ apiKeyAuth: [] }, { clerkBearerAuth: [] }],
     request: { query: earnDepositEligibilityQuerySchema },
     responses: {
       200: {
-        description: "Advisory wallet eligibility",
+        description:
+          "An ineligible wallet returns `eligible=false`. Only an authorized dashboard session can see `restriction=fund_frozen`. API keys receive the generic reason.",
         content: jsonContent(successResponseSchema(earnDepositEligibilitySchema)),
       },
       ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503]),

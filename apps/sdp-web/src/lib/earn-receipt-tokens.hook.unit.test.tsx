@@ -5,13 +5,25 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { SWRConfig } from "swr";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
+import { HOLDINGS_SHELF_REFRESH_MS } from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/use-holdings-summary";
+import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
+import { testEarnStrategy } from "@/test/earn-strategies";
 import { FreshSWRCache } from "@/test/swr";
-import { useProjectEarnHoldings, useWalletEarnHoldings } from "./earn-receipt-tokens";
+import {
+  useEarnReceiptDepositMints,
+  useEarnReceiptTokens,
+  useProjectEarnHoldings,
+  useProjectValuedBalances,
+  useWalletEarnHoldings,
+  useWalletValuedBalances,
+} from "./earn-receipt-tokens";
 
 vi.mock("next/navigation", () => ({ useParams: () => ({ projectId: "prj_one" }) }));
+const workspace = vi.hoisted(() => ({ earn: true }));
 vi.mock("@/contexts/dashboard-workspace-context", () => ({
-  useOptionalDashboardWorkspace: () => ({ flags: { markets: true, earn: true } }),
+  useOptionalDashboardWorkspace: () => ({ flags: { markets: true, earn: workspace.earn } }),
 }));
 
 const shares = (uiAmount: string): CustodyWalletTokenBalance => ({
@@ -42,6 +54,13 @@ function position(shareMint: string, count: string) {
   };
 }
 
+/** A fresh cache under the dashboard's own SWR config (`keepPreviousData` and its dedupe). */
+function DashboardSWR({ children }: { children: ReactNode }) {
+  return (
+    <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => new Map() }}>{children}</SWRConfig>
+  );
+}
+
 function servePositions(...shareCounts: string[]) {
   const spy = vi.spyOn(earnDashboardClient, "positions");
   for (const count of shareCounts) {
@@ -56,6 +75,7 @@ function servePositions(...shareCounts: string[]) {
 }
 
 afterEach(() => {
+  workspace.earn = true;
   cleanup();
   vi.restoreAllMocks();
 });
@@ -228,5 +248,252 @@ describe("useProjectEarnHoldings", () => {
     });
     await waitFor(() => expect(result.current.get("ShareMint")?.tokenValue).toBe("15"));
     expect(positions).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("valued balances", () => {
+  const WALLETS = [{ id: "cwlt_one", publicKey: "AddressOne" }];
+  const usdc: CustodyWalletTokenBalance = {
+    token: "USDC",
+    mint: "UsdcMint",
+    amount: "10000000",
+    uiAmount: "10",
+    decimals: 6,
+    usdPrice: 1,
+    usdValue: 10,
+  };
+
+  it("values the project's receipt tokens, and says so while the first read is in flight", async () => {
+    servePositions("15");
+    const { result } = renderHook(() => useProjectValuedBalances([usdc, shares("15")], WALLETS), {
+      wrapper: FreshSWRCache,
+    });
+    expect(result.current.valuing).toBe(true);
+    await waitFor(() => expect(result.current.valuing).toBe(false));
+    expect(result.current.balances[1]?.usdValue).toBe(15);
+  });
+
+  it("reads nothing and holds nothing for a wallet whose every holding is priced", async () => {
+    const positions = servePositions("15");
+    const { result } = renderHook(() => useWalletValuedBalances("cwlt_one", [usdc]), {
+      wrapper: FreshSWRCache,
+    });
+    expect(result.current.valuing).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(positions).not.toHaveBeenCalled();
+  });
+
+  it("stops holding when the read fails, leaving the receipt token out", async () => {
+    vi.spyOn(earnDashboardClient, "positions").mockRejectedValueOnce(new Error("Earn is down"));
+    const { result } = renderHook(() => useWalletValuedBalances("cwlt_one", [usdc, shares("15")]), {
+      wrapper: FreshSWRCache,
+    });
+    expect(result.current.valuing).toBe(true);
+    await waitFor(() => expect(result.current.valuing).toBe(false));
+    expect(result.current.balances[1]?.usdValue).toBeUndefined();
+  });
+
+  it("values a wallet's receipt tokens at another wallet's quote when it holds no deposit token", async () => {
+    servePositions("15");
+    const { result } = renderHook(
+      () => useWalletValuedBalances("cwlt_one", [shares("15")], new Map([["UsdcMint", 0.999]])),
+      { wrapper: FreshSWRCache }
+    );
+    await waitFor(() => expect(result.current.valuing).toBe(false));
+    expect(result.current.balances[0]?.usdValue).toBeCloseTo(14.985);
+  });
+
+  describe("a new set of receipt tokens, under the dashboard's SWR config", () => {
+    const otherShares: CustodyWalletTokenBalance = {
+      token: "Other",
+      mint: "OtherShareMint",
+      amount: "8000000",
+      uiAmount: "8",
+      decimals: 6,
+    };
+    const bothPositions = {
+      positions: [position("ShareMint", "15"), position("OtherShareMint", "8")],
+      hasMore: false,
+      nextCursor: null,
+      coverage: "sdp_tracked_positions" as const,
+    };
+
+    /** Serves the first read now and holds the second until the returned release is called. */
+    function deferSecondRead() {
+      let release: () => void = () => undefined;
+      const second = new Promise<typeof bothPositions>((resolve) => {
+        release = () => resolve(bothPositions);
+      });
+      servePositions("15").mockReturnValueOnce(second);
+      return () => act(release);
+    }
+
+    it("holds the project's total until the new mints are valued", async () => {
+      const release = deferSecondRead();
+      const { result, rerender } = renderHook(
+        ({ balances }) => useProjectValuedBalances(balances, WALLETS),
+        { wrapper: DashboardSWR, initialProps: { balances: [usdc, shares("15")] } }
+      );
+      await waitFor(() => expect(result.current.valuing).toBe(false));
+
+      rerender({ balances: [usdc, shares("15"), otherShares] });
+      expect(result.current.valuing).toBe(true);
+      await release();
+      await waitFor(() => expect(result.current.valuing).toBe(false));
+      expect(result.current.balances[2]?.usdValue).toBe(8);
+    });
+
+    it("holds a wallet's total until its new mint is valued", async () => {
+      const release = deferSecondRead();
+      const { result, rerender } = renderHook(
+        ({ balances }) => useWalletValuedBalances("cwlt_one", balances),
+        { wrapper: DashboardSWR, initialProps: { balances: [usdc, shares("15")] } }
+      );
+      await waitFor(() => expect(result.current.valuing).toBe(false));
+
+      rerender({ balances: [usdc, shares("15"), otherShares] });
+      await waitFor(() => expect(result.current.valuing).toBe(true));
+      await release();
+      await waitFor(() => expect(result.current.valuing).toBe(false));
+      expect(result.current.balances[2]?.usdValue).toBe(8);
+    });
+  });
+
+  it("holds a wallet's total while a top-up's new share count is valued", async () => {
+    let release: () => void = () => undefined;
+    const second = new Promise<Awaited<ReturnType<typeof earnDashboardClient.positions>>>(
+      (resolve) => {
+        release = () =>
+          resolve({
+            positions: [position("ShareMint", "20")],
+            hasMore: false,
+            nextCursor: null,
+            coverage: "sdp_tracked_positions",
+          });
+      }
+    );
+    servePositions("15").mockReturnValueOnce(second);
+    const frames: { balances: CustodyWalletTokenBalance[]; valuing: boolean }[] = [];
+    const { result, rerender } = renderHook(
+      ({ balances }) => {
+        const valued = useWalletValuedBalances("cwlt_one", balances);
+        frames.push(valued);
+        return valued;
+      },
+      { wrapper: DashboardSWR, initialProps: { balances: [usdc, shares("15")] } }
+    );
+    await waitFor(() => expect(result.current.valuing).toBe(false));
+    const shownBefore = frames.length;
+
+    rerender({ balances: [usdc, shares("20")] });
+    // No render shows the total without the receipt, not even the one before the read starts.
+    expect(
+      frames.slice(shownBefore).filter((frame) => !frame.valuing && !frame.balances[1]?.usdValue)
+    ).toEqual([]);
+    expect(result.current.valuing).toBe(true);
+    await act(async () => release());
+    await waitFor(() => expect(result.current.valuing).toBe(false));
+    expect(result.current.balances[1]?.usdValue).toBe(20);
+  });
+
+  it("reads the wallet's positions again when a new unpriced token appears", async () => {
+    const positions = servePositions("15", "15");
+    const { result, rerender } = renderHook(
+      ({ balances }) => useWalletValuedBalances("cwlt_one", balances),
+      { wrapper: FreshSWRCache, initialProps: { balances: [usdc, shares("15")] } }
+    );
+    await waitFor(() => expect(result.current.valuing).toBe(false));
+    rerender({
+      balances: [
+        usdc,
+        shares("15"),
+        { token: "Other", mint: "OtherShareMint", amount: "3", uiAmount: "3", decimals: 6 },
+      ],
+    });
+    await waitFor(() => expect(positions).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe("useEarnReceiptDepositMints", () => {
+  it("shares one discovery read with the receipt-token names", async () => {
+    const discovery = vi.spyOn(earnDashboardClient, "discovery").mockResolvedValue({
+      strategies: [
+        testEarnStrategy({
+          name: "Steakhouse USDC",
+          shareMint: "ShareMint",
+          depositMints: ["UsdcMint"],
+        }),
+      ],
+      total: 1,
+      page: 1,
+      pageSize: 100,
+    });
+    const { result } = renderHook(
+      () => ({ mints: useEarnReceiptDepositMints(), names: useEarnReceiptTokens() }),
+      { wrapper: FreshSWRCache }
+    );
+    await waitFor(() => expect(result.current.mints.get("ShareMint")).toBe("UsdcMint"));
+    expect(result.current.names.get("ShareMint")).toBe("Steakhouse USDC");
+    expect(discovery).toHaveBeenCalledOnce();
+  });
+
+  it("leaves the holdings shelf's refresh on schedule when the receipt marks mount first", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const calledAt: number[] = [];
+      const discovery = vi.spyOn(earnDashboardClient, "discovery").mockImplementation(async () => {
+        calledAt.push(Date.now());
+        return {
+          strategies: [testEarnStrategy({ shareMint: "ShareMint" })],
+          total: 1,
+          page: 1,
+          pageSize: 100,
+        };
+      });
+      // One cache across both renders, as the dashboard keeps one per project.
+      const cache = new Map();
+      const dashboardCache = ({ children }: { children: ReactNode }) => (
+        <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => cache }}>{children}</SWRConfig>
+      );
+      // A receipt-token mark reads the shelf first; a second later the holdings view mounts too.
+      renderHook(() => useEarnReceiptDepositMints(), { wrapper: dashboardCache });
+      await waitFor(() => expect(discovery).toHaveBeenCalledOnce());
+      await act(() => vi.advanceTimersByTimeAsync(1_000));
+      const shelfMountedAt = Date.now();
+      renderHook(() => useEarnStrategies({ refreshIntervalMs: HOLDINGS_SHELF_REFRESH_MS }), {
+        wrapper: dashboardCache,
+      });
+      await act(() => vi.advanceTimersByTimeAsync(HOLDINGS_SHELF_REFRESH_MS));
+      // The shelf's poll read the catalogue again one refresh after it mounted.
+      await waitFor(() =>
+        expect(calledAt.some((at) => at >= shelfMountedAt + HOLDINGS_SHELF_REFRESH_MS)).toBe(true)
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops the receipt tokens when Earn turns off while the view stays mounted", async () => {
+    vi.spyOn(earnDashboardClient, "discovery").mockResolvedValue({
+      strategies: [testEarnStrategy({ shareMint: "ShareMint", depositMints: ["UsdcMint"] })],
+      total: 1,
+      page: 1,
+      pageSize: 100,
+    });
+    const { result, rerender } = renderHook(
+      () => ({ mints: useEarnReceiptDepositMints(), names: useEarnReceiptTokens() }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => new Map() }}>
+            {children}
+          </SWRConfig>
+        ),
+      }
+    );
+    await waitFor(() => expect(result.current.mints.get("ShareMint")).toBe("UsdcMint"));
+    workspace.earn = false;
+    rerender();
+    expect(result.current.mints.size).toBe(0);
+    expect(result.current.names.size).toBe(0);
   });
 });

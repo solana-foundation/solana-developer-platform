@@ -26,6 +26,15 @@ const OWNER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 const SOURCE = getBase58Decoder().decode(new Uint8Array(64).fill(1));
 const DESTINATION = getBase58Decoder().decode(new Uint8Array(64).fill(2));
 const INITIAL = getBase58Decoder().decode(new Uint8Array(64).fill(3));
+const RECEIPT_MISMATCHES = [
+  "recipient",
+  "program",
+  "balance_index",
+  "zero_credit",
+  "no_credit",
+  "older",
+  "same_slot",
+] as const;
 
 let sequence = 0;
 
@@ -152,8 +161,10 @@ async function scenario(direction: EarnMovementDirection) {
   const amount = purchase ? "2500000000" : "2490000";
   const decimals = purchase ? fund.decimals : 6;
   let destinationVisible = false;
+  let destinationSignature = DESTINATION;
   let destinationAtoms = amount;
   let destinationSlot = 42;
+  let balanceAccountIndex = 0;
   let hasRecipient = true;
   let hasProgram = true;
   let sourceVisible = true;
@@ -225,7 +236,7 @@ async function scenario(direction: EarnMovementDirection) {
                 slot: destinationSlot,
                 blockTime: 1790000000,
                 transaction: {
-                  signatures: [DESTINATION],
+                  signatures: [destinationSignature],
                   message: {
                     accountKeys: [
                       { pubkey: hasRecipient ? recipient : OWNER, signer: false, writable: true },
@@ -248,7 +259,7 @@ async function scenario(direction: EarnMovementDirection) {
                     ? creditVisible
                       ? [
                           {
-                            accountIndex: 0,
+                            accountIndex: balanceAccountIndex,
                             mint: tokenMint,
                             owner: ownerVisible ? OWNER : undefined,
                             uiTokenAmount: {
@@ -295,12 +306,11 @@ async function scenario(direction: EarnMovementDirection) {
     allowRetry,
     calls,
     rpcReads,
-    invalidate: (
-      mode: "recipient" | "program" | "zero_credit" | "no_credit" | "older" | "same_slot"
-    ) => {
+    invalidate: (mode: (typeof RECEIPT_MISMATCHES)[number]) => {
       destinationVisible = true;
       if (mode === "recipient") hasRecipient = false;
       if (mode === "program") hasProgram = false;
+      if (mode === "balance_index") balanceAccountIndex = 1;
       if (mode === "zero_credit") destinationAtoms = "0";
       if (mode === "no_credit") creditVisible = false;
       if (mode === "older") destinationSlot = 40;
@@ -329,8 +339,9 @@ async function scenario(direction: EarnMovementDirection) {
       destinationVisible = true;
       ownerVisible = false;
     },
-    deliver: () => {
+    deliver: (signature = DESTINATION) => {
       destinationVisible = true;
+      destinationSignature = signature;
       ownerVisible = true;
     },
     deliverAggregate: () => {
@@ -341,7 +352,7 @@ async function scenario(direction: EarnMovementDirection) {
 }
 
 describe("WisdomTree through shared provider reconciliation", () => {
-  it.each(["recipient", "program", "zero_credit", "no_credit", "older", "same_slot"] as const)(
+  it.each(RECEIPT_MISMATCHES)(
     "holds an immutable %s mismatch and stops provider and RPC reads",
     async (mode) => {
       const flow = await scenario("deposit");
@@ -363,6 +374,18 @@ describe("WisdomTree through shared provider reconciliation", () => {
     const flow = await scenario("deposit");
     flow.deliverWithoutOwner();
     await flow.poll();
+    expect(await flow.read()).toMatchObject({ status: "confirmed", settled_at: null });
+    expect((await flow.read())?.provider_data.providerSettlementHold).toBeUndefined();
+    await flow.allowRetry();
+    flow.deliver();
+    await flow.poll();
+    expect(await flow.read()).toMatchObject({ status: "finalized", shares_out: "2.5" });
+  });
+  it("retries a rejected destination signature without settling or holding the order", async () => {
+    const flow = await scenario("deposit");
+    flow.deliver(INITIAL);
+    await expect(flow.poll()).rejects.toThrow("Earn provider settlement reconciliation failed");
+    expect(flow.rpcReads).toEqual(["destination"]);
     expect(await flow.read()).toMatchObject({ status: "confirmed", settled_at: null });
     expect((await flow.read())?.provider_data.providerSettlementHold).toBeUndefined();
     await flow.allowRetry();

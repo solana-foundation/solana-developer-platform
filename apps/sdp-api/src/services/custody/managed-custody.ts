@@ -39,5 +39,5 @@ export async function managedSignerFactory(
   scope: ManagedScope
 ): Promise<WalletSignerFactory> {
   await assertManagedUseAdmitted(env, scope);
-  return createManagedSigner(env, scope.provider);
+  return createManagedSigner(env, scope.provider, scope.organizationId);
 }

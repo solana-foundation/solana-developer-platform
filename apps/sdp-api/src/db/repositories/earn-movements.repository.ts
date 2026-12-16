@@ -27,6 +27,7 @@ import {
 } from "@/db/client";
 import { sqlLiteralList } from "@/db/postgres-utils";
 import { conflict } from "@/lib/errors";
+import { CUSTOMER_ROUTE_MATCHES_POSITION_SQL } from "./earn-customer-routes.repository";
 import {
   claimSelectedEarnObservations,
   readEarnRecoveryObservations,
@@ -298,6 +299,7 @@ export interface EarnMovementsRepository {
   }): Promise<{ rows: EarnReadablePositionRow[]; hasMore: boolean }>;
   /** Wallet vault claims, exact-project scoped, newest first. */
   listWalletPositions(params: {
+    customerDepositRoutesOnly?: boolean;
     organizationId: string;
     projectId: string;
     environment: SdpEnvironment;
@@ -1178,6 +1180,14 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
 
     async listWalletPositions(params) {
       const beforeClause = params.before ? "AND (created_at, id) < (?, ?)" : "";
+      // A watch survives handoff as evidence of a preparation. Deposits in
+      // the ledger also qualify holdings opened before watches existed.
+      const customerClause = params.customerDepositRoutesOnly
+        ? `AND (EXISTS (SELECT 1 FROM earn_movements m
+                         WHERE m.position_id = earn_positions.id AND m.direction = 'deposit')
+                OR EXISTS (SELECT 1 FROM earn_customer_routes r
+                            WHERE ${CUSTOMER_ROUTE_MATCHES_POSITION_SQL}))`
+        : "";
       const ownerClause = params.ownerAddress ? "AND owner_address = ?" : "";
       const beforeValues = params.before ? [params.before.createdAt, params.before.id] : [];
       const ownerValues = params.ownerAddress ? [params.ownerAddress] : [];
@@ -1189,6 +1199,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                AND environment = ?
                AND owner_address IS NOT NULL
                AND ${VISIBLE_VAULT_POSITION_SQL}
+               ${customerClause}
                ${ownerClause}
                ${beforeClause}
              ORDER BY created_at DESC, id DESC

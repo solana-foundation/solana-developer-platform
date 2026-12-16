@@ -2,6 +2,7 @@ import {
   OPERATION_NETWORK_FEE_KIND,
   type Operation,
   operationResponseSchema,
+  operationsPageSchema,
 } from "@sdp/types/operations";
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { successResponseSchema, withOpenApi } from "./base";
@@ -10,6 +11,7 @@ import {
   EARN_EXAMPLE_IDS,
   EARN_EXAMPLE_VAULT,
   EARN_OWNER_ADDRESS_EXAMPLE,
+  EARN_POSITION_EXAMPLE,
   EARN_QUEUED_POSITION_EXAMPLE,
 } from "./earn-examples";
 
@@ -103,8 +105,14 @@ const DIRECT_EXIT = {
   settlement: "instant",
   estimatedSeconds: null,
   mechanism: "direct",
+  amount: { mint: USDC, value: EARN_POSITION_EXAMPLE.tokenValue },
+  minimum: null,
+} as const;
+
+const VEDA_DIRECT_EXIT = {
+  ...DIRECT_EXIT,
   amount: { mint: USDC, value: "25.81" },
-  minimum: { mint: USDC, value: "25.68" },
+  minimum: { mint: USDC, value: "25.78419" },
 } as const;
 
 const QUEUED_EXIT = {
@@ -119,13 +127,17 @@ const QUEUED_EXIT = {
   fillWindowSeconds: 259200,
 } as const;
 
-/** SDP prepared the instant exit itself and lists the queue as the alternative. */
+/** Withdraw all available shares from the funded Kamino position. */
 const WITHDRAWAL_PREPARED: Operation = {
   id: "op_b7e2d4a1-3c9f-4e6b-8a2d-6f1e3c5a7b90",
   kind: "earn.withdraw",
   status: "prepared",
   environment: "sandbox",
-  intent: { kind: "earn.withdraw", positionId: EARN_EXAMPLE_IDS.position, amount: { kind: "all" } },
+  intent: {
+    kind: "earn.withdraw",
+    positionId: EARN_POSITION_EXAMPLE.id,
+    amount: { kind: "all" },
+  },
   actionId: "opa_4e6a8c2b-9d1f-4a3e-b5c7-0e2a4c6e8a13",
   version: 1,
   nextAction: {
@@ -135,13 +147,13 @@ const WITHDRAWAL_PREPARED: Operation = {
     expiresAt: null,
   },
   terms: {
-    inputAmount: { mint: SHARES, value: "25.42" },
+    inputAmount: { mint: SHARES, value: EARN_POSITION_EXAMPLE.withdrawableShares },
     description: DIRECT_EXIT.label,
     expiresAt: null,
     estimate: DIRECT_EXIT.amount,
     minimum: DIRECT_EXIT.minimum,
     fees: [OWNER_NETWORK_FEE],
-    options: [DIRECT_EXIT, QUEUED_EXIT],
+    options: [DIRECT_EXIT],
     selectedOptionId: DIRECT_EXIT.id,
   },
   buildRef: {
@@ -157,26 +169,25 @@ const WITHDRAWAL_PREPARED: Operation = {
   updatedAt: "2026-11-21T09:30:00.000Z",
 };
 
-/** The same withdrawal from an SDP custody wallet: its signer signs, so the caller submits. */
-const WITHDRAWAL_PREPARED_CUSTODY: Operation = {
+/** A Veda custody withdrawal after refreshing from the direct exit to the queue. */
+const WITHDRAWAL_ROUTE_SWITCHED: Operation = {
   ...WITHDRAWAL_PREPARED,
   id: "op_5d1f3b7e-8a2c-4e9d-b6f0-1c3e5a7b9d24",
-  actionId: "opa_2c4e6a8b-0d1f-4b3a-95c7-e9a1b3d5f7c2",
-  nextAction: { type: "submit" },
-  canCancel: true,
-};
-
-/** That custody withdrawal, switched to the queue with refresh. */
-const WITHDRAWAL_ROUTE_SWITCHED: Operation = {
-  ...WITHDRAWAL_PREPARED_CUSTODY,
+  intent: {
+    kind: "earn.withdraw",
+    positionId: "earn_position_718dfebe-7eff-452e-941e-03f2d86c159d",
+    amount: { kind: "all" },
+  },
   actionId: "opa_8a0c2e4b-6d8f-4b1a-a3c5-7e9b1d3f5a77",
   version: 2,
+  nextAction: { type: "submit" },
   terms: {
     ...WITHDRAWAL_PREPARED.terms,
+    inputAmount: { mint: EARN_QUEUED_POSITION_EXAMPLE.shareMint, value: "25.42" },
     description: QUEUED_EXIT.label,
     estimate: QUEUED_EXIT.amount,
     minimum: QUEUED_EXIT.minimum,
-    options: [QUEUED_EXIT, DIRECT_EXIT],
+    options: [QUEUED_EXIT, VEDA_DIRECT_EXIT],
     selectedOptionId: QUEUED_EXIT.id,
   },
   buildRef: {
@@ -207,10 +218,6 @@ const WITHDRAWAL_ESCROW_EXPIRED: Operation = {
     positionId: EARN_QUEUED_POSITION_EXAMPLE.id,
     amount: { kind: "all" },
     route: "solver_queue",
-  },
-  terms: {
-    ...WITHDRAWAL_ROUTE_SWITCHED.terms,
-    inputAmount: { mint: EARN_QUEUED_POSITION_EXAMPLE.shareMint, value: "25.42" },
   },
   buildRef: {
     kind: "earn.queued_transaction",
@@ -250,7 +257,17 @@ export const EARN_OPERATION_EXAMPLES = {
   list: { operations: [WITHDRAWAL_ESCROW_EXPIRED, DEPOSIT_COMPLETED], nextCursor: null },
 } as const;
 
-/** The shared operation envelope, carrying one route's example. */
-export function operationResponseExample(operation: Operation) {
-  return successResponseSchema(withOpenApi(operationResponseSchema, { example: { operation } }));
+/** Describe the dashboard projection only on the internal contract. */
+export function operationResponseExample(
+  example: Operation | typeof EARN_OPERATION_EXAMPLES.list,
+  publicOnly: boolean
+) {
+  const description = publicOnly
+    ? undefined
+    : "API keys receive available quote details in terms. Dashboard sessions omit providerFee and minimumRemainingShares for compatibility with older tabs.";
+  if ("operations" in example)
+    return successResponseSchema(withOpenApi(operationsPageSchema, { example, description }));
+  return successResponseSchema(
+    withOpenApi(operationResponseSchema, { example: { operation: example }, description })
+  );
 }

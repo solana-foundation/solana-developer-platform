@@ -30,6 +30,7 @@ import {
   withWalletReceiptTokenNames,
 } from "@/lib/earn-receipt-tokens";
 import { explorerTxUrl } from "@/lib/explorer";
+import { formatListTokenAmount } from "@/lib/token-amount-format";
 import { useOpenRow } from "@/lib/use-open-row";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import { activityDisplayId, type IssuedTokensByMint } from "./wallet-detail.shared";
@@ -225,7 +226,7 @@ export function WalletActivityTable({
                   >
                     {row.amount ? (
                       <span className="inline-flex max-w-full items-center justify-end gap-1.5">
-                        <span className="truncate">{`${sign}${row.amount}${token ? ` ${token}` : ""}`}</span>
+                        <span className="truncate">{`${sign}${formatListTokenAmount(row.amount, locale, token || undefined)}`}</span>
                         <UnknownMintBadge
                           mint={row.mint}
                           issued={Boolean(row.mint && row.mint in issued)}

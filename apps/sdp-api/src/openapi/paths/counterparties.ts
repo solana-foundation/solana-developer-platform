@@ -66,7 +66,7 @@ export function registerCounterpartyPaths(registry: OpenAPIRegistry) {
     summary: "Create counterparty",
     operationId: "createCounterparty",
     description:
-      "Creates a counterparty. If externalId is provided, it must be unique within the organization.",
+      "Creates a counterparty. If supplied, `externalId` must be unique within the organization.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,
@@ -91,7 +91,7 @@ export function registerCounterpartyPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: COUNTERPARTY_GROUPS.profiles,
     summary: "Get counterparty",
     operationId: "getCounterparty",
-    description: "Gets counterparty details by id.",
+    description: "Returns a counterparty by ID.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -114,8 +114,7 @@ export function registerCounterpartyPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: COUNTERPARTY_GROUPS.profiles,
     summary: "Update counterparty",
     operationId: "updateCounterparty",
-    description:
-      "Updates counterparty attributes. At least one field must be provided. Use null on externalId to clear it.",
+    description: "Updates one or more counterparty fields. Set `externalId` to `null` to clear it.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,
@@ -144,7 +143,7 @@ export function registerCounterpartyPaths(registry: OpenAPIRegistry) {
     summary: "Get counterparty ramp requirements",
     operationId: "getCounterpartyRequirements",
     description:
-      "Evaluates whether a counterparty is ready to create a quote with the selected ramp provider and returns any fields or provider-hosted actions still required.",
+      "Returns missing fields and provider steps required to request a ramp quote for this counterparty.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -169,7 +168,7 @@ export function registerCounterpartyPaths(registry: OpenAPIRegistry) {
     summary: "Archive counterparty",
     operationId: "archiveCounterparty",
     description:
-      "Archives a counterparty and its active accounts and provider links atomically. Archived counterparties are hidden from default lists. New transfers and batches cannot use those accounts. Recurring payments pause before their next new collection; work already in flight keeps its recovery path.",
+      "Archives the counterparty, active accounts and provider links together. This blocks new transfers and batches. Recurring payments pause before the next collection. In-flight payments can still settle.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,
@@ -192,8 +191,7 @@ export function registerCounterpartyPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: COUNTERPARTY_GROUPS.accounts,
     summary: "List counterparty accounts",
     operationId: "listCounterpartyAccounts",
-    description:
-      "Lists payment accounts for a counterparty. Crypto-wallet accounts can be used by payment flows that send funds to a counterparty wallet.",
+    description: "Lists a counterparty's payment accounts, including wallets you can pay.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -218,7 +216,7 @@ export function registerCounterpartyPaths(registry: OpenAPIRegistry) {
     summary: "List counterparty provider accounts",
     operationId: "listCounterpartyProviderAccounts",
     description:
-      "Lists provider-owned fiat payout accounts for a counterparty. Provider details are fetched just in time and account numbers are returned only as last-four digits.",
+      "Lists the counterparty's fiat payout accounts from the provider. Only the last four digits of each account number are visible.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: z.object({
@@ -243,7 +241,7 @@ export function registerCounterpartyPaths(registry: OpenAPIRegistry) {
     summary: "Create counterparty account",
     operationId: "createCounterpartyAccount",
     description:
-      'Creates a payment account for a counterparty. For accountKind "crypto_wallet", details.network must be "solana" and details.address must be a Solana wallet address. A counterparty holds one active account per network and address: an address already on one of its active accounts answers 409 `CONFLICT` ("This address is already on this counterparty"). An archived account does not count, so re-adding its address creates a new account.',
+      "Adds a payment account to a counterparty. For `crypto_wallet`, use `solana` as the network and supply a Solana address. You can reuse an archived account's address.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,
@@ -260,7 +258,9 @@ export function registerCounterpartyPaths(registry: OpenAPIRegistry) {
         description: "Counterparty account created",
         content: jsonContent(counterpartyAccountResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500], {
+        409: "This counterparty already has an active account with the same network and address.",
+      }),
     },
   });
 
@@ -271,7 +271,7 @@ export function registerCounterpartyPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: COUNTERPARTY_GROUPS.accounts,
     summary: "Get counterparty account",
     operationId: "getCounterpartyAccount",
-    description: "Gets a counterparty payment account by id.",
+    description: "Returns a counterparty's payment account by ID.",
     security: [{ apiKeyAuth: [] }],
     request: {
       params: counterpartyAccountPathParamsSchema,
@@ -293,7 +293,7 @@ export function registerCounterpartyPaths(registry: OpenAPIRegistry) {
     summary: "Update counterparty account",
     operationId: "updateCounterpartyAccount",
     description:
-      "Updates a counterparty payment account. At least one field must be provided. Changing details to an address already on another of the counterparty's active accounts answers 409 `CONFLICT`. A recurring payment pays only the address it recorded when it was created. After you change the address of an account a recurring payment pays, activating that schedule answers `409`, and an active one pauses at its next collection with `pausedReason` `destination_unavailable`; cancel it and create a new one for the new address.",
+      "Updates one or more fields on a counterparty's payment account. To pay a new address, cancel any recurring payments to the old address and create new schedules.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,
@@ -308,7 +308,9 @@ export function registerCounterpartyPaths(registry: OpenAPIRegistry) {
         description: "Counterparty account updated",
         content: jsonContent(counterpartyAccountResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 422, 500], {
+        409: "This counterparty already has an active account with the same network and address.",
+      }),
     },
   });
 
@@ -319,8 +321,7 @@ export function registerCounterpartyPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: COUNTERPARTY_GROUPS.accounts,
     summary: "Archive counterparty account",
     operationId: "archiveCounterpartyAccount",
-    description:
-      "Archives a counterparty payment account. Archived accounts are hidden from default lists.",
+    description: "Archives a payment account and hides it from default lists.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,

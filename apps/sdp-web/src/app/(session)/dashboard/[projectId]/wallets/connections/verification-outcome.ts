@@ -1,13 +1,14 @@
 import type { CustodyConnectionCompletion } from "./connection-detail.data";
 
 /**
- * The six ways a credential check can end badly, kept apart because the user's
+ * The ways a credential check can end badly, kept apart because the user's
  * next move differs in every one. Collapsing them — the obvious temptation,
  * since four of them arrive as the same HTTP shape — would tell someone whose
  * request actually succeeded that it failed.
  */
 export type CustodyOutcomeKind =
   | "invalid_credentials"
+  | "already_connected"
   | "account_mismatch"
   | "temporary"
   | "conflict"
@@ -47,6 +48,12 @@ const OUTCOMES: Record<CustodyOutcomeKind, CustodyOutcome> = {
     actions: ["enter_credentials_again", "cancel_setup"],
     retryable: true,
   },
+  already_connected: {
+    kind: "already_connected",
+    tone: "danger",
+    actions: ["enter_credentials_again"],
+    retryable: false,
+  },
   account_mismatch: {
     kind: "account_mismatch",
     tone: "danger",
@@ -81,17 +88,13 @@ const OUTCOMES: Record<CustodyOutcomeKind, CustodyOutcome> = {
   },
 };
 
-/**
- * Codes the API reports on a completion or a rotation. `provider_account_*`
- * are two spellings of one situation — the credentials work, but they open a
- * different Privy account than the one this connection is bound to.
- */
 function outcomeForCode(code: string | undefined): CustodyOutcomeKind | null {
   switch (code) {
     case "invalid_credentials":
       return "invalid_credentials";
-    case "provider_account_mismatch":
     case "provider_account_already_connected":
+      return "already_connected";
+    case "provider_account_mismatch":
       return "account_mismatch";
     case "wallet_conflict":
       return "wallet_conflict";

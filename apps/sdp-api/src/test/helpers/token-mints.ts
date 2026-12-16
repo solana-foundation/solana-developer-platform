@@ -92,6 +92,27 @@ export function scaledUiAmountConfig(scale: {
 }
 
 /**
+ * A `TransferFeeConfig` extension charging the same fee before and after its schedule switch.
+ *
+ * @param fee.transferFeeBasisPoints - The fee rate.
+ * @param fee.maximumFee - The cap on one transfer's fee, in base units.
+ * @returns The extension, for {@link StubMint.extensions}.
+ */
+export function transferFeeConfig(fee: {
+  transferFeeBasisPoints: number;
+  maximumFee: bigint;
+}): ExtensionArgs {
+  const schedule = { epoch: 0n, ...fee };
+  return extension("TransferFeeConfig", {
+    transferFeeConfigAuthority: SCALED_UI_AMOUNT_AUTHORITY,
+    withdrawWithheldAuthority: SCALED_UI_AMOUNT_AUTHORITY,
+    withheldAmount: 0n,
+    olderTransferFee: schedule,
+    newerTransferFee: schedule,
+  });
+}
+
+/**
  * A base64 `getAccountInfo` result for a Token-2022 or legacy SPL Token mint, encoded by its
  * owning program's own mint encoder.
  *

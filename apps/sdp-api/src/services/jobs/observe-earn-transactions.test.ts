@@ -231,20 +231,28 @@ function queuedEvents(
   ];
 }
 
-function answerQueuedTransaction() {
-  rpc.answer("getTransaction", {
-    slot: 50,
-    blockTime: 1_700_000_000,
-    transaction: { message: { accountKeys: [], instructions: [] }, signatures: [] },
-    meta: {
-      err: null,
-      logMessages: ["provider-authenticated-event"],
-      fee: 5_000,
-      preBalances: [],
-      postBalances: [],
-      preTokenBalances: [],
-      postTokenBalances: [],
-    },
+function answerQueuedTransaction(onRead?: () => void) {
+  rpc.respond("getTransaction", ({ params }) => {
+    onRead?.();
+    return {
+      result: {
+        slot: 50,
+        blockTime: 1_700_000_000,
+        transaction: {
+          message: { accountKeys: [], instructions: [] },
+          signatures: [String(params[0])],
+        },
+        meta: {
+          err: null,
+          logMessages: ["provider-authenticated-event"],
+          fee: 5_000,
+          preBalances: [],
+          postBalances: [],
+          preTokenBalances: [],
+          postTokenBalances: [],
+        },
+      },
+    };
   });
 }
 
@@ -773,25 +781,7 @@ describe("shared Earn transaction observation", () => {
     const startedAt = Date.now();
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(startedAt);
-    rpc.respond("getTransaction", () => {
-      vi.setSystemTime(startedAt + 4_001);
-      return {
-        result: {
-          slot: 50,
-          blockTime: 1_700_000_000,
-          transaction: { message: { accountKeys: [], instructions: [] }, signatures: [] },
-          meta: {
-            err: null,
-            logMessages: ["provider-authenticated-event"],
-            fee: 5_000,
-            preBalances: [],
-            postBalances: [],
-            preTokenBalances: [],
-            postTokenBalances: [],
-          },
-        },
-      };
-    });
+    answerQueuedTransaction(() => vi.setSystemTime(startedAt + 4_001));
     await observe();
     expect(
       (

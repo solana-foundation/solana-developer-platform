@@ -1,13 +1,12 @@
 ---
 module: earn
 title: Embedded Yield
-description: Add yield to your app. Customers sign every deposit and withdrawal in their own wallets.
+description: Let a connected wallet sign Earn deposits and withdrawals in your app.
 breadcrumbParent: /docs/earn
 ---
 
-With Embedded Yield, customers browse strategies, deposit from their own
-wallets and track their balances inside your app. Your backend makes the SDP
-calls.
+Use your own wallet or let people connect theirs to browse strategies,
+deposit and track balances in your app.
 Run the [offline quickstart example](https://github.com/solana-foundation/solana-developer-platform/tree/main/examples/earn-quickstart)
 for a single deposit or the [Northstar Bank example](https://github.com/solana-foundation/solana-developer-platform/tree/main/examples/embedded-yield-bank)
 for devnet deposits and withdrawals in a Next.js app.
@@ -15,67 +14,64 @@ for devnet deposits and withdrawals in a Next.js app.
 ## Who does what
 
 - **Your backend** keeps the project's Earn Execute API key out of the browser
-  and makes every Earn call. Authenticate each customer and
-  [verify their wallet](/docs/earn/concepts#one-integration-many-customers).
+  and makes every Earn call. For a multi-user app, authenticate each user and
+  [verify their wallet](/docs/earn/concepts#one-integration-many-wallets).
   Before you return data or act on a `positionId` or `operationId`, check that
-  it belongs to one of that customer's verified wallets.
-- **Your app** connects the customer's wallet (Privy, Wallet Standard or any
-  other), shows the terms and asks the wallet to sign.
+  it belongs to one of that user's verified wallets.
+- **Your app** connects a wallet (Privy, Wallet Standard or another option), shows the terms and asks the wallet to sign.
 - **SDP** builds each transaction, checks the signed one, broadcasts it and
   tracks it until it settles.
 
-On production, SDP checks deposits against the jurisdiction your organization
-declared, not each customer's. Screening your own customers for a provider's
-eligibility rules stays your responsibility. A strategy your organization's
-jurisdiction doesn't admit shows `depositUnavailableReason: region_unavailable`
-in discovery; see [deposit availability](/docs/earn/strategies#pick-one-that-accepts-deposits).
+## Before you accept deposits
 
-If SDP configures a [deposit limit](/docs/earn/deposits#prepare) for your
-project, confirm the funding mints and rolling window during onboarding. All
-API keys in the project share the allowance.
-
-Mainnet strategies must also meet SDP's [$10M minimum vault size](/docs/earn/strategies#minimum-mainnet-vault-size)
-using the latest stored provider-reported USD TVL. Missing, invalid or
-out-of-date TVL refuses new deposits: a figure counts for 15 minutes on the
-five-minute metrics refresh and 2 hours otherwise. Devnet test vaults are exempt, and withdrawals do not
-check this deposit floor.
-
-Check [deposit limits](/docs/earn/deposits#prepare) and
-[withdrawal limits](/docs/earn/withdrawals#withdrawal-limits) when preparing
-each transaction. Show the customer the reason if the amount is refused.
+- Check the [strategy's availability](/docs/earn/strategies#pick-one-that-accepts-deposits).
+  Mainnet has a [$10 million minimum vault size](/docs/earn/strategies#minimum-mainnet-vault-size).
+- Check investor eligibility with the issuer. SDP checks the organization's
+  declared jurisdiction separately.
+- Confirm any [project limits](/docs/earn/deposits#project-limits) by funding
+  mint and rolling window. All keys in a project share the allowance.
 
 ## The flow
 
 1. List strategies with `GET /v1/earn/discovery` and show the ones that accept
    deposits.
-2. Prepare the deposit with the customer's wallet as `source.ownerAddress`.
+2. Prepare the deposit with the signing wallet's address as `source.ownerAddress`.
    If you get `409 CONFLICT` with `details.reason` set to `deposit_ineligible`,
    wait until [wallet eligibility](/docs/earn/integration-details#provider-eligibility)
    changes before retrying.
 3. Show the [deposit terms](/docs/earn/deposits#review). Include the network fee
    and payer from `terms.fees` when quoted, plus any amounts in `terms.swap`.
-   Have the wallet sign `nextAction.transaction` and submit it.
+   Show estimated shares and the provider fee separately. Only a
+   `terms.providerFee.value` of `"0"` means no provider fee. A missing fee
+   means the charge is unknown.
+   Have the wallet sign `nextAction.transaction` unchanged. Your backend
+   submits the signed transaction to SDP.
 4. Poll the operation until it's `completed`, `failed` or `cancelled`. Once
-   it's `completed`, show the customer's positions from
+   it's `completed`, show the wallet's positions from
    `GET /v1/earn/positions?ownerAddress=...`.
 
-Withdrawals follow the same steps with a `positionId`. SDP prepares the best
-open route, instant when it can be. To offer a customer a queued withdrawal
-instead, [take another route](/docs/earn/withdrawals#take-another-route).
-Once submitted, show its [request state and dates](/docs/earn/withdrawals#track-a-queued-request)
-from the operation. Before you handle retries, refresh or cancellation, read
-[integration details](/docs/earn/integration-details).
+For [withdrawals](/docs/earn/withdrawals), use the position's `id`. Review
+the route and [limits](/docs/earn/withdrawals#withdrawal-limits). If
+`nextAction.type` is `select_option`, ask the signer to choose a route
+before signing. A recovery returns assets without a payout.
+
+Show `terms.estimate` as estimated proceeds. It already accounts for any
+quoted `terms.providerFee` or queue discount. After delivery, show the
+verified `result.settledAmount` or leave the payout unknown if it's `null`.
+Keep token amounts as decimal strings.
+
+For a queued withdrawal, show the [request state and dates](/docs/earn/withdrawals#track-a-queued-request).
+Track it until settlement. [Check the original operation](/docs/earn/integration-details#retries-and-idempotency)
+before retrying an uncertain submission.
 
 ## Server requests
 
-In your project's API Keys, grant **Execute** under **Earn** (`earn.execute`).
-It includes Earn Read access. Set `SDP_API_KEY` on your backend and use the API
-URL for your project. For deposits, use your strategy ID, the customer's
-wallet address and a funding mint the strategy accepts. Use that same wallet
-address to read balances and take the withdrawal's position ID from that
-response.
-Follow the [quickstart](/docs/earn/quickstart) to review, sign and submit
-the prepared operations.
+Grant `earn.execute` on your project API key. It includes Earn Read.
+Keep `SDP_API_KEY` on the backend and use the API URL for your project.
+
+Use the same wallet address for the deposit and balance read. Take the
+withdrawal's `positionId` from that response. The [quickstart](/docs/earn/quickstart)
+shows how to sign and submit.
 
 ### Deposits
 

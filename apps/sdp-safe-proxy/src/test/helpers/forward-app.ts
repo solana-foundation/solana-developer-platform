@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import type { TestContext } from "node:test";
+import { CUSTODY_MODES } from "@sdp/types/custody";
 import type { SdpReleaseChannel } from "@sdp/types/release-channels";
 import { SAFE_PROXY_CALLERS, type SafeProxyCaller } from "@sdp/types/safe-proxy";
 import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
@@ -53,10 +54,12 @@ const LogLine = z.strictObject({
   event: z.string(),
   severity: z.string(),
   request_id: z.string(),
+  organization_id: z.string().nullable(),
   caller: z.enum(SAFE_PROXY_CALLERS).nullable(),
   provider: providerSchema.nullable(),
   cluster: z.enum(SOLANA_CLUSTERS).nullable(),
   endpoint: z.string().nullable(),
+  custody_mode: z.enum(CUSTODY_MODES).nullable(),
   resource: z.record(z.string(), z.string()).nullable(),
   credential_id: z.string().nullable(),
   credential_version: z.number().nullable(),
@@ -89,6 +92,7 @@ export interface ForwardRequest {
 }
 
 export interface ForwardAppOptions {
+  isReady?: AppDependencies["isReady"];
   answer?: (call: ProviderCall) => Response | Promise<Response>;
   caller?: AppDependencies["caller"];
   keys?: JWTVerifyGetKey;
@@ -151,7 +155,7 @@ export function createForwardApp(t: TestContext, options: ForwardAppOptions = {}
   }
 
   const app = createApp({
-    isReady: () => true,
+    isReady: options.isReady ?? (() => true),
     caller:
       options.caller ??
       googleCaller({

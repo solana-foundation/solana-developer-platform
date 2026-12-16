@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { getTranslations } from "@/i18n/server";
-import { readApiErrorMessage } from "@/lib/api-error";
+import { parseErrorMessage } from "@/lib/api-error";
+import { apiErrorReason } from "@/lib/idempotency";
 import { createSdpApiClient, requestProjectHref } from "@/lib/sdp-api";
 
 interface SafeProviderCredential {
@@ -59,31 +60,29 @@ export type PrivyByokSubmitResult =
   | { status: "invalid"; message: string }
   | { status: "error"; message: string };
 
-function extractApiMessage(error: unknown): { status: number | null; message: string } {
+function extractApiMessage(error: unknown) {
   const raw = error instanceof Error ? error.message : String(error);
   const match = /^SDP API request failed \((\d+)\):\s*([\s\S]*)$/.exec(raw.trim());
-  if (!match) {
-    return { status: null, message: raw };
-  }
-  let message = match[2] ?? "";
-  try {
-    const json: unknown = JSON.parse(message);
-    const apiMessage = readApiErrorMessage(json);
-    if (apiMessage) {
-      message = apiMessage;
-    }
-  } catch {}
-  return { status: Number.parseInt(match[1] ?? "", 10), message };
+  if (!match) return { status: null, message: raw, reason: null };
+  const status = Number.parseInt(match[1] ?? "", 10);
+  const body = match[2] ?? "";
+  return {
+    status,
+    message: body ? parseErrorMessage(body) : "",
+    reason: status === 409 ? apiErrorReason(body) : null,
+  };
 }
 
-function completionFailureMessage(
+function failedCompletion(
+  connectionId: string,
   code: string | undefined,
   t: Awaited<ReturnType<typeof getTranslations>>
-): string {
-  if (code === "provider_account_already_connected") {
-    return t("DashboardCustody.byokAccountAlreadyConnected");
-  }
-  return t("DashboardCustody.byokInvalidCredentials");
+): PrivyByokSubmitResult {
+  const message =
+    code === "provider_account_already_connected"
+      ? t("DashboardCustody.byokAccountOrVaultAlreadyConnected")
+      : t("DashboardCustody.byokInvalidCredentials");
+  return { status: "failed", message, connectionId };
 }
 
 async function runCompletion(connectionId: string): Promise<PrivyByokSubmitResult> {
@@ -97,10 +96,11 @@ async function runCompletion(connectionId: string): Promise<PrivyByokSubmitResul
       { method: "POST", body: JSON.stringify({}) }
     );
   } catch (error) {
-    // A definite refusal answers the same way on every re-run, so selling it
-    // as "checking again is safe" would trap the user in a loop; surface it as
-    // terminal with the server's explanation instead.
-    const { status, message } = extractApiMessage(error);
+    const { status, message, reason } = extractApiMessage(error);
+    // A duplicate settles the attempt before returning 409. Replays return the saved failure.
+    if (status === 409 && reason === "provider_account_already_connected") {
+      return failedCompletion(connectionId, reason, t);
+    }
     if (status !== null && status >= 400 && status < 500 && status !== 408 && status !== 429) {
       if (status === 404) {
         // The connection no longer exists server-side, so a fresh submission
@@ -141,11 +141,7 @@ async function runCompletion(connectionId: string): Promise<PrivyByokSubmitResul
     // The completion conclusively rejected the credential. The failed
     // connection survives and blocks fresh submissions, but accepts
     // replacement credentials — keep its id so the retry can replace.
-    return {
-      status: "failed",
-      message: completionFailureMessage(result.completion.code, t),
-      connectionId,
-    };
+    return failedCompletion(connectionId, result.completion.code, t);
   }
   // `retry_unknown` and a still-`running` completion both settle by running
   // the completion again once the current attempt's lease clears.

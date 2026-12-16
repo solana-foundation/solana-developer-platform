@@ -2,7 +2,7 @@
 
 import { decimalStringFromNumber, multiplyDecimalAmounts } from "@sdp/payments/decimal";
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
-import type { EarnCorePosition } from "@sdp/types/earn-core";
+import type { EarnCorePosition, EarnCoreStrategy } from "@sdp/types/earn-core";
 import { assertNever, type PaymentsDashboardWallet } from "@sdp/types/payments";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -26,8 +26,17 @@ import { earnDashboardClient } from "@/lib/earn-dashboard-client";
 
 const EMPTY: ReadonlyMap<string, string> = new Map();
 const NO_HOLDINGS: ReadonlyMap<string, EarnReceiptHolding> = new Map();
+const NO_QUOTES: ReadonlyMap<string, number> = new Map();
 /** The API's page ceiling: one custody wallet's holdings almost always fit in one page. */
 const WALLET_HOLDINGS_PAGE_SIZE = 100;
+
+/**
+ * Whether Earn runs here, so receipt tokens can be valued: a surface reads anything only to
+ * value them (another wallet's quotes) behind this.
+ */
+export function useEarnValuationOpen(): boolean {
+  return useEarnOpenProjectId() !== null;
+}
 
 /** Whether this deployment and organization run Earn, so its reads may be made. */
 function useEarnOpenProjectId(): string | null {
@@ -56,8 +65,46 @@ export function receiptTokensFromStrategies(
   return tokens;
 }
 
-async function readReceiptTokens(): Promise<ReadonlyMap<string, string>> {
-  return receiptTokensFromStrategies(await fetchEarnStrategies());
+/**
+ * The deposit token behind each receipt token, keyed by share mint: the strategy's one deposit
+ * mint. A strategy that takes several has no single token to stand for its shares and is
+ * skipped, as is one without a share mint; the first strategy for a mint wins.
+ *
+ * @param strategies - Discovery's strategies, in order.
+ * @returns Each share mint mapped to its strategy's deposit mint.
+ */
+export function receiptDepositMintsFromStrategies(
+  strategies: readonly { shareMint?: string; depositMints: readonly string[] }[]
+): ReadonlyMap<string, string> {
+  const mints = new Map<string, string>();
+  const seen = new Set<string>();
+  for (const strategy of strategies) {
+    if (!strategy.shareMint || seen.has(strategy.shareMint)) continue;
+    seen.add(strategy.shareMint);
+    const [depositMint, ...others] = strategy.depositMints;
+    if (depositMint && others.length === 0) mints.set(strategy.shareMint, depositMint);
+  }
+  return mints;
+}
+
+/**
+ * Discovery's strategies for the current project, read once for every receipt-token hook. It
+ * shares the default shelf read with `useEarnStrategies` (same key and fetcher), so an Earn page
+ * and the receipt-token marks it draws fetch the catalogue once. Unlike that hook it reads only
+ * where Earn runs. The dashboard scopes the SWR cache per project, so the key needs no project.
+ */
+function useReceiptStrategies(): readonly EarnCoreStrategy[] | undefined {
+  const projectId = useEarnOpenProjectId();
+  const key = projectId ? earnQueryKeys.strategies({ cluster: "environment-default" }) : null;
+  // The options match `useEarnStrategies` and leave dedupe at the dashboard default: a longer
+  // window on this shared key would swallow the holdings shelf's five-minute refresh when this
+  // hook mounts first.
+  const { data } = useSWR(key, () => fetchEarnStrategies(), {
+    keepPreviousData: true,
+    revalidateOnFocus: false,
+  });
+  // `keepPreviousData` would keep the last catalogue after Earn turns off; drop it with the key.
+  return key === null ? undefined : data;
 }
 
 /**
@@ -73,14 +120,26 @@ async function readReceiptTokens(): Promise<ReadonlyMap<string, string>> {
  * @returns Receipt-token mints mapped to their strategy's name.
  */
 export function useEarnReceiptTokens(): ReadonlyMap<string, string> {
-  const projectId = useEarnOpenProjectId();
-  const key = projectId ? earnQueryKeys.receiptTokens(projectId) : null;
-  const { data } = useSWR(key, readReceiptTokens, {
-    revalidateOnFocus: false,
-    dedupingInterval: 10 * 60_000,
-    shouldRetryOnError: false,
-  });
-  return data ?? EMPTY;
+  const strategies = useReceiptStrategies();
+  return useMemo(
+    () => (strategies ? receiptTokensFromStrategies(strategies) : EMPTY),
+    [strategies]
+  );
+}
+
+/**
+ * The deposit token behind each of SDP's Earn receipt tokens, so a receipt token wears its
+ * deposit token's mark as Earn's own pages show a position. Read and emptied as
+ * {@link useEarnReceiptTokens} is.
+ *
+ * @returns Receipt-token mints mapped to their strategy's deposit mint.
+ */
+export function useEarnReceiptDepositMints(): ReadonlyMap<string, string> {
+  const strategies = useReceiptStrategies();
+  return useMemo(
+    () => (strategies ? receiptDepositMintsFromStrategies(strategies) : EMPTY),
+    [strategies]
+  );
 }
 
 /**
@@ -223,18 +282,23 @@ export function receiptHoldingValue(
  *
  * @param balances - The wallet's balances.
  * @param holdings - From {@link useWalletEarnHoldings}.
+ * @param quotes - Market prices by mint read alongside these balances (another wallet's rows in
+ * the same read), for a deposit token this list does not hold. A quote, never an assumed $1.
  * @returns The balances, with `usdValue` set on the receipt tokens it can state.
  */
 export function withReceiptHoldingValues(
   balances: readonly CustodyWalletTokenBalance[],
-  holdings: ReadonlyMap<string, EarnReceiptHolding>
+  holdings: ReadonlyMap<string, EarnReceiptHolding>,
+  quotes: ReadonlyMap<string, number> = NO_QUOTES
 ): CustodyWalletTokenBalance[] {
   return balances.map((balance) => {
     if (typeof balance.usdValue === "number") return balance;
     const holding = holdings.get(balance.mint);
     const value = receiptHoldingValue(holding, balance.uiAmount);
     if (value === undefined || holding === undefined) return balance;
-    const unitPrice = balances.find((row) => row.mint === holding.tokenMint)?.usdPrice;
+    const unitPrice =
+      balances.find((row) => row.mint === holding.tokenMint)?.usdPrice ??
+      quotes.get(holding.tokenMint);
     if (typeof unitPrice !== "number" || !Number.isFinite(unitPrice)) return balance;
     // `receiptHoldingValue` vouched for `value` as a decimal, and the price is finite. The
     // product is exact; it turns into a number only for the display total.
@@ -403,16 +467,15 @@ export function useProjectEarnHoldings(
   balances: readonly CustodyWalletTokenBalance[],
   wallets: readonly Pick<PaymentsDashboardWallet, "id" | "publicKey">[]
 ): ReadonlyMap<string, EarnReceiptHolding> {
+  return useProjectEarnHoldingsRead(balances, wallets).holdings;
+}
+
+function useProjectEarnHoldingsRead(
+  balances: readonly CustodyWalletTokenBalance[],
+  wallets: readonly Pick<PaymentsDashboardWallet, "id" | "publicKey">[]
+): EarnHoldingsRead {
   const projectId = useEarnOpenProjectId();
-  const unpricedMints = [
-    ...new Set(
-      balances
-        .filter((balance) => isHeldBalance(balance) && resolveUsdBalanceValue(balance) === null)
-        .map((balance) => balance.mint)
-    ),
-  ]
-    .sort()
-    .join(",");
+  const unpricedMints = unpricedMintsSignature(balances);
   const walletAddresses = useMemo(
     () => new Map(wallets.map((wallet) => [wallet.id, wallet.publicKey])),
     [wallets]
@@ -422,7 +485,7 @@ export function useProjectEarnHoldings(
       projectReceiptHoldingsFromPositions(positions, walletAddresses),
     [walletAddresses]
   );
-  return useEarnHoldings(
+  return useEarnHoldingsRead(
     projectId && unpricedMints ? earnQueryKeys.projectHoldings(projectId, unpricedMints) : null,
     readProjectWalletPositions,
     toHoldings,
@@ -430,7 +493,143 @@ export function useProjectEarnHoldings(
   );
 }
 
+/** Balances with their Earn receipt tokens valued, for a dollar total. */
+export interface ValuedBalances {
+  /** The balances, each receipt token SDP can value carrying its `usdValue`. */
+  balances: CustodyWalletTokenBalance[];
+  /**
+   * The first holdings read is in flight: the total would leave the receipt tokens out and
+   * then jump when they land, so a surface holds its figure until this clears. A failed read
+   * clears it, leaving the tokens out of the total, as without Earn.
+   */
+  valuing: boolean;
+}
+
+/**
+ * The project's aggregate balances with its Earn receipt tokens valued, as the Overview and
+ * Payments show them: one read of the project's positions, made only while some held token has
+ * no price.
+ *
+ * @param balances - The project's aggregate balances.
+ * @param wallets - The project's custody wallets, whose addresses tell positions apart.
+ * @returns The valued balances, and whether their first valuation is still reading.
+ */
+export function useProjectValuedBalances(
+  balances: readonly CustodyWalletTokenBalance[],
+  wallets: readonly Pick<PaymentsDashboardWallet, "id" | "publicKey">[]
+): ValuedBalances {
+  const { holdings, pending } = useProjectEarnHoldingsRead(balances, wallets);
+  return { balances: withReceiptHoldingValues(balances, holdings), valuing: pending };
+}
+
+/**
+ * One custody wallet's balances with its Earn receipt tokens valued, as its card on Wallets
+ * shows them and its own Overview does: the wallet's positions, read only while it holds a
+ * token with no price, through the key the wallet's page reads.
+ *
+ * @param custodyWalletId - The custody wallet's id (`cwlt_…`), which Earn positions name.
+ * @param balances - The wallet's balances.
+ * @returns The valued balances, and whether their first valuation is still reading.
+ */
+export function useWalletValuedBalances(
+  custodyWalletId: string,
+  balances: readonly CustodyWalletTokenBalance[],
+  quotes: ReadonlyMap<string, number> = NO_QUOTES
+): ValuedBalances {
+  const projectId = useEarnOpenProjectId();
+  const unpricedMints = unpricedMintsSignature(balances);
+  const { holdings, pending, revalidate } = useEarnHoldingsRead(
+    projectId && unpricedMints ? earnQueryKeys.walletHoldings(projectId, custodyWalletId) : null,
+    () => readWalletPositions(custodyWalletId),
+    receiptHoldingsFromPositions,
+    balances
+  );
+  // The key is the wallet's, shared with its page, so a new receipt token (a first deposit into
+  // another strategy) does not change it: read again when the unpriced tokens change, as the
+  // project's read does through its key.
+  const readFor = useRef(unpricedMints);
+  useEffect(() => {
+    const previous = readFor.current;
+    readFor.current = unpricedMints;
+    if (previous !== "" && unpricedMints !== "" && previous !== unpricedMints) void revalidate();
+  }, [unpricedMints, revalidate]);
+  return { balances: withReceiptHoldingValues(balances, holdings, quotes), valuing: pending };
+}
+
+/**
+ * Market prices by mint from balances read together (every wallet's, in one read), so a wallet
+ * that deposited all of a token can value its receipt tokens at the quote another wallet's row
+ * carries, as the project's aggregate does.
+ *
+ * @param balancesByWallet - Each wallet's balances from the one read.
+ * @returns Each priced mint mapped to its quoted USD price.
+ */
+export function marketQuotes(
+  balancesByWallet: Readonly<Record<string, readonly CustodyWalletTokenBalance[]>> | undefined
+): ReadonlyMap<string, number> {
+  const quotes = new Map<string, number>();
+  for (const balances of Object.values(balancesByWallet ?? {})) {
+    for (const balance of balances) {
+      if (typeof balance.usdPrice === "number" && Number.isFinite(balance.usdPrice)) {
+        quotes.set(balance.mint, balance.usdPrice);
+      }
+    }
+  }
+  return quotes;
+}
+
+/**
+ * Whether a held token with no price has no holding that values it at its current shares: a
+ * new receipt token, or a top-up whose share count the holdings have not read yet.
+ */
+function valuesShortOf(
+  balances: readonly CustodyWalletTokenBalance[] | undefined,
+  holdings: ReadonlyMap<string, EarnReceiptHolding>
+): boolean {
+  return (balances ?? []).some(
+    (balance) =>
+      isHeldBalance(balance) &&
+      resolveUsdBalanceValue(balance) === null &&
+      receiptHoldingValue(holdings.get(balance.mint), balance.uiAmount) === undefined
+  );
+}
+
+/** Whether anything held has no price, so a valuation (receipt tokens) may still add to it. */
+export function hasUnpricedHoldings(balances: readonly CustodyWalletTokenBalance[]): boolean {
+  return unpricedMintsSignature(balances) !== "";
+}
+
+/** The held tokens with no price, sorted and joined: empty when every holding is priced. */
+function unpricedMintsSignature(balances: readonly CustodyWalletTokenBalance[]): string {
+  return [
+    ...new Set(
+      balances
+        .filter((balance) => isHeldBalance(balance) && resolveUsdBalanceValue(balance) === null)
+        .map((balance) => balance.mint)
+    ),
+  ]
+    .sort()
+    .join(",");
+}
+
+interface EarnHoldingsRead {
+  holdings: ReadonlyMap<string, EarnReceiptHolding>;
+  /** A read is keyed and has neither answered nor failed yet. */
+  pending: boolean;
+  /** Reads the holdings again; resolves when that read settles. */
+  revalidate: () => Promise<void>;
+}
+
 function useEarnHoldings(
+  key: Parameters<typeof useEarnHoldingsRead>[0],
+  read: () => Promise<EarnCorePosition[]>,
+  toHoldings: (positions: EarnCorePosition[]) => ReadonlyMap<string, EarnReceiptHolding>,
+  balances: readonly CustodyWalletTokenBalance[] | undefined
+): ReadonlyMap<string, EarnReceiptHolding> {
+  return useEarnHoldingsRead(key, read, toHoldings, balances).holdings;
+}
+
+function useEarnHoldingsRead(
   key:
     | ReturnType<typeof earnQueryKeys.walletHoldings>
     | ReturnType<typeof earnQueryKeys.projectHoldings>
@@ -438,13 +637,16 @@ function useEarnHoldings(
   read: () => Promise<EarnCorePosition[]>,
   toHoldings: (positions: EarnCorePosition[]) => ReadonlyMap<string, EarnReceiptHolding>,
   balances: readonly CustodyWalletTokenBalance[] | undefined
-): ReadonlyMap<string, EarnReceiptHolding> {
+): EarnHoldingsRead {
   const [failed, setFailed] = useState(false);
-  const { data, error, mutate } = useSWR(key, read, {
+  const { data, error, isValidating, mutate } = useSWR(key, read, {
     // Off while reads succeed: a share change reads again instead. After a failed read,
     // coming back to the tab tries again, so a value lost to an outage returns.
     revalidateOnFocus: failed,
     shouldRetryOnError: false,
+    // The dashboard keeps the last key's data while a new key reads; here that is another set
+    // of mints' valuation, which would let a short total show while the new set reads.
+    keepPreviousData: false,
   });
   // Kept in step during render, so the next render passes SWR the focus option for this state.
   if (failed !== (error !== undefined)) setFailed(error !== undefined);
@@ -462,14 +664,31 @@ function useEarnHoldings(
     balances ?? [],
     cachedHoldings
   );
-  const revalidatedFor = useRef("");
+  const revalidate = useCallback(async () => {
+    await mutate();
+  }, [mutate]);
+  // The stale signature the last re-read answered for. State, not a ref, so the render that first
+  // sees a new mismatch already holds the total, before the effect starts its read.
+  const [revalidatedFor, setRevalidatedFor] = useState("");
   useEffect(() => {
-    const previous = revalidatedFor.current;
-    if (stale === previous) return;
-    revalidatedFor.current = stale;
+    if (stale === revalidatedFor) return;
+    setRevalidatedFor(stale);
     // A first failure records the balances it failed on; only a later change reads again.
-    if (stale === "" || (previous === "" && stale.startsWith(UNREAD_SIGNATURE))) return;
+    if (stale === "" || (revalidatedFor === "" && stale.startsWith(UNREAD_SIGNATURE))) return;
     void mutate();
-  }, [stale, mutate]);
-  return holdings;
+  }, [stale, revalidatedFor, mutate]);
+  // A mismatch no read has answered yet; one a read answered and left unmatched (shares in a
+  // pending withdrawal) stops holding once that read lands.
+  const rereadDue = stale !== "" && stale !== revalidatedFor;
+  return {
+    holdings,
+    // Also while a read is due or on its way for a token the holdings do not value at its
+    // current shares (a new receipt token, or a top-up), so the total never shows short of it.
+    pending:
+      key !== null &&
+      error === undefined &&
+      (data === undefined ||
+        ((rereadDue || isValidating) && valuesShortOf(balances, cachedHoldings))),
+    revalidate,
+  };
 }

@@ -3,7 +3,7 @@ import {
   blockhash,
   type GetTransactionApiResponseJsonParsed,
   lamports,
-  type Signature,
+  signature,
   type TokenBalance,
   type TransactionError,
 } from "@solana/kit";
@@ -15,8 +15,9 @@ export type JsonParsedTransactionMeta = NonNullable<JsonParsedTransactionRespons
 export type JsonParsedInstruction =
   JsonParsedTransactionResponse["transaction"]["message"]["instructions"][number];
 
-const FIXTURE_SIGNATURE =
-  "5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW" as Signature;
+export const FIXTURE_SIGNATURE = signature(
+  "5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW"
+);
 
 const FIXTURE_FEE_PAYER = address("US517G5965aydkZ46HS38QLi7UQiSojurfbQfKCELFx");
 

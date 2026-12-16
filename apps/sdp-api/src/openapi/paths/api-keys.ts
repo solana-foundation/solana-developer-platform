@@ -46,7 +46,7 @@ export function registerApiKeyPaths(registry: OpenAPIRegistry) {
     tags: ["API Keys"],
     summary: "Create API key",
     operationId: "createApiKey",
-    description: "Creates a new API key. The full key is returned once.",
+    description: "Creates an API key. Save the full key now. You can only see it once.",
     security: [{ clerkBearerAuth: [] }],
     request: {
       body: {
@@ -69,7 +69,7 @@ export function registerApiKeyPaths(registry: OpenAPIRegistry) {
     tags: ["API Keys"],
     summary: "Get API key",
     operationId: "getApiKey",
-    description: "Gets API key details by id.",
+    description: "Returns an API key's details by ID.",
     security: [{ clerkBearerAuth: [] }],
     request: {
       params: z.object({
@@ -91,7 +91,7 @@ export function registerApiKeyPaths(registry: OpenAPIRegistry) {
     tags: ["API Keys"],
     summary: "Update API key",
     operationId: "updateApiKey",
-    description: "Updates API key attributes. Use null to clear optional fields.",
+    description: "Updates an API key. Set an optional field to `null` to clear it.",
     security: [{ clerkBearerAuth: [] }],
     request: {
       params: z.object({
@@ -117,7 +117,8 @@ export function registerApiKeyPaths(registry: OpenAPIRegistry) {
     tags: ["API Keys"],
     summary: "Rotate API key",
     operationId: "rotateApiKey",
-    description: "Rotates an API key and returns the new key plus the old key grace period.",
+    description:
+      "Creates a replacement API key and deactivates the old key immediately. Save the new secret now. You can only read it once.",
     security: [{ clerkBearerAuth: [] }],
     request: {
       params: z.object({
@@ -144,7 +145,7 @@ export function registerApiKeyPaths(registry: OpenAPIRegistry) {
     summary: "Deactivate API key",
     operationId: "revokeApiKey",
     description:
-      "Deactivates (soft deletes) an API key and invalidates it immediately. Recurring payments the key activated keep collecting: a schedule outlives the key that set it up. If the key may be compromised, set `cancelRecurringPayments` to cancel them as well.",
+      "Deactivates an API key immediately. Recurring payments it activated keep running unless you set `cancelRecurringPayments`.",
     security: [{ clerkBearerAuth: [] }],
     request: {
       params: z.object({

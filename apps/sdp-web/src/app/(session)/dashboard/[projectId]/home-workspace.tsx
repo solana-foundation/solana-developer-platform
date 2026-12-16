@@ -6,6 +6,7 @@ import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { Badge } from "@sdp/ui/badge";
 import { Button } from "@sdp/ui/button";
+import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { StatusText } from "@sdp/ui/status-text";
 import { TableCell } from "@sdp/ui/table";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@sdp/ui/tooltip";
@@ -22,6 +23,7 @@ import { ReadOnlyEmptyNote } from "@/components/read-only-empty-note";
 import { TokenMark } from "@/components/token-mark";
 import { ActionTile } from "@/components/ui/action-tile";
 import { UnknownMintBadge } from "@/components/unknown-mint-badge";
+import { UsdTotal } from "@/components/usd-count-up";
 import { useCanWrite, useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
@@ -34,11 +36,11 @@ import {
 import { formatDateTime } from "@/lib/date-format";
 import {
   useEarnReceiptTokens,
-  useProjectEarnHoldings,
-  withReceiptHoldingValues,
+  useProjectValuedBalances,
   withReceiptTokenNames,
 } from "@/lib/earn-receipt-tokens";
 import { explorerAddressUrl, explorerTxUrl } from "@/lib/explorer";
+import { formatListTokenAmount } from "@/lib/token-amount-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import { formatRelativeTime } from "./activity-format-utils";
@@ -60,8 +62,6 @@ import { payLineKey } from "./payments/payments-command-center.utils";
 import {
   balanceTokenLabel,
   formatCurrencyAmount,
-  formatDisplayAmount,
-  formatTokenAmount,
   normalizeAggregateBalances,
   resolveTokenByMint,
   resolveTotalBalance,
@@ -225,6 +225,110 @@ function volumeCensusEntry(
 }
 
 /**
+ * The top holdings' rows while their Earn positions are valued: the same 52px pitch, so the
+ * census below stays put when the rows arrive, which may reorder once each one has its value.
+ */
+function BalanceRowsPlaceholder({ count }: { count: number }) {
+  return (
+    <ul aria-hidden="true" className="mt-8 space-y-2">
+      {Array.from({ length: count }, (_, index) => index).map((index) => (
+        <li key={index} className="flex min-w-0 items-center gap-4 py-1">
+          <SkeletonBlock className="size-9 shrink-0 rounded-full" />
+          <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <SkeletonBlock className="h-3.5 w-36 max-w-full" />
+            <SkeletonBlock className="h-3 w-24 max-w-full" />
+          </span>
+          <SkeletonBlock className="h-3.5 w-16 shrink-0" />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+type OverviewRowsState = "valuing" | "rows" | "empty";
+
+/** What the rows under the total show: placeholders while Earn positions value, the rows, or nothing. */
+function overviewRowsState(valuing: boolean, rowCount: number): OverviewRowsState {
+  if (rowCount === 0) return "empty";
+  return valuing ? "valuing" : "rows";
+}
+
+function OverviewBalanceRows({
+  state,
+  rows: topBalances,
+  issuedTokensByMint,
+  receiptTokens,
+}: {
+  state: OverviewRowsState;
+  rows: CustodyWalletTokenBalance[];
+  issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
+  receiptTokens: ReadonlyMap<string, string>;
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const href = useProjectHref();
+  switch (state) {
+    case "empty":
+      return null;
+    case "valuing":
+      return <BalanceRowsPlaceholder count={topBalances.length} />;
+    case "rows":
+      return (
+        // 52px rows: a 36px mark beside a 16px name over its 14px amount, 8px apart.
+        <ul className="mt-8 space-y-2">
+          {topBalances.map((balance) => {
+            const resolved = resolveTokenByMint(
+              balance.mint,
+              issuedTokensByMint,
+              receiptTokens.get(balance.mint) ?? balance.token
+            );
+            const label = balanceTokenLabel(resolved.tokenName);
+            const usdValue = resolveUsdBalanceValue(balance);
+            return (
+              <li key={`${balance.token}-${balance.mint}`}>
+                <Link
+                  href={href(tokenActivityHref(balance.mint))}
+                  className="-mx-2 flex min-w-0 items-center gap-4 rounded-control px-2 py-1 transition-colors hover:bg-fill-subtle focus-visible:outline-2 focus-visible:-outline-offset-2"
+                >
+                  <TokenMark
+                    mint={resolved.mint}
+                    symbol={resolved.tokenName}
+                    logoUrl={resolved.metadataImageUrl}
+                    size="lg"
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="truncate text-field text-primary" title={resolved.tokenName}>
+                        {label}
+                      </span>
+                      {resolved.tokenId ? (
+                        <Badge variant="outline" className="shrink-0">
+                          {t("Shared.SharedComponents.sdpMintedToken")}
+                        </Badge>
+                      ) : null}
+                      <UnknownMintBadge mint={balance.mint} issued={Boolean(resolved.tokenId)} />
+                    </span>
+                    <span className="block text-body text-secondary tabular-nums">
+                      {formatListTokenAmount(balance.uiAmount, locale)}
+                    </span>
+                  </span>
+                  {usdValue === null ? null : (
+                    <span className="shrink-0 text-field text-primary tabular-nums">
+                      {formatCurrencyAmount(usdValue, locale)}
+                    </span>
+                  )}
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      );
+    default:
+      return assertNever(state);
+  }
+}
+
+/**
  * The populated left column, the same grammar as the Payments overview: the total at 40px, the
  * top holdings on 52px rows, and a census of wallets and tokens over today's volume.
  */
@@ -232,6 +336,7 @@ function BalanceSummary({
   totalBalance,
   totalBalanceError,
   stale,
+  valuing,
   hasPricedValue,
   balances,
   walletCount,
@@ -243,6 +348,8 @@ function BalanceSummary({
   totalBalanceError: string | null;
   /** The last re-read failed: the figures are the last good read, dimmed as on wallet cards. */
   stale: boolean;
+  /** Earn positions are still being valued: the total and its rows hold until they land. */
+  valuing: boolean;
   hasPricedValue: boolean;
   balances: CustodyWalletTokenBalance[];
   walletCount: number;
@@ -306,13 +413,20 @@ function BalanceSummary({
           </p>
           <p className="mt-2 text-body text-error">{totalBalanceError}</p>
         </>
-      ) : hasPricedValue ? (
+      ) : valuing || hasPricedValue ? (
+        // While positions are valued the total holds its place, even when receipt tokens are
+        // the only holding and nothing is priced yet.
+
         <p
           className={`mt-1 flex items-center gap-2 text-amount font-medium tabular-nums ${stale ? "text-muted" : "text-primary"}`}
         >
-          {formatCurrencyAmount(totalBalance, locale)}
+          <UsdTotal
+            value={totalBalance}
+            pending={valuing}
+            pendingLabel={t("Shared.SharedComponents.loading")}
+          />
           {stale ? <span className="sr-only"> {t("DashboardCustody.stale")}</span> : null}
-          <UnpricedHoldingsHint balances={balances} />
+          {valuing ? null : <UnpricedHoldingsHint balances={balances} />}
         </p>
       ) : (
         // Holding only unpriced tokens (an organization's own issuance) has no dollar total;
@@ -326,55 +440,21 @@ function BalanceSummary({
           </p>
         </>
       )}
+      <OverviewBalanceRows
+        state={overviewRowsState(valuing, topBalances.length)}
+        rows={topBalances}
+        issuedTokensByMint={issuedTokensByMint}
+        receiptTokens={receiptTokens}
+      />
       {topBalances.length > 0 ? (
-        // 52px rows: a 36px mark beside a 16px name over its 14px amount, 8px apart.
-        <ul className="mt-8 space-y-2">
-          {topBalances.map((balance) => {
-            const resolved = resolveTokenByMint(
-              balance.mint,
-              issuedTokensByMint,
-              receiptTokens.get(balance.mint) ?? balance.token
-            );
-            const label = balanceTokenLabel(resolved.tokenName);
-            const usdValue = resolveUsdBalanceValue(balance);
-            return (
-              <li key={`${balance.token}-${balance.mint}`}>
-                <Link
-                  href={href(tokenActivityHref(balance.mint))}
-                  className="-mx-2 flex min-w-0 items-center gap-4 rounded-control px-2 py-1 transition-colors hover:bg-fill-subtle focus-visible:outline-2 focus-visible:-outline-offset-2"
-                >
-                  <TokenMark
-                    mint={resolved.mint}
-                    symbol={resolved.tokenName}
-                    logoUrl={resolved.metadataImageUrl}
-                    size="lg"
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span className="truncate text-field text-primary" title={resolved.tokenName}>
-                        {label}
-                      </span>
-                      {resolved.tokenId ? (
-                        <Badge variant="outline" className="shrink-0">
-                          {t("Shared.SharedComponents.sdpMintedToken")}
-                        </Badge>
-                      ) : null}
-                      <UnknownMintBadge mint={balance.mint} issued={Boolean(resolved.tokenId)} />
-                    </span>
-                    <span className="block text-body text-secondary tabular-nums">
-                      {formatTokenAmount(balance.uiAmount, locale)}
-                    </span>
-                  </span>
-                  {usdValue === null ? null : (
-                    <span className="shrink-0 text-field text-primary tabular-nums">
-                      {formatCurrencyAmount(usdValue, locale)}
-                    </span>
-                  )}
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
+        // The list shows the largest few; every holding, with its share, is on the Holdings page.
+        <Link
+          href={href("/dashboard/tokens")}
+          className="mt-4 inline-block text-body text-secondary underline-offset-4 hover:text-primary hover:underline"
+          data-overview-view-holdings
+        >
+          {t("Shared.homeWorkspace.viewAllHoldings")}
+        </Link>
       ) : null}
       <div className="mt-9 border-t border-border-default pt-6">
         {/*
@@ -478,7 +558,7 @@ function activityAmountLabel(
       missing: true,
     };
   }
-  return { text: formatDisplayAmount(row.amount, "", locale).trim(), missing: false };
+  return { text: formatListTokenAmount(row.amount, locale), missing: false };
 }
 
 function RecentActivity({
@@ -681,21 +761,26 @@ function useHomeActivity(
 
 /**
  * The Overview's balance column, kept current (`useHomeBalances`), with Earn receipt tokens
- * counted at their deposit-token value, as on each wallet's Overview: the API totals what it
- * priced, and the positions are added once their read lands.
+ * counted at their deposit-token value, as on Payments and each wallet: the API totals what it
+ * priced, and `valuing` holds the column until the positions read lands, so the total appears
+ * once, whole.
  */
 function useOverviewBalances(
   server: HomeBalances,
   readAtMs: number | null,
   wallets: PaymentsDashboardWallet[]
-): HomeBalances & { stale: boolean } {
+): HomeBalances & { stale: boolean; valuing: boolean } {
   // A failed server read leaves the count unknown; keep reading until one lands.
   const keepCurrent = server.walletCount > 0 || server.totalBalanceError !== null;
   const read = useHomeBalances(server, keepCurrent ? readAtMs : null);
-  const receiptHoldings = useProjectEarnHoldings(read.balances, wallets);
-  if (receiptHoldings.size === 0) return read;
-  const balances = withReceiptHoldingValues(read.balances, receiptHoldings);
-  return { ...read, balances, totalBalance: resolveTotalBalance(balances) };
+  const { balances, valuing } = useProjectValuedBalances(read.balances, wallets);
+  const valued = balances.some((balance, index) => balance !== read.balances[index]);
+  return {
+    ...read,
+    balances,
+    totalBalance: valued ? resolveTotalBalance(balances) : read.totalBalance,
+    valuing,
+  };
 }
 
 /**
@@ -710,11 +795,8 @@ export function HomeWorkspace({
   balancesReadAtMs,
   ...serverBalances
 }: HomeWorkspaceProps) {
-  const { totalBalance, totalBalanceError, balances, walletCount, stale } = useOverviewBalances(
-    serverBalances,
-    balancesReadAtMs,
-    wallets
-  );
+  const { totalBalance, totalBalanceError, balances, walletCount, stale, valuing } =
+    useOverviewBalances(serverBalances, balancesReadAtMs, wallets);
   const { dashboardAccess, flags } = useDashboardWorkspace();
   const { capabilities } = dashboardAccess;
   const heroState = resolveHomeHeroState({
@@ -799,6 +881,7 @@ export function HomeWorkspace({
             totalBalance={totalBalance}
             totalBalanceError={totalBalanceError}
             stale={stale}
+            valuing={valuing}
             hasPricedValue={heroState.kind === "populated" ? heroState.hasPricedValue : true}
             balances={balances}
             walletCount={walletCount}

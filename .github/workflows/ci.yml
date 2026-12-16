@@ -659,6 +659,7 @@ jobs:
             -e SAFE_PROXY_AUDIENCE=https://safe-proxy.invalid \
             -e SAFE_PROXY_API_CALLER=api@example.iam.gserviceaccount.com \
             -e SAFE_PROXY_CRON_CALLER=cron@example.iam.gserviceaccount.com \
+            -e SAFE_PROXY_ALLOWED_CLUSTERS=devnet \
             -e SAFE_PROXY_MAX_TOKEN_AGE_SECONDS=300 \
             -e GCP_SECRET_MANAGER_PROJECT_ID=another-project \
             -e GCP_SECRET_MANAGER_SECRET_PREFIX=sdp-provider-credentials \
@@ -680,6 +681,7 @@ jobs:
             -e SAFE_PROXY_AUDIENCE=https://safe-proxy.invalid \
             -e SAFE_PROXY_API_CALLER=api@example.iam.gserviceaccount.com \
             -e SAFE_PROXY_CRON_CALLER=cron@example.iam.gserviceaccount.com \
+            -e SAFE_PROXY_ALLOWED_CLUSTERS=devnet \
             -e SAFE_PROXY_MAX_TOKEN_AGE_SECONDS=300 \
             -e GCP_SECRET_MANAGER_PROJECT_ID=sdp-ci-project \
             -e GCP_SECRET_MANAGER_SECRET_PREFIX=sdp-provider-credentials \

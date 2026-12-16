@@ -163,7 +163,11 @@ curl -X POST https://sdp-api.solana.com/v1/issuance/tokens/tok_abc123/seize/exec
   }'
 ```
 
-An optional `signingCustodyWalletId` must control the current permanent delegate. The destination must pass the token's access list: on an allowlist token it must be listed (`403 NOT_ON_TOKEN_ALLOWLIST`), and on a blocklist token it must not be (`403 ON_TOKEN_BLOCKLIST`).
+If you set `signingCustodyWalletId`, it must control the current permanent
+delegate. Check the destination against the token's access list.
+
+- A missing allowlist entry returns `403 NOT_ON_TOKEN_ALLOWLIST`.
+- A matching blocklist entry returns `403 ON_TOKEN_BLOCKLIST`.
 
 </Tab>
 </Tabs>
