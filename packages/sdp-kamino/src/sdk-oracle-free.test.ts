@@ -5,6 +5,7 @@ import { kaminoClusterConfig } from "./programs";
 import {
   buildKaminoDepositPlan,
   buildKaminoWithdrawPlan,
+  quoteKaminoDeposit,
   quoteKaminoWithdraw,
   readKaminoPosition,
 } from "./sdk";
@@ -123,6 +124,7 @@ vi.mock("./rpc", () => ({
 function integer(value: number) {
   return {
     gt: () => false,
+    gtn: (other: number) => value > other,
     isZero: () => value === 0,
     lt: () => false,
     toNumber: () => value,
@@ -202,6 +204,51 @@ beforeEach(() => {
 });
 
 describe("oracle-free Kamino SDK execution", () => {
+  it("refuses a deposit quote when an allocated reserve is missing", async () => {
+    mocks.fetchReserveStates.mockResolvedValue([null]);
+    await expect(
+      quoteKaminoDeposit(runtime, { amount: "7", vault: VAULT, slot: 123n })
+    ).rejects.toMatchObject({ code: "VAULT_UNREADABLE" });
+  });
+
+  it("counts only active reserves in the charge included in a 7 USDC deposit", async () => {
+    const allocation = (reserve: Address, weight: number, cap: number) => ({
+      reserve,
+      ctokenAllocation: integer(0),
+      targetAllocationWeight: integer(weight),
+      tokenAllocationCap: integer(cap),
+    });
+    const vaultAllocationStrategy = [
+      allocation(RESERVE, 1, 1),
+      allocation(LENDING_MARKET, 1, 1),
+      allocation(DEPOSIT_MINT, 0, 1),
+      allocation(VAULT, 1, 0),
+    ];
+    mocks.getState.mockResolvedValue({
+      ...state,
+      sharesIssued: integer(11_791_371_108_081),
+      tokenAvailable: integer(12_624_111_081_183),
+      vaultAllocationStrategy,
+      minDepositAmount: integer(0),
+      depositCap: integer(0),
+      crankFundFeePerReserve: integer(2),
+      rewardInfo: {
+        rewardPerSecond: integer(0),
+        lastIssuanceTs: integer(0),
+        rewardsAvailable: integer(0),
+      },
+    });
+    mocks.fetchReserveStates.mockResolvedValue(vaultAllocationStrategy.map(() => reserveState));
+    await expect(
+      quoteKaminoDeposit(runtime, { amount: "7", vault: VAULT, slot: 123n })
+    ).resolves.toEqual({
+      sharesOut: "6.538246",
+      shareDecimals: 6,
+      providerFee: "0.000004",
+      issues: [],
+    });
+  });
+
   it("executes the pinned SDK deposit builder with state-only reserves", async () => {
     const plan = await buildKaminoDepositPlan(runtime, { amount: "1", owner, vault: VAULT });
 
@@ -266,6 +313,13 @@ describe("oracle-free Kamino SDK execution", () => {
         .filter((shares) => shares !== null);
     }
 
+    it("does not quote a zero vault penalty without the global config", async () => {
+      mocks.fetchGlobalConfig.mockResolvedValue(null);
+      await expect(quoteKaminoWithdraw(mainnet, input)).rejects.toMatchObject({
+        code: "VAULT_UNREADABLE",
+      });
+    });
+
     it("charges one fee and checks one minimum when a reserve tops up one idle atom", async () => {
       mocks.getState.mockResolvedValue({
         ...state,
@@ -282,6 +336,52 @@ describe("oracle-free Kamino SDK execution", () => {
       await expect(quoteKaminoWithdraw(mainnet, input)).resolves.toEqual({
         assetsOut: "3.999",
         assetDecimals: 6,
+        providerFee: "0.001",
+        minimumRemainingShares: "0.002001",
+        issues: [],
+      });
+    });
+
+    it("rounds a percentage fee up on the floored gross amount", async () => {
+      mocks.getState.mockResolvedValue({
+        ...state,
+        sharesIssued: integer(2_000_000),
+        tokenAvailable: integer(3_000_000),
+        minWithdrawAmount: integer(1_000),
+        withdrawalPenaltyBps: "25",
+      });
+      mocks.fetchGlobalConfig.mockResolvedValue({
+        withdrawalPenaltyLamports: "1",
+        withdrawalPenaltyBps: "0",
+      });
+      await expect(quoteKaminoWithdraw(mainnet, { ...input, shares: "1.000001" })).resolves.toEqual(
+        {
+          assetsOut: "1.49625",
+          assetDecimals: 6,
+          providerFee: "0.003751",
+          minimumRemainingShares: "0.00067",
+          issues: [],
+        }
+      );
+    });
+
+    it("charges a flat fee once for each reserve redemption", async () => {
+      mocks.getState.mockResolvedValue({
+        ...state,
+        minWithdrawAmount: integer(0),
+        sharesIssued: integer(6_000_000),
+        tokenAvailable: integer(0),
+        vaultAllocationStrategy: [
+          { ctokenAllocation: integer(3_000_000), reserve: RESERVE },
+          { ctokenAllocation: integer(3_000_000), reserve: LENDING_MARKET },
+        ],
+        withdrawalPenaltyLamports: "1000",
+      });
+      mocks.fetchReserveStates.mockResolvedValue([reserveState, reserveState]);
+      expect(await redemptions()).toHaveLength(2);
+      await expect(quoteKaminoWithdraw(mainnet, input)).resolves.toMatchObject({
+        providerFee: "0.002",
+        minimumRemainingShares: "0.001001",
         issues: [],
       });
     });
@@ -295,6 +395,8 @@ describe("oracle-free Kamino SDK execution", () => {
         second: 3_031_404,
         burns: [3_999_008n, 992n],
         assetsOut: "4.039595",
+        providerFee: "0.000405",
+        minimumRemainingShares: "0.000993",
         issues: [],
       },
       {
@@ -302,11 +404,13 @@ describe("oracle-free Kamino SDK execution", () => {
         second: 3_061_408,
         burns: [3_999_018n, 982n],
         assetsOut: "4.07959",
+        providerFee: undefined,
+        minimumRemainingShares: undefined,
         issues: [{ code: "BELOW_MINIMUM_WITHDRAWAL" }],
       },
     ])(
       "reprices split withdrawals after the first burn ($first)",
-      async ({ first, second, burns, assetsOut, issues }) => {
+      async ({ first, second, burns, assetsOut, providerFee, minimumRemainingShares, issues }) => {
         mocks.getState.mockResolvedValue({
           ...state,
           minWithdrawAmount: integer(1_000),
@@ -321,10 +425,10 @@ describe("oracle-free Kamino SDK execution", () => {
         });
         mocks.fetchReserveStates.mockResolvedValue([reserveState, reserveState]);
         expect(await redemptions()).toEqual(burns);
-        await expect(quoteKaminoWithdraw(mainnet, input)).resolves.toMatchObject({
-          assetsOut,
-          issues,
-        });
+        const quote = await quoteKaminoWithdraw(mainnet, input);
+        expect(quote).toMatchObject({ assetsOut, issues });
+        expect(quote.providerFee).toBe(providerFee);
+        expect(quote.minimumRemainingShares).toBe(minimumRemainingShares);
       }
     );
   });

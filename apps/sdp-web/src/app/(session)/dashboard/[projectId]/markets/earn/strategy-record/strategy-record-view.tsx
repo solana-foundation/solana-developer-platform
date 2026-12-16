@@ -27,7 +27,6 @@ import {
   EARN_DEPOSIT_AVAILABILITY_HINTS,
   earnDepositAvailabilityLabel,
   earnProviderLabel,
-  formatPositionAmount,
   formatProviderApy,
   formatShareAmount,
   formatSignedPositionAmount,
@@ -53,6 +52,7 @@ import {
   preloadEarnWithdrawSection,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-section-preload";
 import { earnStrategyAsset } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
+import { useEarnSubmissionsMoving } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-submissions";
 import type { EarnVaultParRedemptionSource } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
 import { isOpenVaultPosition } from "@/app/(session)/dashboard/[projectId]/markets/earn/holdings/holdings-allocation";
 import {
@@ -711,6 +711,12 @@ function StrategyRecordBody({
   const holdingsLoading = holdings.kind === "loading";
   const openVerb = sectionToggle(section);
   const sectionOpen = section !== null;
+  // A deposit or withdrawal this tab submitted, while SDP moves it: its verb spins.
+  const {
+    deposit: depositMoving,
+    withdraw: withdrawMoving,
+    redeem: redeemMoving,
+  } = useEarnSubmissionsMoving(strategy.id, positionIds);
   const actions = useMemo(() => {
     if (!canWrite) return undefined;
     // The actions show with the record, and closed to deposits they wait on the holdings for a
@@ -720,18 +726,22 @@ function StrategyRecordBody({
       <StrategyRecordActions
         canDeposit={canDeposit}
         closedReason={canDeposit ? undefined : recordClosedReason(availability, strategy, t)}
+        depositMoving={depositMoving}
         exits={exits}
         onToggle={toggle}
         open={openVerb}
         pending={sectionPending}
         sectionOpen={sectionOpen}
         withdrawing={withdrawing}
+        redeemMoving={redeemMoving}
+        withdrawMoving={withdrawMoving}
       />
     );
   }, [
     availability,
     canDeposit,
     canWrite,
+    depositMoving,
     exits,
     holdingsLoading,
     openVerb,
@@ -742,6 +752,8 @@ function StrategyRecordBody({
     t,
     toggle,
     withdrawing,
+    withdrawMoving,
+    redeemMoving,
   ]);
   usePreloadSections(canWrite && ready);
 
@@ -931,21 +943,27 @@ function RecordActionSection({
  * the project holds the strategy, Redeem where it holds a par intermediate, and Deposit while the
  * strategy takes deposits, else why it takes none. Each opens its section under the band and
  * closes it pressed again; Deposit steps back to an outline while any section is open. All wait
- * while the open section has a request in flight.
+ * while the open section has a request in flight, and a verb spins while SDP moves the work this
+ * tab submitted with it (the design's busy Depositing and Withdrawing; ours keeps its words).
  */
 function StrategyRecordActions({
   canDeposit,
   closedReason,
+  depositMoving,
   exits,
   onToggle,
   open,
   pending,
   sectionOpen,
   withdrawing,
+  withdrawMoving,
+  redeemMoving,
 }: {
   canDeposit: boolean;
   /** Why the strategy takes no deposit: the band's word, and its sentence behind the (i). */
   closedReason: { label: string; hint: string } | undefined;
+  /** SDP is moving a deposit this tab submitted into the strategy. */
+  depositMoving: boolean;
   exits: readonly StrategyRecordExit[];
   onToggle: (verb: RecordToggle) => void;
   /** The verb whose section is open. */
@@ -955,6 +973,9 @@ function StrategyRecordActions({
   /** Whether any section is open, Get shares back included. */
   sectionOpen: boolean;
   withdrawing: boolean;
+  /** SDP is moving a withdrawal this tab submitted from one of the strategy's positions. */
+  withdrawMoving: boolean;
+  redeemMoving: boolean;
 }) {
   const t = useTranslations();
   const redeems = exits.some(({ parSource }) => parSource === "intermediate");
@@ -964,12 +985,12 @@ function StrategyRecordActions({
   return (
     <div className="flex items-center gap-2">
       {redeems ? (
-        <RecordToggleButton {...toggle} verb="redeem">
+        <RecordToggleButton {...toggle} loading={redeemMoving} verb="redeem">
           {t("DashboardMarkets.treasury.redeemIntermediate")}
         </RecordToggleButton>
       ) : null}
       {withdraws ? (
-        <RecordToggleButton {...toggle} verb="withdraw">
+        <RecordToggleButton {...toggle} loading={withdrawMoving} verb="withdraw">
           {t(
             withdrawing
               ? "DashboardMarkets.treasury.withdrawMore"
@@ -978,7 +999,12 @@ function StrategyRecordActions({
         </RecordToggleButton>
       ) : null}
       {canDeposit ? (
-        <RecordToggleButton {...toggle} primary={!sectionOpen} verb="deposit">
+        <RecordToggleButton
+          {...toggle}
+          loading={depositMoving}
+          primary={!sectionOpen}
+          verb="deposit"
+        >
           {t("DashboardMarkets.treasury.deposit")}
         </RecordToggleButton>
       ) : closedReason ? (
@@ -998,6 +1024,7 @@ function StrategyRecordActions({
 /** One header verb, pressed while its section is open. */
 function RecordToggleButton({
   children,
+  loading = false,
   onToggle,
   open,
   pending,
@@ -1005,6 +1032,8 @@ function RecordToggleButton({
   verb,
 }: {
   children: ReactNode;
+  /** SDP is moving the work this verb submitted. */
+  loading?: boolean;
   onToggle: (verb: RecordToggle) => void;
   open: RecordToggle | undefined;
   /** The open section has a request in flight. */
@@ -1021,6 +1050,7 @@ function RecordToggleButton({
       className={cn(HEADER_ACTION_SIZE_CLASS, "aria-pressed:bg-fill-subtle")}
       data-earn-action-toggle={verb}
       disabled={pending}
+      loading={loading}
       onClick={() => onToggle(verb)}
       onFocus={preload}
       onPointerEnter={preload}
@@ -1225,7 +1255,8 @@ function ApyFact({
 }
 
 const HERO_FIGURE =
-  "flex min-h-11 flex-wrap items-center gap-x-2 text-amount font-medium text-primary tabular-nums";
+  "flex min-h-11 flex-wrap items-center gap-x-2 text-amount font-medium text-primary tabular-nums wrap-anywhere";
+const POSITION_AMOUNT = "min-w-0 tabular-nums wrap-anywhere";
 
 /** Why an amount reads no figure: a value with no mint to name it cannot be read. */
 function mintlessFigure(
@@ -1280,7 +1311,7 @@ function PositionValueFigure({
   }
   return (
     <p className={HERO_FIGURE}>
-      {formatPositionAmount(figure.value, mint, locale, true)}
+      {formatTickerAmount(figure.value, mint, locale, true)}
       <span className="text-quote font-normal text-tertiary">{tokenSymbol(mint)}</span>
     </p>
   );
@@ -1377,7 +1408,7 @@ function StrategyRecordPositionBlock({
             <DepositedFact figure={position.deposited} mint={mint} />
             <RecordFact label={t("DashboardMarkets.strategyRecord.sharesHeld")}>
               {position.shares.kind === "value" ? (
-                <span className="tabular-nums">
+                <span className={POSITION_AMOUNT}>
                   {formatShareAmount(position.shares.value, locale, t)}
                 </span>
               ) : (
@@ -1485,9 +1516,9 @@ function StrategyRecordWallets({
                 >
                   {walletName(wallet.walletId)}
                 </Link>
-                <span className="shrink-0 tabular-nums">
+                <span className="max-w-7/10 shrink-0 text-right tabular-nums wrap-anywhere">
                   {wallet.value.kind === "value" && mint !== undefined ? (
-                    formatPositionAmount(wallet.value.value, mint, locale)
+                    formatTickerAmount(wallet.value.value, mint, locale)
                   ) : (
                     <MissingFigure
                       figure={wallet.value.kind === "value" ? { kind: "unread" } : wallet.value}
@@ -1607,7 +1638,9 @@ function StrategyRecordRequests({
               key={operation.id}
             >
               <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-body text-primary tabular-nums @2xl:col-start-1">
-                {formatMovementTickerAmount(operation, locale, t)}
+                <span className="min-w-0 wrap-anywhere">
+                  {formatMovementTickerAmount(operation, locale, t)}
+                </span>
                 <StatusText className="text-meta" tone={REQUEST_STATE_TONES[state]}>
                   {t(REQUEST_STATE_WORDS[state])}
                 </StatusText>

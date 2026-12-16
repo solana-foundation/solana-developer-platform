@@ -3,14 +3,13 @@ title: Core concepts
 description: The interfaces, environments, and conventions you build against.
 ---
 
-SDP has two interfaces over the same API:
+Use the dashboard to set up your organization, connect providers and
+manage members and keys. Sign in with email, Google or GitHub.
 
-- **Dashboard:** the browser UI. Sign in with email, Google, or GitHub.
-- **REST API:** programmatic access for backend integrations. Requests authenticate with an API key in the `Authorization` header.
-
-Both call the same API, and each route requires the same action whoever calls it. A signed-in member holds actions through their organization role; an API key holds the grants you give it. Some routes are for signed-in members only, such as managing API keys, members, and the organization, or setting up a custody provider. An API key is refused them.
-
-Build against the API for automation and integrations. Use the dashboard to set up your organization, inspect state, and run one-off operations.
+Use the REST API from your backend. Send an API key in the `Authorization`
+header. Each route requires an action. Members get actions from their
+organization role. Keys have explicit grants and can't perform
+dashboard-only administration.
 
 ## Environments
 
@@ -49,7 +48,13 @@ Include the `requestId` when you report an issue. It links your request to SDP's
 
 ## Execution model
 
-For a custody operation, SDP builds the transaction, signs it with the configured custody wallet, and submits it.
+For custody operations, your provider signs. Depending on the provider,
+SDP or the provider submits the transaction. Follow any approval instructions
+and check the status before retrying.
+
+If the endpoint returns an unsigned transaction, review it and sign the
+original message with the required wallet. Follow that endpoint's submission
+instructions.
 
 ## Read next
 

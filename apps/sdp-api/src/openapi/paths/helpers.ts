@@ -57,72 +57,35 @@ export interface IdempotencyDocumentation {
   rerunsWhenProviderDedupes?: boolean;
 }
 
-const IDEMPOTENCY_CONTRACT =
-  "1-255 printable ASCII characters; send a UUID per logical operation and reuse it on every retry. " +
-  "Within 24 hours, a retry with the same key and the same request returns the stored status and body with the response header `Idempotent-Replayed: true`. " +
-  "Keys are scoped to the credential: within 24 hours, the same key with a different request, or from a different credential, returns 422 `IDEMPOTENCY_KEY_REUSED`; after that, the same key from a different credential runs as a new request. " +
-  "A rotated API key is a new credential, so after any rotation read the resource with GET to see whether the original request ran, and never resend a money request under the new credential without checking first. " +
-  "A key whose original request is still running returns 409 `IDEMPOTENCY_KEY_IN_FLIGHT` with `Retry-After`. " +
-  "A 400, 401, 403, 409 or 429 refusal is not stored, so the same key runs again once the cause is fixed. " +
-  "Access is checked before the key on every request, so a refused request never claims the key, and a credential that has since lost access to the named resource gets 403 instead of the stored response. " +
-  "A replay is a snapshot of the original response: read the current state with GET instead of sending the request again.";
-
-const SERVER_ERROR_RETRY = {
-  store: "A 5xx is stored and replayed like any other answer; retry it with a new key.",
-  rerun:
-    "After a 5xx, a retry with the same key runs again and answers from the original record instead of acting twice; that answer also carries `Idempotent-Replayed: true`.",
-} as const satisfies Record<IdempotencyDocumentation["serverErrors"], string>;
-
-const UNRECORDED_OUTCOME = {
-  record:
-    "If the original request never recorded its outcome (it crashed), a same-key retry gets 409 `IDEMPOTENCY_KEY_IN_FLIGHT` until 15 minutes plus the route's lease have passed since the original was sent (about 16 minutes, or about 20 for transfer batches), then takes over and is answered from the record it wrote.",
-  none: "If the original request never recorded its outcome (it crashed), a same-key retry gets 409 `IDEMPOTENCY_KEY_IN_FLIGHT` until 15 minutes plus the route's lease have passed since the original was sent (about 16 minutes, or about 20 for transfer batches), then 409 `IDEMPOTENCY_KEY_OUTCOME_UNKNOWN` with no `Retry-After`, as does every later retry with that key: read the resource with GET to see whether it ran, then send again with a new key.",
-} as const satisfies Record<"record" | "none", string>;
-
-const ANSWER_AFTER_RECORD =
-  "Once the request has written its record, any answer below 500 is stored: a transfer that fails after that (such as 400 `TRANSACTION_FAILED` or a 409 signer mismatch) answers a same-key retry with the same error and `Idempotent-Replayed: true`, and after 24 hours the record answers with the same status and code. A 5xx is not stored: a same-key retry runs again and is answered from the record. To try again after a failure, send the request with a new key.";
-
-const COMMITTED_SERVER_ERROR_RETRY =
-  "Before commitment a same-key retry after a 5xx can recover from the original record. After commitment the exact 5xx is stored and replayed; read the operation with GET or recover it from the operations feed. Never send a new money request to recover an uncertain response.";
-
-const PROVIDER_DEDUPE_RETRY =
-  "On a custody provider that returns the same wallet for the same request ID, a 5xx is not stored: a same-key retry runs again and gets back the wallet the first attempt made. The Idempotency guide lists those providers and how long each keeps the request ID. On any other provider, a 5xx is stored and replayed like any other answer; check `GET /v1/wallets` before retrying with a new key.";
-
-/** The `Idempotency-Key` header description for a route's declared mode. */
-function idempotencyKeyDescription({
-  key,
-  serverErrors,
-  recovery,
-  storesAnswerAfterRecord,
-  committedServerErrors,
-  rerunsWhenProviderDedupes,
-}: IdempotencyDocumentation) {
-  const lead =
-    key === "required"
-      ? "Required: a request without one returns 400 `IDEMPOTENCY_KEY_REQUIRED`."
-      : "Optional, and honored when sent.";
-  const afterRecord = storesAnswerAfterRecord ? ` ${ANSWER_AFTER_RECORD}` : "";
-  const unrecorded = UNRECORDED_OUTCOME[recovery ?? "none"];
-  const serverErrorRetry = describeServerErrorRetry({
-    serverErrors,
-    committedServerErrors,
-    rerunsWhenProviderDedupes,
-  });
-  return `${lead} ${IDEMPOTENCY_CONTRACT} ${unrecorded}${afterRecord} ${serverErrorRetry}`;
+/** Keep retry guidance specific to the middleware mode on this operation. */
+function idempotencyKeyDescription(mode: IdempotencyDocumentation): string {
+  const format =
+    "Use 1–255 printable ASCII characters per request. Reuse the same key and credential on retries. Changing the request within 24 hours returns `422`.";
+  const interrupted = describeInterruptedRetry(mode);
+  const guide = "[Retry and recovery rules](/docs/developing-with-sdp/idempotency)";
+  return [format, describeServerErrorRetry(mode), interrupted, guide].join(" ");
 }
 
-/** What a same-key retry after a 5xx does on this route. */
-function describeServerErrorRetry({
-  serverErrors,
-  committedServerErrors,
-  rerunsWhenProviderDedupes,
-}: Pick<
-  IdempotencyDocumentation,
-  "serverErrors" | "committedServerErrors" | "rerunsWhenProviderDedupes"
->): string {
-  if (committedServerErrors === "store") return COMMITTED_SERVER_ERROR_RETRY;
-  if (rerunsWhenProviderDedupes) return PROVIDER_DEDUPE_RETRY;
-  return SERVER_ERROR_RETRY[serverErrors];
+function describeInterruptedRetry(mode: IdempotencyDocumentation): string {
+  if (mode.recovery === "record") return "Interrupted requests recover from the original record.";
+  if (mode.serverErrors === "rerun")
+    return "Once an interrupted request's lease and renewal window expire, the same key can run it again.";
+  return "For `409 IDEMPOTENCY_KEY_OUTCOME_UNKNOWN`, verify the outcome before starting a new request.";
+}
+
+function describeServerErrorRetry(mode: IdempotencyDocumentation): string {
+  if (mode.committedServerErrors === "store") {
+    return "Retry a `5xx` with the same key. If the error replays, check the operation with `GET`.";
+  }
+  if (mode.rerunsWhenProviderDedupes) {
+    return "After a `5xx`, check for an existing wallet before retrying unless the provider deduplicates requests.";
+  }
+  if (mode.storesAnswerAfterRecord) {
+    return "Retry a `5xx` with the same key. Recorded failures below `500` replay the original error.";
+  }
+  return mode.serverErrors === "rerun"
+    ? "Retry a `5xx` with the same key."
+    : "A `5xx` replays the original error. Check the outcome before using a new key.";
 }
 
 /**
@@ -141,12 +104,17 @@ export function declaredIdempotencyHeaders(declared: IdempotencyDocumentation) {
   });
 }
 
-export const errorResponses = (schema: z.ZodTypeAny, codes: number[]) =>
+/** Keep route-specific recovery steps beside the status they apply to. */
+export const errorResponses = <Code extends number>(
+  schema: z.ZodTypeAny,
+  codes: Code[],
+  descriptions: Partial<Record<NoInfer<Code>, string>> = {}
+) =>
   Object.fromEntries(
     codes.map((code) => [
       code,
       {
-        description: "Error",
+        description: descriptions[code] ?? "Error",
         content: jsonContent(schema),
       },
     ])

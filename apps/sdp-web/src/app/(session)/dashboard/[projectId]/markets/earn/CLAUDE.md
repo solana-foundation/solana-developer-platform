@@ -80,9 +80,10 @@ say.
 
 Activity is `?tab=movements`: the slug, files and message keys keep `movements`,
 and a row is still a movement. `earn-movements.tsx` lists every movement newest
-first, 25 a page: Movement (token, Deposit or Withdrawal, strategy), Amount (a
-deposit negative, a withdrawal positive; the delivered amount once SDP verifies
-it, the one asked until then), Status (word and reason), Wallet and Created.
+first, 25 a page. It shows the movement, amount, status, wallet and timestamp.
+Only verified deliveries carry a sign. A swap shows the amount deposited
+without implying a wallet debit in that token. An open request shows its
+input. A completed movement without a verified amount shows a dash.
 On a phone only Movement and Amount show, so Amount carries the word and the
 whole reason.
 The word comes from `status` and `settlementOutcome` as SDP projects them
@@ -176,8 +177,8 @@ sums the strategy's open positions' own `costBasis` (`withheldCostBasis`), which
 the summary's total equals, so it shows as soon as a deposit lands. Once Position
 and Deposited are visible, Net earnings says Updating until the next full read.
 The summary counts a shared holding only once, even if two positions claim it.
-Position amounts show up to six decimal places (`formatPositionAmount`) so a
-balance of 1.999999 beside a deposit of 2.00 doesn't suggest a full cent lost.
+Position amounts keep every significant digit (`formatTickerAmount`), so a
+balance of 1.999999 beside a deposit of 2.00 shows the exact difference.
 Net earnings and the wallet breakdown keep the signed token amount at full
 precision, including `−0.000001 USDC`. While balances refresh, withhold
 previous earnings from the summary hint, the position and its wallets.
@@ -233,10 +234,11 @@ Questions promises a swap.
   amount was entered in (`depositPayment`), its swap and tolerance with it, a
   withdrawal's amount keeps its unit (`earnWithdrawLimitIn`), and From keeps
   listing its wallet or position as last read, so no select settles on its own.
-  The read-driven resets below wait until an edit lets the terms go. Once
-  submitted, the outcome
-  (`earn-section-outcome.ts`, worded from the movement's word, as Activity's)
-  takes the form's place, never a toast. A funding swap reads as the Route row:
+  The read-driven resets below wait until an edit lets the terms go. Once SDP
+  accepts the submission (its status leaves `prepared`), the section hands it
+  to its toast and closes (`useEarnSubmissionHandoff`, see Submission toasts);
+  a refused submit, or one whose answer was lost, keeps the section open with
+  its error and its retry. A funding swap reads as the Route row:
   the quoted output, then the encoded deposit amount, both from the current
   action's `terms.swap`. Pair estimated shares with the deposit amount from the
   same terms. For swaps use `terms.swap.depositAmount` since the quoted output
@@ -254,8 +256,9 @@ Questions promises a swap.
   (`earn-withdraw-summary.tsx`) draws the prepared route's rows: an instant
   exit's estimated proceeds and, only when enforced, its tolerance and
   minimum. Use discovery's `withdrawalSlippage` for current strategies and
-  the provider policy for older positions. Show gross token balances before
-  fees. Invalidate an unprepared Max when its share quantity or unit changes.
+  the provider policy for older positions. Label the available share value
+  separately from estimated proceeds. Invalidate an unprepared Max when its
+  share quantity or unit changes.
   A queued exit shows dates in UTC and labels missing dates as unknown.
 - A deposit's tolerance follows how it funds (`defaultDepositSlippageBps`):
   Jupiter's default for a swap, else `depositSlippage.defaultToleranceBps`,
@@ -278,9 +281,8 @@ Questions promises a swap.
   refusal clears stale approval and triggers a fresh wallet check. Failed
   checks block Review. The API rechecks at preparation and broadcast.
   Exits do not read eligibility.
-- `earn-movements.tsx` shows the amount asked until SDP verifies what was
-  delivered, and its Status word says which. Queue acceptance or Solana
-  submission never means payout.
+- Queue acceptance and Solana submission never establish a payout. The
+  Activity tab rules above apply to every history surface.
 - BFF routes under `src/app/api/dashboard/markets/earn` forward the five core
   endpoints, including single-position reads. Shared operation proxies live under `api/dashboard/operations`.
   Preserve project, environment, auth and idempotency headers through the seam.
@@ -290,6 +292,41 @@ Questions promises a swap.
 - `earn-integration-snippets.ts` renders the three Embed requests from the
   shared API catalog. The deposit example fills in the selected strategy ID
   and deposit mint.
+
+## Submission toasts
+
+A deposit or withdrawal submitted from its section reports in a toast, as the
+design does, never in the section: Earn's exception to a flow that says how it
+went on its record, since the section never leaves the record and the design
+closes it on the press. The review and recovery dialogs keep reporting in place.
+`earn-submissions.ts` holds what this tab submitted, outside React, so the work
+outlives the section and the page. `EarnSubmissionToasts`, in the dashboard
+shell, mounts one `EarnSubmissionToastWatch` per submission, loaded on first
+use; with none it loads no code and reads nothing. A watch retains the shared
+observer like an open review (`useEarnOperation`), so it adds no read, and keeps
+one sonner toast current by id (`earnSubmissionToast`), worded by
+`earn-section-outcome.ts` from the movement's word, as Activity's. It loads only
+while SDP's own pipeline moves the work (`isEarnSubmissionMoving`) and the
+observer still watches it (`EARN_OPERATION_WATCH_WINDOW_MS`). Waiting on a
+custody approval (the provider's instructions, its deadline in the viewer's
+zone, and its handoff when https), a wallet signature or the provider's
+settlement, or once the watch goes cold, it says the same in a toast that stays
+until it is updated or closed: sonner never times out or closes a loading toast.
+The review and toast share approval instructions and the HTTPS handoff. A
+browser timer closes the approval at its deadline, even after reads stop.
+A `wait` before dispatch is confirmed, or with an error, shows its reason
+instead of the deposit or payout note, and an error on unfinished work warns
+with its message over that reason, even once reads stop. Otherwise, once the
+observer stops reading the work (three reads omitted it) or its reads fail, a
+toast that names no person's step says what the record does (`refreshFailed`)
+instead of loading. Landed, failed or ended is its last toast, on the toaster's
+timer, with View transaction once it landed. Leaving the project dismisses it
+and closing it ends the watch. A shell that unmounts with none mounted again by
+the next task (the tab left every project) closes every followed toast, since no
+watch is left to finish one, while StrictMode's remount keeps them. While its
+toast loads, the record's verb for it spins (`useEarnSubmissionsMoving`) and
+keeps its words. Intermediate redemptions spin Redeem. Other withdrawals spin
+Withdraw.
 
 ## Operations and recovery
 
@@ -301,7 +338,7 @@ Recent and foreground work shares one `operationIds` batch per second, capped
 at 100 IDs per request and scoped to the dashboard cache. Recent work stays hot
 for 30 seconds, then backs off to five seconds until two minutes and stops.
 The active feed stays at 15 seconds; explicitly reopening restores a fast watch. Never add per-row poll timers.
-Open reviews and sections subscribe to that same feed cache for provider-settlement updates;
+Open reviews, sections and submission toasts subscribe to that same feed cache for provider-settlement updates;
 they must not freeze after their fast watch stops or add another provider poller.
 Stop an ID's automatic watch after three successful batch reads omit it. Keep
 its last financial status and scope the unavailable error to that operation.
@@ -444,8 +481,11 @@ is set, remove the approval prompt and keep polling the same operation until
 it ends. A request can still settle. Cancel does not revoke a landed transaction
 or cancel an onchain withdrawal request.
 
-Request `sdp-operation-features: custody-deadline` on operation reads. For
-`sign_in_provider`, show `nextAction.expiresAt` in the viewer's time zone. Earn
+The API deploys first and omits hidden quote details for dashboard sessions.
+The proxy also strips them so older tabs stay readable when the API starts
+returning them again. List and detail reads request `custody-deadline` in
+`sdp-operation-features`.
+For `sign_in_provider`, show `nextAction.expiresAt` in the viewer's time zone. Earn
 allows 24 hours from accepted submit, or five minutes for swap-funded deposits.
 After the deadline, stop prompting for approval. Keep polling through
 `CUSTODY_APPROVAL_EXPIRED` with `wait`. Never offer a replacement on timeout.
@@ -556,10 +596,17 @@ report is stated as a gap, never an invented or zero figure.
 
 An amount in the strategy's own share mint reads as shares
 (`formatShareAmount`); every other mint formats as itself, never as shares.
-A review (its rows, a section's summary and the route cards) states amounts
-in the units of the button that sends them (`formatReviewAmount`): a token
-quantity to six places, never dollars to the cent, which would read 0.994999
-USDC as $0.99 and hide the tolerance. Lists and totals keep dollars.
+Keep every significant digit in token and share amounts, including balances,
+reviews, Activity and confirmations. Only aggregate USD valuations and USD
+fields use cents. A withdrawal's token input sizes the redemption. Review
+shows shares and estimated proceeds. Keep network fees, rent and queue
+discounts separate.
+
+The stored quote retains `terms.providerFee` and `terms.minimumRemainingShares`.
+Review omits both. Only an explicit zero fee means No fee. A positive estimate
+already factors into shares or proceeds. A partial exit may leave fewer shares
+than the selected route currently accepts. Never resize the withdrawal.
+
 Only statuses `isSdpProgressOperationStatus` (`@sdp/types/operations`) names
 pulse; provider settlement can take days and stays still.
 

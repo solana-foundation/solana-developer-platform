@@ -771,6 +771,7 @@ export async function fetchEarnWalletPositionSummary(): Promise<EarnCorePosition
     includeSummary: true,
     includeOwnerAddresses: true,
     includePositions: true,
+    includeCustomerRoutes: true,
     limit: 1,
   });
   if (!response.summary) throw new Error("Missing wallet position summary");

@@ -16,6 +16,7 @@ import { deletedOrganizationSecretsCron } from "@/cron/deleted-organization-secr
 import { dvpTradesCron } from "@/cron/dvp-trades";
 import { earnCatalogueSyncCron } from "@/cron/earn-catalogue-sync";
 import { earnCompositionsRefreshCron } from "@/cron/earn-compositions-refresh";
+import { earnCustomerRoutesCron } from "@/cron/earn-customer-routes";
 import { earnMetricsRefreshCron } from "@/cron/earn-metrics-refresh";
 import { earnVaultMovementsCron } from "@/cron/earn-vault-movements";
 import { fireblocksProposalsCron } from "@/cron/fireblocks-proposals";
@@ -102,6 +103,7 @@ export const CRON_DEFINITIONS: readonly CronDefinition[] = [
   custodyProviderPoliciesCron,
   earnCatalogueSyncCron,
   earnMetricsRefreshCron,
+  earnCustomerRoutesCron,
   earnCompositionsRefreshCron,
   adminAlertEmailsCron,
   slackDailyGrowthCron,

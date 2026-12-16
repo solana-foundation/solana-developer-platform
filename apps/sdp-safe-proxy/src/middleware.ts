@@ -6,6 +6,8 @@ import {
 import {
   SAFE_PROXY_CALLERS,
   SAFE_PROXY_LOCAL_CALLER_HEADER,
+  SAFE_PROXY_ORGANIZATION_HEADER,
+  SAFE_PROXY_ORGANIZATION_PATTERN,
   type SafeProxyCaller,
 } from "@sdp/types/safe-proxy";
 import type { MiddlewareHandler } from "hono";
@@ -25,10 +27,12 @@ export const logRequest: MiddlewareHandler<AppEnv> = async (c, next) => {
   const startedAt = Date.now();
   const requestLogEntry: RequestLogEntry = {
     request_id: c.get("requestId"),
+    organization_id: null,
     caller: null,
     provider: null,
     cluster: null,
     endpoint: null,
+    custody_mode: null,
     resource: null,
     credential_id: null,
     credential_version: null,
@@ -42,6 +46,15 @@ export const logRequest: MiddlewareHandler<AppEnv> = async (c, next) => {
   c.header("X-Request-Id", requestLogEntry.request_id);
   requestLogEntry.status = c.res.status;
   requestLogEntry.duration_ms = Date.now() - startedAt;
+  // Only an authenticated service may attribute a call. Bad metadata cannot block a request.
+  const organizationId = c.req.header(SAFE_PROXY_ORGANIZATION_HEADER);
+  if (
+    requestLogEntry.caller !== null &&
+    organizationId &&
+    SAFE_PROXY_ORGANIZATION_PATTERN.test(organizationId)
+  ) {
+    requestLogEntry.organization_id = organizationId;
+  }
   writeRequestLog(requestLogEntry);
 };
 

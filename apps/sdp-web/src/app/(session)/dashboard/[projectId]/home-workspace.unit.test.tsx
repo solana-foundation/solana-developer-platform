@@ -227,6 +227,9 @@ describe("Overview (HomeWorkspace)", () => {
     const wallets = scoped.getByRole("link", { name: "2 wallets" });
     expect(wallets.getAttribute("href")).toBe("/dashboard/prj_test_sandbox/wallets");
     const tokens = scoped.getByRole("link", { name: "2 tokens" });
+    expect(scoped.getByRole("link", { name: "View all holdings" }).getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/tokens"
+    );
     const volume = scoped.getByRole("link", { name: "$1,234.50 today’s volume" });
     // Wallets and tokens share a line and today's volume holds its own, so the volume figure
     // landing after the counts never rewraps them.
@@ -295,19 +298,21 @@ describe("Overview (HomeWorkspace)", () => {
 
   it("counts an Earn deposit in the total at its deposit-token value", () => {
     const receiptMint = "Rcpt1TokenMint11111111111111111111111111111";
-    vi.spyOn(earnReceiptTokens, "useProjectEarnHoldings").mockReturnValue(
-      new Map([
-        [
-          receiptMint,
-          {
-            label: "RockawayX RWA USDC",
-            tokenMint: USDC_MINT,
-            shares: "4.771955",
-            tokenValue: "5.02",
-          },
-        ],
-      ])
-    );
+    const holdings = new Map([
+      [
+        receiptMint,
+        {
+          label: "RockawayX RWA USDC",
+          tokenMint: USDC_MINT,
+          shares: "4.771955",
+          tokenValue: "5.02",
+        },
+      ],
+    ]);
+    vi.spyOn(earnReceiptTokens, "useProjectValuedBalances").mockImplementation((balances) => ({
+      balances: earnReceiptTokens.withReceiptHoldingValues(balances, holdings),
+      valuing: false,
+    }));
     renderOverview({
       totalBalance: 194.86,
       balances: [
@@ -328,6 +333,43 @@ describe("Overview (HomeWorkspace)", () => {
     expect(balance.getByText("$199.88")).toBeTruthy();
     expect(balance.getByText("$5.02")).toBeTruthy();
     expect(balance.queryByRole("button", { name: /no price feed/ })).toBeNull();
+  });
+
+  it("holds the total and its rows while Earn positions are valued", () => {
+    vi.spyOn(earnReceiptTokens, "useProjectValuedBalances").mockImplementation((balances) => ({
+      balances: [...balances],
+      valuing: true,
+    }));
+    renderOverview({
+      totalBalance: 194.86,
+      balances: [
+        {
+          token: "USDC",
+          mint: USDC_MINT,
+          amount: "194884508",
+          uiAmount: "194.884508",
+          decimals: 6,
+          usdPrice: 0.99988,
+          usdValue: 194.86,
+        },
+      ],
+    });
+    const balance = within(requireSection("balance"));
+    // Neither the short total nor a row shows before the positions land.
+    expect(balance.queryByText("$194.86")).toBeNull();
+    expect(balance.queryByText("USDC")).toBeNull();
+    expect(balance.getByText("Loading…")).toBeTruthy();
+  });
+
+  it("holds the total, not the unpriced note, while receipt tokens alone are valued", () => {
+    vi.spyOn(earnReceiptTokens, "useProjectValuedBalances").mockImplementation((balances) => ({
+      balances: [...balances],
+      valuing: true,
+    }));
+    renderOverview({ totalBalance: null, balances: [UNPRICED_SOL] });
+    const balance = within(requireSection("balance"));
+    expect(balance.queryByText("Holdings with no price feed")).toBeNull();
+    expect(balance.getByText("Loading…")).toBeTruthy();
   });
 
   it("counts today's payments when one moved a token with no price, never adding SOL to dollars", () => {

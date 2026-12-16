@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
+import { formatCurrencyAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import { setReducedMotion, stubMatchMedia } from "@/test/media-queries";
-import { EnglishTestI18n } from "./test-i18n";
-import { UsdCountUp } from "./usd-count-up";
+import { UsdCountUp, UsdTotal } from "./usd-count-up";
 
 function figure(value: string | undefined) {
   return (
@@ -68,6 +69,50 @@ describe("UsdCountUp", () => {
     const { container, rerender } = render(figure(undefined));
     expect(container.textContent).toBe("—");
     rerender(figure("1250.5"));
+    expect(container.textContent).toBe("$1,250.50");
+  });
+
+  it("formats a display total as its rows do, half cents included", () => {
+    setReducedMotion(true);
+    for (const total of [199.8793976, 1.005, 0.125]) {
+      const { container } = render(
+        <EnglishTestI18n>
+          <UsdCountUp value={total} />
+        </EnglishTestI18n>
+      );
+      expect(container.textContent).toBe(formatCurrencyAmount(total, "en"));
+      cleanup();
+    }
+  });
+
+  it("reads a missing display total as a dash", () => {
+    const { container } = render(
+      <EnglishTestI18n>
+        <UsdCountUp value={null} />
+      </EnglishTestI18n>
+    );
+    expect(container.textContent).toBe("—");
+  });
+});
+
+describe("UsdTotal", () => {
+  function total(pending: boolean) {
+    return (
+      <EnglishTestI18n>
+        <UsdTotal value={1250.5} pending={pending} pendingLabel="Loading…" />
+      </EnglishTestI18n>
+    );
+  }
+
+  it("holds its place while a part is reading, then counts up whole", () => {
+    const { container, rerender } = render(total(true));
+    expect(container.querySelector(".sr-only")?.textContent).toBe("Loading…");
+    expect(container.querySelector('[data-usd-total="pending"]')).not.toBeNull();
+
+    // The figure mounts once the total is whole, so it counts from zero rather than jumping.
+    rerender(total(false));
+    expect(shown(container)).toBe("$0.00");
+    act(() => vi.advanceTimersByTime(1000));
     expect(container.textContent).toBe("$1,250.50");
   });
 });

@@ -1,0 +1,1 @@
+ALTER TABLE earn_customer_routes VALIDATE CONSTRAINT earn_customer_routes_project_fk;

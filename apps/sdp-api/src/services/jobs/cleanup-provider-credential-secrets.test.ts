@@ -216,9 +216,10 @@ describe("cleanupRetiredProviderCredentialSecrets", () => {
       safeProxy.seedVersion(secretRefOf(id));
     }
     safeProxy.spies.destroy.mockImplementationOnce(
-      (_env, _versionRef, signal) =>
+      (_env, _versionRef, cleanup) =>
         new Promise<void>((_resolve, reject) => {
-          required(signal).addEventListener("abort", () => reject(required(signal).reason), {
+          const signal = required(required(cleanup).signal);
+          signal.addEventListener("abort", () => reject(signal.reason), {
             once: true,
           });
         })

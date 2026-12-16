@@ -122,6 +122,8 @@ export function hydratedHoldingTokenValue(
 export interface VaultPositionHydrationOptions {
   sourceType: "wallet" | "address";
   minimumSlotByPositionId?: ReadonlyMap<string, number>;
+  /** Bank required for reads with a minimum slot. Defaults to confirmed. */
+  commitment?: "confirmed" | "finalized";
   /** `markVaultPositionRowsRead()`, taken once the positions' rows were read. */
   rowsReadAt: number;
   /** Read provider-owned holdings once; absence never synthesizes a zero balance. */
@@ -166,7 +168,7 @@ function recordDiscoveryObservations(
  * attached to somebody else's position.
  */
 export async function hydrateVaultPositions(
-  c: AppContext,
+  c: Pick<AppContext, "env">,
   positions: readonly HydratableVaultPosition[],
   options: VaultPositionHydrationOptions
 ): Promise<Map<string, HydratedVaultPositionValue>> {
@@ -248,10 +250,14 @@ export async function hydrateVaultPositions(
               owner,
               [...providerReferences].sort(),
               minimumSlot ?? null,
+              options.commitment ?? "confirmed",
             ]),
             options.rowsReadAt,
             hydrationDeadline,
-            () => (minimumSlot === undefined ? read() : withMinimumRpcSlot(minimumSlot, read))
+            () =>
+              minimumSlot === undefined
+                ? read()
+                : withMinimumRpcSlot(minimumSlot, read, options.commitment)
           );
           for (const snapshot of snapshots) {
             const trustedPositions = trustedByReference.get(snapshot.providerReference);

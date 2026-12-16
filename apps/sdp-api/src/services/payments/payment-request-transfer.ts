@@ -6,6 +6,7 @@ import {
   getAccountMetasFromCompiledTransactionMessage,
   getInstructionsFromCompiledTransactionMessage,
   isSolanaError,
+  type ReadonlyUint8Array,
   type Signature,
   type TokenBalance,
 } from "@solana/kit";
@@ -23,6 +24,12 @@ import {
   parseTransferInstruction,
   TokenInstruction,
 } from "@solana-program/token";
+import {
+  parseTransferCheckedWithFeeInstruction,
+  TOKEN_2022_PROGRAM_ADDRESS,
+  TRANSFER_CHECKED_WITH_FEE_DISCRIMINATOR,
+  TRANSFER_CHECKED_WITH_FEE_TRANSFER_FEE_DISCRIMINATOR,
+} from "@solana-program/token-2022";
 
 function readTransaction(signature: Signature) {
   return createClusterRpc()
@@ -54,8 +61,9 @@ export interface PaymentRequestTransferFields {
  * @param fields - The request's recipient, exact base-unit amount, mint facts and reference.
  * @returns The finalized transaction response the transfer was validated against, with the index
  *   of the outer instruction that pays (the last one, so another movement in the same
- *   transaction is never taken for the payment) and the base units it moved, which can exceed the
- *   request's amount.
+ *   transaction is never taken for the payment) and the base units it left the recipient: the
+ *   transfer's amount less any fee it names, and for a token no more than the recipient's
+ *   balance rose. That can exceed the request's amount.
  * @throws ValidateTransferError when the transaction fails, or its last instruction is not the
  *   expected transfer, or the recipient received less than the amount.
  */
@@ -95,70 +103,11 @@ export async function validatePaymentRequestTransfer(
     throw new ValidateTransferError("Missing transfer instruction");
   }
   const instruction = { ...candidate, accounts: candidate.accounts, data: candidate.data };
-  let recipientAccount: Address;
-  let requiredAccounts: number;
-  let paidAmount: bigint;
-  if (fields.splToken === undefined) {
-    if (
-      instruction.programAddress !== SYSTEM_PROGRAM_ADDRESS ||
-      decodeInstruction(() => identifySystemInstruction(instruction), "Invalid SOL transfer") !==
-        SystemInstruction.TransferSol
-    ) {
-      throw new ValidateTransferError("Invalid SOL transfer");
-    }
-    const parsed = decodeInstruction(
-      () => parseTransferSolInstruction(instruction),
-      "Invalid SOL transfer"
-    );
-    if (parsed.accounts.destination.address !== fields.recipient)
-      throw new ValidateTransferError("Wrong recipient");
-    recipientAccount = fields.recipient;
-    requiredAccounts = Object.keys(parsed.accounts).length;
-    paidAmount = parsed.data.amount;
-  } else {
-    if (instruction.programAddress !== fields.tokenProgram)
-      throw new ValidateTransferError("Wrong token program");
-    [recipientAccount] = await findAssociatedTokenPda({
-      owner: fields.recipient,
-      mint: fields.splToken,
-      tokenProgram: fields.tokenProgram,
-    });
-    switch (
-      decodeInstruction(
-        () => identifyTokenInstruction(instruction),
-        "Invalid token transfer instruction"
-      )
-    ) {
-      case TokenInstruction.TransferChecked: {
-        const parsed = decodeInstruction(
-          () => parseTransferCheckedInstruction(instruction),
-          "Invalid token transfer instruction"
-        );
-        if (
-          parsed.accounts.destination.address !== recipientAccount ||
-          parsed.accounts.mint.address !== fields.splToken ||
-          parsed.data.decimals !== fields.decimals
-        )
-          throw new ValidateTransferError("Wrong token transfer");
-        requiredAccounts = Object.keys(parsed.accounts).length;
-        paidAmount = parsed.data.amount;
-        break;
-      }
-      case TokenInstruction.Transfer: {
-        const parsed = decodeInstruction(
-          () => parseTransferInstruction(instruction),
-          "Invalid token transfer instruction"
-        );
-        if (parsed.accounts.destination.address !== recipientAccount)
-          throw new ValidateTransferError("Wrong token recipient");
-        requiredAccounts = Object.keys(parsed.accounts).length;
-        paidAmount = parsed.data.amount;
-        break;
-      }
-      default:
-        throw new ValidateTransferError("Invalid token transfer instruction");
-    }
-  }
+  const matched =
+    fields.splToken === undefined
+      ? matchSolTransfer(instruction, fields.recipient)
+      : await matchTokenTransfer(instruction, { ...fields, splToken: fields.splToken });
+  const { recipientAccount, requiredAccounts } = matched;
   if (
     instruction.accounts.length !== requiredAccounts + 1 ||
     instruction.accounts[requiredAccounts].address !== fields.reference
@@ -170,8 +119,26 @@ export async function validatePaymentRequestTransfer(
     loadedAddresses
   ).findIndex((account) => account.address === recipientAccount);
   if (accountIndex === -1) throw new ValidateTransferError("Missing recipient account");
-  validateReceivedAmount(response.meta, accountIndex, fields);
+  const received = validateReceivedAmount(response.meta, accountIndex, fields);
+  // A token account's balance shows a fee withheld from a transfer that names none.
+  const paidAmount =
+    fields.splToken === undefined || matched.paidAmount <= received ? matched.paidAmount : received;
   return Object.assign({}, response, { instructionIndex, paidAmount });
+}
+
+/**
+ * Whether a token instruction is Token-2022's `TransferCheckedWithFee` (transfer fee extension 26,
+ * instruction 1), which the legacy token client cannot identify.
+ */
+function isTransferCheckedWithFee(instruction: {
+  programAddress: Address;
+  data: ReadonlyUint8Array;
+}): boolean {
+  return (
+    instruction.programAddress === TOKEN_2022_PROGRAM_ADDRESS &&
+    instruction.data[0] === TRANSFER_CHECKED_WITH_FEE_DISCRIMINATOR &&
+    instruction.data[1] === TRANSFER_CHECKED_WITH_FEE_TRANSFER_FEE_DISCRIMINATOR
+  );
 }
 
 /**
@@ -193,6 +160,109 @@ function decodeInstruction<T>(read: () => T, refusal: string): T {
   }
 }
 
+type CandidateInstruction = Parameters<typeof parseTransferCheckedInstruction>[0] & {
+  programAddress: Address;
+};
+
+/** The transfer's recipient account and how many accounts it names before the reference. */
+interface MatchedTransfer {
+  recipientAccount: Address;
+  requiredAccounts: number;
+  /** Base units the instruction leaves the recipient: its amount less any fee it names. */
+  paidAmount: bigint;
+}
+
+function matchSolTransfer(instruction: CandidateInstruction, recipient: Address): MatchedTransfer {
+  if (
+    instruction.programAddress !== SYSTEM_PROGRAM_ADDRESS ||
+    decodeInstruction(() => identifySystemInstruction(instruction), "Invalid SOL transfer") !==
+      SystemInstruction.TransferSol
+  ) {
+    throw new ValidateTransferError("Invalid SOL transfer");
+  }
+  const parsed = decodeInstruction(
+    () => parseTransferSolInstruction(instruction),
+    "Invalid SOL transfer"
+  );
+  if (parsed.accounts.destination.address !== recipient)
+    throw new ValidateTransferError("Wrong recipient");
+  return {
+    recipientAccount: recipient,
+    requiredAccounts: Object.keys(parsed.accounts).length,
+    paidAmount: parsed.data.amount,
+  };
+}
+
+async function matchTokenTransfer(
+  instruction: CandidateInstruction,
+  fields: PaymentRequestTransferFields & { splToken: Address }
+): Promise<MatchedTransfer> {
+  if (instruction.programAddress !== fields.tokenProgram)
+    throw new ValidateTransferError("Wrong token program");
+  const [recipientAccount] = await findAssociatedTokenPda({
+    owner: fields.recipient,
+    mint: fields.splToken,
+    tokenProgram: fields.tokenProgram,
+  });
+  const checked = (
+    parsed:
+      | ReturnType<typeof parseTransferCheckedInstruction>
+      | ReturnType<typeof parseTransferCheckedWithFeeInstruction>
+  ): MatchedTransfer => {
+    if (
+      parsed.accounts.destination.address !== recipientAccount ||
+      parsed.accounts.mint.address !== fields.splToken ||
+      parsed.data.decimals !== fields.decimals
+    )
+      throw new ValidateTransferError("Wrong token transfer");
+    const fee = "fee" in parsed.data ? parsed.data.fee : 0n;
+    return {
+      recipientAccount,
+      requiredAccounts: Object.keys(parsed.accounts).length,
+      paidAmount: parsed.data.amount - fee,
+    };
+  };
+  // A transfer-fee mint's payment: the fee comes out of the transfer, and the balance check still
+  // requires the recipient to receive the full amount.
+  if (isTransferCheckedWithFee(instruction)) {
+    return checked(
+      decodeInstruction(
+        () => parseTransferCheckedWithFeeInstruction(instruction),
+        "Invalid token transfer instruction"
+      )
+    );
+  }
+  switch (
+    decodeInstruction(
+      () => identifyTokenInstruction(instruction),
+      "Invalid token transfer instruction"
+    )
+  ) {
+    case TokenInstruction.TransferChecked:
+      return checked(
+        decodeInstruction(
+          () => parseTransferCheckedInstruction(instruction),
+          "Invalid token transfer instruction"
+        )
+      );
+    case TokenInstruction.Transfer: {
+      const parsed = decodeInstruction(
+        () => parseTransferInstruction(instruction),
+        "Invalid token transfer instruction"
+      );
+      if (parsed.accounts.destination.address !== recipientAccount)
+        throw new ValidateTransferError("Wrong token recipient");
+      return {
+        recipientAccount,
+        requiredAccounts: Object.keys(parsed.accounts).length,
+        paidAmount: parsed.data.amount,
+      };
+    }
+    default:
+      throw new ValidateTransferError("Invalid token transfer instruction");
+  }
+}
+
 /** A new ATA contributes zero pre-balance, but only a matching post-balance proves receipt. */
 function validateReceivedAmount(
   meta: {
@@ -203,7 +273,7 @@ function validateReceivedAmount(
   },
   accountIndex: number,
   fields: PaymentRequestTransferFields
-): void {
+): bigint {
   let received: bigint;
   if (fields.splToken === undefined) {
     const pre = meta.preBalances[accountIndex];
@@ -229,4 +299,5 @@ function validateReceivedAmount(
       (pre === undefined ? 0n : BigInt(pre.uiTokenAmount.amount));
   }
   if (received < fields.amount) throw new ValidateTransferError("Amount not transferred");
+  return received;
 }

@@ -122,7 +122,12 @@ function refineKind(
 
 const filterFields = {
   module: z.enum(UNIFIED_TRANSACTION_MODULES).optional(),
-  kind: z.string().optional(),
+  kind: z
+    .string()
+    .optional()
+    .describe(
+      "Requires `module`. Payment types need the corresponding read action for transfers and deposits (`transfers.read`), batch items (`transfer_batches.read`), collections (`recurring.read`) or payment requests (`payment_requests.read`)."
+    ),
   custodyWalletId: z.string().max(128).optional(),
   counterpartyId: z.string().max(128).optional(),
   token: z.string().max(128).optional(),
@@ -141,13 +146,15 @@ export const unifiedTransactionsQuerySchema = z
       .trim()
       .min(3)
       .max(200)
-      .describe(
-        "Prefix match against transaction id, module id, or signature — not a substring search."
-      )
+      .describe("Matches the start of a transaction ID, module ID or signature.")
       .optional(),
-    createdAtFrom: timestampInputSchema.describe("Inclusive lower timestamp bound.").optional(),
-    createdAtTo: timestampInputSchema.describe("Inclusive upper timestamp bound.").optional(),
-    cursor: z.string().optional(),
+    createdAtFrom: timestampInputSchema
+      .describe("Include transactions from this time onward. Use Z or a UTC offset.")
+      .optional(),
+    createdAtTo: timestampInputSchema
+      .describe("Include transactions through this time. Use Z or a UTC offset.")
+      .optional(),
+    cursor: z.string().optional().describe("Pass `nextCursor` from the previous page."),
     limit: z.coerce.number().int().min(1).max(100).default(50),
   })
   .superRefine(refineKind);

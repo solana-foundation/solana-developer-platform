@@ -6,7 +6,7 @@ import { EARN_DEPOSIT_INELIGIBLE } from "@sdp/types/earn-deposit-eligibility";
 import { OPERATION_NETWORK_FEE_KIND, type Operation } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,6 +23,11 @@ import {
 } from "@/test/earn-funding-wallets";
 import { stubResizeObserver } from "@/test/resize-observer";
 import { EarnDepositSection } from "./earn-deposit-section";
+import {
+  type EarnSubmission,
+  earnSubmissionsForTest,
+  resetEarnSubmissionsForTest,
+} from "./earn-submissions";
 import * as depositConsent from "./use-earn-deposit-consent";
 
 const mocks = vi.hoisted(() => ({
@@ -221,20 +226,10 @@ const review = () => screen.getByRole("button", { name: "Review" });
 const tolerance = () => screen.getByRole("button", { name: /^Slippage tolerance/ });
 const eligibility = () => screen.getByRole("status").textContent;
 
-/** The review's observation of the operation, as the shared feed would deliver a newer one. */
-let observe: ((operation: Operation) => void) | undefined;
-function observeOperation(next: Operation) {
-  const take = observe;
-  if (take === undefined) throw new Error("No review observes an operation yet");
-  act(() => take(next));
-}
-
 beforeEach(() => {
-  observe = undefined;
   // The review shows the operation it was handed; the shared feed's reads are not under test.
   vi.spyOn(earnOperations, "useEarnOperation").mockImplementation(
-    (_id, initial, onUpdated, foreground) => {
-      observe = onUpdated;
+    (_id, initial, _onUpdated, foreground) => {
       mocks.foreground(foreground);
       return {
         operation: initial,
@@ -265,7 +260,17 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   for (const mock of Object.values(mocks)) mock.mockReset();
+  resetEarnSubmissionsForTest();
 });
+
+/** The submission the section handed to its toast as it closed. */
+function handedOff(): EarnSubmission {
+  const [submission, ...others] = earnSubmissionsForTest();
+  if (submission === undefined || others.length > 0) {
+    throw new Error("Expected the section to hand one submission to its toast");
+  }
+  return submission;
+}
 
 describe("Earn deposit section", () => {
   it("names the strategy in its title and what the wallet holds under the amount", () => {
@@ -442,13 +447,36 @@ describe("Earn deposit section", () => {
     expect(mocks.deposit.mock.calls[0]?.[0]).toMatchObject({ slippageBps: 50 });
   });
 
-  it("waits for prepared terms to show the network fee payer", async () => {
+  it("keeps fees out of the input step before and after a funding change", async () => {
     const user = userEvent.setup();
     renderDeposit();
+    expect(screen.queryByText("Provider fee")).toBeNull();
     expect(screen.queryByText("Solana network fee")).toBeNull();
     await choose(user, "Pay with", "PYUSD");
+    expect(screen.queryByText("Provider fee")).toBeNull();
     expect(screen.queryByText("Solana network fee")).toBeNull();
   });
+
+  it.each(["0", "0.000004"])(
+    "keeps a quoted provider fee of %s hidden beside sponsored network fees",
+    async (fee) => {
+      const user = userEvent.setup();
+      const operation = directDeposit();
+      operation.terms.providerFee = { mint: USDC, value: fee };
+      mocks.deposit.mockResolvedValue(operation);
+      renderDeposit();
+      await user.type(screen.getByLabelText("Amount"), "10");
+      await user.click(review());
+      expect(await screen.findByText("Paid by SDP")).toBeDefined();
+      expect(screen.queryByText("Provider fee")).toBeNull();
+      expect(screen.queryByText("No fee")).toBeNull();
+      expect(screen.queryByText("Est. 0.000004 USDC")).toBeNull();
+      expect(screen.getByText("0.000005 SOL")).toBeDefined();
+      expect(screen.queryByText("Included in deposit")).toBeNull();
+      await user.type(screen.getByLabelText("Amount"), "0");
+      expect(screen.queryByText("No fee")).toBeNull();
+    }
+  );
 
   it("falls back to the strategy's token and tolerance when the next wallet holds no swap source", async () => {
     const user = userEvent.setup();
@@ -590,7 +618,7 @@ describe("Earn deposit section", () => {
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
     expect(mocks.deposit.mock.calls[0]?.[0]).toMatchObject({ slippageBps: 2 });
-    expect(await screen.findByRole("button", { name: "Deposit 10 PYUSD" })).toBeDefined();
+    expect(await screen.findByRole("button", { name: "Confirm deposit" })).toBeDefined();
     expect(screen.queryByText("Minimum shares received")).toBeNull();
     expect(screen.getByRole("button", help)).toBeDefined();
   });
@@ -629,9 +657,11 @@ describe("Earn deposit section", () => {
       expect.any(String)
     );
     // The route names the swap, then what enters the vault.
-    expect(await screen.findByText("Swap 10 PYUSD to 9.99 USDC on Jupiter")).toBeDefined();
-    expect(screen.getByText("Deposit 9.98 USDC into Steakhouse USDC")).toBeDefined();
-    expect(screen.getByRole("button", { name: "Deposit 10 PYUSD" })).toBeDefined();
+    expect(
+      await screen.findByText("Swap 10 PYUSD for an estimated 9.99 USDC on Jupiter")
+    ).toBeDefined();
+    expect(screen.getByText("Set aside 9.98 USDC for Steakhouse USDC")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Confirm deposit" })).toBeDefined();
     expect(
       screen.getByText(
         "The swap and deposit execute in one transaction. Any extra swap output stays in your wallet."
@@ -687,7 +717,7 @@ describe("Earn deposit section", () => {
     // Enter in the details step prepares the review, which signs and moves nothing.
     await user.type(screen.getByLabelText("Amount"), "10{Enter}");
     expect(mocks.deposit).toHaveBeenCalledOnce();
-    expect(await screen.findByRole("button", { name: "Deposit 10 PYUSD" })).toBeDefined();
+    expect(await screen.findByRole("button", { name: "Confirm deposit" })).toBeDefined();
     await user.keyboard("{Enter}");
     expect(mocks.submit).not.toHaveBeenCalled();
     expect(mocks.deposit).toHaveBeenCalledOnce();
@@ -890,9 +920,26 @@ describe("Earn deposit review", () => {
     await choose(user, "Pay with", "PYUSD");
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
-    await screen.findByRole("button", { name: "Deposit 10 PYUSD" });
+    await screen.findByRole("button", { name: "Confirm deposit" });
     return view;
   }
+
+  it("keeps the swap deposit estimate and network fee separate from the hidden provider fee", async () => {
+    const user = userEvent.setup();
+    const operation = swapDeposit();
+    operation.terms.providerFee = { mint: USDC, value: "0.000004" };
+    mocks.deposit.mockResolvedValue(operation);
+    renderDeposit();
+    await choose(user, "Pay with", "PYUSD");
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    expect(await screen.findByRole("button", { name: "Confirm deposit" })).toBeDefined();
+    expect(screen.queryByText("Provider fee")).toBeNull();
+    expect(screen.queryByText("Est. 0.000004 USDC")).toBeNull();
+    expect(screen.queryByText("Included in deposit")).toBeNull();
+    expect(screen.getByText("0.000005 SOL")).toBeDefined();
+    expect(screen.getByText("9.5 shares")).toBeDefined();
+  });
 
   it("reads a swap as its route, with no swap fee row, and deposits under the consent line", async () => {
     const user = userEvent.setup();
@@ -907,10 +954,12 @@ describe("Earn deposit review", () => {
       "Account rent",
       "Withdrawal",
     ]);
+    expect(screen.queryByText("Unavailable")).toBeNull();
+    expect(screen.queryByText("No fee")).toBeNull();
     const route = [...document.querySelectorAll("ol > li")].map((step) => step.textContent);
     expect(route).toEqual([
-      "Swap 10 PYUSD to 9.99 USDC on Jupiter",
-      "Deposit 9.98 USDC into Steakhouse USDC",
+      "Swap 10 PYUSD for an estimated 9.99 USDC on Jupiter",
+      "Set aside 9.98 USDC for Steakhouse USDC",
     ]);
     expect(screen.getByText("9.5 shares")).toBeDefined();
     expect(screen.getByText("For 9.98 USDC")).toBeDefined();
@@ -918,7 +967,7 @@ describe("Earn deposit review", () => {
     const consent = screen.getByText(
       "Kamino runs this strategy, not SDP. By depositing, Acme confirms it is based in the United States and may hold this product there."
     );
-    const submit = screen.getByRole("button", { name: "Deposit 10 PYUSD" });
+    const submit = screen.getByRole("button", { name: "Confirm deposit" });
     // The line the deposit agrees to sits right above the button that commits it.
     expect(consent.compareDocumentPosition(submit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     mocks.submit.mockResolvedValue({ ...swapDeposit(), status: "queued", nextAction: null });
@@ -940,12 +989,12 @@ describe("Earn deposit review", () => {
         "Kamino runs this strategy, not SDP. By depositing, your organization confirms it is based in the country it gave SDP and may hold this product there."
       )
     ).toBeDefined();
-    expect(screen.getByRole("button", { name: "Deposit 10 PYUSD" }).hasAttribute("disabled")).toBe(
+    expect(screen.getByRole("button", { name: "Confirm deposit" }).hasAttribute("disabled")).toBe(
       false
     );
     consent.mockReturnValue({ status: "loading" });
     view.rerender(deposit(steakhouse));
-    expect(screen.getByRole("button", { name: "Deposit 10 PYUSD" }).hasAttribute("disabled")).toBe(
+    expect(screen.getByRole("button", { name: "Confirm deposit" }).hasAttribute("disabled")).toBe(
       true
     );
     expect(screen.getByText(/runs this strategy/).getAttribute("aria-hidden")).toBe("true");
@@ -956,7 +1005,7 @@ describe("Earn deposit review", () => {
     const submission = Promise.withResolvers<Operation>();
     mocks.submit.mockReturnValue(submission.promise);
     const view = await reviewSwap(user);
-    await user.click(screen.getByRole("button", { name: "Deposit 10 PYUSD" }));
+    await user.click(screen.getByRole("button", { name: "Confirm deposit" }));
     // The submission spends the PYUSD, so the wallet reads without it before SDP answers.
     const spent = testFundingWallet("wallet", "Treasury", [testTokenBalance(USDC, "1234.5")]);
     stubFundingWallets(spent, reserve);
@@ -968,16 +1017,15 @@ describe("Earn deposit review", () => {
         nextAction: { type: "wait", reason: "Confirming" },
       })
     );
-    const outcome = document.querySelector<HTMLElement>("[data-earn-section-outcome]");
-    expect(outcome?.dataset.earnSectionOutcome).toBe("pending");
-    expect(screen.queryByLabelText("Amount")).toBeNull();
+    expect(handedOff().operation.status).toBe("submitted");
+    expect(mocks.onClose).toHaveBeenCalledOnce();
   });
 
   it("keeps a swap's terms and key for a retry when its answer is lost and the read spent the token", async () => {
     const user = userEvent.setup();
     mocks.submit.mockRejectedValueOnce(new Error("Response outcome unknown"));
     const view = await reviewSwap(user);
-    await user.click(screen.getByRole("button", { name: "Deposit 10 PYUSD" }));
+    await user.click(screen.getByRole("button", { name: "Confirm deposit" }));
     expect(screen.getByText("Response outcome unknown")).toBeDefined();
     // SDP took the submission after all, so the wallet reads without the PYUSD it spent.
     const spent = testFundingWallet("wallet", "Treasury", [testTokenBalance(USDC, "1234.5")]);
@@ -986,7 +1034,7 @@ describe("Earn deposit review", () => {
     // The form still shows the quoted swap the retry sends.
     expect(screen.getByLabelText<HTMLInputElement>("Amount").value).toBe("10");
     expect(screen.getByRole("combobox", { name: "Pay with" }).textContent).toBe("PYUSD");
-    const retry = screen.getByRole("button", { name: "Deposit 10 PYUSD" });
+    const retry = screen.getByRole("button", { name: "Confirm deposit" });
     expect(retry.hasAttribute("disabled")).toBe(false);
     mocks.submit.mockResolvedValue({ ...swapDeposit(), status: "queued", nextAction: null });
     await user.click(retry);
@@ -1010,7 +1058,7 @@ describe("Earn deposit review", () => {
       expect.objectContaining({ amount: { mint: PYUSD, value: "10" }, slippageBps: 500 }),
       expect.any(String)
     );
-    await screen.findByRole("button", { name: "Deposit 10 PYUSD" });
+    await screen.findByRole("button", { name: "Confirm deposit" });
     // The wallet's next read holds no PYUSD, and nobody edited anything.
     const spent = testFundingWallet("wallet", "Treasury", [testTokenBalance(USDC, "1234.5")]);
     stubFundingWallets(spent, reserve);
@@ -1023,13 +1071,13 @@ describe("Earn deposit review", () => {
     expect(
       screen.getByText("Jupiter swaps PYUSD to USDC in the deposit transaction.")
     ).toBeDefined();
-    expect(screen.getByRole("button", { name: "Deposit 10 PYUSD" }).hasAttribute("disabled")).toBe(
+    expect(screen.getByRole("button", { name: "Confirm deposit" }).hasAttribute("disabled")).toBe(
       false
     );
     // Typing is an edit: the quote goes, and the digits typed in PYUSD go with the token.
     await user.type(amount, "5");
     expect(review()).toBeDefined();
-    expect(screen.queryByRole("button", { name: "Deposit 10 PYUSD" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Confirm deposit" })).toBeNull();
     expect(screen.getByRole("combobox", { name: "Pay with" }).textContent).toBe("USDC");
     expect(amount.value).toBe("");
     expect(tolerance().textContent).toBe("0.5%");
@@ -1044,13 +1092,13 @@ describe("Earn deposit review", () => {
     await choose(user, "From", "Reserve");
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
-    await user.click(await screen.findByRole("button", { name: "Deposit 10 USDC" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm deposit" }));
     expect(screen.getByText("Response outcome unknown")).toBeDefined();
     // The next read lists Treasury alone; From must not settle on it by itself.
     stubFundingWallets(treasury);
     view.rerender(deposit(steakhouse));
     expect(screen.getByRole("combobox", { name: "From" }).textContent).toBe("Reserve");
-    const retry = screen.getByRole("button", { name: "Deposit 10 USDC" });
+    const retry = screen.getByRole("button", { name: "Confirm deposit" });
     mocks.submit.mockResolvedValue(directDeposit({ status: "queued", nextAction: null }));
     await user.click(retry);
     expect(mocks.submit).toHaveBeenCalledTimes(2);
@@ -1074,13 +1122,14 @@ describe("Earn deposit review", () => {
     mocks.submit.mockResolvedValue(
       directDeposit({ status: "submitted", nextAction: { type: "wait", reason: "Confirming" } })
     );
-    await user.click(screen.getByRole("button", { name: "Deposit 10 USDC" }));
+    await user.click(screen.getByRole("button", { name: "Confirm deposit" }));
     expect(mocks.submit).toHaveBeenCalledWith(
       "operation",
       { actionId: "action", version: 1 },
       expect.any(String)
     );
-    expect(screen.getByText("Depositing 10 USDC")).toBeDefined();
+    expect(handedOff().operation.status).toBe("submitted");
+    expect(mocks.onClose).toHaveBeenCalledOnce();
   });
 
   it("lets the quoted terms go when an input changes, so Review prepares again", async () => {
@@ -1092,7 +1141,7 @@ describe("Earn deposit review", () => {
     expect(await screen.findByText("9.5 shares")).toBeDefined();
     await user.type(screen.getByLabelText("Amount"), "0");
     expect(screen.queryByText("9.5 shares")).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Deposit 10/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Confirm deposit/ })).toBeNull();
     await user.click(review());
     expect(mocks.deposit).toHaveBeenCalledTimes(2);
     expect(mocks.deposit.mock.calls[1]?.[0]).toMatchObject({ amount: { value: "100" } });
@@ -1126,7 +1175,7 @@ describe("Earn deposit review", () => {
       { actionId: "action", version: 1 },
       expect.any(String)
     );
-    expect(screen.getByRole("button", { name: "Deposit 10 USDC" }).hasAttribute("disabled")).toBe(
+    expect(screen.getByRole("button", { name: "Confirm deposit" }).hasAttribute("disabled")).toBe(
       true
     );
     await act(async () => vi.advanceTimersByTimeAsync(25_000));
@@ -1152,7 +1201,7 @@ describe("Earn deposit review", () => {
     mocks.submit.mockResolvedValue(
       directDeposit({ actionId: "renewed", version: 2, status: "queued" })
     );
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Deposit 10 USDC" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Confirm deposit" })));
     expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(
       "operation",
       { actionId: "renewed", version: 2 },
@@ -1168,61 +1217,29 @@ describe("Earn deposit outcome", () => {
     renderDeposit();
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
-    await user.click(await screen.findByRole("button", { name: "Deposit 10 USDC" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm deposit" }));
   }
 
-  function outcome(): HTMLElement {
-    const band = document.querySelector<HTMLElement>("[data-earn-section-outcome]");
-    if (band === null) throw new Error("Expected the section's outcome");
-    return band;
-  }
-
-  it("replaces the form with Depositing, then Deposit confirmed with the transaction and Done", async () => {
+  it("hands the accepted deposit to its toast, naming the strategy and wallet, and closes", async () => {
     const user = userEvent.setup();
     await submitDeposit(
       user,
       directDeposit({ status: "submitted", nextAction: { type: "wait", reason: "Confirming" } })
     );
-    expect(outcome().dataset.earnSectionOutcome).toBe("pending");
-    expect(within(outcome()).getByText("Depositing 10 USDC")).toBeDefined();
-    expect(
-      within(outcome()).getByText(
-        "Kamino counts it once it reads it onchain. You can leave this page."
-      )
-    ).toBeDefined();
-    // The band takes the form's place, and focus, since the button pressed has gone.
-    expect(screen.queryByLabelText("Amount")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
-    expect(document.activeElement).toBe(outcome());
-    expect(screen.getByRole("button", { name: "Close" })).toBeDefined();
-    expect(screen.queryByRole("link", { name: "View transaction" })).toBeNull();
-
-    observeOperation(
-      directDeposit({
-        status: "completed",
-        nextAction: null,
-        result: {
-          positionId: "position",
-          signature: "5ignature",
-          source: { walletId: "wallet" },
-          settledAmount: { mint: USDC, value: "10" },
-          settlementOutcome: "delivered",
-        },
-      })
-    );
-    expect(outcome().dataset.earnSectionOutcome).toBe("landed");
-    expect(within(outcome()).getByText("Deposit confirmed")).toBeDefined();
-    expect(
-      within(outcome()).getByText("10 USDC is in Steakhouse USDC, from Treasury.")
-    ).toBeDefined();
-    expect(
-      within(outcome()).getByRole("link", { name: "View transaction" }).getAttribute("href")
-    ).toContain("5ignature");
-    await user.click(screen.getByRole("button", { name: "Done" }));
+    const submission = handedOff();
+    expect(submission.operation.id).toBe("operation");
+    expect(submission.names).toEqual({
+      strategy: "Steakhouse USDC",
+      provider: steakhouse.provider,
+      wallet: "Treasury",
+    });
+    expect(submission.projectId).toBe("prj_test_sandbox");
+    // SDP is confirming it, so the toast loads and the record's Deposit spins.
+    expect(submission.moving).toBe(true);
     expect(mocks.onClose).toHaveBeenCalledOnce();
   });
 
-  it("says why a submitted deposit failed, and offers only Close", async () => {
+  it("hands a deposit that failed on submission to its toast too, which says why", async () => {
     const user = userEvent.setup();
     await submitDeposit(
       user,
@@ -1235,13 +1252,27 @@ describe("Earn deposit outcome", () => {
         },
       })
     );
-    expect(outcome().dataset.earnSectionOutcome).toBe("failed");
-    expect(within(outcome()).getByText("Deposit failed")).toBeDefined();
-    expect(
-      within(outcome()).getByText("The custody provider rejected the transaction.")
-    ).toBeDefined();
-    expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(handedOff().operation.status).toBe("failed");
+    expect(handedOff().moving).toBe(false);
     expect(mocks.onClose).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["its answer is lost", new Error("Response outcome unknown")],
+    [
+      "the API refuses it",
+      new EarnApiError(409, "CONFLICT", "The deposit is no longer available."),
+    ],
+  ] as const)("keeps the section open with the submission error when %s", async (_case, error) => {
+    const user = userEvent.setup();
+    mocks.deposit.mockResolvedValue(directDeposit());
+    mocks.submit.mockRejectedValueOnce(error);
+    renderDeposit();
+    await user.type(screen.getByLabelText("Amount"), "10");
+    await user.click(review());
+    await user.click(await screen.findByRole("button", { name: "Confirm deposit" }));
+    expect(screen.getByText(error.message)).toBeDefined();
+    expect(earnSubmissionsForTest()).toEqual([]);
+    expect(mocks.onClose).not.toHaveBeenCalled();
   });
 });

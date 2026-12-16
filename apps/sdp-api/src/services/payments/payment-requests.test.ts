@@ -37,7 +37,10 @@ import {
   getTransferCheckedInstruction,
   TOKEN_PROGRAM_ADDRESS,
 } from "@solana-program/token";
-import { TOKEN_2022_PROGRAM_ADDRESS } from "@solana-program/token-2022";
+import {
+  getTransferCheckedWithFeeInstruction,
+  TOKEN_2022_PROGRAM_ADDRESS,
+} from "@solana-program/token-2022";
 import {
   afterEach,
   beforeAll,
@@ -996,6 +999,94 @@ async function exactTransferResponse(params: {
 }
 
 /**
+ * A successful Token-2022 `TransferCheckedWithFee` of `gross` to the custody wallet's ATA, naming
+ * `reference`, whose recipient balance rises by `received`.
+ */
+async function transferWithFeeResponse(params: {
+  mint: Address;
+  reference: Address;
+  gross: bigint;
+  fee: bigint;
+  received: bigint;
+}): Promise<TransactionResponse> {
+  const owner = address(TEST_CUSTODY_PUBLIC_KEY);
+  const payer = createNoopSigner(syntheticAddress(338));
+  const [destination] = await findAssociatedTokenPda({
+    owner,
+    mint: params.mint,
+    tokenProgram: TOKEN_2022_PROGRAM_ADDRESS,
+  });
+  const transfer = getTransferCheckedWithFeeInstruction({
+    source: syntheticAddress(339),
+    mint: params.mint,
+    destination,
+    authority: payer,
+    amount: params.gross,
+    decimals: 6,
+    fee: params.fee,
+  });
+  const message = pipe(
+    createTransactionMessage({ version: 0 }),
+    (message) => setTransactionMessageFeePayer(payer.address, message),
+    (message) =>
+      setTransactionMessageLifetimeUsingBlockhash(
+        {
+          blockhash: blockhash(getBase58Decoder().decode(new Uint8Array(32).fill(7))),
+          lastValidBlockHeight: 1n,
+        },
+        message
+      ),
+    (message) =>
+      appendTransactionMessageInstructions(
+        [
+          {
+            ...transfer,
+            accounts: [
+              ...transfer.accounts,
+              { address: params.reference, role: AccountRole.READONLY },
+            ],
+          },
+        ],
+        message
+      )
+  );
+  const transaction = compileTransaction(message);
+  const accountKeys = getCompiledTransactionMessageDecoder().decode(
+    transaction.messageBytes
+  ).staticAccounts;
+  const tokenBalance = (amount: bigint) => ({
+    accountIndex: accountKeys.indexOf(destination),
+    mint: params.mint,
+    owner,
+    programId: TOKEN_2022_PROGRAM_ADDRESS,
+    uiTokenAmount: {
+      amount: stringifiedBigInt(amount.toString()),
+      decimals: 6,
+      uiAmount: null,
+      uiAmountString: stringifiedNumber(formatDecimalAmount(amount, 6)),
+    },
+  });
+  return {
+    slot: 1n,
+    blockTime: null,
+    version: 0,
+    meta: {
+      err: null,
+      fee: lamports(5_000n),
+      logMessages: [],
+      preBalances: accountKeys.map(() => lamports(0n)),
+      postBalances: accountKeys.map(() => lamports(0n)),
+      preTokenBalances: [tokenBalance(0n)],
+      postTokenBalances: [tokenBalance(params.received)],
+      rewards: [],
+      status: { Ok: null },
+      loadedAddresses: { readonly: [], writable: [] },
+    },
+    transaction: [getBase64EncodedWireTransaction(transaction), "base64"],
+  };
+}
+
+/**
  * A successful transaction that names `reference` and ends in Token-2022 `Reallocate` (29), which
  * the legacy token client's `identifyTokenInstruction` does not recognize.
  */
@@ -1331,6 +1422,35 @@ describe("exact transfer validation", () => {
       expect(await listInboundTransfers()).toMatchObject([{ signature: LATER_SIGNATURE }]);
     });
   });
+
+  it.each([
+    { received: 1_500_000n, status: "paid" },
+    { received: 1_499_999n, status: "awaiting_payment" },
+  ])(
+    "settles a transfer-fee mint's TransferCheckedWithFee payment only when $received arrives",
+    async ({ received, status }) => {
+      const usdg = WELL_KNOWN_TOKENS.USDG.mints.devnet.address;
+      const request = await createRequest({ token: usdg, expiresAt: null });
+      mockExactCandidate();
+      rpc.answer(
+        "getTransaction",
+        asRpcJson(
+          await transferWithFeeResponse({
+            mint: address(usdg),
+            reference: address(request.reference),
+            gross: 1_515_152n,
+            fee: 15_152n,
+            received,
+          })
+        )
+      );
+
+      const settled = await onSandbox(() => checkAwaitingPaymentRequest(env, request));
+
+      expect(settled.status).toBe(status);
+      expect(await listInboundTransfers()).toHaveLength(status === "paid" ? 1 : 0);
+    }
+  );
 
   it("skips a request whose mint is no longer admitted, reporting the block", async () => {
     vi.spyOn(paymentAmounts, "loadPaymentMint").mockRejectedValue(

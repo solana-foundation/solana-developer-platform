@@ -14,7 +14,6 @@ import {
   shortenAddress,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import type { PaymentsIssuedTokenSymbol } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
-import { formatDecimalAmount } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import {
   PAYMENTS_TABLE_CELL,
   PAYMENTS_TABLE_HEAD,
@@ -23,6 +22,7 @@ import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { formatDateTime } from "@/lib/date-format";
 import { transactionHref } from "@/lib/payments-routes";
+import { formatListTokenAmount } from "@/lib/token-amount-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useTransactionFilters } from "./transaction-filters-context";
 import { kindLabel, useTransactionStatus } from "./transaction-status";
@@ -183,7 +183,7 @@ export function TransactionsTable({
                   ) : (
                     <>
                       <span className="font-medium text-primary">
-                        {formatDecimalAmount(transaction.amount, locale)}
+                        {formatListTokenAmount(transaction.amount, locale)}
                       </span>
                       {token === null ? null : <span className="text-secondary"> {token}</span>}
                     </>

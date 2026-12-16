@@ -16,9 +16,9 @@ import {
   type EarnDepositFundingStrategy,
   earnDepositFundingMints,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
-import { isIntlDecimalLiteral } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import { earnStrategyReferenceKey } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy";
 import { earnVaultHoldingValue } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
+import { isIntlDecimalLiteral } from "@/lib/token-amount-format";
 
 /**
  * Portfolio-level allocation for the Strategies summary (PRO-1723): available

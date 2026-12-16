@@ -154,12 +154,12 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
 
 ## Rollout
 
-1. Migrations only (0299 to 0303): observation columns, the movement identity
+1. Migrations only (0305 to 0309): observation columns, the movement identity
    index, a plain signature index, signature uniqueness among SDP operations,
    then the drop of the global `payment_transfers` signature constraint. Until
    that drop, a recorded deposit could hold a signature an SDP operation needs
    (a ramp delivery, a payment request), so no deposit is written before it.
-2. The sync, the API fields, the dashboard and the docs, with 0304
+2. The sync, the API fields, the dashboard and the docs, with 0310
    (`wallet_deposit_syncs`).
 
 Rolling back step 2 stops recording and leaves recorded rows readable. Step 1

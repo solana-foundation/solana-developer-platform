@@ -619,7 +619,7 @@ async function insertDeposits(
   const mints = await recordableMints(tx, claim, deposits);
   for (const deposit of deposits) {
     if (owned.has(deposit.signature) || !mints.has(deposit.token)) continue;
-    // A movement already recorded in the project is skipped by its identity index (0300), so a
+    // A movement already recorded in the project is skipped by its identity index (0306), so a
     // replay adds nothing, a twin wallet at the same address adds nothing, and two identical
     // transfers in one transaction keep a row each.
     // The contact is the one counterparty in the project with the sender's address; none when

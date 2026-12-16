@@ -666,6 +666,12 @@ describe("Fireblocks executes asynchronously", () => {
       "Approve this transaction with your custody provider"
     );
     expect(modern.operation.canCancel).toBe(true);
+    const combined = await app.request(
+      "/",
+      { headers: { "sdp-operation-features": "other, custody-deadline" } },
+      env
+    );
+    expect(await combined.json()).toEqual(modern);
     const cancellation = await operations.cancelPreparation(operationScope, claim.operation.id);
     expect(cancellation).toMatchObject({
       status: "awaiting_signature",

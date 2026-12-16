@@ -4,6 +4,18 @@ import { EARN_SWAP_MAX_SLIPPAGE_BPS, EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES } fr
 import { EARN_WITHDRAWAL_SETTLEMENTS } from "./earn-withdrawal-routes";
 import { normalizeDecimalString } from "./idempotency";
 
+/** A tab advertises the optional response fields its operation reader accepts. */
+export const OPERATION_FEATURES_HEADER = "sdp-operation-features";
+export const OPERATION_FEATURES = {
+  custodyDeadline: "custody-deadline",
+} as const satisfies Record<string, Lowercase<string>>;
+
+/** Keep only known, whole tokens in a stable order across the dashboard proxy. */
+export function operationFeatures(header: string | null | undefined) {
+  const requested = new Set(header?.split(",").map((token) => token.trim()));
+  return Object.values(OPERATION_FEATURES).filter((feature) => requested.has(feature));
+}
+
 /** Lifecycle states included in movement history. */
 export const MOVEMENT_OPERATION_STATUSES = [
   "queued",
@@ -84,19 +96,22 @@ export function isSdpProgressOperationStatus(status: OperationStatus): boolean {
   return SDP_PROGRESS_OPERATION_STATUS_SET.has(status);
 }
 
-/** The execution transition path requires a domain resource for these terminal outcomes. */
-export const RESOURCE_REQUIRED_OPERATION_TRANSITION_STATUSES = [
+/** Only these terminal states can carry a delivery, recovery or return of shares. */
+export const SETTLEMENT_OPERATION_STATUSES = [
   "completed",
   "cancelled",
 ] as const satisfies readonly OperationStatus[];
 
-const RESOURCE_REQUIRED_OPERATION_TRANSITION_STATUS_SET = new Set<OperationStatus>(
-  RESOURCE_REQUIRED_OPERATION_TRANSITION_STATUSES
-);
+const SETTLEMENT_OPERATION_STATUS_SET = new Set<OperationStatus>(SETTLEMENT_OPERATION_STATUSES);
+
+/** Whether settlement is possible. The result still has to prove what moved. */
+export function isSettlementOperationStatus(status: OperationStatus): boolean {
+  return SETTLEMENT_OPERATION_STATUS_SET.has(status);
+}
 
 /** Whether an execution transition requires an authoritative domain resource reference. */
 export function operationTransitionRequiresResourceReference(status: OperationStatus): boolean {
-  return RESOURCE_REQUIRED_OPERATION_TRANSITION_STATUS_SET.has(status);
+  return isSettlementOperationStatus(status);
 }
 
 /** Operator recovery may finish a settling release or replay an existing completion. */
@@ -157,11 +172,13 @@ export const operationAmountSchema = z.strictObject({ mint: identifier, value: d
 /** The owner's wallet signs; an SDP custody wallet is the optional alternative. */
 export const operationSourceSchema = z.union([
   z.strictObject({
-    ownerAddress: identifier.describe("The wallet that signs and owns the position."),
+    ownerAddress: identifier.describe(
+      "The wallet that signs and owns the position. It pays fees if you omit `feePayer` or set it to this address. A program the transaction invokes cannot pay fees. The wallet doesn't need to be registered with SDP."
+    ),
   }),
   z.strictObject({
     walletId: identifier.describe(
-      "Alternative to ownerAddress: an SDP custody wallet, signed through its custody provider."
+      "The custody wallet's SDP `id` (cwlt_…) from `GET /v1/wallets`. Submit to start provider execution."
     ),
   }),
 ]);
@@ -174,22 +191,50 @@ export const operationWithdrawalAmountSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("intermediate"), mint: identifier, value: positiveDecimal }),
 ]);
 
+const operationFeePayer = identifier
+  .optional()
+  .describe(
+    "Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes."
+  );
+const operationSlippage = z
+  .number()
+  .int()
+  .min(0)
+  .max(EARN_SWAP_MAX_SLIPPAGE_BPS)
+  .optional()
+  .describe(
+    "Slippage tolerance in basis points. For example, 50 means 0.5%. Check the quoted minimum before signing."
+  );
+
 /** Immutable caller-authorized economic input; arbitrary JSON is never executable intent. */
 export const operationIntentSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("earn.deposit"),
-    strategyId: identifier,
-    source: operationSourceSchema,
-    amount: z.strictObject({ mint: identifier, value: positiveDecimal }),
-    slippageBps: z.number().int().min(0).max(EARN_SWAP_MAX_SLIPPAGE_BPS).optional(),
-    feePayer: identifier.optional(),
+    strategyId: identifier.describe("Use a strategy ID from Earn discovery."),
+    source: operationSourceSchema.describe("Choose an owner address or a custody wallet ID."),
+    amount: z.strictObject({
+      mint: identifier.describe(
+        "Funding token mint. Use the strategy's deposit mint on devnet and for delayed settlement. A different supported mint adds a swap on mainnet."
+      ),
+      value: positiveDecimal.describe(
+        "Positive decimal amount in whole tokens, using the funding token's precision. For example, 10.5 means ten and a half tokens."
+      ),
+    }),
+    slippageBps: operationSlippage,
+    feePayer: operationFeePayer,
   }),
   z.strictObject({
     kind: z.literal("earn.withdraw"),
-    positionId: z.string().min(1).max(1024),
-    amount: operationWithdrawalAmountSchema,
-    slippageBps: z.number().int().min(0).max(EARN_SWAP_MAX_SLIPPAGE_BPS).optional(),
-    feePayer: identifier.optional(),
+    positionId: z
+      .string()
+      .min(1)
+      .max(1024)
+      .describe("Identifies the position, its strategy and the wallet that receives the payout."),
+    amount: operationWithdrawalAmountSchema.describe(
+      "Withdraw all, a number of shares, a value in the deposit token or a held intermediate token."
+    ),
+    slippageBps: operationSlippage,
+    feePayer: operationFeePayer,
     // Any id parses here, so a row naming a route a later revision adds still reads; requests
     // take the exit ids.
     route: identifier
@@ -230,12 +275,43 @@ export const OPERATION_NETWORK_FEE_KIND = {
   sponsored: "network_sponsored",
 } as const satisfies Record<string, `network_${string}`>;
 
+/** Optional details from the quote for the reviewed action only. */
+export const operationQuoteDetailsSchema = z.strictObject({
+  providerFee: operationAmountSchema
+    .optional()
+    .describe(
+      'Estimated provider fee for this action in deposit tokens. The deposit includes it or the withdrawal estimate already deducts it. A value of "0" means no provider fee for this action. An omitted field means the fee is unknown. Excludes swap costs, queue discounts, network fees, rent and fees built into the rate.'
+    ),
+  minimumRemainingShares: operationAmountSchema
+    .optional()
+    .describe(
+      "Smallest share balance that clears the selected route's size check at the quoted rate. A smaller positive remainder may be too small to withdraw on this route. This does not guarantee future liquidity."
+    ),
+});
+
+/** Keep optional quote details separate for older strict operation readers. */
+export function splitOperationQuote<T extends z.infer<typeof operationQuoteDetailsSchema>>(
+  input: T
+) {
+  const { providerFee, minimumRemainingShares, ...terms } = input;
+  const details =
+    providerFee === undefined && minimumRemainingShares === undefined
+      ? undefined
+      : { providerFee, minimumRemainingShares };
+  return { terms, details };
+}
+
 /** Quote observations are distinct from enforceable minimums and nullable unknown fees. */
 export const operationTermsSchema = z.strictObject({
+  ...operationQuoteDetailsSchema.shape,
   inputAmount: operationAmountSchema.nullable().optional(),
   description: z.string().min(1).max(512).optional(),
   expiresAt: z.string().datetime().nullable(),
-  estimate: operationAmountSchema.nullable(),
+  estimate: operationAmountSchema
+    .nullable()
+    .describe(
+      "Estimated output of this action at quote time. For a payout, use result.settledAmount once the operation settles."
+    ),
   minimum: operationAmountSchema.nullable(),
   swap: operationSwapTermsSchema.optional(),
   fees: z
@@ -243,7 +319,7 @@ export const operationTermsSchema = z.strictObject({
     .max(32)
     .nullable()
     .describe(
-      "Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available."
+      "Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no network fee quote is available."
     ),
   options: z
     .array(
@@ -255,7 +331,7 @@ export const operationTermsSchema = z.strictObject({
         settlement: z
           .enum(EARN_WITHDRAWAL_SETTLEMENTS)
           .describe(
-            "instant pays out in the withdrawal's own transaction. delayed files a request or order that pays out later."
+            "Instant exits pay in the withdrawal transaction. Delayed exits open a request for later payout. Recoveries release assets without a payout."
           ),
         estimatedSeconds: z
           .number()
@@ -334,12 +410,12 @@ export const operationNextActionSchema = z.discriminatedUnion("type", [
   z
     .strictObject({ type: z.literal("submit") })
     .describe(
-      "SDP custody wallets only. Call /submit with actionId and version, without signedTransaction, to request the custody provider's signature."
+      "For a custody wallet, call /submit with actionId and version. Omit signedTransaction and follow any provider approval instructions."
     ),
   z
     .strictObject({ type: z.literal("select_option") })
     .describe(
-      "The position holds a recovery (expired escrow or a pending redemption), which pays nothing, so SDP doesn't pick for you. Choose an id from terms.options and call /refresh with it as optionId and the current actionId and version. Review the returned transaction before submitting."
+      "A recovery is available and pays nothing. Choose an id from terms.options. Send it as optionId to /refresh with actionId and version. Review the new transaction."
     ),
   z
     .strictObject({ type: z.literal("refresh") })
@@ -411,10 +487,21 @@ export const operationSchema = z.strictObject({
   canCancel: z
     .boolean()
     .describe(
-      "Whether the caller can cancel the preparation or request best-effort cancellation before dispatch or while the custodian awaits approval. Requires the operation's management grant. A pending request can still execute."
+      "Whether you can cancel a preparation or request cancellation before custody dispatch or during approval. Requires earn.manage. A transaction can still execute after a cancellation request."
     ),
-  cancelRequestedAt: z.string().datetime().nullable(),
-  error: z.strictObject({ code: identifier, message: z.string().min(1).max(2000) }).nullable(),
+  cancelRequestedAt: z
+    .string()
+    .datetime()
+    .nullable()
+    .describe(
+      "When cancellation was requested. Wait for status cancelled before treating it as final."
+    ),
+  error: z
+    .strictObject({ code: identifier, message: z.string().min(1).max(2000) })
+    .nullable()
+    .describe(
+      "While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending."
+    ),
   result: z
     .strictObject({
       positionId: identifier,
@@ -439,8 +526,12 @@ export const operationSchema = z.strictObject({
 
 /** Submission authorizes only the displayed transaction and terms version. */
 export const submitOperationSchema = z.strictObject({
-  actionId: identifier,
-  version: z.number().int().positive(),
+  actionId: identifier.describe("The current action ID from the operation you reviewed."),
+  version: z
+    .number()
+    .int()
+    .positive()
+    .describe("The version paired with that action ID. A refresh changes both."),
   signedTransaction: z
     .string()
     .min(1)
@@ -448,7 +539,7 @@ export const submitOperationSchema = z.strictObject({
     .regex(/^[A-Za-z0-9+/]+={0,2}$/)
     .optional()
     .describe(
-      "Required for an ownerAddress source. Send the prepared transaction unchanged, signed by its required signers and base64-encoded. Omit it for an SDP custody wallet, whose custody provider signs."
+      "For `ownerAddress`, return the unchanged transaction signed by the owner and any separate fee payer, encoded as base64. Omit for `walletId`."
     ),
 });
 
@@ -459,7 +550,7 @@ export const refreshOperationSchema = submitOperationSchema
     optionId: identifier
       .optional()
       .describe(
-        "An id from terms.options: the route to prepare instead of the current one. Required while nextAction is select_option. An owner wallet that already holds the transaction can't switch here; prepare a new withdrawal with route instead."
+        "The `id` from `terms.options` for the new route. Required for `select_option`. You can't switch here once the owner's wallet has the transaction."
       ),
   });
 

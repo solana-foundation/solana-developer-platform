@@ -329,7 +329,7 @@ const recordedMovementColumnsSchema = z.object({
   inner_instruction_index: z.number().int().nonnegative().nullish(),
 });
 
-/** 0299 requires an instruction index on every observed row and forbids one elsewhere. */
+/** 0305 requires an instruction index on every observed row and forbids one elsewhere. */
 function mapRecordedMovement(row: PaymentTransferProjectionRow): RecordedMovement | null {
   const parsed = recordedMovementColumnsSchema.parse(row);
   if (parsed.observed_at == null || parsed.instruction_index == null) return null;
@@ -1346,7 +1346,7 @@ export function createPostgresPaymentsRepository(
 
     async recordObservedInbound(input) {
       assertScope(input);
-      // Same identity as a recorded deposit (0300), one per instruction in the project, so
+      // Same identity as a recorded deposit (0306), one per instruction in the project, so
       // whichever writer comes second adds nothing, whichever twin wallet it came through.
       // Nothing is recorded while a transfer SDP made holds the signature: it owns the
       // transaction, and the caller decides what that row is.
