@@ -19,6 +19,7 @@ function compose(t, changes) {
   const dir = mkdtempSync(join(tmpdir(), "mainnet-access-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const output = join(dir, "output");
+  const summary = join(dir, "summary");
   const result = spawnSync("bash", [join(root, "scripts/ci/compose-mainnet-access-control.sh")], {
     encoding: "utf8",
     env: {
@@ -32,12 +33,16 @@ function compose(t, changes) {
       TICKET: "HOO-2427",
       RELEASE_SHA: "",
       GITHUB_OUTPUT: output,
-      GITHUB_STEP_SUMMARY: join(dir, "summary"),
+      GITHUB_STEP_SUMMARY: summary,
       ...changes,
     },
   });
   assert.ifError(result.error);
-  return { ...result, output: result.status === 0 ? readFileSync(output, "utf8") : "" };
+  return {
+    ...result,
+    output: result.status === 0 ? readFileSync(output, "utf8") : "",
+    summary: result.status === 0 ? readFileSync(summary, "utf8") : "",
+  };
 }
 
 const paymentExpiryInputs = {
@@ -47,6 +52,105 @@ const paymentExpiryInputs = {
   TICKET: "",
   RELEASE_SHA: releaseSha,
 };
+
+const earnInputs = {
+  ORGANIZATION_ID: "",
+  TICKET: "",
+  EARN_ENVIRONMENT: "sandbox",
+  EARN_SCOPE: "veda",
+  GITHUB_RUN_ID: "12345",
+  PAUSE_RUN_ID: "",
+};
+
+for (const target of ["prod", "stage"]) {
+  for (const action of ["pause", "resume"]) {
+    test(`${target} Earn ${action} targets one catalogue scope`, (t) => {
+      const reason = "PRO-2762 drill: _USDC_Vault_";
+      const result = compose(t, {
+        ...earnInputs,
+        TARGET: target,
+        ACTION: action,
+        REASON: reason,
+        PAUSE_RUN_ID: action === "resume" ? "100" : "",
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(
+        result.output,
+        `args=earn-strategy|${action}|--environment|sandbox|--scope|veda|--operator|github:oncall|--reason|${reason}|--run-id|12345${action === "resume" ? "|--pause-run-id|100" : ""}\ngated=${target === "prod"}\nrelease_sha=\n`
+      );
+      assert.match(
+        result.summary,
+        /\n {4}backoffice-ops [^\n]+\n\n\*\*Reason:\*\* PRO-2762 drill: \\_USDC\\_Vault\\_\n\n/
+      );
+    });
+  }
+}
+
+for (const changes of [
+  { EARN_SCOPE: "" },
+  { EARN_SCOPE: "veda|--run-id" },
+  { EARN_ENVIRONMENT: "" },
+  { REASON: "" },
+  { ACTION: "resume" },
+  { PAUSE_RUN_ID: "100" },
+  { ORGANIZATION_ID: "org" },
+  { ACTION: "status", ORGANIZATION_ID: "org" },
+]) {
+  test(`Earn rejects mismatched dispatch inputs ${JSON.stringify(changes)}`, (t) => {
+    assert.equal(compose(t, { ...earnInputs, ACTION: "pause", ...changes }).status, 1);
+  });
+}
+
+test("retrying a failed Earn notification cannot execute the control again", (t) => {
+  const notify = workflow.jobs["notify-earn"];
+  assert.deepEqual(notify.needs, ["run-prod", "run-stage"]);
+  assert.match(
+    notify.if,
+    /needs.run-prod.result == 'success' \|\| needs.run-stage.result == 'success'/
+  );
+  const result = runPaymentExpiryJob(t, { ARGS: "earn-strategy|pause", GITHUB_RUN_ATTEMPT: "2" });
+  assert.equal(result.status, 1);
+  assert.equal(result.calls, "");
+});
+
+test("the Earn notification posts its scope and audit link and surfaces delivery errors", () => {
+  const step = workflow.jobs["notify-earn"].steps.at(-1);
+  const send = (status) =>
+    spawnSync(
+      "bash",
+      [
+        "-c",
+        `
+    doppler() { [[ "$*" == *"SLACK_ALERT_WEBHOOK_URL"* ]] && echo "fixture"; }
+    curl() { [[ "$*" == *"--fail "* && "$*" == *" fixture" ]] || return 1; cat; return "$DELIVERY"; }
+    ${step.run}`,
+      ],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          TARGET: "stage",
+          CATALOGUE: "sandbox",
+          SCOPE: "veda",
+          ACTION: "pause",
+          REASON: "Stage drill",
+          GITHUB_ACTOR: "oncall",
+          GITHUB_SERVER_URL: "https://github.com",
+          GITHUB_REPOSITORY: "test/sdp",
+          GITHUB_RUN_ID: "12345",
+          DELIVERY: String(status),
+        },
+      }
+    );
+  const delivered = send(0);
+  assert.equal(delivered.status, 0, delivered.stderr);
+  const payload = JSON.parse(delivered.stdout.slice(delivered.stdout.indexOf("{")));
+  assert.equal(
+    payload.text,
+    "Earn deposit control: pause veda on stage/sandbox by oncall. Stage drill\nhttps://github.com/test/sdp/actions/runs/12345"
+  );
+  assert.equal(send(22).status, 22);
+});
 
 for (const target of ["prod", "stage"]) {
   for (const action of ["check", "backfill"]) {
@@ -61,6 +165,7 @@ for (const target of ["prod", "stage"]) {
         result.output,
         `args=payment-request-expiry|${action}\ngated=${target === "prod"}\nrelease_sha=${releaseSha}\n`
       );
+      assert.doesNotMatch(result.summary, /\*\*Reason:/);
     });
   }
 }
@@ -79,12 +184,16 @@ for (const target of ["prod", "stage"]) {
         new RegExp(`args=mainnet-access\\|${action}\\|--organization-id\\|org_drill`)
       );
       assert.match(result.output, new RegExp(`gated=${target === "prod" && action !== "status"}`));
-      if (action === "status") assert.doesNotMatch(result.output, /--operator|--country/);
-      else
+      if (action === "status") {
+        assert.doesNotMatch(result.output, /--operator|--country/);
+        assert.doesNotMatch(result.summary, /\*\*Reason:/);
+      } else {
         assert.match(
           result.output,
           /--operator\|github:oncall\|--reason\|Customer asked to start over\|--ticket\|HOO-2427/
         );
+        assert.match(result.summary, /\n\n\*\*Reason:\*\* Customer asked to start over\n\n/);
+      }
       if (action === "set-country") assert.match(result.output, /--country\|GB\|/);
     });
   }
@@ -227,7 +336,22 @@ for (const [label, changes] of [
   });
 }
 
-test("the retry check applies only to payment expiry operations", (t) => {
+for (const action of ["pause", "resume"]) {
+  test(`Earn ${action} requires zero Cloud Run task retries`, (t) => {
+    const args = { ARGS: `earn-strategy|${action}`, GITHUB_RUN_ATTEMPT: "1" };
+    for (const retries of ["3", ""]) {
+      const result = runPaymentExpiryJob(t, { ...args, MAX_RETRIES: retries });
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /require maxRetries=0/);
+      assert.doesNotMatch(result.calls, /run jobs execute/);
+    }
+    const result = runPaymentExpiryJob(t, { ...args, MAX_RETRIES: "0" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.calls, /run jobs execute/);
+  });
+}
+
+test("mainnet access status can run with task retries enabled", (t) => {
   const result = runPaymentExpiryJob(t, {
     ARGS: "mainnet-access|status|--organization-id|org_drill",
     MAX_RETRIES: "3",

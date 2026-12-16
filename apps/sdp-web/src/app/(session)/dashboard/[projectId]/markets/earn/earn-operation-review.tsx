@@ -29,20 +29,28 @@ import {
   formatAskedWithdrawal,
   formatBasisPoints,
   formatIntentAmount,
+  formatProviderAmount,
   formatReviewAmount,
   formatReviewTokenQuantity,
   formatShareAmount,
+  tokenSymbol,
 } from "./earn-format";
 import { useProviderSetsFee } from "./earn-funding-wallets";
 import { EARN_TRANSACTION_MODAL_FRAME } from "./earn-modal";
 import {
   deliveredAmount,
+  depositInputAmount,
   movementRecoveryRoute,
   movementSettlement,
   returnedShares,
 } from "./earn-movement-status";
 import { durableKey, operationKeys } from "./earn-operation-keys";
-import { type EarnReviewRenewal, reviewButtonState, reviewDescription } from "./earn-review-rules";
+import {
+  type EarnReviewRenewal,
+  quotedSwapRate,
+  reviewButtonState,
+  reviewDescription,
+} from "./earn-review-rules";
 import { EarnSummaryLabel } from "./earn-transaction-fields";
 import { earnWithdrawalRecoveryRequest } from "./earn-withdraw-request";
 import { withdrawSubmitLabel } from "./earn-withdraw-terms";
@@ -772,11 +780,12 @@ export function EarnEstimateRow({
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const { estimate, swap, inputAmount } = operation.terms;
+  const { estimate, swap } = operation.terms;
+  const input = depositInputAmount(operation);
   const amount = estimate
     ? formatReviewAmount(estimate, shareMint, locale, t)
     : t("DashboardEarn.core.quoteUnavailable");
-  if (operation.intent.kind !== "earn.deposit" || (estimate && estimate.mint !== shareMint)) {
+  if (!input || (estimate && estimate.mint !== shareMint)) {
     const label = movementRecoveryRoute(operation)
       ? t("DashboardEarn.core.youGetBack")
       : t("DashboardEarn.core.estimate");
@@ -793,7 +802,7 @@ export function EarnEstimateRow({
       </DetailRow>
     );
   }
-  const deposit = swap?.depositAmount ?? inputAmount ?? operation.intent.amount;
+  const deposit = swap?.depositAmount ?? input;
   return (
     <DetailRow
       fit="figure"
@@ -829,26 +838,37 @@ export function EarnSwapRouteRow({
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const { swap, inputAmount } = operation.terms;
-  if (!swap) return null;
-  const asked = operation.intent.kind === "earn.deposit" ? operation.intent.amount : undefined;
+  const { swap } = operation.terms;
+  const input = depositInputAmount(operation);
+  if (!swap || !input) return null;
+  const rate = quotedSwapRate(input.value, swap.quotedOutput.value);
   const depositAmount = formatReviewTokenQuantity(swap.depositAmount, locale);
   return (
-    <DetailRow label={t("DashboardEarn.core.route")} fit="wrap">
-      <ol className="space-y-1">
-        <li>
-          {t("DashboardEarn.core.routeSwap", {
-            input: formatReviewTokenQuantity(inputAmount ?? asked ?? swap.quotedOutput, locale),
-            output: formatReviewTokenQuantity(swap.quotedOutput, locale),
+    <>
+      <DetailRow label={t("DashboardEarn.core.route")} fit="wrap">
+        <ol className="space-y-1">
+          <li>
+            {t("DashboardEarn.core.routeSwap", {
+              input: formatReviewTokenQuantity(input, locale),
+              output: formatReviewTokenQuantity(swap.quotedOutput, locale),
+            })}
+          </li>
+          <li>
+            {strategyName === undefined
+              ? t("DashboardEarn.core.routeDepositUnnamed", { amount: depositAmount })
+              : t("DashboardEarn.core.routeDeposit", { amount: depositAmount, name: strategyName })}
+          </li>
+        </ol>
+      </DetailRow>
+      {rate !== undefined ? (
+        <DetailRow label={t("DashboardEarn.core.quotedRate")} fit="figure">
+          {t("DashboardEarn.core.swapRate", {
+            source: tokenSymbol(input.mint),
+            rate: formatProviderAmount(rate, locale, tokenSymbol(swap.quotedOutput.mint), 9),
           })}
-        </li>
-        <li>
-          {strategyName === undefined
-            ? t("DashboardEarn.core.routeDepositUnnamed", { amount: depositAmount })
-            : t("DashboardEarn.core.routeDeposit", { amount: depositAmount, name: strategyName })}
-        </li>
-      </ol>
-    </DetailRow>
+        </DetailRow>
+      ) : null}
+    </>
   );
 }
 

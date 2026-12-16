@@ -34,27 +34,13 @@ export function pageWindow({ page, pageSize }: EarnPageQuery): { limit: number; 
   return { limit: pageSize, offset: (page - 1) * pageSize };
 }
 
-/**
- * Normalize a deposit request's swap-funding fields into a validated swap
- * input, or null for a direct deposit.
- *
- * Funding swaps require an allowlisted mainnet mint. A source equal to the
- * strategy's deposit mint goes directly into the vault. A swap tolerance
- * requires a source mint.
- */
+/** A deposit in its own mint goes directly to the vault. Other mints require a funding swap. */
 export function resolveDepositSwapRequest(
-  body: { sourceTokenMint?: string; swapSlippageBps?: number },
-  depositTokenMint: string
+  fundingMint: string,
+  depositTokenMint: string,
+  slippageBps?: number
 ): { sourceTokenMint: string; slippageBps: number } | null {
-  if (body.sourceTokenMint === undefined) {
-    if (body.swapSlippageBps !== undefined) {
-      throw badRequest("swapSlippageBps requires sourceTokenMint");
-    }
-    return null;
-  }
-  if (body.sourceTokenMint === depositTokenMint) {
-    return null;
-  }
+  if (fundingMint === depositTokenMint) return null;
   const { cluster } = currentClusterScope();
   const supported = earnSwapSourceTokens(cluster);
   if (supported.length === 0) {
@@ -66,14 +52,14 @@ export function resolveDepositSwapRequest(
       }
     );
   }
-  if (!supported.some((token) => token.mint === body.sourceTokenMint)) {
+  if (!supported.some((token) => token.mint === fundingMint)) {
     throw badRequest(
-      `sourceTokenMint is not a supported swap funding token on ${cluster}: ` +
+      `amount.mint is not a supported swap funding token on ${cluster}: ` +
         supported.map((token) => `${token.symbol} (${token.mint})`).join(", ")
     );
   }
   return {
-    sourceTokenMint: body.sourceTokenMint,
-    slippageBps: body.swapSlippageBps ?? EARN_SWAP_DEFAULT_SLIPPAGE_BPS,
+    sourceTokenMint: fundingMint,
+    slippageBps: slippageBps ?? EARN_SWAP_DEFAULT_SLIPPAGE_BPS,
   };
 }

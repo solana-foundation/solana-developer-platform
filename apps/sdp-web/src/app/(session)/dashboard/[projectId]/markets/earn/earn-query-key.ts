@@ -5,8 +5,12 @@ const MOVEMENT_HISTORY_KEY = "dashboard-earn-movement-history";
 const MOVEMENT_ACTIVE_KEY = "dashboard-earn-movement-active";
 
 export const earnQueryKeys = {
-  depositEligibility: (projectId: string | undefined, strategyId: string, walletId: string) =>
-    ["dashboard-earn-deposit-eligibility", projectId, strategyId, walletId] as const,
+  depositEligibility: (
+    projectId: string | undefined,
+    strategyId: string,
+    walletId: string,
+    swapMints?: string
+  ) => ["dashboard-earn-deposit-eligibility", projectId, strategyId, walletId, swapMints] as const,
   /** The country an organization gave SDP, which a deposit's consent line names. */
   depositConsentCountry: (organizationId: string) =>
     ["dashboard-earn-deposit-consent-country", organizationId] as const,

@@ -4,9 +4,10 @@ import {
   supportsVaultDepositQuote,
 } from "@sdp/earn/capabilities";
 import { notImplemented } from "@sdp/earn/errors";
-import type { EarnVaultDepositQuote, EarnVaultTransactionPlan } from "@sdp/earn/types";
+import type { EarnSwapLeg, EarnVaultDepositQuote, EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { SdpTransactionVersion } from "@sdp/solana/transaction-message";
+import { EARN_DEPOSIT_SWAP_REFUSAL } from "@sdp/types/earn-deposit-eligibility";
 import {
   type EarnProviderId,
   earnDepositSlippagePolicy,
@@ -40,7 +41,6 @@ import {
   COMPACT_SWAP_ROUTE,
   fetchJupiterSwapLeg,
   JupiterIntermediateAtaRequiredError,
-  type JupiterSwapLeg,
   MAX_COMPUTE_UNIT_LIMIT,
   prependSwapLegToVaultPlan,
   withComputeUnitLimit,
@@ -306,7 +306,7 @@ export interface WalletDepositBuildResult {
   kind: "built";
   built: WalletBuiltTransaction;
   /** The swap leg composed into the transaction, when the build was swap-funded. */
-  swap?: JupiterSwapLeg;
+  swap?: EarnSwapLeg;
   quote?: EarnVaultDepositQuote;
 }
 
@@ -315,7 +315,7 @@ interface WalletDepositAttempt {
   plan: EarnVaultTransactionPlan;
   depositAmount: string;
   minSharesOut: string | null;
-  swapLeg?: JupiterSwapLeg;
+  swapLeg?: EarnSwapLeg;
   quote?: EarnVaultDepositQuote;
 }
 
@@ -356,7 +356,7 @@ async function buildDepositWithCompactRetry(
     if (swapDepositMint !== undefined && error instanceof JupiterIntermediateAtaRequiredError) {
       throw badRequest(
         "No supported swap route can fund this deposit. Choose a different funding token or use the strategy's deposit token.",
-        { reason: "atomic_swap_route_unavailable", depositTokenMint: swapDepositMint }
+        { reason: EARN_DEPOSIT_SWAP_REFUSAL.noAtomicRoute, depositTokenMint: swapDepositMint }
       );
     }
     if (!tooLarge(error)) throw error;
@@ -364,11 +364,26 @@ async function buildDepositWithCompactRetry(
       throw badRequest(
         "This swap and strategy deposit cannot fit in one Solana transaction. " +
           "Fund the wallet with the strategy's deposit token and retry.",
-        { reason: "atomic_swap_deposit_too_large", depositTokenMint: swapDepositMint }
+        { reason: EARN_DEPOSIT_SWAP_REFUSAL.tooLarge, depositTokenMint: swapDepositMint }
       );
     }
     throw directDepositTooLarge(fee);
   }
+}
+
+/** The picker sizes the same compact binding that preparation retries. */
+export function bindSwapDeposit(
+  built: EarnVaultTransactionPlan,
+  swap: EarnSwapLeg,
+  transactionId: string,
+  compact: boolean
+): EarnVaultTransactionPlan {
+  return appendVaultRequestMemo(
+    prependSwapLegToVaultPlan(built, swap, { includeFallbackTable: compact }),
+    "strategy-deposit",
+    transactionId,
+    { compact }
+  );
 }
 
 export async function buildWalletDepositTransaction(
@@ -431,7 +446,7 @@ export async function buildWalletDepositTransaction(
       return await fetchJupiterSwapLeg(env, deadline, {
         inputMint: input.swap.sourceTokenMint,
         outputMint: input.tokenMint,
-        sourceAmount: input.amount,
+        amount: input.amount,
         owner: input.ownerAddress,
         payer: rentPayer,
         sponsored,
@@ -439,7 +454,10 @@ export async function buildWalletDepositTransaction(
         ...(compact ? COMPACT_SWAP_ROUTE : undefined),
       });
     } catch (error) {
-      if (error instanceof AppError && error.details?.reason === "swap_route_unavailable") {
+      if (
+        error instanceof AppError &&
+        error.details?.reason === EARN_DEPOSIT_SWAP_REFUSAL.noRoute
+      ) {
         throw badRequest(
           `${error.message} You can also fund the wallet with the strategy's deposit token.`,
           error.details
@@ -498,16 +516,9 @@ export async function buildWalletDepositTransaction(
         plan = binding.plan;
         compactedLocally = binding.compact;
       } else {
-        plan = appendVaultRequestMemo(
-          swapLeg
-            ? prependSwapLegToVaultPlan(built, swapLeg, {
-                includeFallbackTable: compact && fee.kind !== "wallet-pays",
-              })
-            : built,
-          "strategy-deposit",
-          transactionId,
-          { compact }
-        );
+        plan = swapLeg
+          ? bindSwapDeposit(built, swapLeg, transactionId, compact)
+          : appendVaultRequestMemo(built, "strategy-deposit", transactionId, { compact });
       }
     } catch (error) {
       if (
