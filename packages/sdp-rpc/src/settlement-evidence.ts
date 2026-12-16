@@ -116,19 +116,34 @@ const jsonReceiptEvidence = encodedReceiptEvidence(
 /** The signed wire transaction carries its signatures and message bytes. */
 const base64ReceiptEvidence = encodedReceiptEvidence(z.tuple([z.string(), z.literal("base64")]));
 
+/** The encodings a `getTransaction` read can request. */
+type ReceiptEncoding = "base58" | "base64" | "json" | "jsonParsed";
+
 /**
  * The evidence independent providers must agree on for a finalized
- * `getTransaction` read. The RPC default encoding is json. Any other encoding
- * compares the whole receipt.
+ * `getTransaction` read. A read without an encoding gets the RPC default, json.
  *
- * @param encoding - The `encoding` the read requested.
- * @returns The receipt projection, or undefined for an encoding without one.
+ * @param encoding - The `encoding` the read requested, if any.
+ * @returns The receipt projection, or undefined to compare the whole receipt.
+ * @throws Error for an encoding `getTransaction` does not accept.
  */
-export function receiptEvidence(encoding: unknown) {
-  if (encoding === "jsonParsed") return parsedReceiptEvidence;
-  if (encoding === undefined || encoding === "json") return jsonReceiptEvidence;
-  if (encoding === "base64") return base64ReceiptEvidence;
-  return undefined;
+export function receiptEvidence(encoding: ReceiptEncoding | undefined) {
+  switch (encoding) {
+    case "jsonParsed":
+      return parsedReceiptEvidence;
+    case undefined:
+    case "json":
+      return jsonReceiptEvidence;
+    case "base64":
+      return base64ReceiptEvidence;
+    case "base58":
+      // No settlement read requests base58, so it compares the whole receipt.
+      return undefined;
+    default: {
+      const unknownEncoding: never = encoding;
+      throw new Error(`Unknown receipt encoding: ${String(unknownEncoding)}`);
+    }
+  }
 }
 
 /** Ordered entries used to identify a live redemption cycle at confirmed commitment. */
