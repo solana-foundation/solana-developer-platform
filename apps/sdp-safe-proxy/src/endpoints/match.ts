@@ -1,6 +1,8 @@
 import { SAFE_PROXY_PROVIDERS, type SafeProxyProvider } from "@sdp/types/safe-proxy";
 import { SOLANA_CLUSTERS, type SolanaCluster } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
+import { FIREBLOCKS } from "@/endpoints/fireblocks/declaration";
+import { PRIVY } from "@/endpoints/privy/declaration";
 import {
   type AllowedEndpoint,
   type EndpointBody,
@@ -9,8 +11,6 @@ import {
   endpointResourceNameSchema,
   type ProviderDeclaration,
 } from "./endpoint";
-import { FIREBLOCKS } from "./fireblocks";
-import { PRIVY } from "./privy";
 
 export const PROVIDER_DECLARATIONS = {
   fireblocks: FIREBLOCKS,

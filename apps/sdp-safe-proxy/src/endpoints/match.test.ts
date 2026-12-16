@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
+import { PRIVY } from "@/endpoints/privy/declaration";
 import { SERVED_CLUSTER } from "@/test/helpers/clusters";
 import {
   DURABLE_NONCE_BODY,
@@ -10,7 +11,6 @@ import {
   TRANSFER_BODY,
 } from "@/test/helpers/fireblocks-bodies";
 import { matchEndpoint } from "./match";
-import { PRIVY } from "./privy";
 
 const TRANSACTIONS = ["fireblocks", "POST", "/v1/transactions"] as const;
 

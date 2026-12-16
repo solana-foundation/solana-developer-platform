@@ -1,7 +1,12 @@
 import { FIREBLOCKS_SUPPORTED_ASSETS_PATH } from "@sdp/types/fireblocks";
 import { isAddress } from "@solana/addresses";
 import { z } from "zod";
-import { type AllowedEndpoint, digits, type ProviderDeclaration, token } from "./endpoint";
+import {
+  type AllowedEndpoint,
+  digits,
+  type ProviderDeclaration,
+  token,
+} from "@/endpoints/endpoint";
 
 export const FIREBLOCKS_NATIVE_ASSET = z.enum(["SOL", "SOL_TEST"]);
 const VAULT_SOURCE = z.looseObject({ type: z.literal("VAULT_ACCOUNT"), id: digits });

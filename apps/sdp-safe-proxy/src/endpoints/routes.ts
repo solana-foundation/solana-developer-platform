@@ -15,8 +15,11 @@ import {
 } from "@/credentials/payload";
 import type { CredentialStore } from "@/credentials/store";
 import type { AllowedEndpoint } from "@/endpoints/endpoint";
-import { FIREBLOCKS_GENERATED_KEY_ENDPOINTS, FIREBLOCKS_TRANSFER } from "@/endpoints/fireblocks";
-import { FireblocksAssets } from "@/endpoints/fireblocks-assets";
+import { FireblocksAssets } from "@/endpoints/fireblocks/assets";
+import {
+  FIREBLOCKS_GENERATED_KEY_ENDPOINTS,
+  FIREBLOCKS_TRANSFER,
+} from "@/endpoints/fireblocks/declaration";
 import { matchEndpoint } from "@/endpoints/match";
 import { badGateway, badRequest, credentialUnusable, forbidden, notFound } from "@/errors";
 import type { RequestLogEntry } from "@/logger";
