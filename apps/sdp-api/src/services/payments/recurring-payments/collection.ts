@@ -27,6 +27,7 @@ import {
   address,
   assertIsSignature,
   createNoopSigner,
+  getAddressDecoder,
   getBase58Encoder,
   type Instruction,
   isInstructionForProgram,
@@ -123,8 +124,8 @@ interface VerifiedRecurringPaymentCollection {
   destinationTokenAccount: Address;
   signature: Signature;
   transferId: string;
-  /** When the cluster stamped the collection's block, or null when the RPC did not report it. */
-  collectedAt: Date | null;
+  /** End of the on-chain billing period the collection spent, from its transfer event. */
+  periodEndAt: Date;
 }
 
 interface RecurringPaymentCollectionResult {
@@ -367,6 +368,53 @@ function subscriptionsInstructionFromRpc(parsed: ParsedInstruction): Instruction
   };
 }
 
+/**
+ * The subscriptions program's `SubscriptionTransferEvent`: an emit-event self-CPI signed by the
+ * event authority, whose data is the 8-byte event tag, discriminator 2, then the event's fields.
+ */
+const SUBSCRIPTION_TRANSFER_EVENT_PREFIX = Uint8Array.from([228, 69, 165, 46, 81, 203, 154, 29, 2]);
+const SUBSCRIPTION_TRANSFER_EVENT_DATA_LENGTH = 256;
+
+interface SubscriptionTransferEvent {
+  subscription: Address;
+  plan: Address;
+  delegator: Address;
+  mint: Address;
+  amount: bigint;
+  periodEndTs: bigint;
+  receiverTokenAccount: Address;
+}
+
+function readSubscriptionTransferEvent(
+  instruction: Instruction,
+  eventAuthority: Address
+): SubscriptionTransferEvent | null {
+  const prefixLength = SUBSCRIPTION_TRANSFER_EVENT_PREFIX.length;
+  if (
+    !isInstructionWithAccounts(instruction) ||
+    !isInstructionWithData(instruction) ||
+    instruction.accounts[0]?.address !== eventAuthority ||
+    instruction.data.length !== prefixLength + SUBSCRIPTION_TRANSFER_EVENT_DATA_LENGTH ||
+    !SUBSCRIPTION_TRANSFER_EVENT_PREFIX.every((byte, index) => instruction.data[index] === byte)
+  ) {
+    return null;
+  }
+  const fields = Uint8Array.from(instruction.data.subarray(prefixLength));
+  const view = new DataView(fields.buffer);
+  const addressAt = (offset: number) =>
+    getAddressDecoder().decode(fields.subarray(offset, offset + 32));
+  return {
+    subscription: addressAt(0),
+    plan: addressAt(32),
+    delegator: addressAt(64),
+    mint: addressAt(96),
+    amount: view.getBigUint64(128, true),
+    // period_start_ts @136, period_end_ts @144, amount_pulled_in_period @152, receiver @160
+    periodEndTs: view.getBigInt64(144, true),
+    receiverTokenAccount: addressAt(192),
+  };
+}
+
 async function matchesRecurringTransferInstruction(input: {
   rpc: SolanaRpc;
   instruction: Instruction;
@@ -526,11 +574,28 @@ async function verifyRecurringPaymentCollection(input: {
   const [eventAuthority] = await subscriptionsProgram.findEventAuthorityPda();
 
   let hasExpectedInstruction = false;
+  let periodEndTs: bigint | null = null;
   for (const parsedInstruction of confirmedTransaction.instructions) {
     const instruction = subscriptionsInstructionFromRpc(parsedInstruction);
     if (instruction === null) continue;
+    const event = readSubscriptionTransferEvent(instruction, eventAuthority);
+    if (event !== null) {
+      if (
+        periodEndTs === null &&
+        event.subscription === subscriptionPda &&
+        event.plan === planPda &&
+        event.delegator === input.recurringPayment.source_address &&
+        event.mint === mint &&
+        event.amount === amountBaseUnits &&
+        event.receiverTokenAccount === input.destinationTokenAccount
+      ) {
+        periodEndTs = event.periodEndTs;
+      }
+      continue;
+    }
     if (
-      await matchesRecurringTransferInstruction({
+      !hasExpectedInstruction &&
+      (await matchesRecurringTransferInstruction({
         rpc,
         instruction,
         amountBaseUnits,
@@ -543,13 +608,14 @@ async function verifyRecurringPaymentCollection(input: {
         token: input.recurringPayment.token,
         tokenProgram,
         eventAuthority,
-      })
+      }))
     ) {
       hasExpectedInstruction = true;
-      break;
     }
   }
-  if (!hasExpectedInstruction) {
+  // The transfer event names the on-chain billing period the collection spent, whose
+  // boundaries follow the subscription's own period start rather than the schedule's due dates.
+  if (!hasExpectedInstruction || periodEndTs === null) {
     throw proofMismatch(
       "on_chain_instruction_mismatch",
       "Confirmed transaction does not prove the expected recurring payment collection"
@@ -562,10 +628,7 @@ async function verifyRecurringPaymentCollection(input: {
     destinationTokenAccount: input.destinationTokenAccount,
     signature: input.signature,
     transferId: input.transfer.id,
-    collectedAt:
-      confirmedTransaction.blockTime === null || confirmedTransaction.blockTime === undefined
-        ? null
-        : new Date(Number(confirmedTransaction.blockTime) * 1000),
+    periodEndAt: new Date(Number(periodEndTs) * 1000),
   };
 }
 
@@ -1392,16 +1455,14 @@ async function finalizeRecurringPaymentCollection(input: {
 }> {
   const finalizedAt = new Date().toISOString();
   const dueAt = input.proof.dueAt;
-  // A late collection spends the allowance of the period it landed in, which
-  // can be several periods after `dueAt`. The next collection is due at the
-  // first boundary after it landed, so the schedule never asks again inside a
-  // period the subscriptions program already counted. An on-time collection
-  // lands before `dueAt` plus one period and advances exactly one period.
-  const landedAt = input.proof.collectedAt ?? new Date(finalizedAt);
+  // A collection spends the allowance of the on-chain period it landed in, which can be
+  // several periods after `dueAt` and need not share the schedule's boundaries. The next
+  // collection is due at the first scheduled time at or after that period ends, so it never
+  // asks before the allowance resets; it is always at least one period after `dueAt`.
   const nextDueAt = firstRecurringPaymentDueAfter(
     dueAt,
     input.recurringPayment.period_hours,
-    landedAt
+    new Date(input.proof.periodEndAt.getTime() - 1)
   );
   const currentPeriodStartAt = new Date(
     parseStoredTimestamp(nextDueAt) - input.recurringPayment.period_hours * 60 * 60 * 1000

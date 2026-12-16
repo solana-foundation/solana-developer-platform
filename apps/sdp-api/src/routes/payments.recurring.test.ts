@@ -4624,38 +4624,39 @@ describe("Payments routes — recurring", () => {
   });
 
   it.each([
-    { label: "its block time", landedPeriodsLate: 1, blockTimeReported: true, expectedPeriods: 2 },
     {
-      label: "finalization time",
-      landedPeriodsLate: 2,
-      blockTimeReported: false,
-      expectedPeriods: 3,
+      label: "the allowance resets between scheduled times",
+      // The pull lands an hour after a scheduled time, in an on-chain period that began
+      // half an hour after it, so the next scheduled time falls inside the spent period.
+      periodEndOffsetPeriods: 3,
+      periodEndOffsetHours: 0.5,
+      expectedPeriods: 4,
+    },
+    {
+      label: "the spent period ended before recovery ran",
+      // The pull landed in the first overdue period; the next one is still collectible.
+      periodEndOffsetPeriods: 1,
+      periodEndOffsetHours: 0,
+      expectedPeriods: 1,
     },
   ])(
-    "advances a late collection past the period it landed in, using $label",
-    async ({ landedPeriodsLate, blockTimeReported, expectedPeriods }) => {
+    "schedules the next collection at the first due time once the spent period ends when $label",
+    async ({ periodEndOffsetPeriods, periodEndOffsetHours, expectedPeriods }) => {
       const dayMs = 24 * 60 * 60 * 1000;
       const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
-      // Two whole periods and an hour overdue: the collection spends the
-      // allowance of a later period than the one it was due in.
+      // Two whole periods and an hour overdue.
       const dueAt = new Date(Date.now() - 2 * dayMs - 60 * 60 * 1000).toISOString();
       await setRecurringCollectionDue({
         recurringPaymentId: activated.id,
         subscriptionId: activated.subscriptionId,
         dueAt,
       });
-      const landedAt = new Date(Date.parse(dueAt) + landedPeriodsLate * dayMs + 60 * 1000);
-      getTransactionMock.mockImplementation(async (_rpc, signature) => {
-        const transaction = await recurringCollectionTransactionForSignature({
-          signature,
-          decimals: 6,
-        });
-        if (!transaction) return transaction;
-        return {
-          ...transaction,
-          blockTime: blockTimeReported ? BigInt(Math.floor(landedAt.getTime() / 1000)) : null,
-        };
-      });
+      const periodEndAt = new Date(
+        Date.parse(dueAt) + periodEndOffsetPeriods * dayMs + periodEndOffsetHours * 60 * 60 * 1000
+      );
+      getTransactionMock.mockImplementation(async (_rpc, signature) =>
+        recurringCollectionTransactionForSignature({ signature, decimals: 6, periodEndAt })
+      );
 
       const collectRes = await app.request(
         `/v1/payments/recurring-payments/${activated.id}/collect`,
@@ -4682,6 +4683,38 @@ describe("Payments routes — recurring", () => {
       );
     }
   );
+
+  it("refuses to finalize a collection whose transaction carries no matching transfer event", async () => {
+    const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
+    await setRecurringCollectionDue({
+      recurringPaymentId: activated.id,
+      subscriptionId: activated.subscriptionId,
+      dueAt: new Date(Date.now() - 60 * 1000).toISOString(),
+    });
+    getTransactionMock.mockImplementation(async (_rpc, signature) => {
+      const transaction = await recurringCollectionTransactionForSignature({
+        signature,
+        decimals: 6,
+      });
+      // Drop the event the program emits with every subscription transfer.
+      return transaction && { ...transaction, instructions: transaction.instructions.slice(0, 1) };
+    });
+
+    const collectRes = await app.request(
+      `/v1/payments/recurring-payments/${activated.id}/collect`,
+      { method: "POST", headers: RECURRING_HEADERS, body: "{}" },
+      env
+    );
+
+    expect(collectRes.status).not.toBe(200);
+    const subscription = await getDb(env)
+      .prepare("SELECT next_collection_due_at FROM payment_subscriptions WHERE id = ?")
+      .bind(activated.subscriptionId)
+      .first<{ next_collection_due_at: string }>();
+    expect(parseStoredTimestamp(subscription?.next_collection_due_at ?? "")).toBeLessThan(
+      Date.now()
+    );
+  });
 
   it("collects with the exact custody wallet when a Provider wallet ID could select another signer", async () => {
     const sourceSigner = recurringExecution.sourceSigner();

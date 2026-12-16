@@ -1029,7 +1029,7 @@ const paymentRecurringPaymentSchema = z
       .openapi({ description: "Requested first collection timestamp." }),
     nextCollectionDueAt: isoDateTimeSchema.nullable().openapi({
       description:
-        "Next due collection timestamp. A collection that lands late advances it to the first billing period boundary after the collection landed, so a period the collection already used is never collected again.",
+        "Next due collection timestamp. A collection advances it to the first scheduled time at or after the end of the on-chain billing period the collection used, so it never falls before that allowance resets.",
     }),
     planId: z.string().nullable().openapi({ description: "Linked SDP subscription plan ID." }),
     subscriptionId: z.string().nullable().openapi({ description: "Linked SDP subscription ID." }),

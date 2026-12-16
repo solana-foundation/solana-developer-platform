@@ -5,11 +5,13 @@ import type { SponsorshipProviderConfiguration } from "@sdp/fee-payment/port";
 import { RAMP_PROVIDER_CLIENTS } from "@sdp/payments/ramps";
 import * as solanaRpc from "@sdp/rpc/solana";
 import { parseDecimalAmount } from "@sdp/solana/amount";
+import { parseStoredTimestamp } from "@sdp/types/timestamps";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { getBase58Codec } from "@solana/codecs";
 import {
   address,
   createNoopSigner,
+  getAddressEncoder,
   getSignatureFromTransaction,
   getTransactionDecoder,
   type Signature,
@@ -344,6 +346,11 @@ export async function seedCounterparty(params?: {
 export async function recurringCollectionTransactionForSignature(options: {
   signature: Signature;
   decimals: number;
+  /**
+   * End of the on-chain billing period the transfer event reports. Defaults to the end of the
+   * period, on the subscription's due-date grid, that contains the current time.
+   */
+  periodEndAt?: Date;
 }) {
   const row = await getDb(env)
     .prepare(
@@ -354,8 +361,10 @@ export async function recurringCollectionTransactionForSignature(options: {
               r.subscription_pda,
               r.destination_address,
               r.destination_token_account,
+              r.period_hours,
               s.subscription_authority_address,
-              s.subscriber_token_account
+              s.subscriber_token_account,
+              s.next_collection_due_at
          FROM payment_transfers t
          JOIN payment_recurring_payments r
            ON r.id = t.provider_data->>'recurringPaymentId'
@@ -384,8 +393,10 @@ export async function recurringCollectionTransactionForSignature(options: {
       subscription_pda: string;
       destination_address: string;
       destination_token_account: string | null;
+      period_hours: number;
       subscription_authority_address: string;
       subscriber_token_account: string;
+      next_collection_due_at: string | null;
     }>();
   if (!row) {
     return null;
@@ -408,6 +419,31 @@ export async function recurringCollectionTransactionForSignature(options: {
         mint: address(row.token),
       },
     });
+  const periodMs = row.period_hours * 60 * 60 * 1000;
+  const dueMs = parseStoredTimestamp(row.next_collection_due_at ?? new Date().toISOString());
+  const periodEndMs =
+    options.periodEndAt?.getTime() ??
+    dueMs + Math.max(1, Math.floor((Date.now() - dueMs) / periodMs) + 1) * periodMs;
+  const eventData = new Uint8Array(9 + 256);
+  eventData.set([228, 69, 165, 46, 81, 203, 154, 29, 2]);
+  const fields = new DataView(eventData.buffer, 9);
+  const addresses = getAddressEncoder();
+  eventData.set(addresses.encode(address(row.subscription_pda)), 9);
+  eventData.set(addresses.encode(address(row.plan_pda)), 9 + 32);
+  eventData.set(addresses.encode(address(row.source_address)), 9 + 64);
+  eventData.set(addresses.encode(address(row.token)), 9 + 96);
+  fields.setBigUint64(128, amountBaseUnits, true);
+  fields.setBigInt64(
+    136,
+    BigInt(Math.floor(periodEndMs / 1000)) - BigInt(row.period_hours * 3600),
+    true
+  );
+  fields.setBigInt64(144, BigInt(Math.floor(periodEndMs / 1000)), true);
+  fields.setBigUint64(152, amountBaseUnits, true);
+  eventData.set(addresses.encode(address(row.destination_address)), 9 + 160);
+  eventData.set(addresses.encode(address(destinationTokenAccount)), 9 + 192);
+  eventData.set(addresses.encode(address(row.source_address)), 9 + 224);
+
   return {
     slot: 100n,
     accountKeys: [row.subscription_authority_address],
@@ -432,6 +468,14 @@ export async function recurringCollectionTransactionForSignature(options: {
           subscriptionsProgram.SUBSCRIPTIONS_PROGRAM_ADDRESS,
         ],
         data: getBase58Codec().decode(instructionData),
+        parsedType: null,
+        info: null,
+      },
+      {
+        // The program's transfer event, emitted as a self-CPI signed by its event authority.
+        programId: subscriptionsProgram.SUBSCRIPTIONS_PROGRAM_ADDRESS,
+        accounts: ["3Hnj4BYoDgtpBuqXfiy7Y8cNa3jXaNd4oqgSXBzkMcH7"],
+        data: getBase58Codec().decode(eventData),
         parsedType: null,
         info: null,
       },
