@@ -1,0 +1,1 @@
+ALTER TABLE custody_wallets VALIDATE CONSTRAINT custody_wallet_signing_mode_check;
