@@ -1408,7 +1408,7 @@ export function createPostgresPaymentsRepository(
     async listTransfersByStatus({
       environment,
       statuses,
-      fireblocks,
+      hasCustodyProposal,
       types,
       unsigned,
       createdBefore,
@@ -1428,10 +1428,8 @@ export function createPostgresPaymentsRepository(
       const clauses = ["p.environment = ?", `pt.status IN (${buildInClause(statuses.length)})`];
       const values: unknown[] = [environment, ...statuses];
 
-      if (fireblocks !== undefined) {
-        clauses.push(
-          fireblocks ? "cp.provider = 'fireblocks'" : "cp.provider IS DISTINCT FROM 'fireblocks'"
-        );
+      if (hasCustodyProposal !== undefined) {
+        clauses.push(hasCustodyProposal ? "cp.id IS NOT NULL" : "cp.id IS NULL");
       }
 
       if (types?.length) {
@@ -1488,7 +1486,7 @@ export function createPostgresPaymentsRepository(
            WHERE p.environment = ?
              AND pt.status = ?
              AND pt.type = ANY(?)
-             AND cp.provider IS DISTINCT FROM 'fireblocks'
+             AND cp.id IS NULL
              AND pt.signature IS NOT NULL
              AND pt.signed_transaction IS NOT NULL
              AND pt.last_valid_block_height IS NOT NULL

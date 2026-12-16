@@ -42,7 +42,12 @@ export const transferProposalIntentSchema = z.object({
   vaultAccountId: z.string(),
   assetId: z.string(),
 });
-export type TransferProposalIntent = z.infer<typeof transferProposalIntentSchema>;
+export type TransferProposalIntent = z.infer<typeof transferProposalIntentSchema> & {
+  // Live payment columns for the read path. Never accept these from the provider.
+  providerId?: string;
+  destinationAddress?: string;
+  amount?: string;
+};
 
 /** The provider and credential a Connection's requests name, and the settings that send them. */
 export type CustodyRoute = { env: Env } & Extract<CustodyAccess, { provider: SafeProxyProvider }>;
@@ -88,13 +93,13 @@ export class ProposalNotSentError extends Error {
 
 /**
  * The custody waist's other half (ADR 0007, PRO-2435 D2). A wallet whose provider builds, signs
- * and broadcasts its own transfers (Fireblocks BYOK today) is resolved here instead of as a
+ * and broadcasts its own transfers (Fireblocks or a Privy approval wallet) is resolved here instead of as a
  * `TransactionSigner`, through the same prelude: exact wallet row, runtime availability, wallet
  * purpose and provider entitlement. Proposing decides admission again, from live rows, exactly
  * as each signature does.
  */
 export interface CustodyTransferProposer {
-  readonly provider: "fireblocks";
+  readonly provider: "fireblocks" | "privy";
   readonly address: string;
   /** Validates network, token and amount against the provider and binds the intent. Sends nothing. */
   prepare(operation: { token: string; amount: string; native: boolean }): Promise<{
@@ -209,7 +214,11 @@ function assertBoundTo(access: ProposalAccess, intent: TransferProposalIntent, s
     !isV1BoundAccount(access.route.provider, intent.vaultAccountId, access.wallet.walletId) ||
     access.publicKey !== source
   )
-    throw conflict("Fireblocks connection does not match the payment intent");
+    throw conflict(
+      access.route.provider === "privy"
+        ? "Privy connection does not match the payment intent"
+        : "Fireblocks connection does not match the payment intent"
+    );
 }
 
 /** The asset catalogue is static: an answer is kept five minutes. */
@@ -258,20 +267,22 @@ async function resolvePaymentAsset(
   operation: { token: string; native: boolean }
 ): Promise<TransferAsset> {
   const network = currentClusterScope().cluster;
+  const provider = access.route.provider === "privy" ? "Privy" : "Fireblocks";
   if (!operation.native && !isFireblocksPaymentMint(operation.token, network))
-    throw badRequest("Fireblocks payments currently support SOL and USDC only");
+    throw badRequest(`${provider} payments currently support SOL and USDC only`);
   const asset = await connectionTransferAsset(
     access,
     operation.native ? null : address(operation.token)
   );
   if (asset === null)
     throw badRequest(
-      "The token mint is not uniquely supported by Fireblocks on this Solana network"
+      `The token mint is not uniquely supported by ${provider} on this Solana network`
     );
   return asset;
 }
 
 export interface AdmittedProposerContext {
+  provider: SafeProxyProvider;
   movement: MovementId;
   organizationId: string;
   projectId: string;
@@ -296,11 +307,17 @@ export function admittedTransferProposer(
   context: AdmittedProposerContext
 ): CustodyTransferProposer {
   return {
-    provider: "fireblocks",
+    provider: context.provider,
     address: context.address,
     async prepare(operation) {
       const access = await loadAccess.prepare();
-      if (access.publicKey !== context.address) throw conflict("Fireblocks source wallet changed");
+      if (access.route.provider !== context.provider) throw conflict("Transfer provider changed");
+      if (access.publicKey !== context.address)
+        throw conflict(
+          access.route.provider === "privy"
+            ? "Privy source wallet changed"
+            : "Fireblocks source wallet changed"
+        );
       const asset = await resolvePaymentAsset(access, operation);
       let units: bigint;
       try {
@@ -341,6 +358,7 @@ export function admittedTransferProposer(
         // read fresh: nothing captured at prepare time is ever submitted.
         const [decision, live] = await Promise.all([decide(), loadAccess.propose()]);
         assertWalletMovementAdmitted(decision, context);
+        if (live.route.provider !== context.provider) throw conflict("Transfer provider changed");
         assertBoundTo(live, request.intent, request.sourceAddress);
         // Built here, so a credential or wallet that cannot be used refuses before anything is sent.
         transfers = transfersOf(await proposalClient(live.route, admitted));
@@ -405,7 +423,10 @@ export async function refuseMismatchedAnswer<T>(
 }
 
 /** The provider asset a recorded transfer moves: its reads refuse a transaction for any other. */
-type RecordedTransfer = Pick<TransferProposalIntent, "assetId">;
+type RecordedTransfer = Pick<
+  TransferProposalIntent,
+  "assetId" | "providerId" | "amount" | "destinationAddress"
+>;
 
 async function readRecorded(
   access: ProposalAccess,
@@ -415,7 +436,15 @@ async function readRecorded(
   return refuseMismatchedAnswer(
     (await nonCreatingTransfers(access.route)).read(
       { by: "external_id", id: externalId },
-      { wallet: access.wallet, assetId: recorded.assetId }
+      {
+        wallet: access.wallet,
+        assetId: recorded.assetId,
+        ...(access.route.provider === "privy" && {
+          providerId: recorded.providerId,
+          amount: recorded.amount,
+          destinationAddress: recorded.destinationAddress,
+        }),
+      }
     ),
     ["conflict"]
   );

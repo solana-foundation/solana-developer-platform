@@ -648,7 +648,7 @@ async function recoverStuckProcessingTransfers(
     statuses: ["processing"],
     types: WALLET_TRANSFER_TYPES,
     unsigned: true,
-    fireblocks: false,
+    hasCustodyProposal: false,
     updatedBefore: cutoff,
     limit: MAX_SIGNATURES_PER_BATCH,
   });

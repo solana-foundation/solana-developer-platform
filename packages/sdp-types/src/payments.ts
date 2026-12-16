@@ -4,6 +4,7 @@ import type {
   CustodyProvider,
   CustodyWalletTokenBalance,
   StagedProviderRefusalReason,
+  WalletSigningMode,
 } from "./custody";
 import type { RampFiatCurrency } from "./generated/ramp.generated";
 import type { CryptoAssetSymbol, CryptoRailId, CryptoRailNetwork } from "./payment-rails";
@@ -30,6 +31,7 @@ export function assertNever(value: never): never {
 }
 
 export interface PaymentsDashboardWallet {
+  signingMode?: WalletSigningMode;
   id: string;
   walletId: string;
   publicKey: string;
@@ -556,6 +558,7 @@ export interface PaymentTransferSummary {
   counterpartyId?: string;
   counterpartyDisplayName?: string;
   providerReference?: string;
+  privy?: { intentId: string | null; status: string };
   fireblocks?: {
     transactionId: string | null;
     status: string;

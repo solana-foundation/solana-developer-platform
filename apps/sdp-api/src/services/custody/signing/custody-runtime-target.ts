@@ -147,11 +147,12 @@ export type CustodyRuntimeTarget = ManagedRuntimeTarget | ConnectionRuntimeTarge
  */
 function isProposingTarget(
   target: CustodyRuntimeTarget
-): target is ConnectionRuntimeTarget & { wallet: RuntimeWallet } {
+): target is ConnectionRuntimeTarget & { wallet: RuntimeWallet; provider: SafeProxyProvider } {
   return (
     target.kind === "connection" &&
-    proposesInsteadOfSigning(target.provider) &&
-    target.wallet !== null
+    target.wallet !== null &&
+    ((target.provider === "fireblocks" && proposesInsteadOfSigning(target.provider)) ||
+      (target.provider === "privy" && target.wallet.signingMode === "approval_required"))
   );
 }
 
@@ -797,6 +798,7 @@ export class CustodyRuntimeTargets {
           organizationId,
           projectId,
           custodyWalletId,
+          provider: target.provider,
           address: target.wallet.publicKey,
         }
       ),
@@ -963,6 +965,8 @@ export class CustodyRuntimeTargets {
     const { organizationId, projectId, custodyWalletId } = wallet;
     const target = await this.resolveExactWalletRecord(organizationId, projectId, custodyWalletId);
     if (!isProposingTarget(target)) return { kind: "signer" };
+    if (target.wallet.signingMode === "approval_required")
+      throw conflict("This wallet only supports individual transfers with provider approval.");
     const ids = { organizationId, projectId, custodyWalletId, movement };
     const exact = async () => {
       const current = await this.resolveExactWalletRecord(
@@ -1228,8 +1232,12 @@ export class CustodyRuntimeTargets {
       throw conflict("Fireblocks connection does not match the payment intent");
     }
     const account = proposingAccountOf(target.provider).fromWallet(target.wallet.walletId);
-    if (row.provider !== "fireblocks" || account === null)
-      throw conflict("Invalid Fireblocks wallet");
+    if (
+      (row.provider !== "fireblocks" && row.provider !== "privy") ||
+      row.provider !== target.provider ||
+      account === null
+    )
+      throw conflict("Invalid custody proposal wallet");
     return {
       route: {
         env: this.env,
@@ -1238,7 +1246,11 @@ export class CustodyRuntimeTargets {
       },
       providerCredentialId: row.provider_credential_id,
       credentialVersion: row.credential_version,
-      wallet: { walletId: target.wallet.walletId, address: target.wallet.publicKey },
+      wallet: {
+        walletId: target.wallet.walletId,
+        address: target.wallet.publicKey,
+        ...(target.wallet.privyOwnerId && { privyOwnerId: target.wallet.privyOwnerId }),
+      },
       account,
       publicKey: target.wallet.publicKey,
       connectionId: target.connectionId,

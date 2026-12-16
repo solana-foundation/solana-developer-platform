@@ -201,6 +201,16 @@ function useOnchainSubmission(signingUnavailable: boolean, t: Translate) {
         });
         return;
       }
+      if (transfer.privy && transfer.status === "processing") {
+        toast.info(t("DashboardPayments.onchainSend.transferSubmitted"), {
+          id: toastId,
+          description:
+            transfer.privy.status === "pending"
+              ? t("DashboardPayments.onchainSend.privyPending")
+              : t("DashboardPayments.transactionDetail.why.processing"),
+        });
+        return;
+      }
       if (transfer.fireblocks && !transfer.signature) {
         toast.info(t("DashboardPayments.onchainSend.transferSubmitted"), {
           id: toastId,

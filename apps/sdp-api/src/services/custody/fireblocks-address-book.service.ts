@@ -39,6 +39,8 @@ function destinationAdvisor(
     case "signer":
       throw badRequest("An active Fireblocks BYOK wallet is required");
     case "transfer_proposer":
+      if (handle.proposer.provider !== "fireblocks")
+        throw badRequest("An active Fireblocks BYOK wallet is required");
       return { checkDestination: handle.proposer.checkDestination };
     default: {
       const unhandled: never = handle;

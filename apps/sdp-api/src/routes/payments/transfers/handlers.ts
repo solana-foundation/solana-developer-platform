@@ -129,7 +129,7 @@ import {
   resolveOutboundPaymentOperation,
 } from "@/services/payment-operation.service";
 import { readSolanaCryptoWalletAddress } from "@/services/payments/counterparty-account-resolution";
-import { fireblocksProposalBindingSchema } from "@/services/payments/fireblocks-proposal-binding";
+import { transferBindingSchema } from "@/services/payments/fireblocks-proposal-binding";
 import {
   isFireblocksTransfer,
   refreshFireblocksTransfer,
@@ -271,17 +271,20 @@ async function createTransferRecord(
   }
 }
 
-function fireblocksTransferProposal(
-  fireblocks: { intent: TransferProposalIntent } | null
+function transferProposalFor(
+  execution:
+    | { kind: "signer" }
+    | {
+        kind: "transfer_proposer";
+        proposer: CustodyTransferProposer;
+        prepared: { intent: TransferProposalIntent };
+      }
 ): CreatePaymentTransferInput["custodyProposal"] {
-  if (fireblocks === null) return null;
+  if (execution.kind === "signer") return null;
+  const provider = execution.proposer.provider;
   return {
-    provider: "fireblocks",
-    binding: fireblocksProposalBindingSchema.parse({
-      ...fireblocks.intent,
-      version: 1,
-      provider: "fireblocks",
-    }),
+    provider,
+    binding: transferBindingSchema.parse({ ...execution.prepared.intent, version: 1, provider }),
   };
 }
 
@@ -1256,7 +1259,7 @@ async function resolveTransferProposal(
   | {
       kind: "transfer_proposer";
       proposer: CustodyTransferProposer;
-      fireblocks: Awaited<ReturnType<CustodyTransferProposer["prepare"]>>;
+      prepared: Awaited<ReturnType<CustodyTransferProposer["prepare"]>>;
     }
 > {
   const custody = new CustodyRuntimeTargets(getDb(c.env), c.env);
@@ -1276,12 +1279,12 @@ async function resolveTransferProposal(
       // The same identity check a signer gets: the resolved wallet is the one authorize admitted.
       if (proposer.address !== operation.sourceAddress)
         throw conflict("Fireblocks source wallet changed");
-      const fireblocks = await proposer.prepare({
+      const prepared = await proposer.prepare({
         token: operation.token,
         amount: operation.amount,
         native: isNativePaymentToken(operation.token),
       });
-      return { kind: "transfer_proposer", proposer, fireblocks };
+      return { kind: "transfer_proposer", proposer, prepared };
     }
     default: {
       const unhandled: never = handle;
@@ -1300,15 +1303,19 @@ export async function createTransfer(c: ValidatedBodyContext<typeof createTransf
   const idempotency =
     recordKey !== undefined && fingerprint !== undefined ? { key: recordKey, fingerprint } : null;
   const execution = await resolveTransferProposal(c, operation);
-  const fireblocks = execution.kind === "transfer_proposer" ? execution.fireblocks : null;
+  const proposal = transferProposalFor(execution);
   // Reject unsupported Fireblocks mints before attempting an unused Solana read.
   // Before the row: a too-precise amount is the caller's 400, never a failed transfer.
   await parseStaticPaymentAmount(operation.amount, assertValidAddress(operation.token, "token"));
-  if (fireblocks && body.transferId)
-    throw badRequest("Fireblocks native transfers currently support direct wallet payments only");
+  if (proposal && body.transferId)
+    throw badRequest(
+      proposal.provider === "privy"
+        ? "Privy approvals support direct wallet payments only"
+        : "Fireblocks native transfers currently support direct wallet payments only"
+    );
   // Before the row, so the refusal is unstored and the same key runs again once it clears.
   // Fireblocks builds and sends its own native transfers; SDP reads no chain state for them.
-  if (!fireblocks && isNativePaymentToken(operation.token)) {
+  if (!proposal && isNativePaymentToken(operation.token)) {
     await assertNoSolRentShortfall(
       {
         source: assertValidAddress(operation.sourceWallet.publicKey, "source"),
@@ -1349,8 +1356,8 @@ export async function createTransfer(c: ValidatedBodyContext<typeof createTransf
         status: "processing",
         initiatedByKeyId: scope.auth.id,
         idempotency,
-        custodyProposal: fireblocksTransferProposal(fireblocks),
-        fee: walletFeeAtCreation(fireblocks !== null),
+        custodyProposal: proposal,
+        fee: walletFeeAtCreation(proposal !== null),
       });
 
   if (replayed) {
@@ -1833,7 +1840,11 @@ export async function listTransfers(c: AppContext) {
 
   // Reconcile only a bounded slice; independent reads share a 15s durable poll claim.
   const pending = transferRows
-    .filter((row) => isFireblocksTransfer(row) && row.status === "processing")
+    .filter(
+      (row) =>
+        (isFireblocksTransfer(row) || row.proposal?.provider === "privy") &&
+        row.status === "processing"
+    )
     .slice(0, 4);
   const ledger = requestProposalLedger(c);
   const refreshed = await mapSettledWithConcurrency(pending, 4, (row) =>

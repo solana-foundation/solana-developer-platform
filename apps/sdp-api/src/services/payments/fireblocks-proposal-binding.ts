@@ -8,3 +8,11 @@ export const fireblocksProposalBindingSchema = transferProposalIntentSchema
     provider: z.literal("fireblocks"),
   })
   .strict();
+
+export const transferBindingSchema = z.discriminatedUnion("provider", [
+  fireblocksProposalBindingSchema,
+  fireblocksProposalBindingSchema.extend({
+    provider: z.literal("privy"),
+    vaultAccountId: z.string().regex(/^privy_[a-zA-Z0-9_-]+$/),
+  }),
+]);

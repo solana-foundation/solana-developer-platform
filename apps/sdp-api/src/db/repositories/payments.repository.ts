@@ -222,7 +222,8 @@ export interface ListTransfersByStatusInput {
   /** Only transfers whose project is in this environment, so one job run reads one cluster. */
   environment: SdpEnvironment;
   statuses: PaymentTransferStatus[];
-  fireblocks?: boolean;
+  /** Only direct submissions belong to the signed-transaction and stuck-payment workers. */
+  hasCustodyProposal?: boolean;
   types?: readonly PaymentTransferType[];
   /** Only rows that carry no signature yet. */
   unsigned?: true;

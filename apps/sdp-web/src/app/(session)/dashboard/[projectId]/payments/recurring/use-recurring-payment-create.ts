@@ -237,7 +237,6 @@ export function useRecurringPaymentCreate({
     () => liveWallets.filter(supportsSynchronousSigning),
     [liveWallets]
   );
-
   const {
     data: accounts,
     isLoading: accountsLoading,

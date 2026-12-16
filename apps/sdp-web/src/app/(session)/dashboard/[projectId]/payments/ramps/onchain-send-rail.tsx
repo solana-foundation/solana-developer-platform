@@ -54,6 +54,7 @@ function sendCompletionTitle(
       return t("DashboardPayments.onchainSend.transferFailedTitle");
     case "sent":
       return t("DashboardPayments.onchainSend.transferSentTitle");
+    case "privyPending":
     case "fireblocksPending":
     case "fireblocksUnknown":
     case "pending":

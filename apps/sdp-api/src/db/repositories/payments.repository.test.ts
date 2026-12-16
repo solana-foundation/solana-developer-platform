@@ -883,7 +883,7 @@ describe("PaymentsRepository transfer writes (postgres)", () => {
     expect(required(updated).proposal).toEqual(live);
   });
 
-  it("classifies a transfer as Fireblocks by its proposal's provider in the job queues", async () => {
+  it("keeps Privy and Fireblocks proposals out of both direct submission queues", async () => {
     const seed = async (
       suffix: string,
       custodyProposal: CreatePaymentTransferInput["custodyProposal"]
@@ -906,23 +906,23 @@ describe("PaymentsRepository transfer writes (postgres)", () => {
     await seed("a_direct", null);
     await seed("b_privy", { provider: "privy", binding: { walletId: TEST_WALLET_ID } });
     await seed("c_fireblocks", FIREBLOCKS_PROPOSAL);
-    const listed = async (fireblocks: boolean) =>
+    const listed = async (hasCustodyProposal: boolean) =>
       (
         await repo.listTransfersByStatus({
           environment: "sandbox",
           statuses: ["processing"],
-          fireblocks,
+          hasCustodyProposal,
           limit: 10,
         })
       ).map((row) => row.id);
 
-    expect(await listed(true)).toEqual(["xfr_c_fireblocks"]);
-    expect(await listed(false)).toEqual(["xfr_a_direct", "xfr_b_privy"]);
+    expect((await listed(true)).sort()).toEqual(["xfr_b_privy", "xfr_c_fireblocks"]);
+    expect(await listed(false)).toEqual(["xfr_a_direct"]);
     const queued = await repo.listProcessingSignedSubmissions({
       environment: "sandbox",
       limit: 10,
     });
-    expect(queued.map((row) => row.id)).toEqual(["xfr_a_direct", "xfr_b_privy"]);
+    expect(queued.map((row) => row.id)).toEqual(["xfr_a_direct"]);
   });
 });
 
