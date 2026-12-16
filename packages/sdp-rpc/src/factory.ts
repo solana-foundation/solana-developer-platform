@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import type { ManagedRpcProvider } from "@sdp/types/rpc";
 import {
   GENESIS_HASH_BY_CLUSTER,
@@ -34,6 +36,7 @@ import {
 } from "./managed-rpc-env-keys";
 import { withRpcReadContext } from "./read-context";
 import { currentClusterScope } from "./scope";
+import { confirmedHistoryEvidence, receiptEvidence } from "./settlement-evidence";
 import { withReadSocketRetry } from "./socket-retry";
 import {
   DEFAULT_RPC_REQUEST_TIMEOUT_MS,
@@ -695,27 +698,116 @@ function managedPoolEndpoints(cluster: SolanaCluster): PoolEndpoint[] {
   return endpoints;
 }
 
-/**
- * Boot check for managed deployments: each cluster the deployment serves has a managed pool that
- * names at least one endpoint, so `createClusterRpc()` never answers `not_configured` at request
- * time.
- *
- * @param clusters - The clusters this deployment serves; every cluster unless it admits fewer.
- * @throws RpcUnavailableError `not_configured` naming the first cluster with no endpoint.
- */
-export function assertManagedRpcConfigured(
-  clusters: readonly SolanaCluster[] = SOLANA_CLUSTERS
-): void {
-  for (const cluster of clusters) {
-    managedPoolEndpoints(cluster);
-  }
-}
-
 /** Behaviour options for a cluster client: never a cluster or URL, which come from the scope. */
 export type ClusterRpcOptions = Readonly<{
   /** End-to-end deadline for each request, failover hops and genesis probes included. */
-  timeoutMs: number;
+  timeoutMs?: number;
+  /** Require matching finalized receipts and block headers from independent nodes. */
+  corroborateFinalizedReceipts?: boolean;
 }>;
+
+/** Select one receipt source per managed provider and hostname, in pool order. */
+function independentReceiptEndpoints(endpoints: readonly PoolEndpoint[]): PoolEndpoint[] {
+  const providers = new Set<PoolEndpoint["provider"]>();
+  const hosts = new Set<string>();
+  return endpoints.filter(({ provider, endpointUrl }) => {
+    const host = new URL(endpointUrl).hostname;
+    if (providers.has(provider) || hosts.has(host)) return false;
+    providers.add(provider);
+    hosts.add(host);
+    return true;
+  });
+}
+
+/**
+ * Check managed pool configuration before listening. A deployment that serves
+ * Earn needs two independent receipt sources on each served cluster.
+ *
+ * @param clusters - Clusters this deployment serves.
+ * @param options - Whether receipts require independent providers.
+ * @throws RpcUnavailableError for a missing pool or insufficient receipt sources.
+ */
+export function assertManagedRpcConfigured(
+  clusters: readonly SolanaCluster[] = SOLANA_CLUSTERS,
+  options: Pick<ClusterRpcOptions, "corroborateFinalizedReceipts"> = {}
+): void {
+  for (const cluster of clusters) {
+    const endpoints = managedPoolEndpoints(cluster);
+    if (options.corroborateFinalizedReceipts && independentReceiptEndpoints(endpoints).length < 2)
+      throw new RpcUnavailableError(
+        "not_configured",
+        `Earn requires two independent RPC providers for ${cluster}. Configure different provider slots and hostnames.`,
+        { cluster }
+      );
+  }
+}
+
+/**
+ * Settlement compares independent RPC evidence. Receipts in each encoding and
+ * confirmed address history omit fields that can vary with the provider's RPC
+ * version.
+ */
+function settlementTransport(
+  cluster: SolanaCluster,
+  endpoints: readonly PoolEndpoint[],
+  pool: RpcTransport
+): RpcTransport {
+  const sources = independentReceiptEndpoints(endpoints).map(
+    (endpoint) => pooledClusterTransport(cluster, [endpoint], managedPools.transports).poolTransport
+  );
+  return async <T>(request: Parameters<RpcTransport>[0]): Promise<T> => {
+    const payload = request.payload;
+    if (!isJsonRpcPayload(payload) || !Array.isArray(payload.params)) return pool<T>(request);
+    const commitment = payload.params[1]?.commitment;
+    const finalizedReceipt =
+      (payload.method === "getTransaction" || payload.method === "getBlock") &&
+      (commitment === undefined || commitment === "finalized");
+    // A reusable redemption address has no nonce. Its latest confirmed history
+    // must also agree so one lagging node cannot hide a replacement creation.
+    const currentHistory =
+      payload.method === "getSignaturesForAddress" && commitment === "confirmed";
+    if (!finalizedReceipt && !currentHistory) return pool<T>(request);
+    let projection: typeof confirmedHistoryEvidence | ReturnType<typeof receiptEvidence>;
+    if (currentHistory) projection = confirmedHistoryEvidence;
+    if (payload.method === "getTransaction")
+      projection = receiptEvidence(payload.params[1]?.encoding);
+    const unavailable = () =>
+      new RpcUnavailableError(
+        "upstream_unavailable",
+        "Two independent RPC providers must agree on Earn chain evidence",
+        { cluster }
+      );
+    if (sources.length < 2) throw unavailable();
+    const finished = new AbortController();
+    const signal = request.signal
+      ? AbortSignal.any([request.signal, finished.signal])
+      : finished.signal;
+    const answers: unknown[] = [];
+    // Two fast replies cost two reads. Start another provider every 150 ms
+    // while agreement is outstanding, even if a previous read is hung.
+    const read = async (source: RpcTransport, index: number) => {
+      if (index >= 2) await delay((index - 1) * 150, undefined, { signal });
+      signal.throwIfAborted();
+      const response = await source<T>({ ...request, signal });
+      if (typeof response === "object" && response !== null && "result" in response) {
+        const evidence = projection?.safeParse(response.result);
+        if (evidence?.success === false) throw unavailable();
+        const answer = evidence === undefined ? response.result : evidence.data;
+        if (answers.some((previous) => isDeepStrictEqual(previous, answer))) return response;
+        answers.push(answer);
+      }
+      throw unavailable();
+    };
+    try {
+      return await Promise.any(sources.map(read));
+    } catch {
+      signal.throwIfAborted();
+      throw unavailable();
+    } finally {
+      finished.abort();
+    }
+  };
+}
 
 /**
  * The Solana RPC client for the open cluster scope, over that cluster's managed provider pool
@@ -741,11 +833,18 @@ export function createClusterRpc(options?: ClusterRpcOptions): SolanaRpc {
     endpoints,
     managedPools.transports
   );
-  const clientKey = `${options.timeoutMs} ${poolKey}`;
+  const clientKey = `${options.timeoutMs ?? "pool"} ${options.corroborateFinalizedReceipts ?? false} ${poolKey}`;
   const memoizedRpc = boundedRpcs.get(clientKey);
   if (memoizedRpc) return memoizedRpc;
+  const transport = withRpcReadContext(
+    options.corroborateFinalizedReceipts
+      ? settlementTransport(cluster, endpoints, poolTransport)
+      : poolTransport
+  );
   const rpc = createSolanaRpcFromTransport(
-    withTransportDeadline(withRpcReadContext(poolTransport), options.timeoutMs, "caller")
+    options.timeoutMs === undefined
+      ? transport
+      : withTransportDeadline(transport, options.timeoutMs, "caller")
   );
   boundedRpcs.set(clientKey, rpc);
   return rpc;

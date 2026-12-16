@@ -237,12 +237,16 @@ strategy's token first. Only preparation simulates the user's actual deposit.
   accepts the submission (its status leaves `prepared`), the section hands it
   to its toast and closes (`useEarnSubmissionHandoff`, see Submission toasts);
   a refused submit, or one whose answer was lost, keeps the section open with
-  its error and its retry. The Route row shows `terms.swap.quotedOutput` and
-  the amount set aside for deposit, `terms.swap.depositAmount`. Divide the
-  quoted output by `terms.inputAmount` for the unit rate. Pair estimated
-  shares with the deposit amount from the same terms because any excess stays
-  in the wallet. Only show quoted fees. Both sections share the fields in
-  `earn-transaction-fields.tsx`, so keep them free of deposit logic.
+  its error and its retry. A funding swap reads as one Swap row naming the
+  token paid and the strategy's token (`EarnSwapRow`), then its Quoted rate,
+  `terms.swap.quotedOutput` over the deposit's input (`quotedSwapRate`).
+  Neither shows an amount, so the estimate row keeps `terms.swap.depositAmount`
+  beside any estimate, in shares or not and even without a quote. Never pair
+  it with the quoted output, which can include tokens that stay in the wallet.
+  Only show quoted fees, so a swap has no fee row: Jupiter's `/build` quotes no
+  fee and the API refuses a swap instruction that encodes one. The fields come
+  from `earn-transaction-fields.tsx`, which both sections share, so keep them
+  free of deposit logic.
 - The withdraw section's From the position of lists each wallet that holds the
   strategy, and changing it clears the amount, as does a read that changes
   what the position counts in (a token value gone unread leaves shares), so

@@ -176,7 +176,7 @@ same compact retry and sponsored-venue checks as a swap-funded deposit. Any
 other route, or a swap that won't compose, refuses with `payout_swap_unavailable`
 and its `cause`. The build stores the swap's input; settlement adds it back to
 the deposit-token change, so `token_amount_settled` stays the full exit
-(migration 0310), and `payout_swap_settled` records what the swap delivered.
+(migration 0313), and `payout_swap_settled` records what the swap delivered.
 `EARN_PAYOUT_SWAP_ENABLED` (off by default, plus `JUPITER_SWAP_API_KEY`) gates
 preparation and the position read's `suggestedPayoutMint`: an older revision
 settles a payout swap as a plain withdrawal and records only the remainder, so
@@ -283,7 +283,8 @@ boundary. An uncertain timeout never permits a second create.
 Owner-signed submissions verify every required signature and the complete
 prepared message. Deposit acceptance atomically commits exact signed bytes,
 execution acceptance and its critical audit intent. Audit failure cannot leave
-a sendable deposit. Exit auditing retains its best-effort posture.
+a sendable deposit. An exit stays queued if its acceptance record is missing.
+The minute sweep repairs the record from the original attempt.
 
 Retry an uncertain submission with its exact signed body and original identity.
 Blockhash expiry, a timeout or missing RPC history alone does not prove
@@ -457,9 +458,10 @@ operation's post-submit cancellation barrier intact.
 
 Hastra release uses `release_current_redemption`, with explicit selection even
 when it is the only route. A bounded project/position lookup must find a known
-pending operator redemption before one live provider request read. This is
-consent to release the request current at execution, including a replacement;
-never describe it as cancelling a historical amount or cycle. Its canonical
+pending operator redemption. Bind consent to the live amount, creation time
+and authenticated creation signature. Recheck before signing or broadcasting.
+The provider instruction targets the reusable address, so an external broadcast
+can still release a replacement. Its canonical
 operation-only operator-cancel build has no historical request ID, and its
 consumed attempt and PDA reservation fence competing SDP actions while pending.
 Complete only from its own finalized cancellation signature and provider
@@ -484,13 +486,12 @@ amount. Completion is `settlementOutcome: recovered` with `settledAmount: null`,
 with no PRIME return, USDC payout or payout movement.
 Keep the existing exact-byte signing and post-submit cancel/refresh barriers.
 
-A trusted operator can recover a finalized release with unreadable events
-through `earn:redemption-release:recover`, using exact accepted identifiers,
-independently verified evidence and an explicit attestation. The command checks
-its finalized successful receipt and commits evidence, completion, cooldown and
-audit atomically under a fresh worker claim. See
-`docs/ops/earn-redemption-release-recovery.md`. Automatic event verification
-remains required in the normal worker.
+Manual recovery of a finalized release with unreadable events requires an
+authenticated operator and a second reviewer for the exact request. The
+command alerts on-call before writing and verifies the finalized receipt.
+Both identities, evidence, completion and cooldown commit together under a
+fresh worker claim. See `docs/ops/earn-redemption-release-recovery.md`.
+The normal worker verifies provider events automatically.
 
 
 Atomic swap-funded builds run one compute probe and one final simulation per

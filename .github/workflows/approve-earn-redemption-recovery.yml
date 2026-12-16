@@ -1,0 +1,26 @@
+name: Approve Earn redemption recovery
+run-name: Earn redemption recovery ${{ inputs.digest }}
+on:
+  workflow_dispatch:
+    inputs:
+      digest:
+        description: SHA-256 of the privately reviewed recovery request
+        type: string
+        required: true
+permissions: {}
+jobs:
+  review:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate recovery digest
+        env:
+          DIGEST: ${{ inputs.digest }}
+        shell: bash
+        run: '[[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]]'
+  approve:
+    needs: review
+    environment: release-production
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Review recorded"

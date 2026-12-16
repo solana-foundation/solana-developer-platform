@@ -9,11 +9,12 @@ import {
   QueuedWithdrawalLeaseConflictError,
 } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import * as custodyReceipts from "@/services/custody/signing/async-transaction-receipt";
-import { installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
+import { enableCorroboratingTestRpc, installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
 import { env } from "@/test/helpers/env";
 import { recordSignedWalletQueuedRequest } from "./vault-queued-withdraw.service";
 import {
   assertClosingIdentity,
+  currentRedemptionCycle,
   findClosingEventInHistoryPage,
   findClosingParEventInHistoryPage,
   nextQueuedWithdrawalCheckAt,
@@ -185,7 +186,10 @@ function historicalTransaction(
   return {
     slot: 123,
     blockTime,
-    transaction: { message: { accountKeys: [], instructions: [] }, signatures: [signature] },
+    transaction: {
+      message: { accountKeys: [], instructions: [], recentBlockhash: PAR_REQUEST_ADDRESS },
+      signatures: [signature],
+    },
     meta: {
       err,
       logMessages: ["authenticated provider log"],
@@ -223,10 +227,49 @@ describe("queued withdrawal reconciliation", () => {
   const clusterRpc = installClusterRpcResponder();
 
   beforeEach(() => {
+    enableCorroboratingTestRpc();
     vi.clearAllMocks();
     vi.spyOn(custodyReceipts, "asyncCustodySignatures").mockResolvedValue(new Set());
     provider.client = null;
     parProvider.client = null;
+  });
+
+  it("uses the last authenticated creation in the newest transaction and refuses incomplete logs", async () => {
+    const current = parRequest();
+    const event = {
+      requestAddress: current.request_address,
+      owner: OWNER,
+      intermediateAmount: "3",
+      intermediateMint: INTERMEDIATE_MINT,
+      occurredAt: "1700000000",
+    };
+    const client = {
+      decodeParRedemptionLifecycleEvents: vi.fn().mockResolvedValue([
+        { ...event, kind: "redemptionCancelled" },
+        { ...event, kind: "redemptionRequested" },
+      ]),
+    };
+    clusterRpc.answer("getSignaturesForAddress", [
+      { signature: "latest", slot: 123, err: null },
+      { signature: "old", slot: 122, err: null },
+    ]);
+    const read = () =>
+      inSandboxScope(() => currentRedemptionCycle(env, client, current, OWNER, "3"));
+    clusterRpc.respond("getTransaction", ({ params }) => ({
+      result: historicalTransaction(1700000000, null, String(params[0])),
+    }));
+    expect(await read()).toEqual({
+      signature: "latest",
+      amount: "3",
+      mint: INTERMEDIATE_MINT,
+      createdAt: "2023-11-14T22:13:20.000Z",
+    });
+    expect(client.decodeParRedemptionLifecycleEvents).toHaveBeenCalledTimes(1);
+    const latest = historicalTransaction(1700000000, null, "latest");
+    clusterRpc.respond("getTransaction", () => ({
+      result: { ...latest, meta: { ...latest.meta, logMessages: ["Log truncated"] } },
+    }));
+    await expect(read()).rejects.toThrow("complete finalized creation evidence");
   });
 
   describe.each([true, false])("late par submissions with own lease held: %s", (leaseHeld) => {
@@ -311,7 +354,7 @@ describe("queued withdrawal reconciliation", () => {
           });
           expect(write).not.toHaveBeenCalled();
           expect(clusterRpc.calls.filter((call) => call.method === "getTransaction")).toHaveLength(
-            1
+            2
           );
           return;
         }
@@ -323,7 +366,7 @@ describe("queued withdrawal reconciliation", () => {
           }
           expect(write).toHaveBeenCalledTimes(1);
           expect(clusterRpc.calls.filter((call) => call.method === "getTransaction")).toHaveLength(
-            1
+            2
           );
           return;
         }
@@ -344,7 +387,7 @@ describe("queued withdrawal reconciliation", () => {
           expect.objectContaining({ until: "request-signature", limit: 16 }),
         ]);
         expect(clusterRpc.calls.filter((call) => call.method === "getTransaction")).toHaveLength(
-          transactionReads
+          transactionReads * 2
         );
       }
     );
@@ -363,7 +406,7 @@ describe("queued withdrawal reconciliation", () => {
       )
     ).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
     expect(write).not.toHaveBeenCalled();
-    expect(clusterRpc.calls.filter(({ method }) => method === "getTransaction")).toHaveLength(1);
+    expect(clusterRpc.calls.filter(({ method }) => method === "getTransaction")).toHaveLength(2);
   });
 
   it("rejects foreign async creation evidence before recording a solver request", async () => {
@@ -476,7 +519,7 @@ describe("queued withdrawal reconciliation", () => {
         recoverFinalizedWalletBuild: true,
       });
     }
-    expect(clusterRpc.requests.filter((call) => call.method === "getTransaction")).toHaveLength(1);
+    expect(clusterRpc.requests.filter((call) => call.method === "getTransaction")).toHaveLength(2);
   });
 
   it.each([
@@ -1052,22 +1095,27 @@ describe("queued withdrawal reconciliation", () => {
 
   it("handles a finalized rejection with one atomic action/request transition", async () => {
     const ledger = fakeLedger(request());
+    clusterRpc.answer("getTransaction", historicalTransaction(1_700_000_000, "AccountNotFound"));
     await expect(
-      reconcileAction(
-        env,
-        ledger,
-        action(),
-        { err: "program rejected the queued request", confirmationStatus: "finalized" } as never,
-        {
-          rpc: emptyRpc as never,
-          currentHeight: 2n,
-        }
+      inSandboxScope(() =>
+        reconcileAction(
+          env,
+          ledger,
+          action(),
+          {
+            slot: 123n,
+            confirmations: null,
+            err: "AccountNotFound",
+            confirmationStatus: "finalized",
+          },
+          { rpc: createClusterRpc({ corroborateFinalizedReceipts: true }), currentHeight: 2n }
+        )
       )
     ).resolves.toBe("failed");
     expect(ledger.failActionAndRecoverRequest).toHaveBeenCalledWith({
       actionId: "earn_vault_withdrawal_action_test",
       organizationId: "org_test",
-      failureReason: "program rejected the queued request",
+      failureReason: "AccountNotFound",
     });
     expect(ledger.advanceAction).not.toHaveBeenCalled();
     expect(ledger.advanceRequest).not.toHaveBeenCalled();

@@ -1,5 +1,9 @@
 import { supportsVaultProviderOrderWithdraw } from "@sdp/earn/capabilities";
-import { type KaminoDepositReceipt, readKaminoDepositReceipt } from "@sdp/kamino/deposit-receipt";
+import {
+  type KaminoDepositReceipt,
+  parseKaminoDepositReceipt,
+  readKaminoDepositReceipt,
+} from "@sdp/kamino/deposit-receipt";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { readStamp, withReadFloor } from "@sdp/rpc/read-context";
 import { currentClusterScope } from "@sdp/rpc/scope";
@@ -9,6 +13,7 @@ import {
   getChainHeight,
   getSignatureStatuses,
   getTransaction,
+  getTransactionWithReceipt,
   proveExpiredAbsence,
   type SignatureStatusInfo,
   type SolanaRpc,
@@ -157,7 +162,10 @@ async function observeEarnVaultMovement(
     );
   }
   const ledger = createPostgresEarnMovementsRepository(getDb(env));
-  const rpc = createClusterRpc({ timeoutMs: INTERACTIVE_RPC_TIMEOUT_MS });
+  const rpc = createClusterRpc({
+    corroborateFinalizedReceipts: true,
+    timeoutMs: INTERACTIVE_RPC_TIMEOUT_MS,
+  });
   const [status] = await getSignatureStatuses(rpc, [movement.signature as Signature], {
     searchTransactionHistory: true,
     retryDelaysMs: [],
@@ -257,7 +265,7 @@ export async function reconcileEarnVaultMovementBatch(
   let rpc: SolanaRpc;
   let statuses: Array<SignatureStatusInfo | null>;
   try {
-    rpc = createClusterRpc();
+    rpc = createClusterRpc({ corroborateFinalizedReceipts: true });
     statuses = await getSignatureStatuses(rpc, signatures, { searchTransactionHistory: true });
   } catch (error) {
     // The whole batch went unjudged: nothing settles this tick and the caller
@@ -573,6 +581,7 @@ interface ChainObservation {
   observeOnly?: boolean;
   /** An expiry check may already have fetched this movement's finalized receipt. */
   receipt?: FetchedTransaction;
+  rawReceipt?: NonNullable<Awaited<ReturnType<typeof getTransactionWithReceipt>>>["response"];
   /** Fast observation leaves optional holding closure to normal live hydration. */
   observationTimeoutMs?: number;
 }
@@ -601,20 +610,25 @@ export function observeEarnVaultMovementStatus(
   );
 }
 
-async function reconcileMovement(
+async function reconcileFinalizedMovement(
   env: Env,
   ledger: EarnMovementsLedger,
   movement: EarnMovementRow,
-  status: SignatureStatusInfo | null,
   chain: ChainObservation
 ): Promise<MovementOutcome> {
-  if (status?.err) {
-    // A fork can report an error before the same signed transaction succeeds
-    // on the finalized chain. Keep its durable intent until finality decides.
-    if (status.confirmationStatus !== "finalized") return "unchanged";
-    // The ledger keeps the readable sentence (it reaches the dashboard); the
-    // chain's own variant goes to the log, where operators grep for it.
-    const verdict = describeVaultSimulationError(status.err);
+  if (!chain.receipt) {
+    const observed = await getTransactionWithReceipt(
+      chain.rpc,
+      movement.signature as Signature,
+      "finalized"
+    );
+    if (!observed) return "unchanged";
+    chain = { ...chain, receipt: observed.parsed, rawReceipt: observed.response };
+  }
+  const receipt = chain.receipt;
+  if (!receipt?.executionResultKnown) return "unchanged";
+  if (receipt.err !== null) {
+    const verdict = describeVaultSimulationError(receipt.err);
     getLogger().warn(
       { movementId: movement.id, signature: movement.signature, raw: verdict.raw },
       "earn movement failed on chain"
@@ -622,43 +636,53 @@ async function reconcileMovement(
     await failMovement(ledger, movement, verdict.message);
     return "failed";
   }
-  if (status?.confirmationStatus === "finalized") {
-    if (isKnownProviderOrderSettlement(env, movement)) {
-      // The payment/share leg is irreversible, but Connect has not reported
-      // economic completion. Preserve the movement's honest non-terminal
-      // `confirmed` state and record chain finality as its own durable fact.
-      // That marker removes the row from the chain queue without making the
-      // position closable, scheduling payout repair, recognizing earnings, or
-      // consuming the future confirmed -> finalized provider transition.
-      const observedAt = new Date().toISOString();
-      if (movement.status !== "confirmed") {
-        await advanceTransaction(ledger, movement, {
-          toStatus: "confirmed",
-          confirmedAt: observedAt,
-        });
-      }
-      await ledger.recordVaultMovementChainFinalization({
-        movementId: movement.id,
-        organizationId: movement.organization_id,
-        observedAt,
-      });
-      return "finalized";
-    }
-    if (usesProviderOrderSettlement(env, movement)) {
-      // An UNRECOGNIZED historical provider (or a clientless registry row):
-      // its settlement semantics are unmeasurable, so fail closed — record
-      // the commitment, never finality, and keep the row scheduled rather
-      // than guess a settlement claim from registry drift.
-      if (movement.status === "confirmed") return "unchanged";
+  if (isKnownProviderOrderSettlement(env, movement)) {
+    // The payment/share leg is irreversible, but Connect has not reported
+    // economic completion. Preserve the movement's honest non-terminal
+    // `confirmed` state and record chain finality as its own durable fact.
+    // That marker removes the row from the chain queue without making the
+    // position closable, scheduling payout repair, recognizing earnings, or
+    // consuming the future confirmed -> finalized provider transition.
+    const observedAt = new Date().toISOString();
+    if (movement.status !== "confirmed") {
       await advanceTransaction(ledger, movement, {
         toStatus: "confirmed",
-        confirmedAt: new Date().toISOString(),
+        confirmedAt: observedAt,
       });
-      return "confirmed";
     }
-    await settleMovement(env, ledger, movement, chain);
-    return "settled";
+    await ledger.recordVaultMovementChainFinalization({
+      movementId: movement.id,
+      organizationId: movement.organization_id,
+      observedAt,
+    });
+    return "finalized";
   }
+  if (usesProviderOrderSettlement(env, movement)) {
+    // An UNRECOGNIZED historical provider (or a clientless registry row):
+    // its settlement semantics are unmeasurable, so fail closed — record
+    // the commitment, never finality, and keep the row scheduled rather
+    // than guess a settlement claim from registry drift.
+    if (movement.status === "confirmed") return "unchanged";
+    await advanceTransaction(ledger, movement, {
+      toStatus: "confirmed",
+      confirmedAt: new Date().toISOString(),
+    });
+    return "confirmed";
+  }
+  await settleMovement(env, ledger, movement, chain);
+  return "settled";
+}
+
+async function reconcileMovement(
+  env: Env,
+  ledger: EarnMovementsLedger,
+  movement: EarnMovementRow,
+  status: SignatureStatusInfo | null,
+  chain: ChainObservation
+): Promise<MovementOutcome> {
+  if (status?.confirmationStatus === "finalized")
+    return reconcileFinalizedMovement(env, ledger, movement, chain);
+  if (status?.err) return "unchanged";
   if (status?.confirmationStatus === "confirmed") {
     if (movement.status === "confirmed") return "unchanged";
     await advanceTransaction(ledger, movement, {
@@ -707,8 +731,13 @@ async function reconcileExpiredMovement(
   // requested. The status cache is not sufficient negative evidence: consult
   // finalized transaction history before closing either kind of intent.
   // A history outage throws and leaves the movement recoverable.
-  const transaction = await getTransaction(chain.rpc, movement.signature as Signature, "finalized");
-  if (transaction) {
+  const receipt = await getTransactionWithReceipt(
+    chain.rpc,
+    movement.signature as Signature,
+    "finalized"
+  );
+  if (receipt) {
+    const transaction = receipt.parsed;
     if (!transaction.executionResultKnown) {
       throw new Error(`Earn vault movement ${movement.id} has no historical execution result`);
     }
@@ -726,7 +755,7 @@ async function reconcileExpiredMovement(
         err: null,
         confirmationStatus: "finalized",
       },
-      { ...chain, receipt: transaction }
+      { ...chain, receipt: transaction, rawReceipt: receipt.response }
     );
   }
   if (movement.unknown_signature_observed_at === null) {
@@ -883,7 +912,13 @@ async function settleMovement(
       : null;
   const depositReceipt =
     position && movement.direction === "deposit" && movement.provider === "kamino"
-      ? await observeKaminoDepositReceipt(chain.rpc, movement, position, chain.observationTimeoutMs)
+      ? await observeKaminoDepositReceipt(
+          chain.rpc,
+          movement,
+          position,
+          chain.observationTimeoutMs,
+          chain.rawReceipt
+        )
       : null;
 
   const observedAt = new Date().toISOString();
@@ -914,7 +949,8 @@ async function observeKaminoDepositReceipt(
   rpc: SolanaRpc,
   movement: EarnMovementRow,
   position: EarnPositionRow,
-  timeoutMs?: number
+  timeoutMs?: number,
+  observed?: ChainObservation["rawReceipt"]
 ): Promise<KaminoDepositReceipt | null> {
   const owner = position.owner_address ?? movement.source_address;
   if (
@@ -936,6 +972,8 @@ async function observeKaminoDepositReceipt(
       shareMint: position.share_mint,
       requestedAmount: movement.amount_requested,
     };
+    if (observed)
+      return parseKaminoDepositReceipt(observed, currentClusterScope().cluster, receiptInput);
     return await createVaultDeadline(timeoutMs).run("Deposit receipt observation", () =>
       readKaminoDepositReceipt({ cluster: currentClusterScope().cluster, rpc }, receiptInput)
     );
@@ -967,7 +1005,7 @@ export async function repairUnvaluedKaminoDeposits(
   if (movements.length === 0) return stats;
   let rpc: SolanaRpc;
   try {
-    rpc = createClusterRpc();
+    rpc = createClusterRpc({ corroborateFinalizedReceipts: true });
   } catch (error) {
     stats.errors += movements.length;
     getLogger().error({ error, environment }, "earn Kamino deposit repair: no RPC for the cluster");
@@ -1061,7 +1099,7 @@ async function observeWithdrawalPayout(
       return { tokenAmountSettled: formatDecimalAmount(delta.baseUnits, delta.decimals) };
     }
     // The payout swap spent its fixed input inside this transaction, so the receiver's
-    // deposit-token change is only what the exit paid above it (0310).
+    // deposit-token change is only what the exit paid above it (0313).
     const withdrawn =
       delta.baseUnits + parseTokenAmount(movement.payout_swap_input, delta.decimals);
     if (delta.baseUnits < 0n || withdrawn <= 0n) return null;
@@ -1192,7 +1230,7 @@ export async function repairUnvaluedWithdrawalPayouts(
   if (movements.length === 0) return stats;
   let rpc: SolanaRpc;
   try {
-    rpc = createClusterRpc();
+    rpc = createClusterRpc({ corroborateFinalizedReceipts: true });
   } catch (error) {
     stats.errors += movements.length;
     getLogger().error(

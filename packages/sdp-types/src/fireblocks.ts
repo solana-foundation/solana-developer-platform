@@ -1,6 +1,59 @@
 import { z } from "zod";
 import { SOL_MINT, type SolanaCluster, wellKnownMint } from "./well-known-tokens";
 
+/** https://developers.fireblocks.com/reference/getsupportedassets */
+export const FIREBLOCKS_SUPPORTED_ASSETS_PATH = "/v1/supported_assets";
+
+/**
+ * The asset catalogue and address books are whole-workspace lists that Fireblocks does not page,
+ * and a vault page carries every asset of each of its accounts.
+ */
+export const FIREBLOCKS_LIST_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+
+const optionalText = z
+  .string()
+  .max(256)
+  .nullish()
+  .transform((value) => value ?? undefined);
+export const fireblocksSupportedAssetsSchema = z
+  .array(
+    z.object({
+      id: z.string().min(1).max(256),
+      type: z.string(),
+      nativeAsset: optionalText,
+      issuerAddress: optionalText,
+      decimals: z.number().int().min(0).max(255).optional(),
+    })
+  )
+  .max(100_000);
+type FireblocksSupportedAsset = z.infer<typeof fireblocksSupportedAssetsSchema>[number];
+
+/** A transfer needs a unique mapping in both directions on this Solana network. */
+export function fireblocksTransferAssets(
+  assets: FireblocksSupportedAsset[],
+  nativeAsset: string
+): ReadonlyMap<string, { assetId: string; decimals: number }> {
+  const ids = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const { id } of assets) {
+    if (ids.has(id)) duplicates.add(id);
+    ids.add(id);
+  }
+  const seen = new Set<string>();
+  const byMint = new Map<string, { assetId: string; decimals: number }>();
+  for (const { id, type, nativeAsset: network, issuerAddress: mint, decimals } of assets) {
+    if (type !== "SOL_ASSET" || network !== nativeAsset || !mint) continue;
+    if (seen.has(mint)) {
+      byMint.delete(mint);
+      continue;
+    }
+    seen.add(mint);
+    if (duplicates.has(id) || decimals === undefined || decimals > 18) continue;
+    byMint.set(mint, { assetId: id, decimals });
+  }
+  return byMint;
+}
+
 /** The native TRANSFER path supports only SOL and this cluster's canonical USDC mint. */
 export function isFireblocksPaymentMint(mint: string, cluster: SolanaCluster): boolean {
   return mint === SOL_MINT || mint === wellKnownMint("USDC", cluster);

@@ -48,6 +48,7 @@ export const SAFE_PROXY_ERROR_CODES = [
   "sdp_safe_proxy_credential_exists",
   "sdp_safe_proxy_credential_version_destroyed",
   "sdp_safe_proxy_payload_too_large",
+  "sdp_safe_proxy_asset_catalogue_unavailable",
   "sdp_safe_proxy_provider_unreachable",
   "sdp_safe_proxy_caller_check_unavailable",
   "sdp_safe_proxy_credential_store_unavailable",

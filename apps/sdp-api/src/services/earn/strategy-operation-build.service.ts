@@ -80,6 +80,7 @@ export async function resolveEarnOperationBuild(
       movement:
         row.action === "cancel" ? "earn.queued_withdraw_cancel" : "earn.queued_withdraw_request",
       swapLeg: false,
+      release: currentRelease ? row : undefined,
     };
     return {
       target,

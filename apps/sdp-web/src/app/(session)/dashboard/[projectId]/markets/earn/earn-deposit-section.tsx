@@ -54,7 +54,7 @@ import {
 import {
   EarnEstimateRow,
   EarnOperationCosts,
-  EarnSwapRouteRow,
+  EarnSwapRow,
   useEarnDepositConsentLine,
 } from "./earn-operation-review";
 import { EarnProviderOnboardingLink } from "./earn-provider-onboarding-link";
@@ -145,7 +145,6 @@ export function EarnDepositSection({
         fields={<EarnDepositFields canImportFireblocks={canImportFireblocks} form={form} />}
         headingRef={headingRef}
         kind="deposit"
-        note={depositNote(section, t)}
         slot={
           <>
             {asking ? <EarnDepositEligibilityNotice form={form} strategy={strategy} /> : null}
@@ -170,14 +169,6 @@ export function EarnDepositSection({
       />
     </form>
   );
-}
-
-/** The line under the actions under review: a swap and its deposit are one transaction. */
-function depositNote(section: EarnSectionOperation, t: ReturnType<typeof useTranslations>) {
-  if (section.step === "review" && section.operation?.terms.swap) {
-    return t("DashboardEarn.core.swapRemainder");
-  }
-  return undefined;
 }
 
 /**
@@ -558,7 +549,7 @@ function EarnDepositAmountField({ form }: { form: EarnDepositForm }) {
 }
 
 /**
- * The deposit tolerance and withdrawal terms, plus the route, shares, minimum
+ * The deposit tolerance and withdrawal terms, plus the swap, shares, minimum
  * and costs from the prepared operation.
  */
 function EarnDepositSummary({
@@ -578,7 +569,7 @@ function EarnDepositSummary({
     form.tolerance.bps === undefined ? undefined : formatBasisPoints(form.tolerance.bps, locale);
   return (
     <>
-      {operation ? <EarnSwapRouteRow operation={operation} strategyName={strategy.name} /> : null}
+      {operation ? <EarnSwapRow operation={operation} /> : null}
       {operation ? <EarnEstimateRow operation={operation} shareMint={strategy.shareMint} /> : null}
       <EarnDepositSlippageRow form={form} section={section} strategy={strategy} />
       {operation?.terms.minimum ? (

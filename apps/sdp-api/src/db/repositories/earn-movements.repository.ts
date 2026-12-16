@@ -188,7 +188,7 @@ export interface EarnMovementRow {
   /** Legacy custodial payout stablecoin symbol; NOT the asset identity. */
   payout_token: string | null;
   /**
-   * A withdrawal's same-transaction payout swap (0310): the stablecoin it pays in, the
+   * A withdrawal's same-transaction payout swap (0313): the stablecoin it pays in, the
    * deposit-token amount it spends, and what it delivered once observed. Absent or null
    * when the withdrawal pays in the deposit token.
    */
@@ -699,7 +699,7 @@ interface AdvanceVaultMovementInput {
    * Kamino deposits use depositReceipt instead of this generic payout field.
    */
   tokenAmountSettled?: string | null;
-  /** Finalizing only. What a payout swap delivered, in its payout token (0310). */
+  /** Finalizing only. What a payout swap delivered, in its payout token (0313). */
   payoutSwapSettled?: string | null;
 }
 

@@ -277,6 +277,7 @@ function planFlowWithdrawal(
         currentRedemptionRelease: {
           request,
           plan: {
+            redemptionAmount: "9",
             cluster: "devnet" as const,
             instructions: [],
             lookupTables: [],
@@ -2304,6 +2305,8 @@ describe("Earn core operation HTTP flow", () => {
             feePayer: build.fee_payer,
             action: build.action,
             build,
+            description:
+              "Release the pending redemption of 9 wYLDS created at 2026-11-30T00:00:00.000Z.",
           } satisfies Awaited<ReturnType<typeof prepareCurrentRedemptionRelease>>;
         }
       );

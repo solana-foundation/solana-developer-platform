@@ -25,7 +25,10 @@ import {
   type EarnMovementRow,
   type EarnPositionRow,
 } from "@/db/repositories/earn-movements.repository";
-import type { EarnVaultWithdrawalMechanism } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
+import type {
+  EarnVaultWithdrawalMechanism,
+  EarnWalletWithdrawalRequestTransactionRow,
+} from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import {
   createPostgresEarnWalletTransactionsRepository,
   type EarnWalletTransactionRow,
@@ -62,7 +65,7 @@ export interface StrategyTransactionScope {
 
 /**
  * Stamp a withdrawal build's payout swap on the movement it just recorded, in the same
- * transaction, so settlement can add the swap's input back (0310).
+ * transaction, so settlement can add the swap's input back (0313).
  */
 async function attachBuiltPayoutSwap(
   ledger: ReturnType<typeof createPostgresEarnMovementsRepository>,
@@ -94,6 +97,16 @@ export type PreparedStrategySigningTarget = Pick<
 > & {
   movement: MovementOf<"earn">;
   swapLeg: boolean;
+  release?: Pick<
+    EarnWalletWithdrawalRequestTransactionRow,
+    | "request_address"
+    | "release_creation_signature"
+    | "release_created_at"
+    | "release_amount"
+    | "intermediate_mint"
+    | "share_decimals"
+    | "asset_decimals"
+  >;
   mechanism?: EarnVaultWithdrawalMechanism;
 };
 
