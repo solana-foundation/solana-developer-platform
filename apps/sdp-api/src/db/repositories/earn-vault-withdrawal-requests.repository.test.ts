@@ -26,6 +26,7 @@ import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
 import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
+import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { readEarnRecoveryHealth } from "./earn-recovery-health.repository";
@@ -1299,7 +1300,10 @@ describe("Earn queued withdrawal repository", () => {
       return {
         slot: 123,
         blockTime: 1_700_000_000,
-        transaction: { message: { accountKeys: [], instructions: [] }, signatures: [signature] },
+        transaction: {
+          message: { accountKeys: [], instructions: [], recentBlockhash: syntheticAddress(0) },
+          signatures: [signature],
+        },
         meta: {
           err,
           fee: 5_000,
