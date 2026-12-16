@@ -580,11 +580,12 @@ describe("Earn operation review", () => {
     expect(screen.getByText("stepInput")).toBeDefined();
     expect(screen.getByText("24.8 USDC")).toBeDefined();
     expect(screen.getByText("Review the atomic swap and deposit.")).toBeDefined();
-    expect(screen.queryByText("swapRemainder")).toBeNull();
+    // No swap in the terms, no Swap row.
+    expect(screen.queryByText("swapPair")).toBeNull();
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
-  it("shows the amounts and token symbols for the swap and deposit before submission", () => {
+  it("reads a funding swap as one Swap row before submission", () => {
     const step = operation();
     const usdc = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
     const pyusd = WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address;
@@ -595,11 +596,12 @@ describe("Earn operation review", () => {
     };
     render(<EarnOperationReview operation={step} canAct />);
     expect(screen.getByText("100 USDC")).toBeDefined();
-    // Without the strategy's name, the deposit step says less.
-    expect(screen.getByText("routeSwap")).toBeDefined();
-    expect(screen.getByText("quotedRate")).toBeDefined();
-    expect(screen.getByText("routeDepositUnnamed")).toBeDefined();
-    expect(screen.getByText("swapRemainder")).toBeDefined();
+    const labels = [...document.querySelectorAll("dt")].map((label) => label.textContent);
+    expect(labels.slice(0, 3)).toEqual(["stepInput", "swap", "quotedRate"]);
+    expect(screen.getByText("swapPair")).toBeDefined();
+    // With no share mint the estimate reads as proceeds, yet what enters the vault stays beside it.
+    expect(screen.getByText("estimate")).toBeDefined();
+    expect(screen.getByText("sharesForDeposit")).toBeDefined();
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
@@ -612,7 +614,7 @@ describe("Earn operation review", () => {
     };
     render(<EarnOperationReview operation={step} canAct />);
     expect(screen.queryByText("quotedRate")).toBeNull();
-    expect(screen.getByText("routeDepositUnnamed")).toBeDefined();
+    expect(screen.getByText("swapPair")).toBeDefined();
   });
 
   it("shows provider signing instructions without inventing a transaction or completing", () => {
