@@ -64,7 +64,7 @@ async function findProjectPaymentWallet(
   const row = await getDb(c.env)
     .prepare(
       `SELECT w.id, w.custody_connection_id,
-              w.wallet_id, w.public_key, w.label, w.purpose, w.status, w.created_at
+              w.wallet_id, w.public_key, w.label, w.purpose, w.signing_mode, w.status, w.created_at
        FROM custody_wallets w
        WHERE w.${column} = ?
          AND w.organization_id = ?
@@ -78,6 +78,7 @@ async function findProjectPaymentWallet(
       wallet_id: string;
       public_key: string;
       label: string | null;
+      signing_mode: CustodyWallet["signingMode"] | null;
       purpose: CustodyWallet["purpose"];
       status: CustodyWallet["status"];
       created_at: string;
@@ -91,6 +92,7 @@ async function findProjectPaymentWallet(
     walletId: row.wallet_id,
     publicKey: row.public_key,
     label: row.label,
+    ...(row.signing_mode && { signingMode: row.signing_mode }),
     purpose: row.purpose,
     status: row.status,
     createdAt: row.created_at,

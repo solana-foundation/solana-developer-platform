@@ -48,6 +48,7 @@ import { createTenantScope } from "@/lib/tenant-scope";
 import { resolveSourceTokenAccountOrAta } from "@/routes/payments/token-accounts";
 import { getLogger } from "@/runtime/logger";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
+import { assertAutomatedWallet } from "@/services/custody/wallet-signing-mode";
 import { parseU64String } from "@/services/payment-operation.service";
 import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
 import { loadPaymentMint } from "@/services/payments/token-amount";
@@ -292,6 +293,7 @@ function assertActivationPreconditions(input: {
   sourceWallet: CustodyWallet;
   nowIso: string;
 }): void {
+  assertAutomatedWallet(input.sourceWallet);
   assertRecurringPaymentSourceWallet(input.recurringPayment, input.sourceWallet);
   const transition = decideRecurringPaymentActivationTransition({
     status: input.recurringPayment.status,

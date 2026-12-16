@@ -65,6 +65,7 @@ describe("createCustodySetupWalletAction", () => {
         provider: "privy",
         label: "Treasury",
         connectionId: "conn_eu",
+        signingMode: "automated",
         idempotencyKey: "browser-key",
       })
     );
@@ -74,7 +75,7 @@ describe("createCustodySetupWalletAction", () => {
       path: "/v1/wallets",
       method: "POST",
       headers: { "Idempotency-Key": "browser-key" },
-      body: { connectionId: "conn_eu", label: "Treasury" },
+      body: { connectionId: "conn_eu", signingMode: "automated", label: "Treasury" },
     });
     expect(revalidatePath.mock.calls).toEqual([[WALLETS_PATH]]);
   });

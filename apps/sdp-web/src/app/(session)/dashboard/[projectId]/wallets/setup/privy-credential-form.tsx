@@ -25,6 +25,7 @@ import { useWalletInventoryRefresh } from "@/app/(session)/dashboard/[projectId]
 import { useTranslations } from "@/i18n/provider";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { FireblocksCredentialFields } from "./fireblocks-credential-fields";
+import { useWalletSigningForm, WalletSigningFields } from "./wallet-signing-fields";
 
 type CheckState =
   | { kind: "idle" }
@@ -81,6 +82,7 @@ function CredentialField({
  * mounted input is the one way it could reappear.
  */
 function CredentialFields({
+  signing,
   provider,
   appSecret,
   defaultLabel,
@@ -91,6 +93,7 @@ function CredentialFields({
   fireblocksResetKey,
   t,
 }: {
+  signing: ReturnType<typeof useWalletSigningForm>;
   provider: ByokCustodyProvider;
   appSecret: string;
   defaultLabel: string;
@@ -137,6 +140,7 @@ function CredentialFields({
         </>
       )}
 
+      {provider === "privy" && <WalletSigningFields form={signing} />}
       {provider === "privy" && !hostsWalletLabel ? (
         <CredentialField
           htmlFor="byok-wallet-label"
@@ -567,6 +571,7 @@ export function ByokCredentialForm({
   onPendingChange?: (pending: boolean) => void;
 }) {
   const t = useTranslations();
+  const signing = useWalletSigningForm();
   const [fireblocksReady, setFireblocksReady] = useState(false);
   const [childPending, setChildPending] = useState(false);
   const ready = provider !== "fireblocks" || fireblocksReady;
@@ -619,10 +624,22 @@ export function ByokCredentialForm({
   }
 
   return (
-    <form id={formId} onSubmit={handleSubmit} className="grid gap-8" data-privy-byok-form="true">
+    <form
+      id={formId}
+      onSubmit={(event) => {
+        if (provider === "privy" && !signing.validate().ok) {
+          event.preventDefault();
+          return;
+        }
+        handleSubmit(event);
+      }}
+      className="grid gap-8"
+      data-privy-byok-form="true"
+    >
       <input type="hidden" name="provider" value={provider} />
       <fieldset disabled={isPending} className="grid gap-8">
         <CredentialFields
+          signing={signing}
           provider={provider}
           appSecret={appSecret}
           defaultLabel={defaultLabel}

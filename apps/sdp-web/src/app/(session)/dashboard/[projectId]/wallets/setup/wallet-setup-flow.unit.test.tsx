@@ -834,6 +834,7 @@ describe("whose account", () => {
     });
     expect(Object.fromEntries(submitted(createWallet))).toEqual({
       provider: "privy",
+      signingMode: "automated",
       connectionId: "conn-active",
       label: "Ops",
       purpose: "transfer",

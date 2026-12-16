@@ -7,6 +7,7 @@ import type { SigningProviderType } from "@/services/adapters/signing";
 // ═══════════════════════════════════════════════════════════════════════════
 
 interface CustodyWalletFields {
+  signingMode?: WalletSigningMode;
   id: string;
   walletId: string;
   publicKey: string;
@@ -38,7 +39,7 @@ export interface CustodyWalletLookup extends ManagedCustodyWallet {
  * purpose added to one of them silently failed to typecheck against the other —
  * which is what a duplicated union is for.
  */
-import type { CustodyWalletPurpose } from "@sdp/types/custody";
+import type { CustodyWalletPurpose, WalletSigningMode } from "@sdp/types/custody";
 
 export type WalletPurpose = CustodyWalletPurpose;
 
@@ -61,6 +62,7 @@ export interface CreateWalletParams {
 
 // Database row types (snake_case)
 interface CustodyWalletRow {
+  signing_mode: WalletSigningMode | null;
   id: string;
   wallet_id: string;
   public_key: string;
@@ -201,7 +203,7 @@ export class CustodyConfigStore {
            w.wallet_id,
            w.public_key,
            w.label,
-           w.purpose,
+           w.purpose,w.signing_mode,
            w.status,
            w.created_at,
            w.updated_at,
@@ -275,7 +277,7 @@ export class CustodyConfigStore {
            w.wallet_id,
            w.public_key,
            w.label,
-           w.purpose,
+           w.purpose,w.signing_mode,
            w.status,
            w.created_at,
            w.updated_at,
@@ -320,6 +322,7 @@ export class CustodyConfigStore {
       walletId: row.wallet_id,
       publicKey: row.public_key,
       label: row.label,
+      ...(row.signing_mode && { signingMode: row.signing_mode }),
       purpose: row.purpose as WalletPurpose | null,
       status: row.status as "active" | "inactive",
       createdAt: row.created_at,
