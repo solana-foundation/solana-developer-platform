@@ -778,7 +778,7 @@
     "fireblocksCsrExpired": "This registration has expired. Generate a new CSR to continue.",
     "fireblocksCsrFailed": "Could not generate your CSR. Try again.",
     "fireblocksInstructionConsole": "In the Fireblocks Console, open Developer Center → API Users → Add API user.",
-    "fireblocksInstructionEditor": "Name the API user “SDP”. Editor can import vaults but cannot read the policy required for submissions. Review access with your workspace owner.",
+    "fireblocksInstructionEditor": "Name the API user “SDP”. Start with Editor and verify that the connection can read your workspace’s active policy before submitting transactions.",
     "fireblocksInstructionUpload": "Upload the CSR downloaded above. This integration does not require setting up a new API Co-signer.",
     "fireblocksInstructionApprove": "Select Add user and complete the approvals required by your workspace. Wait for the API user to become active.",
     "fireblocksCopyApiUser": "Copy the value from the API User (ID) column in Fireblocks. This is also called the API key.",

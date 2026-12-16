@@ -27,7 +27,9 @@ describe("Fireblocks policy guidance", () => {
   it("explains manual configuration without reading administrator-only APIs", () => {
     const fetcher = vi.spyOn(globalThis, "fetch");
     render(<FireblocksTransferPolicy enabled />, { wrapper });
-    expect(screen.getByRole("status").textContent).toContain("Editor role cannot read");
+    expect(screen.getByRole("status").textContent).toContain(
+      "Verify that your API user can read the active policy"
+    );
     expect(screen.getByRole("link", { name: "Open Fireblocks" }).getAttribute("href")).toBe(
       "https://console.fireblocks.io"
     );

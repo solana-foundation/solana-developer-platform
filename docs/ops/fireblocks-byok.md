@@ -587,10 +587,11 @@ Fireblocks wallets. Only a successful lookup confirming absence shows the whitel
 Pending and approved entries do not prompt. Sending uses the selected address, subject to
 Fireblocks' whitelist resolution and the customer's workspace settings.
 
-The recommended Fireblocks Editor API user cannot read active policies. Pay therefore shows
-local, dismissible guidance to configure the API user's transfer policy, approvers and designated
-signer in Fireblocks. SDP does not call the administrator-only active-policy endpoint or infer
-that a policy is missing. Customers do not need to give SDP administrative access.
+Pay shows local, dismissible guidance for the API user's transfer rules.
+Safe Proxy verifies the [active policy](./custody-provider-policy.md) before
+new submissions. Confirm read access in the target workspace with the existing
+Editor credential before considering role changes. A failed policy read
+leaves coverage unknown.
 
 Each warning category has a “Don’t show again” action. The preference has no expiry and is stored
 in this browser, scoped to the signed-in user, organization and project. It survives reloads and
@@ -910,7 +911,7 @@ the remaining launch gates require separate approval and operational evidence.
 | [PRO-2471](https://linear.app/solana-fndn/issue/PRO-2471) | Independent 30-second, per-environment status lane for both proposal kinds, with batch limit 100 and concurrency five. Native authority recovery has its own one-minute registration.                                                                                                         |
 | [PRO-2472](https://linear.app/solana-fndn/issue/PRO-2472) | 180-second polling-age target, backlog/age/duration/outcome metrics and companion dashboard/alerts included. Live p99 settlement measurements and revocation-to-cancel metrics remain outstanding.                                                                                            |
 | [PRO-2473](https://linear.app/solana-fndn/issue/PRO-2473) | Pending-approval expiry remains deliberately omitted, including the proposed seven-day limit.                                                                                                                                                                                                 |
-| [PRO-2364](https://linear.app/solana-fndn/issue/PRO-2364) | Policy-absence detection, audit and alert remain outstanding. Editor credentials cannot read active policies; a dismissible reminder is not detection.                                                                                                                                        |
+| [PRO-2364](https://linear.app/solana-fndn/issue/PRO-2364) | Policy observation, audit and dashboard guidance. Confirm active-policy access with the configured credential in each workspace.                                                                                                                                        |
 | [PRO-2365](https://linear.app/solana-fndn/issue/PRO-2365) | Dependency-register verification, sandbox/production workspace setup and contacts require operational follow-through.                                                                                                                                                                         |
 | [PRO-2422](https://linear.app/solana-fndn/issue/PRO-2422) | Already Done; issue discussion says KYB is not required. No code change.                                                                                                                                                                                                                      |
 

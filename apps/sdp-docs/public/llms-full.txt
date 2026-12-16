@@ -44421,7 +44421,7 @@ workspace. A Testnet workspace can't be connected.
    never a private key. Register within **seven days**.
 
 2. **Register an API user in Fireblocks.** Open **Developer center → API users →
-   Add API user**. Name it, upload the CSR, and click **Add user**. The **Editor** role supports vault import only in SDP. Before sending, review policy access with your workspace owner.
+   Add API user**. Name it, choose **Editor**, upload the CSR, and click **Add user**. Verify policy access in your workspace before submitting transactions.
    Have the workspace owner approve it; wait until active.
 
    For [IP-restricted keys](https://developers.fireblocks.com/docs/whitelist-ips-for-api-keys),
@@ -44457,7 +44457,8 @@ Complete the required approvals for both changes.
 ### Verify policy access
 
 Before each new transfer or program call, SDP reads the active policy with
-the connection credential. Editor cannot read it. If the read fails or the
+the connection credential. Access depends on the workspace and API user.
+If the read fails or the
 rules cannot be verified, SDP stops before submitting the transaction.
 The connection and wallet pages show a separate periodic check. A policy
 shown there does not guarantee that a request can proceed.

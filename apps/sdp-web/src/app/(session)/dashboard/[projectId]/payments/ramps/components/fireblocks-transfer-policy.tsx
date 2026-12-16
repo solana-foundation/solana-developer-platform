@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { useTranslations } from "@/i18n/provider";
 import { useFireblocksWarning } from "@/lib/use-fireblocks-warning";
 
-/** Fireblocks Editors cannot read policies. Keep guidance local and dismissible. */
+/** The signing check runs on submission. Keep setup guidance local and dismissible. */
 export function FireblocksTransferPolicy({ enabled }: { enabled: boolean }) {
   const t = useTranslations();
   const { suppressed, suppress, canSuppress } = useFireblocksWarning("policy");

@@ -1591,7 +1591,7 @@
       "permissions": "Your Fireblocks API user cannot read policies. SDP cannot submit this payment until it can verify the active policy.",
       "recheck": "Check again",
       "openFireblocks": "Open Fireblocks",
-      "configure": "Use a Fireblocks Transfer rule with independent approvers or a verified spending cap. The Editor role cannot read the active policy, so SDP cannot submit payments with that role."
+      "configure": "Use a Fireblocks Transfer rule with independent approvers or a verified spending cap. Verify that your API user can read the active policy in this workspace before submitting a payment."
     },
     "fireblocksWarnings": {
       "suppress": "Don’t show again",

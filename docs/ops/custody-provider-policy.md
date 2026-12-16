@@ -38,14 +38,14 @@ stores the worst result; the log line and audit entry carry each operation's own
   the response could not be interpreted, no check has completed, the credential
   changed, or the observation is at least two hours old.
 
-The documented Fireblocks Editor user cannot read policies, so the check calls the
-active-policy endpoint in vain: expect `unknown` with `access_denied` for that setup.
-A workspace that wants the hourly check to verify on its own can register the
-connection with an API user whose role may read the workspace's active policy,
-accepting the wider permission on SDP's credential; the check only reads policies,
-never edits or publishes them. Do not elevate the signing credential merely to
-silence the warning; have an authorized operator inspect the published policy
-instead.
+Verify the connection credential with `GET /v1/tap/active_policy` on the
+workspace's configured host. The legacy endpoint has different documentation
+from `GET /v1/policy/active_policy`. The V2 role list cannot establish the
+legacy endpoint's permissions. A 404 for an undefined route indicates
+endpoint availability. Check the exact route and workspace before attributing
+a denial to the API user's role. Keep the least-privileged credential and
+never elevate it solely to clear a warning. The live signing check refuses
+new submissions when the policy cannot be verified.
 
 Only status, reason, timestamp and the credential identity are stored on each
 wallet. The connection read aggregates its active wallets: any missing policy
