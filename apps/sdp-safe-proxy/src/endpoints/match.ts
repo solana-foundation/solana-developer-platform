@@ -3,6 +3,7 @@ import { SOLANA_CLUSTERS, type SolanaCluster } from "@sdp/types/well-known-token
 import { z } from "zod";
 import {
   type AllowedEndpoint,
+  type EndpointBody,
   type EndpointResource,
   type EndpointResourceName,
   endpointResourceNameSchema,
@@ -32,6 +33,7 @@ export type MatchResult =
       host: string;
       endpoint: AllowedEndpoint;
       resource: EndpointResource;
+      transferAssetId: string | undefined;
     }
   | {
       allowed: false;
@@ -123,7 +125,7 @@ function hasKeysEqualIgnoringCase(value: z.infer<typeof jsonSchema>): boolean {
   return new Set(keys).size !== keys.length || Object.values(value).some(hasKeysEqualIgnoringCase);
 }
 
-function namedInBody(rule: z.ZodType<EndpointResource>, body: string): EndpointResource | null {
+function namedInBody(rule: z.ZodType<EndpointBody>, body: string): EndpointBody | null {
   let parsed: z.infer<typeof jsonSchema>;
   try {
     parsed = jsonSchema.parse(JSON.parse(body));
@@ -161,13 +163,15 @@ export function matchEndpoint(request: ProviderRequest): MatchResult {
   for (const endpoint of candidates) {
     const inBody = endpoint.body === undefined ? {} : namedInBody(endpoint.body, request.body);
     if (inBody === null) continue;
+    const { transferAssetId, ...resource } = inBody;
     return {
       allowed: true,
       provider: provider.data,
       cluster: cluster.data,
       host,
       endpoint,
-      resource: { ...namedInPath(endpoint, segments), ...inBody },
+      resource: { ...namedInPath(endpoint, segments), ...resource },
+      transferAssetId,
     };
   }
   return { allowed: false, code: "body_not_allowed" };

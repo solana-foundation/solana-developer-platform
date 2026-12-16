@@ -148,7 +148,18 @@ describe("custody provider requests through Safe Proxy", () => {
     await expect(sending).rejects.toThrow("connection reset");
   });
 
-  it.each([200, 502, 504])(
+  it("distinguishes a catalogue failure before submission from a provider 503", async () => {
+    const error = "sdp_safe_proxy_asset_catalogue_unavailable";
+    const refused = await sendByok(Response.json({ error }, { status: 503 }));
+    await expect(refused.sending).rejects.toMatchObject({
+      fault: { kind: "refused_by_proxy", proxyCode: error },
+      httpStatus: 503,
+    });
+    const provider = await sendByok(fromProvider({ error }, { status: 503 }));
+    await expect(provider.sending).resolves.toEqual({ status: 503, body: { error } });
+  });
+
+  it.each([200, 502, 503, 504])(
     "reads any other answer of Safe Proxy's own, %i, as none",
     async (status) => {
       const { sending } = await sendByok(Response.json({ ok: true }, { status }));

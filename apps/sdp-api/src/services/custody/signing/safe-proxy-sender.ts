@@ -53,7 +53,7 @@ export const SAFE_PROXY_ANSWER_MAX_BYTES = 64 * 1024;
 
 const localPortSchema = z.coerce.number().int().min(1).max(65_535);
 
-/** Safe Proxy's own refusals: nothing reached the provider. */
+/** These statuses prove the requested operation was never forwarded. */
 const REFUSED_BEFORE_PROVIDER: ReadonlySet<number> = new Set([401, 403, 404, 413]);
 
 /**
@@ -127,17 +127,19 @@ function credentialHeaders(
 export const safeProxyErrorSchema = z.object({ error: z.enum(SAFE_PROXY_ERROR_CODES) });
 
 /**
- * An answer Safe Proxy gave itself, rather than passed on from the provider. A refusal it makes
- * before forwarding (401, 403, 404, 413) proves the provider was never sent the request, and names
- * Safe Proxy's error code when its body carries one; any other answer of its own leaves that
- * unknown.
+ * A catalogue failure precedes a transfer POST. Other 503s, including responses from
+ * infrastructure, give no evidence about whether a mutation reached the provider.
  */
 async function proxyAnswer(response: Response): Promise<UnattributedCallError | null> {
   if (response.headers.get(SAFE_PROXY_FROM_PROVIDER_HEADER) === "1") return null;
-  if (!REFUSED_BEFORE_PROVIDER.has(response.status)) {
+  const refused = REFUSED_BEFORE_PROVIDER.has(response.status);
+  if (!refused && response.status !== 503) {
     return new UnattributedCallError({ kind: "no_answer" }, response.status);
   }
   const proxyCode = await refusalCode(response);
+  if (!refused && proxyCode !== "sdp_safe_proxy_asset_catalogue_unavailable") {
+    return new UnattributedCallError({ kind: "no_answer" }, response.status);
+  }
   return new UnattributedCallError(
     proxyCode === null ? { kind: "refused_by_proxy" } : { kind: "refused_by_proxy", proxyCode },
     response.status

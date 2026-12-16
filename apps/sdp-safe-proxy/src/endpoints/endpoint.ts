@@ -17,6 +17,9 @@ export const endpointResourceNameSchema = z.enum(ENDPOINT_RESOURCE_NAMES);
 
 export type EndpointResource = Readonly<Partial<Record<EndpointResourceName, string>>>;
 
+/** Keep provider asset identifiers from the transfer body out of the audit resource. */
+export type EndpointBody = EndpointResource & { transferAssetId?: string };
+
 export interface AllowedEndpoint {
   method: "GET" | "POST";
   path: string;
@@ -24,7 +27,7 @@ export interface AllowedEndpoint {
   query: readonly string[];
   callers: readonly [SafeProxyCaller, ...SafeProxyCaller[]];
   requestHeaders: readonly string[];
-  body?: z.ZodType<EndpointResource>;
+  body?: z.ZodType<EndpointBody>;
 }
 
 export interface ProviderDeclaration {
