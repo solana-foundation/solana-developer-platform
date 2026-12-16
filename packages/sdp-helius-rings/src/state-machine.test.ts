@@ -12,9 +12,27 @@ describe("nextState", () => {
   });
 
   it("advances every guarded transition when the guard matches", () => {
-    const guarded = TRANSITIONS.filter((t) => t.guard);
-    for (const transition of guarded) {
-      expect(nextState(transition.from, transition.guard)).toBe(transition.to);
+    // Hand-written from the spec, NOT read back out of TRANSITIONS: deriving
+    // expectations from the table under test can never fail it. A wrong `to`
+    // or `guard` inside TRANSITIONS fails here.
+    const expected: ReadonlyArray<[OperationState, TransitionGuard, OperationState]> = [
+      ["preparing", "prepared", "proving"],
+      ["proving", "proof_received", "ready_to_sign"],
+      ["ready_to_sign", "signed", "submitted"],
+      ["submitted", "submitted", "indexing"],
+      ["indexing", "indexed", "completed"],
+    ];
+    for (const [from, guard, to] of expected) {
+      expect(nextState(from, guard)).toBe(to);
+    }
+
+    // Keep the pin above in sync: every guarded transition in the table must
+    // be covered by it, so a newly added one cannot skip the spec.
+    const pinned = new Set(expected.map(([from, guard]) => `${from}:${guard}`));
+    for (const transition of TRANSITIONS) {
+      if (transition.guard) {
+        expect(pinned.has(`${transition.from}:${transition.guard}`)).toBe(true);
+      }
     }
   });
 
