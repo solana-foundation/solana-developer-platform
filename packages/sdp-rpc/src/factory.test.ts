@@ -40,7 +40,7 @@ import {
 import { runInClusterScope } from "./scope";
 import { DEFAULT_RPC_REQUEST_TIMEOUT_MS } from "./solana";
 import { type RpcTelemetryEvent, setRpcTelemetrySink } from "./telemetry";
-import { fetchFailedError } from "./test-fixtures";
+import { FIXTURE_SIGNATURE, fetchFailedError } from "./test-fixtures";
 import type { ManagedRpcEnv } from "./types";
 
 type Answer =
@@ -416,6 +416,111 @@ describe("createClusterRpc", () => {
     const receipt = await read();
     assert.deepEqual(receipt?.meta?.postBalances, [1n]);
     assert.deepEqual(calls.sort(), [first, first, second, second, third].sort());
+  });
+
+  it("ignores parsed receipt display fields and corroborates balances, logs and instructions", async () => {
+    const first = "https://parsed-receipt-a.example.test/";
+    const second = "https://parsed-receipt-b.example.test/";
+    configurePool({
+      SOLANA_RPC_TRITON_DEVNET_API_KEY_URL: first,
+      SOLANA_RPC_HELIUS_DEVNET_API_KEY_URL: second,
+    });
+    const tokenAmount = { amount: "7", decimals: 6 };
+    const instruction = {
+      programId: AIRDROP_RECIPIENT,
+      parsed: { type: "transferChecked", info: { tokenAmount } },
+    };
+    const balance = { accountIndex: 0, mint: AIRDROP_RECIPIENT, uiTokenAmount: tokenAmount };
+    const receipt = {
+      slot: 7,
+      blockTime: 123,
+      transaction: {
+        signatures: [FIXTURE_SIGNATURE],
+        message: {
+          accountKeys: [{ pubkey: AIRDROP_RECIPIENT, signer: true, writable: true }],
+          recentBlockhash: AIRDROP_RECIPIENT,
+          instructions: [instruction],
+        },
+      },
+      meta: {
+        err: null,
+        fee: 5_000,
+        preBalances: [6_000],
+        postBalances: [1_000],
+        postTokenBalances: [balance],
+        logMessages: ["settled"],
+        innerInstructions: [{ index: 0, instructions: [instruction] }],
+      },
+    };
+    const read = () =>
+      runInClusterScope(SANDBOX, () => createClusterRpc({ corroborateFinalizedReceipts: true }))
+        .getTransaction(FIXTURE_SIGNATURE, { commitment: "finalized", encoding: "jsonParsed" })
+        .send();
+    const displayedTokenAmount = { ...tokenAmount, uiAmount: 0.000007, uiAmountString: "0.000007" };
+    const displayedInstruction = {
+      ...instruction,
+      program: "spl-token",
+      stackHeight: 2,
+      parsed: { ...instruction.parsed, info: { tokenAmount: displayedTokenAmount } },
+    };
+    let other: object = {
+      ...receipt,
+      transactionIndex: 3,
+      meta: {
+        ...receipt.meta,
+        computeUnitsConsumed: 5_000,
+        costUnits: 6_000,
+        postTokenBalances: [{ ...balance, uiTokenAmount: displayedTokenAmount }],
+        innerInstructions: [{ index: 0, instructions: [displayedInstruction] }],
+      },
+    };
+    globalThis.fetch = async (input, init) => {
+      const request = readRequest(input, init);
+      if (request.method === "getGenesisHash")
+        return respond(request.id, { result: GENESIS_HASH_BY_CLUSTER.devnet });
+      return respond(request.id, { result: request.url === first ? receipt : other });
+    };
+    assert.equal((await read())?.slot, 7n);
+    const otherInstruction = {
+      ...instruction,
+      parsed: { ...instruction.parsed, info: { tokenAmount: { ...tokenAmount, amount: "8" } } },
+    };
+    for (const change of [
+      { postTokenBalances: [{ ...balance, uiTokenAmount: { ...tokenAmount, amount: "8" } }] },
+      { logMessages: ["different event"] },
+      { innerInstructions: [{ index: 0, instructions: [otherInstruction] }] },
+    ]) {
+      other = { ...receipt, meta: { ...receipt.meta, ...change } };
+      await assert.rejects(read(), RpcUnavailableError);
+    }
+  });
+
+  it("agrees on confirmed history across finality updates and refuses a missing entry", async () => {
+    const first = "https://history-a.example.test/";
+    const second = "https://history-b.example.test/";
+    configurePool({
+      SOLANA_RPC_TRITON_DEVNET_API_KEY_URL: first,
+      SOLANA_RPC_HELIUS_DEVNET_API_KEY_URL: second,
+    });
+    const entry = { signature: FIXTURE_SIGNATURE, slot: 7, err: null, memo: null, blockTime: 123 };
+    const read = () =>
+      runInClusterScope(SANDBOX, () => createClusterRpc({ corroborateFinalizedReceipts: true }))
+        .getSignaturesForAddress(AIRDROP_RECIPIENT, { commitment: "confirmed" })
+        .send();
+    let other = [{ ...entry, confirmationStatus: "finalized" }];
+    globalThis.fetch = async (input, init) => {
+      const request = readRequest(input, init);
+      if (request.method === "getGenesisHash")
+        return respond(request.id, { result: GENESIS_HASH_BY_CLUSTER.devnet });
+      return respond(request.id, {
+        result: request.url === first ? [{ ...entry, confirmationStatus: "confirmed" }] : other,
+      });
+    };
+    assert.equal((await read())[0]?.signature, FIXTURE_SIGNATURE);
+    other = [{ ...entry, confirmationStatus: "processed" }];
+    await assert.rejects(read(), RpcUnavailableError);
+    other = [];
+    await assert.rejects(read(), RpcUnavailableError);
   });
 
   it("logs one attempt per request sent, each genesis probe first, around a 429's cooldown and failover", async (t) => {

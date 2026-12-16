@@ -146,10 +146,12 @@ passes `abortSignal` to `.send()` instead.
 
 Earn settlement uses `createClusterRpc({ corroborateFinalizedReceipts: true })`.
 Finalized transaction and block reads require two matching results from
-distinct provider slots and hosts. Confirmed address history uses the same
-rule when identifying a redemption cycle. The first two reads run in parallel.
-While agreement is pending, one more provider starts every 150 ms. Agreement
-cancels outstanding reads and timers.
+distinct provider slots and hosts. Parsed receipts compare identity, execution
+result, balances, logs and instruction evidence, with display fields and
+compute metrics excluded. Confirmed address history compares ordered
+signatures, slots and errors when identifying a redemption cycle. The first
+two reads run in parallel. While agreement is pending, one more provider
+starts every 150 ms. Agreement cancels outstanding reads and timers.
 
 ## Earn's URL helpers (transitional, HOO-1881)
 

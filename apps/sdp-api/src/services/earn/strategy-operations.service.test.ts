@@ -574,6 +574,39 @@ describe("asynchronous operation execution", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
+  it("asks for a fresh review before signing a legacy redemption release", async () => {
+    claim.attempt.executionRequestedAt = new Date().toISOString();
+    claim.operation.kind = "earn.withdraw";
+    claim.operation.intent = {
+      kind: "earn.withdraw",
+      positionId: "position",
+      amount: { kind: "all" },
+    };
+    target.movement = "earn.queued_withdraw_cancel";
+    target.release = {
+      request_address: "request",
+      release_creation_signature: null,
+      release_created_at: null,
+      release_amount: null,
+      intermediate_mint: "mint",
+      share_decimals: 6,
+      asset_decimals: 6,
+    };
+    mocks.build.mockImplementation(async () => custodyBuild(true));
+    const handle = asyncProvider(null);
+    expect(await advance()).toMatchObject({
+      status: "failed",
+      error: {
+        code: "SIGNING_REJECTED",
+        message:
+          "This release needs a fresh review. Prepare a new withdrawal and select the release again.",
+      },
+    });
+    expect(handle.prepare).not.toHaveBeenCalled();
+    expect(handle.create).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
   it("keeps the original async deposit refusal while observing and cancelling a pending request", async () => {
     const refusal = { code: "DEPOSIT_REFUSED", message: "Strategy no longer accepts deposits" };
     claim.attempt.executionRefusal = refusal;

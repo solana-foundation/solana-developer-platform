@@ -1,9 +1,11 @@
 # Recover a finalized Hastra release
 
 Use this operator tool when a current-redemption release stays `settling`
-because its provider event evidence is missing or cannot be decoded. The
-operator must independently verify the exact accepted cancellation and retain
-that evidence in an internal review or incident ticket.
+because its provider event evidence is missing or cannot be decoded, or its
+finalized cancellation closed a replacement request with a different amount
+from the amount reviewed at preparation. The operator must independently verify
+the exact accepted cancellation and retain that evidence in an internal review
+or incident ticket.
 
 The command requires the stored operation, build, attempt and signature to
 match. Two independent RPC providers must agree on the finalized receipt.
@@ -18,6 +20,8 @@ one audit transaction.
 2. Verify that its own signature finalized successfully and the transaction
    released the current redemption. Record the evidence URL, ticket and reason.
    A closed request account alone cannot establish that this release ran.
+   For a replacement, record the reviewed amount and the amount in the
+   finalized cancellation.
 3. Use the approved environment's operator credentials. Normal worker leases and
    retry scheduling still apply; a leased or not-yet-due operation is refused.
    Wait for its next recovery window instead of changing lease rows.

@@ -186,7 +186,10 @@ function historicalTransaction(
   return {
     slot: 123,
     blockTime,
-    transaction: { message: { accountKeys: [], instructions: [] }, signatures: [signature] },
+    transaction: {
+      message: { accountKeys: [], instructions: [], recentBlockhash: PAR_REQUEST_ADDRESS },
+      signatures: [signature],
+    },
     meta: {
       err,
       logMessages: ["authenticated provider log"],
@@ -247,8 +250,8 @@ describe("queued withdrawal reconciliation", () => {
       ]),
     };
     clusterRpc.answer("getSignaturesForAddress", [
-      { signature: "latest", err: null },
-      { signature: "old", err: null },
+      { signature: "latest", slot: 123, err: null },
+      { signature: "old", slot: 122, err: null },
     ]);
     const read = () =>
       inSandboxScope(() => currentRedemptionCycle(env, client, current, OWNER, "3"));

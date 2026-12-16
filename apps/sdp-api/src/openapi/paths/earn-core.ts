@@ -127,7 +127,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
       description:
         direction === "deposit"
           ? "Prepares a deposit without signing or sending it. Review [estimated shares and fees](/docs/earn/deposits#review), then follow `nextAction` to sign and submit. The deposit includes any `terms.providerFee`."
-          : "Prepares a withdrawal estimate net of provider fees and queue discounts. For `select_option`, choose a [route](/docs/earn/withdrawals#how-sdp-picks-the-route) with `/refresh`. Redemption release terms show the amount and creation time.",
+          : "Estimates withdrawals net of fees and queue discounts. For `select_option`, pick a [route](/docs/earn/withdrawals#how-sdp-picks-the-route) with `/refresh`. If a release needs a fresh review, prepare a new withdrawal and select it again.",
       request: {
         headers: declaredIdempotencyHeaders({
           key: "required",

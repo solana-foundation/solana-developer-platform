@@ -36,6 +36,7 @@ import {
 } from "./managed-rpc-env-keys";
 import { withRpcReadContext } from "./read-context";
 import { currentClusterScope } from "./scope";
+import { confirmedHistoryEvidence, parsedReceiptEvidence } from "./settlement-evidence";
 import { withReadSocketRetry } from "./socket-retry";
 import {
   DEFAULT_RPC_REQUEST_TIMEOUT_MS,
@@ -742,9 +743,8 @@ export function assertManagedRpcConfigured(
 }
 
 /**
- * Settlement compares the complete RPC result, including balances and logs.
- * The current redemption cycle also depends on confirmed address history.
- * Ordinary status polling, builds and sends use the pool.
+ * Settlement compares independent RPC evidence. Parsed receipts and confirmed
+ * address history omit fields that can vary with the provider's RPC version.
  */
 function settlementTransport(
   cluster: SolanaCluster,
@@ -766,6 +766,10 @@ function settlementTransport(
     const currentHistory =
       payload.method === "getSignaturesForAddress" && commitment === "confirmed";
     if (!finalizedReceipt && !currentHistory) return pool<T>(request);
+    let projection: typeof confirmedHistoryEvidence | typeof parsedReceiptEvidence | undefined;
+    if (currentHistory) projection = confirmedHistoryEvidence;
+    if (payload.method === "getTransaction" && payload.params[1]?.encoding === "jsonParsed")
+      projection = parsedReceiptEvidence;
     const unavailable = () =>
       new RpcUnavailableError(
         "upstream_unavailable",
@@ -785,8 +789,11 @@ function settlementTransport(
       signal.throwIfAborted();
       const response = await source<T>({ ...request, signal });
       if (typeof response === "object" && response !== null && "result" in response) {
-        if (answers.some((answer) => isDeepStrictEqual(answer, response.result))) return response;
-        answers.push(response.result);
+        const evidence = projection?.safeParse(response.result);
+        if (evidence?.success === false) throw unavailable();
+        const answer = evidence === undefined ? response.result : evidence.data;
+        if (answers.some((previous) => isDeepStrictEqual(previous, answer))) return response;
+        answers.push(answer);
       }
       throw unavailable();
     };

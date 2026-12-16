@@ -513,7 +513,7 @@ async function admitOperationEffect(
       const refusal: EffectRefusal = {
         code: "SIGNING_REJECTED",
         message:
-          "The pending redemption changed. Prepare a new withdrawal and select the release again.",
+          "This release needs a fresh review. Prepare a new withdrawal and select the release again.",
       };
       await createOperationsService(env).repository.restrictToObservation(scope, claim, refusal);
       return refusal;

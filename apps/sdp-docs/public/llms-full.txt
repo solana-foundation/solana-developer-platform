@@ -2572,11 +2572,12 @@ with `/refresh`. This option can appear even with no free shares or
 intermediate tokens. An issuer freeze can still block it.
 
 Review the pending redemption's amount and creation time in `terms.description`.
-SDP checks the request again before signing or broadcasting. If it changed,
-prepare a new withdrawal and select the release again. The onchain instruction
-closes the request at the owner's reusable address. If you hold signed bytes,
-discard them when the request changes. The release revokes the provider's burn
-delegation if present and pays no USDC.
+SDP checks the request again before signing or broadcasting. If the operation
+says the release needs a fresh review, prepare a new withdrawal and select the
+release again. The onchain instruction closes the request at the owner's
+reusable address. If you hold signed bytes, discard them when the request
+changes. The release revokes the provider's burn delegation if present and
+pays no USDC.
 
 | Operation | Verified result |
 | --- | --- |
@@ -36998,13 +36999,13 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Prepare a withdrawal
 Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-withdrawal
 
-> Prepares a withdrawal estimate net of provider fees and queue discounts.
+> Estimates withdrawals net of fees and queue discounts.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `POST /v1/earn/withdraw`
 
-For `select_option`, choose a [route](/docs/earn/withdrawals#how-sdp-picks-the-route) with `/refresh`. Redemption release terms show the amount and creation time.
+For `select_option`, pick a [route](/docs/earn/withdrawals#how-sdp-picks-the-route) with `/refresh`. If a release needs a fresh review, prepare a new withdrawal and select it again.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 

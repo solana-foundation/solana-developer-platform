@@ -31,7 +31,7 @@ import {
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
-import { syntheticSignature } from "@/test/helpers/parsed-transactions";
+import { syntheticAddress, syntheticSignature } from "@/test/helpers/parsed-transactions";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -242,7 +242,7 @@ function answerQueuedTransaction(onRead?: () => void) {
         slot: 50,
         blockTime: 1_700_000_000,
         transaction: {
-          message: { accountKeys: [], instructions: [] },
+          message: { accountKeys: [], instructions: [], recentBlockhash: syntheticAddress(0) },
           signatures: [String(params[0])],
         },
         meta: {

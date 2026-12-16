@@ -218,9 +218,9 @@ async function scenario(direction: EarnMovementDirection) {
                 slot: 41,
                 transaction: {
                   signatures: [SOURCE],
-                  message: { accountKeys: [], instructions: [] },
+                  message: { accountKeys: [], instructions: [], recentBlockhash: OWNER },
                 },
-                meta: { err: null },
+                meta: { err: null, fee: 5000, preBalances: [], postBalances: [] },
               }
             : null,
         });
@@ -237,6 +237,7 @@ async function scenario(direction: EarnMovementDirection) {
                 transaction: {
                   signatures: [destinationSignature],
                   message: {
+                    recentBlockhash: OWNER,
                     accountKeys: [
                       { pubkey: hasRecipient ? recipient : OWNER, signer: false, writable: true },
                     ],
