@@ -1533,15 +1533,39 @@ describe("exact transfer validation", () => {
   );
 
   // A Token-2022 TransferChecked names no fee: its amount is what the deposit sync's parser
-  // attributes. Known, it decides; unknown (a schedule the mint no longer keeps), the balance
-  // proved the payment and it is recorded without an amount, never refused or estimated.
+  // attributes. Known, it decides. Unknown (a schedule the mint no longer keeps), the payment
+  // settles without an amount only when the transaction proves the transfer left at least the
+  // request; another credit to the same account never makes up the difference.
   it.each([
-    { label: "a fee known for its epoch", attributed: "1.5", status: "paid", amount: "1.5" },
-    { label: "a fee no longer known", attributed: null, status: "paid", amount: null },
-    { label: "a known fee short of the amount", attributed: "1.4", status: "awaiting_payment" },
+    {
+      label: "a fee known for its epoch",
+      attributed: "1.5",
+      atLeast: "1.5",
+      status: "paid",
+      amount: "1.5",
+    },
+    {
+      label: "an unknown fee the transaction bounds above the amount",
+      attributed: null,
+      atLeast: "1.5",
+      status: "paid",
+      amount: null,
+    },
+    {
+      label: "an unknown fee another credit could have covered",
+      attributed: null,
+      atLeast: "1.4",
+      status: "awaiting_payment",
+    },
+    {
+      label: "a known fee short of the amount",
+      attributed: "1.4",
+      atLeast: "1.4",
+      status: "awaiting_payment",
+    },
   ])(
     "settles a TransferChecked with $label on the same transaction",
-    async ({ attributed, status, amount }) => {
+    async ({ attributed, atLeast, status, amount }) => {
       const usdg = WELL_KNOWN_TOKENS.USDG.mints.devnet.address;
       const request = await createRequest({ token: usdg, expiresAt: null });
       mockExactCandidate();
@@ -1561,6 +1585,7 @@ describe("exact transfer validation", () => {
       vi.spyOn(observedTransfers, "readInboundAmountAt").mockResolvedValue({
         kind: "moved",
         amount: attributed,
+        atLeast,
       });
 
       const settled = await onSandbox(() => checkAwaitingPaymentRequest(env, request));

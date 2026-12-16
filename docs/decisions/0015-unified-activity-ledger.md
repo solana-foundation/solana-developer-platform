@@ -39,7 +39,10 @@ Issuance activity. Transactions and `GET /v1/transactions` read the
    `transfer` with `observed_at` set. It reads as kind `deposit` with a stable
    `xfr_` id, and records what the recipient can spend: a Token-2022 transfer
    fee withheld in the wallet is not counted, and one whose schedule the mint
-   no longer keeps leaves the amount null rather than estimated. Only SOL, the well-known tokens
+   no longer keeps leaves the amount null rather than estimated. A payment
+   request settles on such a transfer only when the transaction bounds it
+   above the request: the account's gain, plus what left it, less every other
+   credit at its full amount. Only SOL, the well-known tokens
    at their mint on the wallet's cluster, and tokens the project already
    deals in (issued by its organization through SDP, or named by one of its
    payments, payouts or payment requests) are recorded: anyone can send a

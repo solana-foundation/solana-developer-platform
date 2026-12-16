@@ -1118,11 +1118,64 @@ export async function readObservedMovements(
 }
 
 /** What `readInboundAmountAt` found at an instruction. */
-export type InboundAmountRead =
-  | { kind: "unread" }
-  | { kind: "none" }
-  /** `amount` is null when a fee the mint withheld cannot be known. */
-  | { kind: "moved"; amount: string | null };
+export const inboundAmountReadSchema = z.discriminatedUnion("kind", [
+  /** The node has no parsed body yet. */
+  z.object({ kind: z.literal("unread") }),
+  /** The instruction moved nothing into the owner. */
+  z.object({ kind: z.literal("none") }),
+  /**
+   * `amount` is what the owner can spend, or null when a fee the mint withheld cannot be known;
+   * `atLeast` is then the least it can be (`spendableFloor`), null when nothing bounds it.
+   */
+  z.object({
+    kind: z.literal("moved"),
+    amount: z.string().nullable(),
+    atLeast: z.string().nullable(),
+  }),
+]);
+export type InboundAmountRead = z.infer<typeof inboundAmountReadSchema>;
+
+const TOKEN_CREDITS = new Set(["mintTo", "mintToChecked"]);
+const TOKEN_DEBITS = new Set(["burn", "burnChecked"]);
+const TOKEN_TRANSFERS = new Set(["transfer", "transferChecked", "transferCheckedWithFee"]);
+
+/**
+ * The least the transfer at `position` can have left its destination account, as a decimal: the
+ * account's balance gain, plus what left it, less every other credit at its full amount (a
+ * withheld fee only lowers a credit). Null when an instruction moves the account's balance some
+ * other way, the balances do not say what it gained, or nothing positive is proven.
+ */
+function spendableFloor(
+  parsedTransaction: NonNullable<ParsedTransactionResponse["result"]>,
+  tokenAccounts: TransactionTokenAccounts,
+  position: string
+): string | null {
+  const instructions = flattenParsedInstructions(parsedTransaction);
+  const paying = instructions.find((entry) => entry.position === position);
+  const account = readInstructionInfoString(paying?.instruction.parsed?.info, "destination");
+  if (!account) return null;
+  let floor = tokenAccounts.received.get(account);
+  if (floor === undefined) return null;
+  for (const { instruction, position: other } of instructions) {
+    const type = instruction.parsed?.type;
+    const info = instruction.parsed?.info;
+    if (other === position || !type || !info) continue;
+    if (!(instruction.program ?? "").toLowerCase().includes("token")) continue;
+    const named = ["source", "destination", "account"].filter(
+      (key) => readInstructionInfoString(info, key) === account
+    );
+    if (named.length === 0) continue;
+    const amount = readTokenAmountInfo(info)?.amount ?? readInstructionInfoInteger(info, "amount");
+    if (amount === null) return null;
+    if (TOKEN_TRANSFERS.has(type) && named.includes("destination")) floor -= amount;
+    else if (TOKEN_TRANSFERS.has(type) && named.includes("source")) floor += amount;
+    else if (TOKEN_CREDITS.has(type)) floor -= amount;
+    else if (TOKEN_DEBITS.has(type)) floor += amount;
+    else return null;
+  }
+  const decimals = tokenAccounts.metadata.get(account)?.decimals;
+  return floor <= 0n || decimals == null ? null : formatDecimalAmount(floor, decimals);
+}
 
 /**
  * What one outer instruction moved into `owner`, as the deposit sync records it: the same parser,
@@ -1154,10 +1207,19 @@ export async function readInboundAmountAt(
     tokenAccounts,
     fees
   );
+  const position = String(instructionIndex);
   const movement = movements.find(
-    ({ row, position }) => position === String(instructionIndex) && row.direction === "inbound"
+    ({ row, position: at }) => at === position && row.direction === "inbound"
   );
-  return movement === undefined ? { kind: "none" } : { kind: "moved", amount: movement.row.amount };
+  if (movement === undefined) return { kind: "none" };
+  if (movement.row.amount !== null) {
+    return { kind: "moved", amount: movement.row.amount, atLeast: movement.row.amount };
+  }
+  return {
+    kind: "moved",
+    amount: null,
+    atLeast: spendableFloor(parsedTransaction, tokenAccounts, position),
+  };
 }
 
 async function readBlockTime(

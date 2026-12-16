@@ -70,11 +70,15 @@ export function useDepositSyncSWR<Data extends DepositSyncRead>(
     { ...config, dedupingInterval: DEPOSIT_SYNC_DEDUPING_MS }
   );
   const updating = isUpdatingDeposits(response.data);
+  // An update that ends clears the watch for the next one, during render (React's
+  // previous-value pattern); only the timer that ends a watch lives in the effect.
+  const [watchedUpdating, setWatchedUpdating] = useState(updating);
+  if (updating !== watchedUpdating) {
+    setWatchedUpdating(updating);
+    if (!updating) setWatchEnded(false);
+  }
   useEffect(() => {
-    if (!updating) {
-      setWatchEnded(false);
-      return;
-    }
+    if (!updating) return;
     const timer = setTimeout(() => setWatchEnded(true), DEPOSIT_SYNC_WATCH_MS);
     return () => clearTimeout(timer);
   }, [updating]);

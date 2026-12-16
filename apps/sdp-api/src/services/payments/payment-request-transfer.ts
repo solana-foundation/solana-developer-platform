@@ -142,8 +142,11 @@ export async function validatePaymentRequestTransfer(
 
 /**
  * What a Token-2022 `transferChecked` left the recipient, attributed as the deposit sync does:
- * the mint can withhold a fee the instruction does not name. Null when that fee cannot be known.
+ * the mint can withhold a fee the instruction does not name. Null when that fee cannot be known
+ * but the transaction proves the transfer left at least the request's amount; a payment it does
+ * not prove is refused, never settled on another credit to the same account.
  *
+ * @throws ValidateTransferError when an unknown fee leaves the amount unproven.
  * @throws When the parsed body is not readable yet, or shows no movement in; the check retries.
  */
 async function spendableAmountAt(
@@ -156,8 +159,12 @@ async function spendableAmountAt(
     case "unread":
     case "none":
       throw new Error("The payment's movement could not be read yet");
-    case "moved":
-      return read.amount === null ? null : parseTokenAmount(read.amount, fields.decimals);
+    case "moved": {
+      if (read.amount !== null) return parseTokenAmount(read.amount, fields.decimals);
+      const atLeast = read.atLeast === null ? 0n : parseTokenAmount(read.atLeast, fields.decimals);
+      if (atLeast < fields.amount) throw new ValidateTransferError("Amount not proven");
+      return null;
+    }
     default:
       return assertNever(read);
   }

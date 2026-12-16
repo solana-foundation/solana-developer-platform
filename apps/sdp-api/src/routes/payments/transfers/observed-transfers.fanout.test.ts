@@ -20,7 +20,11 @@ import {
   syntheticAddress,
 } from "@/test/helpers/parsed-transactions";
 import { associatedTokenAddress } from "@/test/helpers/token-mints";
-import { buildObservedTransfersForSignatures, readObservedMovements } from "./observed-transfers";
+import {
+  buildObservedTransfersForSignatures,
+  readInboundAmountAt,
+  readObservedMovements,
+} from "./observed-transfers";
 import { clearTransferFeeCachesForTests } from "./transfer-fees";
 
 const PAYER = syntheticAddress(1);
@@ -606,6 +610,22 @@ describe("buildObservedTransfersForSignatures: Token-2022 fees on a shared accou
     const rows = await buildOnSandbox([observed]);
 
     expect(rows.map((row) => row.amount)).toEqual([null, null]);
+  });
+
+  // Settlement's floor for the 10 PYUSD transfer at instruction 1: the account gained 10.94, and
+  // the other credit is at most its full 1, so this one left at least 9.94.
+  it("bounds an unknown amount by the balance and the other credits at full value", async () => {
+    const observed = signatureHistoryEntry(114, "finalized");
+    answerSharedAccountFees(observed.signature, {
+      older: { epoch: 10, bps: 200 },
+      newer: { epoch: 12, bps: 300 },
+    });
+
+    const read = await runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+      readInboundAmountAt(observed.signature, 1, WALLET_ADDRESS)
+    );
+
+    expect(read).toEqual({ kind: "moved", amount: null, atLeast: "9.94" });
   });
 });
 
