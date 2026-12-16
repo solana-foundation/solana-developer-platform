@@ -28,6 +28,7 @@ import {
 import { sqlLiteralList } from "@/db/postgres-utils";
 import { conflict } from "@/lib/errors";
 import { CUSTOMER_ROUTE_MATCHES_POSITION_SQL } from "./earn-customer-routes.repository";
+import { PENDING_OWNER_DEPOSIT_POSITIONS } from "./earn-deposit-scans";
 import {
   claimSelectedEarnObservations,
   readEarnRecoveryObservations,
@@ -640,6 +641,8 @@ interface ShareAccountRentAttribution {
 
 /** Per-position ledger totals behind a position's `costBasis` and `earned`. */
 export interface PositionLedgerTotals {
+  /** Net delivered shares, unknown when a finalized movement lacks units. */
+  settledShares: string | null;
   /** Σ finalized deposits, deposit-token units. */
   finalizedDeposits: string;
   /** Finalized deposits whose actual amount has not been observed. */
@@ -1393,7 +1396,17 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                     CASE WHEN status IN ('requested', 'submitted', 'confirmed')
                          THEN 1 ELSE 0 END AS unsettled_movement_count,
                     0 AS open_withdrawal_request_count,
-                    CASE WHEN updated_at >= ? THEN 1 ELSE 0 END AS recent_change_count
+                    CASE WHEN updated_at >= ? THEN 1 ELSE 0 END AS recent_change_count,
+                    CASE WHEN status <> 'finalized' OR amount_settled = '0' THEN 0::numeric
+                         WHEN direction = 'deposit' THEN shares_out::numeric
+                         -- A recovery can pay out intermediate tokens without
+                         -- burning any more shares. Use the original request.
+                         WHEN withdrawal_request_id IS NOT NULL THEN -(
+                           SELECT q.shares::numeric FROM earn_vault_withdrawal_requests q
+                            WHERE q.id = earn_movements.withdrawal_request_id
+                              AND q.position_id = earn_movements.position_id
+                         )
+                         ELSE -amount_settled::numeric END AS share_delta
                FROM earn_movements
               WHERE organization_id = ?
                 AND environment = ?
@@ -1414,7 +1427,8 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                      CASE WHEN request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)}) THEN 1 ELSE 0 END,
                      -- Requests the filter below drops count through the
                      -- updated_at their fulfilment movement copies.
-                     CASE WHEN request.updated_at >= ? THEN 1 ELSE 0 END
+                     CASE WHEN request.updated_at >= ? THEN 1 ELSE 0 END,
+                     CASE WHEN request.status = 'fulfilled' THEN -request.shares::numeric ELSE 0 END
                 FROM earn_vault_withdrawal_requests request
                WHERE request.organization_id = ?
                  AND request.environment = ?
@@ -1451,7 +1465,8 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                                               ELSE direct.movement_id IS NULL END))
                            THEN 1 ELSE 0 END,
                       0,
-                      CASE WHEN execution.updated_at >= ? THEN 1 ELSE 0 END
+                      CASE WHEN execution.updated_at >= ? THEN 1 ELSE 0 END,
+                      0::numeric
                  FROM custody_async_transactions execution
                  JOIN operation_attempts attempt
                        ON attempt.id = execution.external_id
@@ -1482,6 +1497,9 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                 WHERE execution.organization_id = ?
                   AND execution.environment = ?
                   AND COALESCE(direct.position_id, queued.position_id, pending_position.id) = ANY(?::text[])
+               UNION ALL
+               SELECT pending.id, 0::numeric, 0, 0::numeric, 0, 0, 1, 0, 0, 0::numeric
+                 FROM (${PENDING_OWNER_DEPOSIT_POSITIONS}) pending
             )
            SELECT position_id,
                   COALESCE(SUM(finalized_deposits), 0)::text AS finalized_deposits,
@@ -1492,7 +1510,9 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                   COALESCE(SUM(unsettled_movement_count), 0) AS unsettled_movement_count,
                   COALESCE(SUM(open_withdrawal_request_count), 0)
                     AS open_withdrawal_request_count,
-                  COALESCE(SUM(recent_change_count), 0) AS recent_change_count
+                  COALESCE(SUM(recent_change_count), 0) AS recent_change_count,
+                  CASE WHEN COUNT(share_delta) = COUNT(*)
+                       THEN SUM(share_delta)::text END AS settled_shares
              FROM facts
             GROUP BY position_id`
         )
@@ -1508,10 +1528,14 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           params.changedSince,
           params.organizationId,
           params.environment,
+          params.positionIds,
+          params.organizationId,
+          params.environment,
           params.positionIds
         )
         .all<{
           position_id: string;
+          settled_shares: string | null;
           finalized_deposits: string;
           unvalued_deposit_count: number;
           finalized_withdrawals: string;
@@ -1524,6 +1548,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
       const totals = new Map<string, PositionLedgerTotals>();
       for (const row of result.results ?? []) {
         totals.set(row.position_id, {
+          settledShares: row.settled_shares,
           finalizedDeposits: row.finalized_deposits,
           unvaluedDepositCount: Number(row.unvalued_deposit_count),
           finalizedWithdrawals: row.finalized_withdrawals,

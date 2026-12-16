@@ -776,13 +776,19 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
   });
 
   it.each(["veda", "jupiter_lend", "ondo", "hastra"])(
-    "settles the signed exact input for %s without another history read",
+    "settles the signed input and reads %s share delivery once",
     async (provider) => {
       const seeded = await seedMovement("100", provider);
       getSignatureStatuses.mockResolvedValue([
         { slot: 1n, confirmations: null, err: null, confirmationStatus: "finalized" },
       ]);
 
+      const receipt = landedPayout(seeded.movement, required(seeded.movement.source_address), "0");
+      // The fixture uses wrapped SOL for shares, which has nine decimals.
+      required(receipt.preTokenBalances[1]).decimals = 9;
+      required(receipt.postTokenBalances[1]).decimals = 9;
+      required(receipt.postTokenBalances[1]).amount = "901000000";
+      getTransaction.mockResolvedValue(receipt);
       await sweep("sandbox");
 
       await expect(ledgerRow(seeded.movement.id)).resolves.toMatchObject({
@@ -790,8 +796,13 @@ describe("settlement observations (0103): withdrawal payout and empty-holding cl
         status: "finalized",
         amount_settled: "1",
         token_amount_settled: "1",
+        shares_out: "0.9",
       });
-      expect(getTransaction).not.toHaveBeenCalled();
+      expect(getTransaction).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        seeded.movement.signature,
+        "finalized"
+      );
       expect(readKaminoDepositReceipt).not.toHaveBeenCalled();
       expect(readVaultPositions).not.toHaveBeenCalled();
     }

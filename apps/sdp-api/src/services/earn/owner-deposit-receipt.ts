@@ -53,6 +53,9 @@ async function matchOwnerMessage(
   return getBase64EncodedWireTransaction(transaction);
 }
 
+/** Retry incomplete evidence without repeatedly failing the entire scan. */
+export class PendingOwnerDepositReceipt extends Error {}
+
 /** Only an atomic delivery to the prepared owner can settle a customer deposit. */
 export async function verifyOwnerDepositReceipt(
   build: EarnWalletTransactionRow,
@@ -73,7 +76,7 @@ export async function verifyOwnerDepositReceipt(
     mint: build.share_mint,
   });
   if ("reason" in shares || !shares.delta || shares.delta.baseUnits <= 0n) {
-    throw new Error("Missing finalized Earn deposit share credit");
+    throw new PendingOwnerDepositReceipt("Missing finalized Earn deposit share credit");
   }
   const sharesOut = formatDecimalAmount(shares.delta.baseUnits, shares.delta.decimals);
   if (build.min_shares_out !== null && compareDecimalAmounts(sharesOut, build.min_shares_out) < 0)
@@ -90,7 +93,7 @@ export async function verifyOwnerDepositReceipt(
         })
       : null;
   if (build.provider === "kamino" && depositReceipt?.sharesOut !== sharesOut)
-    throw new Error("Missing or inconsistent Kamino deposit receipt");
+    throw new PendingOwnerDepositReceipt("Missing or inconsistent Kamino deposit receipt");
   return {
     signature: parsed.signature,
     signedTransactionBase64,

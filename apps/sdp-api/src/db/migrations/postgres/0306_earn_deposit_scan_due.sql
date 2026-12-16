@@ -3,4 +3,5 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS operations_earn_deposit_scan_due
   ON operations (environment,
     (COALESCE(deposit_scan_at, sdp_try_parse_timestamp(created_at))), id)
   WHERE kind = 'earn.deposit' AND status = 'prepared'
+    AND deposit_scan_finished_at IS NULL
     AND next_action ->> 'type' = 'sign_transaction';

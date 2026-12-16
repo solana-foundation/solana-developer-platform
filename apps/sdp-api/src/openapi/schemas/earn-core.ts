@@ -94,7 +94,7 @@ export const earnCorePositionSchema = earnWalletPositionSchema.omit({ ownerAddre
   }),
   costBasis: signedDecimalAmount.nullable().openapi({
     description:
-      "Finalized deposits minus observed payouts, in the deposit token. Can be negative. Null for incomplete history, unsettled movements or open withdrawal requests.",
+      "Finalized deposits minus observed payouts, in the deposit token. Can be negative. Null for incomplete history, pending wallet deposits, unsettled movements, open withdrawal requests or a share balance that cannot be reconciled after settlement.",
     example: "100",
   }),
   earned: signedDecimalAmount.nullable().openapi({

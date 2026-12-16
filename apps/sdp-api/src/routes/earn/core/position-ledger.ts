@@ -2,6 +2,7 @@ import {
   addDecimalAmounts,
   subtractDecimalAmounts,
   sumDecimalAmounts,
+  sumSignedDecimalAmounts,
 } from "@sdp/payments/decimal";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { LIVE_READ_LEDGER_MARGIN_MS } from "@sdp/types/earn-core";
@@ -25,6 +26,11 @@ export interface EarnSettledPrincipal {
   changedNearLiveRead: boolean;
 }
 
+/** Shares can only be combined within the same physical holding. */
+export interface EarnPositionPrincipal extends EarnSettledPrincipal {
+  settledShares: string | null;
+}
+
 /** What a position or total reports for its principal and yield. */
 export interface EarnEarnedFigures {
   costBasis: string | null;
@@ -39,7 +45,7 @@ export interface EarnEarnedFigures {
  */
 export function settledPrincipal(
   totals: PositionLedgerTotals | undefined
-): EarnSettledPrincipal | null {
+): EarnPositionPrincipal | null {
   if (
     totals === undefined ||
     totals.unvaluedDepositCount > 0 ||
@@ -49,10 +55,31 @@ export function settledPrincipal(
   )
     return null;
   return {
+    settledShares: totals.settledShares,
     deposits: totals.finalizedDeposits,
     payouts: totals.finalizedWithdrawals,
     changedNearLiveRead: totals.recentChangeCount > 0,
   };
+}
+
+/**
+ * All current adapters report token units separately from their price. A
+ * wallet transfer or direct withdrawal can change those units without a
+ * ledger entry. Reconcile each holding before summing different instruments.
+ * A fresh settlement can legitimately postdate the balance snapshot.
+ */
+export function holdingPrincipal(
+  claims: readonly (EarnPositionPrincipal | null)[],
+  liveShares: string | undefined
+): EarnSettledPrincipal | null {
+  const principal = claims.length === 1 ? claims[0] : combineSettledPrincipals(claims);
+  if (!principal || liveShares === undefined || principal.changedNearLiveRead) return principal;
+  const shares = [];
+  for (const claim of claims) {
+    if (claim?.settledShares == null) return null;
+    shares.push(claim.settledShares);
+  }
+  return sumSignedDecimalAmounts([...shares, `-${liveShares}`]) === "0" ? principal : null;
 }
 
 /** The principal of several holdings together, or null when any one is unknown. */
@@ -99,16 +126,15 @@ export function earnedFigures(
  * Call it after the live read, with the time that read began. SDP records
  * its sends before broadcast. A wallet broadcast can affect the balance
  * before its receipt is observed. A settlement near the read withholds
- * `earned`. Holdings with unknown
- * acquisition history, discovered ones included, skip the query and map to
- * null, so every position surface reads them as unknown from this decision.
+ * `earned`. Pending owner receipts withhold both figures. Holdings with
+ * unknown acquisition history skip the query and map to null.
  */
 export async function readSettledPrincipals(
   repository: Pick<EarnMovementsRepository, "aggregatePositionLedgers">,
   scope: { organizationId: string; environment: SdpEnvironment },
   rows: readonly Pick<EarnPositionRow, "id" | "cost_basis_known">[],
   liveReadStartedAt: number
-): Promise<ReadonlyMap<string, EarnSettledPrincipal | null>> {
+): Promise<ReadonlyMap<string, EarnPositionPrincipal | null>> {
   const tracked = rows.filter((row) => row.cost_basis_known !== false);
   const totals = await repository.aggregatePositionLedgers({
     ...scope,
@@ -124,10 +150,10 @@ export async function readSettledPrincipals(
 }
 
 /** One holding's entry from a principals map; a holding without one is a caller bug. */
-export function settledPrincipalOf(
-  principals: ReadonlyMap<string, EarnSettledPrincipal | null>,
+export function settledPrincipalOf<T extends EarnSettledPrincipal>(
+  principals: ReadonlyMap<string, T | null>,
   positionId: string
-): EarnSettledPrincipal | null {
+): T | null {
   const principal = principals.get(positionId);
   if (principal === undefined) throw internalError("Earn position is missing its ledger read");
   return principal;

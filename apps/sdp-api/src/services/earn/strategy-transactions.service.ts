@@ -474,7 +474,8 @@ export async function recordOwnerDeposit(
     const current = await tx.queryOne(
       `SELECT id FROM operations
         WHERE id = ? AND organization_id = ? AND project_id = ? AND environment = ?
-          AND deposit_scan_at = ? AND status = 'prepared' AND action_id = ?
+          AND deposit_scan_at = ? AND deposit_scan_candidate_signature = ?
+          AND status = 'prepared' AND action_id = ?
           AND build_ref ->> 'id' = ? AND next_action ->> 'type' = 'sign_transaction'
           AND (claim_until IS NULL OR claim_until <= now()) FOR UPDATE`,
       [
@@ -483,6 +484,7 @@ export async function recordOwnerDeposit(
         scope.projectId,
         scope.environment,
         scan.lease,
+        verified.signature,
         scan.action_id,
         built.id,
       ]
