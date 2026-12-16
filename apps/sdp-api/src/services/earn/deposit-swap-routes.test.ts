@@ -4,6 +4,7 @@ import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { badRequest, serviceUnavailable } from "@/lib/errors";
 import { custodyExecutionProfile } from "@/services/custody/execution-mode";
+import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { env } from "@/test/helpers/env";
 import { checkDepositSwapRoutes } from "./deposit-swap-routes";
 import * as jupiter from "./jupiter-swap.service";
@@ -64,6 +65,33 @@ afterEach(() => {
 });
 
 describe("deposit swap availability", () => {
+  const rpc = installClusterRpcStub();
+
+  it("keeps a table-free route available and retries only the route with a missing table", async () => {
+    const fetch = vi
+      .spyOn(jupiter, "fetchJupiterSwapLeg")
+      .mockImplementation(async (_env, _deadline, { inputMint }) => ({
+        ...leg,
+        lookupTableAddresses: inputMint === usdg ? [usdg] : [],
+      }));
+    rpc.answer("getMultipleAccounts", { context: { slot: 1 }, value: [null] });
+    await runInClusterScope({ projectId: null, environment: "production" }, async () => {
+      const check = { ...vault("missing-table"), requested: [usdt, usdg] };
+      expect(await checkDepositSwapRoutes(configured, check)).toEqual({
+        swapMints: [usdt],
+        unavailable: [usdg],
+      });
+      expect(rpc.calls.filter(({ method }) => method === "getMultipleAccounts")).toHaveLength(1);
+      fetch.mockResolvedValue(leg);
+      expect(await checkDepositSwapRoutes(configured, check)).toEqual({
+        swapMints: [usdg, usdt],
+        unavailable: [],
+      });
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(fetch.mock.lastCall?.[2].inputMint).toBe(usdg);
+    });
+  });
+
   it("skips devnet, delayed settlement, unconfigured swaps and unsupported sources", async () => {
     const fetch = vi.spyOn(jupiter, "fetchJupiterSwapLeg").mockResolvedValue(leg);
     const check = vault("ineligible");

@@ -36,9 +36,10 @@ transaction, preparation returns `400 BAD_REQUEST` with `details.reason` set
 to `transaction_too_large`. If you set `feePayer`, retry without it.
 
 On mainnet you can pay with USDC, USDG, PYUSD or USDT when a route is
-available and the deposit settles immediately. Set `amount.mint` to the token
-you pay with. If it differs from the strategy's deposit mint, SDP puts the
-swap and the deposit in one transaction.
+available and the deposit settles immediately. If SDP can't verify one token's
+route, the dashboard still offers the other tokens with verified routes.
+Set `amount.mint` to the token you pay with. If it differs from the strategy's
+deposit mint, SDP puts the swap and the deposit in one transaction.
 `slippageBps` also caps the swap, which otherwise allows 2 bps (0.02%).
 
 Sponsored custody swaps use only approved venues. If no eligible route fits,

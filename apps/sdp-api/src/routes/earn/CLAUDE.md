@@ -168,7 +168,8 @@ retries even for a single signer. Provider-executed wallets reserve their
 provider's extra bytes instead of adding a sponsor. Cache only availability
 per vault, mint, sponsorship mode and byte allowance. Never send customer
 addresses or balances to Jupiter for this check. Preparation still simulates
-the actual deposit.
+the actual deposit. Read all routes' lookup tables in one batch. If a table
+is unreadable, leave only the routes that need it uncached for retry.
 
 With the mainnet RPC pool and `JUPITER_SWAP_API_KEY` configured, run
 `pnpm --filter @sdp/api verify:earn-swap:routes` to size every shelf pair

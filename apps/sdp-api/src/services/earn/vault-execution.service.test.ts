@@ -581,7 +581,12 @@ describe("vault lookup-table reads", () => {
     const accounts = Array.from({ length: 10 }, (_, index) =>
       getAddressDecoder().decode(new Uint8Array(32).fill(index + 1))
     );
-    lookupTableSend.mockResolvedValue(tableResponse(accounts));
+    const unreadableTable = "11111111111111111111111111111114";
+    const response = tableResponse(accounts);
+    lookupTableSend.mockResolvedValue({
+      ...response,
+      value: [{ ...response.value[0], data: ["", "base64"] }, ...response.value],
+    });
     const large = {
       ...planWithLookupTable,
       instructions: [
@@ -593,6 +598,7 @@ describe("vault lookup-table reads", () => {
       ],
     };
     const plans = new Map([
+      ["unreadable", { ...large, lookupTables: [unreadableTable, lookupTable] }],
       ["compressed", large],
       ["shared", planWithLookupTable],
       ["uncompressed", { ...large, lookupTables: [] }],
@@ -609,9 +615,26 @@ describe("vault lookup-table reads", () => {
       uncompressed: false,
     });
     expect(lookupTableSend).toHaveBeenCalledOnce();
-    expect(rpc.getMultipleAccounts).toHaveBeenCalledWith([lookupTable], { encoding: "jsonParsed" });
+    expect(rpc.getMultipleAccounts).toHaveBeenCalledWith([unreadableTable, lookupTable], {
+      encoding: "jsonParsed",
+    });
     expect(solanaRpc.getRecentBlockhash).not.toHaveBeenCalled();
     expect(simulateSend).not.toHaveBeenCalled();
+  });
+
+  it("still sizes a table-free route when the lookup RPC fails", async () => {
+    lookupTableSend.mockRejectedValue(new Error("Lookup unavailable"));
+    const fits = await inSandbox(execution.sizeVaultPlans)(
+      new Map([
+        ["table-free", plan],
+        ["needs-table", planWithLookupTable],
+      ]),
+      ownerAddress,
+      0,
+      createVaultDeadline()
+    );
+    expect(Object.fromEntries(fits)).toEqual({ "table-free": true });
+    expect(lookupTableSend).toHaveBeenCalledOnce();
   });
 
   describe("sponsored swap simulation", () => {

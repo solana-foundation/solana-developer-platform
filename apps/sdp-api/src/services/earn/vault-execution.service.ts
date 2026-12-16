@@ -22,6 +22,7 @@ import {
   getTransactionSize,
   getTransactionSizeLimit,
   type Instruction,
+  isAddress,
   isSolanaError,
   blockhash as parseBlockhash,
   pipe,
@@ -29,6 +30,7 @@ import {
   type Transaction,
 } from "@solana/kit";
 import { partiallySignTransactionMessageWithSigners } from "@solana/signers";
+import { z } from "zod";
 import { assertSponsoredSwapPrograms } from "./sponsored-swap";
 import type { VaultDeadline } from "./vault-deadline";
 import {
@@ -316,6 +318,38 @@ function vaultPlanFits(
   );
 }
 
+const parsedLookupTable = z.object({
+  program: z.literal("address-lookup-table"),
+  parsed: z.object({
+    type: z.literal("lookupTable"),
+    info: z.object({
+      addresses: z.array(z.custom<Address>((key) => typeof key === "string" && isAddress(key))),
+    }),
+  }),
+});
+
+/** Availability can use partial RPC results. Simulation requires every table. */
+async function readSizingLookupTables(keys: ReadonlySet<string>, deadline: VaultDeadline) {
+  const tables = [...keys].filter(isAddress);
+  const readable = new Map<string, Address[]>();
+  if (tables.length === 0) return readable;
+  const response = await deadline
+    .run("Fetching the vault lookup tables", () => {
+      const rpc = createClusterRpc();
+      return withTransientRpcRetry(() =>
+        rpc.getMultipleAccounts(tables, { encoding: "jsonParsed" }).send()
+      );
+    })
+    .catch(() => undefined);
+  // A failed batch leaves every table-dependent route unread and retryable.
+  if (!response) return readable;
+  for (const [index, table] of tables.entries()) {
+    const data = parsedLookupTable.safeParse(response.value[index]?.data);
+    if (data.success) readable.set(table, data.data.parsed.info.addresses);
+  }
+  return readable;
+}
+
 /**
  * Size the candidate transactions without signing or simulating. Read shared
  * tables once, but compress each route with only the tables it would use.
@@ -327,10 +361,15 @@ export async function sizeVaultPlans(
   deadline: VaultDeadline
 ): Promise<Map<string, boolean>> {
   const tables = new Set([...plans.values()].flatMap((plan) => plan.lookupTables));
-  const all = await resolveLookupTables(deadline, [...tables]);
+  const all = await readSizingLookupTables(tables, deadline);
   const fits = new Map<string, boolean>();
-  for (const [mint, plan] of plans) {
-    const own = Object.fromEntries(plan.lookupTables.map((key) => [key, all[address(key)]]));
+  route: for (const [mint, plan] of plans) {
+    const own: Record<string, Address[]> = {};
+    for (const key of plan.lookupTables) {
+      const addresses = all.get(key);
+      if (addresses === undefined) continue route;
+      own[key] = addresses;
+    }
     try {
       fits.set(mint, vaultPlanFits(plan, feePayer, own, additionalTransactionBytes));
     } catch (error) {
