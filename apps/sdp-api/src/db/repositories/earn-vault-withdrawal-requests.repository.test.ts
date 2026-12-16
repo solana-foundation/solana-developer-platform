@@ -2941,10 +2941,11 @@ describe("Earn queued withdrawal repository", () => {
       .prepare("SELECT id FROM earn_movements WHERE position_id = ? AND direction = 'deposit'")
       .bind(POSITION)
       .first<{ id: string }>();
+    if (!deposit) throw new Error("Expected the funded deposit");
     expect(
       await ledger.recordDepositShares({
         organizationId: ORG,
-        movementId: deposit?.id ?? "",
+        movementId: deposit.id,
         sharesOut: "100",
       })
     ).toBe(true);
