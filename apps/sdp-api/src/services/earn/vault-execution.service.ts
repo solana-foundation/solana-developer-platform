@@ -9,7 +9,9 @@ import {
   buildTransactionMessage,
   type ComputeBudgetLimits,
   computeBudgetFromSimulation,
+  countMessageAccounts,
   MAX_COMPUTE_BUDGET,
+  MAX_V1_TRANSACTION_ACCOUNTS,
   type SdpTransactionVersion,
 } from "@sdp/solana/transaction-message";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
@@ -326,15 +328,10 @@ function vaultTransactionVersion(
   allowed: SdpTransactionVersion
 ): SdpTransactionVersion {
   if (allowed === 0) return 0;
-  try {
-    const transaction = compileTransaction(
-      vaultTransactionMessage(plan, feePayer, SIZING_LIFETIME, {}, 1)
-    );
-    return getTransactionSize(transaction) <= getTransactionSizeLimit(transaction) ? 1 : 0;
-  } catch {
-    // Kit refuses a v1 message over 64 accounts at compile.
-    return 0;
-  }
+  const message = vaultTransactionMessage(plan, feePayer, SIZING_LIFETIME, {}, 1);
+  if (countMessageAccounts(message) > MAX_V1_TRANSACTION_ACCOUNTS) return 0;
+  const transaction = compileTransaction(message);
+  return getTransactionSize(transaction) <= getTransactionSizeLimit(transaction) ? 1 : 0;
 }
 
 /**

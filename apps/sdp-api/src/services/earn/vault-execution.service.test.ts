@@ -683,6 +683,32 @@ describe("vault lookup-table reads", () => {
       expect(lookupTableSend).not.toHaveBeenCalled();
     });
 
+    it("refuses a v1 swap whose inner programs include one not approved for its step", async () => {
+      simulateSend.mockResolvedValue({
+        value: {
+          err: null,
+          innerInstructions: [
+            { index: 0, instructions: [{ programId: venue }, { programId: liquidity }] },
+          ],
+        },
+      });
+      await expect(
+        simulateVaultPlan({
+          deadline: createVaultDeadline(),
+          expectedAssetIdentity: plan.assetIdentity,
+          plan: swapped,
+          owner: ownerAddress,
+          fee: depositFee("sponsored", feePayerAddress),
+          sponsoredSwapPrograms: programs,
+          allowedVersion: 1,
+        })
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        details: { reason: "atomic_swap_route_unavailable" },
+      });
+      expect(lookupTableSend).not.toHaveBeenCalled();
+    });
+
     it.each([{ programId: liquidity }, { programIdIndex: 5 }])(
       "refuses an extra swap CPI even alongside an approved venue (%o)",
       async (unapproved) => {

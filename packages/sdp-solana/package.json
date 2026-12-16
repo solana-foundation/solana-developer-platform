@@ -42,7 +42,7 @@
     "@solana/kit": "catalog:",
     "@solana/mosaic-sdk": "catalog:",
     "@solana/signers": "catalog:",
-    "@solana-program/compute-budget": "0.18.1"
+    "@solana-program/compute-budget": "0.17.0"
   },
   "devDependencies": {
     "tsx": "4.23.15"

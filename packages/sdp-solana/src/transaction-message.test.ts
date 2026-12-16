@@ -7,6 +7,7 @@ import {
   compileTransaction,
   createNoopSigner,
   generateKeyPairSigner,
+  getAddressDecoder,
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
   getTransactionEncoder,
@@ -24,8 +25,11 @@ import {
   buildTransactionMessage,
   buildTransactionMessageWithFeePayerSigner,
   computeBudgetFromSimulation,
+  countMessageAccounts,
   declareSignerTransactionVersion,
   MAX_COMPUTE_BUDGET,
+  MAX_V1_TRANSACTION_ACCOUNTS,
+  measureTransactionMessage,
   releasedTransactionVersion,
   SPONSOR_TRANSACTION_VERSION,
   TRANSACTION_V1_RELEASED,
@@ -119,6 +123,44 @@ describe("buildTransactionMessage", () => {
 
   it("refuses a Compute Budget instruction it cannot read", () => {
     assert.throws(() => compiledMessage(1, [computeBudget(9, 1, 4), memo]));
+  });
+});
+
+describe("countMessageAccounts", () => {
+  it("counts the fee payer and each distinct program and account once", () => {
+    const { message } = compiledMessage(1, [memo, memo]);
+    assert.equal(countMessageAccounts(message), 3);
+  });
+
+  it("matches the 64 accounts a v1 message can compile", () => {
+    const accounts = Array.from({ length: MAX_V1_TRANSACTION_ACCOUNTS - 2 }, (_, index) => ({
+      // Distinct addresses: 32 bytes, the first set to index + 1.
+      address: getAddressDecoder().decode(
+        Uint8Array.from({ length: 32 }, (_, at) => (at === 0 ? index + 1 : 0))
+      ),
+      role: AccountRole.READONLY,
+    }));
+    const full = buildTransactionMessage({
+      feePayer: FEE_PAYER,
+      lifetime: LIFETIME,
+      instructions: [{ programAddress: MEMO, accounts }],
+      version: 1,
+    });
+    assert.equal(countMessageAccounts(full), MAX_V1_TRANSACTION_ACCOUNTS);
+    assert.doesNotThrow(() => compileTransaction(full));
+    const over = buildTransactionMessage({
+      feePayer: FEE_PAYER,
+      lifetime: LIFETIME,
+      instructions: [
+        {
+          programAddress: MEMO,
+          accounts: [...accounts, { address: OWNER, role: AccountRole.READONLY }],
+        },
+      ],
+      version: 1,
+    });
+    assert.equal(countMessageAccounts(over), MAX_V1_TRANSACTION_ACCOUNTS + 1);
+    assert.throws(() => compileTransaction(over));
   });
 });
 
@@ -236,18 +278,38 @@ describe("measured limits", () => {
     assert.equal(quiet.calls.length, 0);
   });
 
-  it("keeps the defaults when the RPC cannot simulate", async () => {
-    const message = await buildMeasuredTransactionMessage(
-      {
-        simulateTransaction() {
-          return {
-            send: () => Promise.reject(new Error("method not found")),
-          };
-        },
-      },
-      { feePayer: FEE_PAYER, lifetime: LIFETIME, instructions: [memo], version: 1 }
+  it("reports a successful measuring simulation, and only that", async () => {
+    const input = { feePayer: FEE_PAYER, lifetime: LIFETIME, instructions: [memo] } as const;
+    const ok = simulatingRpc({ err: null, unitsConsumed: 10_000n });
+    assert.equal(
+      (await measureTransactionMessage(ok.rpc, { ...input, version: 1 })).simulated,
+      true
     );
-    assert.equal(getTransactionMessageComputeUnitLimit(message), 200_000);
+    const failing = simulatingRpc({ err: { InstructionError: [0, "Custom"] } });
+    assert.equal(
+      (await measureTransactionMessage(failing.rpc, { ...input, version: 1 })).simulated,
+      false
+    );
+    assert.equal(
+      (await measureTransactionMessage(ok.rpc, { ...input, version: 0 })).simulated,
+      false
+    );
+    assert.equal(ok.calls.length, 1);
+  });
+
+  it("throws when the RPC cannot simulate", async () => {
+    const unavailable = new Error("method not found");
+    await assert.rejects(
+      buildMeasuredTransactionMessage(
+        {
+          simulateTransaction() {
+            return { send: () => Promise.reject(unavailable) };
+          },
+        },
+        { feePayer: FEE_PAYER, lifetime: LIFETIME, instructions: [memo], version: 1 }
+      ),
+      unavailable
+    );
   });
 });
 

@@ -1,13 +1,9 @@
 import { hasCustodyDefinition, proposesInsteadOfSigning } from "@sdp/custody/client";
 import type { CreatedWallet } from "@sdp/custody/provider";
 import { SigningError } from "@sdp/custody/signing";
-import {
-  declareSignerTransactionVersion,
-  releasedTransactionVersion,
-} from "@sdp/solana/transaction-message";
+import { declareSignerTransactionVersion } from "@sdp/solana/transaction-message";
 import {
   CUSTODY_PROVIDER_CAPABILITIES,
-  CUSTODY_PROVIDER_MAX_TRANSACTION_VERSION,
   CUSTODY_PROVIDERS,
   type CustodyConnectionCheckStatus,
   type CustodyConnectionLifecycle,
@@ -65,6 +61,7 @@ import {
   assertWalletMovementAdmitted,
   type SignerCredentialBinding,
 } from "@/services/custody/signing/signer-admission";
+import { custodyProviderTransactionVersion } from "@/services/custody/transaction-version";
 import { assertCustodyProviderCanCreateWallet } from "@/services/custody-provider-lifecycle.service";
 import {
   assertCustodyProviderEntitled,
@@ -740,7 +737,7 @@ export class CustodyRuntimeTargets {
         admit: admissionCheck(decide, context),
         timeoutMs: custodySigningTimeoutMs(this.env),
       }),
-      releasedTransactionVersion(CUSTODY_PROVIDER_MAX_TRANSACTION_VERSION[target.provider])
+      custodyProviderTransactionVersion(target.provider)
     );
   }
 

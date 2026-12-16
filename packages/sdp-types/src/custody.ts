@@ -37,24 +37,6 @@ export function isCustodyProvider(value: string): value is CustodyProvider {
   return CUSTODY_PROVIDERS.some((provider) => provider === value);
 }
 
-/**
- * The highest Solana transaction version each provider's signer accepts.
- * SDP builds v1 (SIMD-0385) only when every signer of a transaction is at 1,
- * so a provider stays at 0 until its v1 signing is confirmed. `local` and the
- * providers SDP hands raw message bytes (Turnkey, Para) sign any version.
- */
-export const CUSTODY_PROVIDER_MAX_TRANSACTION_VERSION = {
-  local: 1,
-  fireblocks: 0,
-  privy: 1,
-  coinbase_cdp: 0,
-  para: 1,
-  turnkey: 1,
-  dfns: 0,
-  ibm_haven: 0,
-  utila: 0,
-} as const satisfies Record<CustodyProvider, 0 | 1>;
-
 /** Whose provider account an integration runs under: the deployment's own (`managed`) or one the project supplied (`byok`). */
 export const PROVIDER_MODES = ["managed", "byok"] as const;
 export type ProviderMode = (typeof PROVIDER_MODES)[number];
@@ -188,6 +170,13 @@ export interface CustodyProviderCapabilities {
   supportsSynchronousSigning: boolean;
   supportsAsyncTransactions: boolean;
   supportsAdditionalWalletCreation: boolean;
+  /**
+   * The highest Solana transaction version the provider's signer accepts. SDP builds v1
+   * (SIMD-0385) only when every signer of a transaction is at 1, so a provider stays at 0 until
+   * its v1 signing is confirmed. `local` and the providers SDP hands raw message bytes (Turnkey,
+   * Para) sign any version.
+   */
+  maxTransactionVersion: 0 | 1;
 }
 
 export const CUSTODY_PROVIDER_CAPABILITIES: Record<CustodyProvider, CustodyProviderCapabilities> = {
@@ -196,54 +185,63 @@ export const CUSTODY_PROVIDER_CAPABILITIES: Record<CustodyProvider, CustodyProvi
     supportsSynchronousSigning: true,
     supportsAsyncTransactions: false,
     supportsAdditionalWalletCreation: false,
+    maxTransactionVersion: 1,
   },
   fireblocks: {
     supportsSigning: true,
     supportsSynchronousSigning: false,
     supportsAsyncTransactions: true,
     supportsAdditionalWalletCreation: true,
+    maxTransactionVersion: 0,
   },
   privy: {
     supportsSigning: true,
     supportsSynchronousSigning: true,
     supportsAsyncTransactions: false,
     supportsAdditionalWalletCreation: true,
+    maxTransactionVersion: 1,
   },
   coinbase_cdp: {
     supportsSigning: true,
     supportsSynchronousSigning: true,
     supportsAsyncTransactions: false,
     supportsAdditionalWalletCreation: true,
+    maxTransactionVersion: 0,
   },
   para: {
     supportsSigning: true,
     supportsSynchronousSigning: true,
     supportsAsyncTransactions: false,
     supportsAdditionalWalletCreation: true,
+    maxTransactionVersion: 1,
   },
   turnkey: {
     supportsSigning: true,
     supportsSynchronousSigning: true,
     supportsAsyncTransactions: false,
     supportsAdditionalWalletCreation: true,
+    maxTransactionVersion: 1,
   },
   dfns: {
     supportsSigning: true,
     supportsSynchronousSigning: true,
     supportsAsyncTransactions: false,
     supportsAdditionalWalletCreation: true,
+    maxTransactionVersion: 0,
   },
   ibm_haven: {
     supportsSigning: true,
     supportsSynchronousSigning: true,
     supportsAsyncTransactions: false,
     supportsAdditionalWalletCreation: true,
+    maxTransactionVersion: 0,
   },
   utila: {
     supportsSigning: true,
     supportsSynchronousSigning: true,
     supportsAsyncTransactions: false,
     supportsAdditionalWalletCreation: true,
+    maxTransactionVersion: 0,
   },
 };
 

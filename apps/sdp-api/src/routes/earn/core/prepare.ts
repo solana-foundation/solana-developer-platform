@@ -6,11 +6,7 @@ import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { getTransactionNetworkFee } from "@sdp/rpc/solana";
 import { formatDecimalAmount } from "@sdp/solana/amount";
-import {
-  releasedTransactionVersion,
-  type SdpTransactionVersion,
-} from "@sdp/solana/transaction-message";
-import { CUSTODY_PROVIDER_MAX_TRANSACTION_VERSION } from "@sdp/types/custody";
+import type { SdpTransactionVersion } from "@sdp/solana/transaction-message";
 import {
   EARN_WITHDRAWAL_ROUTE_UNAVAILABLE,
   type EarnWithdrawalExitRouteId,
@@ -73,6 +69,7 @@ import {
   CustodyRuntimeTargets,
   type CustodyRuntimeWalletProjection,
 } from "@/services/custody/signing/custody-runtime-target";
+import { custodyProviderTransactionVersion } from "@/services/custody/transaction-version";
 import { resolveEarnExecutionClient } from "@/services/earn/execution-registry";
 import { earnRuntime } from "@/services/earn/runtime";
 import { strategyShareDecimals } from "@/services/earn/strategy-mint";
@@ -360,19 +357,11 @@ async function strategySigning(
   feePayer?: string;
   allowedTransactionVersion: SdpTransactionVersion;
 }> {
-  // The caller's own wallets sign: their version is the one the caller declared, v0 unless it
-  // did. A custody wallet signs through its provider, so SDP knows; the sponsor signs either.
-  if (source.wallet === null)
-    return {
-      feePayer: intent.feePayer,
-      allowedTransactionVersion: releasedTransactionVersion(
-        intent.maxSupportedTransactionVersion ?? 0
-      ),
-    };
+  // The caller's own wallets sign v0: no request can yet say they take v1. A custody wallet signs
+  // through its provider, so SDP knows; the sponsor signs either.
+  if (source.wallet === null) return { feePayer: intent.feePayer, allowedTransactionVersion: 0 };
   const custodyWalletId = source.wallet.id;
-  const allowedTransactionVersion = releasedTransactionVersion(
-    CUSTODY_PROVIDER_MAX_TRANSACTION_VERSION[source.wallet.provider]
-  );
+  const allowedTransactionVersion = custodyProviderTransactionVersion(source.wallet.provider);
   const fee = await resolveVaultSponsorship(c.env, {
     movement,
     provider,

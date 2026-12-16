@@ -176,17 +176,6 @@ export const operationWithdrawalAmountSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("intermediate"), mint: identifier, value: positiveDecimal }),
 ]);
 
-/**
- * The highest Solana transaction version the caller's wallets sign, for an owner-address source.
- * A custody wallet's provider decides its own.
- */
-const maxSupportedTransactionVersionSchema = z
-  .union([z.literal(0), z.literal(1)])
-  .optional()
-  .describe(
-    "Optional. The highest Solana transaction version the signing wallets accept: 0 (the default) or 1. With 1, SDP returns a v1 transaction when one fits and a v0 transaction otherwise. Ignored for an SDP custody wallet, whose provider decides."
-  );
-
 const operationFeePayer = identifier
   .optional()
   .describe(
@@ -218,7 +207,6 @@ export const operationIntentSchema = z.discriminatedUnion("kind", [
     }),
     slippageBps: operationSlippage,
     feePayer: operationFeePayer,
-    maxSupportedTransactionVersion: maxSupportedTransactionVersionSchema,
   }),
   z.strictObject({
     kind: z.literal("earn.withdraw"),
@@ -232,7 +220,6 @@ export const operationIntentSchema = z.discriminatedUnion("kind", [
     ),
     slippageBps: operationSlippage,
     feePayer: operationFeePayer,
-    maxSupportedTransactionVersion: maxSupportedTransactionVersionSchema,
     // Any id parses here, so a row naming a route a later revision adds still reads; requests
     // take the exit ids.
     route: identifier

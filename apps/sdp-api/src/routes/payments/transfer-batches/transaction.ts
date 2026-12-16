@@ -1,7 +1,7 @@
 import { sumDecimalAmounts } from "@sdp/payments/decimal";
 import {
-  buildMeasuredTransactionMessage,
   buildTransactionMessage,
+  measureTransactionMessage,
   transactionVersionForSigners,
 } from "@sdp/solana/transaction-message";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
@@ -62,6 +62,8 @@ export interface TransactionChunk {
   instructions: Instruction[];
   message: ReturnType<typeof buildBatchTransactionMessage>;
   amount: string;
+  /** True when measuring this v1 message already simulated it successfully: execute skips its preflight. */
+  simulated?: boolean;
 }
 
 /**
@@ -209,31 +211,33 @@ function buildCandidateChunk(
  * @param params.sourceSigner - Signer for the source wallet.
  * @param params.feePayer - Fee payer address.
  * @param params.lifetime - Blockhash lifetime shared by the chunks.
- * @returns The chunks, each v1 message rebuilt with its measured limits.
+ * @returns The chunks, each v1 message rebuilt with its measured limits and marked `simulated`
+ * when that simulation succeeded.
  */
 export function measureChunks(
-  rpc: Parameters<typeof buildMeasuredTransactionMessage>[0],
+  rpc: Parameters<typeof measureTransactionMessage>[0],
   chunks: TransactionChunk[],
   params: { sourceSigner: TransactionSigner; feePayer: Address; lifetime: RecentBlockhash }
 ): Promise<TransactionChunk[]> {
   const version = transactionVersionForSigners([params.sourceSigner]);
   if (version === 0) return Promise.resolve(chunks);
   return Promise.all(
-    chunks.map(async (chunk) => ({
-      ...chunk,
-      message: addSignersToTransactionMessage(
-        [params.sourceSigner],
-        await buildMeasuredTransactionMessage(rpc, {
-          feePayer: params.feePayer,
-          lifetime: {
-            blockhash: params.lifetime.blockhash,
-            lastValidBlockHeight: params.lifetime.lastValidBlockHeight,
-          },
-          instructions: chunk.instructions,
-          version,
-        })
-      ),
-    }))
+    chunks.map(async (chunk) => {
+      const { message, simulated } = await measureTransactionMessage(rpc, {
+        feePayer: params.feePayer,
+        lifetime: {
+          blockhash: params.lifetime.blockhash,
+          lastValidBlockHeight: params.lifetime.lastValidBlockHeight,
+        },
+        instructions: chunk.instructions,
+        version,
+      });
+      return {
+        ...chunk,
+        message: addSignersToTransactionMessage([params.sourceSigner], message),
+        simulated,
+      };
+    })
   );
 }
 

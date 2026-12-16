@@ -272,27 +272,43 @@ interface SimulationRpc {
 
 /**
  * Simulate a v1 message at the maximum limits and return the limits it needs. One
- * `simulateTransaction`. Measuring only tightens limits, so any failure (a simulation error or
- * an RPC that cannot answer) yields none: the message keeps its defaults, and whatever is wrong
- * surfaces where it is sent, exactly as it would without measuring.
+ * `simulateTransaction`. A simulation that fails yields none: the message keeps its defaults, and
+ * the failure surfaces where it is sent, exactly as it would without measuring. An RPC that cannot
+ * answer throws, as any other read of the build does.
  */
 async function measureComputeBudget(
   rpc: SimulationRpc,
   message: Parameters<typeof compileTransaction>[0]
 ): Promise<ComputeBudgetLimits | undefined> {
-  try {
-    const { value } = await rpc
-      .simulateTransaction(getBase64EncodedWireTransaction(compileTransaction(message)), {
-        encoding: "base64",
-        sigVerify: false,
-        replaceRecentBlockhash: true,
-        commitment: "confirmed",
-      })
-      .send();
-    return value.err === null ? computeBudgetFromSimulation(value) : undefined;
-  } catch {
-    return undefined;
-  }
+  const { value } = await rpc
+    .simulateTransaction(getBase64EncodedWireTransaction(compileTransaction(message)), {
+      encoding: "base64",
+      sigVerify: false,
+      replaceRecentBlockhash: true,
+      commitment: "confirmed",
+    })
+    .send();
+  return value.err === null ? computeBudgetFromSimulation(value) : undefined;
+}
+
+/**
+ * {@link buildMeasuredTransactionMessage}, with the simulation's verdict: `simulated` is true when
+ * a v1 message's measuring simulation succeeded, so a caller need not simulate it again before
+ * sending. v0 is built as given, with no RPC, and is never `simulated`.
+ */
+export async function measureTransactionMessage(
+  rpc: SimulationRpc,
+  input: TransactionMessageInput & { feePayer: Address }
+) {
+  if (input.version !== 1) return { message: buildTransactionMessage(input), simulated: false };
+  const computeBudget = await measureComputeBudget(
+    rpc,
+    buildTransactionMessage({ ...input, computeBudget: MAX_COMPUTE_BUDGET })
+  );
+  return {
+    message: buildTransactionMessage({ ...input, computeBudget }),
+    simulated: computeBudget !== undefined,
+  };
 }
 
 /**
@@ -303,12 +319,7 @@ export async function buildMeasuredTransactionMessage(
   rpc: SimulationRpc,
   input: TransactionMessageInput & { feePayer: Address }
 ) {
-  if (input.version !== 1) return buildTransactionMessage(input);
-  const computeBudget = await measureComputeBudget(
-    rpc,
-    buildTransactionMessage({ ...input, computeBudget: MAX_COMPUTE_BUDGET })
-  );
-  return buildTransactionMessage({ ...input, computeBudget });
+  return (await measureTransactionMessage(rpc, input)).message;
 }
 
 /** {@link buildTransactionMessageWithFeePayerSigner}, measured as {@link buildMeasuredTransactionMessage} is. */
@@ -324,11 +335,31 @@ export async function buildMeasuredTransactionMessageWithFeePayerSigner(
   return buildTransactionMessageWithFeePayerSigner({ ...input, computeBudget });
 }
 
+/** The most accounts a v1 message may name: it has no lookup tables to load more. */
+export const MAX_V1_TRANSACTION_ACCOUNTS = 64;
+
+/**
+ * How many distinct accounts a message names: its fee payer, and every instruction's program and
+ * accounts. A v1 message over {@link MAX_V1_TRANSACTION_ACCOUNTS} does not compile.
+ */
+export function countMessageAccounts(message: {
+  readonly feePayer: { readonly address: Address };
+  readonly instructions: readonly Instruction[];
+}): number {
+  const addresses = new Set<Address>([message.feePayer.address]);
+  for (const instruction of message.instructions) {
+    addresses.add(instruction.programAddress);
+    for (const account of instruction.accounts ?? []) addresses.add(account.address);
+  }
+  return addresses.size;
+}
+
 const signerVersions = new WeakMap<TransactionSigner, SdpTransactionVersion>();
 
 /**
- * Record the highest version `signer` can sign. The custody signing waist
- * calls this from its provider's declared capability.
+ * Record the highest version `signer` can sign. Whoever makes a signer declares it: the custody
+ * signing waist from its provider's capability, the batch estimate for its stand-in source, and
+ * issuance for SDP's sponsor. An undeclared signer counts as v0.
  */
 export function declareSignerTransactionVersion<TSigner extends TransactionSigner>(
   signer: TSigner,
@@ -355,13 +386,12 @@ export function releasedTransactionVersion(version: SdpTransactionVersion): SdpT
 export const SPONSOR_TRANSACTION_VERSION = releasedTransactionVersion(1);
 
 /**
- * The version for a message that each of `signers` signs, with SDP's sponsor
- * left out, so a message only the sponsor signs takes an empty list and
- * {@link SPONSOR_TRANSACTION_VERSION}. A signer object counts at the version the custody waist declared for
- * it, and an undeclared one (a no-op stand-in, a generated keypair) as v0. A
- * wallet named by its address is the caller's: it counts at
- * `callerWalletVersion`, what the caller said its wallet signs (v0 unless it
- * said).
+ * The version for a message that each of `signers` signs. An empty list means only SDP's sponsor
+ * signs and yields {@link SPONSOR_TRANSACTION_VERSION}; a caller may also pass the sponsor's signer
+ * in, declared at that version, as issuance does. A signer object counts at the version declared
+ * for it ({@link declareSignerTransactionVersion}), and an undeclared one (a no-op stand-in, a
+ * generated keypair) as v0. A wallet named by its address is the caller's: it counts at
+ * `callerWalletVersion`, what the caller said its wallet signs (v0 unless it said).
  */
 export function transactionVersionForSigners(
   signers: readonly (TransactionSigner | Address)[],

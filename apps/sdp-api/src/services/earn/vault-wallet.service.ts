@@ -557,10 +557,11 @@ export async function buildWalletDepositTransaction(
       });
       const { lookupTables, blockhash, lastValidBlockHeight, version } = probe.prepared;
       swapProbe = { lookupTables, blockhash, lastValidBlockHeight, version };
-      plan = withComputeUnitLimit(plan, bufferedComputeUnitLimit(probe.unitsConsumed));
       // v1 ignores ComputeBudget instructions: the probe already simulated this
-      // message at the maximum and measured the limits it will be signed with.
+      // message at the maximum and measured the limits it will be signed with,
+      // so only v0 carries the buffered limit instruction.
       if (version === 1) measuredV1 = { ...probe.prepared, plan };
+      else plan = withComputeUnitLimit(plan, bufferedComputeUnitLimit(probe.unitsConsumed));
     }
 
     // Simulate with the resolved fee payer, using the exact shape that will be
