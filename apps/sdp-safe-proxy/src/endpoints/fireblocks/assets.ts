@@ -55,7 +55,7 @@ type Fireblocks = Extract<ProviderCredential, { provider: "fireblocks" }>;
 
 /** Only derived identifiers survive a read. Every transfer still loads its credential. */
 export class FireblocksAssets {
-  private readonly cached = new Map<string, { ids: ReadonlySet<string>; expiresAt: number }>();
+  private readonly cached = new Map<string, { ids: ReadonlySet<string>; expiresAtMs: number }>();
   private readonly pending = new Map<string, Promise<ReadonlySet<string>>>();
 
   private remember(key: string, ids: ReadonlySet<string>) {
@@ -65,7 +65,7 @@ export class FireblocksAssets {
       const oldest = this.cached.keys().next();
       if (!oldest.done) this.cached.delete(oldest.value);
     }
-    this.cached.set(key, { ids, expiresAt: Date.now() + CATALOGUE_TTL_MS });
+    this.cached.set(key, { ids, expiresAtMs: Date.now() + CATALOGUE_TTL_MS });
   }
 
   /** Payment preparation already reads the catalogue. Relay its original bytes. */
@@ -101,7 +101,7 @@ export class FireblocksAssets {
   private catalogue(workspace: Workspace, credential: Fireblocks, timeoutMs: number) {
     const key = cacheKey(workspace);
     const cached = this.cached.get(key);
-    if (cached && cached.expiresAt > Date.now()) return cached.ids;
+    if (cached && cached.expiresAtMs > Date.now()) return cached.ids;
     const pending = this.pending.get(key);
     if (pending) return pending;
 
