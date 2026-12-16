@@ -11,12 +11,10 @@ function jupiterReturning() {
     fetchJupiterSwapLeg: vi.fn<JupiterSwapService["fetchJupiterSwapLeg"]>().mockResolvedValue({
       instructions: [],
       lookupTableAddresses: [],
-      sourceAmount: "100",
       quotedAmount: "92.1",
       minOutAmount: "91.6",
       priceImpactPct: "0",
       routeLabels: ["venue"],
-      slippageBps: 50,
     }),
     fetchJupiterSwapQuote: vi.fn<JupiterSwapService["fetchJupiterSwapQuote"]>(),
   };
@@ -38,7 +36,7 @@ describe("createJupiterSwapPort", () => {
     expect(jupiter.fetchJupiterSwapLeg).toHaveBeenCalledWith(env, expect.any(Object), {
       inputMint: "usdc",
       outputMint: "usdy",
-      sourceAmount: "100",
+      amount: "100",
       owner: "owner",
       payer: undefined,
       slippageBps: 50,

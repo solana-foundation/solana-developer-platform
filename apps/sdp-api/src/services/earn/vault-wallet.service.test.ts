@@ -814,12 +814,10 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
         },
       ],
       lookupTableAddresses: [],
-      sourceAmount: "25",
       quotedAmount: "24.99",
       minOutAmount: "24.8",
       priceImpactPct: "0.0001",
       routeLabels: ["Whirlpool"],
-      slippageBps: 50,
       ...overrides,
     };
   }
@@ -988,7 +986,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
       expect.objectContaining({
         inputMint: SOURCE_MINT,
         outputMint: TOKEN_MINT,
-        sourceAmount: "25",
+        amount: "25",
         owner: ownerAddress,
         slippageBps: 50,
       })
@@ -1196,7 +1194,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     expect(result.built.amount_requested).toBe("24.6");
     expect(result.swap?.minOutAmount).toBe("24.6");
     const prepared = simulateVaultPlan.mock.calls.at(-1)?.[0]?.plan;
-    expect(prepared.lookupTables).toEqual([]);
+    expect(prepared.lookupTables).toEqual([VAULT]);
     const instructionData = prepared.instructions.map((instruction: { data: string }) =>
       Buffer.from(instruction.data, "base64").toString("utf8")
     );
