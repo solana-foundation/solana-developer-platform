@@ -100,8 +100,11 @@ const foundPaymentSchema = z.object({
   blockTime: z.bigint().nullable(),
   /** The verified outer instruction: the one that carries the reference. */
   instructionIndex: z.number().int().nonnegative(),
-  /** What that instruction paid, as a decimal: the request's amount or more. */
-  paidAmount: z.string(),
+  /**
+   * What that instruction paid, as a decimal: the request's amount or more. Null when a fee the
+   * mint withheld cannot be known; the recipient's balance proved the payment.
+   */
+  paidAmount: z.string().nullable(),
 });
 type FoundPayment = z.infer<typeof foundPaymentSchema>;
 
@@ -508,7 +511,10 @@ async function judgeCandidate(
       slot: candidate.slot,
       blockTime: validated.blockTime ?? candidate.blockTime,
       instructionIndex: validated.instructionIndex,
-      paidAmount: formatDecimalAmount(validated.paidAmount, expected.decimals),
+      paidAmount:
+        validated.paidAmount === null
+          ? null
+          : formatDecimalAmount(validated.paidAmount, expected.decimals),
     },
   };
 }
@@ -828,8 +834,8 @@ function isRecordedPayment(transfer: PaymentTransferRow, row: PaymentRequestRow)
     transfer.token === row.token &&
     transfer.type === "transfer" &&
     transfer.direction === "inbound" &&
-    transfer.amount !== null &&
-    atLeast(transfer.amount, row.amount)
+    // No amount: a withheld fee SDP cannot know, recorded unresolved rather than estimated.
+    (transfer.amount === null || atLeast(transfer.amount, row.amount))
   );
 }
 

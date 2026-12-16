@@ -38,6 +38,7 @@ import {
   TOKEN_PROGRAM_ADDRESS,
 } from "@solana-program/token";
 import {
+  getTransferCheckedInstruction as getToken2022TransferCheckedInstruction,
   getTransferCheckedWithFeeInstruction,
   TOKEN_2022_PROGRAM_ADDRESS,
 } from "@solana-program/token-2022";
@@ -67,6 +68,7 @@ import {
 import { createPostgresWalletDepositSyncsRepository } from "@/db/repositories/wallet-deposit-syncs.repository.postgres";
 import { badRequest } from "@/lib/errors";
 import { createTenantScope } from "@/lib/tenant-scope";
+import * as observedTransfers from "@/routes/payments/transfers/observed-transfers";
 import * as moneyPathEvents from "@/runtime/money-path-events";
 import * as paymentAmounts from "@/services/payments/token-amount";
 import { TEST_CUSTODY_PUBLIC_KEY } from "@/test/fixtures/custody";
@@ -1011,6 +1013,8 @@ async function transferWithFeeResponse(params: {
   gross: bigint;
   fee: bigint;
   received: bigint;
+  /** A plain `TransferChecked`, which names no fee the mint withholds. */
+  feeUnstated?: boolean;
 }): Promise<TransactionResponse> {
   const owner = address(TEST_CUSTODY_PUBLIC_KEY);
   const payer = createNoopSigner(syntheticAddress(338));
@@ -1019,15 +1023,17 @@ async function transferWithFeeResponse(params: {
     mint: params.mint,
     tokenProgram: TOKEN_2022_PROGRAM_ADDRESS,
   });
-  const transfer = getTransferCheckedWithFeeInstruction({
+  const accounts = {
     source: syntheticAddress(339),
     mint: params.mint,
     destination,
     authority: payer,
     amount: params.gross,
     decimals: 6,
-    fee: params.fee,
-  });
+  };
+  const transfer = params.feeUnstated
+    ? getToken2022TransferCheckedInstruction(accounts)
+    : getTransferCheckedWithFeeInstruction({ ...accounts, fee: params.fee });
   const message = pipe(
     createTransactionMessage({ version: 0 }),
     (message) => setTransactionMessageFeePayer(payer.address, message),
@@ -1523,6 +1529,48 @@ describe("exact transfer validation", () => {
 
       expect(settled.status).toBe(status);
       expect(await listInboundTransfers()).toHaveLength(status === "paid" ? 1 : 0);
+    }
+  );
+
+  // A Token-2022 TransferChecked names no fee: its amount is what the deposit sync's parser
+  // attributes. Known, it decides; unknown (a schedule the mint no longer keeps), the balance
+  // proved the payment and it is recorded without an amount, never refused or estimated.
+  it.each([
+    { label: "a fee known for its epoch", attributed: "1.5", status: "paid", amount: "1.5" },
+    { label: "a fee no longer known", attributed: null, status: "paid", amount: null },
+    { label: "a known fee short of the amount", attributed: "1.4", status: "awaiting_payment" },
+  ])(
+    "settles a TransferChecked with $label on the same transaction",
+    async ({ attributed, status, amount }) => {
+      const usdg = WELL_KNOWN_TOKENS.USDG.mints.devnet.address;
+      const request = await createRequest({ token: usdg, expiresAt: null });
+      mockExactCandidate();
+      rpc.answer(
+        "getTransaction",
+        asRpcJson(
+          await transferWithFeeResponse({
+            mint: address(usdg),
+            reference: address(request.reference),
+            gross: 1_515_152n,
+            fee: 15_152n,
+            received: 1_500_000n,
+            feeUnstated: true,
+          })
+        )
+      );
+      vi.spyOn(observedTransfers, "readInboundAmountAt").mockResolvedValue({
+        kind: "moved",
+        amount: attributed,
+      });
+
+      const settled = await onSandbox(() => checkAwaitingPaymentRequest(env, request));
+
+      expect(settled.status).toBe(status);
+      if (status === "paid") {
+        expect(await listInboundTransfers()).toMatchObject([{ amount }]);
+      } else {
+        expect(await listInboundTransfers()).toHaveLength(0);
+      }
     }
   );
 

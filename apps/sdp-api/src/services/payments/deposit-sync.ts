@@ -441,7 +441,7 @@ export function toDeposit(
   }
   const [outer, inner] = position.split(".").map((part) => Number.parseInt(part, 10));
   if (!Number.isInteger(outer) || row.signature === null || row.source_address === null) return [];
-  if (row.destination_address === null || row.amount === null) return [];
+  if (row.destination_address === null) return [];
   return [
     {
       id: generatePaymentTransferId(),

@@ -116,7 +116,8 @@ export interface RecordObservedInboundInput {
   walletId: string;
   destinationAddress: string;
   token: string;
-  amount: string;
+  /** Null when a fee the mint withheld cannot be known. */
+  amount: string | null;
   signature: string;
   instructionIndex: number;
   slot: number;

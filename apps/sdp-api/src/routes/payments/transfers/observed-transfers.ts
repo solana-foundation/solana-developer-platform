@@ -775,13 +775,16 @@ function buildObservedTransferRows(
             fee: fees.get(mint),
           })
         : rawAmount;
+    // A fee SDP cannot know (a schedule the mint no longer keeps) leaves the amount unknown: the
+    // movement is still listed, never at a guessed amount.
+    let resolvedUiAmount: string | null;
     if (amount === null) {
-      continue;
+      resolvedUiAmount = null;
+    } else if (amount === rawAmount) {
+      resolvedUiAmount = tokenAmount?.uiAmount ?? formatDecimalAmount(rawAmount, resolvedDecimals);
+    } else {
+      resolvedUiAmount = formatDecimalAmount(amount, resolvedDecimals);
     }
-    const resolvedUiAmount =
-      amount === rawAmount
-        ? (tokenAmount?.uiAmount ?? formatDecimalAmount(rawAmount, resolvedDecimals))
-        : formatDecimalAmount(amount, resolvedDecimals);
     const sourceAddress = sourceOwner ?? sourceTokenAccount;
     const destinationAddress = destinationOwner ?? destinationTokenAccount;
 
@@ -1114,10 +1117,17 @@ export async function readObservedMovements(
   );
 }
 
+/** What `readInboundAmountAt` found at an instruction. */
+export type InboundAmountRead =
+  | { kind: "unread" }
+  | { kind: "none" }
+  /** `amount` is null when a fee the mint withheld cannot be known. */
+  | { kind: "moved"; amount: string | null };
+
 /**
  * What one outer instruction moved into `owner`, as the deposit sync records it: the same parser,
  * body cache and fee attribution, so a payment request settles on the amount a deposit at that
- * instruction would hold. Null when the node has no body yet or the instruction moved nothing in.
+ * instruction would hold.
  *
  * @throws When the RPC read or a mint's fee terms read fails.
  */
@@ -1125,9 +1135,9 @@ export async function readInboundAmountAt(
   signature: Signature,
   instructionIndex: number,
   owner: string
-): Promise<string | null> {
+): Promise<InboundAmountRead> {
   const parsedTransaction = await fetchParsedTransaction(signature, true);
-  if (!parsedTransaction) return null;
+  if (!parsedTransaction) return { kind: "unread" };
   const tokenAccounts = await readTransactionTokenAccounts(parsedTransaction);
   const fees = await readTransactionTransferFees(parsedTransaction);
   const movements = buildObservedTransferRows(
@@ -1147,7 +1157,7 @@ export async function readInboundAmountAt(
   const movement = movements.find(
     ({ row, position }) => position === String(instructionIndex) && row.direction === "inbound"
   );
-  return movement?.row.amount ?? null;
+  return movement === undefined ? { kind: "none" } : { kind: "moved", amount: movement.row.amount };
 }
 
 async function readBlockTime(

@@ -987,6 +987,15 @@ describe("toDeposit", () => {
     expect(toDeposit(deposit(sig(1), "4"), { walletId })[0]?.innerInstructionIndex).toBeNull();
   });
 
+  // A Token-2022 fee SDP cannot know leaves the amount unknown: recorded without one, not dropped.
+  it("keeps a movement whose amount is unknown, without an amount", () => {
+    walletId = "wal_1";
+    const base = deposit(sig(1), "0");
+    expect(toDeposit({ ...base, row: { ...base.row, amount: null } }, { walletId })).toEqual([
+      expect.objectContaining({ amount: null }),
+    ]);
+  });
+
   it("leaves out sends, failed transfers and other wallets", () => {
     walletId = "wal_1";
     const base = deposit(sig(1), "0");

@@ -21,6 +21,7 @@ import {
 } from "@/test/helpers/parsed-transactions";
 import { associatedTokenAddress } from "@/test/helpers/token-mints";
 import { buildObservedTransfersForSignatures, readObservedMovements } from "./observed-transfers";
+import { clearTransferFeeCachesForTests } from "./transfer-fees";
 
 const PAYER = syntheticAddress(1);
 const WALLET_ADDRESS = syntheticAddress(2);
@@ -510,12 +511,17 @@ describe("buildObservedTransfersForSignatures: Token-2022 fees on a shared accou
     };
   }
 
-  it("records each transfer net of the fee the mint's terms charge", async () => {
-    const observed = signatureHistoryEntry(112, "confirmed");
+  afterEach(() => clearTransferFeeCachesForTests());
+
+  /** The two transfers into one account at slot 45 (epoch 0), and the mint's saved schedules. */
+  function answerSharedAccountFees(
+    signature: string,
+    schedules: { older: { epoch: number; bps: number }; newer: { epoch: number; bps: number } }
+  ) {
     rpc.answer(
       "getTransaction",
       parsedTransactionResult({
-        signature: observed.signature,
+        signature,
         slot: 45,
         blockTime: 1700000000,
         accountKeys: [PAYER, WALLET_ADDRESS, SOURCE_TOKEN_ACCOUNT, PYUSD_DESTINATION_TOKEN_ACCOUNT],
@@ -525,14 +531,18 @@ describe("buildObservedTransfersForSignatures: Token-2022 fees on a shared accou
           pyusdBalance(2, PAYER, "11000000"),
           pyusdBalance(3, WALLET_ADDRESS, "0"),
         ],
-        // 1 PYUSD pays 0.01; 10 PYUSD would pay 0.1, capped at 0.05.
+        // Under 1% capped at 0.05: 1 PYUSD pays 0.01 and 10 PYUSD pays 0.05.
         postTokenBalances: [
           pyusdBalance(2, PAYER, "0"),
           pyusdBalance(3, WALLET_ADDRESS, "10940000"),
         ],
       })
     );
-    const fee = { epoch: 0, maximumFee: 50000, transferFeeBasisPoints: 100 };
+    const terms = ({ epoch, bps }: { epoch: number; bps: number }) => ({
+      epoch,
+      maximumFee: 50000,
+      transferFeeBasisPoints: bps,
+    });
     rpc.answer("getAccountInfo", {
       context: { slot: 50 },
       value: {
@@ -544,7 +554,11 @@ describe("buildObservedTransfersForSignatures: Token-2022 fees on a shared accou
               extensions: [
                 {
                   extension: "transferFeeConfig",
-                  state: { olderTransferFee: fee, newerTransferFee: fee, withheldAmount: 0 },
+                  state: {
+                    olderTransferFee: terms(schedules.older),
+                    newerTransferFee: terms(schedules.newer),
+                    withheldAmount: 0,
+                  },
                 },
               ],
             },
@@ -566,10 +580,32 @@ describe("buildObservedTransfersForSignatures: Token-2022 fees on a shared accou
       firstNormalEpoch: 0,
       firstNormalSlot: 0,
     });
+  }
+
+  it("records each transfer net of the fee the mint's terms charge", async () => {
+    const observed = signatureHistoryEntry(112, "confirmed");
+    answerSharedAccountFees(observed.signature, {
+      older: { epoch: 0, bps: 100 },
+      newer: { epoch: 0, bps: 100 },
+    });
 
     const rows = await buildOnSandbox([observed]);
 
     expect(rows.map((row) => row.amount)).toEqual(["0.99", "9.95"]);
+  });
+
+  // The same transaction once the mint keeps only later schedules: its fees cannot be known, so
+  // the movements are listed without amounts, never at fees that did not apply.
+  it("leaves each amount unknown when the mint no longer keeps the transaction's schedule", async () => {
+    const observed = signatureHistoryEntry(113, "confirmed");
+    answerSharedAccountFees(observed.signature, {
+      older: { epoch: 10, bps: 200 },
+      newer: { epoch: 12, bps: 300 },
+    });
+
+    const rows = await buildOnSandbox([observed]);
+
+    expect(rows.map((row) => row.amount)).toEqual([null, null]);
   });
 });
 

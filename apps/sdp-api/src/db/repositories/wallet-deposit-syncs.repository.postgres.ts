@@ -60,7 +60,8 @@ export interface ObservedDepositInput {
   sourceAddress: string;
   destinationAddress: string;
   token: string;
-  amount: string;
+  /** Null when a fee the mint withheld cannot be known: listed, never at a guessed amount. */
+  amount: string | null;
   slot: number | null;
   /** The network fee the wallet paid, in lamports: 0 when the sender paid it. */
   fee: number | null;

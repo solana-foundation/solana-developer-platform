@@ -64,6 +64,12 @@ const SCHEDULE_TTL_MS = 60 * 60_000;
 const termsCache = new Map<string, { terms: TransferFeeTerms; expiresAtMs: number }>();
 const scheduleCache = new Map<string, { schedule: EpochSchedule; expiresAtMs: number }>();
 
+/** Drop every cached schedule, so a test reads the terms it answers. */
+export function clearTransferFeeCachesForTests(): void {
+  termsCache.clear();
+  scheduleCache.clear();
+}
+
 async function readTerms(mint: string): Promise<TransferFeeTerms> {
   const key = `${currentClusterScope().cluster} ${mint}`;
   const cached = termsCache.get(key);

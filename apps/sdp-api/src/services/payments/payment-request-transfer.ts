@@ -1,6 +1,7 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
 import { parseTokenAmount } from "@sdp/solana/amount";
+import { assertNever } from "@sdp/types/payments";
 import {
   type Address,
   decodeTransactionFromRpcResponse,
@@ -72,7 +73,9 @@ export interface PaymentRequestTransferFields {
 export async function validatePaymentRequestTransfer(
   signature: Signature,
   fields: PaymentRequestTransferFields
-): Promise<NonNullable<TransactionResponse> & { instructionIndex: number; paidAmount: bigint }> {
+): Promise<
+  NonNullable<TransactionResponse> & { instructionIndex: number; paidAmount: bigint | null }
+> {
   const response = await readTransaction(signature);
   if (response === null) {
     throw new ValidateTransferError("Transaction not found");
@@ -129,24 +132,35 @@ export async function validatePaymentRequestTransfer(
     : matched.paidAmount;
   // The referenced instruction is the payment: a gain made up by another transfer into the
   // recipient does not pay for it.
-  if (paidAmount < fields.amount) throw new ValidateTransferError("Amount not transferred");
+  // An amount a withheld fee leaves unknown is not refused: the recipient's balance proved the
+  // payment, and it is recorded without an amount rather than an estimate.
+  if (paidAmount !== null && paidAmount < fields.amount) {
+    throw new ValidateTransferError("Amount not transferred");
+  }
   return Object.assign({}, response, { instructionIndex, paidAmount });
 }
 
 /**
  * What a Token-2022 `transferChecked` left the recipient, attributed as the deposit sync does:
- * the mint can withhold a fee the instruction does not name.
+ * the mint can withhold a fee the instruction does not name. Null when that fee cannot be known.
  *
- * @throws When the parsed transaction cannot price the movement yet; the check retries.
+ * @throws When the parsed body is not readable yet, or shows no movement in; the check retries.
  */
 async function spendableAmountAt(
   signature: Signature,
   instructionIndex: number,
   fields: PaymentRequestTransferFields
-): Promise<bigint> {
-  const amount = await readInboundAmountAt(signature, instructionIndex, fields.recipient);
-  if (amount === null) throw new Error("The payment's movement could not be read yet");
-  return parseTokenAmount(amount, fields.decimals);
+): Promise<bigint | null> {
+  const read = await readInboundAmountAt(signature, instructionIndex, fields.recipient);
+  switch (read.kind) {
+    case "unread":
+    case "none":
+      throw new Error("The payment's movement could not be read yet");
+    case "moved":
+      return read.amount === null ? null : parseTokenAmount(read.amount, fields.decimals);
+    default:
+      return assertNever(read);
+  }
 }
 
 /**
