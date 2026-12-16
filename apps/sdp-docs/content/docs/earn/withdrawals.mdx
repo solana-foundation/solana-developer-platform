@@ -40,14 +40,29 @@ withdrawal limits affect what you can take out now.
   fees, before final rounding. Idle funds and the first reserve count
   together. If a withdrawal spans several reserves, each redemption must
   exceed the minimum.
-- Jupiter Lend requires a payout of at least 0.00001 USDC or USDT. Its
-  quoted rate is rounded, so the actual payout can be higher. SDP checks
-  that available funds cover the highest payout the quoted rates allow.
+- Jupiter Lend requires a payout of at least 0.00001 USDC or USDT. It rounds
+  the quoted rates, so the actual payout can be higher or lower. SDP checks
+  that available funds cover the highest possible payout. For
+  `terms.minimumRemainingShares`, SDP uses the lowest price consistent with
+  those rates. A smaller balance may still qualify at execution.
 - A queue can require a minimum number of shares. A request that would pay
   zero after the discount can't proceed.
 
-Show the selected option's `amount` as an estimate. A `null` `minimum` means
-the transaction doesn't guarantee a payout amount.
+Show `terms.inputAmount` as the amount the transaction spends. For a share
+redemption, a requested token amount sizes the shares. Use `terms.estimate`
+for estimated proceeds. It already accounts for any quoted
+`terms.providerFee` or queue discount. Only a `terms.providerFee.value` of
+`"0"` means no provider fee. A missing fee means the amount is unknown.
+A `null` `minimum` means the transaction doesn't guarantee a payout amount.
+
+Use `all` to exit a whole position. A partial exit can leave shares worth
+too little to redeem. When SDP quotes `terms.minimumRemainingShares`, warn
+if the remaining share balance would be positive and below that amount.
+This threshold applies to the selected route at the quoted rate. The rate
+and available liquidity can change.
+
+After delivery, show the verified `result.settledAmount` in its own mint.
+Keep all significant decimals. If it's `null`, leave the payout unknown.
 
 ## How SDP picks the route
 

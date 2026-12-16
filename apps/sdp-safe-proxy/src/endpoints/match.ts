@@ -1,6 +1,7 @@
 import { SAFE_PROXY_PROVIDERS, type SafeProxyProvider } from "@sdp/types/safe-proxy";
-import { SOLANA_CLUSTERS, type SolanaCluster } from "@sdp/types/well-known-tokens";
+import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
+import { deployment } from "@/deployment";
 import { FIREBLOCKS } from "@/endpoints/fireblocks/routes";
 import { PRIVY } from "@/endpoints/privy/routes";
 import {
@@ -137,16 +138,15 @@ function namedInBody(rule: z.ZodType<EndpointBody>, body: string): EndpointBody 
   return named.success ? named.data : null;
 }
 
-const clusterSchema = z.enum(SOLANA_CLUSTERS);
-
 export function matchEndpoint(request: ProviderRequest): MatchResult {
   const provider = providerSchema.safeParse(request.provider);
   if (!provider.success) return { allowed: false, code: "provider_not_allowed" };
   const declared = PROVIDER_DECLARATIONS[provider.data];
 
-  const cluster = clusterSchema.safeParse(request.cluster);
-  const host = cluster.success ? declared.hosts[cluster.data] : null;
-  if (!cluster.success || host === null) return { allowed: false, code: "cluster_not_allowed" };
+  const cluster = deployment.allowedClusters.find((name) => name === request.cluster);
+  if (cluster === undefined) return { allowed: false, code: "cluster_not_allowed" };
+  const host = declared.hosts[cluster];
+  if (host === null) return { allowed: false, code: "cluster_not_allowed" };
 
   const queryStart = request.path.indexOf("?");
   const segments = pathSegments(
@@ -167,7 +167,7 @@ export function matchEndpoint(request: ProviderRequest): MatchResult {
     return {
       allowed: true,
       provider: provider.data,
-      cluster: cluster.data,
+      cluster,
       host,
       endpoint,
       resource: { ...namedInPath(endpoint, segments), ...resource },

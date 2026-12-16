@@ -13,7 +13,7 @@ export function readEnv<Settings extends z.ZodRawShape>(
 ): z.infer<z.ZodObject<Settings>> {
   const parsed = z.object(settings).safeParse(process.env);
   if (parsed.success) return parsed.data;
-  const names = [...new Set(parsed.error.issues.map((issue) => issue.path.join(".")))];
+  const names = [...new Set(parsed.error.issues.map((issue) => issue.path[0]))];
   throw new Error(`invalid settings: ${names.join(", ")}`);
 }
 

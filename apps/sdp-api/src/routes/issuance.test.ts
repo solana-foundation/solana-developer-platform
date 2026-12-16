@@ -8576,6 +8576,7 @@ describe("Issuance Routes", () => {
           ]);
         const accountExistsSpy = vi.spyOn(SolanaRpc, "accountExists").mockResolvedValueOnce(true);
         const getTransactionSpy = vi.spyOn(SolanaRpc, "getTransaction").mockResolvedValueOnce({
+          signature: testSignature("5testSigHOO466Confirm"),
           preTokenBalances: [],
           postTokenBalances: [],
           tokenBalancesKnown: false,
@@ -8687,6 +8688,7 @@ describe("Issuance Routes", () => {
           ]);
         const accountExistsSpy = vi.spyOn(SolanaRpc, "accountExists").mockResolvedValueOnce(true);
         const getTransactionSpy = vi.spyOn(SolanaRpc, "getTransaction").mockResolvedValueOnce({
+          signature: testSignature("5testSigHOO466ConfirmBookkeeping"),
           preTokenBalances: [],
           postTokenBalances: [],
           tokenBalancesKnown: false,
@@ -8766,6 +8768,7 @@ describe("Issuance Routes", () => {
           ]);
         const accountExistsSpy = vi.spyOn(SolanaRpc, "accountExists").mockResolvedValueOnce(true);
         const getTransactionSpy = vi.spyOn(SolanaRpc, "getTransaction").mockResolvedValueOnce({
+          signature: testSignature("5unrelatedConfirmedSig"),
           preTokenBalances: [],
           postTokenBalances: [],
           tokenBalancesKnown: false,
@@ -8843,6 +8846,7 @@ describe("Issuance Routes", () => {
           ]);
         const accountExistsSpy = vi.spyOn(SolanaRpc, "accountExists").mockResolvedValueOnce(true);
         const getTransactionSpy = vi.spyOn(SolanaRpc, "getTransaction").mockResolvedValueOnce({
+          signature: testSignature("5wrongAuthorityConfirmedSig"),
           preTokenBalances: [],
           postTokenBalances: [],
           tokenBalancesKnown: false,
@@ -8983,6 +8987,7 @@ describe("Issuance Routes", () => {
           ]);
         const accountExistsSpy = vi.spyOn(SolanaRpc, "accountExists").mockResolvedValueOnce(true);
         const getTransactionSpy = vi.spyOn(SolanaRpc, "getTransaction").mockResolvedValueOnce({
+          signature: testSignature("5ablConfirmSig"),
           preTokenBalances: [],
           postTokenBalances: [],
           tokenBalancesKnown: false,
@@ -9087,6 +9092,7 @@ describe("Issuance Routes", () => {
           ]);
         const accountExistsSpy = vi.spyOn(SolanaRpc, "accountExists").mockResolvedValueOnce(true);
         const getTransactionSpy = vi.spyOn(SolanaRpc, "getTransaction").mockResolvedValueOnce({
+          signature: testSignature("5walletPinSig"),
           preTokenBalances: [],
           postTokenBalances: [],
           tokenBalancesKnown: false,
@@ -9360,6 +9366,7 @@ describe("Issuance Routes", () => {
           ]);
         const accountExistsSpy = vi.spyOn(SolanaRpc, "accountExists").mockResolvedValueOnce(true);
         const getTransactionSpy = vi.spyOn(SolanaRpc, "getTransaction").mockResolvedValueOnce({
+          signature: testSignature("5staleSnapshotSig"),
           preTokenBalances: [],
           postTokenBalances: [],
           tokenBalancesKnown: false,

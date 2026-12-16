@@ -204,6 +204,7 @@ export function forwardRoutes(options: ForwardOptions): Hono<AppEnv> {
       c.req.header(SAFE_PROXY_FIREBLOCKS_API_KEY_HEADER),
       endpoint
     );
+    requestLogEntry.custody_mode = source.mode;
     if (source.mode === "byok") {
       const version = options.credentialStore.versionOf(source.ref);
       if (version !== null) {

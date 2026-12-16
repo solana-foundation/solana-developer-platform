@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { it } from "node:test";
 import {
+  SAFE_PROXY_CREDENTIAL_REF_HEADER,
   SAFE_PROXY_FROM_PROVIDER_HEADER,
   SAFE_PROXY_LOCAL_CALLER_HEADER,
   type SafeProxyErrorCode,
   type SafeProxyProvider,
 } from "@sdp/types/safe-proxy";
 import { importSPKI, jwtVerify } from "jose";
+import { deployment } from "@/deployment";
 import { localCaller } from "@/middleware";
 import type { ProviderCredentials } from "@/provider-auth";
 import { SERVED_CLUSTER, servedHost } from "@/test/helpers/clusters";
@@ -120,6 +122,19 @@ for (const [name, status, error, path, request, app] of ownAnswers) {
     assert.equal(forwardApp.calls.length, 0);
   });
 }
+
+it("a mainnet deployment serves mainnet and refuses devnet before credential lookup", async (t) => {
+  t.mock.property(deployment, "allowedClusters", ["mainnet-beta"]);
+  const { send, calls } = createForwardApp(t);
+  const refused = await send("/fireblocks/devnet/v1/vault/accounts/1", {
+    headers: { [SAFE_PROXY_CREDENTIAL_REF_HEADER]: "customer-ref" },
+  });
+  assert.equal(refused.status, 403);
+  assert.deepEqual(await refused.json(), { error: "sdp_safe_proxy_cluster_not_allowed" });
+  assert.equal(calls.length, 0);
+  assert.equal((await send("/privy/mainnet-beta/v1/wallets")).status, 200);
+  assert.equal(calls.length, 1);
+});
 
 it("answers readiness with the revision and commit it was created with, to a request with no caller identity", async (t) => {
   const forwardApp = createForwardApp(t);
@@ -302,7 +317,7 @@ const written = (level: LoggedLine["level"], severity: string, line: Written): L
 };
 const NO_CREDENTIAL = { credential_id: null, credential_version: null } as const;
 
-it("logs the request id, the cluster, the endpoint's pattern, the resource it names and the outcome at its severity, never a path, body, secret or token", async (t) => {
+it("logs the request id, the cluster, the endpoint's pattern, the custody mode, the resource it names and the outcome at its severity, never a path, body, secret or token", async (t) => {
   const forwardApp = createForwardApp(t, {
     answer: () => new Response('{"signed":"resp-body-c63"}'),
     credentials: FAILING_CREDENTIALS,
@@ -326,6 +341,7 @@ it("logs the request id, the cluster, the endpoint's pattern, the resource it na
       provider: "privy",
       cluster: SERVED_CLUSTER,
       endpoint: "POST /v1/wallets/{wallet}/rpc",
+      custody_mode: "managed",
       resource: { wallet: "wallet-d41" },
       ...NO_CREDENTIAL,
       error: null,
@@ -338,6 +354,7 @@ it("logs the request id, the cluster, the endpoint's pattern, the resource it na
       provider: "privy",
       cluster: SERVED_CLUSTER,
       endpoint: "GET /v1/wallets",
+      custody_mode: "managed",
       resource: {},
       ...NO_CREDENTIAL,
       error: "sdp_safe_proxy_caller_not_allowed",
@@ -350,6 +367,7 @@ it("logs the request id, the cluster, the endpoint's pattern, the resource it na
       provider: null,
       cluster: null,
       endpoint: null,
+      custody_mode: null,
       resource: null,
       ...NO_CREDENTIAL,
       error: "sdp_safe_proxy_not_found",
@@ -362,6 +380,7 @@ it("logs the request id, the cluster, the endpoint's pattern, the resource it na
       provider: "fireblocks",
       cluster: SERVED_CLUSTER,
       endpoint: "GET /v1/vault/accounts_paged",
+      custody_mode: "managed",
       resource: {},
       ...NO_CREDENTIAL,
       error: "Error",

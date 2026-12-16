@@ -52,7 +52,6 @@ import { useProjectHref } from "@/lib/use-dashboard-project";
 import {
   earnDetailLine,
   earnProviderLabel,
-  formatIntentAmount,
   formatProviderApy,
   formatTokenValue,
   formatUsd,
@@ -63,7 +62,7 @@ import {
   earnMovementHolding,
   earnMovementKindKey,
   earnMovementStatus,
-  movementAmountSign,
+  formatMovementTickerAmount,
   movementTokenAmount,
 } from "./earn/earn-movement-status";
 import { EarnNeedsYouBlock, useEarnNeedsYouItems } from "./earn/earn-needs-you-block";
@@ -192,7 +191,7 @@ function HeldStrategyRow({ row }: { row: MarketsHeldStrategy }) {
         </span>
         <span className="block truncate text-body text-secondary">{detail}</span>
       </span>
-      <span className="shrink-0 whitespace-nowrap text-field text-primary tabular-nums">
+      <span className="max-w-11/20 shrink-0 text-right text-field text-primary tabular-nums wrap-anywhere">
         {formatTokenValue(row.value, row.tokenMint, locale)}
       </span>
     </>
@@ -350,12 +349,8 @@ function RecentMovementRow({
   const word = t(`DashboardEarn.movementStatus.${status.word}` as const);
   const holding = earnMovementHolding(operation, strategies, positions);
   const name = holding.name ?? t(earnMovementKindKey(operation));
-  // Signed by where the money went; a withdrawal with no token amount yet reads as asked.
-  const token = movementTokenAmount(operation);
-  const mint = token?.mint ?? holding.position?.tokenMint;
-  const amount = token
-    ? `${movementAmountSign(operation)}${formatTokenValue(token.value, token.mint, locale)}`
-    : formatIntentAmount(operation.intent, locale, t);
+  const mint = movementTokenAmount(operation)?.mint ?? holding.position?.tokenMint;
+  const amount = formatMovementTickerAmount(operation, locale, t);
   const time = formatDateTime(locale, timeZone, operation.createdAt);
   return (
     <TableRow className={DASHBOARD_TABLE_ROW_LINK.row}>
@@ -393,7 +388,7 @@ function RecentMovementRow({
         className={cn(
           PAYMENTS_TABLE_CELL,
           MARKETS_MOVEMENT_COLUMNS.amount,
-          "whitespace-nowrap text-primary tabular-nums"
+          "whitespace-normal text-primary tabular-nums wrap-anywhere"
         )}
       >
         {amount}

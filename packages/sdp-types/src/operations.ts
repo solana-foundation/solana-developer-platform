@@ -4,6 +4,18 @@ import { EARN_SWAP_MAX_SLIPPAGE_BPS, EARN_VAULT_WITHDRAWAL_REQUEST_STATUSES } fr
 import { EARN_WITHDRAWAL_SETTLEMENTS } from "./earn-withdrawal-routes";
 import { normalizeDecimalString } from "./idempotency";
 
+/** A tab advertises the optional response fields its operation reader accepts. */
+export const OPERATION_FEATURES_HEADER = "sdp-operation-features";
+export const OPERATION_FEATURES = {
+  custodyDeadline: "custody-deadline",
+} as const satisfies Record<string, Lowercase<string>>;
+
+/** Keep only known, whole tokens in a stable order across the dashboard proxy. */
+export function operationFeatures(header: string | null | undefined) {
+  const requested = new Set(header?.split(",").map((token) => token.trim()));
+  return Object.values(OPERATION_FEATURES).filter((feature) => requested.has(feature));
+}
+
 /** Lifecycle states included in movement history. */
 export const MOVEMENT_OPERATION_STATUSES = [
   "queued",
@@ -84,19 +96,22 @@ export function isSdpProgressOperationStatus(status: OperationStatus): boolean {
   return SDP_PROGRESS_OPERATION_STATUS_SET.has(status);
 }
 
-/** The execution transition path requires a domain resource for these terminal outcomes. */
-export const RESOURCE_REQUIRED_OPERATION_TRANSITION_STATUSES = [
+/** Only these terminal states can carry a delivery, recovery or return of shares. */
+export const SETTLEMENT_OPERATION_STATUSES = [
   "completed",
   "cancelled",
 ] as const satisfies readonly OperationStatus[];
 
-const RESOURCE_REQUIRED_OPERATION_TRANSITION_STATUS_SET = new Set<OperationStatus>(
-  RESOURCE_REQUIRED_OPERATION_TRANSITION_STATUSES
-);
+const SETTLEMENT_OPERATION_STATUS_SET = new Set<OperationStatus>(SETTLEMENT_OPERATION_STATUSES);
+
+/** Whether settlement is possible. The result still has to prove what moved. */
+export function isSettlementOperationStatus(status: OperationStatus): boolean {
+  return SETTLEMENT_OPERATION_STATUS_SET.has(status);
+}
 
 /** Whether an execution transition requires an authoritative domain resource reference. */
 export function operationTransitionRequiresResourceReference(status: OperationStatus): boolean {
-  return RESOURCE_REQUIRED_OPERATION_TRANSITION_STATUS_SET.has(status);
+  return isSettlementOperationStatus(status);
 }
 
 /** Operator recovery may finish a settling release or replay an existing completion. */
@@ -260,12 +275,43 @@ export const OPERATION_NETWORK_FEE_KIND = {
   sponsored: "network_sponsored",
 } as const satisfies Record<string, `network_${string}`>;
 
+/** Optional details from the quote for the reviewed action only. */
+export const operationQuoteDetailsSchema = z.strictObject({
+  providerFee: operationAmountSchema
+    .optional()
+    .describe(
+      'Estimated provider fee for this action in deposit tokens. The deposit includes it or the withdrawal estimate already deducts it. A value of "0" means no provider fee for this action. An omitted field means the fee is unknown. Excludes swap costs, queue discounts, network fees, rent and fees built into the rate.'
+    ),
+  minimumRemainingShares: operationAmountSchema
+    .optional()
+    .describe(
+      "Smallest share balance that clears the selected route's size check at the quoted rate. A smaller positive remainder may be too small to withdraw on this route. This does not guarantee future liquidity."
+    ),
+});
+
+/** Keep optional quote details separate for older strict operation readers. */
+export function splitOperationQuote<T extends z.infer<typeof operationQuoteDetailsSchema>>(
+  input: T
+) {
+  const { providerFee, minimumRemainingShares, ...terms } = input;
+  const details =
+    providerFee === undefined && minimumRemainingShares === undefined
+      ? undefined
+      : { providerFee, minimumRemainingShares };
+  return { terms, details };
+}
+
 /** Quote observations are distinct from enforceable minimums and nullable unknown fees. */
 export const operationTermsSchema = z.strictObject({
+  ...operationQuoteDetailsSchema.shape,
   inputAmount: operationAmountSchema.nullable().optional(),
   description: z.string().min(1).max(512).optional(),
   expiresAt: z.string().datetime().nullable(),
-  estimate: operationAmountSchema.nullable(),
+  estimate: operationAmountSchema
+    .nullable()
+    .describe(
+      "Estimated output of this action at quote time. For a payout, use result.settledAmount once the operation settles."
+    ),
   minimum: operationAmountSchema.nullable(),
   swap: operationSwapTermsSchema.optional(),
   fees: z
@@ -273,7 +319,7 @@ export const operationTermsSchema = z.strictObject({
     .max(32)
     .nullable()
     .describe(
-      "Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available."
+      "Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no network fee quote is available."
     ),
   options: z
     .array(
@@ -450,7 +496,12 @@ export const operationSchema = z.strictObject({
     .describe(
       "When cancellation was requested. Wait for status cancelled before treating it as final."
     ),
-  error: z.strictObject({ code: identifier, message: z.string().min(1).max(2000) }).nullable(),
+  error: z
+    .strictObject({ code: identifier, message: z.string().min(1).max(2000) })
+    .nullable()
+    .describe(
+      "While settling, PROVIDER_SETTLEMENT_MISMATCH means finalized evidence conflicts with the expected delivery. Contact support instead of resubmitting. Missing evidence alone keeps verification pending."
+    ),
   result: z
     .strictObject({
       positionId: identifier,

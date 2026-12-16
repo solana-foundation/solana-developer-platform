@@ -27,7 +27,6 @@ import {
   EARN_DEPOSIT_AVAILABILITY_HINTS,
   earnDepositAvailabilityLabel,
   earnProviderLabel,
-  formatPositionAmount,
   formatProviderApy,
   formatShareAmount,
   formatSignedPositionAmount,
@@ -1225,7 +1224,8 @@ function ApyFact({
 }
 
 const HERO_FIGURE =
-  "flex min-h-11 flex-wrap items-center gap-x-2 text-amount font-medium text-primary tabular-nums";
+  "flex min-h-11 flex-wrap items-center gap-x-2 text-amount font-medium text-primary tabular-nums wrap-anywhere";
+const POSITION_AMOUNT = "min-w-0 tabular-nums wrap-anywhere";
 
 /** Why an amount reads no figure: a value with no mint to name it cannot be read. */
 function mintlessFigure(
@@ -1280,7 +1280,7 @@ function PositionValueFigure({
   }
   return (
     <p className={HERO_FIGURE}>
-      {formatPositionAmount(figure.value, mint, locale, true)}
+      {formatTickerAmount(figure.value, mint, locale, true)}
       <span className="text-quote font-normal text-tertiary">{tokenSymbol(mint)}</span>
     </p>
   );
@@ -1377,7 +1377,7 @@ function StrategyRecordPositionBlock({
             <DepositedFact figure={position.deposited} mint={mint} />
             <RecordFact label={t("DashboardMarkets.strategyRecord.sharesHeld")}>
               {position.shares.kind === "value" ? (
-                <span className="tabular-nums">
+                <span className={POSITION_AMOUNT}>
                   {formatShareAmount(position.shares.value, locale, t)}
                 </span>
               ) : (
@@ -1485,9 +1485,9 @@ function StrategyRecordWallets({
                 >
                   {walletName(wallet.walletId)}
                 </Link>
-                <span className="shrink-0 tabular-nums">
+                <span className="max-w-7/10 shrink-0 text-right tabular-nums wrap-anywhere">
                   {wallet.value.kind === "value" && mint !== undefined ? (
-                    formatPositionAmount(wallet.value.value, mint, locale)
+                    formatTickerAmount(wallet.value.value, mint, locale)
                   ) : (
                     <MissingFigure
                       figure={wallet.value.kind === "value" ? { kind: "unread" } : wallet.value}
@@ -1607,7 +1607,9 @@ function StrategyRecordRequests({
               key={operation.id}
             >
               <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-body text-primary tabular-nums @2xl:col-start-1">
-                {formatMovementTickerAmount(operation, locale, t)}
+                <span className="min-w-0 wrap-anywhere">
+                  {formatMovementTickerAmount(operation, locale, t)}
+                </span>
                 <StatusText className="text-meta" tone={REQUEST_STATE_TONES[state]}>
                   {t(REQUEST_STATE_WORDS[state])}
                 </StatusText>

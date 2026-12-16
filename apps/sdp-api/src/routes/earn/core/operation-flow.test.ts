@@ -16,7 +16,9 @@ import {
   type Operation,
   type OperationWithdrawalRequest,
   operationResponseSchema,
+  operationSchema,
   operationsPageSchema,
+  operationTermsSchema,
 } from "@sdp/types/operations";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
@@ -219,6 +221,7 @@ function openExit(id: EarnWithdrawalRouteId, kind: "direct" | "queued"): Planned
     label: route.label,
     settlement: route.settlement,
     estimatedSeconds: kind === "queued" ? 600 : null,
+    amount: { mint: TOKEN, value: kind === "queued" ? "9.800001" : "9.9" },
     mechanism: id,
   };
   const terms = {
@@ -228,7 +231,9 @@ function openExit(id: EarnWithdrawalRouteId, kind: "direct" | "queued"): Planned
     deadlineSeconds: 120,
   };
   const choice: PreparedStrategyWithdrawalChoice =
-    kind === "queued" ? { id, kind, terms, option } : { id, kind, option };
+    kind === "queued"
+      ? { id, kind, terms, option, minimumRemainingShares: "1" }
+      : { id, kind, option, providerFee: "0.001" };
   return { route, outcome: { status: "open", choice } };
 }
 
@@ -467,6 +472,15 @@ beforeEach(async () => {
     };
     return {
       kind: "built",
+      quote:
+        swap || input.fee?.kind === "provider-executed"
+          ? {
+              sharesOut: "9.2",
+              providerFee: "0.000004",
+              shareDecimals: 6,
+              blockingIssues: [],
+            }
+          : undefined,
       swap,
       built: await createPostgresEarnWalletTransactionsRepository(getDb(binding)).create({
         id: generateEarnWalletTransactionId(),
@@ -2326,7 +2340,7 @@ describe("Earn core operation HTTP flow", () => {
     }
   );
 
-  it("does not price SDP's input message for provider-owned execution", async () => {
+  async function fireblocksDepositBody() {
     const walletId = "cwlt_provider_execution";
     await seedManagedCustodyWallet(getDb(env), {
       organizationId: tenant.org.id,
@@ -2336,15 +2350,17 @@ describe("Earn core operation HTTP flow", () => {
       walletId: "fb_7",
       publicKey: owner,
     });
+    return { strategyId, source: { walletId }, amount: { mint: TOKEN, value: "10" } };
+  }
+
+  it("keeps the vault fee without pricing the custodian's network fee", async () => {
     const operation = await readOperation(
-      await request(
-        "earn/deposit",
-        "POST",
-        { strategyId, source: { walletId }, amount: { mint: TOKEN, value: "10" } },
-        "async-fees"
-      )
+      await request("earn/deposit", "POST", await fireblocksDepositBody(), "async-fees")
     );
-    expect(operation).toMatchObject({ nextAction: { type: "submit" }, terms: { fees: null } });
+    expect(operation).toMatchObject({
+      nextAction: { type: "submit" },
+      terms: { fees: null, providerFee: { mint: TOKEN, value: "0.000004" } },
+    });
     expect(mocks.build.mock.calls[0]?.[1].fee?.kind).toBe("provider-executed");
     expect(clusterRpc.calls.filter(({ method }) => method === "getFeeForMessage")).toHaveLength(0);
   });
@@ -2506,6 +2522,7 @@ describe("Earn core operation HTTP flow", () => {
         intent: { amount },
         terms: {
           inputAmount: amount,
+          providerFee: { mint: TOKEN, value: "0.000004" },
           swap: {
             quotedOutput: { mint: TOKEN, value: "9.99" },
             depositAmount: { mint: TOKEN, value: "9.98" },
@@ -2720,6 +2737,28 @@ describe("Earn core operation HTTP flow", () => {
     });
   });
 
+  it("keeps an explicit zero provider fee when reading back a prepared withdrawal", async () => {
+    const positionId = await seedTokenPosition(TOKEN);
+    mocks.quoteWithdrawal.mockResolvedValueOnce({
+      assetsOut: "9.9",
+      assetDecimals: 6,
+      providerFee: "0",
+      blockingIssues: [],
+    });
+    const response = await request(
+      "earn/withdraw",
+      "POST",
+      { positionId, amount: { kind: "all" } },
+      "zero-provider-fee"
+    );
+    expect(response.status, await response.clone().text()).toBe(202);
+    const prepared = await readOperation(response);
+    const fee = { mint: TOKEN, value: "0" };
+    expect(prepared.terms.providerFee).toEqual(fee);
+    const reread = await readOperation(await request(`operations/${prepared.id}`));
+    expect(reread.terms.providerFee).toEqual(fee);
+  });
+
   it("reports an unreadable withdrawal balance as a retryable provider outage", async () => {
     const positionId = await seedTokenPosition(TOKEN);
     mocks.readPositions.mockRejectedValueOnce(
@@ -2742,8 +2781,15 @@ describe("Earn core operation HTTP flow", () => {
     expect(mocks.withdrawBuild).not.toHaveBeenCalled();
   });
 
-  it("prepares an existing legacy custody position withdrawal and queues it without any inline signer", async () => {
+  async function seedQuotedCustodyWithdrawal() {
     mocks.withdrawalEnabled = true;
+    mocks.quoteWithdrawal.mockResolvedValue({
+      assetsOut: "9.9",
+      providerFee: "0.001",
+      minimumRemainingShares: "0.000936",
+      assetDecimals: 6,
+      blockingIssues: [],
+    });
     const walletId = await seedOperationCustodyWallet("core_operation_existing");
     const positionId = generateEarnPositionId();
     // Legacy rows have the original vault identity and no canonical strategy id.
@@ -2753,6 +2799,123 @@ describe("Earn core operation HTTP flow", () => {
       VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Existing holding', sdp_iso_now())`,
       [positionId, tenant.org.id, tenant.project.id, walletId, VAULT, SHARE, TOKEN]
     );
+    return { positionId, walletId };
+  }
+
+  describe("dashboard operation quotes", () => {
+    // The previous web proxy forwards the response unchanged to a strict reader.
+    const previousOperation = operationSchema.extend({
+      terms: operationTermsSchema.omit({ providerFee: true, minimumRemainingShares: true }),
+    });
+    const previousResponse = operationResponseSchema.extend({ operation: previousOperation });
+    const previousPage = operationsPageSchema.extend({ operations: previousOperation.array() });
+    const quote = {
+      providerFee: { mint: TOKEN, value: "0.001" },
+      minimumRemainingShares: { mint: SHARE, value: "0.000936" },
+    };
+
+    async function dashboard(path: string, write?: { key: string; body: Record<string, unknown> }) {
+      const headers = clerkHeaders(tenant.token, tenant.project.id);
+      if (write) headers["Idempotency-Key"] = write.key;
+      const response = await app.request(
+        `/v1/${path}`,
+        { method: write ? "POST" : "GET", headers, body: JSON.stringify(write?.body) },
+        requestEnv
+      );
+      expect(response.ok, await response.clone().text()).toBe(true);
+      const body: unknown = await response.clone().json();
+      expect(body).not.toHaveProperty("meta.quoteDetails");
+      const data = path.startsWith("operations?") ? previousPage : previousResponse;
+      z.object({ data }).parse(body);
+      return response;
+    }
+
+    it("keeps the previous dashboard readable on deposit and replay without losing the API quote", async () => {
+      const write = { key: "dashboard-deposit", body: await fireblocksDepositBody() };
+      const prepared = await readOperation(await dashboard("earn/deposit", write));
+      const api = await readOperation(await request(`operations/${prepared.id}`));
+      expect(api).toEqual({
+        ...prepared,
+        terms: { ...prepared.terms, providerFee: { mint: TOKEN, value: "0.000004" } },
+      });
+      const replay = await dashboard("earn/deposit", write);
+      expect(replay.headers.get("Idempotent-Replayed")).toBe("true");
+      expect(await readOperation(replay)).toEqual(prepared);
+      expect(mocks.build).toHaveBeenCalledOnce();
+    });
+
+    it("protects old tabs on withdrawal, detail, history and domain replay", async () => {
+      const { positionId } = await seedQuotedCustodyWithdrawal();
+      const write = {
+        key: "dashboard-prepare",
+        body: { positionId, amount: { kind: "shares", value: "10" } },
+      };
+      const prepared = await readOperation(await dashboard("earn/withdraw", write));
+      expect(prepared.terms.estimate).toEqual({ mint: TOKEN, value: "9.9" });
+      const quoted = { ...prepared, terms: { ...prepared.terms, ...quote } };
+      expect(await readOperation(await request(`operations/${prepared.id}`))).toEqual(quoted);
+      const apiPage = await request(`operations?operationIds=${prepared.id}`);
+      expect(
+        z.object({ data: operationsPageSchema }).parse(await apiPage.json()).data.operations
+      ).toEqual([quoted]);
+      const detail = await dashboard(`operations/${prepared.id}`);
+      expect(detail.headers.get("Vary")?.toLowerCase()).toContain("sdp-operation-features");
+      expect(await readOperation(detail)).toEqual(prepared);
+      const page = await dashboard(`operations?operationIds=${prepared.id}`);
+      expect(
+        z.object({ data: operationsPageSchema }).parse(await page.json()).data.operations
+      ).toEqual([prepared]);
+      await expireIdempotencyKey(write.key);
+      const recovered = await dashboard("earn/withdraw", write);
+      expect(recovered.headers.get("Idempotent-Replayed")).toBe("true");
+      expect(await readOperation(recovered)).toEqual(prepared);
+      expect(mocks.withdrawBuild).toHaveBeenCalledOnce();
+    });
+
+    it.each(["submit", "cancel"])(
+      "keeps the original terms through refresh, %s and retries",
+      async (action) => {
+        const { positionId } = await seedQuotedCustodyWithdrawal();
+        async function mutate(path: string, key: string, body: Record<string, unknown>) {
+          const write = { key, body };
+          const current = await readOperation(await dashboard(path, write));
+          // A previous API revision can replay the stored answer verbatim after rollback.
+          const stored = z
+            .object({ response_body: z.string() })
+            .parse(
+              await getDb(env).queryOne(
+                "SELECT response_body FROM idempotency_keys WHERE idempotency_key = ?",
+                [key]
+              )
+            );
+          const snapshot = z
+            .object({ data: previousResponse })
+            .parse(JSON.parse(stored.response_body));
+          expect(snapshot.data.operation).toEqual(current);
+          const replay = await dashboard(path, write);
+          expect(replay.headers.get("Idempotent-Replayed")).toBe("true");
+          expect(await readOperation(replay)).toEqual(current);
+          return current;
+        }
+
+        const prepared = await mutate("earn/withdraw", "prepare", {
+          positionId,
+          amount: { kind: "shares", value: "10" },
+        });
+        const path = `operations/${prepared.id}`;
+        const refreshed = await mutate(`${path}/refresh`, "refresh", {
+          actionId: prepared.actionId,
+          version: prepared.version,
+        });
+        const reviewed = { actionId: refreshed.actionId, version: refreshed.version };
+        await mutate(`${path}/${action}`, action, action === "submit" ? reviewed : {});
+        expect(mocks.withdrawBuild).toHaveBeenCalledTimes(2);
+      }
+    );
+  });
+
+  it("prepares an existing legacy custody position withdrawal and queues it without any inline signer", async () => {
+    const { positionId, walletId } = await seedQuotedCustodyWithdrawal();
     const prepared = await request(
       "earn/withdraw",
       "POST",
@@ -2768,6 +2931,8 @@ describe("Earn core operation HTTP flow", () => {
       intent: { positionId },
       terms: {
         estimate: { mint: TOKEN, value: "9.9" },
+        providerFee: { mint: TOKEN, value: "0.001" },
+        minimumRemainingShares: { mint: SHARE, value: "0.000936" },
         fees: [{ kind: OPERATION_NETWORK_FEE_KIND.wallet, mint: SOL_MINT, value: "0.000005001" }],
       },
     });
@@ -3200,7 +3365,13 @@ describe("Earn core operation HTTP flow", () => {
       terms: { selectedOptionId: "solver_queue", estimate: { mint: TOKEN, value: "9.8" } },
       buildRef: { kind: "earn.queued_transaction", id: "queued_build" },
     });
-    expect(switched.terms.options.map((option) => option.id)).toEqual(["solver_queue", "direct"]);
+    expect(operation.terms.providerFee).toEqual({ mint: TOKEN, value: "0.001" });
+    expect(switched.terms.providerFee).toBeUndefined();
+    expect(switched.terms.minimumRemainingShares).toEqual({ mint: SHARE, value: "1" });
+    expect(switched.terms.options).toMatchObject([
+      { id: "solver_queue", amount: { mint: TOKEN, value: "9.8" } },
+      { id: "direct", amount: { mint: TOKEN, value: "9.9" } },
+    ]);
     expect(mocks.queuedBuild).toHaveBeenCalledTimes(1);
 
     const selected = await request(
