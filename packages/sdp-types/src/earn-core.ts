@@ -96,6 +96,12 @@ export interface EarnCorePosition extends Omit<EarnVaultPosition, "custodyWallet
   earned: string | null;
   /** Slot floor for refreshing the funding balance alongside this holding. */
   balanceReadContext?: EarnVaultPositionsPage["balanceReadContext"];
+  /**
+   * Detail reads only. The stablecoin to suggest as a withdrawal's `payoutMint`: the one
+   * every recorded deposit into this holding was swapped from. Null when deposits used the
+   * deposit token, mixed tokens, or a funding token SDP has no record of.
+   */
+  suggestedPayoutMint?: string | null;
 }
 
 /** One deposit token's totals, with the ledger figures behind earned yield. */

@@ -80,6 +80,31 @@ export function earnSwapSourceTokens(cluster: SolanaCluster): EarnSwapSourceToke
  * silently is not a service.
  */
 export const EARN_SWAP_DEFAULT_SLIPPAGE_BPS = 2;
+
+/**
+ * The payout token to suggest for a withdrawal: the one stablecoin every recorded deposit
+ * was swapped from. Null when there are no deposits, when any deposit's funding token is
+ * unknown, when deposits used more than one token or the deposit token itself, or when the
+ * token is not a supported swap stablecoin on this cluster. The caller then pays out in
+ * the deposit token and lets the user choose.
+ */
+export function suggestedEarnPayoutMint(
+  fundingMints: readonly (string | null)[],
+  depositMint: string,
+  cluster: SolanaCluster
+): string | null {
+  const [first, ...rest] = fundingMints;
+  if (first == null || first === depositMint) return null;
+  if (rest.some((mint) => mint !== first)) return null;
+  return earnSwapSourceTokens(cluster).some((token) => token.mint === first) ? first : null;
+}
+
+/**
+ * `details.reason` of the 400 a withdrawal answers when it can't pay out in the requested
+ * stablecoin. `details.cause` says why: `no_route`, `too_large`, `delayed_route` or
+ * `unsupported`. The same withdrawal in the deposit token still works.
+ */
+export const EARN_PAYOUT_SWAP_UNAVAILABLE = "payout_swap_unavailable";
 export const EARN_SWAP_MAX_SLIPPAGE_BPS = 500;
 
 export const EARN_STRATEGY_SOURCE_KINDS = ["defi", "rwa"] as const;

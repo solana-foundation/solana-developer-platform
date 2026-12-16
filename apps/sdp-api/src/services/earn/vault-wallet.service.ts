@@ -6,6 +6,7 @@ import {
 import { notImplemented } from "@sdp/earn/errors";
 import type { EarnVaultDepositQuote, EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
+import { EARN_PAYOUT_SWAP_UNAVAILABLE } from "@sdp/types/earn";
 import {
   type EarnProviderId,
   earnDepositSlippagePolicy,
@@ -35,6 +36,7 @@ import type { Env } from "@/types/env";
 import { assertVaultDepositEligible, depositIneligible } from "./deposit-eligibility";
 import { resolveVaultDirectClient, resolveVaultWithdrawClient } from "./execution-registry";
 import {
+  appendSwapLegToVaultPlan,
   bufferedComputeUnitLimit,
   COMPACT_SWAP_ROUTE,
   fetchJupiterSwapLeg,
@@ -672,12 +674,43 @@ export type WalletWithdrawalBuildInput = WalletBuildContext & {
   shares: string;
   /** Minimum deposit-token amount the exit may return. */
   minAmountOut?: string;
+  /**
+   * Pay out in another stablecoin: an ExactIn swap after the exit, in the same
+   * transaction. `inputAmount` is in deposit-token units and must not exceed what the exit
+   * is guaranteed to pay, or the transaction fails.
+   */
+  payoutSwap?: { mint: string; inputAmount: string; slippageBps: number };
 };
+
+/** A built exit, with the payout swap leg its transaction carries, when it has one. */
+export type WalletWithdrawalBuildResult = WalletBuiltTransaction & {
+  payoutSwap?: JupiterSwapLeg;
+};
+
+/** The 400 for a payout swap SDP can't add; the withdrawal in the deposit token still works. */
+export function payoutSwapUnavailable(
+  cause: "no_route" | "too_large" | "delayed_route" | "unsupported",
+  payoutMint: string,
+  depositTokenMint: string
+): AppError {
+  const message = {
+    no_route: "No supported swap route can pay this withdrawal in the chosen token.",
+    too_large: "This withdrawal and its payout swap can't fit in one Solana transaction.",
+    delayed_route: "This route pays out later, so it can't swap the payout.",
+    unsupported: "Payout swaps run on Mainnet instant routes, into a supported stablecoin.",
+  }[cause];
+  return badRequest(`${message} Withdraw in the strategy's deposit token instead.`, {
+    reason: EARN_PAYOUT_SWAP_UNAVAILABLE,
+    cause,
+    payoutMint,
+    depositTokenMint,
+  });
+}
 
 export async function buildWalletWithdrawalTransaction(
   env: Env,
   input: WalletWithdrawalBuildInput
-): Promise<WalletBuiltTransaction> {
+): Promise<WalletWithdrawalBuildResult> {
   const deadline = createVaultDeadline();
   // Capability is the ONLY provider-shaped refusal on this path (ADR 0002 exit
   // safety): no Earn shelf, no entitlement, no availability, no catalogue.
@@ -703,7 +736,33 @@ export async function buildWalletWithdrawalTransaction(
   const fee = preparedStrategyFee(input, feePayer);
   const rentPayer = vaultRentPayer(fee);
 
-  const buildPlan = async (compactMemo = false): Promise<EarnVaultTransactionPlan> => {
+  const sponsored = fee.kind === "sponsored";
+  const payoutSwap = input.payoutSwap;
+  // The swap leg the current plan carries, refetched with each route width.
+  let swapLeg: JupiterSwapLeg | undefined;
+
+  const buildSwap = async (compact: boolean): Promise<JupiterSwapLeg | undefined> => {
+    if (payoutSwap === undefined) return undefined;
+    try {
+      return await fetchJupiterSwapLeg(env, deadline, {
+        inputMint: input.tokenMint,
+        outputMint: payoutSwap.mint,
+        sourceAmount: payoutSwap.inputAmount,
+        owner: input.ownerAddress,
+        payer: rentPayer,
+        sponsored,
+        slippageBps: payoutSwap.slippageBps,
+        ...(compact ? COMPACT_SWAP_ROUTE : undefined),
+      });
+    } catch (error) {
+      if (error instanceof AppError && error.details?.reason === "swap_route_unavailable")
+        throw payoutSwapUnavailable("no_route", payoutSwap.mint, input.tokenMint);
+      throw error;
+    }
+  };
+
+  const buildPlan = async (compact = false): Promise<EarnVaultTransactionPlan> => {
+    swapLeg = await buildSwap(compact);
     try {
       if (
         input.redemptionMode !== undefined &&
@@ -720,9 +779,11 @@ export async function buildWalletWithdrawalTransaction(
         ...(rentPayer === undefined ? {} : { rentPayer }),
         ...(rentRefundTo === undefined ? {} : { rentRefundTo }),
       });
-      return appendVaultRequestMemo(built, "strategy-withdrawal", transactionId, {
-        compact: compactMemo,
-      });
+      const composed =
+        swapLeg === undefined
+          ? built
+          : appendSwapLegToVaultPlan(built, swapLeg, { includeFallbackTable: compact });
+      return appendVaultRequestMemo(composed, "strategy-withdrawal", transactionId, { compact });
     } catch (error) {
       rethrowProviderBuildFailure(error, "wallet withdrawal");
     }
@@ -749,55 +810,92 @@ export async function buildWalletWithdrawalTransaction(
   }
   requireAcceptedWithdrawalPlan(plan, input);
 
+  const refuseSimulation = (simulation: VaultSimulationFailure): never => {
+    getLogger().error(
+      { error: simulation.error, raw: simulation.raw, logs: simulation.logs.slice(-5) },
+      "wallet withdrawal: simulation failed"
+    );
+    if (simulation.fault === "caller" && ranTokenAccountShort(simulation.logs))
+      throw new WithdrawalTokenShortfall(
+        `Vault withdrawal simulation failed: ${simulation.error}`,
+        rawSimulationDetails(simulation.raw)
+      );
+    throwSimulationRefusal("Vault withdrawal simulation failed", simulation);
+  };
+
   const simulateAndCompile = async () => {
+    // A payout swap carries a locally derived compute-unit limit, as a swap-funded
+    // deposit does: probe at the maximum, then pin the buffered consumption.
+    let swapProbe: VaultSimulationReads | undefined;
+    if (swapLeg !== undefined) {
+      const probe = await simulateVaultPlan({
+        deadline,
+        expectedAssetIdentity,
+        plan: withComputeUnitLimit(plan, MAX_COMPUTE_UNIT_LIMIT),
+        owner: address(input.ownerAddress),
+        fee,
+      });
+      if (!probe.ok) refuseSimulation(probe);
+      else {
+        const { lookupTables, blockhash, lastValidBlockHeight } = probe.prepared;
+        swapProbe = { lookupTables, blockhash, lastValidBlockHeight };
+        plan = withComputeUnitLimit(plan, bufferedComputeUnitLimit(probe.unitsConsumed));
+      }
+    }
     const simulation = await simulateVaultPlan({
       deadline,
       expectedAssetIdentity,
       plan,
       owner: address(input.ownerAddress),
       fee,
+      swapProbe,
+      sponsoredSwapPrograms:
+        swapLeg !== undefined && sponsored ? client.sponsoredPrograms(cluster) : undefined,
     });
-    if (!simulation.ok) {
-      getLogger().error(
-        { error: simulation.error, raw: simulation.raw, logs: simulation.logs.slice(-5) },
-        "wallet withdrawal: simulation failed"
-      );
-      if (simulation.fault === "caller" && ranTokenAccountShort(simulation.logs))
-        throw new WithdrawalTokenShortfall(
-          `Vault withdrawal simulation failed: ${simulation.error}`,
-          rawSimulationDetails(simulation.raw)
-        );
-      throwSimulationRefusal("Vault withdrawal simulation failed", simulation);
-    }
-
-    return compileUnsignedVaultTransaction({
-      deadline,
-      expectedAssetIdentity,
-      plan,
-      owner: address(input.ownerAddress),
-      feePayer: rentPayer,
-      prepared: simulation.prepared,
-    });
+    if (!simulation.ok) refuseSimulation(simulation);
+    else
+      return compileUnsignedVaultTransaction({
+        deadline,
+        expectedAssetIdentity,
+        plan,
+        owner: address(input.ownerAddress),
+        feePayer: rentPayer,
+        prepared: simulation.prepared,
+      });
+    throw internalError("Unreachable withdrawal simulation outcome");
   };
+
+  // Kit may reject a wide swap route at the account limit before the packet check.
+  const tooLarge = (error: unknown) =>
+    error instanceof VaultTransactionTooLargeError ||
+    (payoutSwap !== undefined &&
+      (isSolanaError(error, SOLANA_ERROR__TRANSACTION__TOO_MANY_ACCOUNT_ADDRESSES) ||
+        error instanceof JupiterIntermediateAtaRequiredError));
 
   let unsigned: UnsignedVaultTransaction;
   try {
     unsigned = await simulateAndCompile();
   } catch (error) {
-    if (!(error instanceof VaultTransactionTooLargeError)) {
+    if (!tooLarge(error)) {
       throw error;
     }
-    plan = await buildPlan(true);
-    requireAcceptedWithdrawalPlan(plan, input);
     try {
+      plan = await buildPlan(true);
+      requireAcceptedWithdrawalPlan(plan, input);
       unsigned = await simulateAndCompile();
     } catch (compactError) {
-      if (!(compactError instanceof VaultTransactionTooLargeError)) throw compactError;
+      if (!tooLarge(compactError)) throw compactError;
+      if (payoutSwap !== undefined)
+        throw payoutSwapUnavailable(
+          compactError instanceof JupiterIntermediateAtaRequiredError ? "no_route" : "too_large",
+          payoutSwap.mint,
+          input.tokenMint
+        );
       throw withdrawalTooLargeRefusal(fee);
     }
   }
 
-  return createPostgresEarnWalletTransactionsRepository(getDb(env)).create({
+  const built = await createPostgresEarnWalletTransactionsRepository(getDb(env)).create({
     id: transactionId,
     organizationId: input.organizationId,
     projectId: input.projectId,
@@ -825,11 +923,16 @@ export async function buildWalletWithdrawalTransaction(
     feePayer: rentPayer ?? null,
     // Same planning claim as the deposit build; this is not execution evidence.
     shareAtaRentFunder: plan.createsShareAccount === true ? (rentPayer ?? null) : null,
+    payoutSwap:
+      swapLeg === undefined || payoutSwap === undefined
+        ? null
+        : { mint: payoutSwap.mint, input: swapLeg.sourceAmount },
     unsignedTransaction: Buffer.from(unsigned.bytes).toString("base64"),
     lastValidBlockHeight: unsigned.lastValidBlockHeight,
     createdBy: input.userId ?? null,
     initiatedByKeyId: input.apiKeyId ?? null,
   });
+  return swapLeg === undefined ? built : { ...built, payoutSwap: swapLeg };
 }
 
 export interface VerifiedSignedWalletTransaction {

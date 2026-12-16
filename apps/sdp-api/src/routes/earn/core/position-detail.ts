@@ -1,5 +1,5 @@
 import { currentClusterScope } from "@sdp/rpc/scope";
-import { isEarnVaultHoldingEmpty } from "@sdp/types/earn";
+import { isEarnVaultHoldingEmpty, suggestedEarnPayoutMint } from "@sdp/types/earn";
 import type { EarnCorePosition } from "@sdp/types/earn-core";
 import { normalizeNullableStoredTimestamp } from "@sdp/types/timestamps";
 import { isAddress } from "@solana/kit";
@@ -11,6 +11,7 @@ import {
   type EarnMovementsRepository,
   type EarnReadablePositionRow,
 } from "@/db/repositories/earn-movements.repository";
+import { createOperationsRepository } from "@/db/repositories/operations.repository";
 import { getAuth, requireProjectId } from "@/lib/auth";
 import { internalError, notFound, providerUnavailable } from "@/lib/errors";
 import { success } from "@/lib/response";
@@ -68,6 +69,9 @@ async function readPersistedClosure(
   });
   return { ...holding, closedAt: normalizeNullableStoredTimestamp(current?.closed_at ?? null) };
 }
+
+/** Deposits read to suggest a payout token; a longer history keeps its newest. */
+const DEPOSIT_FUNDING_READ_LIMIT = 50;
 
 /** Read one authorized holding without scanning its owner's other positions. */
 export async function readEarnPosition(
@@ -179,6 +183,19 @@ export async function readEarnPosition(
     strategyIds: earnStrategyIdsByInstrument(strategies),
     principal: settledPrincipalOf(principals, row.id),
   });
+  if (!discovered && row.token_mint !== null) {
+    const fundingMints = await createOperationsRepository(getDb(c.env)).readDepositFundingMints({
+      organizationId: row.organization_id,
+      environment: row.environment,
+      positionId: row.id,
+      limit: DEPOSIT_FUNDING_READ_LIMIT,
+    });
+    position.suggestedPayoutMint = suggestedEarnPayoutMint(
+      fundingMints,
+      row.token_mint,
+      currentClusterScope().cluster
+    );
+  }
   if (balanceContext) {
     position.balanceReadContext = {
       afterMovementIds: balanceContext.afterMovementIds,

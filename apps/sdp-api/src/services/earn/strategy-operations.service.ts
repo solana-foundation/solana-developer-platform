@@ -344,6 +344,14 @@ function projectMovementOperation(
         movement.token_amount_settled !== null && position.token_mint !== null
           ? { mint: position.token_mint, value: movement.token_amount_settled }
           : null,
+      ...(movement.payout_swap_mint == null
+        ? {}
+        : {
+            settledPayout:
+              movement.payout_swap_settled == null
+                ? null
+                : { mint: movement.payout_swap_mint, value: movement.payout_swap_settled },
+          }),
       settlementOutcome: status === "completed" ? "delivered" : null,
     },
   };

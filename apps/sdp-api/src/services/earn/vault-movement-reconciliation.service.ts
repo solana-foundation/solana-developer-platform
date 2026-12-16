@@ -14,7 +14,7 @@ import {
   type SolanaRpc,
   tokenBalanceEvidence,
 } from "@sdp/rpc/solana";
-import { formatDecimalAmount, isDecimalString } from "@sdp/solana/amount";
+import { formatDecimalAmount, isDecimalString, parseTokenAmount } from "@sdp/solana/amount";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { EARN_TERMINAL_MOVEMENT_STATUSES, isEarnVaultHoldingEmpty } from "@sdp/types/earn";
 import {
@@ -877,7 +877,7 @@ async function settleMovement(
           positionId: movement.position_id,
         })
       : null;
-  const tokenAmountSettled =
+  const payout =
     position && movement.direction === "withdrawal"
       ? await observeWithdrawalPayout(chain, movement, position)
       : null;
@@ -893,7 +893,12 @@ async function settleMovement(
     toStatus: "finalized",
     confirmedAt: observedAt,
     settledAt: observedAt,
-    ...(movement.direction === "withdrawal" ? { tokenAmountSettled } : {}),
+    ...(movement.direction === "withdrawal"
+      ? {
+          tokenAmountSettled: payout?.tokenAmountSettled ?? null,
+          payoutSwapSettled: payout?.payoutSwapSettled ?? null,
+        }
+      : {}),
     ...(depositReceipt ? { depositReceipt } : {}),
   });
   // Bounded observation leaves empty-position closure to the next hydrated
@@ -1017,6 +1022,12 @@ function withdrawalReceiver(movement: EarnMovementRow): string | null {
  * balances conflict, the account changes owner or mint, the receiving wallet
  * has no positive credit, or the RPC fails. Never estimated.
  */
+/** A withdrawal's observed payout: the deposit token, and a payout swap's delivery. */
+interface WithdrawalPayout {
+  tokenAmountSettled: string;
+  payoutSwapSettled?: string | null;
+}
+
 async function observeWithdrawalPayout(
   {
     rpc,
@@ -1025,7 +1036,7 @@ async function observeWithdrawalPayout(
   }: Pick<ChainObservation, "rpc" | "receipt" | "observationTimeoutMs">,
   movement: EarnMovementRow,
   position: EarnPositionRow
-): Promise<string | null> {
+): Promise<WithdrawalPayout | null> {
   const receiver = withdrawalReceiver(movement);
   const tokenMint = position.token_mint;
   if (!movement.signature || !receiver || !tokenMint) return null;
@@ -1047,8 +1058,28 @@ async function observeWithdrawalPayout(
       return null;
     }
     const { delta } = evidence;
-    if (!delta || delta.baseUnits <= 0n) return null;
-    return formatDecimalAmount(delta.baseUnits, delta.decimals);
+    if (!delta) return null;
+    if (movement.payout_swap_mint == null || movement.payout_swap_input == null) {
+      if (delta.baseUnits <= 0n) return null;
+      return { tokenAmountSettled: formatDecimalAmount(delta.baseUnits, delta.decimals) };
+    }
+    // The payout swap spent its fixed input inside this transaction, so the receiver's
+    // deposit-token change is only what the exit paid above it (0310).
+    const withdrawn =
+      delta.baseUnits + parseTokenAmount(movement.payout_swap_input, delta.decimals);
+    if (delta.baseUnits < 0n || withdrawn <= 0n) return null;
+    const payout = tokenBalanceEvidence(transaction, {
+      mint: movement.payout_swap_mint,
+      owner: receiver,
+    });
+    const delivered = "reason" in payout ? null : payout.delta;
+    return {
+      tokenAmountSettled: formatDecimalAmount(withdrawn, delta.decimals),
+      payoutSwapSettled:
+        delivered && delivered.baseUnits > 0n
+          ? formatDecimalAmount(delivered.baseUnits, delivered.decimals)
+          : null,
+    };
   } catch (error) {
     getLogger().warn(
       { movementId: movement.id, signature: movement.signature, error: errorMessage(error) },
@@ -1189,7 +1220,8 @@ export async function repairUnvaluedWithdrawalPayouts(
       const recorded = await ledger.recordWithdrawalPayout({
         movementId: movement.id,
         organizationId: movement.organization_id,
-        tokenAmountSettled: payout,
+        tokenAmountSettled: payout.tokenAmountSettled,
+        payoutSwapSettled: payout.payoutSwapSettled ?? null,
       });
       if (recorded) stats.repaired += 1;
     } catch (error) {

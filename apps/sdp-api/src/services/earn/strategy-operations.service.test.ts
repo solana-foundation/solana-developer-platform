@@ -321,7 +321,7 @@ beforeEach(async () => {
     fee_mode: "wallet",
     last_valid_block_height: "100",
     movement: "earn.deposit",
-    swapFundedDeposit: false,
+    swapLeg: false,
   };
   claim = {
     operation: operation(),

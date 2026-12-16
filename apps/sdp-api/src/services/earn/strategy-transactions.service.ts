@@ -73,7 +73,7 @@ export type PreparedStrategySigningTarget = Pick<
   | "fee_payer"
 > & {
   movement: MovementOf<"earn">;
-  swapFundedDeposit: boolean;
+  swapLeg: boolean;
   mechanism?: EarnVaultWithdrawalMechanism;
 };
 
@@ -159,7 +159,7 @@ export async function sponsorPreparedStrategyTransaction(
     deadline,
     movement: built.movement,
     provider: findEarnProviderId(built.provider),
-    swapFundedDeposit: built.swapFundedDeposit,
+    swapLeg: built.swapLeg,
   });
   if (fee.kind !== "sponsored" || fee.sponsor !== built.fee_payer) {
     throw conflict("Prepared strategy sponsorship changed; refresh before signing");
@@ -375,6 +375,19 @@ export async function submitPreparedStrategyTransaction(
               custodyWalletId,
               walletAddress: built.owner_address,
             });
+      if (built.payout_swap_mint != null && built.payout_swap_input != null) {
+        await ledger.attachPayoutSwap({
+          movementId: recorded.movement.id,
+          organizationId: input.organizationId,
+          mint: built.payout_swap_mint,
+          input: built.payout_swap_input,
+        });
+        recorded.movement = {
+          ...recorded.movement,
+          payout_swap_mint: built.payout_swap_mint,
+          payout_swap_input: built.payout_swap_input,
+        };
+      }
     }
     if (locked.movement_id !== null && locked.movement_id !== recorded.movement.id) {
       throw conflict("Prepared strategy transaction was already consumed");

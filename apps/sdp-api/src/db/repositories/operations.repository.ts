@@ -21,6 +21,7 @@ import {
   type OperationTerms,
   operationIntentSchema,
   operationNextActionSchema,
+  operationPayoutTermsSchema,
   operationProposalBindingSchema,
   operationQuoteDetailsSchema,
   operationReferenceSchema,
@@ -181,8 +182,8 @@ function reviewTermsForWrite(input: OperationTerms) {
   const { terms: withSwap, details } = splitOperationQuote(
     operationTermsForWriteSchema.parse(input)
   );
-  const { swap, ...terms } = withSwap;
-  return { swap, details, terms };
+  const { swap, payout, ...terms } = withSwap;
+  return { swap, payout, details, terms };
 }
 
 const operationNextActionForWriteSchema = operationNextActionSchema.transform((action) =>
@@ -237,6 +238,9 @@ const rowSchema = z.object({
     .strictObject({ actionId: z.string(), details: operationQuoteDetailsSchema })
     .nullable(),
   swap_terms: z.strictObject({ actionId: z.string(), swap: operationSwapTermsSchema }).nullable(),
+  payout_terms: z
+    .strictObject({ actionId: z.string(), payout: operationPayoutTermsSchema })
+    .nullable(),
   build_ref: operationReferenceSchema.nullable(),
   resource_ref: operationReferenceSchema.nullable(),
   error: operationSchema.shape.error,
@@ -271,7 +275,7 @@ const attemptRowSchema = z.object({
 // Keep prepared SELECT and RETURNING result types stable during additive migrations.
 const OPERATION_COLUMNS = `id, organization_id, project_id, environment, kind, status,
   intent, source, principal, action_principal, request_key, fingerprint, action_id,
-  action_version, action_purpose, next_action, terms, swap_terms, quote_details, build_ref, resource_ref,
+  action_version, action_purpose, next_action, terms, swap_terms, payout_terms, quote_details, build_ref, resource_ref,
   error, cancel_requested_at, claim_token, fence, created_at, updated_at,
   sdp_format_timestamp(claim_until) AS claim_until,
   EXISTS (SELECT 1 FROM operation_attempts attempt
@@ -379,6 +383,7 @@ function parseRecord(value: unknown): OperationRecord {
     terms: {
       ...terms,
       swap: row.swap_terms?.actionId === row.action_id ? row.swap_terms.swap : undefined,
+      payout: row.payout_terms?.actionId === row.action_id ? row.payout_terms.payout : undefined,
     },
     buildRef: row.build_ref,
     resourceRef: row.resource_ref,
@@ -650,6 +655,42 @@ export function createOperationsRepository(db: DatabaseClient) {
   return {
     get: (scope: OperationScope, id: string) => read(db, scope, id, false),
 
+    /**
+     * The token each finalized deposit into a position was funded with, newest first: the
+     * operation's `amount.mint`, or null for a deposit no operation records (older routes,
+     * split swaps, discovered holdings). Movement, attempt and operation join by key, so
+     * RLS never walks the project's history.
+     */
+    async readDepositFundingMints(input: {
+      organizationId: string;
+      environment: SdpEnvironment;
+      positionId: string;
+      limit: number;
+    }): Promise<(string | null)[]> {
+      const rows = await db.queryMany<{ mint: string | null }>(
+        `SELECT operation.intent -> 'amount' ->> 'mint' AS mint
+           FROM earn_movements movement
+           LEFT JOIN operation_attempts attempt
+             ON attempt.id = movement.request_id
+            AND attempt.organization_id = movement.organization_id
+            AND attempt.project_id = movement.project_id
+            AND attempt.environment = movement.environment
+           LEFT JOIN operations operation
+             ON operation.id = attempt.operation_id
+            AND operation.organization_id = attempt.organization_id
+            AND operation.project_id = attempt.project_id
+            AND operation.environment = attempt.environment
+            AND operation.kind = 'earn.deposit'
+          WHERE movement.organization_id = ? AND movement.environment = ?
+            AND movement.position_id = ? AND movement.direction = 'deposit'
+            AND movement.status = 'finalized'
+          ORDER BY movement.created_at DESC, movement.id DESC
+          LIMIT ?`,
+        [input.organizationId, input.environment, input.positionId, input.limit]
+      );
+      return rows.map((row) => row.mint);
+    },
+
     /** Read usage on the same connection as admission when a transaction is provided. */
     async readProjectedPartnerDepositVolume(
       input: PartnerDepositVolumeInput,
@@ -707,7 +748,7 @@ export function createOperationsRepository(db: DatabaseClient) {
         throw conflict("Deposit source does not match its authorized operation source");
       const principal = moneyPrincipalSchema.parse(input.principal);
       const nextAction = operationNextActionForWriteSchema.parse(input.prepared.nextAction);
-      const { swap, details, terms } = reviewTermsForWrite(input.prepared.terms);
+      const { swap, payout, details, terms } = reviewTermsForWrite(input.prepared.terms);
       const buildRef = operationReferenceSchema.nullable().parse(input.prepared.buildRef);
       // The caller checks the fingerprint (`answerFromRecord`).
       function replay(record: OperationRecord) {
@@ -730,8 +771,8 @@ export function createOperationsRepository(db: DatabaseClient) {
         const actionId = `opa_${randomUUID()}`;
         const row = await tx.queryOne(
           `INSERT INTO operations (id, organization_id, project_id, environment, kind, status,
-             intent, source, principal, action_principal, request_key, fingerprint, action_id, next_action, terms, swap_terms, quote_details, build_ref, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, 'prepared', ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb,
+             intent, source, principal, action_principal, request_key, fingerprint, action_id, next_action, terms, swap_terms, payout_terms, quote_details, build_ref, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'prepared', ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb,
              ${insertedAt}, ${insertedAt})
            ON CONFLICT ON CONSTRAINT operations_request_unique DO NOTHING RETURNING ${OPERATION_COLUMNS}`,
           [
@@ -748,6 +789,7 @@ export function createOperationsRepository(db: DatabaseClient) {
             JSON.stringify(nextAction),
             JSON.stringify(terms),
             sqlJson(swap === undefined ? null : { actionId, swap }),
+            sqlJson(payout === undefined ? null : { actionId, payout }),
             sqlJson(details === undefined ? null : { actionId, details }),
             sqlJson(buildRef),
           ]
@@ -1449,7 +1491,7 @@ export function createOperationsRepository(db: DatabaseClient) {
       actionPrincipal?: MoneyPrincipal
     ): Promise<Operation> {
       const nextAction = operationNextActionForWriteSchema.parse(prepared.nextAction);
-      const { swap, details, terms } = reviewTermsForWrite(prepared.terms);
+      const { swap, payout, details, terms } = reviewTermsForWrite(prepared.terms);
       const buildRef = operationReferenceSchema.nullable().parse(prepared.buildRef);
       return db.transaction(async (tx) => {
         const row = await requireRecord(tx, scope, id, true);
@@ -1475,7 +1517,7 @@ export function createOperationsRepository(db: DatabaseClient) {
         const updated = await tx.queryOne(
           `UPDATE operations SET action_id = ?, action_version = action_version + 1, action_purpose = ?,
              status = 'prepared', next_action = ?::jsonb, terms = ?::jsonb, swap_terms = ?::jsonb,
-             quote_details = ?::jsonb, build_ref = ?::jsonb,
+             payout_terms = ?::jsonb, quote_details = ?::jsonb, build_ref = ?::jsonb,
              action_principal = ?::jsonb, resource_ref = NULL, error = NULL,
              claim_token = NULL, claim_until = NULL, updated_at = sdp_iso_now()
            WHERE id = ? AND ${scopeSql} AND action_id = ? AND action_version = ? RETURNING ${OPERATION_COLUMNS}`,
@@ -1485,6 +1527,7 @@ export function createOperationsRepository(db: DatabaseClient) {
             JSON.stringify(nextAction),
             JSON.stringify(terms),
             sqlJson(swap === undefined ? null : { actionId, swap }),
+            sqlJson(payout === undefined ? null : { actionId, payout }),
             sqlJson(details === undefined ? null : { actionId, details }),
             sqlJson(buildRef),
             JSON.stringify(principal),

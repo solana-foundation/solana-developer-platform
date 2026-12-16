@@ -5,7 +5,8 @@ import { compareDecimalAmounts } from "@sdp/payments/decimal";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { getTransactionNetworkFee } from "@sdp/rpc/solana";
-import { formatDecimalAmount } from "@sdp/solana/amount";
+import { formatDecimalAmount, scaleDecimalAmountByBps } from "@sdp/solana/amount";
+import { EARN_SWAP_DEFAULT_SLIPPAGE_BPS, earnSwapSourceTokens } from "@sdp/types/earn";
 import {
   EARN_WITHDRAWAL_ROUTE_UNAVAILABLE,
   type EarnWithdrawalExitRouteId,
@@ -92,6 +93,7 @@ import { resolveVaultSponsorship, type VaultFeeMode } from "@/services/earn/vaul
 import {
   buildWalletDepositTransaction,
   buildWalletWithdrawalTransaction,
+  payoutSwapUnavailable,
   type WalletBuiltTransaction,
   WithdrawalTokenShortfall,
 } from "@/services/earn/vault-wallet.service";
@@ -348,14 +350,14 @@ async function strategySigning(
   { actor, intent, source }: AuthorizedEarnPreparation,
   movement: MovementOf<"earn">,
   provider: EarnProviderId | undefined,
-  swapFundedDeposit = false
+  swapLeg = false
 ): Promise<{ custodyWalletId?: string; fee?: VaultFeeMode; feePayer?: string }> {
   if (source.wallet === null) return { feePayer: intent.feePayer };
   const custodyWalletId = source.wallet.id;
   const fee = await resolveVaultSponsorship(c.env, {
     movement,
     provider,
-    swapFundedDeposit,
+    swapLeg,
     ...preparationContext(actor),
     walletId: custodyWalletId,
     deadline: createVaultDeadline(),
@@ -574,6 +576,51 @@ function withdrawalAdapterPosition(position: WithdrawalPosition, source: EarnStr
   };
 }
 
+/** A withdrawal's requested payout swap: the stablecoin to pay in and its tolerance. */
+interface PayoutSwapRequest {
+  mint: string;
+  slippageBps: number;
+}
+
+/**
+ * Before a route is chosen, refuse a payout no route could pay: a mint outside the supported
+ * stablecoins, a cluster without swaps, or a held intermediate redemption. Naming the deposit
+ * token, or nothing, is a plain withdrawal.
+ */
+function resolvePayoutSwapRequest(
+  intent: AuthorizedEarnWithdrawal["intent"],
+  position: WithdrawalPosition
+): PayoutSwapRequest | null {
+  const { payoutMint, payoutSlippageBps } = intent;
+  if (payoutMint === undefined) {
+    if (payoutSlippageBps !== undefined) throw badRequest("payoutSlippageBps requires payoutMint");
+    return null;
+  }
+  if (payoutMint === position.token_mint) return null;
+  const supported = earnSwapSourceTokens(currentClusterScope().cluster);
+  if (
+    !supported.some((token) => token.mint === payoutMint) ||
+    intent.amount.kind === "intermediate"
+  )
+    throw payoutSwapUnavailable("unsupported", payoutMint, position.token_mint);
+  return { mint: payoutMint, slippageBps: payoutSlippageBps ?? EARN_SWAP_DEFAULT_SLIPPAGE_BPS };
+}
+
+/**
+ * How far below the quoted payout a swap's input sits when the exit encodes no floor.
+ * The swap spends a fixed input, so it must not exceed what the exit pays; an exit that
+ * pays less fails the transaction instead of leaving a partial swap.
+ */
+const UNFLOORED_PAYOUT_SWAP_BUFFER_BPS = 10;
+
+/** The deposit-token amount a payout swap spends: the exit's floor, or its buffered quote. */
+function payoutSwapInput(terms: OperationTerms, slippageBps: number | undefined): string | null {
+  if (terms.minimum !== null) return terms.minimum.value;
+  if (terms.estimate === null) return null;
+  const buffer = Math.max(slippageBps ?? 0, UNFLOORED_PAYOUT_SWAP_BUFFER_BPS);
+  return scaleDecimalAmountByBps(terms.estimate.value, 10_000 - buffer);
+}
+
 async function prepareWithdrawalAction(
   c: AppContext,
   resolved: AuthorizedEarnWithdrawal,
@@ -581,6 +628,7 @@ async function prepareWithdrawalAction(
 ): Promise<PreparedOperationAction> {
   const { intent, source } = resolved;
   const position = requireWithdrawalPosition(resolved.position);
+  const payout = resolvePayoutSwapRequest(intent, position);
   const amounts = await withdrawalAmounts(c, resolved, position);
   const { shares, intermediate } = amounts;
   const plan = await planStrategyWithdrawal(c.env, {
@@ -610,6 +658,8 @@ async function prepareWithdrawalAction(
     };
   }
   const selected = selection.choice;
+  if (payout !== null && earnWithdrawalRouteOf(selected.option)?.id !== "direct")
+    throw payoutSwapUnavailable("delayed_route", payout.mint, position.token_mint);
   // Only this route's transaction is signable. Taking another one later prepares a new
   // version; bytes under an existing signature are never replaced.
   terms.selectedOptionId = selected.id;
@@ -624,7 +674,15 @@ async function prepareWithdrawalAction(
       value: selected.minimumRemainingShares,
     };
   try {
-    return await buildSelectedWithdrawalAction(c, resolved, position, amounts, selected, terms);
+    return await buildSelectedWithdrawalAction(
+      c,
+      resolved,
+      position,
+      amounts,
+      selected,
+      terms,
+      payout
+    );
   } catch (cause) {
     // A shortfall is the instant route's vault only once the owner's shares were read live; an
     // owner who asked for more shares than they hold, or a delayed order, keeps its balance error.
@@ -716,7 +774,8 @@ async function buildSelectedWithdrawalAction(
   position: WithdrawalPosition,
   amounts: WithdrawalAmounts,
   selected: PreparedStrategyWithdrawalChoice,
-  terms: OperationTerms
+  terms: OperationTerms,
+  payout: PayoutSwapRequest | null = null
 ): Promise<PreparedOperationAction> {
   const { source, actor } = resolved;
   const context = preparationContext(actor);
@@ -746,7 +805,10 @@ async function buildSelectedWithdrawalAction(
     return preparedTransactionAction(source, built, terms, signing.fee, "earn.queued_transaction");
   }
   if (shares === undefined) throw internalError("Direct withdrawal has no share amount");
-  const signing = await strategySigning(c, resolved, "earn.withdraw", provider);
+  const swapInput = payout === null ? null : payoutSwapInput(terms, resolved.intent.slippageBps);
+  if (payout !== null && swapInput === null)
+    throw payoutSwapUnavailable("no_route", payout.mint, position.token_mint);
+  const signing = await strategySigning(c, resolved, "earn.withdraw", provider, payout !== null);
   const built = await buildWalletWithdrawalTransaction(c.env, {
     ...context,
     provider: position.provider,
@@ -765,7 +827,18 @@ async function buildSelectedWithdrawalAction(
     shares,
     minAmountOut: terms.minimum?.value,
     ...signing,
+    payoutSwap:
+      payout === null || swapInput === null
+        ? undefined
+        : { mint: payout.mint, inputAmount: swapInput, slippageBps: payout.slippageBps },
   });
+  if (built.payoutSwap !== undefined && payout !== null) {
+    terms.payout = {
+      swapInput: { mint: position.token_mint, value: built.payoutSwap.sourceAmount },
+      quotedOutput: { mint: payout.mint, value: built.payoutSwap.quotedAmount },
+      minimumOutput: { mint: payout.mint, value: built.payoutSwap.minOutAmount },
+    };
+  }
   return preparedTransactionAction(source, built, terms, signing.fee, "earn.strategy_transaction");
 }
 

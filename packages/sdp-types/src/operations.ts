@@ -8,6 +8,7 @@ import { normalizeDecimalString } from "./idempotency";
 export const OPERATION_FEATURES_HEADER = "sdp-operation-features";
 export const OPERATION_FEATURES = {
   custodyDeadline: "custody-deadline",
+  payoutTerms: "payout-terms",
 } as const satisfies Record<string, Lowercase<string>>;
 
 /** Keep only known, whole tokens in a stable order across the dashboard proxy. */
@@ -240,6 +241,14 @@ export const operationIntentSchema = z.discriminatedUnion("kind", [
     route: identifier
       .optional()
       .describe("The exit the withdrawal request named, when it named one."),
+    payoutMint: identifier
+      .optional()
+      .describe(
+        "Stablecoin to receive. Omit it, or name the strategy's deposit token, to receive the deposit token. Another supported stablecoin adds a swap after the withdrawal, in the same transaction, on mainnet instant routes only."
+      ),
+    payoutSlippageBps: operationSlippage.describe(
+      "Slippage tolerance for the payout swap, in basis points. Requires payoutMint. Defaults to 2 (0.02%)."
+    ),
   }),
 ]);
 
@@ -265,6 +274,17 @@ export const operationSwapTermsSchema = z.strictObject({
   ),
   depositAmount: operationAmountSchema.describe(
     "Amount encoded in the deposit instruction, backed by the swap's minimum output."
+  ),
+});
+
+/** Reviewed amounts for the swap that pays an Earn withdrawal out in another stablecoin. */
+export const operationPayoutTermsSchema = z.strictObject({
+  swapInput: operationAmountSchema.describe(
+    "Deposit-token amount the swap spends, backed by the withdrawal's minimum. Any withdrawal proceeds above it stay in the wallet in the deposit token."
+  ),
+  quotedOutput: operationAmountSchema.describe("Quoted swap output in the payout token."),
+  minimumOutput: operationAmountSchema.describe(
+    "The least the swap can pay in the payout token. The transaction fails rather than pay less."
   ),
 });
 
@@ -314,6 +334,9 @@ export const operationTermsSchema = z.strictObject({
     ),
   minimum: operationAmountSchema.nullable(),
   swap: operationSwapTermsSchema.optional(),
+  payout: operationPayoutTermsSchema
+    .optional()
+    .describe("For a withdrawal paid out in another stablecoin, the payout swap's amounts."),
   fees: z
     .array(operationAmountSchema.extend({ kind: z.enum(OPERATION_NETWORK_FEE_KIND).optional() }))
     .max(32)
@@ -509,6 +532,12 @@ export const operationSchema = z.strictObject({
       signature: z.string().nullable(),
       source: operationSourceSchema,
       settledAmount: operationAmountSchema.nullable(),
+      settledPayout: operationAmountSchema
+        .nullable()
+        .optional()
+        .describe(
+          "For a withdrawal paid out in another stablecoin, what the payout swap delivered. settledAmount stays in the deposit token. null until SDP observes it."
+        ),
       withdrawalRequest: operationWithdrawalRequestSchema
         .optional()
         .describe("Present for solver-queue requests. resourceRef.id identifies the request."),
@@ -577,3 +606,25 @@ export type OperationReference = z.infer<typeof operationReferenceSchema>;
 export type SubmitOperation = z.infer<typeof submitOperationSchema>;
 export type RefreshOperation = z.infer<typeof refreshOperationSchema>;
 export type OperationResponse = z.infer<typeof operationResponseSchema>;
+
+/** Whether an operation names a payout swap: a withdrawal paid out in another stablecoin. */
+export function operationPayoutMint(operation: Pick<Operation, "intent">): string | undefined {
+  return operation.intent.kind === "earn.withdraw" ? operation.intent.payoutMint : undefined;
+}
+
+/**
+ * Drop the payout swap's fields for a reader that predates them. Strict readers reject
+ * unknown keys, so a tab that doesn't advertise `payout-terms` gets the operation as before.
+ */
+export function withoutOperationPayout(operation: Operation): Operation {
+  const { payout: _payout, ...terms } = operation.terms;
+  const intent =
+    operation.intent.kind === "earn.withdraw"
+      ? (({ payoutMint: _mint, payoutSlippageBps: _bps, ...rest }) => rest)(operation.intent)
+      : operation.intent;
+  const result =
+    operation.result === null
+      ? null
+      : (({ settledPayout: _settled, ...rest }) => rest)(operation.result);
+  return { ...operation, intent, terms, result };
+}

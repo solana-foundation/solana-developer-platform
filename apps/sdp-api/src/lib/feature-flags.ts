@@ -185,8 +185,9 @@ const MAINNET_EARN_SPONSORSHIP: readonly {
 ];
 
 /**
- * Select sponsorship in the movement's cluster. A swap-funded deposit has
- * its own eligibility because its transaction includes an additional route.
+ * Select sponsorship in the movement's cluster. A transaction with a swap leg
+ * (a swap-funded deposit, or a withdrawal paid out in another stablecoin) has
+ * its own eligibility because it includes an additional route.
  * The signing boundary applies project authorization and spend limits.
  */
 export function isEarnVaultSponsorshipEnabled(
@@ -195,21 +196,23 @@ export function isEarnVaultSponsorshipEnabled(
     cluster: SolanaCluster;
     provider: EarnProviderId | undefined;
     movement: MovementOf<"earn">;
-    swapFundedDeposit?: boolean;
+    swapLeg?: boolean;
   }
 ): boolean {
   if (scope.provider === undefined) return false;
   if (!isTruthyFlag(env.EARN_VAULT_FEE_SPONSORSHIP_ENABLED)) return false;
   if (!env[KORA_ENV_KEYS[scope.cluster].serviceUrl]?.trim()) return false;
-  if (scope.swapFundedDeposit && scope.movement !== "earn.deposit") return false;
-  if (scope.cluster === "devnet") return !scope.swapFundedDeposit;
+  // A swap leg funds a deposit or pays out a direct withdrawal; both use the provider's swap flag.
+  if (scope.swapLeg && scope.movement !== "earn.deposit" && scope.movement !== "earn.withdraw")
+    return false;
+  if (scope.cluster === "devnet") return !scope.swapLeg;
 
   return MAINNET_EARN_SPONSORSHIP.some(
     ({ provider, movements, requires, swapRequires }) =>
       provider === scope.provider &&
       movements.includes(scope.movement) &&
       (!requires || isTruthyFlag(env[requires])) &&
-      (!scope.swapFundedDeposit || (swapRequires !== undefined && isTruthyFlag(env[swapRequires])))
+      (!scope.swapLeg || (swapRequires !== undefined && isTruthyFlag(env[swapRequires])))
   );
 }
 

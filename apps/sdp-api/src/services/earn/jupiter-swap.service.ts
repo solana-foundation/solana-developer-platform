@@ -1088,3 +1088,30 @@ export function prependSwapLegToVaultPlan(
     lookupTables: [...tables],
   };
 }
+
+/**
+ * Append a payout swap leg to a provider-built vault exit.
+ *
+ * The mirror of `prependSwapLegToVaultPlan`: the exit runs first and pays the deposit
+ * token into the owner's account, then the swap spends a fixed input from it. The swap is
+ * ExactIn and sized to the exit's minimum, so an exit that pays less fails the whole
+ * transaction rather than leaving a partial swap. The caller appends the request memo
+ * last. Everything else on the plan is the provider's testimony about the exit.
+ */
+export function appendSwapLegToVaultPlan(
+  plan: EarnVaultTransactionPlan,
+  leg: JupiterSwapLeg,
+  options?: { includeFallbackTable: boolean }
+): EarnVaultTransactionPlan {
+  if (plan.providerTransaction !== undefined)
+    throw badRequest("A provider-signed transaction cannot be composed with a swap.");
+  const tables = new Set([...plan.lookupTables, ...leg.lookupTableAddresses]);
+  if (options?.includeFallbackTable && plan.lookupTableIfOversized) {
+    tables.add(plan.lookupTableIfOversized);
+  }
+  return {
+    ...plan,
+    instructions: [...plan.instructions, ...leg.instructions],
+    lookupTables: [...tables],
+  };
+}
