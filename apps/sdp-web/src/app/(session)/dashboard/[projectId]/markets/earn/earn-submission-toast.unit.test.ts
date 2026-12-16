@@ -32,7 +32,7 @@ function submitted(changes: Partial<Operation> = {}): Operation {
 
 const depositing: EarnSectionOutcome = {
   tone: "pending",
-  title: "Depositing 250 USDC",
+  title: "Deposit of 250 USDC requested",
   note: "Veda counts it once it reads it onchain. You can leave this page.",
 };
 
@@ -93,7 +93,7 @@ describe("earnSubmissionToast", () => {
   it("loads while SDP moves the work and its watch is live", () => {
     expect(earnSubmissionToast(submitted(), depositing, LIVE, FORMAT)).toEqual({
       stage: "moving",
-      title: "Depositing 250 USDC",
+      title: "Deposit of 250 USDC requested",
       note: "Veda counts it once it reads it onchain. You can leave this page.",
       action: undefined,
     });
@@ -102,14 +102,14 @@ describe("earnSubmissionToast", () => {
   it("stops loading once the watch goes cold, and stays until it is updated or closed", () => {
     expect(earnSubmissionToast(submitted(), depositing, COLD, FORMAT)).toMatchObject({
       stage: "waiting",
-      title: "Depositing 250 USDC",
+      title: "Deposit of 250 USDC requested",
     });
   });
 
   it("stops loading once its reads stop, and says the status could not be refreshed", () => {
     expect(earnSubmissionToast(submitted(), depositing, READ_FAILED, FORMAT)).toEqual({
       stage: "attention",
-      title: "Depositing 250 USDC",
+      title: "Deposit of 250 USDC requested",
       note: t("DashboardEarn.core.refreshFailed"),
       action: undefined,
     });
@@ -138,7 +138,7 @@ describe("earnSubmissionToast", () => {
     const waiting = submitted({ status: "awaiting_signature", nextAction: FIREBLOCKS });
     expect(earnSubmissionToast(waiting, depositing, LIVE, FORMAT)).toEqual({
       stage: "waiting",
-      title: "Depositing 250 USDC",
+      title: "Deposit of 250 USDC requested",
       note: "Approve the deposit in the Fireblocks console.",
       action: {
         label: t("DashboardEarn.core.openProvider", { provider: "Fireblocks" }),
@@ -186,7 +186,7 @@ describe("earnSubmissionToast", () => {
         earnSubmissionToast(lapsed, depositing, { ...watch, approvalWindow: "closed" }, FORMAT)
       ).toEqual({
         stage: "attention",
-        title: "Depositing 250 USDC",
+        title: "Deposit of 250 USDC requested",
         note: t("DashboardCustody.approvalWindowClosed"),
         detail: undefined,
         action: undefined,
@@ -202,7 +202,7 @@ describe("earnSubmissionToast", () => {
     });
     expect(earnSubmissionToast(waiting, depositing, unread, FORMAT)).toEqual({
       stage: "waiting",
-      title: "Depositing 250 USDC",
+      title: "Deposit of 250 USDC requested",
       note: undefined,
       detail: undefined,
       action: undefined,
@@ -240,7 +240,7 @@ describe("earnSubmissionToast", () => {
       for (const watch of [LIVE, READ_FAILED]) {
         expect(earnSubmissionToast(unconfirmed, depositing, watch, FORMAT)).toEqual({
           stage: "attention",
-          title: "Depositing 250 USDC",
+          title: "Deposit of 250 USDC requested",
           note: message,
           detail: reason,
           action: undefined,
@@ -276,13 +276,13 @@ describe("earnSubmissionToast", () => {
     const confirmed: EarnSectionOutcome = {
       tone: "landed",
       title: "Deposit confirmed",
-      note: "250 USDC is in Prime USDC, from Treasury.",
+      note: "Deposited 250 USDC into Prime USDC from Treasury.",
     };
     const shown = earnSubmissionToast(landed, confirmed, COLD, FORMAT);
     expect(shown).toMatchObject({
       kind: "success",
       title: "Deposit confirmed",
-      note: "250 USDC is in Prime USDC, from Treasury.",
+      note: "Deposited 250 USDC into Prime USDC from Treasury.",
       stage: "final",
     });
     expect(shown.action?.label).toBe(t("DashboardEarn.core.viewTransaction"));

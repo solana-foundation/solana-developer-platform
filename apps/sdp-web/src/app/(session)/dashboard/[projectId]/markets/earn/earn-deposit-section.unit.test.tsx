@@ -1270,7 +1270,7 @@ describe("Earn deposit outcome", () => {
     renderDeposit();
     await user.type(screen.getByLabelText("Amount"), "10");
     await user.click(review());
-    await user.click(await screen.findByRole("button", { name: "Deposit 10 USDC" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm deposit" }));
     expect(screen.getByText(error.message)).toBeDefined();
     expect(earnSubmissionsForTest()).toEqual([]);
     expect(mocks.onClose).not.toHaveBeenCalled();

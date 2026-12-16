@@ -13,9 +13,9 @@ import {
 import type { EarnSectionOutcome } from "./earn-transaction-section";
 
 /**
- * A submitted deposit's or withdrawal's toast, in the design's words (`earn-section-outcome.ts`):
- * "Depositing 100 USDC" loading while SDP moves it, then "Deposit confirmed" with View
- * transaction once it lands, or how it ended otherwise.
+ * A submitted deposit's or withdrawal's toast, worded by `earn-section-outcome.ts`: "Deposit of
+ * 100 USDC requested" loading while SDP moves it, then "Deposit confirmed" with View transaction
+ * once it lands, or how it ended otherwise.
  */
 
 type ToastStage =
