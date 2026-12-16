@@ -181,6 +181,8 @@ export type WalletBuiltTransaction = Pick<
   | "creates_share_account"
   | "fee_payer"
   | "share_ata_rent_funder"
+  | "payout_swap_mint"
+  | "payout_swap_input"
   | "unsigned_transaction"
   | "last_valid_block_height"
 >;
