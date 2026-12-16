@@ -71,6 +71,10 @@ Independent deposit scans follow each prepared operation, including earlier
 builds on the same watch. Only a verified finalized receipt consumes a build.
 Pin a matching signature before reading its receipt so retries survive missing
 history pages. Neither the cursor nor the lease wakes an execution worker.
+A full pass has searched through `owner_scan_until_slot` (0313), its head's
+slot. It only grows, and a pass the previous image finished leaves it behind.
+`waitsForEarlierDeposit` reuses the claim's eligibility, so only a deposit scan
+that can still run holds back a withdrawal from discovered shares.
 
 Submit queues only the exact reviewed transaction. Refresh checks the current
 action ID/version before preparing terms. A prepared withdrawal names its

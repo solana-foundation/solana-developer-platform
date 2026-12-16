@@ -345,6 +345,13 @@ deposit, or both the expected share debit and the owner's actual payout for a
 withdrawal. The ledger writer consumes the build in the same transaction as
 the observation-only attempt and operation completion. Never enqueue or
 broadcast a receipt.
+Scans run in due order, not chain order. A withdrawal from discovered shares
+(no `position_id`) records only once each earlier open deposit scan on its
+owner and vault has recorded its deposit or searched through the withdrawal's
+slot (`owner_scan_until_slot`, 0313). Recorded first, it would import the
+holding with an unknown cost basis that the deposit never restores. Waiting
+reads no RPC, and an abandoned deposit holds it only until that scan's next
+full pass.
 A catalogue mismatch leaves only the original instrument unavailable.
 
 Summary totals cover the whole selected scope, not just a position page.
