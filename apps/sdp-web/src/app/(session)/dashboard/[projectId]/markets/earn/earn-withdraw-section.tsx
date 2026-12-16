@@ -1,6 +1,6 @@
 "use client";
 
-import { type EarnVaultPosition, earnSwapSourceTokens } from "@sdp/types/earn";
+import type { EarnVaultPosition } from "@sdp/types/earn";
 import {
   EARN_WITHDRAWAL_EXIT_ROUTE_IDS,
   type EarnWithdrawalExitRouteId,
@@ -63,6 +63,8 @@ import {
   type EarnWithdrawLimit,
   type EarnWithdrawMax,
   type EarnWithdrawSource,
+  earnPayoutMint,
+  earnPayoutMints,
   earnPositionOutgoing,
   earnWithdrawalRecoveryRequest,
   earnWithdrawalRequest,
@@ -440,25 +442,13 @@ function useEarnWithdrawForm({
   const limit = section.inputsHeld
     ? earnWithdrawLimitIn(live, values.unit, position.tokenMint)
     : live;
-  const payoutMints =
-    recover === undefined && limit.unit === "token"
-      ? earnPayoutMints(cluster, position.tokenMint)
-      : [];
-  const suggested = useEarnPayoutSuggestion(payoutMints.length > 1 ? position.id : undefined);
-  const heldIntent =
-    section.inputsHeld && section.operation?.intent.kind === "earn.withdraw"
-      ? section.operation.intent
-      : undefined;
-  // What Submit sends while a request is held; else the choice, the suggestion, or the token.
-  const payoutMint =
-    payoutMints.length <= 1
-      ? position.tokenMint
-      : heldIntent !== undefined
-        ? (heldIntent.payoutMint ?? position.tokenMint)
-        : (values.payout ??
-          (suggested !== undefined && payoutMints.includes(suggested)
-            ? suggested
-            : position.tokenMint));
+  const { payoutMints, payoutMint } = useEarnPayoutChoice({
+    cluster,
+    position,
+    offered: recover === undefined && limit.unit === "token",
+    section,
+    chosen: values.payout,
+  });
   const maxOffer = earnWithdrawMax(limit);
   // Keep prepared terms intact for retries.
   if (recover === undefined && !section.inputsHeld) {
@@ -582,18 +572,39 @@ function useEarnWithdrawForm({
 type EarnWithdrawForm = ReturnType<typeof useEarnWithdrawForm>;
 
 /**
- * The stablecoins a withdrawal can pay out in: the position's token first, then the other
- * stablecoins a deposit can swap from on the strategy's cluster. One entry (the token alone)
- * means no choice: a cluster without swaps, or a token Jupiter swaps aren't approved for.
+ * The stablecoins the withdrawal can pay out in, and the one it sends: what a held request
+ * names, else the choice, else SDP's suggestion, else the position's token.
  */
-export function earnPayoutMints(
-  cluster: SolanaCluster | undefined,
-  tokenMint: string
-): readonly string[] {
-  if (cluster === undefined) return [tokenMint];
-  const swappable = earnSwapSourceTokens(cluster).map(({ mint }) => mint);
-  if (!swappable.includes(tokenMint)) return [tokenMint];
-  return [tokenMint, ...swappable.filter((mint) => mint !== tokenMint)];
+function useEarnPayoutChoice({
+  cluster,
+  position,
+  offered,
+  section,
+  chosen,
+}: {
+  cluster: SolanaCluster | undefined;
+  position: EarnVaultPosition;
+  offered: boolean;
+  section: EarnSectionOperation;
+  chosen: string | undefined;
+}) {
+  const payoutMints = offered ? earnPayoutMints(cluster, position.tokenMint) : [];
+  const suggested = useEarnPayoutSuggestion(payoutMints.length > 1 ? position.id : undefined);
+  const intent = section.operation?.intent;
+  const held =
+    section.inputsHeld && intent?.kind === "earn.withdraw"
+      ? (intent.payoutMint ?? position.tokenMint)
+      : undefined;
+  return {
+    payoutMints,
+    payoutMint: earnPayoutMint({
+      mints: payoutMints,
+      tokenMint: position.tokenMint,
+      held,
+      chosen,
+      suggested,
+    }),
+  };
 }
 
 /**

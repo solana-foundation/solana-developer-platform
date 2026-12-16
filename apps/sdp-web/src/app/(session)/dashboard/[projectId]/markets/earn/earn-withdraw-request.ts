@@ -1,9 +1,9 @@
 import { prorateDecimalAmount } from "@sdp/payments/decimal";
-import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
+import { type EarnStrategy, type EarnVaultPosition, earnSwapSourceTokens } from "@sdp/types/earn";
 import type { EarnWithdrawalExitRouteId } from "@sdp/types/earn-withdrawal-routes";
 import type { Operation, OperationIntent } from "@sdp/types/operations";
 import { earnWithdrawSlippageFloor } from "@sdp/types/provider-access";
-import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
+import { type SolanaCluster, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import { compareUnsignedDecimals, isPositiveDecimal, sumDecimalStrings } from "./earn-decimal";
 import { isEarnMovementInFlight, movementTokenAmount } from "./earn-movement-status";
@@ -329,4 +329,38 @@ export function earnWithdrawalRecoveryRequest(
     slippageBps: defaultWithdrawalSlippageBps(position.provider, policy),
     route,
   });
+}
+
+/**
+ * The stablecoins a withdrawal can pay out in: the position's token first, then the other
+ * stablecoins a deposit can swap from on the strategy's cluster. One entry (the token alone)
+ * means no choice: a cluster without swaps, or a token Jupiter swaps aren't approved for.
+ */
+export function earnPayoutMints(
+  cluster: SolanaCluster | undefined,
+  tokenMint: string
+): readonly string[] {
+  if (cluster === undefined) return [tokenMint];
+  const swappable = earnSwapSourceTokens(cluster).map(({ mint }) => mint);
+  if (!swappable.includes(tokenMint)) return [tokenMint];
+  return [tokenMint, ...swappable.filter((mint) => mint !== tokenMint)];
+}
+
+/**
+ * The stablecoin a withdrawal sends as its payout: the one a held request names, so the field
+ * shows what Submit sends; else the member's choice; else SDP's suggestion when it is offered;
+ * else the position's token. Without a choice to make it is always the position's token.
+ */
+export function earnPayoutMint(input: {
+  mints: readonly string[];
+  tokenMint: string;
+  held: string | undefined;
+  chosen: string | undefined;
+  suggested: string | undefined;
+}): string {
+  const { mints, tokenMint, held, chosen, suggested } = input;
+  if (mints.length <= 1) return tokenMint;
+  if (held !== undefined) return held;
+  if (chosen !== undefined) return chosen;
+  return suggested !== undefined && mints.includes(suggested) ? suggested : tokenMint;
 }
