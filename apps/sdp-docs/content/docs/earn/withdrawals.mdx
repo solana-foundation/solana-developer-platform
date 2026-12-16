@@ -100,6 +100,10 @@ If SDP can't fit a withdrawal in one Solana transaction, it returns
 `400 BAD_REQUEST` with `details.reason` `transaction_too_large` before anything
 is signed. If you set `feePayer`, retry without it.
 
+If `feePayer` is a program the transaction invokes, preparation returns
+`400 BAD_REQUEST`. Use a wallet that can sign or omit `feePayer` to let the
+owner pay.
+
 ## Take another route
 
 To take a different route, prepare the withdrawal with that route's `id` as

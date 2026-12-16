@@ -247,6 +247,7 @@ export class WithdrawalTokenShortfall extends AppError {
  * amount is the CALLER's 400; anything else stays the provider's own error.
  */
 function rethrowProviderBuildFailure(error: unknown, operation: string): never {
+  if (error instanceof AppError && error.code === "BAD_REQUEST") throw error;
   getLogger().error({ error }, `${operation}: build failed`);
   rethrowVaultProviderFailure(error);
 }

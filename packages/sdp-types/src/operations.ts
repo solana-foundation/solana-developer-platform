@@ -194,7 +194,7 @@ export const operationWithdrawalAmountSchema = z.discriminatedUnion("kind", [
 const operationFeePayer = identifier
   .optional()
   .describe(
-    "Owner addresses only. This wallet must also sign and pays the network fee and account rent."
+    "Owner addresses only. This wallet must also sign and pays the network fee and account rent. It cannot be a program the transaction invokes."
   );
 const operationSlippage = z
   .number()

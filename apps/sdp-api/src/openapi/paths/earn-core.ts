@@ -169,9 +169,10 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
         },
         400: {
           description:
-            direction === "deposit"
-              ? "Check the amount, funding token and [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`. For `transaction_too_large`, retry without `feePayer` if you set it."
-              : "Check the [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`. For `transaction_too_large`, retry without `feePayer` if you set it.",
+            (direction === "deposit"
+              ? "Check the amount, funding token and [deposit limits](/docs/earn/deposits#prepare). For `catalogue_only`, check `details.catalogueReason`."
+              : "Check the [withdrawal limits](/docs/earn/withdrawals#withdrawal-limits). For `withdrawal_route_unavailable`, choose from `details.routes`.") +
+            " If `feePayer` is a program the transaction invokes, use a signing wallet or omit `feePayer`. For `transaction_too_large`, retry without `feePayer` if you set it.",
           content: jsonContent(errorResponseSchema),
         },
         ...errors,

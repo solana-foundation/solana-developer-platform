@@ -27,6 +27,7 @@ import {
   type Transaction,
 } from "@solana/kit";
 import { partiallySignTransactionMessageWithSigners } from "@solana/signers";
+import { badRequest } from "@/lib/errors";
 import { assertSponsoredSwapPrograms } from "./sponsored-swap";
 import type { VaultDeadline } from "./vault-deadline";
 import {
@@ -301,6 +302,19 @@ function vaultTransactionMessage(
 }
 
 /**
+ * Check the complete instruction list, including any funding swap and request memo.
+ * Kit rejects an invoked payer during sizing, before simulation can return a verdict.
+ */
+function assertCallerFeePayer(plan: EarnVaultTransactionPlan, fee: VaultFeeMode): void {
+  if (fee.kind !== "caller-provided") return;
+  if (plan.instructions.some((instruction) => instruction.programAddress === fee.feePayer)) {
+    throw badRequest(
+      "feePayer cannot be a program this transaction invokes. Use a wallet that can sign or omit feePayer."
+    );
+  }
+}
+
+/**
  * Size the actual payer and signer set. Try the compact binding locally
  * before reading a fallback table or rebuilding the same deposit. Simulation
  * and signing still enforce the packet limit on the compressed transaction.
@@ -315,6 +329,7 @@ export function bindDirectDeposit(
   const table = plan.lookupTableIfOversized;
   const allowance = providerTransactionAllowance(fee);
   const fits = (bound: EarnVaultTransactionPlan) => {
+    assertCallerFeePayer(bound, fee);
     const message = vaultTransactionMessage(bound, feePayer, SIZING_LIFETIME, {});
     return (
       getTransactionMessageSize(message) + allowance <= getTransactionMessageSizeLimit(message)
@@ -507,6 +522,7 @@ export async function simulateVaultPlan(
   | VaultSimulationFailure
 > {
   assertExpectedPlan(input.plan, input.expectedAssetIdentity);
+  assertCallerFeePayer(input.plan, input.fee);
   if (input.plan.providerTransaction !== undefined) {
     const feePayer =
       input.fee.kind === "sponsored"

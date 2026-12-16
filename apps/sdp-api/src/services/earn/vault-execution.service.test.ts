@@ -438,6 +438,25 @@ describe("vault execution validation", () => {
     expect(feePayerOf(simulatedWire.at(-1) ?? "")).toBe(ownerAddress);
   });
 
+  it("refuses an invoked fee payer before any lookup table or simulation RPC", async () => {
+    const payer = address("11111111111111111111111111111111");
+    await expect(
+      simulateVaultPlan({
+        deadline: createVaultDeadline(),
+        expectedAssetIdentity: plan.assetIdentity,
+        plan: { ...planForOwner(ownerAddress), lookupTables: [feePayerAddress] },
+        owner: ownerAddress,
+        fee: { kind: "caller-provided", feePayer: payer },
+      })
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("feePayer"),
+    });
+    expect(factory.createClusterRpc).not.toHaveBeenCalled();
+    expect(simulateSend).not.toHaveBeenCalled();
+  });
+
   it("simulates a caller-provided plan as the named fee payer", async () => {
     const result = await simulateVaultPlan({
       deadline: createVaultDeadline(),
