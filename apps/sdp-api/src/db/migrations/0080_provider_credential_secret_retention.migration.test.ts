@@ -12,31 +12,26 @@ const USER_ID = "usr_credential_secret_retention";
 async function insertCredential(params: {
   id: string;
   status: "pending" | "active" | "failed_validation" | "retired" | "deactivated";
-  backend?: "encrypted_db" | "gcp_secret_manager" | "runtime_env";
-  ciphertext?: string | null;
+  source?: "stored" | "runtime";
   retentionExpiresAt?: string | null;
   rotatedFromId?: string | null;
 }): Promise<void> {
-  const backend = params.backend ?? "encrypted_db";
-  const runtime = backend === "runtime_env";
-  const gcp = backend === "gcp_secret_manager";
+  const runtime = params.source === "runtime";
   await getDb(env)
     .prepare(
       `INSERT INTO provider_credentials (
-         id, organization_id, project_id, provider, label, scope, source, storage_backend,
-         secret_ref, secret_version_ref, encrypted_secret_payload, credential_fingerprint, status,
+         id, organization_id, project_id, provider, label, scope, source,
+         secret_ref, secret_version_ref, credential_fingerprint, status,
          deactivated_at, secret_retention_expires_at, rotated_from_provider_credential_id, created_by
-       ) VALUES (?, ?, ?, 'privy', 'Privy', 'project', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       ) VALUES (?, ?, ?, 'privy', 'Privy', 'project', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .bind(
       params.id,
       ORGANIZATION_ID,
       PROJECT_ID,
       runtime ? "runtime" : "stored",
-      backend,
-      gcp ? `projects/p/secrets/${params.id}` : null,
-      gcp ? `projects/p/secrets/${params.id}/versions/7` : null,
-      backend === "encrypted_db" ? (params.ciphertext ?? null) : null,
+      runtime ? null : `projects/p/secrets/${params.id}`,
+      runtime ? null : `projects/p/secrets/${params.id}/versions/7`,
       testCredentialFingerprint("privy", params.id),
       params.status,
       params.status === "deactivated" ? "2026-09-04T10:00:00.000Z" : null,
@@ -72,58 +67,17 @@ describe("0080 provider Credential secret retention", () => {
     });
   });
 
-  it("requires ciphertext while a retired encrypted-db Credential is rollback-retained", async () => {
-    await expect(
-      insertCredential({
-        id: "pcred_retained_without_secret",
-        status: "retired",
-        retentionExpiresAt: "2026-09-05T10:00:00.000Z",
-      })
-    ).rejects.toThrow(/provider_credentials_secret_location_check/);
-
-    await expect(
-      insertCredential({
-        id: "pcred_retained_with_secret",
-        status: "retired",
-        ciphertext: "v2.ciphertext",
-        retentionExpiresAt: "2026-09-05T10:00:00.000Z",
-      })
-    ).resolves.toBeUndefined();
-  });
-
-  it("allows cleanup to atomically clear the ciphertext and retention marker", async () => {
-    await insertCredential({
-      id: "pcred_cleanup",
-      status: "retired",
-      ciphertext: "v2.ciphertext",
-      retentionExpiresAt: "2026-09-05T10:00:00.000Z",
-    });
-
-    await expect(
-      getDb(env)
-        .prepare(
-          `UPDATE provider_credentials
-           SET encrypted_secret_payload = NULL,
-               secret_retention_expires_at = NULL
-           WHERE id = ?`
-        )
-        .bind("pcred_cleanup")
-        .run()
-    ).resolves.toBe(1);
-  });
-
   it("keeps pre-existing retired metadata without a retention marker valid", async () => {
     await expect(
       insertCredential({ id: "pcred_rpc_history", status: "retired" })
     ).resolves.toBeUndefined();
   });
 
-  it("permits a retention marker only on a stored retired Credential", async () => {
+  it("rejects retention markers on active and runtime credentials", async () => {
     await expect(
       insertCredential({
         id: "pcred_active_marker",
         status: "active",
-        ciphertext: "v2.ciphertext",
         retentionExpiresAt: "2026-09-05T10:00:00.000Z",
       })
     ).rejects.toThrow(/provider_credentials_secret_retention_check/);
@@ -132,7 +86,7 @@ describe("0080 provider Credential secret retention", () => {
       insertCredential({
         id: "pcred_runtime_marker",
         status: "retired",
-        backend: "runtime_env",
+        source: "runtime",
         retentionExpiresAt: "2026-09-05T10:00:00.000Z",
       })
     ).rejects.toThrow(/provider_credentials_secret_retention_check/);
@@ -145,32 +99,20 @@ describe("0080 provider Credential secret retention", () => {
       await insertCredential({
         id: predecessorId,
         status: "active",
-        ciphertext: "v2.predecessor",
       });
 
       await expect(
         insertCredential({
           id: `pcred_gcp_${status}`,
           status,
-          backend: "gcp_secret_manager",
           retentionExpiresAt: "2026-09-04T10:00:00.000Z",
           rotatedFromId: predecessorId,
         })
       ).resolves.toBeUndefined();
 
-      await expect(
-        insertCredential({
-          id: `pcred_encrypted_${status}`,
-          status,
-          retentionExpiresAt: "2026-09-04T10:00:00.000Z",
-          rotatedFromId: predecessorId,
-        })
-      ).rejects.toThrow(/provider_credentials_secret_retention_check/);
-
       const root = insertCredential({
         id: `pcred_unrotated_gcp_${status}`,
         status,
-        backend: "gcp_secret_manager",
         retentionExpiresAt: "2026-09-04T10:00:00.000Z",
       });
       // The test database includes 0085's explicit root deactivation expansion.
