@@ -135,8 +135,16 @@ describe("isPiiKey", () => {
   it("treats the end-user owner address as PII and every other address as a handle", () => {
     // EARN-025 / EARN-028: `ownerAddress` names an end user on the embedded
     // surface. The treasury, destination and mint addresses are how a payment
-    // is traced and must keep surviving.
-    for (const key of ["ownerAddress", "owner_address", "OWNER-ADDRESS"]) {
+    // is traced and must keep surviving. The plural is the Customers summary's
+    // own spelling (`totalsByStrategy[].ownerAddresses`).
+    for (const key of [
+      "ownerAddress",
+      "owner_address",
+      "OWNER-ADDRESS",
+      "ownerAddresses",
+      "owner_addresses",
+      "Owner-Addresses",
+    ]) {
       assert.equal(isPiiKey(key), true, key);
     }
     for (const key of [

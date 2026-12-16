@@ -205,8 +205,11 @@ const PII_KEYS = new Set([
   // with a partner is PII linkage. Exact spellings only. `walletAddress`,
   // `destinationAddress`, `mintAddress` and bare `address` stay readable (see
   // NEVER_REDACTED_KEYS); the ledger keeps the owner on the movement row, and
-  // an audit row's `resourceId` resolves to it.
+  // an audit row's `resourceId` resolves to it. The plural is the Customers
+  // summary's own spelling: `totalsByStrategy[].ownerAddresses` is the array
+  // the embedded yield page polls with `includeOwnerAddresses=true`.
   "owneraddress",
+  "owneraddresses",
   // Network identity. `userAgent` is deliberately absent: it is not
   // identifying on its own and it is how provider-specific client bugs get
   // diagnosed. The audit table stores it in a dedicated column by design.

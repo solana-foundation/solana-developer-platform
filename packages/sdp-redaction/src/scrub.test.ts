@@ -133,6 +133,41 @@ describe("scrubTelemetry", () => {
     );
   });
 
+  it("redacts the Customers summary's plural ownerAddresses, by key and in strings", () => {
+    // The embedded yield page polls the project summary with
+    // `includeOwnerAddresses=true`, so the array of end-user wallets under
+    // `totalsByStrategy[].ownerAddresses` is the payload this policy exists to
+    // catch; it must not escape because its key is plural.
+    const scrubbed = scrubTelemetry({
+      summary: {
+        totalsByStrategy: [
+          {
+            label: "Kamino Lend USDC",
+            ownerAddresses: [OWNER_ADDRESS, SOLANA_ADDRESS],
+          },
+        ],
+      },
+    });
+    // The whole array is one sensitive value: it is replaced with the scalar,
+    // so no element survives by being a bare string the walker keeps walking.
+    assert.equal(
+      (
+        scrubbed as unknown as {
+          summary: { totalsByStrategy: { ownerAddresses: unknown }[] };
+        }
+      ).summary.totalsByStrategy[0].ownerAddresses,
+      "[REDACTED]"
+    );
+    assert.equal(
+      scrubTelemetryString(`{"ownerAddresses":["${OWNER_ADDRESS}"]}`),
+      '{"ownerAddresses":"[REDACTED]"}'
+    );
+    assert.equal(
+      scrubTelemetryString(`ownerAddresses=${OWNER_ADDRESS}`),
+      "ownerAddresses=[REDACTED]"
+    );
+  });
+
   it("finds email addresses inside free text, where no key can vouch for them", () => {
     // Provider validation errors read like this, and they end up in both a log
     // line and a Sentry issue.
