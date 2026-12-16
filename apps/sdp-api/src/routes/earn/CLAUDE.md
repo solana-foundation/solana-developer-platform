@@ -31,9 +31,10 @@ There are no other Earn catalogue, preview, build, submit, movement or program
 HTTP wrappers. Only current operation history and async recovery belong in operations.
 Protocol-specific builders and ledger repositories remain shared domain code.
 
-Use `operationSuccess` for every operation response. The API ships before web,
-so dashboard sessions omit hidden quote fields before idempotency stores the
-response. API keys receive the available inline quote. Keep this projection
+Use `preparedOperationSuccess` for a new or refreshed preparation and
+`operationSuccess` for reads and other operation responses. The API ships
+before web, so dashboard sessions omit hidden quote fields before idempotency
+stores the response. API keys receive the available inline quote. Keep this projection
 until every supported proxy strips these fields for older tabs.
 
 Every route declares an action. Reads use `earn.read`; preparation and execution
@@ -151,7 +152,10 @@ string; withdrawal quantities explicitly name all, shares, token or intermediate
 Keep live balance/precision/minimum checks in domain services, not only the UI.
 Preparation and refresh call `getFeeForMessage` once for the final transaction.
 The quote identifies its resolved fee payer and excludes account rent. An
-unavailable quote leaves the fee unknown.
+unavailable quote leaves the fee unknown. For an owner-signed build, use the
+fee quote's confirmed slot for one header-only `getBlock` read. Its height and
+UTC block time go in `meta.signingBlock` when available. Cached replays keep
+the original sample. Polling and recovery from the operation row skip the read.
 
 Each prepared version retains its identity. An accepted attempt and its signed
 bytes stay immutable until a definitive outcome is known; it cannot be refreshed.
