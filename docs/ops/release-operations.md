@@ -384,12 +384,19 @@ To unblock a failed deploy, deploy Safe Proxy to that environment (or let its ru
 ### Safe Proxy cold starts
 
 On Cloud Run, Safe Proxy opens its listener after validating settings and checking the host project.
-While it loads Google's caller verification keys, `/health` returns 200. The startup probe
-(`/health/ready`), forwarding and credential routes all return 503. One background fetch retries
-after 2, 4, 8 and then 16 seconds between attempts until it succeeds or the instance shuts down.
-Look for `sdp_safe_proxy_identity_keys_retry` and `sdp_safe_proxy_identity_keys_recovered` in the
-revision's logs. On success, readiness returns 200 with the revision and commit, and normal caller
-verification starts. Invalid settings still fail startup.
+While it loads Google's caller verification keys and its pinned platform credentials, `/health`
+returns 200. The startup probe (`/health/ready`), forwarding and credential routes all return 503.
+Each load retries after 2, 4, 8 and then 16 seconds between attempts until it succeeds or the
+instance shuts down. Look for `sdp_safe_proxy_identity_keys_retry`,
+`sdp_safe_proxy_platform_credentials_retry` and their `_recovered` events in the revision's logs.
+
+Once a platform credential loads, Safe Proxy makes one read-only call to its provider with it.
+`sdp_safe_proxy_platform_credential_accepted` names the provider and version. A provider that
+refuses the credential stops the start, and so does a pinned version that is missing, disabled or
+not a valid credential: the revision never takes traffic and the previous one keeps serving. Any
+other answer logs `sdp_safe_proxy_platform_credential_unchecked` and the start continues. On
+success, readiness returns 200 with the revision and commit, and normal caller verification
+starts. Invalid settings still fail startup.
 
 Keep the startup probe on `/health/ready`. The [Safe Proxy Terraform module](https://github.com/solana-foundation/sdp-infra/blob/main/terraform/modules/safe-proxy/main.tf)
 controls how long Cloud Run waits before stopping an unready instance. Allow 24 attempts at
@@ -407,21 +414,33 @@ affected projects, including whether other destinations failed at the same time.
 
 sdp-infra sets these on the service. The deployed start (`src/server.ts`, the only entry in the image) refuses to start when one is missing or invalid, and naming the setting is all it logs.
 
-| Setting                                            | Holds                                                                                                       |
-| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `SDP_RELEASE_CHANNEL`                              | the release channel; it decides which providers are served, per mode (platform account or customer account) |
-| `SAFE_PROXY_ALLOWED_CLUSTERS`                      | comma-separated Solana clusters this deployment serves, such as `devnet`, `mainnet-beta` or both            |
-| `SAFE_PROXY_PROVIDER_TIMEOUT_MS`                   | how long one provider call may take                                                                         |
-| `SAFE_PROXY_AUDIENCE`                              | the audience callers' identity tokens must name                                                             |
-| `SAFE_PROXY_API_CALLER`, `SAFE_PROXY_CRON_CALLER`  | the service accounts of sdp-api and of the cron service (they must differ)                                  |
-| `SAFE_PROXY_MAX_TOKEN_AGE_SECONDS`                 | the oldest caller identity token accepted                                                                   |
-| `GCP_SECRET_MANAGER_PROJECT_ID`                    | the project whose Secret Manager holds customer provider credentials                                        |
-| `GCP_SECRET_MANAGER_SECRET_PREFIX`                 | the prefix of every customer credential secret's name                                                       |
-| `PRIVY_APP_ID`, `PRIVY_APP_SECRET`                 | the platform's Privy account, when Privy is in the channel as a platform provider                           |
-| `FIREBLOCKS_API_KEY`, `FIREBLOCKS_API_SECRET`      | the platform's Fireblocks account, when Fireblocks is in the channel as a platform provider                 |
-| `PORT`, `K_SERVICE`, `K_REVISION`, `SDP_BUILD_SHA` | set by Cloud Run and the deploy                                                                             |
+| Setting                                            | Holds                                                                                                                          |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `SDP_RELEASE_CHANNEL`                              | the release channel; it decides which providers are served, per mode (platform account or customer account)                    |
+| `SAFE_PROXY_ALLOWED_CLUSTERS`                      | comma-separated Solana clusters this deployment serves, such as `devnet`, `mainnet-beta` or both                               |
+| `SAFE_PROXY_PROVIDER_TIMEOUT_MS`                   | how long one provider call may take                                                                                            |
+| `SAFE_PROXY_AUDIENCE`                              | the audience callers' identity tokens must name                                                                                |
+| `SAFE_PROXY_API_CALLER`, `SAFE_PROXY_CRON_CALLER`  | the service accounts of sdp-api and of the cron service (they must differ)                                                     |
+| `SAFE_PROXY_MAX_TOKEN_AGE_SECONDS`                 | the oldest caller identity token accepted                                                                                      |
+| `GCP_SECRET_MANAGER_PROJECT_ID`                    | the project whose Secret Manager holds customer provider credentials                                                           |
+| `GCP_SECRET_MANAGER_SECRET_PREFIX`                 | the prefix of every customer credential secret's name                                                                          |
+| `SAFE_PROXY_PLATFORM_PRIVY_SECRET_VERSION`         | the Secret Manager version holding the platform's Privy account, when Privy is in the channel as a platform provider           |
+| `SAFE_PROXY_PLATFORM_FIREBLOCKS_SECRET_VERSION`    | the Secret Manager version holding the platform's Fireblocks account, when Fireblocks is in the channel as a platform provider |
+| `PORT`, `K_SERVICE`, `K_REVISION`, `SDP_BUILD_SHA` | set by Cloud Run and the deploy                                                                                                |
 
-Safe Proxy's service account needs to create secrets and add, read, disable and destroy their versions under that prefix in that project. Locally, `pnpm dev` starts `src/local.ts`, which keeps customer credentials in a file under the worktree's `.secrets` folder; that entry refuses to start on Cloud Run.
+Safe Proxy's service account needs to create secrets and add, read, disable and destroy their versions under that prefix in that project. Locally, `pnpm dev` starts `src/local.ts`, which keeps customer credentials in a file under the worktree's `.secrets` folder and reads the platform accounts from `PRIVY_APP_ID`, `PRIVY_APP_SECRET`, `FIREBLOCKS_API_KEY` and `FIREBLOCKS_API_SECRET`; that entry refuses to start on Cloud Run.
+
+### Rotating a platform credential
+
+A platform secret (`<name_prefix>-safe-proxy-platform-<provider>`) holds the provider's credential in the same JSON shape a customer credential takes: `{"appId", "appSecret"}` for Privy, `{"apiKey", "apiSecretPem"}` for Fireblocks. Each version is a complete credential. Safe Proxy reads only the version sdp-infra pins in `platform_credential_versions`, once per instance start, so a rotation is a reviewed change to that number. The old and new credentials stay valid together until the last step, so a rotation takes no downtime.
+
+1. Create the new credential at the provider and keep the old one valid. Privy allows two app secrets at once; Fireblocks allows several API users.
+2. Add it as a new version of the environment's platform secret. Running instances stay on the pinned version.
+3. Open an sdp-infra pull request that moves the provider's number in `platform_credential_versions` to the new version. dev, stage and beta apply on merge; prod applies with the release pull request.
+4. The apply starts a new Safe Proxy revision. It takes traffic only after it has loaded the new version and the provider has accepted it (see [Safe Proxy cold starts](#safe-proxy-cold-starts)); otherwise the previous revision keeps serving and the apply's revision never becomes ready. Check `sdp_safe_proxy_platform_credential_accepted` for the new version.
+5. Once managed requests log the new `credential_version`, disable the old version in Secret Manager, then revoke the old credential at the provider.
+
+To go back before step 5, revert the sdp-infra change. A version Safe Proxy has already loaded stays in use until its instance stops, so to stop a credential at once, revoke it at the provider.
 
 ### How sdp-api reaches Safe Proxy
 
