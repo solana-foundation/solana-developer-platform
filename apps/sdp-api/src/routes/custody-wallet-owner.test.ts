@@ -269,13 +269,18 @@ describe("Custody wallet owner contract", () => {
       ["BYOK", { connectionId: CONNECTION_ID, label: "Settlement" }],
     ])(
       "takes over a crashed create and answers it from the %s wallet row, not the terminal 409, without calling the provider",
-      async (_kind, body) => {
+      async (kind, body) => {
         const sent = stubCustodyProvider(
-          privyWalletCreated({ id: "keyed_created", address: CREATED_PUBLIC_KEY })
+          privyWalletCreated({ id: "keyed_created", address: CREATED_PUBLIC_KEY, policy_ids: [] })
         );
         const first = await createWallet(body, KEY);
         expect(first.status).toBe(201);
         const created = rawWalletBodySchema.parse(await first.json()).data;
+        if (kind === "BYOK")
+          expect(created.wallet).toMatchObject({
+            providerPolicy: { status: "missing", reason: "no_policy" },
+          });
+        else expect(created.wallet).not.toHaveProperty("providerPolicy");
         expect(await crashBeforeKeyStored(KEY)).toBe(1);
         const rowsBefore = await readWalletRows();
 

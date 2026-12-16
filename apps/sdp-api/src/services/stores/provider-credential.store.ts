@@ -1,4 +1,8 @@
-import type { CustodyConnectionCheckStatus, CustodyProvider } from "@sdp/types/custody";
+import type {
+  CustodyConnectionCheckStatus,
+  CustodyProvider,
+  ProviderPolicyCheck,
+} from "@sdp/types/custody";
 import { z } from "zod";
 import type { DatabaseExecutor } from "@/db/client";
 import { parsePostgresJson, parsePostgresJsonOr } from "@/db/postgres-utils";
@@ -8,6 +12,7 @@ import {
   type WalletSigningSetup,
   walletSigningSchema,
 } from "@/services/custody/wallet-signing-mode";
+import { initialWalletPolicy } from "./custody-policy.store";
 
 export type ProviderCredentialStatus =
   | "creating"
@@ -874,6 +879,7 @@ export class ProviderCredentialStore {
     connectionId: string;
     leaseToken: string;
     providerWalletId: string;
+    providerPolicy?: ProviderPolicyCheck;
     publicKey: string;
     label?: string;
     additionalWallets?: Array<{ walletId: string; address: string; label?: string }>;
@@ -887,10 +893,10 @@ export class ProviderCredentialStore {
       const inserted = await this.db.execute(
         `INSERT INTO custody_wallets (
          id, custody_connection_id, organization_id, project_id,
-         provider, environment, wallet_id, public_key, label, purpose, status, signing_mode, privy_owner_id, updated_at
+         provider, environment, wallet_id, public_key, label, purpose, status, signing_mode, privy_owner_id, provider_policy, updated_at
        )
        SELECT ?, connection.id, connection.organization_id, connection.project_id,
-              connection.provider, project.environment, ?, ?, ?, 'transfer', 'active', ?, ?, sdp_iso_now()
+              connection.provider, project.environment, ?, ?, ?, 'transfer', 'active', ?, ?, ?::jsonb, sdp_iso_now()
          FROM custody_connections connection
          JOIN projects project ON project.id = connection.project_id
         WHERE connection.id = ?`,
@@ -901,6 +907,9 @@ export class ProviderCredentialStore {
           wallet.label ?? null,
           params.signing?.signingMode ?? null,
           params.signing?.privyOwnerId ?? null,
+          index === 0 && params.signing?.signingMode !== "approval_required"
+            ? initialWalletPolicy(params.providerPolicy, params.providerCredentialId)
+            : null,
           params.connectionId,
         ]
       );

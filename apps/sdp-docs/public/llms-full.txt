@@ -893,6 +893,14 @@ total spending across instructions or transactions, network fees or account rent
 
 ## Provider policy checks
 
+`POST /v1/wallets` needs no permission to read policies. For BYOK wallets
+other than approval wallets, the `201` response includes
+`data.wallet.providerPolicy`. An empty policy list means `missing`. If the
+provider omits the list or returns an unreadable value, the status is
+`unknown`. Warn the operator in either case. A `present` result only confirms
+attachment. Check the rules before funding the wallet. Managed and approval
+wallets omit this creation advisory.
+
 For supported BYOK wallets, the connection and wallet detail pages show
 an advisory policy state. SDP checks within about a minute, then hourly.
 The periodic check does not authorize signing. A failed or
@@ -3052,11 +3060,11 @@ Source: https://platform.solana.com/docs/reference/api/wallets
 ### Create wallet
 Source: https://platform.solana.com/docs/reference/api/wallets/create-wallet
 
-> Creates a wallet with a managed provider or your custody connection.
+> Set either provider or connectionId.
 
 `POST /v1/wallets`
 
-Set exactly one of `provider` or `connectionId`. Check [retry rules](/docs/developing-with-sdp/idempotency#creating-wallets) before retrying a timeout.
+A missing or unreadable policy does not prevent creation. Check [retry rules](/docs/developing-with-sdp/idempotency#creating-wallets) before retrying a timeout.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallets.manage` action.
 
@@ -3115,8 +3123,6 @@ Any of:
 - **`201`** Wallet created
 
   - **`data`** · `object` · required
-
-    Created wallet response payload.
 
     - **`wallet`** · `object` · required
 
@@ -3197,6 +3203,20 @@ Any of:
         - **`usdValue`** · `number` · example `125.5`
 
           Display estimate of this balance in USD, when pricing is available. On devnet, only well-known tokens are priced, at their mainnet price.
+
+      - **`providerPolicy`** · `object`
+
+        BYOK creation advisory except for approval wallets. Warn on missing or unknown. Creation requires no policy read. An attached policy does not guarantee signing permission.
+
+        - **`status`** · `string` · required · one of `present`, `missing`, `unknown`
+
+          `present` indicates a matching policy. `missing` means none matched or a transfer rule allows transfers without approvers. `unknown` means the check is unavailable or stale.
+
+        - **`reason`** · `string` · required · one of `policy_detected`, `no_policy`, `access_denied`, `provider_unavailable`, `unsupported_response`, `not_checked`, `stale`, `credential_changed`
+
+        - **`checkedAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
+
+          When the policy was observed. Null if no observation is available.
 
   - **`meta`** · `object` · required
 
@@ -4077,7 +4097,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
         - **`checkedAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
-          Checks run within about a minute, then hourly. Results older than two hours are stale.
+          When the policy was observed. Null if no observation is available.
 
       - **`balance`** · `object`
 
@@ -41282,6 +41302,11 @@ For your own Privy account, choose how the wallet handles signing.
 - **Requires approval** makes your [Privy reviewer quorum](https://docs.privy.io/controls/dashboard/overview) the wallet owner. Enter its ID before creating the wallet. Check the quorum members and threshold in Privy. Review each supported transaction in Privy Approvals. Recurring payments, batches and other direct signing operations require a different wallet.
 
 When creating a Privy wallet with the API, send `connectionId`, `signingMode` and, for approval, `privyOwnerId`. Omitting the signing fields still requires a spending policy for direct signing. You cannot change a wallet’s mode by editing its label.
+
+You can create a wallet before configuring its spending policy. For automated
+wallets, check `data.wallet.providerPolicy` in the `201` response. If the status
+is `missing`, attach a spending policy in Privy. If it is `unknown`, ask a
+provider administrator to check the policy before you fund the wallet.
 
 ### 5. Create more wallets
 

@@ -1,6 +1,6 @@
 "use client";
 
-import type { ByokCustodyProvider } from "@sdp/types/custody";
+import type { ByokCustodyProvider, ProviderPolicyCheck } from "@sdp/types/custody";
 import { Button } from "@sdp/ui/button";
 import { InfoHint } from "@sdp/ui/info-hint";
 import { Input } from "@sdp/ui/input";
@@ -251,7 +251,7 @@ function usePrivyCredentialSubmission({
   onPendingChange?: (pending: boolean) => void;
   onRecoveryChange?: (inRecovery: boolean) => void;
   onRecoveryLockChange?: (locked: boolean) => void;
-  onSuccess?: (connectionId: string) => void;
+  onSuccess?: (connectionId: string, policy?: ProviderPolicyCheck) => void;
 }) {
   const router = useRouter();
   const href = useProjectHref();
@@ -263,12 +263,12 @@ function usePrivyCredentialSubmission({
   const [appSecret, setAppSecret] = useState("");
   const lastPayloadRef = useRef(new FormData());
 
-  const settleSuccess = (connectionId: string) => {
+  const settleSuccess = (connectionId: string, policy?: ProviderPolicyCheck) => {
     onRecoveryLockChange?.(false);
     refreshWalletInventory();
     router.refresh();
     if (onSuccess) {
-      onSuccess(connectionId);
+      onSuccess(connectionId, policy);
     } else {
       router.push(href("/dashboard/wallets"));
     }
@@ -281,7 +281,7 @@ function usePrivyCredentialSubmission({
     onRecoveryChange?.(isRecoveryStatus(result.status));
 
     if (result.status === "success") {
-      settleSuccess(result.connectionId);
+      settleSuccess(result.connectionId, result.providerPolicy);
       return;
     }
     if (result.status === "retry_unknown") {
@@ -556,7 +556,7 @@ export function ByokCredentialForm({
    * flow passes its own handler to confirm with a toast on the way there, and
    * the provider page's Add connection modal to land on the new connection.
    */
-  onSuccess?: (connectionId: string) => void;
+  onSuccess?: (connectionId: string, policy?: ProviderPolicyCheck) => void;
   /**
    * The form renders its own primary by default. Hosts that own a footer — the
    * wizard, and the modal — turn it off and submit via `form={formId}` instead,

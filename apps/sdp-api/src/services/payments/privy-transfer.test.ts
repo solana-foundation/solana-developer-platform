@@ -162,6 +162,7 @@ it.each([
   };
   const { wallet } = await request("/v1/wallets", setup, "test-wallet");
   expect(wallet.signingMode).toBe("approval_required");
+  expect(wallet).not.toHaveProperty("providerPolicy");
   expect((await request("/v1/wallets", setup, "test-wallet")).wallet.id).toBe(wallet.id);
   await db.execute(
     `INSERT INTO counterparties (id,organization_id,project_id,entity_type,display_name,provider_data,status,created_by)

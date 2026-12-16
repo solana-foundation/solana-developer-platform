@@ -1,12 +1,13 @@
 "use client";
 
-import type { ByokCustodyProvider } from "@sdp/types/custody";
+import type { ByokCustodyProvider, ProviderPolicyCheck } from "@sdp/types/custody";
 import { Button } from "@sdp/ui/button";
 import { PlugIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 import { useSelectedProjectName } from "@/app/(session)/dashboard/[projectId]/wallets/connections/use-selected-project-name";
 import { formatCustodyProviderName } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
+import { useWalletCreationToast } from "@/app/(session)/dashboard/[projectId]/wallets/provider-policy-callout";
 import { ByokCredentialForm } from "@/app/(session)/dashboard/[projectId]/wallets/setup/privy-credential-form";
 import { DashboardPageTitle } from "@/components/dashboard-page-title";
 import { WizardFrame } from "@/components/wizard-frame";
@@ -53,7 +54,14 @@ export function AddConnectionFlow({ provider }: { provider: ByokCustodyProvider 
     return () => window.removeEventListener("beforeunload", confirmLeave);
   }, [leaveDisabled]);
 
-  const handleSuccess = (connectionId: string) => {
+  const notifyCreated = useWalletCreationToast();
+  const handleSuccess = (connectionId: string, policy?: ProviderPolicyCheck) => {
+    notifyCreated(
+      t("DashboardCustody.walletSetupConnectedToast", {
+        provider: formatCustodyProviderName(provider),
+      }),
+      policy
+    );
     setSubmitting(false);
     setInRecovery(false);
     setRecoveryLocked(false);

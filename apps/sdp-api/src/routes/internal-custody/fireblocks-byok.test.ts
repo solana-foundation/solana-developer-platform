@@ -785,6 +785,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     );
     expect(wallet).toMatchObject({
       walletId: "fb_42",
+      providerPolicy: { status: "unknown", reason: "not_checked", checkedAt: null },
       publicKey: OTHER_ADDRESS,
       custodyConnectionId: connected.connectionId,
     });

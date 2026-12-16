@@ -212,6 +212,30 @@ const custodyWalletSchema = custodyWalletBaseSchema
     example: custodyWalletExample,
   });
 
+const providerPolicySchema = z
+  .object({
+    status: z
+      .enum(PROVIDER_POLICY_STATUSES)
+      .describe(
+        "`present` indicates a matching policy. `missing` means none matched or a transfer rule allows transfers without approvers. `unknown` means the check is unavailable or stale."
+      ),
+    reason: z.enum(PROVIDER_POLICY_REASONS),
+    checkedAt: isoDateTimeSchema
+      .nullable()
+      .describe("When the policy was observed. Null if no observation is available."),
+  })
+  .optional();
+
+export const custodyWalletCreateResponseSchema = z.object({
+  wallet: custodyWalletSchema.extend({
+    providerPolicy: providerPolicySchema.openapi({
+      [CUSTODY_MODE_GATE]: "byok",
+      description:
+        "BYOK creation advisory except for approval wallets. Warn on missing or unknown. Creation requires no policy read. An attached policy does not guarantee signing permission.",
+    }),
+  }),
+});
+
 export const custodyWalletResponseSchema = z
   .object({
     wallet: custodyWalletSchema,
@@ -244,26 +268,11 @@ export const custodyWalletByIdResponseSchema = z
   .object({
     wallet: custodyWalletBaseSchema
       .extend({
-        providerPolicy: z
-          .object({
-            status: z
-              .enum(PROVIDER_POLICY_STATUSES)
-              .describe(
-                "`present` indicates a matching policy. `missing` means none matched or a transfer rule allows transfers without approvers. `unknown` means the check is unavailable or stale."
-              ),
-            reason: z.enum(PROVIDER_POLICY_REASONS),
-            checkedAt: isoDateTimeSchema
-              .nullable()
-              .describe(
-                "Checks run within about a minute, then hourly. Results older than two hours are stale."
-              ),
-          })
-          .optional()
-          .openapi({
-            [CUSTODY_MODE_GATE]: "byok",
-            description:
-              "Periodic BYOK policy observation. A detected policy does not guarantee signing permission. SDP checks Privy spending rules again before every direct signature and checks the reviewer quorum for approval requests.",
-          }),
+        providerPolicy: providerPolicySchema.openapi({
+          [CUSTODY_MODE_GATE]: "byok",
+          description:
+            "Periodic BYOK policy observation. A detected policy does not guarantee signing permission. SDP checks Privy spending rules again before every direct signature and checks the reviewer quorum for approval requests.",
+        }),
         provider: orgCustodyProviderSchema.openapi({
           description: "Wallet signing provider.",
           example: "privy",

@@ -17,6 +17,7 @@ import {
   custodySignerCheckResponse,
   custodyWalletAggregateResponse,
   custodyWalletByIdResponse,
+  custodyWalletCreateResponse,
   custodyWalletResponse,
   custodyWalletsResponse,
 } from "./responses";
@@ -106,7 +107,7 @@ export function registerCustodyPaths(registry: OpenAPIRegistry) {
     summary: "Create wallet",
     operationId: "createWallet",
     description:
-      "Creates a wallet with a managed provider or your custody connection. Set exactly one of `provider` or `connectionId`. Check [retry rules](/docs/developing-with-sdp/idempotency#creating-wallets) before retrying a timeout.",
+      "Set either `provider` or `connectionId`. A missing or unreadable policy does not prevent creation. Check [retry rules](/docs/developing-with-sdp/idempotency#creating-wallets) before retrying a timeout.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: walletCreateKeyHeaders,
@@ -118,7 +119,7 @@ export function registerCustodyPaths(registry: OpenAPIRegistry) {
     responses: {
       201: {
         description: "Wallet created",
-        content: jsonContent(custodyWalletResponse),
+        content: jsonContent(custodyWalletCreateResponse),
       },
       ...errorResponses(errorResponseSchema, [400, 401, 404, 409, 422, 500, 503], {
         400: "Choose either a managed provider or a custody connection.",

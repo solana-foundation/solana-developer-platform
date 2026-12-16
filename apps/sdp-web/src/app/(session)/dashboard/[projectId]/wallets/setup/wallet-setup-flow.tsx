@@ -5,6 +5,7 @@ import {
   type ByokCustodyProvider,
   type CustodyWalletPurpose,
   isByokCustodyProvider,
+  type ProviderPolicyCheck,
 } from "@sdp/types/custody";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
@@ -26,7 +27,6 @@ import {
   useState,
   useTransition,
 } from "react";
-import { toast } from "sonner";
 import { createCustodySetupWalletAction } from "@/app/(session)/dashboard/[projectId]/wallets/actions";
 import type { CustodyConnectionListItem } from "@/app/(session)/dashboard/[projectId]/wallets/connections/connections.data";
 import { custodyQueryKeys } from "@/app/(session)/dashboard/[projectId]/wallets/custody-query-key";
@@ -39,6 +39,7 @@ import {
   type CustodyProviderAvailability,
   resolveCustodyProviderAvailability,
 } from "@/app/(session)/dashboard/[projectId]/wallets/provider-display-status";
+import { useWalletCreationToast } from "@/app/(session)/dashboard/[projectId]/wallets/provider-policy-callout";
 import { ByokCredentialForm } from "@/app/(session)/dashboard/[projectId]/wallets/setup/privy-credential-form";
 import {
   type ManagedWalletHeld,
@@ -1164,7 +1165,7 @@ function useCreateWallet({
   setErrorMessage,
 }: {
   canSubmit: boolean;
-  onCreated: (walletId: string) => void;
+  onCreated: (walletId: string, policy?: ProviderPolicyCheck) => void;
   onSend: () => void;
   setErrorMessage: (message: string | null) => void;
 }) {
@@ -1231,7 +1232,7 @@ function useCreateWallet({
         refreshWalletInventory();
         // The action revalidated the wallet pages, so the flow leaves without refreshing
         // itself: a refresh would only re-run this page's reads on the way out.
-        onCreated(result.walletId);
+        onCreated(result.walletId, result.providerPolicy);
       } finally {
         submissionInFlightRef.current = false;
       }
@@ -1476,7 +1477,7 @@ function CredentialSection({
 }: {
   answerKey: string;
   credentialFormHandlers: CredentialFormHandlers;
-  onConnected: (provider: ByokCustodyProvider) => void;
+  onConnected: (provider: ByokCustodyProvider, policy?: ProviderPolicyCheck) => void;
   onCredentialsTouched: () => void;
   provider: ByokCustodyProvider;
 }) {
@@ -1493,7 +1494,7 @@ function CredentialSection({
         formId={DETAILS_FORM_ID}
         hostsWalletLabel
         showSubmitButton={false}
-        onSuccess={() => onConnected(provider)}
+        onSuccess={(_, policy) => onConnected(provider, policy)}
       />
     </div>
   );
@@ -1597,7 +1598,7 @@ function WalletSetupBody({
   model: WalletSetupModel;
   onAccountChange: (account: AccountChoice) => void;
   /** A BYOK setup settled: the credentials check passed and the provider is connected. */
-  onConnected: (provider: ByokCustodyProvider) => void;
+  onConnected: (provider: ByokCustodyProvider, policy?: ProviderPolicyCheck) => void;
   onCredentialsTouched: () => void;
   onDetailsSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onProviderChange: (provider: KnownCustodyProvider) => void;
@@ -1745,10 +1746,15 @@ export function WalletSetupFlow({
     walletLabel,
   });
 
+  const notifyCreated = useWalletCreationToast();
+
   const { createWallet, isPending } = useCreateWallet({
     canSubmit: model.canProvisionWallet,
-    onCreated: (walletId) => {
-      toast.success(t("DashboardCustody.walletCreatedToast", { label: walletLabel.trim() }));
+    onCreated: (walletId, policy) => {
+      notifyCreated(
+        t("DashboardCustody.walletCreatedToast", { label: walletLabel.trim() }),
+        policy
+      );
       router.push(href(`/dashboard/wallets/${encodeURIComponent(walletId)}`));
     },
     onSend: markRequestSent,
@@ -1815,14 +1821,15 @@ export function WalletSetupFlow({
               setChosenAccount(account);
               resetAnswerState();
             }}
-            onConnected={(provider) => {
-              toast.success(
+            onConnected={(provider, policy) => {
+              notifyCreated(
                 connectedToastMessage({
                   provider,
                   showLabelField: model.showLabelField,
                   t,
                   walletLabel,
-                })
+                }),
+                policy
               );
               // The credential form settles without a wallet id, so a BYOK setup lands on the list.
               router.push(href("/dashboard/wallets"));

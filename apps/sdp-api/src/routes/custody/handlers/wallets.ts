@@ -231,7 +231,7 @@ interface KeyedCustodyWalletRow {
  * Answers a wallet create whose Idempotency-Key already made a wallet, from
  * its row (HOO-1918): after a crash between the row and the stored response, a
  * lease takeover, or past the key's 24 hours. The provider is not called. The
- * same key with a different request is refused (422). Reads one row only.
+ * same key with a different request is refused (422). The advisory comes from the stored observation.
  */
 export async function findCustodyWalletCreateReplay(c: AppContext): Promise<RecordAnswer | null> {
   const idempotency = custodyWalletIdempotency(c);
@@ -253,7 +253,7 @@ export async function findCustodyWalletCreateReplay(c: AppContext): Promise<Reco
     .bind(idempotency.requestId, auth.organizationId, projectId)
     .first<KeyedCustodyWalletRow>();
   if (row === null || row.idempotency_fingerprint === null) return null;
-  const wallet: CustodyWalletSummary = {
+  const wallet: CustodyWalletResponse["wallet"] = {
     id: row.id,
     isRuntimeExecutionAllowed: true,
     walletId: row.wallet_id,
@@ -266,6 +266,13 @@ export async function findCustodyWalletCreateReplay(c: AppContext): Promise<Reco
   };
   if (row.custody_connection_id !== null) {
     wallet.custodyConnectionId = row.custody_connection_id;
+    if (row.signing_mode !== "approval_required") {
+      wallet.providerPolicy = await new CustodyPolicyStore(getDb(c.env)).read(
+        auth.organizationId,
+        projectId,
+        { walletId: row.id }
+      );
+    }
   }
   const response: CustodyWalletResponse = { wallet };
   return { fingerprint: row.idempotency_fingerprint, respond: () => created(c, response) };
