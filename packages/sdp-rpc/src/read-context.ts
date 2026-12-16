@@ -4,6 +4,7 @@ import { fetchWithReadSocketRetry } from "./socket-retry";
 
 const reads = new AsyncLocalStorage<{
   minimumSlot: number;
+  commitment: "confirmed" | "finalized";
   observations: number;
   stale: boolean;
 }>();
@@ -33,12 +34,16 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-/** Scope a balance read to chain state at or after an observed confirmation. */
-export function withMinimumRpcSlot<T>(minimumSlot: number, read: () => Promise<T>): Promise<T> {
+/** Read at or after the observed slot, at the requested commitment. */
+export function withMinimumRpcSlot<T>(
+  minimumSlot: number,
+  read: () => Promise<T>,
+  commitment: "confirmed" | "finalized" = "confirmed"
+): Promise<T> {
   if (!Number.isSafeInteger(minimumSlot) || minimumSlot < 0) {
     throw new Error("Invalid minimum RPC context slot");
   }
-  return reads.run({ minimumSlot, observations: 0, stale: false }, async () => {
+  return reads.run({ minimumSlot, commitment, observations: 0, stale: false }, async () => {
     const value = await read();
     if (reads.getStore()?.stale || reads.getStore()?.observations === 0) {
       throw new Error("Balance read did not establish its RPC context slot");
@@ -98,7 +103,7 @@ export function prepareRpcRead(payload: unknown): unknown {
   const config = record(params[index]);
   params[index] = {
     ...config,
-    commitment: "confirmed",
+    commitment: context.commitment,
     ...(request.method === "getProgramAccounts" ? { withContext: true } : {}),
     ...(acceptsMinimumSlot.has(request.method) ? { minContextSlot: context.minimumSlot } : {}),
   };

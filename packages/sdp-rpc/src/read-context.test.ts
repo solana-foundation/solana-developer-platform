@@ -91,6 +91,29 @@ describe("confirmed balance read contexts", () => {
     });
   });
 
+  it("isolates finalized reads from ordinary confirmations at the same slot", async () => {
+    await Promise.all(
+      (["confirmed", "finalized"] as const).map((commitment) =>
+        withMinimumRpcSlot(
+          101,
+          async () => {
+            await Promise.resolve();
+            const prepared = prepareRpcRead({
+              ...request,
+              params: [["account"], { commitment: "confirmed" }],
+            });
+            assert.deepEqual(prepared, {
+              ...request,
+              params: [["account"], { commitment, minContextSlot: 101 }],
+            });
+            observeRpcRead(prepared, answer(101));
+          },
+          commitment
+        )
+      )
+    );
+  });
+
   it("keeps concurrent request bounds isolated", async () => {
     await Promise.all(
       [101, 202].map((slot) =>

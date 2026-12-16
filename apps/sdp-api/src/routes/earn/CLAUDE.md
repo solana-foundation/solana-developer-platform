@@ -319,6 +319,16 @@ Preserve minimum-slot context from `afterMovementIds`; dashboard balances and
 positions must both observe that context before replacing their paired snapshot.
 Queue escrow and intermediate holdings cannot disappear as zero positions.
 
+The dashboard's `includeCustomerRoutes=true` adds observed owner deposits to
+the project-wide address summary only. Each new preparation watches that
+wallet and instrument, even if unsigned. The cluster cron uses finalized
+balances to update `earn_customer_routes`. A wallet can replace the blockhash.
+Close a pending watch only on a finalized zero from a check started at least
+24 hours after the latest preparation. Retry failed checks.
+A funded watch ends on a finalized exit or handoff to a tracked position.
+The dashboard reads amounts live. A tracked holding wins over a watch.
+A catalogue mismatch leaves only the original instrument unavailable.
+
 Summary totals cover the whole selected scope, not just a position page.
 Unavailable values remain absent; a partial total cannot appear complete.
 Customer drill-down requires explicit owner/position flags. Discovered holdings

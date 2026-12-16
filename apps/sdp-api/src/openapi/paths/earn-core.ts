@@ -17,6 +17,7 @@ import {
 } from "@/openapi/schemas/earn-operation-examples";
 import {
   earnDashboardDiscoveryQuerySchema,
+  earnDashboardPositionsQuerySchema,
   earnDiscoveryQuerySchema,
   earnPositionParamsSchema,
   earnPositionQuerySchema,
@@ -68,7 +69,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
     summary: "List positions",
     description:
       "Lists open positions you can access, newest first. Set `includeSummary=true` for [totals and earnings](/docs/earn/balances#totals-and-earnings) across all matching positions.",
-    request: { query: earnPositionsQuerySchema },
+    request: { query: publicOnly ? earnPositionsQuerySchema : earnDashboardPositionsQuerySchema },
     responses: {
       200: {
         description:

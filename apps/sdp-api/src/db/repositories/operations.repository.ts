@@ -41,6 +41,7 @@ import { notifyChangeWithin } from "@/db/change-notifications";
 import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
 import { OPERATION_WAKE_CHANNEL } from "@/db/operation-notifications";
 import { sqlLiteralList } from "@/db/postgres-utils";
+import { watchEarnCustomerRoute } from "@/db/repositories/earn-customer-routes.repository";
 import {
   acceptCurrentRedemptionReleaseWithin,
   releaseCurrentRedemptionReleaseWithin,
@@ -732,7 +733,11 @@ export function createOperationsRepository(db: DatabaseClient) {
             sqlJson(buildRef),
           ]
         );
-        if (row !== null) return { record: parseRecord(row), replayed: false };
+        if (row !== null) {
+          const record = parseRecord(row);
+          await watchEarnCustomerRoute(tx, record);
+          return { record, replayed: false };
+        }
         const prior = await findByRequest(tx, input, intent.kind, input.requestKey);
         if (prior === null) throw internalError("Operation request disappeared during replay");
         return replay(prior);
@@ -1470,7 +1475,9 @@ export function createOperationsRepository(db: DatabaseClient) {
           ]
         );
         if (updated === null) throw conflict("Operation changed during refresh");
-        return parseRecord(updated).operation;
+        const record = parseRecord(updated);
+        await watchEarnCustomerRoute(tx, record);
+        return record.operation;
       });
     },
 

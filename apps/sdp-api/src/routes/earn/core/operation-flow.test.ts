@@ -1,5 +1,6 @@
 import { SigningError } from "@sdp/custody/signing";
 import { RpcUnavailableError } from "@sdp/rpc/errors";
+import { currentMinimumRpcSlot, observeRpcRead, prepareRpcRead } from "@sdp/rpc/read-context";
 import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { EARN_LIVE_VAULT_WITHDRAWAL_REQUEST_STATUSES } from "@sdp/types/earn";
@@ -42,9 +43,14 @@ import {
 import pg from "pg";
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { z } from "zod";
+import { refreshEarnCustomerRoutes } from "@/cron/earn-customer-routes";
 import { getDb } from "@/db/client";
 import { runWithSystemDatabaseIdentity } from "@/db/identity";
 import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.postgres";
+import {
+  claimCustomerRoutes,
+  reconcileCustomerRoutes,
+} from "@/db/repositories/earn-customer-routes.repository";
 import { generateEarnPositionId } from "@/db/repositories/earn-movements.repository";
 import {
   createPostgresEarnVaultWithdrawalRequestsRepository,
@@ -58,6 +64,7 @@ import { app } from "@/index";
 import { AppError } from "@/lib/errors";
 import { decideMovement, readMoneyAdmissionFacts } from "@/lib/money-admission";
 import * as meteredQuota from "@/middleware/metered-quota";
+import { earnPositionsResponseSchema } from "@/openapi/schemas/earn-core";
 import * as admission from "@/routes/earn/handlers/admission";
 import * as catalogue from "@/routes/earn/strategy-catalogue";
 import { AuditService } from "@/services/audit.service";
@@ -684,6 +691,375 @@ async function interleaveLateCatalogueAboveFloor() {
   const row = await createPostgresEarnRepository(getDb(env)).getStrategyById(strategyId);
   expect(row?.risk_metadata.tvlUsd).toBe(9_999_999.99);
 }
+
+describe("Earn customer balances", () => {
+  const summaryQuery =
+    "earn/positions?sourceType=address&includeSummary=true&includeOwnerAddresses=true&includePositions=true";
+  const customers = `${summaryQuery}&includeCustomerRoutes=true`;
+  const dashboard = (path = customers, auth = tenant) =>
+    app.request(`/v1/${path}`, { headers: clerkHeaders(auth.token, auth.project.id) }, requestEnv);
+  const routes = () =>
+    getDb(env).queryMany("SELECT owner_address, strategy_id, status FROM earn_customer_routes");
+  let balance = "1100";
+  let slot = 150;
+  beforeEach(() => {
+    balance = "1100";
+    slot = 150;
+    vi.mocked(vi.spyOn(executionRegistry, "resolveVaultDirectClient"), {
+      partial: true,
+    }).mockReturnValue({ readVaultPositions: mocks.readPositions });
+    mocks.readPositions.mockImplementation(async () => {
+      const read = prepareRpcRead({
+        method: "getMultipleAccounts",
+        params: [[owner], { commitment: "confirmed" }],
+      });
+      if (currentMinimumRpcSlot() !== undefined)
+        expect(read).toMatchObject({
+          params: [[owner], { commitment: "finalized", minContextSlot: 150 }],
+        });
+      observeRpcRead(read, { result: { context: { slot } } });
+      return [
+        {
+          owner,
+          providerReference: VAULT,
+          tokenMint: TOKEN,
+          shareMint: SHARE,
+          cluster: "devnet",
+          shares: balance,
+          withdrawableShares: balance,
+          tokenValue: balance,
+        },
+      ];
+    });
+  });
+  async function refresh(blockHeight = 101) {
+    await getDb(env).execute("UPDATE earn_customer_routes SET next_check_at = now()");
+    clusterRpc.answer("getEpochInfo", { blockHeight, absoluteSlot: 150 });
+    return runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+      refreshEarnCustomerRoutes(env)
+    );
+  }
+
+  it("counts the whole prepared route once, even unsigned, only in this project's Customers summary", async () => {
+    const operation = await prepare();
+    await prepare();
+    expect((await request("earn/deposit", "POST", depositBody("100"), "another")).status).toBe(202);
+    expect(await routes()).toEqual([
+      { owner_address: owner, strategy_id: strategyId, status: "pending" },
+    ]);
+    expect(await (await dashboard()).json()).toMatchObject({
+      data: { summary: { positionCount: 0 } },
+    });
+    await refresh();
+    expect(mocks.readPositions).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+      owner,
+      providerReferences: [VAULT],
+    });
+    expect((await request(customers)).status).toBe(400);
+    expect((await dashboard(`${customers}&ownerAddress=${owner}`)).status).toBe(400);
+    expect((await dashboard("earn/positions?includeCustomerRoutes=true")).status).toBe(400);
+    expect(await (await request(summaryQuery)).json()).toMatchObject({
+      data: { summary: { positionCount: 0 } },
+    });
+    const other = await seedEarnAuthzTenant(env, "customer_other", { environment: "sandbox" });
+    expect(await (await dashboard(customers, other)).json()).toMatchObject({
+      data: { summary: { positionCount: 0 } },
+    });
+    expect(mocks.readPositions).toHaveBeenCalledOnce();
+    const response = await dashboard();
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(await response.json()).toMatchObject({
+      data: {
+        positions: [],
+        hasMore: false,
+        nextCursor: null,
+        summary: {
+          positionCount: 1,
+          walletCount: 1,
+          costBasisCoverage: "unknown",
+          totalsByStrategy: [
+            {
+              providerReference: VAULT,
+              ownerAddresses: [owner],
+              positions: [
+                {
+                  ownerAddress: owner,
+                  createdAt: null,
+                  discovered: true,
+                  tokenValue: "1100",
+                },
+              ],
+            },
+          ],
+          totalsByToken: [{ tokenValue: "1100", earned: null, costBasis: null }],
+        },
+      },
+    });
+    expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
+    expect((await readOperation(await request(`operations/${operation.id}`))).status).toBe(
+      "prepared"
+    );
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+    expect(mocks.sign).not.toHaveBeenCalled();
+  });
+
+  it("keeps a reordered mint live and counts only the replaced instrument as unavailable", async () => {
+    await prepare();
+    await refresh();
+    const db = getDb(env);
+    await db.execute("UPDATE earn_strategies SET share_mint = ? WHERE id = ?", [VAULT, strategyId]);
+    expect(await (await dashboard()).json()).toMatchObject({
+      data: { summary: { positionCount: 1, unavailablePositionCount: 1 } },
+    });
+    expect(mocks.readPositions).toHaveBeenCalledOnce();
+
+    // Two funded watches can have the same owner and strategy after a sync.
+    expect((await request("earn/deposit", "POST", depositBody("10"), "new-share")).status).toBe(
+      202
+    );
+    await db.execute("UPDATE earn_customer_routes SET status = 'active' WHERE share_mint = ?", [
+      VAULT,
+    ]);
+    await db.execute(
+      "UPDATE earn_strategies SET share_mint = ?, deposit_mints = ?::jsonb WHERE id = ?",
+      [SHARE, JSON.stringify([VAULT, TOKEN]), strategyId]
+    );
+    const result = await dashboard();
+    expect(result.status, await result.clone().text()).toBe(200);
+    const { summary } = earnPositionsResponseSchema.parse(await result.json()).data;
+    expect(summary).toMatchObject({
+      positionCount: 2,
+      unavailablePositionCount: 1,
+      walletCount: 1,
+      totalsByToken: [{ tokenMint: TOKEN, unavailablePositionCount: 1 }],
+    });
+    expect(summary?.totalsByToken[0]).not.toHaveProperty("tokenValue");
+    const positions = summary?.totalsByStrategy[0]?.positions;
+    expect(positions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ shareMint: SHARE, tokenValue: "1100" }),
+        expect.objectContaining({ shareMint: VAULT, createdAt: null, discovered: true }),
+      ])
+    );
+    expect(new Set(positions?.map(({ id }) => id)).size).toBe(2);
+    expect(mocks.readPositions).toHaveBeenCalledTimes(2);
+  });
+
+  it("handles a late deposit, an external partial exit, unreadable balances and a full exit", async () => {
+    await prepare();
+    await refresh(90);
+    expect(await routes()).toEqual([expect.objectContaining({ status: "active" })]);
+    balance = "0";
+    await refresh(100);
+    // Keep the watch through the original blockhash but show the live zero.
+    expect(await routes()).toEqual([expect.objectContaining({ status: "active" })]);
+    expect(await (await dashboard()).json()).toMatchObject({
+      data: { summary: { positionCount: 0 } },
+    });
+    balance = "5";
+    await refresh();
+    balance = "2";
+    expect(await (await dashboard()).json()).toMatchObject({
+      data: { summary: { totalsByToken: [{ tokenValue: "2" }] } },
+    });
+    balance = "0";
+    slot = 149;
+    await expect(refresh()).rejects.toThrow("Could not read");
+    mocks.readPositions.mockResolvedValueOnce([]);
+    await expect(refresh()).rejects.toThrow("Could not read");
+    expect(await routes()).toEqual([expect.objectContaining({ status: "active" })]);
+    mocks.readPositions.mockRejectedValueOnce(new Error("provider unavailable"));
+    expect(await (await dashboard()).json()).toMatchObject({
+      data: { summary: { positionCount: 1, unavailablePositionCount: 1 } },
+    });
+    slot = 150;
+    await refresh();
+    expect(await routes()).toEqual([expect.objectContaining({ status: "archived" })]);
+    balance = "500";
+    mocks.readPositions.mockClear();
+    await refresh();
+    expect(mocks.readPositions).not.toHaveBeenCalled();
+    await prepare(); // Replaying the same idempotency key cannot restart the retired watch.
+    expect(await (await dashboard()).json()).toMatchObject({
+      data: { summary: { walletCount: 0 } },
+    });
+    expect(await routes()).toEqual([expect.objectContaining({ status: "archived" })]);
+    expect((await request("earn/deposit", "POST", depositBody("10"), "restart")).status).toBe(202);
+    expect(await routes()).toEqual([expect.objectContaining({ status: "pending" })]);
+    await refresh();
+    expect(await (await dashboard()).json()).toMatchObject({
+      data: { summary: { totalsByToken: [{ tokenValue: "500" }] } },
+    });
+  });
+
+  it("lets /submit take over the same balance without double counting or another broadcast", async () => {
+    const operation = await prepare();
+    await refresh(90);
+    const response = await request(
+      `operations/${operation.id}/submit`,
+      "POST",
+      action(operation),
+      "submit"
+    );
+    expect(response.status, await response.clone().text()).toBe(202);
+    await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
+      runInClusterScope({ projectId: null, environment: "sandbox" }, () => reconcileOperations(env))
+    );
+    expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 1 });
+    await refresh();
+    expect(await routes()).toHaveLength(1);
+    mocks.readPositions.mockClear();
+    expect(await (await dashboard()).json()).toMatchObject({
+      data: {
+        positions: [{ id: expect.stringMatching(/^earn_position_/) }],
+        summary: { positionCount: 1, walletCount: 1, totalsByToken: [{ tokenValue: "1100" }] },
+      },
+    });
+    expect(mocks.readPositions).toHaveBeenCalledOnce();
+    const finalizedAt = new Date().toISOString();
+    await getDb(env).execute(
+      "UPDATE earn_movements SET status = 'finalized', confirmed_at = ?, chain_finalized_at = ?, settled_at = ? WHERE owner_address = ?",
+      [finalizedAt, finalizedAt, finalizedAt, owner]
+    );
+    await refresh();
+    expect(await routes()).toEqual([expect.objectContaining({ status: "archived" })]);
+    expect(await (await dashboard()).json()).toMatchObject({
+      data: { summary: { positionCount: 1 } },
+    });
+    expect(mocks.broadcast).toHaveBeenCalledOnce();
+  });
+
+  it("keeps checking after blockhash expiry, then finds a balance within 24 hours", async () => {
+    await prepare();
+    balance = "0";
+    await refresh();
+    expect(await routes()).toEqual([expect.objectContaining({ status: "pending" })]);
+    await getDb(env).execute(
+      "UPDATE earn_customer_routes SET prepared_at = now() - interval '23 hours'"
+    );
+    balance = "5";
+    await refresh();
+    expect(await (await dashboard()).json()).toMatchObject({
+      data: { summary: { totalsByToken: [{ tokenValue: "5" }] } },
+    });
+    expect(clusterRpc.calls.filter(({ method }) => method === "getEpochInfo")).toHaveLength(2);
+    expect(mocks.readPositions).toHaveBeenCalledTimes(3);
+  });
+
+  it("retires a funded route on a full exit without another 24-hour window", async () => {
+    await prepare();
+    await refresh(90);
+    balance = "0";
+    await refresh(100);
+    await refresh();
+    expect(await routes()).toEqual([expect.objectContaining({ status: "archived" })]);
+  });
+
+  it.each([
+    ["0", "archived"],
+    ["5", "active"],
+  ])("retries the final 24-hour check and maps balance %s to %s", async (amount, status) => {
+    await prepare();
+    const db = getDb(env);
+    balance = "0";
+    await db.execute(
+      "UPDATE earn_customer_routes SET prepared_at = now() - interval '23 hours 55 minutes'"
+    );
+    await refresh();
+    expect(await routes()).toEqual([expect.objectContaining({ status: "pending" })]);
+
+    await db.execute("UPDATE earn_customer_routes SET prepared_at = now() - interval '24 hours'");
+    await prepare(); // Replaying the same request cannot extend the window.
+    mocks.readPositions.mockRejectedValueOnce(new Error("provider unavailable"));
+    await expect(refresh()).rejects.toThrow("Could not read");
+    expect(await routes()).toEqual([expect.objectContaining({ status: "pending" })]);
+
+    balance = amount;
+    await refresh();
+    expect(await routes()).toEqual([expect.objectContaining({ status })]);
+    expect(await (await dashboard()).json()).toMatchObject({
+      data: { summary: { positionCount: status === "active" ? 1 : 0 } },
+    });
+  });
+
+  it("skips inactive tenants and checks preview access for each project", async () => {
+    await prepare();
+    const db = getDb(env);
+    const other = await seedEarnAuthzTenant(env, "customer_preview", { environment: "sandbox" });
+    const allow = (id: string) =>
+      db.execute("UPDATE organizations SET settings = ? WHERE id = ?", [
+        JSON.stringify({ previewModules: ["earn"] }),
+        id,
+      ]);
+    await allow(other.org.id);
+    expect(await claimCustomerRoutes(db, "sandbox", true)).toEqual([]);
+    await allow(tenant.org.id);
+    await db.execute("UPDATE projects SET status = 'archived' WHERE id = ?", [tenant.project.id]);
+    expect(await claimCustomerRoutes(db, "sandbox", true)).toEqual([]);
+    await db.execute("UPDATE projects SET status = 'active' WHERE id = ?", [tenant.project.id]);
+    expect(await claimCustomerRoutes(db, "sandbox", true)).toHaveLength(1);
+    await db.execute("UPDATE organizations SET status = 'deleted' WHERE id = ?", [tenant.org.id]);
+    await refresh();
+    expect(mocks.readPositions).not.toHaveBeenCalled();
+  });
+
+  it("keeps a retired provider visible as unavailable without polling it", async () => {
+    await prepare();
+    await refresh();
+    await getDb(env).execute("UPDATE earn_customer_routes SET provider = 'retired'");
+    await getDb(env).execute("UPDATE earn_strategies SET provider = 'retired' WHERE id = ?", [
+      strategyId,
+    ]);
+    vi.mocked(executionRegistry.resolveVaultDirectClient).mockRestore();
+    mocks.readPositions.mockClear();
+    await refresh();
+    expect(await (await dashboard()).json()).toMatchObject({
+      data: { summary: { positionCount: 1, unavailablePositionCount: 1 } },
+    });
+    expect(mocks.readPositions).not.toHaveBeenCalled();
+    expect(clusterRpc.calls.filter(({ method }) => method === "getEpochInfo")).toHaveLength(1);
+  });
+
+  it("prioritizes new preparations over a full backlog and backs off funded watches", async () => {
+    await prepare();
+    const db = getDb(env);
+    await db.execute(
+      `INSERT INTO earn_customer_routes
+         (build_id, organization_id, project_id, environment, owner_address, strategy_id,
+          provider, vault_address, token_mint, share_mint, last_valid_block_height, status, next_check_at)
+       SELECT 'older-' || n, organization_id, project_id, environment, 'owner-' || n, strategy_id,
+              provider, vault_address, token_mint, share_mint, last_valid_block_height, 'active', now() - interval '1 hour'
+         FROM earn_customer_routes CROSS JOIN generate_series(1, 128) n`
+    );
+    const batch = await claimCustomerRoutes(db, "sandbox", false);
+    expect(batch).toHaveLength(128);
+    expect(batch.some((route) => route.owner_address === owner)).toBe(true);
+    expect(
+      await db.queryOne(
+        `SELECT count(*)::int AS deferred FROM earn_customer_routes
+        WHERE next_check_at > now() + interval '14 minutes' AND status = 'active'`
+      )
+    ).toEqual({ deferred: 127 });
+    expect(await claimCustomerRoutes(db, "sandbox", false)).toHaveLength(1);
+  });
+
+  it("fences an old observation when a new preparation renews the route", async () => {
+    await prepare();
+    const db = getDb(env);
+    expect(await claimCustomerRoutes(db, "production", false)).toEqual([]);
+    const [claim] = await claimCustomerRoutes(db, "sandbox", false);
+    if (!claim) throw new Error("Missing customer route");
+    expect(await claimCustomerRoutes(db, "sandbox", false)).toEqual([]);
+    await db.execute("UPDATE earn_customer_routes SET prepared_at = now() - interval '25 hours'");
+    expect((await request("earn/deposit", "POST", depositBody("10"), "renew")).status).toBe(202);
+    await reconcileCustomerRoutes(db, [{ ...claim, held: true, expired: true }]);
+    expect(await routes()).toEqual([expect.objectContaining({ status: "pending" })]);
+    balance = "0";
+    await refresh();
+    expect(await routes()).toEqual([expect.objectContaining({ status: "pending" })]);
+    expect(mocks.readPositions).toHaveBeenCalledOnce();
+  });
+});
 
 describe("Earn core operation HTTP flow", () => {
   it("refuses an eligibility read for a wallet outside the API key's binding", async () => {
@@ -2114,6 +2490,15 @@ describe("Earn core operation HTTP flow", () => {
       );
       expect(response.status, await response.clone().text()).toBe(202);
       const operation = await readOperation(response);
+      expect(
+        await getDb(env).queryMany(
+          "SELECT owner_address, environment, token_mint FROM earn_customer_routes"
+        )
+      ).toEqual(
+        sourceType === "walletId"
+          ? []
+          : [{ owner_address: owner, environment: "production", token_mint: TOKEN }]
+      );
       expect(operation).toMatchObject({
         kind: "earn.deposit",
         status: "prepared",

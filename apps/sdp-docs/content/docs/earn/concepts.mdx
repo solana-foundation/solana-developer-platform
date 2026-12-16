@@ -102,3 +102,23 @@ An owner filter doesn't enforce access. Your key can read other users'
 records in the same project and environment. Keep the key on your backend,
 authenticate each user and verify control of the wallet before forwarding
 a request. A public balance alone doesn't prove control.
+
+### Customer balances in the dashboard
+
+When your project prepares a deposit for an owner address, Earn watches that
+wallet in the selected strategy. The Customers tab shows the wallet's full
+balance there, including earlier deposits and funds added outside SDP. An
+existing balance can appear even if the owner never signs.
+
+Earn keeps checking after the original blockhash expires. Checks get less
+frequent over time. After 24 hours, Earn makes one final check and retries
+if it can't read the balance. If the balance is still zero, prepare a new
+deposit to restart the watch. Replaying the same request doesn't extend it.
+
+Once Earn sees a balance, Customers reads it live. A full withdrawal through
+any app removes the holding when Earn reads zero. The wallet disappears when
+its last holding closes.
+
+For transaction history, submit the signed transaction through
+`POST /v1/operations/{operationId}/submit`. Watching a balance doesn't confirm
+a deposit or add it to the API's tracked positions, cost basis or earnings.
