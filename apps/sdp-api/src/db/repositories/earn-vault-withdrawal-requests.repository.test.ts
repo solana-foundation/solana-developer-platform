@@ -17,7 +17,11 @@ import {
 } from "@/services/earn/async-custody";
 import { recordSignedWalletQueuedRequest } from "@/services/earn/vault-queued-withdraw.service";
 import { reconcileEarnVaultQueuedWithdrawals } from "@/services/earn/vault-queued-withdrawal-reconciliation.service";
-import { ENVIRONMENT_CLUSTER_CASES, installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
+import {
+  ENVIRONMENT_CLUSTER_CASES,
+  enableCorroboratingTestRpc,
+  installClusterRpcResponder,
+} from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
 import { deferred } from "@/test/helpers/deferred";
@@ -1262,6 +1266,7 @@ describe("Earn queued withdrawal repository", () => {
 
   describe("late wallet submission", () => {
     const clusterRpc = installClusterRpcResponder();
+    beforeEach(enableCorroboratingTestRpc);
 
     async function expiredBuild() {
       return repository.createWalletTransaction({
@@ -1329,7 +1334,7 @@ describe("Earn queued withdrawal repository", () => {
         replayed: false,
         request: { status: "creating" },
       });
-      expect(clusterRpc.calls.filter((call) => call.method === "getTransaction")).toHaveLength(1);
+      expect(clusterRpc.calls.filter((call) => call.method === "getTransaction")).toHaveLength(2);
       await expect(
         repository.getWalletTransaction({ organizationId: ORG, transactionId: build.id })
       ).resolves.toMatchObject({

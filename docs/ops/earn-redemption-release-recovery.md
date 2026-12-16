@@ -47,7 +47,8 @@ before approving. Use the successful run's ID within 24 hours. Reruns
 require a new dispatch.
 
 ```bash
-gh auth token | "${recover[@]}" --approval-run "$run_id" "${fields[@]}"
+GH_TOKEN="$(gh auth token --hostname github.com)" \
+  "${recover[@]}" --approval-run "$run_id" "${fields[@]}"
 ```
 
 Run with the target database credentials and the on-call channel's
