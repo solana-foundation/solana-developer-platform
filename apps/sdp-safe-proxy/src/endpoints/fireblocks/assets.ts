@@ -127,7 +127,9 @@ export class FireblocksAssets {
     const read = this.lookup(workspace, credential, timeoutMs)
       .then(({ ticket, ids }) => {
         if (this.settle(key, ticket, ids)) return ids;
-        return this.cached.get(key)?.ids ?? ids;
+        const newer = this.cached.get(key)?.ids;
+        if (!newer) throw assetCatalogueUnavailable();
+        return newer;
       })
       .finally(() => {
         if (this.pending.get(key) === read) this.pending.delete(key);
