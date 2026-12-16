@@ -28,6 +28,7 @@ import {
   countMessageAccounts,
   declareSignerTransactionVersion,
   MAX_COMPUTE_BUDGET,
+  MAX_TRANSACTION_SIZE_BYTES,
   MAX_V1_TRANSACTION_ACCOUNTS,
   measureTransactionMessage,
   releasedTransactionVersion,
@@ -126,6 +127,12 @@ describe("buildTransactionMessage", () => {
   });
 });
 
+describe("MAX_TRANSACTION_SIZE_BYTES", () => {
+  it("is Kit's v1 limit, the largest of any version", () => {
+    assert.equal(MAX_TRANSACTION_SIZE_BYTES, 4096);
+  });
+});
+
 describe("countMessageAccounts", () => {
   it("counts the fee payer and each distinct program and account once", () => {
     const { message } = compiledMessage(1, [memo, memo]);
@@ -191,16 +198,22 @@ describe("transactionVersionForSigners", () => {
 });
 
 describe("measured limits", () => {
+  type SimulationRpc = Parameters<typeof buildMeasuredTransactionMessage>[0];
+  type SimulateArguments = Parameters<SimulationRpc["simulateTransaction"]>;
+
   function simulatingRpc(value: {
     err: unknown;
     unitsConsumed?: bigint;
     loadedAccountsDataSize?: number;
-  }): { calls: unknown[]; rpc: Parameters<typeof buildMeasuredTransactionMessage>[0] } {
-    const calls: unknown[] = [];
+  }): {
+    calls: { transaction: SimulateArguments[0]; config: SimulateArguments[1] }[];
+    rpc: SimulationRpc;
+  } {
+    const calls: { transaction: SimulateArguments[0]; config: SimulateArguments[1] }[] = [];
     return {
       calls,
       rpc: {
-        simulateTransaction(transaction: string, config: unknown) {
+        simulateTransaction(transaction, config) {
           calls.push({ transaction, config });
           return { send: async () => ({ value }) };
         },
@@ -233,6 +246,12 @@ describe("measured limits", () => {
       version: 1,
     });
     assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0]?.config, {
+      encoding: "base64",
+      sigVerify: false,
+      replaceRecentBlockhash: true,
+      commitment: "confirmed",
+    });
     assert.equal(getTransactionMessageComputeUnitLimit(message), 13_000);
     assert.equal(getTransactionMessageLoadedAccountsDataSizeLimit(message), 136_384);
   });

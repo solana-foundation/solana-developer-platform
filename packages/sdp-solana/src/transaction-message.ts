@@ -14,10 +14,13 @@
 
 import {
   type Address,
+  address,
   appendTransactionMessageInstructions,
+  blockhash,
   compileTransaction,
   createTransactionMessage,
   getBase64EncodedWireTransaction,
+  getTransactionSizeLimit,
   type Instruction,
   isInstructionWithData,
   pipe,
@@ -212,6 +215,24 @@ function priorityFeeLamports(microLamportsPerComputeUnit: bigint, computeUnitLim
 }
 
 /** The highest limits a transaction may request: what v1 is simulated at before measuring. */
+/**
+ * The most bytes any transaction SDP builds may take: Kit's size limit for a v1 transaction,
+ * which allows more than v0. Read from Kit so stored-transaction caps follow it.
+ */
+export const MAX_TRANSACTION_SIZE_BYTES = getTransactionSizeLimit(
+  compileTransaction(
+    buildTransactionMessage({
+      feePayer: address("11111111111111111111111111111111"),
+      lifetime: {
+        blockhash: blockhash("11111111111111111111111111111111"),
+        lastValidBlockHeight: 0n,
+      },
+      instructions: [],
+      version: 1,
+    })
+  )
+);
+
 export const MAX_COMPUTE_BUDGET: ComputeBudgetLimits = {
   computeUnitLimit: MAX_COMPUTE_UNIT_LIMIT,
   loadedAccountsDataSizeLimit: MAX_LOADED_ACCOUNTS_DATA_SIZE_BYTES,

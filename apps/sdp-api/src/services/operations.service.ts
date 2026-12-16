@@ -1,3 +1,4 @@
+import { MAX_TRANSACTION_SIZE_BYTES } from "@sdp/solana/transaction-message";
 import {
   type Operation,
   type OperationIntent,
@@ -41,8 +42,8 @@ export type PreparedOperationResult =
   | { kind: "replayed"; record: OperationRecord };
 
 const requestKeySchema = z.string().trim().min(1).max(256);
-/** Base64 of the largest transaction any version allows: v1's 4,096 bytes. */
-const MAX_SIGNED_TRANSACTION_BASE64_LENGTH = Math.ceil(4096 / 3) * 4;
+/** Base64 of the largest transaction any version SDP builds allows (Kit's v1 limit). */
+const MAX_SIGNED_TRANSACTION_BASE64_LENGTH = Math.ceil(MAX_TRANSACTION_SIZE_BYTES / 3) * 4;
 const signedAttemptSchema = z.strictObject({
   signedTransaction: z
     .string()
