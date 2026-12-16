@@ -445,10 +445,10 @@ is set, remove the approval prompt and keep polling the same operation until
 it ends. A request can still settle. Cancel does not revoke a landed transaction
 or cancel an onchain withdrawal request.
 
-The API returns available quote details in operation terms. While the
-dashboard hides them, the proxy omits both fields so older tabs can still
-parse operations. Deploy the proxy before the API. List and detail reads
-request `custody-deadline` in `sdp-operation-features`.
+The API deploys first and omits hidden quote details for dashboard sessions.
+The proxy also strips them so older tabs stay readable when the API starts
+returning them again. List and detail reads request `custody-deadline` in
+`sdp-operation-features`.
 For `sign_in_provider`, show `nextAction.expiresAt` in the viewer's time zone. Earn
 allows 24 hours from accepted submit, or five minutes for swap-funded deposits.
 After the deadline, stop prompting for approval. Keep polling through
@@ -566,7 +566,7 @@ fields use cents. A withdrawal's token input sizes the redemption. Review
 shows shares and estimated proceeds. Keep network fees, rent and queue
 discounts separate.
 
-Keep `terms.providerFee` and `terms.minimumRemainingShares` in the quote.
+The stored quote retains `terms.providerFee` and `terms.minimumRemainingShares`.
 Review omits both. Only an explicit zero fee means No fee. A positive estimate
 already factors into shares or proceeds. A partial exit may leave fewer shares
 than the selected route currently accepts. Never resize the withdrawal.

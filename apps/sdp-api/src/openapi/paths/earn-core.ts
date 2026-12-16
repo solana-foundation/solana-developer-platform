@@ -104,7 +104,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
     },
   });
   for (const direction of ["deposit", "withdraw"] as const) {
-    const response = operationResponseExample(EARN_OPERATION_EXAMPLES[direction]);
+    const response = operationResponseExample(EARN_OPERATION_EXAMPLES[direction], publicOnly);
     const errors = earnErrorResponses([401, 403, 404, 409, 422, 429, 500, 501, 503]);
     if (direction === "deposit") {
       errors[403].description = depositRegionRefusal;

@@ -16,7 +16,9 @@ import {
   type Operation,
   type OperationWithdrawalRequest,
   operationResponseSchema,
+  operationSchema,
   operationsPageSchema,
+  operationTermsSchema,
 } from "@sdp/types/operations";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
@@ -2801,6 +2803,12 @@ describe("Earn core operation HTTP flow", () => {
   }
 
   describe("dashboard operation quotes", () => {
+    // The previous web proxy forwards the response unchanged to a strict reader.
+    const previousOperation = operationSchema.extend({
+      terms: operationTermsSchema.omit({ providerFee: true, minimumRemainingShares: true }),
+    });
+    const previousResponse = operationResponseSchema.extend({ operation: previousOperation });
+    const previousPage = operationsPageSchema.extend({ operations: previousOperation.array() });
     const quote = {
       providerFee: { mint: TOKEN, value: "0.001" },
       minimumRemainingShares: { mint: SHARE, value: "0.000936" },
@@ -2815,28 +2823,41 @@ describe("Earn core operation HTTP flow", () => {
         requestEnv
       );
       expect(response.ok, await response.clone().text()).toBe(true);
-      expect(await response.clone().json()).not.toHaveProperty("meta.quoteDetails");
+      const body: unknown = await response.clone().json();
+      expect(body).not.toHaveProperty("meta.quoteDetails");
+      const data = path.startsWith("operations?") ? previousPage : previousResponse;
+      z.object({ data }).parse(body);
       return response;
     }
 
-    it("replays the original inline deposit quote without rebuilding", async () => {
+    it("keeps the previous dashboard readable on deposit and replay without losing the API quote", async () => {
       const write = { key: "dashboard-deposit", body: await fireblocksDepositBody() };
       const prepared = await readOperation(await dashboard("earn/deposit", write));
-      expect(prepared.terms.providerFee).toEqual({ mint: TOKEN, value: "0.000004" });
+      const api = await readOperation(await request(`operations/${prepared.id}`));
+      expect(api).toEqual({
+        ...prepared,
+        terms: { ...prepared.terms, providerFee: { mint: TOKEN, value: "0.000004" } },
+      });
       const replay = await dashboard("earn/deposit", write);
       expect(replay.headers.get("Idempotent-Replayed")).toBe("true");
       expect(await readOperation(replay)).toEqual(prepared);
       expect(mocks.build).toHaveBeenCalledOnce();
     });
 
-    it("returns the same inline quote on detail, history and domain replay", async () => {
+    it("protects old tabs on withdrawal, detail, history and domain replay", async () => {
       const { positionId } = await seedQuotedCustodyWithdrawal();
       const write = {
         key: "dashboard-prepare",
         body: { positionId, amount: { kind: "shares", value: "10" } },
       };
       const prepared = await readOperation(await dashboard("earn/withdraw", write));
-      expect(prepared.terms).toMatchObject({ ...quote, estimate: { mint: TOKEN, value: "9.9" } });
+      expect(prepared.terms.estimate).toEqual({ mint: TOKEN, value: "9.9" });
+      const quoted = { ...prepared, terms: { ...prepared.terms, ...quote } };
+      expect(await readOperation(await request(`operations/${prepared.id}`))).toEqual(quoted);
+      const apiPage = await request(`operations?operationIds=${prepared.id}`);
+      expect(
+        z.object({ data: operationsPageSchema }).parse(await apiPage.json()).data.operations
+      ).toEqual([quoted]);
       const detail = await dashboard(`operations/${prepared.id}`);
       expect(detail.headers.get("Vary")?.toLowerCase()).toContain("sdp-operation-features");
       expect(await readOperation(detail)).toEqual(prepared);
@@ -2858,7 +2879,19 @@ describe("Earn core operation HTTP flow", () => {
         async function mutate(path: string, key: string, body: Record<string, unknown>) {
           const write = { key, body };
           const current = await readOperation(await dashboard(path, write));
-          expect(current.terms).toMatchObject(quote);
+          // A previous API revision can replay the stored answer verbatim after rollback.
+          const stored = z
+            .object({ response_body: z.string() })
+            .parse(
+              await getDb(env).queryOne(
+                "SELECT response_body FROM idempotency_keys WHERE idempotency_key = ?",
+                [key]
+              )
+            );
+          const snapshot = z
+            .object({ data: previousResponse })
+            .parse(JSON.parse(stored.response_body));
+          expect(snapshot.data.operation).toEqual(current);
           const replay = await dashboard(path, write);
           expect(replay.headers.get("Idempotent-Replayed")).toBe("true");
           expect(await readOperation(replay)).toEqual(current);

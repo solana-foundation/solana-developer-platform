@@ -1,12 +1,11 @@
 import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
 import {
   OPERATION_FEATURES_HEADER,
-  operationsPageSchema,
   refreshOperationSchema,
   submitOperationSchema,
 } from "@sdp/types/operations";
 import { z } from "zod";
-import { successResponseSchema, withOpenApi } from "@/openapi/schemas/base";
+import { withOpenApi } from "@/openapi/schemas/base";
 import {
   EARN_OPERATION_EXAMPLES,
   operationResponseExample,
@@ -52,11 +51,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
       200: {
         description:
           "Filters apply before pagination. An operation may have advanced since it matched the filter.",
-        content: jsonContent(
-          successResponseSchema(
-            withOpenApi(operationsPageSchema, { example: EARN_OPERATION_EXAMPLES.list })
-          )
-        ),
+        content: jsonContent(operationResponseExample(EARN_OPERATION_EXAMPLES.list, publicOnly)),
       },
       ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503]),
     },
@@ -74,7 +69,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
       200: {
         description:
           "Only record a payout when `result.settlementOutcome` is `delivered` and `result.settledAmount` is known. Never substitute the requested amount or quote. A `recovered` result means the wallet recovered assets without a payout. For `CUSTODY_EXECUTION_REFUSED`, follow the [review steps](/docs/earn/integration-details#execution-outcomes).",
-        content: jsonContent(operationResponseExample(EARN_OPERATION_EXAMPLES.get)),
+        content: jsonContent(operationResponseExample(EARN_OPERATION_EXAMPLES.get, publicOnly)),
       },
       ...earnErrorResponses([400, 401, 403, 404, 429, 500, 503]),
     },
@@ -93,7 +88,7 @@ export function registerOperationsPaths(registry: OpenAPIRegistry, publicOnly = 
     cancel: withOpenApi(emptyOperationBodySchema, { example: {} }),
   };
   for (const action of ["submit", "refresh", "cancel"] as const) {
-    const response = operationResponseExample(EARN_OPERATION_EXAMPLES[action]);
+    const response = operationResponseExample(EARN_OPERATION_EXAMPLES[action], publicOnly);
     const errors = earnErrorResponses([400, 401, 403, 404, 409, 422, 429, 500, 501, 503]);
     if (action === "submit") {
       errors[400].description =
