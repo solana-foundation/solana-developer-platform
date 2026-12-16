@@ -18,7 +18,9 @@ import { EmbeddedYieldDashboard } from "./embedded-yield-dashboard";
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 const ambient = vi.hoisted(() => ({ environment: "sandbox" as SdpEnvironment }));
-vi.mock("@/contexts/dashboard-workspace-context", () => ({
+// The real module's other exports stay, so a token mark's optional workspace read finds none.
+vi.mock("@/contexts/dashboard-workspace-context", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/contexts/dashboard-workspace-context")>()),
   useDashboardWorkspace: () => ({ sdpEnvironment: ambient.environment }),
 }));
 
@@ -208,6 +210,9 @@ describe("Earn Customers", () => {
     );
 
     expect(reading("Customer wallets")).toBe("1");
+    expect(
+      screen.getByRole("button", { name: /full balance in that strategy.*deposits outside SDP/ })
+    ).toBeTruthy();
     expect(reading("Open positions")).toBe("2");
     expect(reading("Held for customers")).toBe("$13.04");
     // Strategies list the largest first, each amount by its ticker.
@@ -426,12 +431,12 @@ describe("Earn Customers", () => {
     {
       env: "sandbox",
       title: "No customer positions in Sandbox",
-      line: "A test position appears here once a customer wallet deposits on devnet through your integration.",
+      line: "After you prepare a test deposit on devnet, any balance the wallet holds in that strategy appears here.",
     },
     {
       env: "production",
       title: "No customer positions yet",
-      line: "A position appears here once one of your customers deposits through your product. Pick a strategy and integrate the API on the Embed tab.",
+      line: "After you prepare a deposit for a customer wallet, any balance it holds in that strategy appears here.",
     },
   ] as const)(
     "gives a $env project with no positions one link to Embed",

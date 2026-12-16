@@ -739,6 +739,7 @@
       "sourceWalletIdPlaceholder": "Source wallet ID",
       "getWalletBalances": "Get Wallet Balances",
       "executeTransfer": "Execute Transfer",
+      "transferSourceSigning": "Choose a wallet with synchronous signing. For direct SOL or canonical USDC payments, you can also use a BYOK connection that submits transfers.",
       "solanaAddressPlaceholder": "Solana address (32-44 chars)",
       "usdc": "USDC",
       "optionalMemo": "Optional memo",

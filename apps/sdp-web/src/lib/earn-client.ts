@@ -61,6 +61,8 @@ export interface EarnPositionsQuery {
   includeSummary?: boolean;
   includeOwnerAddresses?: boolean;
   includePositions?: boolean;
+  /** Dashboard only. Include balances for wallets and strategies this project prepared deposits for. */
+  includeCustomerRoutes?: boolean;
 }
 
 /** A single holding uses the same movement-verification floor as the list. */

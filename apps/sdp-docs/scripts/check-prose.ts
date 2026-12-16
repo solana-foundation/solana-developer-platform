@@ -8,6 +8,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
+import { fieldHeadOf } from "@/lib/api-reference-fields";
 
 const docsDir = fileURLToPath(new URL("../content/docs/", import.meta.url));
 const MAX_DESCRIPTION_CHARS = 130;
@@ -15,7 +16,10 @@ const MAX_PARAGRAPH_WORDS = 80;
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const WORD = /[\p{L}\p{N}]+(?:['’.-][\p{L}\p{N}]+)*/gu;
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkMdx);
-const frontmatterSchema = z.object({ description: z.string().optional() });
+const frontmatterSchema = z.object({
+  description: z.string().optional(),
+  apiReference: z.boolean().optional(),
+});
 
 type Issue = { line: number; message: string };
 
@@ -25,13 +29,13 @@ function textOf(node: Root | RootContent): string {
   return "";
 }
 
-/** Checks authored descriptions and paragraphs without counting fenced code. */
+/** Checks descriptions, paragraphs and table cells without counting fenced code. */
 export function inspectProse(source: string): Issue[] {
   const issues: Issue[] = [];
   const frontmatter = source.match(FRONTMATTER);
-  const description = frontmatter?.[1]
-    ? frontmatterSchema.parse(parseYaml(frontmatter[1])).description
-    : undefined;
+  const { description, apiReference } = frontmatter?.[1]
+    ? frontmatterSchema.parse(parseYaml(frontmatter[1]))
+    : {};
   if (description && [...description].length > MAX_DESCRIPTION_CHARS) {
     issues.push({
       line: 1,
@@ -44,12 +48,15 @@ export function inspectProse(source: string): Issue[] {
   const tree = parser.parse(body);
 
   function visit(node: Root | RootContent): void {
-    if (node.type === "paragraph") {
+    if (node.type === "paragraph" || node.type === "tableCell") {
+      // A field header can enumerate hundreds of values, such as country codes.
+      // Its description is a separate paragraph and still counts.
+      if (apiReference && node.type === "paragraph" && fieldHeadOf(node)) return;
       const count = textOf(node).match(WORD)?.length ?? 0;
       if (count > MAX_PARAGRAPH_WORDS) {
         issues.push({
           line: (node.position?.start.line ?? 1) + offset,
-          message: `paragraph has ${count} words (max ${MAX_PARAGRAPH_WORDS})`,
+          message: `${node.type === "tableCell" ? "table cell" : "paragraph"} has ${count} words (max ${MAX_PARAGRAPH_WORDS})`,
         });
       }
     }
@@ -75,9 +82,7 @@ async function listMdx(dir: string): Promise<string[]> {
 }
 
 async function main(): Promise<void> {
-  const files = (await listMdx(docsDir)).filter(
-    (file) => !path.relative(docsDir, file).startsWith(`reference${path.sep}api${path.sep}`)
-  );
+  const files = await listMdx(docsDir);
   const results = await Promise.all(
     files.map(async (file) => ({ file, issues: inspectProse(await fs.readFile(file, "utf8")) }))
   );
@@ -89,7 +94,7 @@ async function main(): Promise<void> {
     process.exitCode = 1;
     return;
   }
-  console.log(`Checked prose in ${files.length} hand-authored docs pages.`);
+  console.log(`Checked prose in ${files.length} docs pages.`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

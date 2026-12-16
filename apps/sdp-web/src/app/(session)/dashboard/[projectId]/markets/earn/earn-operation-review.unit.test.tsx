@@ -9,6 +9,7 @@ import {
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EarnApiError } from "@/lib/earn-client";
 import { earnDashboardClient } from "@/lib/earn-dashboard-client";
@@ -19,6 +20,7 @@ import {
   EarnOperationReviewModal,
   EarnWithdrawalRecoveryModal,
 } from "./earn-operation-review";
+import { earnQueryKeys } from "./earn-query-key";
 import * as reviewRules from "./earn-review-rules";
 import * as depositConsent from "./use-earn-deposit-consent";
 
@@ -187,6 +189,57 @@ describe("Earn operation review", () => {
     render(<EarnOperationReview operation={deposit} canAct />);
     expect(screen.getByText("unavailable")).toBeDefined();
     expect(screen.queryByText("noFee")).toBeNull();
+  });
+
+  it.each(["deposit", "withdrawal"])(
+    "shows the custody provider's fee and wallet payer on a prepared %s",
+    (kind) => {
+      const prepared =
+        kind === "deposit"
+          ? operation()
+          : operation({
+              kind: "earn.withdraw",
+              intent: {
+                kind: "earn.withdraw",
+                positionId: escrowedPosition.id,
+                amount: { kind: "all" },
+              },
+            });
+      const inventory = {
+        wallets: [
+          { id: "other", provider: "privy" },
+          { id: "wallet", provider: "fireblocks" },
+        ],
+      };
+      render(
+        <SWRConfig value={{ fallback: { [earnQueryKeys.fundingWallets()]: inventory } }}>
+          <EarnOperationReview
+            operation={prepared}
+            position={kind === "withdrawal" ? escrowedPosition : undefined}
+            canAct
+          />
+        </SWRConfig>
+      );
+      expect(screen.getByText("providerSetsNetworkFee")).toBeDefined();
+      expect(screen.getByText("walletPaysNetworkFee")).toBeDefined();
+      expect(screen.queryByText("quoteUnavailable")).toBeNull();
+    }
+  );
+
+  it("keeps a failed synchronous quote distinct from a provider-set fee", () => {
+    const inventory = {
+      wallets: [
+        { id: "wallet", provider: "privy" },
+        { id: "other", provider: "fireblocks" },
+      ],
+    };
+    render(
+      <SWRConfig value={{ fallback: { [earnQueryKeys.fundingWallets()]: inventory } }}>
+        <EarnOperationReview operation={operation()} canAct />
+      </SWRConfig>
+    );
+    expect(screen.getByText("quoteUnavailable")).toBeDefined();
+    expect(screen.queryByText("walletPaysNetworkFee")).toBeNull();
   });
 
   it("lets the same withdrawal choice retry a failed preparation with the same key", async () => {

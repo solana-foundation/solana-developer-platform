@@ -100,7 +100,11 @@ Optional fields:
 
 Always send an `Idempotency-Key`. A retry with the same key never deploys twice: after a deploy that landed, it returns the deployed token. Reusing the key with a different body returns `409`.
 
-If a deploy fails before the mint lands, the token returns to `pending`, so retry with a new key. If the mint lands but setting its metadata URI fails, SDP records the mint and returns `400 TRANSACTION_FAILED` with `details.mintAddress`. Don't redeploy.
+If deployment fails before the mint lands, the token returns to `pending`.
+Retry with a new key.
+
+If `400 TRANSACTION_FAILED` includes `details.mintAddress`, the mint landed
+but the metadata URI failed. **Don't redeploy.**
 
 </Tab>
 </Tabs>

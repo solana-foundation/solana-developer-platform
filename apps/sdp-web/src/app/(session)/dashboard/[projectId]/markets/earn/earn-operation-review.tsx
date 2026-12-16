@@ -35,6 +35,7 @@ import {
   formatReviewTokenQuantity,
   formatShareAmount,
 } from "./earn-format";
+import { useProviderSetsFee } from "./earn-funding-wallets";
 import { EARN_TRANSACTION_MODAL_FRAME } from "./earn-modal";
 import {
   deliveredAmount,
@@ -153,9 +154,9 @@ function EarnReviewDialogFrame({
  */
 export function EarnOperationReviewModal({
   operation,
+  position,
   name,
   provider,
-  position,
   shareMint,
   canAct,
   onClose,
@@ -163,9 +164,9 @@ export function EarnOperationReviewModal({
   onUpdated,
 }: {
   operation: Operation;
+  position?: EarnVaultPosition;
   name: string | undefined;
   provider?: string;
-  position?: EarnVaultPosition;
   shareMint: string | undefined;
   canAct: boolean;
   onClose: () => void;
@@ -186,12 +187,12 @@ export function EarnOperationReviewModal({
     >
       <EarnOperationReview
         operation={operation}
+        position={position}
         onUpdated={onUpdated}
         onDone={onClose}
         onRecover={canAct ? onRecover : undefined}
         canAct={canAct}
         shareMint={shareMint}
-        position={position}
         strategy={{ name, provider }}
       />
     </EarnReviewDialogFrame>
@@ -250,6 +251,7 @@ export function EarnWithdrawalRecoveryModal({
       {prepared ? (
         <EarnOperationReview
           operation={prepared}
+          position={position}
           onUpdated={update}
           onDone={onClose}
           canAct
@@ -340,15 +342,16 @@ export function useEarnOperationReview(
 /** The same review and signing UI resumes an operation recovered after reload. */
 export function EarnOperationReview({
   operation: initial,
+  position,
   onUpdated,
   onDone,
   onRecover,
   canAct,
-  position,
   shareMint,
   strategy,
 }: {
   operation: Operation;
+  position?: EarnVaultPosition;
   onUpdated?: (operation: Operation) => void;
   /** Closes the dialog hosting this review. */
   onDone?: () => void;
@@ -361,7 +364,6 @@ export function EarnOperationReview({
   canAct: boolean;
   /** The strategy's share mint, so amounts in it read as shares; unknown leaves mints as they are. */
   shareMint?: string;
-  position?: EarnVaultPosition;
   /**
    * What the money moves in: a deposit's Route row names it, and its consent line names the
    * provider. Unknown leaves both in general words.
@@ -616,7 +618,12 @@ function EarnReviewSummary({
   return (
     <>
       {description ? <p className="text-body text-secondary">{description}</p> : null}
-      <EarnOperationTerms operation={operation} shareMint={shareMint} strategyName={strategyName} />
+      <EarnOperationTerms
+        operation={operation}
+        position={position}
+        shareMint={shareMint}
+        strategyName={strategyName}
+      />
       {position ? <EarnWithdrawalRemainder operation={operation} position={position} /> : null}
       {operation.status === "prepared" && operation.terms.swap ? (
         <p className="text-meta text-secondary">{t("DashboardEarn.core.swapRemainder")}</p>
@@ -676,10 +683,12 @@ function EarnSettlement({ operation }: { operation: Operation }) {
  */
 function EarnOperationTerms({
   operation,
+  position,
   shareMint,
   strategyName,
 }: {
   operation: Operation;
+  position?: EarnVaultPosition;
   shareMint: string | undefined;
   strategyName: string | undefined;
 }) {
@@ -708,7 +717,7 @@ function EarnOperationTerms({
         <EarnEstimateRow operation={operation} shareMint={shareMint} />
       ) : null}
       {!recovery ? <EarnOperationLimits operation={operation} shareMint={shareMint} /> : null}
-      <EarnOperationCosts operation={operation} />
+      <EarnOperationCosts operation={operation} position={position} />
     </DetailList>
   );
 }
@@ -919,8 +928,15 @@ function ProviderFeeValue({ operation }: { operation: Operation }) {
 }
 
 /** Provider charges are already priced into the quote. Network fees and rent are separate. */
-export function EarnOperationCosts({ operation }: { operation: Operation }) {
+export function EarnOperationCosts({
+  operation,
+  position,
+}: {
+  operation: Operation;
+  position?: EarnVaultPosition;
+}) {
   const t = useTranslations();
+  const providerSetsFee = useProviderSetsFee(operation, position);
   if (operation.nextAction?.type === "select_option") return null;
   return (
     <>
@@ -937,7 +953,7 @@ export function EarnOperationCosts({ operation }: { operation: Operation }) {
           <ProviderFeeValue operation={operation} />
         </DetailRow>
       ) : null}
-      <EarnNetworkFee fees={operation.terms.fees} />
+      <EarnNetworkFee fees={operation.terms.fees} providerSetsFee={providerSetsFee} />
       {operation.status === "prepared" ? (
         <DetailRow label={t("DashboardEarn.core.accountRent")} fit="wrap">
           {t("DashboardEarn.core.accountRentSeparate")}
@@ -1084,9 +1100,25 @@ function networkFeePayerLabel(kind?: string): MessageKey | undefined {
   }
 }
 
-function EarnNetworkFee({ fees }: { fees: Operation["terms"]["fees"] }) {
+function EarnNetworkFee({
+  fees,
+  providerSetsFee,
+}: {
+  fees: Operation["terms"]["fees"];
+  providerSetsFee: boolean;
+}) {
   const t = useTranslations();
   const locale = useLocale();
+  if (fees === null && providerSetsFee) {
+    return (
+      <DetailRow label={t("DashboardEarn.core.networkFee")} fit="wrap">
+        <span className="block">{t("DashboardEarn.core.providerSetsNetworkFee")}</span>
+        <span className="block text-meta text-secondary">
+          {t("DashboardEarn.core.walletPaysNetworkFee")}
+        </span>
+      </DetailRow>
+    );
+  }
   const networkFee = fees?.find(({ kind }) => networkFeePayerLabel(kind) !== undefined);
   const payer = networkFeePayerLabel(networkFee?.kind);
   if (networkFee !== undefined && payer !== undefined) {

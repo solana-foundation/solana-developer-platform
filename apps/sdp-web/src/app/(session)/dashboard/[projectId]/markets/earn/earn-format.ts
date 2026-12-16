@@ -11,6 +11,7 @@ import type { StatusTone } from "@sdp/ui/status-text";
 import { truncateMiddle } from "@/app/(session)/dashboard/[projectId]/markets/truncate-middle";
 import type { MessageKey } from "@/i18n/messages";
 import type { TranslationValues } from "@/i18n/translate";
+import { formatUnsignedDecimal, isIntlDecimalLiteral } from "@/lib/token-amount-format";
 import { compareUnsignedDecimals } from "./earn-decimal";
 import {
   type EarnVaultDepositAvailability,
@@ -33,31 +34,9 @@ import { strategyDetailsCopy } from "./strategy-details-copy";
  *
  * Every formatter takes the caller's `locale`, matching `formatProviderApy` —
  * digit grouping and the decimal separator are locale facts, not en-US
- * constants.
+ * constants. Earn keeps the full token precision with the dashboard's
+ * shared decimal formatter.
  */
-/**
- * `isDecimalString` restated as a type predicate: an unsigned decimal string is
- * exactly what `Intl`'s string overload takes, so this reaches the exact
- * formatter without an `as` cast.
- */
-export function isIntlDecimalLiteral(value: string): value is Intl.StringNumericLiteral {
-  return isDecimalString(value);
-}
-
-function formatDecimalString(
-  value: string,
-  locale: string,
-  maximumFractionDigits: number,
-  minimumFractionDigits: number,
-  roundingMode: Intl.NumberFormatOptions["roundingMode"] = "trunc"
-): string | undefined {
-  if (!isIntlDecimalLiteral(value)) return undefined;
-  return new Intl.NumberFormat(locale, {
-    maximumFractionDigits,
-    minimumFractionDigits,
-    roundingMode,
-  }).format(value);
-}
 
 /** Display a provider amount without losing precision or inventing zero. */
 export function formatProviderAmount(
@@ -72,7 +51,7 @@ export function formatProviderAmount(
   const scale = maximumFractionDigits ?? Math.max(minimumFractionDigits, decimalScale(value));
   // Intl accepts up to 100 fraction digits. Preserve a longer wire value verbatim.
   if (scale > 100) return symbol ? `${value} ${symbol}` : value;
-  const amount = formatDecimalString(value, locale, scale, minimumFractionDigits, roundingMode);
+  const amount = formatUnsignedDecimal(value, locale, scale, minimumFractionDigits, roundingMode);
   if (amount === undefined) return "—";
   return symbol ? `${amount} ${symbol}` : amount;
 }
@@ -151,8 +130,8 @@ export function compositionFreshness(
  */
 export function formatUsd(value: string | undefined, locale: string): string {
   if (value === undefined || !isIntlDecimalLiteral(value)) return "—";
-  if (isBelowOneCent(value)) return `<$${formatDecimalString("0.01", locale, 2, 2) ?? "0.01"}`;
-  const amount = formatDecimalString(value, locale, 2, 2);
+  if (isBelowOneCent(value)) return `<$${formatUnsignedDecimal("0.01", locale, 2, 2) ?? "0.01"}`;
+  const amount = formatUnsignedDecimal(value, locale, 2, 2);
   return amount === undefined ? "—" : `$${amount}`;
 }
 
@@ -163,10 +142,7 @@ function signedAmount(value: string | undefined, locale: string) {
   if (!isDecimalString(magnitude)) return undefined;
   let sign = "";
   if (/[1-9]/.test(magnitude)) sign = value === magnitude ? "+" : "−";
-  const scale = Math.max(2, decimalScale(magnitude));
-  // Intl accepts up to 100 fraction digits.
-  const exact =
-    scale > 100 ? magnitude : formatProviderAmount(magnitude, locale, undefined, scale, 2);
+  const exact = formatProviderAmount(magnitude, locale, undefined, undefined, 2);
   return { magnitude, sign, exact };
 }
 

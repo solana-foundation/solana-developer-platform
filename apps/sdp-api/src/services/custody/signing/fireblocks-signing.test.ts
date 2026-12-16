@@ -1,4 +1,4 @@
-import { asyncTransactionAdditionalBytes } from "@sdp/custody/client";
+import * as custodyClient from "@sdp/custody/client";
 import { stubProviderFetch } from "@sdp/custody/testing/provider-fetch";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
@@ -269,9 +269,13 @@ describe("Fireblocks executes asynchronously", () => {
     }
   );
 
-  it.each([PROJECT_ID, null])(
-    "withholds repeat principal on a position with project %s",
-    async (projectId) => {
+  it.each([
+    { projectId: PROJECT_ID, executed: false },
+    { projectId: null, executed: false },
+    { projectId: PROJECT_ID, executed: true },
+  ])(
+    "withholds repeat principal on a position with project $projectId (executed=$executed)",
+    async ({ projectId, executed }) => {
       const db = getDb(env);
       const positionId = "repeat-deposit-position";
       const buildId = "repeat-deposit-build";
@@ -374,7 +378,9 @@ describe("Fireblocks executes asynchronously", () => {
       const dispatching = await input.repository.beginCreate(claimed, input.authorizeWithin);
       assert.isNotNull(dispatching);
       expect((await totals()).get(positionId)?.unsettledMovementCount).toBe(1);
-      const signed = await nonceExecution("another action");
+      const signed = executed
+        ? await partiallySignTransaction([WALLET.keyPair], input.transaction)
+        : await signedExecution({ memo: "another action" });
       const wire = getBase64EncodedWireTransaction(signed);
       const landed = getSignatureFromTransaction(signed);
       await input.repository.observe(dispatching, {
@@ -394,7 +400,7 @@ describe("Fireblocks executes asynchronously", () => {
       expect((await totals()).get(positionId)?.unsettledMovementCount).toBe(1);
       expect(await exposure()).toEqual({ amount: "10" });
       await operations.release(operationScope, claim);
-      await runWithSystemDatabaseIdentity("script:resolve-earn-custody", () =>
+      const retire = runWithSystemDatabaseIdentity("script:resolve-earn-custody", () =>
         resolveEarnCustodyExecution(env, {
           ...operationScope,
           operationId: record.operation.id,
@@ -409,6 +415,13 @@ describe("Fireblocks executes asynchronously", () => {
           evidence: "https://example.com/42",
         })
       );
+      if (executed) {
+        await expect(retire).rejects.toThrow("Cannot retire");
+        expect(await exposure()).toEqual({ amount: "10" });
+        expect((await totals()).get(positionId)?.unsettledMovementCount).toBe(1);
+        return;
+      }
+      await retire;
       expect((await totals()).get(positionId)?.unsettledMovementCount ?? 0).toBe(0);
       expect(await exposure()).toEqual({ amount: "0" });
     }
@@ -1197,40 +1210,68 @@ it("budgets nonce accounts and a separate authority signature", async () => {
     getTransactionEncoder().encode(compileTransaction(message)).length;
   const addedBytes = encode(executed) - encode(requested);
   expect(addedBytes).toBe(202);
-  expect(asyncTransactionAdditionalBytes("fireblocks")).toBeGreaterThanOrEqual(addedBytes);
+  expect(custodyClient.asyncTransactionAdditionalBytes("fireblocks")).toBeGreaterThanOrEqual(
+    addedBytes
+  );
 });
 
-async function nonceExecution(memo = "approved economic input") {
+async function signedExecution({
+  memo = "approved economic input",
+  payer = WALLET,
+  nonce = true,
+  extra = false,
+  role = AccountRole.WRITABLE_SIGNER,
+}: {
+  memo?: string;
+  payer?: typeof WALLET;
+  nonce?: boolean;
+  extra?: boolean;
+  role?: AccountRole;
+} = {}) {
   const nonceAccount = await generateKeyPairSigner();
   const tx = compileTransaction(
     pipe(
       createTransactionMessage({ version: 0 }),
-      (message) => setTransactionMessageFeePayer(WALLET.address, message),
+      (message) => setTransactionMessageFeePayer(payer.address, message),
       (message) =>
         setTransactionMessageLifetimeUsingBlockhash(
           { blockhash: blockhash("11111111111111111111111111111111"), lastValidBlockHeight: 1n },
           message
         ),
       (message) =>
-        appendTransactionMessageInstruction(
-          getAdvanceNonceAccountInstruction({
-            nonceAccount: nonceAccount.address,
-            nonceAuthority: WALLET,
-          }),
-          message
-        ),
+        nonce
+          ? appendTransactionMessageInstruction(
+              getAdvanceNonceAccountInstruction({
+                nonceAccount: nonceAccount.address,
+                nonceAuthority: WALLET,
+              }),
+              message
+            )
+          : message,
       (message) =>
         appendTransactionMessageInstruction(
           {
             programAddress: MEMO_PROGRAM_ADDRESS,
-            accounts: [{ address: WALLET.address, role: AccountRole.READONLY_SIGNER }],
+            accounts: [{ address: WALLET.address, role }],
             data: new TextEncoder().encode(memo),
           },
           message
-        )
+        ),
+      (message) =>
+        extra
+          ? appendTransactionMessageInstruction(
+              { programAddress: MEMO_PROGRAM_ADDRESS, data: new TextEncoder().encode("extra") },
+              message
+            )
+          : message
     )
   );
-  return partiallySignTransaction([WALLET.keyPair], tx);
+  return partiallySignTransaction(
+    Object.keys(tx.signatures).map((key) =>
+      key === WALLET.address ? WALLET.keyPair : payer.keyPair
+    ),
+    tx
+  );
 }
 
 function answerFinalizedReceipt(wire: string, logMessages: string[], fee = 5000) {
@@ -1255,10 +1296,14 @@ function answerFinalizedReceipt(wire: string, logMessages: string[], fee = 5000)
   });
 }
 
-async function completedExecution(memo?: string, externalId = "durable-attempt") {
-  const input = { ...(await setup(BYOK_WALLET)), externalId };
+async function completedExecution(
+  options?: Parameters<typeof signedExecution>[0],
+  externalId = "durable-attempt",
+  movement: "earn.withdraw" | "earn.queued_withdraw_request" = "earn.withdraw"
+) {
+  const input = { ...(await setup(BYOK_WALLET, movement)), externalId };
   await advanceAsyncCustodyTransaction(input);
-  const signed = await nonceExecution(memo);
+  const signed = await signedExecution(options);
   const wire = getBase64EncodedWireTransaction(signed);
   chainSignature = getSignatureFromTransaction(signed);
   providerFetch.mockImplementation(async (...args) =>
@@ -1440,7 +1485,7 @@ describe("audited custody resolution", () => {
 
   it("does not waive a changed instruction and retires only the exact reviewed no-effect receipt", async () => {
     const { review, audit } = await heldOperation();
-    const { input, row } = await completedExecution("wrong memo", review.attemptId);
+    const { input, row } = await completedExecution({ memo: "wrong memo" }, review.attemptId);
     await expect(verifiedAsyncTransactionReceipt(env, row)).rejects.toMatchObject({
       code: "CUSTODY_EXECUTION_REFUSED",
     });
@@ -1466,6 +1511,128 @@ describe("audited custody resolution", () => {
       error: "operator_confirmed_no_effect",
     });
     expect(await audit()).toMatchObject([{ metadata: { ...exact, decision: "no_effect" } }]);
+  });
+
+  it.each([
+    { changedPayer: true, nonce: true },
+    { changedPayer: false, nonce: false },
+    { changedPayer: true, nonce: false },
+  ])(
+    "keeps the queued request held until every difference is acknowledged ($changedPayer, $nonce)",
+    async ({ changedPayer, nonce }) => {
+      const { review, audit } = await heldOperation(true);
+      await seedWithdrawalLease("review-build");
+      await getDb(env).transaction(holdQueuedWithdrawalPdaLease("review-build"));
+      const payer = changedPayer ? await generateKeyPairSigner() : WALLET;
+      const { input, row, wire } = await completedExecution(
+        { payer, nonce },
+        review.attemptId,
+        "earn.queued_withdraw_request"
+      );
+      await expect(verifiedAsyncTransactionReceipt(env, row)).rejects.toMatchObject({
+        code: "CUSTODY_EXECUTION_REFUSED",
+      });
+      const exact = {
+        ...review,
+        executionId: row.id,
+        feeLamports: "5000",
+        signature: chainSignature,
+      };
+      await expect(resolve({ ...exact, attestation: "confirmed_no_earn_effect" })).rejects.toThrow(
+        "Cannot retire"
+      );
+      const landed = { ...exact, attestation: "confirmed_landed_effect" as const };
+      await expect(resolve(landed)).rejects.toThrow("Acknowledge");
+      const acknowledged = {
+        ...landed,
+        acknowledgedFeePayer: changedPayer ? payer.address : undefined,
+        acknowledgedLifetime: nonce ? undefined : ("blockhash" as const),
+      };
+      await expect(
+        resolve({ ...acknowledged, acknowledgedFeePayer: WALLET.address })
+      ).rejects.toThrow("Acknowledge");
+      expect(await audit()).toEqual([]);
+      expect(await holds()).toEqual({ reserved: true, leased: true });
+      expect(await input.repository.get(review.attemptId)).toMatchObject({
+        verification_status: "refused",
+      });
+      expect(rpc.calls.filter(({ method }) => method === "getBlock")).toHaveLength(0);
+      await expect(resolve(acknowledged)).resolves.toMatchObject({ status: "settling" });
+      expect(await input.repository.get(review.attemptId)).toMatchObject({
+        verification_status: "verified",
+        verified_transaction: wire,
+      });
+      expect(await holds()).toEqual({ reserved: true, leased: true });
+      const entries = await audit();
+      expect(entries).toMatchObject([{ metadata: { ...landed, decision: "landed" } }]);
+      const [entry] = entries;
+      if (changedPayer)
+        expect(entry).toMatchObject({ metadata: { acknowledgedFeePayer: payer.address } });
+      if (!nonce) expect(entry).toMatchObject({ metadata: { acknowledgedLifetime: "blockhash" } });
+      expect(rpc.calls.filter(({ method }) => method === "getBlock")).toHaveLength(1);
+    }
+  );
+
+  it.each(["extra instruction", "missing signer"])(
+    "keeps both resolutions closed for an overlapping execution with %s",
+    async (change) => {
+      const { review, audit } = await heldOperation();
+      const payer = await generateKeyPairSigner();
+      const { row } = await completedExecution(
+        {
+          payer,
+          nonce: false,
+          extra: change === "extra instruction",
+          role: change === "missing signer" ? AccountRole.WRITABLE : AccountRole.WRITABLE_SIGNER,
+        },
+        review.attemptId
+      );
+      await expect(verifiedAsyncTransactionReceipt(env, row)).rejects.toMatchObject({
+        code: "CUSTODY_EXECUTION_REFUSED",
+      });
+      const exact = {
+        ...review,
+        executionId: row.id,
+        feeLamports: "5000",
+        signature: chainSignature,
+      };
+      await expect(resolve({ ...exact, attestation: "confirmed_no_earn_effect" })).rejects.toThrow(
+        "Cannot retire"
+      );
+      await expect(
+        resolve({
+          ...exact,
+          attestation: "confirmed_landed_effect",
+          acknowledgedFeePayer: payer.address,
+          acknowledgedLifetime: "blockhash",
+        })
+      ).rejects.toThrow("changed transaction");
+      expect(await audit()).toEqual([]);
+    }
+  );
+
+  it("never treats a comparison error as evidence that an instruction was absent", async () => {
+    const { review, audit } = await heldOperation();
+    const { row } = await completedExecution(undefined, review.attemptId);
+    vi.spyOn(custodyClient, "verifyAsyncTransactionExecution").mockImplementation(() => {
+      throw new Error("Cannot compare the provider receipt");
+    });
+    await expect(verifiedAsyncTransactionReceipt(env, row)).rejects.toMatchObject({
+      code: "CUSTODY_EXECUTION_REFUSED",
+    });
+    const exact = {
+      ...review,
+      executionId: row.id,
+      feeLamports: "5000",
+      signature: chainSignature,
+    };
+    await expect(resolve({ ...exact, attestation: "confirmed_no_earn_effect" })).rejects.toThrow(
+      "unreadable"
+    );
+    await expect(resolve({ ...exact, attestation: "confirmed_landed_effect" })).rejects.toThrow(
+      "unreadable"
+    );
+    expect(await audit()).toEqual([]);
   });
 
   it("accounts for a reviewed over-ceiling fee through the original observation-only claim", async () => {
@@ -1824,7 +1991,7 @@ describe("finalized async custody evidence", () => {
   });
 
   it("refuses a finalized transaction whose economic instruction changed", async () => {
-    const { input, row } = await completedExecution("different economic instruction");
+    const { input, row } = await completedExecution({ memo: "different economic instruction" });
     await expect(verifiedAsyncTransactionReceipt(env, row)).rejects.toMatchObject({
       code: "CUSTODY_EXECUTION_REFUSED",
     });
@@ -1970,7 +2137,7 @@ describe("finalized async custody evidence", () => {
         providerId: "other-provider-id",
         providerStatus: "SETTLED",
         providerSubStatus: null,
-        signature: getSignatureFromTransaction(await nonceExecution()),
+        signature: getSignatureFromTransaction(await signedExecution()),
       }),
       cancel: async () => true,
     };
