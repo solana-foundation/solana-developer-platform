@@ -81,7 +81,7 @@ function completionFailureMessage(
   t: Awaited<ReturnType<typeof getTranslations>>
 ): string {
   if (code === "provider_account_already_connected") {
-    return t("DashboardCustody.byokAccountAlreadyConnected");
+    return t("DashboardCustody.byokAccountOrVaultAlreadyConnected");
   }
   return t("DashboardCustody.byokInvalidCredentials");
 }

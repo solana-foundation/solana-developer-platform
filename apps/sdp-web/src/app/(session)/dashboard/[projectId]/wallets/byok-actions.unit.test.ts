@@ -73,7 +73,7 @@ describe("recheckPrivyCredentialAction", () => {
 
   it.each([
     ["invalid_credentials", "DashboardCustody.byokInvalidCredentials"],
-    ["provider_account_already_connected", "DashboardCustody.byokAccountAlreadyConnected"],
+    ["provider_account_already_connected", "DashboardCustody.byokAccountOrVaultAlreadyConnected"],
   ])("reports a %s completion failure with the connection replaceable", async (code, message) => {
     client.fetch.mockResolvedValue(completionResult("failed", code));
 

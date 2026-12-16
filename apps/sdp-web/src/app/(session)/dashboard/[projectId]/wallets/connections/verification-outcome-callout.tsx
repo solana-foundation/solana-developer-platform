@@ -20,7 +20,7 @@ function outcomeTitle(kind: CustodyOutcomeKind, t: Translate): string {
     case "invalid_credentials":
       return t("DashboardCustody.outcomeInvalidTitle");
     case "already_connected":
-      return t("DashboardCustody.connectionFailureAccountAlreadyConnected");
+      return t("DashboardCustody.outcomeAlreadyConnectedTitle");
     case "account_mismatch":
       return t("DashboardCustody.outcomeMismatchTitle");
     case "temporary":
