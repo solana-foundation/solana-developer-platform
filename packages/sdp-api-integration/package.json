@@ -18,6 +18,7 @@
     "@sdp/spc-escrow": "workspace:*",
     "@sdp/types": "workspace:*",
     "@solana-program/system": "catalog:",
+    "@solana-program/token-2022": "catalog:",
     "@solana/codecs": "catalog:",
     "@solana/kit": "catalog:"
   },

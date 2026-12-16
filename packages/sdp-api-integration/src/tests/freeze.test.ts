@@ -99,10 +99,13 @@ describe.skipIf(!SOLANA_CONFIGURED || !RUN_INTEGRATION_TESTS)("Freeze/Unfreeze O
     expect(frozen.data.frozenAccount.id).toMatch(/^frz_/);
     expect(frozen.data.frozenAccount.accountAddress).toBe(tokenAccount);
     expect(frozen.data.frozenAccount.reason).toBe("Integration test freeze");
+    // The freeze settled on chain: the route answers with the settlement
+    // signature, not just the request it echoed back.
+    expect(frozen.data.frozenAccount.signature).toBeTruthy();
   });
 
   it("unfreezes a frozen account", { timeout: 90000 }, async () => {
-    await request(`/v1/issuance/tokens/${deployedTokenId}/freeze-account`, {
+    const refreezeRes = await request(`/v1/issuance/tokens/${deployedTokenId}/freeze-account`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -112,6 +115,10 @@ describe.skipIf(!SOLANA_CONFIGURED || !RUN_INTEGRATION_TESTS)("Freeze/Unfreeze O
         signingCustodyWalletId: custodyWalletId,
       }),
     });
+    // The setup freeze must settle on chain, or the unfreeze below proves nothing.
+    expect(refreezeRes.status).toBe(201);
+    const refrozen = (await refreezeRes.json()) as FreezeApiResponse;
+    expect(refrozen.data.frozenAccount.signature).toBeTruthy();
 
     const unfreezeRes = await request(`/v1/issuance/tokens/${deployedTokenId}/unfreeze-account`, {
       method: "POST",
@@ -128,5 +135,6 @@ describe.skipIf(!SOLANA_CONFIGURED || !RUN_INTEGRATION_TESTS)("Freeze/Unfreeze O
     const unfrozen = (await unfreezeRes.json()) as UnfreezeApiResponse;
 
     expect(unfrozen.data.frozenAccount.unfrozenAt).toBeTruthy();
+    expect(unfrozen.data.frozenAccount.signature).toBeTruthy();
   });
 });

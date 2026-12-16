@@ -1,3 +1,8 @@
+import { createClusterRpc } from "@sdp/rpc/factory";
+import { runInClusterScope } from "@sdp/rpc/scope";
+import { SDP_ENVIRONMENT_BY_CLUSTER } from "@sdp/types/well-known-tokens";
+import { address, unwrapOption } from "@solana/kit";
+import { fetchMaybeMint } from "@solana-program/token-2022";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { DeployPrepareApiResponse, TokenApiResponse } from "#/helpers/api-types";
 import {
@@ -7,7 +12,9 @@ import {
   requestWithApiKey,
   resetIntegrationState,
   SOLANA_CONFIGURED,
+  TEST_PROJECT,
 } from "#/helpers/integration";
+import { testChainCluster } from "#env-impl";
 
 describe.skipIf(!SOLANA_CONFIGURED || !RUN_INTEGRATION_TESTS)("Token Deployment", () => {
   let apiKeyHash: string;
@@ -109,6 +116,29 @@ describe.skipIf(!SOLANA_CONFIGURED || !RUN_INTEGRATION_TESTS)("Token Deployment"
     expect(deployRes.status).toBe(200);
     const deployed = (await deployRes.json()) as TokenApiResponse;
     expect(deployed.data.token.mintAddress).toBeTruthy();
+
+    // The extension must exist on the deployed mint itself, not only in the
+    // request the API echoed: read the mint account back from the chain and
+    // check the TransferFeeConfig the deploy was asked to initialize.
+    const mintAddress = address(deployed.data.token.mintAddress as string);
+    const mint = await runInClusterScope(
+      {
+        projectId: TEST_PROJECT.id,
+        environment: SDP_ENVIRONMENT_BY_CLUSTER[testChainCluster],
+      },
+      () => fetchMaybeMint(createClusterRpc(), mintAddress, { commitment: "confirmed" })
+    );
+    expect(mint.exists).toBe(true);
+    if (!mint.exists) throw new Error("Mint account does not exist after deploy");
+    const extensions = unwrapOption(mint.data.extensions) ?? [];
+    const transferFeeConfig = extensions.find(
+      (extension) => extension.__kind === "TransferFeeConfig"
+    );
+    expect(transferFeeConfig).toBeDefined();
+    expect(transferFeeConfig?.newerTransferFee.transferFeeBasisPoints).toBe(100);
+    expect(transferFeeConfig?.newerTransferFee.maximumFee).toBe(1_000_000_000n);
+    expect(transferFeeConfig?.transferFeeConfigAuthority).toBe(custodyAddress);
+    expect(transferFeeConfig?.withdrawWithheldAuthority).toBe(custodyAddress);
 
     console.log(`Deployed transfer fee mint: ${deployed.data.token.mintAddress}`);
   });
