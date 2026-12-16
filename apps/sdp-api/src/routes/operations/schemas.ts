@@ -27,16 +27,14 @@ export const operationsListQuerySchema = z
     kind: z.enum(OPERATION_KINDS).describe("Only deposits or only withdrawals.").optional(),
     status: operationStatusFilterSchema
       .describe(
-        "One exact status, active for every operation not yet final (including preparations), or movement for history without preparations."
+        "Choose an exact status, `active` for unfinished operations including preparations, or `movement` to exclude preparations."
       )
       .optional(),
     ownerAddress: z
       .string()
       .min(32)
       .max(44)
-      .describe(
-        "One owner address's operations, never a custody wallet's. Without it, the list holds only SDP custody wallet operations."
-      )
+      .describe("Include only this owner's operations. Omit to list custody wallet operations.")
       .optional(),
     walletId: z
       .string()
@@ -77,7 +75,7 @@ export const operationsListQuerySchema = z
       }, "Choose between 1 and 100 comma-separated operation IDs")
       .transform((value) => [...new Set(value.split(","))])
       .describe(
-        "Read up to 100 known operations together. All source visibility and other filters still apply."
+        "Up to 100 comma-separated IDs. Use `limit=100` or follow `nextCursor`. Wallet access and other filters still apply."
       )
       .optional(),
   })

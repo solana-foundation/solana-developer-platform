@@ -13,14 +13,11 @@ const responseSchema = z.object({ data: unifiedTransactionsListResponseSchema })
 
 /** Keep each resource's read grants visible wherever that resource is published. */
 function transactionListDescription(includeRamps: boolean): string {
-  const rampGrants = includeRamps
-    ? ", and `onramp.read` or `offramp.read` for a ramp transfer"
-    : "";
-  return [
-    "Lists the project's transactions across SDP modules, newest first by `createdAt`. Pass the opaque `nextCursor` as `cursor` to continue.\n\nRequires `transactions.read`. Every row also needs the `read` action of the module it comes from (which its `manage` or `execute` includes): a Payments row needs `transfers.read` for a transfer or deposit, `transfer_batches.read` for a batch item, `recurring.read` for a recurring collection, `payment_requests.read` for a payment request's fulfilment",
-    rampGrants,
-    "; every other module's rows need that module's `read`. Rows the caller cannot read are left out. Requesting a module, or a Payments `kind`, without its action returns `403` `INSUFFICIENT_PERMISSIONS` naming it.\n\n`createdAtFrom` and `createdAtTo` are inclusive. Include `Z` or an explicit UTC offset, such as `2026-12-01T08:00:00-05:00`. Responses use UTC with milliseconds.\n\n`search` matches transaction id, module id, or signature as a prefix, not a substring. The endpoint is metered (60/min per credential, 240/min per organization); exceeding the quota returns `429`, and `503` indicates the quota backend was unavailable.",
-  ].join("");
+  const description =
+    "Lists project transactions, newest first. You only see transactions you have permission to read.";
+  return includeRamps
+    ? `${description} You need \`onramp.read\` or \`offramp.read\` for a ramp transfer.`
+    : description;
 }
 
 export function registerTransactionsPaths(registry: OpenAPIRegistry) {
@@ -40,7 +37,11 @@ export function registerTransactionsPaths(registry: OpenAPIRegistry) {
     request: { query: unifiedTransactionsQuerySchema },
     responses: {
       200: { description: "Unified transactions", content: jsonContent(responseSchema) },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 429, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 429, 500, 503], {
+        403: "Filtering by a module or payment type also requires its read action. Check `error.details.action` for the missing permission.",
+        429: "Limit requests to 60 per minute per credential and 240 per minute per organization.",
+        503: "The service couldn't check the request quota. Retry later.",
+      }),
     },
   });
 }

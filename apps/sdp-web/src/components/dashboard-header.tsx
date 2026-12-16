@@ -1309,7 +1309,9 @@ function getHomePageConfig(
     // relying on the sidebar, which does not list it.
     return {
       title: t("Shared.dashboardShell.holdings"),
-      contentWidthClass: "max-w-none",
+      titlePosition: "left",
+      // The list pages' 900px column, so the table shares the title's edges as Transactions does.
+      contentWidthClass: PAGE_WIDTH,
       backAction: {
         href: "/dashboard",
         label: t("Shared.dashboardShell.newDesign.backToHome"),

@@ -9,11 +9,13 @@ steps:
 
 A basic payment moves tokens from a custody wallet you control to a Solana wallet address. Send it from **Payments** in the dashboard or with `POST /v1/payments/transfers/execute`.
 
-Pass `sourceCustodyWalletId` as the wallet's SDP `id` (`cwlt_…` from `GET /v1/wallets`). Pass `destination` as the recipient's wallet (owner) address, **not** a token account: for an SPL token, SDP derives the recipient's associated token account and creates it if it is missing.
+Use the wallet's SDP `id` (`cwlt_…` from `GET /v1/wallets`) as
+`sourceCustodyWalletId`. For `destination`, send the recipient's wallet
+address. SDP derives the associated token account and creates it if needed.
 
 ## Prerequisites
 
-- A funded custody wallet that supports synchronous signing or a BYOK connection that supports [provider-submitted transfers](/docs/payments/concepts#transfer-execution). An async-only wallet on the synchronous path returns `400 BAD_REQUEST` with `details.reason` set to `async_custody_required`.
+- A funded custody wallet that supports synchronous signing or a BYOK connection that supports [provider-submitted transfers](/docs/payments/concepts#transfer-execution).
 - In the dashboard: a role that can send payments, and a contact to pay. Add contacts under **Payments** > **Contacts**.
 - With the API: a key holding the `transfers.execute` grant whose [wallet access](/docs/developing-with-sdp/manage-api-keys#wallet-access) includes the source wallet. SDP checks the grant at the route and the key's access to the wallet again when it signs.
 
@@ -68,7 +70,9 @@ const body = {
 
 <Step number={2} title="Execute the transfer">
 
-Submit the transfer. For synchronous signing, SDP requests the signature and submits the transaction. For provider-submitted transfers, the provider handles approval and submission.
+With synchronous signing, SDP asks the provider to sign and submits the
+transfer. For provider-submitted transfers, approve at the provider if
+prompted. Track the same transfer until it settles.
 
 <StepPanel>
 <Tabs items={["UI", "API"]} groupId="how-it-works">
@@ -141,7 +145,8 @@ HttpRequest request = HttpRequest.newBuilder()
 </Tab>
 </Tabs>
 
-A successful request waits for finality and returns the transfer at `finalized`. A `processing` answer means it is still settling: don't send it again, read it instead (step 3).
+Check the returned status. For `processing` or `confirmed`, keep reading
+the same transfer until it settles. Don't send another payment.
 
 </Tab>
 </Tabs>
@@ -183,7 +188,9 @@ If the response said `processing`, read the transfer until it settles:
 
 ## Pay a counterparty
 
-When `destination` is a saved counterparty's Solana address, pass that account's id (`cpacct_…`) as `counterpartyAccountId`. SDP ties the transfer to the counterparty, as it does for a [transfer batch](/docs/payments/send-payouts#native-transfer-batches) recipient: the transfer carries `counterpartyId`, and `GET /v1/payments/transfers?counterpartyId=` lists it. The dashboard's Pay flow does this for you.
+To link a transfer to a counterparty, pass the saved account's ID
+(`cpacct_…`) as `counterpartyAccountId`. The dashboard does this for you.
+Use the transfer's `counterpartyId` to filter `GET /v1/payments/transfers`.
 
 The account must be an active `crypto_wallet` account in the same project, and
 `destination` must be its address. An unknown or inactive account returns `404`,
@@ -208,9 +215,18 @@ A source wallet with no associated token account for the mint is refused earlier
 
 ## Deduplication
 
-`POST /v1/payments/transfers/execute` requires an `Idempotency-Key`; without one it returns `400 IDEMPOTENCY_KEY_REQUIRED`. Use one stable key per payment and reuse it for retries. A same-key retry returns the original transfer. A changed request, wallet, or credential returns `422 IDEMPOTENCY_KEY_REUSED`; an in-flight request returns `409 IDEMPOTENCY_KEY_IN_FLIGHT` with `Retry-After`.
+Save an `Idempotency-Key` for each transfer. Omitting it returns
+`400 IDEMPOTENCY_KEY_REQUIRED`. Reuse it with the original request after
+a timeout.
 
-A recorded failure (such as `400 TRANSACTION_FAILED`, or `422 CUSTODY_POLICY_REFUSED` when the wallet's policy at its custody provider refused to sign) replays the same error; use a new key to try again. Replays are snapshots, so read the transfer with `GET` for its current status. See [Idempotency](/docs/developing-with-sdp/idempotency) for the full contract.
+| Response | What to do |
+| --- | --- |
+| `409 IDEMPOTENCY_KEY_IN_FLIGHT` | Wait for `Retry-After` and reuse the key. |
+| `422 IDEMPOTENCY_KEY_REUSED` | Restore the original request, wallet and credential. |
+| Recorded `TRANSACTION_FAILED` or `CUSTODY_POLICY_REFUSED` | Read the transfer. Once you confirm failure, fix the cause and use a new key. |
+
+A [replay](/docs/developing-with-sdp/idempotency) returns the original
+response. Use `GET` for current status.
 
 Persist the returned `Transfer.id` as your local primary key. Once populated, the on-chain `signature` is also unique across SDP transfers and can deduplicate records across SDP and another chain indexer.
 

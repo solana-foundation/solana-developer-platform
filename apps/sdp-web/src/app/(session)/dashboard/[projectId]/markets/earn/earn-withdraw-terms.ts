@@ -5,7 +5,6 @@ import {
   preparedWithdrawalOption,
 } from "@sdp/types/operations";
 import type { useTranslations } from "@/i18n/provider";
-import { formatAskedWithdrawal, formatReviewTokenQuantity } from "./earn-format";
 import type { EarnSectionStep } from "./earn-transaction-section";
 import { earnWithdrawalRouteCopy } from "./earn-withdrawal-route-copy";
 
@@ -70,38 +69,14 @@ export function withdrawalDates(
   };
 }
 
-/**
- * What the submission says it does: a recovery's own name, Request withdrawal for a delayed exit,
- * else Withdraw and the amount asked (or the proceeds quoted, for shares or All).
- *
- * @param operation - The withdrawal SDP prepared; undefined before Review.
- * @param locale - The viewer's locale.
- * @param t - The translator.
- * @returns The submit button's words.
- */
-export function withdrawSubmitLabel(
-  operation: Operation | undefined,
-  locale: string,
-  t: Translate
-): string {
+/** The entered value sizes a redemption. Only settlement proves its payout. */
+export function withdrawSubmitLabel(operation: Operation | undefined, t: Translate): string {
   if (operation === undefined) return t("DashboardEarn.core.withdraw");
   const kind = withdrawSummaryKind(operation);
   const option = preparedWithdrawalOption(operation);
   if (kind === "recovery" && option !== null) return earnWithdrawalRouteCopy(option, t).title;
   if (kind === "delayed") return t("DashboardEarn.core.requestWithdrawal");
-  const { intent } = operation;
-  if (
-    intent.kind === "earn.withdraw" &&
-    (intent.amount.kind === "token" || intent.amount.kind === "intermediate")
-  ) {
-    return t("DashboardEarn.core.withdrawAmount", {
-      amount: formatAskedWithdrawal(intent.amount, locale, t),
-    });
-  }
-  const quoted = operation.terms.estimate;
-  return quoted
-    ? t("DashboardEarn.core.withdrawAmount", { amount: formatReviewTokenQuantity(quoted, locale) })
-    : t("DashboardEarn.core.withdraw");
+  return t("DashboardEarn.core.confirmWithdrawal");
 }
 
 /**

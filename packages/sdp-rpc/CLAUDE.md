@@ -125,6 +125,11 @@ taken right after its position rows were read, and reconciliation close-out
 under a fresh stamp, so neither reuses a request sent before that point. A
 floor does not make an RPC node current; the minimum-slot scope does.
 
+`withMinimumRpcSlot` requests confirmed state by default. Pass `finalized`
+for a decision that must survive a rollback. A finalized slot floor alone
+still permits a later confirmed bank. In-flight reads must match both the
+commitment and the slot.
+
 ## Bounded clients
 
 `createClusterRpc({ timeoutMs })` bounds each request end to end, failover hops

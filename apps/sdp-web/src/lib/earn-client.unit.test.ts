@@ -215,6 +215,7 @@ describe("Earn core client", () => {
     const [path, init] = transport.mock.calls[0] ?? [];
     expect(path).toBe("/v1/earn/deposit");
     expect(JSON.parse(String(init.body))).toEqual(intent);
+    expect(new Headers(init.headers).get("sdp-operation-features")).toBeNull();
     expect(new Headers(init.headers).get("Idempotency-Key")).toBe("stable-prepare-key");
     expect(new Headers(init.headers).has("Authorization")).toBe(false);
   });
@@ -229,9 +230,57 @@ describe("Earn core client", () => {
     await client.submit("operation/with space", action, "stable-submit-key");
     expect(transport.mock.calls[0]?.[0]).toBe("/v1/operations/operation%2Fwith%20space/submit");
     const headers = new Headers(transport.mock.calls[0]?.[1]?.headers);
-    expect(headers.get("sdp-operation-features")).toBe("custody-deadline");
+    expect(headers.get("sdp-operation-features")).toBeNull();
     expect(headers.get("Idempotency-Key")).toBe("stable-submit-key");
     expect(transport.mock.calls[0]?.[1]).toEqual(transport.mock.calls[1]?.[1]);
+  });
+
+  it("reads inline quotes without opting in and requests custody deadlines only on reads", async () => {
+    const intent = { positionId: "position", amount: { kind: "all" } } as const;
+    const row = operation();
+    row.kind = "earn.withdraw";
+    row.intent = { kind: "earn.withdraw", ...intent };
+    row.terms.providerFee = { mint: "usdc", value: "0" };
+    row.terms.minimumRemainingShares = { mint: "shares", value: "0.001869" };
+    const transport = vi.fn(async (path: string, _init?: RequestInit) =>
+      Response.json({
+        data: path.startsWith("/v1/operations?")
+          ? { operations: [row], nextCursor: null }
+          : { operation: row },
+      })
+    );
+    const client = createEarnClient(transport);
+    const prepared = await client.withdraw(intent, "prepare-key");
+    expect(prepared.terms).toEqual(row.terms);
+    await client.refresh(row.id, { actionId: row.actionId, version: row.version }, "refresh-key");
+    await client.cancel(row.id, "cancel-key");
+    expect(await client.operation(row.id)).toEqual(row);
+    expect((await client.operations({ limit: 1 })).operations).toEqual([row]);
+    expect(
+      transport.mock.calls.map(([, init]) =>
+        new Headers(init?.headers).get("sdp-operation-features")
+      )
+    ).toEqual([null, null, null, "custody-deadline", "custody-deadline"]);
+  });
+
+  it("reads legacy approvals when the API omits custody deadlines", async () => {
+    const row = operation();
+    row.status = "awaiting_signature";
+    row.nextAction = {
+      type: "sign_in_provider",
+      provider: "Fireblocks",
+      providerTransactionId: "approval",
+      instructions: "Approve before 2026-11-19 12:00 UTC.",
+      handoffUrl: null,
+    };
+    const client = createEarnClient(async (path) =>
+      Response.json({
+        data:
+          path === "/v1/operations" ? { operations: [row], nextCursor: null } : { operation: row },
+      })
+    );
+    expect(await client.operation(row.id)).toEqual(row);
+    expect((await client.operations()).operations).toEqual([row]);
   });
 
   it("retains HTTP status and retry hints without treating failure as an empty feed", async () => {

@@ -456,6 +456,12 @@ function lamportsToBaseUnits(label: string, value: unknown): bigint {
   return BigInt(requireNonNegativeFiniteDecimal(label, value).floor().toFixed(0));
 }
 
+/** Preserve every digit of the SDK snapshot when inverting quote limits. */
+function decimalFraction(value: Decimal) {
+  const [numerator, denominator] = value.toFraction();
+  return { numerator: BigInt(numerator.toFixed(0)), denominator: BigInt(denominator.toFixed(0)) };
+}
+
 /** Only name the token when the live mint, cluster and scale all match. */
 function vaultTokenSymbol(
   identity: KaminoVaultAssetIdentity,
@@ -1247,7 +1253,7 @@ function observeDepositPricing(
   amountBaseUnits: bigint,
   pricedAtSeconds: number
 ) {
-  const allocations = (state.vaultAllocationStrategy ?? []) as Kit2[];
+  const allocations: Kit2[] = state.vaultAllocationStrategy;
   const chargedReserves = allocations.filter(
     (allocation) =>
       String(allocation.reserve) !== DEFAULT_PUBLIC_KEY &&
@@ -1285,14 +1291,9 @@ function observeDepositPricing(
     if (vesting && Math.floor(Date.now() / 1000) !== pricedAtSeconds) {
       netAum = null;
     } else {
-      const [numerator, denominator] = netAumTokens
-        .mul(new Decimal(10).pow(tokenDecimals))
-        .add(vested.toString())
-        .toFraction();
-      netAum = {
-        numerator: BigInt(numerator.toFixed(0)),
-        denominator: BigInt(denominator.toFixed(0)),
-      };
+      netAum = decimalFraction(
+        netAumTokens.mul(new Decimal(10).pow(tokenDecimals)).add(vested.toString())
+      );
     }
   }
 
@@ -1390,20 +1391,27 @@ type ShareExitPlan = Awaited<ReturnType<KaminoVaultClient["getShareExitLiquidity
  * floors cumulative shares and skips zero-share instructions. Kamino then
  * prices and charges each redemption separately.
  */
-function withdrawalInstructionNets(
+function withdrawalInstructionAmounts(
   plan: ShareExitPlan,
   tokensPerShare: Decimal,
   sharesIssued: bigint,
   penalties: ReturnType<typeof effectiveWithdrawalPenalties>
-): bigint[] {
+) {
   const net = plan.netTokenLamportsToWithdraw;
   const reserves = plan.reserveTokenLamportsToWithdraw;
   // No split to price for a single instruction or an unfillable plan.
   if (reserves.size <= 1 || plan.remainingNetTokenLamportsToWithdraw.gt(0)) {
-    return [lamportsToBaseUnits("net exit amount", net)];
+    return {
+      instructionNets: [lamportsToBaseUnits("net exit amount", net)],
+      totalPenaltyBaseUnits: lamportsToBaseUnits(
+        "withdrawal penalty",
+        plan.withdrawalPenaltyLamports
+      ),
+    };
   }
 
-  const payouts: bigint[] = [];
+  const instructionNets: bigint[] = [];
+  let totalPenaltyBaseUnits = 0n;
   // kvault burns shares and retains the fee before pricing the next
   // instruction. Reusing the original rate can reject a valid final payout.
   let supply = new Decimal(sharesIssued.toString());
@@ -1426,12 +1434,13 @@ function withdrawalInstructionNets(
       gross.mul(penalties.withdrawalPenaltyBps).div(10_000).ceil()
     );
     const payout = Decimal.max(0, gross.sub(fee));
-    payouts.push(lamportsToBaseUnits("net reserve payout", payout));
+    instructionNets.push(lamportsToBaseUnits("net reserve payout", payout));
+    totalPenaltyBaseUnits += lamportsToBaseUnits("reserve withdrawal penalty", fee);
     const burned = Decimal.min(shares, gross.mul(supply).div(aum).ceil());
     supply = supply.sub(burned);
     aum = aum.sub(payout);
   }
-  return payouts;
+  return { instructionNets, totalPenaltyBaseUnits };
 }
 
 /** Quote the withdrawal against live vault, reserve and global fee state. */
@@ -1501,7 +1510,7 @@ export async function quoteKaminoWithdraw(
   assertActive();
 
   return deriveKaminoWithdrawQuote({
-    instructionNets: withdrawalInstructionNets(
+    ...withdrawalInstructionAmounts(
       plan,
       tokensPerShare,
       bigintField("shares issued", state.sharesIssued),
@@ -1512,6 +1521,13 @@ export async function quoteKaminoWithdraw(
       plan.remainingNetTokenLamportsToWithdraw
     ),
     minimumWithdrawalBaseUnits: bigintField("minimum withdrawal", state.minWithdrawAmount),
+    flatPenaltyBaseUnits: bigintField(
+      "withdrawal penalty",
+      withdrawalPenalties.withdrawalPenaltyLamports
+    ),
+    penaltyBps: bigintField("withdrawal penalty bps", withdrawalPenalties.withdrawalPenaltyBps),
+    tokensPerShare: decimalFraction(tokensPerShare),
+    shareDecimals,
     assetDecimals,
     assetSymbol: vaultTokenSymbol(assetIdentity, runtime.cluster, assetDecimals),
   });
