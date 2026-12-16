@@ -710,7 +710,8 @@ export function payoutSwapUnavailable(
     no_route: "No supported swap route can pay this withdrawal in the chosen token.",
     too_large: "This withdrawal and its payout swap can't fit in one Solana transaction.",
     delayed_route: "This route pays out later, so it can't swap the payout.",
-    unsupported: "Payout swaps run on Mainnet instant routes, into a supported stablecoin.",
+    unsupported:
+      "Payout swaps aren't available here. Where offered, they run on Mainnet instant routes into a supported stablecoin.",
   }[cause];
   return badRequest(`${message} Withdraw in the strategy's deposit token instead.`, {
     reason: EARN_PAYOUT_SWAP_UNAVAILABLE,

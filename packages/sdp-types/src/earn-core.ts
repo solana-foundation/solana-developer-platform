@@ -99,7 +99,8 @@ export interface EarnCorePosition extends Omit<EarnVaultPosition, "custodyWallet
   /**
    * Detail reads only. The stablecoin to suggest as a withdrawal's `payoutMint`: the one
    * every recorded deposit into this holding was swapped from. Null when deposits used the
-   * deposit token, mixed tokens, or a funding token SDP has no record of.
+   * deposit token, mixed tokens, or a funding token SDP has no record of. Absent where the
+   * deployment doesn't offer payout swaps.
    */
   suggestedPayoutMint?: string | null;
 }

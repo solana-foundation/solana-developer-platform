@@ -177,6 +177,10 @@ other route, or a swap that won't compose, refuses with `payout_swap_unavailable
 and its `cause`. The build stores the swap's input; settlement adds it back to
 the deposit-token change, so `token_amount_settled` stays the full exit
 (migration 0310), and `payout_swap_settled` records what the swap delivered.
+`EARN_PAYOUT_SWAP_ENABLED` (off by default, plus `JUPITER_SWAP_API_KEY`) gates
+preparation and the position read's `suggestedPayoutMint`: an older revision
+settles a payout swap as a plain withdrawal and records only the remainder, so
+turn it on only once every API and worker revision is swap-aware.
 
 The dashboard's deposit eligibility read sizes a sample compact transaction
 per requested funding mint. Keep the vault's fallback table on compact

@@ -14,6 +14,7 @@ import {
 import { createOperationsRepository } from "@/db/repositories/operations.repository";
 import { getAuth, requireProjectId } from "@/lib/auth";
 import { internalError, notFound, providerUnavailable } from "@/lib/errors";
+import { isEarnPayoutSwapConfigured } from "@/lib/feature-flags";
 import { success } from "@/lib/response";
 import type { ValidatedContext } from "@/middleware/validate";
 import { type AppContext, getEarnRepository } from "@/routes/earn/context";
@@ -76,13 +77,15 @@ const DEPOSIT_FUNDING_READ_LIMIT = 50;
 /**
  * The stablecoin every recorded deposit into a tracked holding was swapped from, or null. A
  * discovered holding has no recorded deposits, and a history longer than the read suggests
- * nothing, since an older deposit could disagree.
+ * nothing, since an older deposit could disagree. Undefined, so the field is left out, where
+ * this deployment doesn't offer payout swaps.
  */
 async function suggestPayoutMint(
   c: AppContext,
   row: Pick<EarnReadablePositionRow, "id" | "organization_id" | "environment" | "token_mint">,
   discovered: boolean
-): Promise<string | null> {
+): Promise<string | null | undefined> {
+  if (!isEarnPayoutSwapConfigured(c.env)) return undefined;
   if (discovered || row.token_mint === null) return null;
   const fundingMints = await createOperationsRepository(getDb(c.env)).readDepositFundingMints({
     organizationId: row.organization_id,

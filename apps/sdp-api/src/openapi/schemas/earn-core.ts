@@ -108,7 +108,7 @@ export const earnCorePositionDetailSchema = earnCorePositionSchema.extend({
   balanceReadContext: earnBalanceReadContextSchema.optional(),
   suggestedPayoutMint: z.string().nullable().optional().openapi({
     description:
-      "The stablecoin every recorded deposit was swapped from, to suggest as a withdrawal's `payoutMint`. Null when deposits used the deposit token, more than one token, or a token SDP has no record of.",
+      "The stablecoin every recorded deposit was swapped from, to suggest as a withdrawal's `payoutMint`. Null when deposits used the deposit token, more than one token, or a token SDP has no record of. Absent where payout swaps aren't available.",
   }),
 });
 const summarySchema = earnWalletPositionSummaryResponse.shape.data.shape.summary;

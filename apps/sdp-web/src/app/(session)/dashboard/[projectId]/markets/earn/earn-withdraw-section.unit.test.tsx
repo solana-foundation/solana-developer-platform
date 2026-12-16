@@ -8,7 +8,7 @@ import {
   type OperationOption,
 } from "@sdp/types/operations";
 import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1489,6 +1489,14 @@ describe("payout stablecoin", () => {
     renderWithdraw();
     expect(menu()).toBeNull();
     renderWithdraw({ strategy: { ...strategy, cluster: "devnet" } });
+    expect(menu()).toBeNull();
+  });
+
+  it("keeps the unit plain where the deployment doesn't offer payout swaps", async () => {
+    const { suggestedPayoutMint: _absent, ...withoutPayouts } = detail("position-off", null);
+    const read = vi.spyOn(earnDashboardClient, "position").mockResolvedValue(withoutPayouts);
+    renderWithdraw({ strategy: mainnet, initialPosition: position({ id: "position-off" }) });
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
     expect(menu()).toBeNull();
   });
 

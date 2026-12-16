@@ -24,6 +24,7 @@ import {
   isEarnEnabled,
   isEarnHastraDexExitConfigured,
   isEarnHastraDexExitEnabled,
+  isEarnPayoutSwapConfigured,
   isEarnVaultSponsorshipEnabled,
   isHeliusRingsEnabled,
   isPrivateChannelsEnabled,
@@ -330,5 +331,19 @@ describe("release channels", () => {
 
     expect(isPrivateChannelsEnabled(env)).toBe(false);
     expect(isHeliusRingsEnabled(env)).toBe(false);
+  });
+});
+
+describe("isEarnPayoutSwapConfigured", () => {
+  it("needs both the rollout switch and the Jupiter key", () => {
+    expect(isEarnPayoutSwapConfigured({})).toBe(false);
+    expect(isEarnPayoutSwapConfigured({ EARN_PAYOUT_SWAP_ENABLED: "true" })).toBe(false);
+    expect(isEarnPayoutSwapConfigured({ JUPITER_SWAP_API_KEY: "key" })).toBe(false);
+    expect(
+      isEarnPayoutSwapConfigured({ EARN_PAYOUT_SWAP_ENABLED: "true", JUPITER_SWAP_API_KEY: " " })
+    ).toBe(false);
+    expect(
+      isEarnPayoutSwapConfigured({ EARN_PAYOUT_SWAP_ENABLED: "true", JUPITER_SWAP_API_KEY: "key" })
+    ).toBe(true);
   });
 });

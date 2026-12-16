@@ -148,6 +148,23 @@ export function isEarnHastraDexExitConfigured(
   );
 }
 
+/**
+ * Whether this deployment prepares withdrawals paid out in another stablecoin. Off by default.
+ * A payout swap settles correctly only on revisions that add its input back (0310), and
+ * production moves API traffic before the workers, so this stays off until every API and
+ * worker revision that can settle a withdrawal is one that knows payout swaps. The Jupiter
+ * key is the runtime prerequisite, as for the Hastra exit.
+ */
+export function isEarnPayoutSwapConfigured(
+  env: Pick<Env, "EARN_PAYOUT_SWAP_ENABLED" | "JUPITER_SWAP_API_KEY">
+): boolean {
+  return (
+    isTruthyFlag(env.EARN_PAYOUT_SWAP_ENABLED) &&
+    typeof env.JUPITER_SWAP_API_KEY === "string" &&
+    env.JUPITER_SWAP_API_KEY.trim().length > 0
+  );
+}
+
 type EarnSwapSponsorshipFlag =
   | "EARN_JUPITER_LEND_SWAP_SPONSORSHIP_ENABLED"
   | "EARN_KAMINO_SWAP_SPONSORSHIP_ENABLED";

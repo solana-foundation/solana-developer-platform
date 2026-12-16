@@ -588,8 +588,11 @@ function useEarnPayoutChoice({
   section: EarnSectionOperation;
   chosen: string | undefined;
 }) {
-  const payoutMints = offered ? earnPayoutMints(cluster, position.tokenMint) : [];
-  const suggested = useEarnPayoutSuggestion(payoutMints.length > 1 ? position.id : undefined);
+  const candidates = offered ? earnPayoutMints(cluster, position.tokenMint) : [];
+  const read = useEarnPayoutSuggestion(candidates.length > 1 ? position.id : undefined);
+  // The menu waits for the API to say this deployment offers payout swaps.
+  const payoutMints = read?.offered === true ? candidates : [];
+  const suggested = read?.suggested;
   const intent = section.operation?.intent;
   const held =
     section.inputsHeld && intent?.kind === "earn.withdraw"
@@ -608,17 +611,25 @@ function useEarnPayoutChoice({
 }
 
 /**
- * The stablecoin SDP suggests paying out in (the one every recorded deposit was swapped from),
- * read once per position from its detail. Undefined until it reads, when it fails, or with no
- * position to ask about; the withdrawal then pays in the position's token until chosen.
+ * Whether the deployment offers payout swaps, and the stablecoin SDP suggests (the one every
+ * recorded deposit was swapped from), read once per position from its detail. The detail
+ * leaves `suggestedPayoutMint` out where payout swaps aren't offered. Undefined until it reads,
+ * when it fails, or with no position to ask about; the withdrawal then pays in the position's
+ * token, with no menu.
  */
-function useEarnPayoutSuggestion(positionId: string | undefined): string | undefined {
+function useEarnPayoutSuggestion(
+  positionId: string | undefined
+): { offered: boolean; suggested: string | undefined } | undefined {
   const { data } = useSWR(
     positionId === undefined ? null : earnQueryKeys.payoutSuggestion(positionId),
-    async () =>
-      positionId === undefined
-        ? null
-        : ((await earnDashboardClient.position(positionId)).suggestedPayoutMint ?? null),
+    async () => {
+      if (positionId === undefined) return null;
+      const { suggestedPayoutMint } = await earnDashboardClient.position(positionId);
+      return {
+        offered: suggestedPayoutMint !== undefined,
+        suggested: suggestedPayoutMint ?? undefined,
+      };
+    },
     { revalidateOnFocus: false, revalidateIfStale: false, shouldRetryOnError: false }
   );
   return data ?? undefined;

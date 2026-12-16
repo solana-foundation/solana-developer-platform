@@ -2114,7 +2114,8 @@ Keep all significant decimals. If it's `null`, leave the payout unknown.
 
 ## Receive another stablecoin
 
-On mainnet, a withdrawal can pay out in another supported stablecoin. Set
+Where a deployment offers it, a mainnet withdrawal can pay out in another
+supported stablecoin. Set
 `payoutMint` to USDC, USDG, PYUSD or USDT. SDP adds a swap after the
 withdrawal, in the same transaction, so both happen or neither does.
 `payoutSlippageBps` sets the swap's tolerance, 2 (0.02%) by default.
@@ -2136,11 +2137,13 @@ deposit token. `result.settledPayout` is what the swap delivered.
 Only the `direct` route can swap. If SDP can't pay out in `payoutMint`, it
 returns `400 BAD_REQUEST` with `details.reason` `payout_swap_unavailable` and
 `details.cause`: `no_route`, `too_large`, `delayed_route` or `unsupported`.
+`unsupported` also covers a deployment that doesn't offer payout swaps.
 Withdraw in the deposit token instead.
 
 A position read returns `suggestedPayoutMint` when every recorded deposit was
 swapped from one stablecoin. It's `null` when deposits used the deposit token,
-more than one token, or a token SDP has no record of.
+more than one token, or a token SDP has no record of. The field is absent where
+payout swaps aren't offered.
 
 ## How SDP picks the route
 
@@ -36152,7 +36155,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`suggestedPayoutMint`** · `string | null`
 
-      The stablecoin every recorded deposit was swapped from, to suggest as a withdrawal's `payoutMint`. Null when deposits used the deposit token, more than one token, or a token SDP has no record of.
+      The stablecoin every recorded deposit was swapped from, to suggest as a withdrawal's `payoutMint`. Null when deposits used the deposit token, more than one token, or a token SDP has no record of. Absent where payout swaps aren't available.
 
   - **`meta`** · `object` · required
 

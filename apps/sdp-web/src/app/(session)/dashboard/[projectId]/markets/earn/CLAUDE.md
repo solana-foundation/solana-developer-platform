@@ -260,7 +260,8 @@ strategy's token first. Only preparation simulates the user's actual deposit.
   A queued exit shows dates in UTC and labels missing dates as unknown.
   On a mainnet strategy whose token is a swap stablecoin, the amount's unit is
   a menu of the stablecoins to receive (`earnPayoutMints`), defaulting to the
-  position detail's `suggestedPayoutMint`. The amount stays in the position's
+  position detail's `suggestedPayoutMint`. The menu appears only once that
+  detail carries the field, which the API leaves out while payout swaps are off. The amount stays in the position's
   token; a chosen payout adds `payoutMint`, and the summary shows the swap from
   `terms.payout`. Operation requests advertise `payout-terms` so the API keeps
   those fields for this tab.

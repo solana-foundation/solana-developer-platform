@@ -47,6 +47,7 @@ import {
   notFound,
   partnerDepositLimitExceeded,
 } from "@/lib/errors";
+import { isEarnPayoutSwapConfigured } from "@/lib/feature-flags";
 import { assertCallerWalletInScope } from "@/lib/money-admission";
 import { type AuthorizeInput, getAuthorized } from "@/middleware/authorize";
 import {
@@ -581,13 +582,14 @@ interface PayoutSwapRequest {
 }
 
 /**
- * Before a route is chosen, refuse a payout no route could pay: a mint outside the supported
- * stablecoins, a cluster without swaps, or a held intermediate redemption. Naming the deposit
- * token, or nothing, is a plain withdrawal.
+ * Before a route is chosen, refuse a payout no route could pay: a deployment that doesn't
+ * offer payout swaps, a mint outside the supported stablecoins, a cluster without swaps, or a
+ * held intermediate redemption. Naming the deposit token, or nothing, is a plain withdrawal.
  */
 function resolvePayoutSwapRequest(
   intent: AuthorizedEarnWithdrawal["intent"],
-  position: WithdrawalPosition
+  position: WithdrawalPosition,
+  offered: boolean
 ): PayoutSwapRequest | null {
   const { payoutMint, payoutSlippageBps } = intent;
   if (payoutMint === undefined) {
@@ -595,7 +597,7 @@ function resolvePayoutSwapRequest(
     return null;
   }
   if (payoutMint === position.token_mint) return null;
-  const supported = earnSwapSourceTokens(currentClusterScope().cluster);
+  const supported = offered ? earnSwapSourceTokens(currentClusterScope().cluster) : [];
   if (
     !supported.some((token) => token.mint === payoutMint) ||
     intent.amount.kind === "intermediate"
@@ -634,7 +636,7 @@ async function prepareWithdrawalAction(
 ): Promise<PreparedOperationAction> {
   const { intent, source } = resolved;
   const position = requireWithdrawalPosition(resolved.position);
-  const payout = resolvePayoutSwapRequest(intent, position);
+  const payout = resolvePayoutSwapRequest(intent, position, isEarnPayoutSwapConfigured(c.env));
   const amounts = await withdrawalAmounts(c, resolved, position);
   const { shares, intermediate } = amounts;
   const plan = await planStrategyWithdrawal(c.env, {

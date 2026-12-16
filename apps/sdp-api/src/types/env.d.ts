@@ -1,17 +1,17 @@
 /** Environment variables consumed by the Node API runtime. */
 
-import type { OperationRecord } from "@/db/repositories/operations.repository";
-import type { WalletAccess } from "@/lib/auth";
-import type { ClerkJwtPayload } from "@/lib/clerk-token";
-import type { SdpDeploymentMode } from "@/lib/runtime-env";
-import type { GatewayIdentity } from "@/lib/gateway-identity";
+import type { ManagedRpcEnv } from "@sdp/rpc/types";
 import type { Action } from "@sdp/types/actions";
 import type { ApiKeyEnvironment } from "@sdp/types/api-keys";
 import type { EgressReadiness } from "@sdp/types/health";
 import type { OrganizationEntitlements } from "@sdp/types/organization-entitlements";
-import type { OrganizationRole } from "@sdp/types/roles";
 import type { SdpModule, SdpRampProviderMaturity } from "@sdp/types/release-channels";
-import type { ManagedRpcEnv } from "@sdp/rpc/types";
+import type { OrganizationRole } from "@sdp/types/roles";
+import type { OperationRecord } from "@/db/repositories/operations.repository";
+import type { WalletAccess } from "@/lib/auth";
+import type { ClerkJwtPayload } from "@/lib/clerk-token";
+import type { GatewayIdentity } from "@/lib/gateway-identity";
+import type { SdpDeploymentMode } from "@/lib/runtime-env";
 import type { RequestGateContext } from "@/middleware/request-gate";
 import type { KVStoreSet } from "@/runtime/kv";
 
@@ -159,15 +159,15 @@ export interface Env extends ManagedRpcEnv {
   RUN_INTEGRATION_TESTS?: string;
 
   SIGNING_PROVIDER?:
-  | "local"
-  | "fireblocks"
-  | "privy"
-  | "coinbase_cdp"
-  | "para"
-  | "turnkey"
-  | "dfns"
-  | "ibm_haven"
-  | "utila";
+    | "local"
+    | "fireblocks"
+    | "privy"
+    | "coinbase_cdp"
+    | "para"
+    | "turnkey"
+    | "dfns"
+    | "ibm_haven"
+    | "utila";
 
   // Coinbase CDP Server Wallet configuration (Solana)
   COINBASE_CDP_API_KEY_ID?: string;
@@ -258,6 +258,9 @@ export interface Env extends ManagedRpcEnv {
   // Optional Hastra PRIME -> wYLDS -> Jupiter -> USDC exit. Off by default;
   // Hastra's operator-settled par redemption remains available independently.
   EARN_HASTRA_DEX_EXIT_ENABLED?: string;
+  // Earn withdrawals paid out in another stablecoin (a Jupiter swap after the exit). Off by
+  // default: turn it on only once every API and worker revision settles payout swaps.
+  EARN_PAYOUT_SWAP_ENABLED?: string;
   // Settlement authority for DvP trades. Only this key can Settle or Cancel;
   // the parties can only unwind. It cannot be either party or an executable
   // account. Where it ultimately lives is still an open decision (PRO-1796).
