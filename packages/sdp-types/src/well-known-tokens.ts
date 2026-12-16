@@ -88,6 +88,11 @@ export const SOL_DECIMALS = 9;
 // biome-ignore lint/security/noSecrets: Public Veda vault share mint.
 export const VEDA_DEVNET_USDC_SHARE_MINT = "CdV7pjj6WANsdasKsBvdKAn7qJL7cQ2Q3CJMBEe13WAV";
 
+/** Devnet test mint of the recorded subscription pull the transfer-event codec is pinned to. */
+// biome-ignore lint/security/noSecrets: Public devnet mint address.
+export const SUBSCRIPTION_TRANSFER_DEVNET_FIXTURE_MINT =
+  "9nKspwxSkVPtNpKPYJ581JRQeqhssR4jJrnF4mhncthK";
+
 /**
  * Curated catalogue of tokens offered as suggestions in pickers.
  *

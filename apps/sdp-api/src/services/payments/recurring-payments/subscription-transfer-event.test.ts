@@ -1,3 +1,4 @@
+import { SUBSCRIPTION_TRANSFER_DEVNET_FIXTURE_MINT } from "@sdp/types/well-known-tokens";
 import { getBase58Encoder } from "@solana/kit";
 import { describe, expect, it } from "vitest";
 import { subscriptionTransferEventCodec } from "./collection";
@@ -20,7 +21,7 @@ describe("subscriptionTransferEventCodec", () => {
       subscription: "8i3NwGPhsN7zvzjEhQpd5dmvaFsi46ThNfcErdqP1v9a",
       plan: "5NTLGbnWKPhjXFRdyEEP81TCjKCVv8pMFZQ8atkWjxCs",
       delegator: "7qmHjQdGrjpnrPse8sfPq5wtKS5d4oWYi6hFUQXQjHGD",
-      mint: "9nKspwxSkVPtNpKPYJ581JRQeqhssR4jJrnF4mhncthK",
+      mint: SUBSCRIPTION_TRANSFER_DEVNET_FIXTURE_MINT,
       amount: 1_000_000n,
       // The subscription account's currentPeriodStartTs after the pull, and one 24-hour period on.
       periodStartTs: 1_797_414_901n,
